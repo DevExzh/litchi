@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -38,7 +39,15 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SPARSE_INDEX = "https://index.crates.io"
 # crates.io answers HTTP 429 when the new-crate publication rate is exceeded.
-RATE_LIMIT_MARKERS = ("429", "Too Many Requests", "rate limit")
+# Match the response wording rather than every occurrence of the number 429 in
+# compiler output, which can be an unrelated source line or diagnostic.
+RATE_LIMIT_MARKERS = (
+    "429 too many requests",
+    "http 429",
+    "status code 429",
+    "rate limit exceeded",
+    "rate limited",
+)
 
 
 @dataclass(frozen=True)
@@ -218,6 +227,15 @@ def published_versions(name: str) -> set[str]:
     return {json.loads(line)["vers"] for line in body.splitlines() if line.strip()}
 
 
+def is_rate_limited(output: str) -> bool:
+    """Return whether cargo reported a crates.io rate-limit response."""
+    normalized = re.sub(r"\s+", " ", output.casefold())
+    return any(marker in normalized for marker in RATE_LIMIT_MARKERS) or (
+        "too many requests" in normalized
+        and ("publish" in normalized or "crates.io" in normalized)
+    )
+
+
 def run_publish(
     order: Sequence[str],
     packages: Mapping[str, Package],
@@ -236,18 +254,29 @@ def run_publish(
         )
 
     run = runner or default_runner
-    for name in order:
-        version = packages[name].version
-        if version in versions(name):
-            if skip_published:
-                print(f"skip {name} {version}: already on crates.io", flush=True)
-                continue
+
+    # Query every intended version before the first upload. A later duplicate
+    # must not leave an earlier subset of the release published accidentally.
+    published: dict[str, bool] = {
+        name: packages[name].version in versions(name) for name in order
+    }
+    duplicates = [name for name in order if published[name]]
+    if duplicates and not skip_published:
+        for name in duplicates:
+            version = packages[name].version
             print(
                 f"error: {name} {version} is already on crates.io; bump the version "
                 "or pass --skip-published to resume an interrupted release",
                 file=sys.stderr,
             )
-            return 1
+        return 1
+
+    for name in order:
+        version = packages[name].version
+        if published[name]:
+            if skip_published:
+                print(f"skip {name} {version}: already on crates.io", flush=True)
+                continue
         command = ["cargo", "publish", "-p", name]
         if allow_dirty:
             command.append("--allow-dirty")
@@ -257,7 +286,7 @@ def run_publish(
             print(result.stdout, end="", flush=True)
             if result.returncode == 0:
                 break
-            if attempt < max_retries and any(m in result.stdout for m in RATE_LIMIT_MARKERS):
+            if attempt < max_retries and is_rate_limited(result.stdout):
                 print(f"rate limited; waiting {retry_wait} s", flush=True)
                 sleep(retry_wait)
                 continue

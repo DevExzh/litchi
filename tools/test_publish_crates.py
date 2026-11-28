@@ -120,10 +120,19 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.publish([(0, "")], {"a"}, skip=True), 0)
         self.assertEqual([c[-1] for c in self.commands], ["b"])
 
+    def test_all_existing_versions_are_checked_before_uploading(self) -> None:
+        self.assertEqual(self.publish([(0, "")], {"b"}, skip=False), 1)
+        self.assertEqual(self.commands, [])
+
     def test_rate_limit_is_retried(self) -> None:
         outputs = [(1, "error: 429 Too Many Requests"), (0, ""), (0, "")]
         self.assertEqual(self.publish(outputs, set(), skip=False), 0)
         self.assertEqual([c[-1] for c in self.commands], ["a", "a", "b"])
+
+    def test_unrelated_429_diagnostic_is_not_retried(self) -> None:
+        outputs = [(1, "error: source line 429 is malformed")]
+        self.assertEqual(self.publish(outputs, set(), skip=False), 1)
+        self.assertEqual([c[-1] for c in self.commands], ["a"])
 
     def test_other_failures_stop(self) -> None:
         self.assertEqual(self.publish([(1, "error: compile")], set(), skip=False), 1)
