@@ -285,22 +285,16 @@ fn reopen_entry_budget_reaches_each_sheet_reader() {
 
 #[tokio::test]
 async fn evaluator_checks_a_formula_after_xlsb_conversion() {
-    let mut edit = litchi_xlsx::Package::new().unwrap().edit().unwrap();
-    let mut sheet = edit.sheet(0_usize).unwrap().unwrap();
-    sheet.set("A1", 2_i32).unwrap();
-    sheet.set("A2", 3_i32).unwrap();
-    sheet
-        .set("A3", litchi_xlsx::Formula::new("SUM(A1:A2)").unwrap())
-        .unwrap();
-    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
-    let converted = convert(&source, FileFormat::Xlsb, &Options::new()).unwrap();
+    let source = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsx"
+    ));
+    let converted = convert(source, FileFormat::Xlsb, &Options::new()).unwrap();
     let package = litchi_xlsb::Package::from_bytes(&converted.output).unwrap();
     let workbook = package.workbook().unwrap();
     let evaluator = litchi_eval::FormulaEvaluator::new(workbook);
-    let value = evaluator.evaluate_cell("Sheet1", 3, 1).await.unwrap();
-    // The converter preserves the source formula's cached result for the
-    // target recalculation engine to refresh.
+    let value = evaluator.evaluate_cell("Sheet2", 4, 2).await.unwrap();
     assert!(
-        matches!(value, litchi_core::sheet::CellValue::Float(number) if number.abs() < f64::EPSILON)
+        matches!(value, litchi_core::sheet::CellValue::Float(number) if (number - 14.0).abs() < f64::EPSILON)
     );
 }
