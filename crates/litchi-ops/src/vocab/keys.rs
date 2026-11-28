@@ -1489,7 +1489,7 @@ pub mod abstract_num {
 
     /// `type` (enum), scoped to the `abstractNum` element.
     /// Declared by doc, docx, odm, odt, oth.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::abstract_num::Type> = PropKey::new("type");
 
     /// `level0.bold` (bool), scoped to the `abstractNum` element.
     /// Declared by docx.
@@ -1513,7 +1513,7 @@ pub mod abstract_num {
 
     /// `level0.justification` (enum), scoped to the `abstractNum` element.
     /// Declared by docx.
-    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("level0.justification");
+    pub const JUSTIFICATION: PropKey<tokens::abstract_num::Justification> = PropKey::new("level0.justification");
 
     /// `level0.size` (font-size), scoped to the `abstractNum` element.
     /// Declared by docx.
@@ -1521,7 +1521,7 @@ pub mod abstract_num {
 
     /// `level0.suff` (enum), scoped to the `abstractNum` element.
     /// Declared by docx.
-    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("level0.suff");
+    pub const SUFF: PropKey<tokens::abstract_num::Suff> = PropKey::new("level0.suff");
 }
 
 /// The `alignment.*` properties.
@@ -1843,11 +1843,11 @@ pub mod break_ {
 
     /// `breakType` (enum, read only), scoped to the `break` element.
     /// Declared by docx.
-    pub const BREAK_TYPE: PropKey<tokens::BreakType> = PropKey::new("breakType");
+    pub const BREAK_TYPE: PropKey<tokens::break_::BreakType> = PropKey::new("breakType");
 
     /// `type` (enum), scoped to the `break` element.
     /// Declared by docx.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::break_::Type> = PropKey::new("type");
 }
 
 /// The `cell.*` properties.
@@ -1864,7 +1864,7 @@ pub mod cell {
 
     /// `border` (enum), scoped to the `cell` element.
     /// Declared by xlsx.
-    pub const BORDER: PropKey<tokens::BorderStyle> = PropKey::new("border");
+    pub const BORDER: PropKey<tokens::cell::BorderStyle> = PropKey::new("border");
 
     /// `cachedValue` (scalar | string), scoped to the `cell` element.
     /// Declared by numbers, ods, xls, xlsb, xlsx.
@@ -1908,7 +1908,7 @@ pub mod cell {
 
     /// `fillPattern` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsx.
-    pub const FILL_PATTERN: PropKey<tokens::FillPattern> = PropKey::new("fillPattern");
+    pub const FILL_PATTERN: PropKey<tokens::cell::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `cell` element.
     /// Declared by numbers, ods, xls, xlsb, xlsx.
@@ -1920,7 +1920,7 @@ pub mod cell {
 
     /// `hmerge` (enum, read only), scoped to the `cell` element.
     /// Declared by docx, rtf.
-    pub const HMERGE: PropKey<tokens::MergeState> = PropKey::new("hmerge");
+    pub const HMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("hmerge");
 
     /// `link` (string), scoped to the `cell` element.
     /// Declared by ods, xlsx.
@@ -1992,7 +1992,7 @@ pub mod cell {
 
     /// `textDirection` (enum, read only), scoped to the `cell` element.
     /// Declared by docx.
-    pub const TEXT_DIRECTION: PropKey<tokens::TextDirection> = PropKey::new("textDirection");
+    pub const TEXT_DIRECTION: PropKey<tokens::cell::TextDirection> = PropKey::new("textDirection");
 
     /// `tooltip` (string), scoped to the `cell` element.
     /// Declared by xlsx.
@@ -2000,15 +2000,15 @@ pub mod cell {
 
     /// `type` (enum | string), scoped to the `cell` element.
     /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
-    pub const TYPE: PropKey<OrText<tokens::Type>> = PropKey::new("type");
+    pub const TYPE: PropKey<OrText<tokens::cell::Type>> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::cell::Underline> = PropKey::new("underline");
 
     /// `valign` (enum | string, read only), scoped to the `cell` element.
     /// Declared by docx, odm, odt, oth, rtf.
-    pub const VALIGN: PropKey<OrText<tokens::VAlign>> = PropKey::new("valign");
+    pub const VALIGN: PropKey<OrText<tokens::cell::VAlign>> = PropKey::new("valign");
 
     /// `value` (scalar), scoped to the `cell` element.
     /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
@@ -2020,7 +2020,7 @@ pub mod cell {
 
     /// `vmerge` (enum, read only), scoped to the `cell` element.
     /// Declared by docx, rtf.
-    pub const VMERGE: PropKey<tokens::MergeState> = PropKey::new("vmerge");
+    pub const VMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("vmerge");
 
     /// `width` (length | string), scoped to the `cell` element.
     /// Declared by docx, rtf.
@@ -2028,7 +2028,7 @@ pub mod cell {
 
     /// `alignment.horizontal` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const HORIZONTAL: PropKey<tokens::Horizontal> = PropKey::new("alignment.horizontal");
+    pub const HORIZONTAL: PropKey<tokens::cell::Horizontal> = PropKey::new("alignment.horizontal");
 
     /// `alignment.indent` (int), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
@@ -2040,7 +2040,7 @@ pub mod cell {
 
     /// `alignment.readingOrder` (enum), scoped to the `cell` element.
     /// Declared by xlsb, xlsx.
-    pub const READING_ORDER: PropKey<tokens::ReadingOrder> = PropKey::new("alignment.readingOrder");
+    pub const READING_ORDER: PropKey<tokens::cell::ReadingOrder> = PropKey::new("alignment.readingOrder");
 
     /// `alignment.relativeIndent` (int), scoped to the `cell` element.
     /// Declared by xlsx.
@@ -2056,7 +2056,7 @@ pub mod cell {
 
     /// `alignment.vertical` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const VERTICAL: PropKey<tokens::Vertical> = PropKey::new("alignment.vertical");
+    pub const VERTICAL: PropKey<tokens::cell::Vertical> = PropKey::new("alignment.vertical");
 
     /// `alignment.wrapText` (bool), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
@@ -2064,7 +2064,7 @@ pub mod cell {
 
     /// `border.all` (enum), scoped to the `cell` element.
     /// Declared by xlsb, xlsx.
-    pub const ALL: PropKey<tokens::BorderStyle> = PropKey::new("border.all");
+    pub const ALL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `cell` element.
     /// Declared by xlsb, xlsx.
@@ -2072,11 +2072,11 @@ pub mod cell {
 
     /// `border.bottom` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const BOTTOM: PropKey<tokens::BorderStyle> = PropKey::new("border.bottom");
+    pub const BOTTOM: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `cell` element.
     /// Declared by xlsx.
-    pub const DIAGONAL: PropKey<tokens::BorderStyle> = PropKey::new("border.diagonal");
+    pub const DIAGONAL: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.diagonal");
 
     /// `border.diagonalDown` (bool), scoped to the `cell` element.
     /// Declared by xlsx.
@@ -2088,15 +2088,15 @@ pub mod cell {
 
     /// `border.left` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const LEFT: PropKey<tokens::BorderStyle> = PropKey::new("border.left");
+    pub const LEFT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.left");
 
     /// `border.right` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const RIGHT: PropKey<tokens::BorderStyle> = PropKey::new("border.right");
+    pub const RIGHT: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.right");
 
     /// `border.top` (enum), scoped to the `cell` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const TOP: PropKey<tokens::BorderStyle> = PropKey::new("border.top");
+    pub const TOP: PropKey<tokens::cell::BorderStyle> = PropKey::new("border.top");
 
     /// `font.bold` (bool), scoped to the `cell` element.
     /// Declared by numbers, xls, xlsb, xlsx.
@@ -2132,7 +2132,7 @@ pub mod cell {
 
     /// `font.scheme` (enum), scoped to the `cell` element.
     /// Declared by xlsx.
-    pub const SCHEME: PropKey<tokens::Scheme> = PropKey::new("font.scheme");
+    pub const SCHEME: PropKey<tokens::cell::Scheme> = PropKey::new("font.scheme");
 
     /// `font.shadow` (bool), scoped to the `cell` element.
     /// Declared by xlsx.
@@ -2581,7 +2581,7 @@ pub mod comment {
 
     /// `direction` (enum), scoped to the `comment` element.
     /// Declared by pptx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::comment::Direction> = PropKey::new("direction");
 
     /// `done` (bool), scoped to the `comment` element.
     /// Declared by docx.
@@ -3121,7 +3121,7 @@ pub mod endnote {
 
     /// `class` (enum, read only), scoped to the `endnote` element.
     /// Declared by odm, odt, oth.
-    pub const CLASS: PropKey<tokens::Class> = PropKey::new("class");
+    pub const CLASS: PropKey<tokens::endnote::Class> = PropKey::new("class");
 
     /// `color` (color, read only), scoped to the `endnote` element.
     /// Declared by docx.
@@ -3174,7 +3174,7 @@ pub mod equation {
 
     /// `mode` (enum), scoped to the `equation` element.
     /// Declared by doc, docx, odm, odt, oth.
-    pub const MODE: PropKey<tokens::Mode> = PropKey::new("mode");
+    pub const MODE: PropKey<tokens::equation::Mode> = PropKey::new("mode");
 
     /// `mtef` (string), scoped to the `equation` element.
     /// Declared by doc, docx, ppt, pptx, xls, xlsx.
@@ -3387,7 +3387,7 @@ pub mod footer {
 
     /// `align` (enum), scoped to the `footer` element.
     /// Declared by docx.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::footer::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `footer` element.
     /// Declared by docx.
@@ -3399,11 +3399,11 @@ pub mod footer {
 
     /// `direction` (enum), scoped to the `footer` element.
     /// Declared by docx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::footer::Direction> = PropKey::new("direction");
 
     /// `field` (enum), scoped to the `footer` element.
     /// Declared by docx.
-    pub const FIELD: PropKey<tokens::Field> = PropKey::new("field");
+    pub const FIELD: PropKey<tokens::footer::Field> = PropKey::new("field");
 
     /// `font` (string), scoped to the `footer` element.
     /// Declared by docx.
@@ -3435,11 +3435,11 @@ pub mod footer {
 
     /// `type` (enum), scoped to the `footer` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::footer::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `footer` element.
     /// Declared by docx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::footer::Underline> = PropKey::new("underline");
 }
 
 /// The `footnote.*` properties.
@@ -3456,7 +3456,7 @@ pub mod footnote {
 
     /// `class` (enum, read only), scoped to the `footnote` element.
     /// Declared by odm, odt, oth.
-    pub const CLASS: PropKey<tokens::Class> = PropKey::new("class");
+    pub const CLASS: PropKey<tokens::footnote::Class> = PropKey::new("class");
 
     /// `color` (color, read only), scoped to the `footnote` element.
     /// Declared by docx.
@@ -3506,7 +3506,7 @@ pub mod frame {
 
     /// `anchor` (enum), scoped to the `frame` element.
     /// Declared by odm, odt, oth.
-    pub const ANCHOR: PropKey<tokens::Anchor> = PropKey::new("anchor");
+    pub const ANCHOR: PropKey<tokens::frame::Anchor> = PropKey::new("anchor");
 
     /// `anchorType` (string), scoped to the `frame` element.
     /// Declared by odi.
@@ -3624,7 +3624,7 @@ pub mod header {
 
     /// `align` (enum), scoped to the `header` element.
     /// Declared by docx.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::header::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `header` element.
     /// Declared by docx.
@@ -3636,11 +3636,11 @@ pub mod header {
 
     /// `direction` (enum), scoped to the `header` element.
     /// Declared by docx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::header::Direction> = PropKey::new("direction");
 
     /// `field` (enum), scoped to the `header` element.
     /// Declared by docx.
-    pub const FIELD: PropKey<tokens::Field> = PropKey::new("field");
+    pub const FIELD: PropKey<tokens::header::Field> = PropKey::new("field");
 
     /// `font` (string), scoped to the `header` element.
     /// Declared by docx.
@@ -3672,11 +3672,11 @@ pub mod header {
 
     /// `type` (enum), scoped to the `header` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::header::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `header` element.
     /// Declared by docx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::header::Underline> = PropKey::new("underline");
 }
 
 /// The `heading.*` properties.
@@ -3685,7 +3685,7 @@ pub mod heading {
 
     /// `align` (enum), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::heading::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
@@ -3823,7 +3823,7 @@ pub mod hyperlink {
 
     /// `highlight` (enum, read only), scoped to the `hyperlink` element.
     /// Declared by docx.
-    pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("highlight");
+    pub const HIGHLIGHT: PropKey<tokens::hyperlink::Highlight> = PropKey::new("highlight");
 
     /// `italic` (bool), scoped to the `hyperlink` element.
     /// Declared by doc, docx.
@@ -3867,7 +3867,7 @@ pub mod hyperlink {
 
     /// `underline` (enum), scoped to the `hyperlink` element.
     /// Declared by doc, docx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::hyperlink::Underline> = PropKey::new("underline");
 
     /// `url` (string), scoped to the `hyperlink` element.
     /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
@@ -3976,7 +3976,7 @@ pub mod level {
 
     /// `justification` (enum), scoped to the `level` element.
     /// Declared by doc, docx, odm, odt, oth.
-    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("justification");
+    pub const JUSTIFICATION: PropKey<tokens::level::Justification> = PropKey::new("justification");
 
     /// `lvlRestart` (int), scoped to the `level` element.
     /// Declared by doc, docx.
@@ -3988,7 +3988,7 @@ pub mod level {
 
     /// `numFmt` (enum, read only), scoped to the `level` element.
     /// Declared by rtf.
-    pub const NUM_FMT: PropKey<tokens::NumFmt> = PropKey::new("numFmt");
+    pub const NUM_FMT: PropKey<tokens::level::NumFmt> = PropKey::new("numFmt");
 
     /// `size` (font-size), scoped to the `level` element.
     /// Declared by doc, docx, odm, odt, oth.
@@ -4000,7 +4000,7 @@ pub mod level {
 
     /// `suff` (enum), scoped to the `level` element.
     /// Declared by doc, docx, odm, odt, oth.
-    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("suff");
+    pub const SUFF: PropKey<tokens::level::Suff> = PropKey::new("suff");
 }
 
 /// The `level0.*` properties.
@@ -4583,7 +4583,7 @@ pub mod modern_comment {
 
     /// `status` (enum, read only), scoped to the `modernComment` element.
     /// Declared by pptx.
-    pub const STATUS: PropKey<tokens::Status> = PropKey::new("status");
+    pub const STATUS: PropKey<tokens::modern_comment::Status> = PropKey::new("status");
 
     /// `text` (string), scoped to the `modernComment` element.
     /// Declared by pptx.
@@ -4715,7 +4715,7 @@ pub mod num {
 
     /// `type` (enum), scoped to the `num` element.
     /// Declared by docx.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::num::Type> = PropKey::new("type");
 
     /// `level0.bold` (bool), scoped to the `num` element.
     /// Declared by docx.
@@ -4739,7 +4739,7 @@ pub mod num {
 
     /// `level0.justification` (enum), scoped to the `num` element.
     /// Declared by docx.
-    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("level0.justification");
+    pub const JUSTIFICATION: PropKey<tokens::num::Justification> = PropKey::new("level0.justification");
 
     /// `level0.size` (font-size), scoped to the `num` element.
     /// Declared by docx.
@@ -4747,7 +4747,7 @@ pub mod num {
 
     /// `level0.suff` (enum), scoped to the `num` element.
     /// Declared by docx.
-    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("level0.suff");
+    pub const SUFF: PropKey<tokens::num::Suff> = PropKey::new("level0.suff");
 
     /// `startOverride.0` (int), scoped to the `num` element.
     /// Declared by doc, docx.
@@ -4900,7 +4900,7 @@ pub mod paragraph {
 
     /// `align` (enum), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::paragraph::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, pptx.
@@ -4924,7 +4924,7 @@ pub mod paragraph {
 
     /// `direction` (enum), scoped to the `paragraph` element.
     /// Declared by docx, pptx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -4988,7 +4988,7 @@ pub mod paragraph {
 
     /// `lineRule` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const LINE_RULE: PropKey<tokens::LineRule> = PropKey::new("lineRule");
+    pub const LINE_RULE: PropKey<tokens::paragraph::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `paragraph` element.
     /// Declared by docx, odm, odt, oth, pptx.
@@ -4996,7 +4996,7 @@ pub mod paragraph {
 
     /// `listStyle` (enum | string), scoped to the `paragraph` element.
     /// Declared by doc, docx.
-    pub const LIST_STYLE: PropKey<OrText<tokens::ListStyle>> = PropKey::new("listStyle");
+    pub const LIST_STYLE: PropKey<OrText<tokens::paragraph::ListStyle>> = PropKey::new("listStyle");
 
     /// `marginLeft` (length, read only), scoped to the `paragraph` element.
     /// Declared by pptx.
@@ -5104,7 +5104,7 @@ pub mod paragraph {
 
     /// `strike` (bool | enum), scoped to the `paragraph` element.
     /// Declared by docx, odm, odt, oth, pptx.
-    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+    pub const STRIKE: PropKey<tokens::paragraph::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, rtf.
@@ -5132,7 +5132,7 @@ pub mod paragraph {
 
     /// `underline` (bool | enum), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, pptx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::paragraph::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -5152,11 +5152,11 @@ pub mod paragraph {
 
     /// `font.asciiTheme` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+    pub const ASCII_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+    pub const CS_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -5164,7 +5164,7 @@ pub mod paragraph {
 
     /// `font.eaTheme` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+    pub const EA_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -5172,11 +5172,11 @@ pub mod paragraph {
 
     /// `font.hAnsiTheme` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+    pub const H_ANSI_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.hint` (enum), scoped to the `paragraph` element.
     /// Declared by docx.
-    pub const HINT: PropKey<tokens::Hint> = PropKey::new("font.hint");
+    pub const HINT: PropKey<tokens::paragraph::Hint> = PropKey::new("font.hint");
 
     /// `font.latin` (string), scoped to the `paragraph` element.
     /// Declared by docx.
@@ -5305,7 +5305,7 @@ pub mod picture {
 
     /// `type` (enum, read only), scoped to the `picture` element.
     /// Declared by rtf.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::picture::Type> = PropKey::new("type");
 
     /// `width` (length | scalar), scoped to the `picture` element.
     /// Declared by docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -5330,7 +5330,7 @@ pub mod placeholder {
 
     /// `align` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::placeholder::Align> = PropKey::new("align");
 
     /// `alt` (string, read only), scoped to the `placeholder` element.
     /// Declared by odp, ppt, pptx.
@@ -5342,7 +5342,7 @@ pub mod placeholder {
 
     /// `cap` (enum, read only), scoped to the `placeholder` element.
     /// Declared by pptx.
-    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+    pub const CAP: PropKey<tokens::placeholder::Cap> = PropKey::new("cap");
 
     /// `color` (color), scoped to the `placeholder` element.
     /// Declared by odp, pptx.
@@ -5350,7 +5350,7 @@ pub mod placeholder {
 
     /// `direction` (enum, read only), scoped to the `placeholder` element.
     /// Declared by pptx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::placeholder::Direction> = PropKey::new("direction");
 
     /// `fill` (string), scoped to the `placeholder` element.
     /// Declared by pptx.
@@ -5418,7 +5418,7 @@ pub mod placeholder {
 
     /// `phType` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
-    pub const PH_TYPE: PropKey<tokens::PhType> = PropKey::new("phType");
+    pub const PH_TYPE: PropKey<tokens::placeholder::PhType> = PropKey::new("phType");
 
     /// `placeholderType` (string, read only), scoped to the `placeholder` element.
     /// Declared by odp, ppt.
@@ -5450,7 +5450,7 @@ pub mod placeholder {
 
     /// `strike` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
-    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+    pub const STRIKE: PropKey<tokens::placeholder::Strike> = PropKey::new("strike");
 
     /// `style` (string, read only), scoped to the `placeholder` element.
     /// Declared by odp.
@@ -5470,7 +5470,7 @@ pub mod placeholder {
 
     /// `underline` (bool | enum), scoped to the `placeholder` element.
     /// Declared by odp, pptx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::placeholder::Underline> = PropKey::new("underline");
 
     /// `width` (length), scoped to the `placeholder` element.
     /// Declared by keynote, odp, ppt, pptx.
@@ -5547,7 +5547,7 @@ pub mod presentation {
 
     /// `slideSize` (enum, read only), scoped to the `presentation` element.
     /// Declared by pptx.
-    pub const SLIDE_SIZE: PropKey<tokens::SlideSize> = PropKey::new("slideSize");
+    pub const SLIDE_SIZE: PropKey<tokens::presentation::SlideSize> = PropKey::new("slideSize");
 
     /// `slideWidth` (length, read only), scoped to the `presentation` element.
     /// Declared by pptx.
@@ -5628,7 +5628,7 @@ pub mod range {
 
     /// `border` (enum), scoped to the `range` element.
     /// Declared by xlsx.
-    pub const BORDER: PropKey<tokens::BorderStyle> = PropKey::new("border");
+    pub const BORDER: PropKey<tokens::range::BorderStyle> = PropKey::new("border");
 
     /// `clear` (bool), scoped to the `range` element.
     /// Declared by ods, xlsb, xlsx.
@@ -5644,7 +5644,7 @@ pub mod range {
 
     /// `fillPattern` (enum), scoped to the `range` element.
     /// Declared by xlsx.
-    pub const FILL_PATTERN: PropKey<tokens::FillPattern> = PropKey::new("fillPattern");
+    pub const FILL_PATTERN: PropKey<tokens::range::FillPattern> = PropKey::new("fillPattern");
 
     /// `formula` (string), scoped to the `range` element.
     /// Declared by ods, xlsb, xlsx.
@@ -5688,11 +5688,11 @@ pub mod range {
 
     /// `type` (enum), scoped to the `range` element.
     /// Declared by xlsx.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::range::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::range::Underline> = PropKey::new("underline");
 
     /// `value` (scalar), scoped to the `range` element.
     /// Declared by ods, xlsb, xlsx.
@@ -5700,7 +5700,7 @@ pub mod range {
 
     /// `alignment.horizontal` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const HORIZONTAL: PropKey<tokens::Horizontal> = PropKey::new("alignment.horizontal");
+    pub const HORIZONTAL: PropKey<tokens::range::Horizontal> = PropKey::new("alignment.horizontal");
 
     /// `alignment.indent` (int), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
@@ -5712,7 +5712,7 @@ pub mod range {
 
     /// `alignment.readingOrder` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const READING_ORDER: PropKey<tokens::ReadingOrder> = PropKey::new("alignment.readingOrder");
+    pub const READING_ORDER: PropKey<tokens::range::ReadingOrder> = PropKey::new("alignment.readingOrder");
 
     /// `alignment.relativeIndent` (int), scoped to the `range` element.
     /// Declared by xlsx.
@@ -5728,7 +5728,7 @@ pub mod range {
 
     /// `alignment.vertical` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const VERTICAL: PropKey<tokens::Vertical> = PropKey::new("alignment.vertical");
+    pub const VERTICAL: PropKey<tokens::range::Vertical> = PropKey::new("alignment.vertical");
 
     /// `alignment.wrapText` (bool), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
@@ -5736,7 +5736,7 @@ pub mod range {
 
     /// `border.all` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const ALL: PropKey<tokens::BorderStyle> = PropKey::new("border.all");
+    pub const ALL: PropKey<tokens::range::BorderStyle> = PropKey::new("border.all");
 
     /// `border.all.color` (color), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
@@ -5744,11 +5744,11 @@ pub mod range {
 
     /// `border.bottom` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const BOTTOM: PropKey<tokens::BorderStyle> = PropKey::new("border.bottom");
+    pub const BOTTOM: PropKey<tokens::range::BorderStyle> = PropKey::new("border.bottom");
 
     /// `border.diagonal` (enum), scoped to the `range` element.
     /// Declared by xlsx.
-    pub const DIAGONAL: PropKey<tokens::BorderStyle> = PropKey::new("border.diagonal");
+    pub const DIAGONAL: PropKey<tokens::range::BorderStyle> = PropKey::new("border.diagonal");
 
     /// `border.diagonalDown` (bool), scoped to the `range` element.
     /// Declared by xlsx.
@@ -5760,15 +5760,15 @@ pub mod range {
 
     /// `border.left` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const LEFT: PropKey<tokens::BorderStyle> = PropKey::new("border.left");
+    pub const LEFT: PropKey<tokens::range::BorderStyle> = PropKey::new("border.left");
 
     /// `border.right` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const RIGHT: PropKey<tokens::BorderStyle> = PropKey::new("border.right");
+    pub const RIGHT: PropKey<tokens::range::BorderStyle> = PropKey::new("border.right");
 
     /// `border.top` (enum), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
-    pub const TOP: PropKey<tokens::BorderStyle> = PropKey::new("border.top");
+    pub const TOP: PropKey<tokens::range::BorderStyle> = PropKey::new("border.top");
 
     /// `font.bold` (bool), scoped to the `range` element.
     /// Declared by xlsb, xlsx.
@@ -5804,7 +5804,7 @@ pub mod range {
 
     /// `font.scheme` (enum), scoped to the `range` element.
     /// Declared by xlsx.
-    pub const SCHEME: PropKey<tokens::Scheme> = PropKey::new("font.scheme");
+    pub const SCHEME: PropKey<tokens::range::Scheme> = PropKey::new("font.scheme");
 
     /// `font.shadow` (bool), scoped to the `range` element.
     /// Declared by xlsx.
@@ -5845,7 +5845,7 @@ pub mod reply {
 
     /// `status` (enum, read only), scoped to the `reply` element.
     /// Declared by pptx.
-    pub const STATUS: PropKey<tokens::Status> = PropKey::new("status");
+    pub const STATUS: PropKey<tokens::reply::Status> = PropKey::new("status");
 
     /// `text` (string), scoped to the `reply` element.
     /// Declared by pptx.
@@ -5914,7 +5914,7 @@ pub mod row {
 
     /// `rowAlign` (enum, read only), scoped to the `row` element.
     /// Declared by docx.
-    pub const ROW_ALIGN: PropKey<tokens::RowAlign> = PropKey::new("rowAlign");
+    pub const ROW_ALIGN: PropKey<tokens::row::RowAlign> = PropKey::new("rowAlign");
 
     /// `wAfter` (string, read only), scoped to the `row` element.
     /// Declared by docx.
@@ -5934,7 +5934,7 @@ pub mod row {
 
     /// `height.rule` (enum, read only), scoped to the `row` element.
     /// Declared by docx.
-    pub const RULE: PropKey<tokens::LineRule> = PropKey::new("height.rule");
+    pub const RULE: PropKey<tokens::row::LineRule> = PropKey::new("height.rule");
 }
 
 /// The `rowbreak.*` properties.
@@ -5972,7 +5972,7 @@ pub mod run {
 
     /// `cap` (enum, read only), scoped to the `run` element.
     /// Declared by pptx.
-    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+    pub const CAP: PropKey<tokens::run::Cap> = PropKey::new("cap");
 
     /// `caps` (bool), scoped to the `run` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -5988,7 +5988,7 @@ pub mod run {
 
     /// `direction` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::run::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `run` element.
     /// Declared by docx, rtf.
@@ -6060,7 +6060,7 @@ pub mod run {
 
     /// `strike` (bool | enum), scoped to the `run` element.
     /// Declared by doc, docx, odm, odt, oth, pptx, rtf, xlsx.
-    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+    pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
     /// `style` (string, read only), scoped to the `run` element.
     /// Declared by odm, odp, odt, oth.
@@ -6084,7 +6084,7 @@ pub mod run {
 
     /// `underline` (bool | enum), scoped to the `run` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::run::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `run` element.
     /// Declared by docx, rtf.
@@ -6100,11 +6100,11 @@ pub mod run {
 
     /// `font.asciiTheme` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+    pub const ASCII_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+    pub const CS_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `run` element.
     /// Declared by docx, pptx.
@@ -6112,7 +6112,7 @@ pub mod run {
 
     /// `font.eaTheme` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+    pub const EA_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `run` element.
     /// Declared by docx.
@@ -6120,11 +6120,11 @@ pub mod run {
 
     /// `font.hAnsiTheme` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+    pub const H_ANSI_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.hint` (enum), scoped to the `run` element.
     /// Declared by docx.
-    pub const HINT: PropKey<tokens::Hint> = PropKey::new("font.hint");
+    pub const HINT: PropKey<tokens::run::Hint> = PropKey::new("font.hint");
 
     /// `font.latin` (string), scoped to the `run` element.
     /// Declared by docx, keynote, ppt, pptx.
@@ -6158,7 +6158,7 @@ pub mod section {
 
     /// `direction` (enum, read only), scoped to the `section` element.
     /// Declared by doc, rtf.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::section::Direction> = PropKey::new("direction");
 
     /// `hidden` (bool), scoped to the `section` element.
     /// Declared by odm, odt, oth.
@@ -6174,7 +6174,7 @@ pub mod section {
 
     /// `lineNumbers` (enum, read only), scoped to the `section` element.
     /// Declared by doc.
-    pub const LINE_NUMBERS: PropKey<tokens::LineNumbers> = PropKey::new("lineNumbers");
+    pub const LINE_NUMBERS: PropKey<tokens::section::LineNumbers> = PropKey::new("lineNumbers");
 
     /// `marginBottom` (length), scoped to the `section` element.
     /// Declared by doc, rtf.
@@ -6210,7 +6210,7 @@ pub mod section {
 
     /// `orientation` (enum), scoped to the `section` element.
     /// Declared by doc, rtf.
-    pub const ORIENTATION: PropKey<tokens::Orientation> = PropKey::new("orientation");
+    pub const ORIENTATION: PropKey<tokens::section::Orientation> = PropKey::new("orientation");
 
     /// `pageHeight` (length), scoped to the `section` element.
     /// Declared by doc, rtf.
@@ -6250,11 +6250,11 @@ pub mod section {
 
     /// `type` (enum), scoped to the `section` element.
     /// Declared by doc, rtf.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::section::Type> = PropKey::new("type");
 
     /// `vAlign` (enum), scoped to the `section` element.
     /// Declared by doc, rtf.
-    pub const V_ALIGN: PropKey<tokens::VAlign> = PropKey::new("vAlign");
+    pub const V_ALIGN: PropKey<tokens::section::VAlign> = PropKey::new("vAlign");
 
     /// `columns.separator` (bool, read only), scoped to the `section` element.
     /// Declared by doc, rtf.
@@ -6588,7 +6588,7 @@ pub mod shape {
 
     /// `align` (enum | string), scoped to the `shape` element.
     /// Declared by ods, pptx, xls, xlsb, xlsx.
-    pub const ALIGN: PropKey<OrText<tokens::Align>> = PropKey::new("align");
+    pub const ALIGN: PropKey<OrText<tokens::shape::Align>> = PropKey::new("align");
 
     /// `alt` (string), scoped to the `shape` element.
     /// Declared by odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -6596,7 +6596,7 @@ pub mod shape {
 
     /// `anchor` (enum | string), scoped to the `shape` element.
     /// Declared by odm, ods, odt, oth, xls, xlsb, xlsx.
-    pub const ANCHOR: PropKey<OrText<tokens::Anchor>> = PropKey::new("anchor");
+    pub const ANCHOR: PropKey<OrText<tokens::shape::Anchor>> = PropKey::new("anchor");
 
     /// `behindDoc` (bool, read only), scoped to the `shape` element.
     /// Declared by doc, rtf.
@@ -6608,7 +6608,7 @@ pub mod shape {
 
     /// `cap` (enum, read only), scoped to the `shape` element.
     /// Declared by pptx.
-    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+    pub const CAP: PropKey<tokens::shape::Cap> = PropKey::new("cap");
 
     /// `color` (color), scoped to the `shape` element.
     /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
@@ -6620,7 +6620,7 @@ pub mod shape {
 
     /// `direction` (enum, read only), scoped to the `shape` element.
     /// Declared by pptx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::shape::Direction> = PropKey::new("direction");
 
     /// `fill` (color | string), scoped to the `shape` element.
     /// Declared by odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
@@ -6660,7 +6660,7 @@ pub mod shape {
 
     /// `hRelative` (enum, read only), scoped to the `shape` element.
     /// Declared by doc.
-    pub const H_RELATIVE: PropKey<tokens::HRelative> = PropKey::new("hRelative");
+    pub const H_RELATIVE: PropKey<tokens::shape::HRelative> = PropKey::new("hRelative");
 
     /// `height` (length | scalar), scoped to the `shape` element.
     /// Declared by doc, keynote, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -6724,7 +6724,7 @@ pub mod shape {
 
     /// `phType` (enum, read only), scoped to the `shape` element.
     /// Declared by pptx.
-    pub const PH_TYPE: PropKey<tokens::PhType> = PropKey::new("phType");
+    pub const PH_TYPE: PropKey<tokens::shape::PhType> = PropKey::new("phType");
 
     /// `placeholderType` (string, read only), scoped to the `shape` element.
     /// Declared by odp.
@@ -6772,7 +6772,7 @@ pub mod shape {
 
     /// `strike` (enum), scoped to the `shape` element.
     /// Declared by pptx.
-    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+    pub const STRIKE: PropKey<tokens::shape::Strike> = PropKey::new("strike");
 
     /// `style` (string, read only), scoped to the `shape` element.
     /// Declared by odg, odp.
@@ -6788,11 +6788,11 @@ pub mod shape {
 
     /// `underline` (bool | enum | string), scoped to the `shape` element.
     /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::shape::Underline> = PropKey::new("underline");
 
     /// `vRelative` (enum, read only), scoped to the `shape` element.
     /// Declared by doc.
-    pub const V_RELATIVE: PropKey<tokens::VRelative> = PropKey::new("vRelative");
+    pub const V_RELATIVE: PropKey<tokens::shape::VRelative> = PropKey::new("vRelative");
 
     /// `valign` (string), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -6804,7 +6804,7 @@ pub mod shape {
 
     /// `wrap` (enum, read only), scoped to the `shape` element.
     /// Declared by doc, odm, odt, oth, rtf.
-    pub const WRAP: PropKey<tokens::Wrap> = PropKey::new("wrap");
+    pub const WRAP: PropKey<tokens::shape::Wrap> = PropKey::new("wrap");
 
     /// `x` (length | scalar), scoped to the `shape` element.
     /// Declared by keynote, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -6857,7 +6857,7 @@ pub mod sheet {
 
     /// `visibility` (enum), scoped to the `sheet` element.
     /// Declared by xls, xlsb, xlsx.
-    pub const VISIBILITY: PropKey<tokens::Visibility> = PropKey::new("visibility");
+    pub const VISIBILITY: PropKey<tokens::sheet::Visibility> = PropKey::new("visibility");
 }
 
 /// The `size.*` properties.
@@ -6931,7 +6931,7 @@ pub mod slide_layout {
 
     /// `type` (enum, read only), scoped to the `slideLayout` element.
     /// Declared by pptx.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::slide_layout::Type> = PropKey::new("type");
 }
 
 /// The `slideMaster.*` properties.
@@ -7042,7 +7042,7 @@ pub mod style {
 
     /// `align` (enum), scoped to the `style` element.
     /// Declared by doc, docx, odm, odt, oth.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::style::Align> = PropKey::new("align");
 
     /// `autoRedefine` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
@@ -7082,7 +7082,7 @@ pub mod style {
 
     /// `direction` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::style::Direction> = PropKey::new("direction");
 
     /// `displayName` (string, read only), scoped to the `style` element.
     /// Declared by odm, odt, oth.
@@ -7122,7 +7122,7 @@ pub mod style {
 
     /// `highlight` (enum), scoped to the `style` element.
     /// Declared by doc, docx.
-    pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("highlight");
+    pub const HIGHLIGHT: PropKey<tokens::style::Highlight> = PropKey::new("highlight");
 
     /// `id` (int | string), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
@@ -7150,7 +7150,7 @@ pub mod style {
 
     /// `lineRule` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const LINE_RULE: PropKey<tokens::LineRule> = PropKey::new("lineRule");
+    pub const LINE_RULE: PropKey<tokens::style::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `style` element.
     /// Declared by docx.
@@ -7254,7 +7254,7 @@ pub mod style {
 
     /// `type` (enum), scoped to the `style` element.
     /// Declared by doc, docx, rtf.
-    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+    pub const TYPE: PropKey<tokens::style::Type> = PropKey::new("type");
 
     /// `uiPriority` (int), scoped to the `style` element.
     /// Declared by doc, docx.
@@ -7262,7 +7262,7 @@ pub mod style {
 
     /// `underline` (enum), scoped to the `style` element.
     /// Declared by doc, docx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::style::Underline> = PropKey::new("underline");
 
     /// `unhideWhenUsed` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
@@ -7290,11 +7290,11 @@ pub mod style {
 
     /// `font.asciiTheme` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+    pub const ASCII_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+    pub const CS_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `style` element.
     /// Declared by doc, docx.
@@ -7302,7 +7302,7 @@ pub mod style {
 
     /// `font.eaTheme` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+    pub const EA_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `style` element.
     /// Declared by docx.
@@ -7310,7 +7310,7 @@ pub mod style {
 
     /// `font.hAnsiTheme` (enum), scoped to the `style` element.
     /// Declared by docx.
-    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+    pub const H_ANSI_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `lang.latin` (string), scoped to the `style` element.
     /// Declared by docx.
@@ -7332,7 +7332,7 @@ pub mod tab {
 
     /// `leader` (enum), scoped to the `tab` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
-    pub const LEADER: PropKey<tokens::Leader> = PropKey::new("leader");
+    pub const LEADER: PropKey<tokens::tab::Leader> = PropKey::new("leader");
 
     /// `pos` (int), scoped to the `tab` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -7340,7 +7340,7 @@ pub mod tab {
 
     /// `val` (enum), scoped to the `tab` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
-    pub const VAL: PropKey<tokens::Val> = PropKey::new("val");
+    pub const VAL: PropKey<tokens::tab::Val> = PropKey::new("val");
 }
 
 /// The `table.*` properties.
@@ -7349,7 +7349,7 @@ pub mod table {
 
     /// `align` (enum, read only), scoped to the `table` element.
     /// Declared by docx.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::table::Align> = PropKey::new("align");
 
     /// `alt` (string, read only), scoped to the `table` element.
     /// Declared by ppt.
@@ -7401,7 +7401,7 @@ pub mod table {
 
     /// `direction` (enum, read only), scoped to the `table` element.
     /// Declared by docx.
-    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+    pub const DIRECTION: PropKey<tokens::table::Direction> = PropKey::new("direction");
 
     /// `displayName` (string, read only), scoped to the `table` element.
     /// Declared by xlsb, xlsx.
@@ -7437,7 +7437,7 @@ pub mod table {
 
     /// `layout` (enum, read only), scoped to the `table` element.
     /// Declared by docx.
-    pub const LAYOUT: PropKey<tokens::Layout> = PropKey::new("layout");
+    pub const LAYOUT: PropKey<tokens::table::Layout> = PropKey::new("layout");
 
     /// `mergeCount` (int, read only), scoped to the `table` element.
     /// Declared by numbers.
@@ -7530,7 +7530,7 @@ pub mod tc {
 
     /// `align` (enum), scoped to the `tc` element.
     /// Declared by pptx.
-    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+    pub const ALIGN: PropKey<tokens::tc::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `tc` element.
     /// Declared by odp, pptx.
@@ -7574,7 +7574,7 @@ pub mod tc {
 
     /// `strike` (enum), scoped to the `tc` element.
     /// Declared by pptx.
-    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+    pub const STRIKE: PropKey<tokens::tc::Strike> = PropKey::new("strike");
 
     /// `text` (string), scoped to the `tc` element.
     /// Declared by keynote, odp, ppt, pptx.
@@ -7586,11 +7586,11 @@ pub mod tc {
 
     /// `underline` (bool | enum), scoped to the `tc` element.
     /// Declared by odp, pptx.
-    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    pub const UNDERLINE: PropKey<tokens::tc::Underline> = PropKey::new("underline");
 
     /// `valign` (enum), scoped to the `tc` element.
     /// Declared by pptx.
-    pub const VALIGN: PropKey<tokens::VAlign> = PropKey::new("valign");
+    pub const VALIGN: PropKey<tokens::tc::VAlign> = PropKey::new("valign");
 
     /// `value` (scalar), scoped to the `tc` element.
     /// Declared by keynote.

@@ -399,6 +399,17 @@ fn scoped_key_type(
     key_type(property, enum_name)
 }
 
+fn scoped_rust_type(element: &str, key_type: KeyType) -> String {
+    match key_type {
+        KeyType::Tokens(name) => format!("tokens::{}::{name}", module_name(element)),
+        KeyType::OrText(inner) if inner.starts_with("tokens::") => {
+            let name = inner.trim_start_matches("tokens::");
+            format!("OrText<tokens::{}::{name}>", module_name(element))
+        },
+        other => other.rust(),
+    }
+}
+
 fn has_tokens(property: &Property) -> bool {
     property.types.contains("enum")
 }
@@ -602,7 +613,10 @@ fn render_keys(registry: &Registry) -> String {
                 .then_with(|| left.cmp(right))
         });
         for (name, property) in scoped_properties {
-            let ty = scoped_key_type(element, name, property, property_enum.get(name)).rust();
+            let ty = scoped_rust_type(
+                element,
+                scoped_key_type(element, name, property, property_enum.get(name)),
+            );
             let last = name.rsplit('.').next().unwrap();
             let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
             let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
