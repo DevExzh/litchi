@@ -678,6 +678,13 @@ fn number_frame(row: u16, column: u16, xf: u16, value: f64) -> Vec<u8> {
     frame_bytes(0x0203, &payload)
 }
 
+fn legacy_dimensions_frame(last_row: u16, last_column: u16) -> Vec<u8> {
+    let mut payload = vec![0_u8; 10];
+    payload[2..4].copy_from_slice(&last_row.to_le_bytes());
+    payload[6..8].copy_from_slice(&last_column.to_le_bytes());
+    frame_bytes(0x0200, &payload)
+}
+
 fn rk_frame(row: u16, column: u16, xf: u16, value: u32) -> Vec<u8> {
     let mut payload = Vec::with_capacity(10);
     payload.extend_from_slice(&row.to_le_bytes());
@@ -3784,6 +3791,43 @@ fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
     .unwrap();
     assert!(matches!(
         empty_source.text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn repeated_dimensions_and_late_cells_charge_each_extent_growth_once() {
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Growth").unwrap();
+    builder.write_number(sheet, 0, 0, 1.0).unwrap();
+    let original_package = builder.build().unwrap().to_bytes().unwrap();
+    let original = workbook_stream(original_package, "Workbook");
+    let mut extra = legacy_dimensions_frame(1, 2);
+    extra.extend_from_slice(&number_frame(2, 0, 0, 3.0));
+    extra.extend_from_slice(&legacy_dimensions_frame(3, 2));
+    let modified = insert_before_worksheet_eof(&original, &extra);
+    let bytes = cfb_with_streams(&[("Workbook", &modified)]);
+
+    let exact = TextOutputOptions::default().with_max_cells(6);
+    let eager = Package::from_bytes(&bytes).unwrap();
+    assert!(eager.workbook().text_with_options(exact).is_ok());
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert!(owner.text_with_options(exact).is_ok());
+
+    let below = TextOutputOptions::default().with_max_cells(5);
+    assert!(matches!(
+        eager.workbook().text_with_options(below),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        owner.text_with_options(below),
         Err(TextOutputError::Document {
             source: SourceBackedError::ResourceLimit {
                 resource: "text cells",

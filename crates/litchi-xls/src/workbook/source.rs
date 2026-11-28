@@ -825,7 +825,6 @@ struct SourceTextSheet {
     cells: HashMap<(u16, u16), litchi_core::sheet::CellValue>,
     max_row: u16,
     max_col: u16,
-    has_dimensions: bool,
     charged_rows: u64,
     charged_columns: u64,
     retained_text_bytes: u64,
@@ -840,17 +839,6 @@ struct TextCellBudget {
 impl TextCellBudget {
     const fn new(maximum: u64) -> Self {
         Self { used: 0, maximum }
-    }
-
-    fn charge(&mut self, rows: u64, columns: u64) -> Result<()> {
-        let cells = rows
-            .checked_mul(columns)
-            .ok_or(SourceBackedError::ResourceLimit {
-                resource: "text cells",
-                observed: u64::MAX,
-                maximum: self.maximum,
-            })?;
-        self.charge_additional(cells)
     }
 
     fn charge_additional(&mut self, cells: u64) -> Result<()> {
@@ -880,23 +868,20 @@ impl SourceTextSheet {
             cells: HashMap::new(),
             max_row: 0,
             max_col: 0,
-            has_dimensions: false,
             charged_rows: 0,
             charged_columns: 0,
             retained_text_bytes: 0,
         }
     }
 
-    fn insert(
+    fn update_extent(
         &mut self,
-        row: u16,
-        column: u16,
-        value: litchi_core::sheet::CellValue,
-        limits: SourceBackedLimits,
+        rows: u64,
+        columns: u64,
         cell_budget: &mut TextCellBudget,
     ) -> Result<()> {
-        let rows = u64::from(row).saturating_add(1);
-        let columns = u64::from(column).saturating_add(1);
+        let rows = rows.max(1);
+        let columns = columns.max(1);
         let new_rows = self.charged_rows.max(rows);
         let new_columns = self.charged_columns.max(columns);
         let old_extent = self
@@ -909,6 +894,26 @@ impl SourceTextSheet {
             self.charged_rows = new_rows;
             self.charged_columns = new_columns;
         }
+        let max_row = u16::try_from(new_rows.saturating_sub(1)).unwrap_or(u16::MAX);
+        let max_column = u16::try_from(new_columns.saturating_sub(1)).unwrap_or(u16::MAX);
+        self.max_row = self.max_row.max(max_row);
+        self.max_col = self.max_col.max(max_column);
+        Ok(())
+    }
+
+    fn insert(
+        &mut self,
+        row: u16,
+        column: u16,
+        value: litchi_core::sheet::CellValue,
+        limits: SourceBackedLimits,
+        cell_budget: &mut TextCellBudget,
+    ) -> Result<()> {
+        self.update_extent(
+            u64::from(row).saturating_add(1),
+            u64::from(column).saturating_add(1),
+            cell_budget,
+        )?;
         let old_bytes = self
             .cells
             .get(&(row, column))
@@ -964,8 +969,6 @@ impl SourceTextSheet {
 
         let _ = self.cells.insert((row, column), value);
         self.retained_text_bytes = retained;
-        self.max_row = self.max_row.max(row);
-        self.max_col = self.max_col.max(column);
         Ok(())
     }
 }
@@ -1224,7 +1227,7 @@ impl SourceBackedWorkbook {
             {
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
-                let collected = scan_text_sheet(
+                let mut collected = scan_text_sheet(
                     &owner,
                     sheet,
                     &refs,
@@ -1234,12 +1237,10 @@ impl SourceBackedWorkbook {
                     &mut sheet_chain,
                 )
                 .map_err(|source| writer.document_error(source))?;
-                if !collected.has_dimensions {
-                    if collected.charged_rows == 0 {
-                        cell_budget
-                            .charge(1, 1)
-                            .map_err(|source| writer.document_error(source))?;
-                    }
+                if collected.charged_rows == 0 {
+                    collected
+                        .update_extent(1, 1, &mut cell_budget)
+                        .map_err(|source| writer.document_error(source))?;
                 }
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
@@ -3747,22 +3748,11 @@ fn scan_text_sheet(
             0x0200 => {
                 let payload = scan.read_payload(&frame)?;
                 if let Ok(dimensions) = DimensionsRecord::parse(payload) {
-                    if !collected.has_dimensions {
-                        let rows = u64::from(dimensions.last_row.max(1));
-                        let columns = u64::from(dimensions.last_col.max(1));
-                        cell_budget.charge(rows, columns)?;
-                        collected.has_dimensions = true;
-                        collected.charged_rows = rows;
-                        collected.charged_columns = columns;
-                    }
-                    let max_row = dimensions.last_row.saturating_sub(1);
-                    let max_column = dimensions.last_col.saturating_sub(1);
-                    collected.max_row = collected
-                        .max_row
-                        .max(u16::try_from(max_row).unwrap_or(u16::MAX));
-                    collected.max_col = collected
-                        .max_col
-                        .max(u16::try_from(max_column).unwrap_or(u16::MAX));
+                    collected.update_extent(
+                        u64::from(dimensions.last_row),
+                        u64::from(dimensions.last_col),
+                        cell_budget,
+                    )?;
                 }
             },
             0x0006 => {
