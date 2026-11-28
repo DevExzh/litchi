@@ -1,6 +1,7 @@
 //! Inert hyperlinks and event bindings attached to presentation shapes.
 
 use super::media::{validate_bounded_xml_value, validate_href, validate_ncname};
+use super::transition::KnownOrUnknown;
 use super::{Sound, Speed};
 use litchi_core::{Error, Result, xml::escape_xml};
 
@@ -332,6 +333,23 @@ impl EventListener {
             verb: None,
             sound: None,
         })
+    }
+
+    /// Distinguish a known action from an unknown producer action.
+    #[must_use]
+    pub fn action_value(&self) -> KnownOrUnknown<Action> {
+        self.action_unknown
+            .clone()
+            .map(KnownOrUnknown::Unknown)
+            .unwrap_or(KnownOrUnknown::Known(self.action))
+    }
+
+    /// Distinguish an absent speed from an unknown producer speed.
+    #[must_use]
+    pub fn speed_value(&self) -> Option<KnownOrUnknown<Speed>> {
+        self.speed
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.speed_unknown.clone().map(KnownOrUnknown::Unknown))
     }
 
     pub(crate) fn validate(&self) -> Result<()> {

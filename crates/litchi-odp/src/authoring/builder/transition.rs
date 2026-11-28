@@ -70,7 +70,8 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
         transition
             .fade_color
             .as_ref()
-            .map(crate::model::transition::FadeColor::as_str),
+            .map(crate::model::transition::FadeColor::as_str)
+            .or(transition.fade_color_unknown.as_deref()),
     );
     push_optional_attribute(
         &mut output,
@@ -78,7 +79,8 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
         transition
             .duration
             .as_ref()
-            .map(litchi_odf_common::datatype::DurationValue::as_str),
+            .map(litchi_odf_common::datatype::DurationValue::as_str)
+            .or(transition.duration_unknown.as_deref()),
     );
     if let Some(sound) = transition.sound.as_ref() {
         output.push('>');

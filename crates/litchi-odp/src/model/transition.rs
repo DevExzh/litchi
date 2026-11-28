@@ -73,6 +73,13 @@ const TRANSITION_STYLES: &[&str] = &[
     "melt",
 ];
 
+/// A typed value or a bounded producer-specific wire spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownOrUnknown<T> {
+    Known(T),
+    Unknown(Box<str>),
+}
+
 /// Legacy ODF transition trigger behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
@@ -339,7 +346,9 @@ pub struct Transition {
     pub(crate) direction: Option<Direction>,
     pub(crate) direction_unknown: Option<Box<str>>,
     pub(crate) fade_color: Option<FadeColor>,
+    pub(crate) fade_color_unknown: Option<Box<str>>,
     pub(crate) duration: Option<DurationValue>,
+    pub(crate) duration_unknown: Option<Box<str>>,
     pub(crate) sound: Option<Sound>,
 }
 
@@ -354,6 +363,16 @@ impl Transition {
     #[must_use]
     pub fn transition_type(&self) -> Option<Type> {
         self.transition_type
+    }
+
+    /// Distinguish an absent transition type from a producer-specific value.
+    #[must_use]
+    pub fn transition_type_value(&self) -> Option<KnownOrUnknown<Type>> {
+        self.transition_type.map(KnownOrUnknown::Known).or_else(|| {
+            self.transition_type_unknown
+                .clone()
+                .map(KnownOrUnknown::Unknown)
+        })
     }
 
     pub(crate) fn transition_type_lexical(&self) -> Option<&str> {
@@ -385,6 +404,14 @@ impl Transition {
     #[must_use]
     pub fn speed(&self) -> Option<Speed> {
         self.speed
+    }
+
+    /// Distinguish an absent transition speed from a producer-specific value.
+    #[must_use]
+    pub fn speed_value(&self) -> Option<KnownOrUnknown<Speed>> {
+        self.speed
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.speed_unknown.clone().map(KnownOrUnknown::Unknown))
     }
 
     pub(crate) fn speed_lexical(&self) -> Option<&str> {
@@ -430,6 +457,14 @@ impl Transition {
         self.direction
     }
 
+    /// Distinguish an absent direction from a producer-specific value.
+    #[must_use]
+    pub fn direction_value(&self) -> Option<KnownOrUnknown<Direction>> {
+        self.direction
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.direction_unknown.clone().map(KnownOrUnknown::Unknown))
+    }
+
     pub(crate) fn direction_lexical(&self) -> Option<&str> {
         self.direction_unknown
             .as_deref()
@@ -449,18 +484,40 @@ impl Transition {
         self.fade_color.as_ref()
     }
 
+    /// Distinguish an absent fade color from a producer-specific spelling.
+    #[must_use]
+    pub fn fade_color_value(&self) -> Option<KnownOrUnknown<FadeColor>> {
+        self.fade_color
+            .clone()
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.fade_color_unknown.clone().map(KnownOrUnknown::Unknown))
+    }
+
     /// Set the SMIL fade color, validating the ODF color grammar.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_fade_color(&mut self, value: Option<FadeColor>) -> Result<&mut Self> {
         self.fade_color = value;
+        self.fade_color_unknown = None;
         Ok(self)
     }
 
     /// Parse a wire fade-color spelling at the XML boundary.
     pub fn set_fade_color_wire(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
-        self.set_fade_color(value.map(FadeColor::new).transpose()?)
+        let Some(value) = value.map(Into::into) else {
+            self.fade_color = None;
+            self.fade_color_unknown = None;
+            return Ok(self);
+        };
+        match FadeColor::new(value.clone()) {
+            Ok(parsed) => self.set_fade_color(Some(parsed)),
+            Err(_) => {
+                self.fade_color = None;
+                self.fade_color_unknown = Some(preserve_wire(&value)?);
+                Ok(self)
+            },
+        }
     }
 
     /// Automatic slide duration as an XML Schema duration.
@@ -469,24 +526,40 @@ impl Transition {
         self.duration.as_ref()
     }
 
+    /// Distinguish an absent duration from a producer-specific spelling.
+    #[must_use]
+    pub fn duration_value(&self) -> Option<KnownOrUnknown<DurationValue>> {
+        self.duration
+            .clone()
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.duration_unknown.clone().map(KnownOrUnknown::Unknown))
+    }
+
     /// Set the automatic slide duration, validating its complete lexical form.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_duration(&mut self, value: Option<DurationValue>) -> Result<&mut Self> {
         self.duration = value;
+        self.duration_unknown = None;
         Ok(self)
     }
 
     /// Parse a wire XML Schema duration at the XML boundary.
     pub fn set_duration_wire(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
-        let duration = value
-            .map(Into::into)
-            .map(|text| {
-                Duration::decode_exact(&text).map_err(|_| invalid("presentation:duration", &text))
-            })
-            .transpose()?;
-        self.set_duration(duration)
+        let Some(text) = value.map(Into::into) else {
+            self.duration = None;
+            self.duration_unknown = None;
+            return Ok(self);
+        };
+        match Duration::decode_exact(&text) {
+            Ok(parsed) => self.set_duration(Some(parsed)),
+            Err(_) => {
+                self.duration = None;
+                self.duration_unknown = Some(preserve_wire(&text)?);
+                Ok(self)
+            },
+        }
     }
 
     /// Transition sound.
@@ -528,11 +601,14 @@ impl Transition {
             self.direction = parent.direction;
             self.direction_unknown.clone_from(&parent.direction_unknown);
         }
-        if self.fade_color.is_none() {
+        if self.fade_color.is_none() && self.fade_color_unknown.is_none() {
             self.fade_color.clone_from(&parent.fade_color);
+            self.fade_color_unknown
+                .clone_from(&parent.fade_color_unknown);
         }
-        if self.duration.is_none() {
+        if self.duration.is_none() && self.duration_unknown.is_none() {
             self.duration.clone_from(&parent.duration);
+            self.duration_unknown.clone_from(&parent.duration_unknown);
         }
         if self.sound.is_none() {
             self.sound.clone_from(&parent.sound);
@@ -542,6 +618,15 @@ impl Transition {
 
 fn invalid(attribute: &str, value: &str) -> Error {
     Error::InvalidFormat(format!("invalid {attribute} value '{value}'"))
+}
+
+pub(crate) fn preserve_wire(value: &str) -> Result<Box<str>> {
+    if value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err(Error::InvalidFormat(
+            "ODP wire value exceeds its lexical limit".into(),
+        ));
+    }
+    Ok(value.into())
 }
 
 #[cfg(test)]

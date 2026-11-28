@@ -647,7 +647,7 @@ fn resolves_transition_styles_across_package_parts_and_inheritance() {
 
 #[test]
 fn preserves_unknown_transition_values_and_rewrites_them() {
-    let styles = r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"><o:styles><s:style s:name="Vendor" s:family="drawing-page"><s:drawing-page-properties p:transition-type="vendor-type" p:transition-speed="vendor-speed" m:direction="vendor-direction" p:duration="PT2S"/></s:style></o:styles></o:document-styles>"#;
+    let styles = r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"><o:styles><s:style s:name="Vendor" s:family="drawing-page"><s:drawing-page-properties p:transition-type="vendor-type" p:transition-speed="vendor-speed" m:direction="vendor-direction" m:fadeColor="vendor-color" p:duration="vendor-duration"/></s:style></o:styles></o:document-styles>"#;
     let content = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><o:body><o:presentation><d:page d:style-name="Vendor"/></o:presentation></o:body></o:document-content>"#;
     let slides = Parser::parse_slides_with_styles(content, Some(styles)).unwrap();
     let slide = &slides[0];
@@ -655,12 +655,28 @@ fn preserves_unknown_transition_values_and_rewrites_them() {
     assert_eq!(transition.transition_type(), None);
     assert_eq!(transition.speed(), None);
     assert_eq!(transition.direction(), None);
+    assert!(
+        matches!(transition.transition_type_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-type")
+    );
+    assert!(
+        matches!(transition.speed_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-speed")
+    );
+    assert!(
+        matches!(transition.direction_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-direction")
+    );
+    assert!(
+        matches!(transition.fade_color_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-color")
+    );
+    assert!(
+        matches!(transition.duration_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-duration")
+    );
     let mut output = String::new();
     crate::authoring::builder::push_transition_style(&mut output, slide, 0);
     assert!(output.contains("transition-type=\"vendor-type\""));
     assert!(output.contains("transition-speed=\"vendor-speed\""));
     assert!(output.contains("direction=\"vendor-direction\""));
-    assert!(output.contains("duration=\"PT2S\""));
+    assert!(output.contains("fadeColor=\"vendor-color\""));
+    assert!(output.contains("duration=\"vendor-duration\""));
 }
 
 #[test]
@@ -848,6 +864,12 @@ fn preserves_unknown_presentation_event_values() {
     };
     assert_eq!(action.action_unknown.as_deref(), Some("vendor-action"));
     assert_eq!(action.speed_unknown.as_deref(), Some("vendor-speed"));
+    assert!(
+        matches!(action.action_value(), crate::model::transition::KnownOrUnknown::Unknown(value) if value.as_ref() == "vendor-action")
+    );
+    assert!(
+        matches!(action.speed_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-speed")
+    );
     let mut output = String::new();
     crate::model::action::write_event_listeners(
         &mut output,
