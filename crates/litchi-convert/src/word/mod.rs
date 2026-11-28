@@ -17,7 +17,7 @@ use litchi_core::FileFormat;
 
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
-use crate::report::{Converted, Recorder};
+use crate::report::{Category, Converted, Location, Reason, Recorder, Story};
 
 fn bounded_usize(value: u64) -> Result<usize> {
     usize::try_from(value).map_err(|_| {
@@ -108,27 +108,38 @@ fn audit_compose_shape(
     let (target, notices) = litchi_docx::compose::read(package)
         .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
+    for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
+        record_text_loss(
+            story,
+            compose_story_text(source, story),
+            compose_story_text(&target, story),
+            recorder,
+        )?;
+    }
+    let source_header = compose_header_footer_text(source);
+    let target_header = compose_header_footer_text(&target);
+    record_text_loss(Story::Header, source_header, target_header, recorder)?;
     if target.sections.len() < source.sections.len() {
         recorder.degraded(
-            crate::report::Category::Sections,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::Sections,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     if target.footnotes.len() < source.footnotes.len()
         || target.endnotes.len() < source.endnotes.len()
     {
         recorder.degraded(
-            crate::report::Category::FootnotesEndnotes,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::FootnotesEndnotes,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     if target.comments.len() < source.comments.len() {
         recorder.degraded(
-            crate::report::Category::Comments,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::Comments,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     Ok(())
@@ -140,30 +151,157 @@ fn audit_doc_shape(
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     let document = package.document();
+    for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
+        let source_len = compose_story_text(source, story);
+        let target_story = match story {
+            Story::Main => litchi_doc::body_text::Story::Main,
+            Story::Footnote => litchi_doc::body_text::Story::Footnote,
+            Story::Endnote => litchi_doc::body_text::Story::Endnote,
+            Story::Comment => litchi_doc::body_text::Story::Comment,
+            _ => continue,
+        };
+        record_text_loss(
+            story,
+            source_len,
+            doc_story_text(&document, target_story),
+            recorder,
+        )?;
+    }
+    record_text_loss(
+        Story::Header,
+        compose_header_footer_text(source),
+        doc_story_text(&document, litchi_doc::body_text::Story::Header),
+        recorder,
+    )?;
     if document.sections().len() < source.sections.len() {
         recorder.degraded(
-            crate::report::Category::Sections,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::Sections,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     if document.footnote_count() + document.endnote_count()
         < source.footnotes.len() + source.endnotes.len()
     {
         recorder.degraded(
-            crate::report::Category::FootnotesEndnotes,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::FootnotesEndnotes,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     if document.comment_count() < source.comments.len() {
         recorder.degraded(
-            crate::report::Category::Comments,
-            crate::report::Location::Document,
-            crate::report::Reason::NotRepresentable,
+            Category::Comments,
+            Location::Document,
+            Reason::NotRepresentable,
         )?;
     }
     Ok(())
+}
+
+fn record_text_loss(
+    story: Story,
+    source: usize,
+    target: usize,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    if source > target && source - target > 2 {
+        recorder.degraded(
+            Category::Text,
+            Location::Paragraph { story, index: 0 },
+            Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
+}
+
+fn compose_story_text(document: &model::Document, story: Story) -> usize {
+    let blocks = match story {
+        Story::Main => &document.body,
+        Story::Footnote => {
+            return document
+                .footnotes
+                .iter()
+                .map(|n| compose_blocks_text(&n.blocks))
+                .sum();
+        },
+        Story::Endnote => {
+            return document
+                .endnotes
+                .iter()
+                .map(|n| compose_blocks_text(&n.blocks))
+                .sum();
+        },
+        Story::Comment => {
+            return document
+                .comments
+                .iter()
+                .map(|n| compose_blocks_text(&n.blocks))
+                .sum();
+        },
+        _ => return 0,
+    };
+    compose_blocks_text(blocks)
+}
+
+fn compose_header_footer_text(document: &model::Document) -> usize {
+    document
+        .sections
+        .iter()
+        .map(|section| {
+            [&section.headers, &section.footers]
+                .into_iter()
+                .map(|set| {
+                    [&set.default, &set.first, &set.even]
+                        .into_iter()
+                        .flatten()
+                        .map(|blocks| compose_blocks_text(blocks))
+                        .sum::<usize>()
+                })
+                .sum::<usize>()
+        })
+        .sum::<usize>()
+}
+
+fn compose_blocks_text(blocks: &[model::Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            model::Block::Paragraph(paragraph) => paragraph
+                .inlines
+                .iter()
+                .map(|inline| match inline {
+                    model::Inline::Text { text, .. }
+                    | model::Inline::FieldCode { code: text, .. } => text.encode_utf16().count(),
+                    model::Inline::Symbol { .. }
+                    | model::Inline::Tab(_)
+                    | model::Inline::Break { .. } => 1,
+                    model::Inline::Equation { .. } => 1,
+                    model::Inline::TextBox { text, .. } => text.encode_utf16().count(),
+                    _ => 0,
+                })
+                .sum::<usize>(),
+            model::Block::Table(table) => table
+                .rows
+                .iter()
+                .flat_map(|row| row.cells.iter())
+                .map(|cell| compose_blocks_text(&cell.blocks))
+                .sum::<usize>(),
+        })
+        .sum()
+}
+
+fn doc_story_text(document: &litchi_doc::Document, story: litchi_doc::body_text::Story) -> usize {
+    document
+        .story_paragraphs(story)
+        .map(|paragraphs| {
+            paragraphs
+                .iter()
+                .filter_map(|p| p.text().ok())
+                .map(|text| text.encode_utf16().count())
+                .sum::<usize>()
+        })
+        .unwrap_or(0)
 }
 
 /// Re-encodes every picture a DOCX package cannot hold, or empties it so
@@ -171,7 +309,7 @@ fn audit_doc_shape(
 fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -> Result<()> {
     for (index, image) in document.images.iter_mut().enumerate() {
         let kind = bridge::report_kind(image.kind);
-        let location = crate::report::Location::Image { index };
+        let location = Location::Image { index };
         let prepared = crate::shared::image::prepare(
             &image.bytes,
             kind,
