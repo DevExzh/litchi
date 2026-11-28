@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::error::{Error, LeafError, Result};
+use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
@@ -174,7 +174,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         },
     ];
     opc::build(parts, &package_rels)
-        .map_err(|error| Error::write(FileFormat::Xlsx, LeafError::Opc(error)))
+        .map_err(|error| Error::write(FileFormat::Xlsx, litchi_core::Error::from(error)))
 }
 
 /// The shared string table, deduplicated.

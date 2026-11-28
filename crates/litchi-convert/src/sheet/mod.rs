@@ -6,6 +6,7 @@
 
 mod formula;
 mod model;
+mod names;
 mod numfmt;
 mod opc;
 mod xls;
@@ -44,7 +45,8 @@ pub fn xls_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xls::read::read(source, &mut recorder)?;
+    let mut workbook = xls::read::read(source, &mut recorder)?;
+    names::sanitize(&mut workbook, &mut recorder)?;
     let package = xlsb::write::write(&workbook, &mut recorder)?;
     Ok(recorder.finish(package))
 }

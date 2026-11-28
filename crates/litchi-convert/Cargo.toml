@@ -14,6 +14,7 @@ default = []
 word = ["dep:litchi-doc", "dep:litchi-docx"]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = [
+    "dep:flate2",
     "dep:litchi-ole-common",
     "dep:litchi-sheet",
     "dep:litchi-xls",
@@ -24,6 +25,7 @@ sheet = [
 slide = ["dep:litchi-ppt", "dep:litchi-pptx"]
 
 [dependencies]
+flate2          = { workspace = true, optional = true }
 image           = { workspace = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }

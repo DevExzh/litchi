@@ -1,8 +1,6 @@
 //! Assembling OPC packages from authored parts, and XML text helpers shared
 //! by the XLSX and XLSB writers.
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
-
 /// One relationship of a part or of the package.
 #[derive(Debug, Clone)]
 pub(crate) struct Rel {
@@ -49,33 +47,153 @@ pub(crate) const CT_CORE: &str = "application/vnd.openxmlformats-package.core-pr
 pub(crate) const CT_APP: &str =
     "application/vnd.openxmlformats-officedocument.extended-properties+xml";
 
-/// Builds the package bytes.
-pub(crate) fn build(
-    parts: Vec<PartSpec>,
-    package_rels: &[Rel],
-) -> Result<Vec<u8>, litchi_opc::OpcError> {
-    let mut package = OpcPackage::new();
-    for spec in parts {
-        let mut part = BlobPart::new(
-            PackURI::new(spec.name).map_err(litchi_opc::OpcError::InvalidPackUri)?,
-            spec.content_type.to_owned(),
-            spec.data,
-        );
-        for rel in spec.rels {
-            part.rels_mut()
-                .add_relationship(rel.kind.to_owned(), rel.target, rel.id, rel.external);
+/// Builds the package bytes: the parts, their relationship parts and the
+/// content-type manifest, deflated into a ZIP archive.
+///
+/// The writer assembles the archive itself rather than through
+/// `litchi-opc`, whose authored-XML audit bounds attributes per part well
+/// below what a large worksheet holds; the result is reopened with the
+/// target leaf crate, which validates it.
+pub(crate) fn build(parts: Vec<PartSpec>, package_rels: &[Rel]) -> std::io::Result<Vec<u8>> {
+    let mut manifest = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types \
+         xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    );
+    for part in &parts {
+        manifest.push_str(&format!(
+            "<Override PartName=\"{}\" ContentType=\"{}\"/>",
+            escape(&part.name),
+            part.content_type
+        ));
+    }
+    manifest.push_str("</Types>");
+    let mut zip = Zip::default();
+    zip.add("[Content_Types].xml", manifest.as_bytes())?;
+    zip.add("_rels/.rels", rels_xml(package_rels).as_bytes())?;
+    for part in &parts {
+        let name = part.name.trim_start_matches('/');
+        zip.add(name, &part.data)?;
+        if !part.rels.is_empty() {
+            let (folder, file) = name.rsplit_once('/').unwrap_or(("", name));
+            let rels_name = if folder.is_empty() {
+                format!("_rels/{file}.rels")
+            } else {
+                format!("{folder}/_rels/{file}.rels")
+            };
+            zip.add(&rels_name, rels_xml(&part.rels).as_bytes())?;
         }
-        package.add_part(Box::new(part));
     }
-    for rel in package_rels {
-        package.rels_mut().add_relationship(
-            rel.kind.to_owned(),
-            rel.target.clone(),
-            rel.id.clone(),
-            rel.external,
-        );
+    zip.finish()
+}
+
+fn rels_xml(rels: &[Rel]) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships \
+         xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    for rel in rels {
+        xml.push_str(&format!(
+            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"{}/>",
+            escape(&rel.id),
+            rel.kind,
+            escape(&rel.target),
+            if rel.external {
+                " TargetMode=\"External\""
+            } else {
+                ""
+            }
+        ));
     }
-    litchi_opc::PackageWriter::to_bytes(&package)
+    xml.push_str("</Relationships>");
+    xml
+}
+
+/// A minimal ZIP writer: deflated entries, no ZIP64.
+#[derive(Default)]
+struct Zip {
+    data: Vec<u8>,
+    central: Vec<u8>,
+    count: u16,
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for byte in data {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+impl Zip {
+    fn add(&mut self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let too_large = || std::io::Error::other("the package exceeds the ZIP32 limits");
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(data)?;
+        let compressed = encoder.finish()?;
+        let crc = crc32(data);
+        let offset = u32::try_from(self.data.len()).map_err(|_| too_large())?;
+        let size = u32::try_from(data.len()).map_err(|_| too_large())?;
+        let packed = u32::try_from(compressed.len()).map_err(|_| too_large())?;
+        let name_length = u16::try_from(name.len()).map_err(|_| too_large())?;
+        let mut header = Vec::with_capacity(30 + name.len());
+        header.extend_from_slice(&0x0403_4B50_u32.to_le_bytes());
+        header.extend_from_slice(&20_u16.to_le_bytes());
+        header.extend_from_slice(&0_u16.to_le_bytes());
+        header.extend_from_slice(&8_u16.to_le_bytes());
+        header.extend_from_slice(&0_u16.to_le_bytes());
+        header.extend_from_slice(&0x0021_u16.to_le_bytes());
+        header.extend_from_slice(&crc.to_le_bytes());
+        header.extend_from_slice(&packed.to_le_bytes());
+        header.extend_from_slice(&size.to_le_bytes());
+        header.extend_from_slice(&name_length.to_le_bytes());
+        header.extend_from_slice(&0_u16.to_le_bytes());
+        header.extend_from_slice(name.as_bytes());
+        self.data.extend_from_slice(&header);
+        self.data.extend_from_slice(&compressed);
+        let central = &mut self.central;
+        central.extend_from_slice(&0x0201_4B50_u32.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&8_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0x0021_u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&packed.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&name_length.to_le_bytes());
+        // Extra and comment lengths, disk, internal attributes.
+        central.extend_from_slice(&[0; 8]);
+        // External attributes.
+        central.extend_from_slice(&0_u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+        self.count = self.count.checked_add(1).ok_or_else(too_large)?;
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<Vec<u8>> {
+        let too_large = || std::io::Error::other("the package exceeds the ZIP32 limits");
+        let offset = u32::try_from(self.data.len()).map_err(|_| too_large())?;
+        let size = u32::try_from(self.central.len()).map_err(|_| too_large())?;
+        self.data.extend_from_slice(&self.central);
+        self.data.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
+        self.data.extend_from_slice(&[0; 4]);
+        self.data.extend_from_slice(&self.count.to_le_bytes());
+        self.data.extend_from_slice(&self.count.to_le_bytes());
+        self.data.extend_from_slice(&size.to_le_bytes());
+        self.data.extend_from_slice(&offset.to_le_bytes());
+        self.data.extend_from_slice(&0_u16.to_le_bytes());
+        Ok(self.data)
+    }
 }
 
 /// Escapes text for an XML element or attribute, dropping characters XML

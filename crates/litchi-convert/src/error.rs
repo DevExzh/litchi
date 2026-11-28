@@ -74,9 +74,6 @@ pub enum LeafError {
     /// An error assembling a compound file.
     #[error(transparent)]
     Cfb(#[from] litchi_cfb::OleError),
-    /// An error assembling an OPC package.
-    #[error(transparent)]
-    Opc(#[from] litchi_opc::OpcError),
     /// A shared Litchi error (image codec, I/O or parsing helpers).
     #[error(transparent)]
     Core(#[from] litchi_core::Error),

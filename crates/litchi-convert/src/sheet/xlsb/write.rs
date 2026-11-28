@@ -40,6 +40,9 @@ fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
     text::print(&expr)
 }
 
+/// The most cells whose formats are applied per sheet.
+const MAX_FORMATTED_CELLS: usize = 20_000;
+
 fn write_error(error: litchi_xlsb::package::error::Error) -> Error {
     Error::write(FileFormat::Xlsb, error)
 }
@@ -395,9 +398,22 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         )?;
     }
     let mut package = builder.build().map_err(write_error)?;
-    // Cell formats.
+    // Cell formats. The package edit applies one cell at a time; past a
+    // ceiling the formats are reported instead of applied.
     for (sheet_index, cells) in styled.iter().enumerate() {
         if cells.is_empty() {
+            continue;
+        }
+        if cells.len() > MAX_FORMATTED_CELLS {
+            recorder.degraded(
+                Category::CellStyles,
+                Location::Sheet { sheet: sheet_index },
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::CellFormats,
+                    value: cells.len() as u64,
+                    maximum: MAX_FORMATTED_CELLS as u64,
+                },
+            )?;
             continue;
         }
         let Some(mut edit) = package
