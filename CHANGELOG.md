@@ -15,6 +15,13 @@ This section covers all changes since 0.0.1, including work that reached
 
 ### Added
 
+- **Typed Python package.** `litchi_py` is a package with strict stubs that
+  pass `mypy --strict`, pyright strict and `mypy.stubtest`: `enum.Enum`
+  classes for every closed vocabulary, `Path` and `Selector` values with
+  builders, `TypedDict` types for node views, capability reports, schemas,
+  view JSON, validation reports and batch items, typed result classes, a
+  generic `Commit[T]`, and an `ElementKind` enum, property-key literals and
+  per-kind property types generated from the registry.
 - **Unified API.** `litchi::open`, `open_bytes`, `open_with` and
   `open_bytes_with` detect the format from the content and return one `File`
   for 21 formats: DOC, DOCX, RTF, ODT, OTH and ODM documents; PPT, PPTX and ODP
@@ -189,9 +196,19 @@ This section covers all changes since 0.0.1, including work that reached
   `OleFileLimits`, OPC packages with `SourceLimits`, and each format crate has
   source and semantic limits built through checked builders. A limit error
   names the limit, the observed value and the maximum.
-- **Breaking:** The Python package `litchi-py` requires Python 3.9 or later.
-  Its `Document`, `Presentation` and `Workbook` classes remain for reading;
-  edits and path queries go through `File`.
+- **Breaking:** The Python package `litchi-py` requires Python 3.10 or later
+  and is built for the stable ABI of Python 3.10 (`abi3-py310`). Its
+  `Document`, `Presentation` and `Workbook` classes remain for reading; edits
+  and path queries go through `File`.
+- **Breaking:** Python arguments from a closed vocabulary take enum members
+  only: `FileFormat` (`create`, `schema`), `ViewMode` (`File.view`),
+  `BatchMode`, `CsvEncoding`, `MissingPolicy`, `PageNumbers`, `PartType`,
+  `RawAction`, and `ElementKind` for `add`. Text is converted explicitly with
+  each enum's `parse`. `LitchiError.code` is an `ErrorCode` member, `add`
+  returns a `Path`, batch results and the summaries of `import_csv`, `merge`,
+  `refresh`, `evaluate`, `recalculate`, `parts`, `add_part` and `raw_set` are
+  classes with typed attributes, and props are dicts only (the
+  `["key=value"]` list form remains in batch JSON).
 - Markdown conversion works on any document or presentation opened with
   `litchi::open` and refuses content Markdown cannot represent instead of
   dropping it.
