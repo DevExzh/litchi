@@ -157,6 +157,12 @@ pub enum Inline {
         latex: String,
         props: RunProps,
     },
+    /// Text extracted from a drawing text box.
+    TextBox {
+        text: String,
+        floating: Option<Floating>,
+        props: RunProps,
+    },
 }
 
 /// A break kind.

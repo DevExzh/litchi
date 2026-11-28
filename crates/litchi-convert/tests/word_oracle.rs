@@ -41,7 +41,7 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
     (
         "word-vector-diagram",
         "body",
-        "drawing text boxes are not converted yet (reported as a dropped shape)",
+        "drawing text is flattened into the DOC story while vector shapes remain bounded findings",
     ),
     (
         "word-vector-diagram",
@@ -56,7 +56,7 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
     (
         "word-visual-objects",
         "body",
-        "drawing text boxes are not converted yet (reported as a dropped shape)",
+        "text-box content is flattened into the DOC story while the surrounding drawing is reported",
     ),
     (
         "word-visual-objects",
@@ -137,6 +137,11 @@ const EXPECTED_DOCX_TO_DOC: &[(&str, &str, &str)] = &[
     ),
     (
         "word-vector-diagram",
+        "body",
+        "drawing text is flattened into the DOC story while vector shapes remain bounded findings",
+    ),
+    (
+        "word-vector-diagram",
         "fields",
         "Office stores the drawing behind a SHAPE field; drawings are reported as dropped",
     ),
@@ -144,6 +149,11 @@ const EXPECTED_DOCX_TO_DOC: &[(&str, &str, &str)] = &[
         "word-vector-diagram",
         "images",
         "DrawingML shapes and SmartArt are dropped with findings",
+    ),
+    (
+        "word-visual-objects",
+        "body",
+        "text-box content is flattened into the DOC story while the surrounding drawing is reported",
     ),
     (
         "word-visual-objects",

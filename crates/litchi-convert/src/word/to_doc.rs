@@ -568,6 +568,7 @@ impl Writer<'_, '_, '_> {
                         | Inline::Tab(_)
                         | Inline::Picture(_)
                         | Inline::Equation { .. }
+                        | Inline::TextBox { .. }
                 )
             });
             let _ = count;
@@ -728,6 +729,10 @@ impl Writer<'_, '_, '_> {
                         },
                     }
                     continue;
+                },
+                Inline::TextBox { text, props, .. } => {
+                    self.loss_once(Category::Shapes, location, Reason::FlattenedToText)?;
+                    (text.clone(), props, false)
                 },
                 Inline::Equation { latex, .. } => {
                     if main {
@@ -1397,6 +1402,9 @@ fn collect_text(blocks: &[Block], out: &mut Vec<String>) {
                         },
                         Inline::Equation { latex, .. } if !in_code.iter().any(|code| *code) => {
                             text.push_str(latex)
+                        },
+                        Inline::TextBox { text: run, .. } if !in_code.iter().any(|code| *code) => {
+                            text.push_str(run)
                         },
                         Inline::Tab(_) if !in_code.iter().any(|code| *code) => text.push('\t'),
                         _ => {},

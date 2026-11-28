@@ -968,6 +968,14 @@ impl Reader<'_, '_> {
                     .unwrap_or(914_400)
             };
             let data = frame.find("graphicData");
+            if let Some(textbox) = frame.find("txbxContent") {
+                inlines.push(Inline::TextBox {
+                    text: textbox.text(),
+                    floating: anchored.then(|| anchor(frame)),
+                    props: props.clone(),
+                });
+                continue;
+            }
             let blip = data.and_then(|data| data.find("blip"));
             let Some(embed) = blip.and_then(|blip| blip.attr("r:embed")) else {
                 let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();

@@ -276,6 +276,14 @@ impl StoryWriter<'_, '_, '_> {
             },
             Inline::Picture(picture) => self.picture(xml, picture)?,
             Inline::Equation { latex, props } => self.equation(xml, latex, props)?,
+            Inline::TextBox { text, props, .. } => {
+                self.writer.recorder.degraded(
+                    crate::compose::Aspect::Shapes,
+                    self.location(),
+                    crate::compose::Cause::Flattened,
+                )?;
+                self.simple_run(xml, props, &|xml| xml.element("w:t", &[], text))?;
+            },
         }
         Ok(())
     }
@@ -515,7 +523,8 @@ fn hyperlink_at(inlines: &[Inline], start: usize) -> Option<(HyperlinkTarget, &[
             | Inline::SoftHyphen(_)
             | Inline::Symbol { .. }
             | Inline::Picture(_)
-            | Inline::Equation { .. } => end += 1,
+            | Inline::Equation { .. }
+            | Inline::TextBox { .. } => end += 1,
             _ => return None,
         }
     }

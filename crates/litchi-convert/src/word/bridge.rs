@@ -108,6 +108,7 @@ pub(crate) fn count(document: &Document, recorder: &mut Recorder<'_>) {
                             Inline::BookmarkStart { .. } => Category::Bookmarks,
                             Inline::Picture(_) => Category::Images,
                             Inline::Equation { .. } => Category::Equations,
+                            Inline::TextBox { .. } => Category::Shapes,
                             _ => continue,
                         };
                         recorder.converted(category, 1);
