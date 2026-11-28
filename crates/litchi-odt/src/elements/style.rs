@@ -3,9 +3,9 @@
 //! This module provides comprehensive support for ODF style definitions,
 //! including parsing, inheritance, and property resolution.
 
-use litchi_odf_common::value::InvalidValue;
 use super::element::{Element, ElementBase, try_owned_string};
 use litchi_core::{Error, Result};
+use litchi_odf_common::value::InvalidValue;
 use std::borrow::Cow;
 use std::collections::HashMap;
 

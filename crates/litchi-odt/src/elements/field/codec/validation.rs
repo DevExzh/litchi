@@ -91,7 +91,10 @@ pub(super) fn validate_database_field(field: DatabaseField) -> Result<DatabaseFi
     if field.number_letter_sync.is_some()
         && !matches!(
             field.number_format,
-            Some(crate::line_numbering::Format::LowerAlpha | crate::line_numbering::Format::UpperAlpha)
+            Some(
+                crate::line_numbering::Format::LowerAlpha
+                    | crate::line_numbering::Format::UpperAlpha
+            )
         )
     {
         return Err(Error::InvalidFormat(
