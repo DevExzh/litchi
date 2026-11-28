@@ -65,10 +65,24 @@ impl<'a> TextOutputOptions<'a> {
         self.paragraph_separator
     }
 
+    /// Return a policy with a different paragraph separator.
+    #[must_use]
+    pub const fn with_paragraph_separator(mut self, separator: &'a str) -> Self {
+        self.paragraph_separator = separator;
+        self
+    }
+
     /// Separator between emitted slides.
     #[must_use]
     pub const fn slide_separator(self) -> &'a str {
         self.slide_separator
+    }
+
+    /// Return a policy with a different slide separator.
+    #[must_use]
+    pub const fn with_slide_separator(mut self, separator: &'a str) -> Self {
+        self.slide_separator = separator;
+        self
     }
 
     /// Maximum number of bytes that may be written.

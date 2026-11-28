@@ -124,7 +124,8 @@ fn main() -> litchi::Result<()> {
     file.text_to(
         &mut output,
         litchi::common::TextOutputOptions::new("\n", "\n", 1_048_576, 10_000),
-    )?;
+    )
+    .map_err(|error| litchi::Error::new(litchi::Code::IoError, error.to_string()))?;
     Ok(())
 }
 ```

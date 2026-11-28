@@ -188,6 +188,24 @@ impl<'a> WorkbookView<'a> {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<crate::Error>> {
+        #[cfg(feature = "numbers")]
+        if let Inner::Numbers { package, .. } = self.0 {
+            let mut writer = SequentialTextWriter::new(output, options);
+            let mut failure = None;
+            package.workbook_ref().for_each_plain_text_line(|line| {
+                match writer.write_object(TextObjectKind::Paragraph, line) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        failure = Some(error);
+                        false
+                    },
+                }
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            return Ok(writer.finish());
+        }
         #[cfg(feature = "xls")]
         if let Inner::Xls(xls) = self.0 {
             return xls.write_text_to(output, options);

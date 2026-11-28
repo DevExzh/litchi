@@ -259,6 +259,19 @@ impl<'a> PresentationView<'a> {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        #[cfg(feature = "pptx")]
+        #[allow(irrefutable_let_patterns)]
+        if let Inner::Pptx(pptx) = self.0 {
+            return pptx.write_text_to(output, options);
+        }
+        #[cfg(feature = "keynote")]
+        if let Inner::Keynote { package, .. } = self.0 {
+            let mut writer = SequentialTextWriter::new(output, options);
+            for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
+                writer.write_object(TextObjectKind::Slide, &slide.plain_text())?;
+            }
+            return Ok(writer.finish());
+        }
         let mut writer = SequentialTextWriter::new(output, options);
         let slides = self
             .slides_iter()
