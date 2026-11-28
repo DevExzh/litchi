@@ -1541,7 +1541,7 @@ fn collect_chart_graph(source: &Workbook, root: PackURI) -> Result<ChartGraph> {
 /// relationship type or by the target's declared content type.
 ///
 /// The content type is package metadata, so it is read without decoding the
-/// target (ADR 0030). A calculation chain whose payload fails to decode is
+/// target. A calculation chain whose payload fails to decode is
 /// still one. Deciding it by decoding would read it as "not a calculation
 /// chain" and let the walk continue into a workbook-global part.
 fn targets_calculation_chain(

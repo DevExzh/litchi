@@ -43,7 +43,7 @@ fn selected_record_shared_string_index(record: &SelectedRecord) -> Option<u32> {
 ///
 /// The selected-cell scan stops at the event that settles an ineligible
 /// verdict, so from that event on the reader that owns this worksheet's
-/// mandatory validation and its first typed error (ADR 0005) is the
+/// mandatory validation and its first typed error is the
 /// materialized parser the caller is required to fall back to. Tests that used
 /// to pin a post-mark refusal raised by the scan pin the materialized parser's
 /// answer instead, which is what the public read now returns.

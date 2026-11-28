@@ -1,22 +1,25 @@
 # ODC Feature Matrix
 
-Feature checklist for packaged and flat OpenDocument charts. ✅ Supported · 🟡 Partial ·
-❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| ODC package snapshot | ✅ | ✅ | ✅ | |
-| Flat ODC snapshot | ✅ | ✅ | ✅ | |
-| Namespace-aware chart tree | ✅ | ✅ | ❌ | An opened tree cannot be written back |
-| Typed chart views | 🟡 | 🟡 | N/A | Full typed definition only for lossless crate-authored charts |
-| Fresh chart definition | 🟡 | N/A | 🟡 | |
-| Compact XML | ✅ | N/A | ✅ | |
-| Extensions and unknown XML | 🟡 | ✅ | 🟡 | Retained; no lossless edit round trip |
-| Styles, metadata, and resources | 🟡 | 🟡 | 🟡 | Typed subset of chart properties |
-| Existing-chart edits and patches | ✅ | ✅ | ✅ | |
-| Formula and range handling | 🟡 | 🟡 | 🟡 | Validated, never evaluated or refreshed |
-| Rendering and layout | ❌ | ❌ | ❌ | |
-| Encryption, signatures, protection | 🟡 | 🟡 | ❌ | Inventory only; changed signed or encrypted charts refused |
-| Resource limits | ✅ | ✅ | ✅ | |
-| Test evidence | ✅ | N/A | N/A | |
-| Permanent non-execution boundary | ✅ | N/A | N/A | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| ODC package snapshot | ✅ | ✅ | ✅ |
+| Flat ODC snapshot | ✅ | ✅ | ✅ |
+| Namespace-aware chart tree | ✅ | ✅ | N/A |
+| Writing an opened chart tree back | ❌ | N/A | ❌ |
+| Typed chart views of opened charts | 🟡 | 🟡 | N/A |
+| Full typed definition of lossless crate-authored charts | ✅ | ✅ | N/A |
+| Fresh chart definition | 🟡 | N/A | 🟡 |
+| Compact XML | ✅ | N/A | ✅ |
+| Extension and unknown XML retention | 🟡 | ✅ | 🟡 |
+| Lossless edit round trip of extensions and unknown XML | ❌ | N/A | ❌ |
+| Styles, metadata, and resources | 🟡 | 🟡 | 🟡 |
+| Existing-chart edits and patches | ✅ | ✅ | ✅ |
+| Formula and range validation | 🟡 | 🟡 | 🟡 |
+| Formula evaluation and data refresh | ❌ | ❌ | ❌ |
+| Rendering and layout | ❌ | ❌ | ❌ |
+| Encryption, signature, and protection inventory | 🟡 | 🟡 | N/A |
+| Edits to signed or encrypted charts | ❌ | N/A | ❌ |
+| Resource limits | ✅ | ✅ | ✅ |
+| Script and macro execution | ❌ | N/A | N/A |

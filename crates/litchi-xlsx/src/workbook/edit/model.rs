@@ -2537,7 +2537,7 @@ pub(super) fn validate_svg_final_removals(
     }
     let mut total_part_bytes = 0u64;
     // The per-part and aggregate ceilings are charged against inflated bytes,
-    // so this census decodes every payload (ADR 0030). It runs only for a
+    // so this census decodes every payload. It runs only for a
     // transaction that carries SVG lifecycle changes.
     for part in package.try_iter_parts() {
         let part = part?;
@@ -2668,7 +2668,7 @@ pub(super) fn validate_svg_final_removals(
     }
     for target in targets.values() {
         // Only `PartNotFound` proves a removed target absent; any other
-        // refusal propagates rather than passing as absence (ADR 0030).
+        // refusal propagates rather than passing as absence.
         match package.get_part(target) {
             Ok(_) => {
                 return Err(Error::PatchConflict {
@@ -3124,7 +3124,7 @@ impl Patch {
             });
         }
         // An empty patch returns the source, a signed one included; a changed
-        // one refuses a signed workbook (ADR 0006).
+        // one refuses a signed workbook.
         ensure_unsigned(workbook)?;
         if !self.svg_final_guards.is_empty() {
             super::svg_lifecycle::validate_before_guards(workbook, &self.svg_final_guards)?;

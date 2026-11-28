@@ -46,7 +46,7 @@ CHUNKED="python3 $S/chunked_cargo_tests.py"
 FEATURES=$(python3 -c 'import tomllib;f=tomllib.load(open("crates/litchi-ops/Cargo.toml","rb"))["features"];print(",".join(k for k in f if k not in ("default","encryption")))')
 SUBS=("" xlsx pptx docx xls xlsb doc ppt rtf odt ods odp oth odm odg odc odi odb odf-formula pages keynote numbers)
 LEAF="-p litchi-docx -p litchi-pptx -p litchi-xlsx -p litchi-xlsb -p litchi-doc -p litchi-xls -p litchi-ppt -p litchi-rtf -p litchi-odt -p litchi-odp -p litchi-opc -p xml-minifier -p litchi-drawingml -p litchi-spreadsheet-drawing -p litchi-keynote -p litchi-pages -p litchi-numbers -p litchi-numbers-wire -p litchi-iwa-text-wire"
-TOOL_MODULES="tools.test_check_api_glossary tools.test_api_debt_inventory tools.test_validate_api_disposition tools.test_final_api_inventory tools.test_raw_api_coverage tools.test_officecli_corpus tools.test_officecli_capability_delta tools.test_no_3rdparty_references tools.test_check_crate_boundaries tools.test_non_iwork_gate tools.test_check_iwork_leaf_public_api tools.test_gate_runner"
+TOOL_MODULES="tools.test_check_api_glossary tools.test_api_debt_inventory tools.test_validate_api_disposition tools.test_final_api_inventory tools.test_raw_api_coverage tools.test_officecli_corpus tools.test_officecli_capability_delta tools.test_no_3rdparty_references tools.test_check_crate_boundaries tools.test_non_iwork_gate tools.test_check_iwork_leaf_public_api tools.test_gate_runner tools.test_check_docs_policy"
 # Every crates/*/fuzz workspace has a tracked Cargo.lock; all are checked --locked.
 FUZZ='set -e; export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/fuzz"
 for m in crates/*/fuzz/Cargo.toml; do echo "+ check $m"; cargo check -q --locked --manifest-path "$m" --bins; done
@@ -84,7 +84,7 @@ row golden-clean 'test -z "$(git status --short | grep -v "^[AMDR] ")"'
 row native-resave-check "cd tools/native-resave && cargo check --locked --all-targets"
 row api-glossary 'RUSTC_BOOTSTRAP=1 python3 tools/check_api_glossary.py --target-dir "$CARGO_TARGET_DIR"'
 row iwork-leaf-api "python3 -m unittest tools.test_check_iwork_leaf_public_api"
-row tooling-unit "python3 -m unittest $TOOL_MODULES"
+row tooling-unit "python3 -m unittest $TOOL_MODULES && python3 tools/check_docs_policy.py"
 row crate-boundaries "python3 tools/check_crate_boundaries.py"
 row non-iwork-gate "python3 tools/non_iwork_gate.py verify"
 row corpus-dispositions "python3 tools/officecli_capability_delta.py --check && python3 tools/officecli_corpus.py --check"

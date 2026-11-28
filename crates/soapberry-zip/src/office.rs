@@ -1073,8 +1073,8 @@ struct StrictLayoutProven {
 ///    header.
 ///
 /// The verdict is a function of the archive bytes and the target alone. It
-/// does not depend on what this reader read earlier, which is what an accepted
-/// ADR 0005 requires of anything a cache participates in.
+/// does not depend on what this reader read earlier, so a cache can take part
+/// in it safely.
 fn prove_target_scoped_strict_layout<Wayfinder, Validate, Bound, Resolve>(
     layout_len: usize,
     wayfinder_at: Wayfinder,

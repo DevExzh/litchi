@@ -1736,11 +1736,25 @@ impl<'xml> Parser<'xml> {
                     }
                 },
                 Event::Comment(_) | Event::PI(_) => self.mark_opaque(),
-                Event::DocType(_) | Event::GeneralRef(_) => {
+                Event::DocType(_) => {
                     return Err(Error::InvalidStructure(
-                        "ODS content-validation inspection rejects DTDs and entity references"
-                            .to_string(),
+                        "ODS content-validation inspection rejects DTDs".to_string(),
                     ));
+                },
+                Event::GeneralRef(reference) => {
+                    // A predefined entity or character reference is character
+                    // data, handled like text; an undeclared entity is an error.
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)
+                        .map_err(|error| Error::InvalidXml(error.to_string()))?;
+                    if self.stack.is_empty() {
+                        if !character.is_whitespace() {
+                            return Err(Error::InvalidStructure(
+                                "ODS content-validation XML has text outside its root".to_string(),
+                            ));
+                        }
+                    } else if !character.is_whitespace() {
+                        self.mark_opaque();
+                    }
                 },
                 Event::CData(_) => self.mark_opaque(),
                 Event::Decl(_) => {},
@@ -2434,8 +2448,17 @@ fn scan_layout(source: &str, limits: Limits) -> Result<Layout> {
                     &mut first_non_prelude,
                 )?;
             },
-            Event::DocType(_) | Event::GeneralRef(_) => {
-                return invalid("content-validation layout rejects DTDs and entity references");
+            Event::DocType(_) => {
+                return invalid("content-validation layout rejects DTDs");
+            },
+            Event::GeneralRef(reference) => {
+                // Character data, like `Event::Text`; only an undeclared
+                // entity is refused.
+                if litchi_odf_common::core::xml::decode_reference(&reference).is_err() {
+                    return invalid(
+                        "content-validation layout rejects undeclared entity references",
+                    );
+                }
             },
             Event::Eof => break,
             Event::Text(_)
@@ -2855,12 +2878,12 @@ mod tests {
                 "whitespace before declaration => Ok(definitions=0, sheets=0)",
                 "unterminated root => InvalidStructure(\"ODS content-validation XML lacks a complete document-content envelope\")",
                 "stray end tag => InvalidXml(\"invalid ODS content-validation XML: ill-formed document: close tag `</stray>` does not match any open tag\")",
-                "DOCTYPE => InvalidStructure(\"ODS content-validation inspection rejects DTDs and entity references\")",
-                "DOCTYPE after root => InvalidStructure(\"ODS content-validation inspection rejects DTDs and entity references\")",
+                "DOCTYPE => InvalidStructure(\"ODS content-validation inspection rejects DTDs\")",
+                "DOCTYPE after root => InvalidStructure(\"ODS content-validation inspection rejects DTDs\")",
                 "top-level CDATA => Ok(definitions=0, sheets=0)",
                 "CDATA after root => Ok(definitions=0, sheets=0)",
-                "entity reference before root => InvalidStructure(\"ODS content-validation inspection rejects DTDs and entity references\")",
-                "entity reference after root => InvalidStructure(\"ODS content-validation inspection rejects DTDs and entity references\")",
+                "entity reference before root => InvalidStructure(\"ODS content-validation XML has text outside its root\")",
+                "entity reference after root => InvalidStructure(\"ODS content-validation XML has text outside its root\")",
             ],
             |xml| match super::Snapshot::parse(xml) {
                 Ok(value) => format!(

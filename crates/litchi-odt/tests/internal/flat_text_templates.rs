@@ -398,7 +398,7 @@ fn generic_and_specialized_template_metadata_preserve_exact_source_bytes() {
     assert_eq!(specialized.xml(), TEMPLATE_XML);
     assert_eq!(specialized.as_bytes(), TEMPLATE_XML.as_bytes());
     assert_eq!(specialized.to_bytes(), TEMPLATE_XML.as_bytes());
-    assert_eq!(specialized.text().unwrap(), "AlphaStructured content");
+    assert_eq!(specialized.text().unwrap(), "Alpha\nStructured content");
 
     let normal = normal_xml();
     let generic_normal = FlatDocument::from_bytes(normal.as_bytes().to_vec()).unwrap();

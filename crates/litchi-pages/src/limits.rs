@@ -1,5 +1,4 @@
-//! Checked ingress limits and the open configuration envelope (ADR 0034
-//! §5).
+//! Checked ingress limits and the open configuration envelope.
 //!
 //! [`SourceLimits`] bounds the physical package (input bytes, ZIP members,
 //! member and aggregate decoded bytes, one IWA component stream);

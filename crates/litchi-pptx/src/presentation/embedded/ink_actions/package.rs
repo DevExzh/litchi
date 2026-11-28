@@ -425,7 +425,7 @@ fn raw_fingerprint(
     }
     // Only an absent target keeps the candidate fingerprint. A payload decode
     // refusal is not absence and is propagated, so it can never produce a
-    // partial fingerprint (ADR 0030).
+    // partial fingerprint.
     let target = match package.get_part(&target_ref) {
         Ok(target) => target,
         Err(OpcError::PartNotFound(_)) => return Ok(candidate.fingerprint),
@@ -903,7 +903,7 @@ fn preflight_patch_limits(package: &OpcPackage, patch: &Change) -> Result<()> {
             bytes.len()
         } else {
             // Only a part the patch leaves in place is measured by its
-            // current payload, so only such a part is decoded (ADR 0030).
+            // current payload, so only such a part is decoded.
             package.get_part(part.partname())?.blob().len()
         };
         let actual =

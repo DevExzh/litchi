@@ -1,0 +1,156 @@
+# Spreadsheets
+
+XLS, XLSX, XLSB and ODS files read through the workbook view. Numbers files
+are covered in [Apple iWork](iwork.md).
+
+## Cells and sheets by path
+
+A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
+`Sheet1!B2` form is accepted too). Cells take `value` and `formula`
+properties.
+
+```rust
+use litchi::{FileFormat, NewNode, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1", props! { "value" => 20 })?
+        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
+    let book = book.add("/", NewNode::new("sheet").prop("name", "Summary"))?.file;
+
+    let cell = book.get("/Sheet1/A1")?;
+    assert_eq!(cell.view().text()?.as_deref(), Some("20"));
+    assert_eq!(book.workbook()?.worksheet_names()?, ["Sheet1", "Summary"]);
+    Ok(())
+}
+```
+
+## The workbook view
+
+`File::workbook()` lists the worksheets. It also implements the generic
+`litchi::sheet::WorkbookTrait`, so code written against the sheet traits,
+and the formula evaluator, work on XLS, XLSX, XLSB and ODS alike. The traits report
+boxed errors.
+
+```rust
+use litchi::sheet::{WorkbookTrait, Worksheet as _};
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
+    let workbook = file.workbook()?;
+    println!("{} sheets: {:?}", workbook.worksheet_count()?, workbook.worksheet_names()?);
+
+    let sheet = WorkbookTrait::worksheet_by_index(&workbook, 0)?;
+    println!("first sheet: {}", sheet.name());
+    Ok(())
+}
+```
+
+## XLSX cell selection
+
+The XLSX handle has a selector API that reads one sheet, cell or range
+without loading the rest of the workbook. Sheet names match
+case-insensitively, as in Excel; positions are zero-based. A1 references are
+one-based; raw `(row, column)` tuples are zero-based, and raw range bounds
+are half-open.
+
+```rust
+use litchi::File;
+use litchi::format::xlsx::SelectedCellView;
+
+fn main() -> litchi::Result<()> {
+    let File::Xlsx(workbook) = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")? else {
+        return Ok(());
+    };
+    let Some(sheet) = workbook.sheet("data")? else {
+        return Ok(());
+    };
+    assert_eq!(sheet.cell("A1")?, sheet.cell((0_u32, 0_u32))?);
+
+    match sheet.cell("B2")? {
+        SelectedCellView::Missing => println!("no stored cell"),
+        SelectedCellView::Covered(range) => println!("inside merged range {range}"),
+        SelectedCellView::Stored(cell) => println!("{cell:?}"),
+        _ => println!("another cell state"),
+    }
+
+    // Only stored cells are returned; empty cells are not synthesized.
+    println!("{} stored cells", sheet.cells("A1:F3")?.len());
+    Ok(())
+}
+```
+
+## Importing CSV and TSV
+
+`File::import` writes delimited text into a worksheet, starting at a sheet
+(`/Sheet1`) or at an origin cell (`/Sheet1/B2`). Numbers, booleans and dates
+are inferred unless the options turn inference off; fields starting with `=`
+become formulas only when `formulas(true)` is set. Import is supported for
+XLSX, XLSB, XLS and ODS.
+
+```rust
+use litchi::FileFormat;
+use litchi::import::Options;
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?;
+    let commit = book.import("/Sheet1/B2", b"1,2\n3,4\n", &Options::csv())?;
+    assert_eq!((commit.value().rows(), commit.value().columns()), (2, 2));
+    assert_eq!(commit.file().get("/Sheet1/C3")?.view().text()?.as_deref(), Some("4"));
+    Ok(())
+}
+```
+
+## Formulas
+
+With the `eval` feature, `File::evaluate` returns one cell's value: its
+cached formula result, or a computed result when there is no cache or
+`recalculate(true)` is set. `File::recalculate` evaluates every formula and
+compares it with its cached value. Both work on XLSX, XLSB and XLS.
+
+```rust
+use litchi::calc::Options;
+use litchi::{FileFormat, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1", props! { "value" => 20 })?
+        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
+    let result = book.evaluate("/Sheet1/A2", &Options::new())?;
+    println!("{:?}", result.value());
+
+    let report = book.recalculate(&Options::new())?;
+    println!("{} formulas, {} unsupported", report.formulas().len(), report.unsupported());
+    Ok(())
+}
+```
+
+A formula the engine cannot evaluate, or a volatile formula (`NOW`, `RAND`,
+...) without a cached value, fails with `unsupported_capability`.
+`File::refresh` with `write_cache(true)` writes recalculated results back as
+cached values (see [Editing](editing.md#refreshing-derived-content)).
+
+The `litchi::sheet::FormulaEvaluator` evaluates over any `WorkbookTrait`
+implementation:
+
+```rust no_run
+use litchi::sheet::FormulaEvaluator;
+
+async fn total(path: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let file = litchi::open(path)?;
+    let workbook = file.workbook()?;
+    let evaluator = FormulaEvaluator::new(&workbook);
+    println!("{:?}", evaluator.evaluate_cell("Sheet1", 1, 3).await?);
+    Ok(())
+}
+
+fn main() {
+    let _ = total;
+}
+```
+
+## Text workbooks
+
+With the `sheet-text` feature, `litchi::sheet::text` reads CSV, TSV, PRN,
+SYLK, DIF and fixed-width text as workbooks that implement the same sheet
+traits.

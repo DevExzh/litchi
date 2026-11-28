@@ -24,7 +24,7 @@ pub fn load(package: &OpcPackage, limits: Limits) -> Result<Option<ChangesPart>>
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -78,7 +78,7 @@ pub fn load_snapshot(package: &OpcPackage, limits: Limits) -> Result<Option<Snap
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -94,7 +94,7 @@ pub(crate) fn apply_patch(package: &mut OpcPackage, patch: &Change) -> Result<Sn
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -110,7 +110,7 @@ pub(crate) fn apply_commit(package: &mut OpcPackage, commit: Prepared) -> Result
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.

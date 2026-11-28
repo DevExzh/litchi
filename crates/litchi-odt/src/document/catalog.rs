@@ -473,11 +473,14 @@ mod tests {
         assert_ne!(kinds[0], kinds[1]);
 
         let suppressed = format!(
-            r#"<o:document-content xmlns:o="{OFFICE_NAMESPACE}" xmlns:t="{TEXT_NAMESPACE}"><o:body><o:text><t:p><t:note><t:note-body><t:p/></t:note-body></t:note><t:ruby><t:ruby-text><t:h/></t:ruby-text></t:ruby></t:p><t:tracked-changes><t:changed-region><t:h/></t:changed-region></t:tracked-changes><t:h/></o:text></o:body></o:document-content>"#
+            r#"<o:document-content xmlns:o="{OFFICE_NAMESPACE}" xmlns:t="{TEXT_NAMESPACE}"><o:body><o:text><t:p><t:note><t:note-citation><t:h/></t:note-citation><t:note-body><t:p/></t:note-body></t:note><t:ruby><t:ruby-text><t:h/></t:ruby-text></t:ruby></t:p><t:tracked-changes><t:changed-region><t:h/></t:changed-region></t:tracked-changes><t:h/></o:text></o:body></o:document-content>"#
         );
+        // The note body paragraph is a block of its own; the citation, the
+        // ruby text and the tracked change are suppressed.
         let kinds = assert_matches_oracle("tracked/note/ruby suppression", &suppressed);
-        assert_eq!(kinds.len(), 2);
-        assert_ne!(kinds[0], kinds[1]);
+        assert_eq!(kinds.len(), 3);
+        assert_eq!(kinds[0], kinds[1]);
+        assert_ne!(kinds[1], kinds[2]);
     }
 
     #[test]

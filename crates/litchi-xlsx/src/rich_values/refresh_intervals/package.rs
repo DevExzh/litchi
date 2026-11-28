@@ -41,7 +41,7 @@ impl Snapshot {
                 source: SourceState::absent(),
             });
         };
-        // Only the owner's payload is read, so only it is decoded (ADR 0030).
+        // Only the owner's payload is read, so only it is decoded.
         let owner = package.get_part(owner.partname())?;
         let inspection = codec::inspect(owner.blob(), limits)?;
         let source = SourceState::capture(package, owner)?;

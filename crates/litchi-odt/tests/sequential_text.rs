@@ -161,11 +161,11 @@ fn suppressed_stored_content_matches_document_text() {
 
     assert_eq!(output, expected.as_bytes());
     assert_eq!(bytes_written, expected.len() as u64);
-    assert_eq!(objects_written, 1);
-    assert!(expected.contains("visible"));
-    assert!(expected.contains("base"));
+    // The note body paragraph follows the paragraph carrying the note; the
+    // citation number, ruby text and stored change stay out.
+    assert_eq!(objects_written, 2);
+    assert_eq!(expected, "visible base\nstored-note");
     assert!(!expected.contains("stored-change"));
-    assert!(!expected.contains("stored-note"));
     assert!(!expected.contains("pronunciation"));
 }
 

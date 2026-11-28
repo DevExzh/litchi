@@ -21,7 +21,7 @@
 //! [`crate::auto_filter::edit`], [`crate::hyperlinks::edit`],
 //! [`crate::data_validation::edit`], [`crate::conditional_formatting::edit`],
 //! [`crate::comments::edit`], [`crate::drawing::edit`], [`crate::opc`] and the
-//! package-level families) expose the ADR 0034 transaction shape through
+//! package-level families) expose the shared transaction-family shape through
 //! [`family!`].
 
 use std::collections::{BTreeSet, HashSet};
@@ -1457,7 +1457,7 @@ impl Staged {
 
     /// Capture the patch and publish the staged package; an unchanged
     /// staging returns the source package. A changed staging of a signed
-    /// package is refused with [`Error::Signed`] (ADR 0006).
+    /// package is refused with [`Error::Signed`].
     pub(crate) fn commit(self) -> Result<(Package, PartPatch)> {
         self.commit_with_snapshot_limit(None)
     }
@@ -1892,7 +1892,7 @@ pub(crate) fn record_with_limits(
 }
 
 /// The `Patch`, `Commit` and `Diagnostics` types of one family, and its
-/// `Error` re-export (ADR 0034 §3).
+/// `Error` re-export.
 macro_rules! family {
     ($what:literal) => {
         pub use crate::package::PackageError as Error;

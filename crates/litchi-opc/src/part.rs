@@ -105,7 +105,7 @@ pub trait Part: PartClone + Send + Sync {
     /// Decode this part's payload if it is still held by a source archive.
     ///
     /// A package opened from an owned source keeps each part's payload in the
-    /// retained archive until something asks for it (ADR 0030). Every public
+    /// retained archive until something asks for it. Every public
     /// route that hands a part to a caller outside `litchi-opc` calls this
     /// first, so a caller never receives a part whose payload has not been
     /// decoded and never sees a decode refusal swallowed.
@@ -679,7 +679,7 @@ impl Part for XmlPart {
 /// only infallible route to the parts of a package, so it must not be able to
 /// reach a payload: a package opened from an owned source decodes a part's
 /// payload on first access and that decode can fail, and an infallible
-/// iterator has nowhere to report the refusal (ADR 0030). Its item type is
+/// iterator has nowhere to report the refusal. Its item type is
 /// therefore this view, which carries everything a metadata pass needs and
 /// nothing a byte pass does.
 ///

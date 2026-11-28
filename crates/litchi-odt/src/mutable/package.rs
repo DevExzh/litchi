@@ -23,6 +23,7 @@ impl MutableDocument {
             litchi_core::Error::InvalidFormat(format!("content.xml is not UTF-8: {error}"))
         })?;
         let source_elements = doc.elements()?;
+        let source_has_notes = content_has_notes(&content_xml);
         let metadata = doc.metadata()?;
 
         // Get MIME type from package
@@ -58,6 +59,7 @@ impl MutableDocument {
             pending_images: Vec::new(),
             xml_limits: doc.transaction_xml_limits(),
             next_frame_number: 1,
+            source_has_notes,
         })
     }
 }
@@ -165,6 +167,21 @@ impl MutableDocument {
 }
 
 impl MutableDocument {
+    /// Generate content.xml from the paragraph model, refusing when that would
+    /// silently drop the source document's footnotes or endnotes.
+    pub(super) fn checked_generated_content_xml(&self) -> Result<String> {
+        if self.source_has_notes {
+            return Err(litchi_core::Error::Refused(
+                litchi_core::edit::Refusal::new(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "odt.paragraph_model",
+                    "the document has footnotes or endnotes, which a paragraph-model edit would drop; edit the notes or the body XML directly instead",
+                ),
+            ));
+        }
+        Ok(self.generate_content_xml())
+    }
+
     /// Generate content.xml from the current mutable state.
     pub(super) fn generate_content_xml(&self) -> String {
         let mut estimated = 256usize;
@@ -355,7 +372,7 @@ impl MutableDocument {
         let content_xml = if let Some(content_xml) = self.content_xml.as_deref() {
             content_xml
         } else {
-            generated_content_xml = self.generate_content_xml();
+            generated_content_xml = self.checked_generated_content_xml()?;
             &generated_content_xml
         };
         if content_xml.len() > MAX_CONTENT_REPLACEMENT_BYTES {
@@ -377,7 +394,7 @@ impl MutableDocument {
         let content_xml = if let Some(content_xml) = self.content_xml.as_deref() {
             content_xml
         } else {
-            generated_content_xml = self.generate_content_xml();
+            generated_content_xml = self.checked_generated_content_xml()?;
             &generated_content_xml
         };
         let content_splice = self
@@ -459,5 +476,32 @@ impl MutableDocument {
         }
 
         writer.finish_to_bytes()
+    }
+}
+
+/// Whether `content_xml` holds a `text:note` (a footnote or endnote).
+///
+/// A malformed part counts as holding notes, so callers fail closed.
+fn content_has_notes(content_xml: &str) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::name::{Namespace, ResolveResult};
+
+    const TEXT_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+    if !content_xml.contains("note") {
+        return false;
+    }
+    let mut reader = quick_xml::reader::NsReader::from_str(content_xml);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((
+                ResolveResult::Bound(Namespace(uri)),
+                Event::Start(element) | Event::Empty(element),
+            )) if uri == TEXT_NAMESPACE && element.local_name().as_ref() == b"note" => {
+                return true;
+            },
+            Ok((_, Event::Eof)) => return false,
+            Ok(_) => {},
+            Err(_) => return true,
+        }
     }
 }

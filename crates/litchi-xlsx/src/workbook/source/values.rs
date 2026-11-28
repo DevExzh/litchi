@@ -7,7 +7,7 @@
 //! served from this cache, so later reads cost a lookup instead of another
 //! scan of the part.
 //!
-//! The cache follows the weighted clean-value rule of ADR 0005:
+//! The cache follows the weighted clean-value rule:
 //!
 //! - Every entry carries a logical weight, and the cache never references
 //!   more than [`MAX_RETAINED_WEIGHT`] bytes or [`MAX_RETAINED_ENTRIES`]

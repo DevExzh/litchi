@@ -211,3 +211,16 @@ fn rejects_invalid_newtypes() {
     assert!(BulletStyle::new('\n').is_err());
     assert!(Style::new("").is_err());
 }
+
+#[test]
+fn embedded_binary_image_keeps_character_references() {
+    let x = wrap(
+        r#"<t:list-style s:name="Img"><t:list-level-style-image t:level="1"><o:binary-data>aG&#86;sbG8=</o:binary-data></t:list-level-style-image></t:list-style>"#,
+    );
+    let set = parse(&x, &limits()).unwrap();
+    let Kind::Image(ImageSource::Embedded(data)) = &set.get("Img").unwrap().level(1).unwrap().kind
+    else {
+        panic!("level 1 must be an embedded image");
+    };
+    assert_eq!(data, "aGVsbG8=");
+}
