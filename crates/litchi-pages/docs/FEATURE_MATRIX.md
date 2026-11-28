@@ -1,72 +1,76 @@
 # Pages (`.pages`) Feature Matrix
 
-Feature checklist for Apple Pages packages. ✅ Supported · 🟡 Partial · ❌ Unsupported ·
-N/A Not applicable. Writes edit existing packages unless a row says otherwise.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Package and semantic reader
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| Pages package ingress and application detection | 🟡 | ✅ | 🟡 | |
-| Exact package no-op and source preservation | 🟡 | ✅ | ✅ | No general package editor |
-| Archive-free semantic `Document` | ✅ | ✅ | N/A | |
-| Section selection and plain-text projection | ✅ | ✅ | N/A | |
-| Package metadata sidecars | 🟡 | ✅ | ❌ | |
-| Validation and bounded resource accounting | 🟡 | ✅ | N/A | |
-| Unknown fields, opaque members, and preservation-only payloads | 🟡 | ✅ | 🟡 | Preserved, not understood |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| Pages package input and application detection | 🟡 | ✅ | 🟡 |
+| Exact package no-op and source preservation | 🟡 | ✅ | ✅ |
+| General package editing | ❌ | N/A | ❌ |
+| Archive-free semantic document | ✅ | ✅ | N/A |
+| Section selection and plain-text projection | ✅ | ✅ | N/A |
+| Package metadata sidecars | 🟡 | ✅ | ❌ |
+| Validation and bounded resource accounting | 🟡 | ✅ | N/A |
+| Unknown fields, opaque members, and preservation-only payloads (preserved, not interpreted) | 🟡 | ✅ | 🟡 |
 
 ## Existing-package text and document formatting
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| Body and section text | 🟡 | ✅ | 🟡 | One plain-text splice per transaction |
-| Section settings | 🟡 | ✅ | 🟡 | |
-| Section name and pagination convenience transactions | 🟡 | ✅ | 🟡 | |
-| Document and footnote formatter settings | 🟡 | ✅ | 🟡 | |
-| Section backgrounds | 🟡 | ✅ | 🟡 | Solid fills only |
-| Page layout | 🟡 | ✅ | 🟡 | |
-| Headers and footers | 🟡 | ✅ | 🟡 | Text of existing slots only |
-| Body footnotes | 🟡 | ✅ | 🟡 | |
-| Body drawable stacking order | 🟡 | ✅ | 🟡 | |
-| Endnote text lifecycle | ❌ | ❌ | ❌ | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| Body and section text (one plain-text splice per transaction) | 🟡 | ✅ | 🟡 |
+| Section settings | 🟡 | ✅ | 🟡 |
+| Section name and pagination settings | 🟡 | ✅ | 🟡 |
+| Document and footnote formatter settings | 🟡 | ✅ | 🟡 |
+| Section backgrounds (solid fills) | 🟡 | ✅ | 🟡 |
+| Page layout | 🟡 | ✅ | 🟡 |
+| Header and footer text in existing slots | 🟡 | ✅ | 🟡 |
+| Body footnotes | 🟡 | ✅ | 🟡 |
+| Body drawable stacking order | 🟡 | ✅ | 🟡 |
+| Endnote text lifecycle | ❌ | ❌ | ❌ |
 
 ## Body tables
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| Body-table catalog, selection, and rooted ownership discovery | 🟡 | ✅ | N/A | |
-| Body-table hidden rows and columns | 🟡 | ✅ | 🟡 | |
-| Table appearance | 🟡 | ✅ | 🟡 | |
-| Table dimensions | 🟡 | ✅ | 🟡 | |
-| Header, footer, freeze, and repeat settings | 🟡 | ✅ | 🟡 | |
-| Table name | 🟡 | ✅ | 🟡 | |
-| Persisted table sort configuration | 🟡 | ✅ | 🟡 | Does not sort cell data |
-| Table title visibility and outline | 🟡 | ✅ | 🟡 | |
-| Table interactive lock state | 🟡 | ✅ | 🟡 | |
-| Body-table merged-cell geometry | 🟡 | ✅ | 🟡 | |
-| Table cell values, formulas and rich formatting | 🟡 | ✅ | 🟡 | Formulas not evaluated |
-| Body-table deletion | 🟡 | ✅ | 🟡 | |
-| Table and row/column structural CRUD | 🟡 | ✅ | 🟡 | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| Body-table catalog, selection, and ownership discovery | 🟡 | ✅ | N/A |
+| Body-table hidden rows and columns | 🟡 | ✅ | 🟡 |
+| Table appearance | 🟡 | ✅ | 🟡 |
+| Table dimensions | 🟡 | ✅ | 🟡 |
+| Header, footer, freeze, and repeat settings | 🟡 | ✅ | 🟡 |
+| Table name | 🟡 | ✅ | 🟡 |
+| Persisted table sort configuration (cell data not sorted) | 🟡 | ✅ | 🟡 |
+| Table title visibility and outline | 🟡 | ✅ | 🟡 |
+| Table interactive lock state | 🟡 | ✅ | 🟡 |
+| Body-table merged-cell geometry | 🟡 | ✅ | 🟡 |
+| Table cell values, formulas, and rich formatting | 🟡 | ✅ | 🟡 |
+| Formula evaluation | ❌ | ❌ | N/A |
+| Body-table deletion | 🟡 | ✅ | 🟡 |
+| Table and row/column structural CRUD | 🟡 | ✅ | 🟡 |
 
 ## Rich content and application features
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| Rich-text runs, styles, lists, links, and annotations | 🟡 | 🟡 | 🟡 | No revisions or inline-object editing |
-| Images, audio, movies, and media assets | 🟡 | ✅ | 🟡 | |
-| Drawable geometry, grouping, text boxes, and shape lifecycle | 🟡 | ✅ | 🟡 | Groups cannot be authored |
-| Charts and chart data | 🟡 | 🟡 | 🟡 | Arrangement flags only |
-| Comments | 🟡 | ✅ | 🟡 | |
-| Collaboration, revisions, and coauthoring | ❌ | ❌ | ❌ | |
-| Rendering and export | ❌ | ❌ | ❌ | |
-| Fresh package creation and structural document authoring | 🟡 | N/A | 🟡 | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| Rich-text runs, styles, lists, links, and annotations | 🟡 | 🟡 | 🟡 |
+| Rich-text revisions and inline-object editing | ❌ | N/A | ❌ |
+| Images, audio, movies, and media assets | 🟡 | ✅ | 🟡 |
+| Drawable geometry, text boxes, and shape lifecycle | 🟡 | ✅ | 🟡 |
+| Group authoring | ❌ | N/A | ❌ |
+| Charts and chart data (arrangement flags writable) | 🟡 | 🟡 | 🟡 |
+| Comments | 🟡 | ✅ | 🟡 |
+| Collaboration, revisions, and coauthoring | ❌ | ❌ | ❌ |
+| Rendering and export | ❌ | ❌ | ❌ |
+| Fresh package creation and structural document authoring | 🟡 | N/A | 🟡 |
 
-## Security, durability, and interoperability boundaries
+## Security, durability, and interoperability
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| Password-protected or encrypted Pages packages | ❌ | ❌ | ❌ | |
-| External resources, actions, macros, controls, and embedded code | 🟡 | 🟡 | 🟡 | Inert; never fetched or executed |
-| Cryptographic signatures and trust | ❌ | ❌ | ❌ | |
-| Durable patch serialization, composition, merge, and history | ❌ | N/A | ❌ | |
-| Durable atomic filesystem publication | 🟡 | N/A | 🟡 | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| Password-protected or encrypted Pages packages | ❌ | ❌ | ❌ |
+| External resources, actions, macros, controls, and embedded code (inert) | 🟡 | 🟡 | 🟡 |
+| Fetching or executing external resources and embedded code | ❌ | N/A | N/A |
+| Cryptographic signatures and trust | ❌ | ❌ | ❌ |
+| Durable patch serialization, composition, merge, and history | ❌ | N/A | ❌ |
+| Durable atomic filesystem save | 🟡 | N/A | 🟡 |

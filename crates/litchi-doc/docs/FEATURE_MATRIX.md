@@ -1,6 +1,6 @@
 # Word Binary (DOC) Feature Matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Auxiliary structures
 
@@ -24,13 +24,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 | Print metadata (`PrDrvr`, `PrEnvPort`, `PrEnvLand`) | 🟡 | ✅ | ❌ |
 | Frame/list records (`RgDofr`, `Dofr`) | 🟡 | ✅ | 🟡 |
 
-## Core Word binary document model
-
-| Feature | Status | Read | Write |
-| --- | --- | --- | --- |
-| `MsoEnvelopeCLSID` / `MsoEnvelope` metadata | ✅ | ✅ | ✅ |
-
-## [MS-DOC] file structure and version
+## File structure and version
 
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
@@ -48,10 +42,11 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 | Macros storage and VBA project payload | ✅ | ✅ | ✅ |
 | Information Rights Management Data Space and protected content | 🟡 | ✅ | ❌ |
 | Unknown streams and storages | 🟡 | ✅ | 🟡 |
+| E-mail envelope metadata (`MsoEnvelopeCLSID`, `MsoEnvelope`) | ✅ | ✅ | ✅ |
 
-## [MS-DOC] PLC, property, and auxiliary-family
+## PLC, property, and auxiliary families
 
-| Feature family | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | CP, PLC, STTB, SPRM/PRL, and property storage primitives | ✅ | ✅ | ✅ |
 | Piece table, compressed/uncompressed Unicode text, FKPs, BTEs, and BinTable | ✅ | ✅ | ✅ |
@@ -80,7 +75,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
-| OfficeArt/Escher drawing group and shape extraction | ✅ | ✅ | 🟡 |
+| OfficeArt/Escher drawing group and shape extraction | 🟡 | ✅ | 🟡 |
 | Pictures and BLIP payloads | ✅ | ✅ | ✅ |
 | Floating shapes, textboxes, and header drawings | 🟡 | ✅ | 🟡 |
 | Embedded OLE and package payloads | ✅ | ✅ | ✅ |

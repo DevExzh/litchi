@@ -1,8 +1,8 @@
 # PowerPoint Binary Feature Matrix (PPT)
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-## Additional native metadata coverage
+## Native metadata
 
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 ## Important boundaries and explicit gaps
 
-| Feature family exposed by the specifications | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | General title-, notes-, and handout-master authoring | 🟡 | ✅ | 🟡 |
 | Complete native chart authoring | 🟡 | ✅ | 🟡 |
