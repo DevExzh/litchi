@@ -18,6 +18,7 @@ use crate::{
     style::table::table::Shadow,
 };
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{BorderSpec, LengthUnit, Percent as CommonPercent, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -119,34 +120,82 @@ fn positive_length(value: &str) -> bool {
 }
 
 /// An `fo:border*` border description.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Border(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Border {
+    spec: BorderSpec,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Border {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Border {}
+
 impl Border {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         safe(&value, "paragraph border", false)?;
-        Ok(Self(value.into()))
+        let spec = value.parse().map_err(|_| bad("invalid paragraph border"))?;
+        Ok(Self {
+            spec,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// Parsed border components. Unknown producer values remain in the spec.
+    #[must_use]
+    pub fn spec(&self) -> &BorderSpec {
+        &self.spec
     }
 }
 
 /// One positive border line width component.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Width(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Width {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Width {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Width {}
+
 impl Width {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = parse_length(&value)
+            .map_err(|_| bad("border line width must be a positive ODF physical length"))?;
         if value.len() > MAX_VALUE || !positive_length(&value) {
             return Err(bad(
                 "border line width must be a positive ODF physical length",
             ));
         }
-        Ok(Self(value.into()))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 
@@ -180,27 +229,49 @@ impl Widths {
 }
 
 /// The `style:background-transparency` value: a percent between 0 and 100.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackgroundTransparency(Box<str>);
+#[derive(Debug, Clone)]
+pub struct BackgroundTransparency {
+    value: CommonPercent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for BackgroundTransparency {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for BackgroundTransparency {}
+
 impl BackgroundTransparency {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = value
+            .parse::<CommonPercent>()
+            .map_err(|_| bad("style:background-transparency must be a percentage"))?;
         let Some(number) = value.strip_suffix('%') else {
             return Err(bad("style:background-transparency must be a percentage"));
         };
         if number.starts_with(['+', '-']) || !decimal(number) {
             return Err(bad("invalid style:background-transparency"));
         }
-        let parsed = number
+        let number_value = number
             .parse::<f64>()
             .map_err(|_error| bad("invalid style:background-transparency"))?;
-        if !(0.0..=100.0).contains(&parsed) {
+        if !(0.0..=100.0).contains(&number_value) {
             return Err(bad("style:background-transparency is out of range"));
         }
-        Ok(Self(value.into()))
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value.value()
     }
 }
 

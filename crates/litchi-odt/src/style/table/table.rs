@@ -6,6 +6,7 @@ use super::row::{
 };
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::ShadowSpec;
 use litchi_odf_common::value::{LengthUnit, Percent as CommonPercent, parse_length};
 use quick_xml::{
     XmlVersion,
@@ -261,16 +262,37 @@ impl PageNumber {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shadow(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Shadow {
+    spec: ShadowSpec,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Shadow {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Shadow {}
+
 impl Shadow {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         safe(&x, "style:shadow", true)?;
-        Ok(Self(x.into()))
+        let spec = x.parse().map_err(|_| bad("invalid style:shadow"))?;
+        Ok(Self {
+            spec,
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// Parsed shadow components.
+    #[must_use]
+    pub fn spec(&self) -> &ShadowSpec {
+        &self.spec
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

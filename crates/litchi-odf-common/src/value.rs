@@ -493,6 +493,225 @@ impl From<RGBColor> for ColorOrTransparent {
     }
 }
 
+/// The named line style used by an ODF border declaration.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BorderStyle {
+    None,
+    Solid,
+    Dotted,
+    Dashed,
+    Double,
+    Groove,
+    Ridge,
+    Inset,
+    Outset,
+    Hidden,
+    Unknown(Box<str>),
+}
+
+impl BorderStyle {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::None => "none",
+            Self::Solid => "solid",
+            Self::Dotted => "dotted",
+            Self::Dashed => "dashed",
+            Self::Double => "double",
+            Self::Groove => "groove",
+            Self::Ridge => "ridge",
+            Self::Inset => "inset",
+            Self::Outset => "outset",
+            Self::Hidden => "hidden",
+            Self::Unknown(value) => value,
+        }
+    }
+}
+
+/// A border width, retaining named producer values that have no numeric unit.
+#[derive(Clone, Debug)]
+pub enum BorderWidth {
+    Physical { value: Length, lexical: Box<str> },
+    Named(Box<str>),
+}
+
+impl PartialEq for BorderWidth {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for BorderWidth {}
+
+impl std::hash::Hash for BorderWidth {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl BorderWidth {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Physical { lexical, .. } | Self::Named(lexical) => lexical,
+        }
+    }
+    #[must_use]
+    pub fn physical(&self) -> Option<Length> {
+        match self {
+            Self::Physical { value, .. } => Some(*value),
+            Self::Named(_) => None,
+        }
+    }
+}
+
+/// The parsed semantic components of an `fo:border` value.
+#[derive(Clone, Debug)]
+pub struct BorderSpec {
+    pub width: Option<BorderWidth>,
+    pub style: BorderStyle,
+    pub color: Option<ColorOrTransparent>,
+}
+
+impl PartialEq for BorderSpec {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.style == other.style && self.color == other.color
+    }
+}
+
+impl Eq for BorderSpec {}
+
+impl std::hash::Hash for BorderSpec {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.width.hash(state);
+        self.style.hash(state);
+        self.color.hash(state);
+    }
+}
+
+impl FromStr for BorderSpec {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        if text == "none" {
+            return Ok(Self {
+                width: None,
+                style: BorderStyle::None,
+                color: None,
+            });
+        }
+        let words: Vec<&str> = text.split_ascii_whitespace().collect();
+        if words.is_empty() {
+            return Err(InvalidValue::new("ODF border", text));
+        }
+        let style_index = words.iter().position(|word| {
+            matches!(
+                *word,
+                "solid"
+                    | "dotted"
+                    | "dashed"
+                    | "double"
+                    | "groove"
+                    | "ridge"
+                    | "inset"
+                    | "outset"
+                    | "hidden"
+            )
+        });
+        let Some(style_index) = style_index else {
+            return Err(InvalidValue::new("ODF border", text));
+        };
+        let style = match words[style_index] {
+            "solid" => BorderStyle::Solid,
+            "dotted" => BorderStyle::Dotted,
+            "dashed" => BorderStyle::Dashed,
+            "double" => BorderStyle::Double,
+            "groove" => BorderStyle::Groove,
+            "ridge" => BorderStyle::Ridge,
+            "inset" => BorderStyle::Inset,
+            "outset" => BorderStyle::Outset,
+            "hidden" => BorderStyle::Hidden,
+            _ => unreachable!(),
+        };
+        let width = words.first().and_then(|word| {
+            if *word == words[style_index] {
+                None
+            } else if let Ok(value) = parse_length(word) {
+                Some(BorderWidth::Physical {
+                    value,
+                    lexical: (*word).into(),
+                })
+            } else {
+                Some(BorderWidth::Named((*word).into()))
+            }
+        });
+        let color = words
+            .get(style_index + 1)
+            .and_then(|word| word.parse().ok());
+        Ok(Self {
+            width,
+            style,
+            color,
+        })
+    }
+}
+
+/// Parsed table/paragraph shadow value.
+#[derive(Clone, Debug)]
+pub enum ShadowSpec {
+    None,
+    Offset {
+        color: RGBColor,
+        offset_x: Length,
+        offset_y: Length,
+    },
+}
+
+impl PartialEq for ShadowSpec {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::None, Self::None) => true,
+            (
+                Self::Offset {
+                    color: a,
+                    offset_x: ax,
+                    offset_y: ay,
+                },
+                Self::Offset {
+                    color: b,
+                    offset_x: bx,
+                    offset_y: by,
+                },
+            ) => a == b && ax == bx && ay == by,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ShadowSpec {}
+
+impl FromStr for ShadowSpec {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        if text == "none" {
+            return Ok(Self::None);
+        }
+        let words = text.split_ascii_whitespace().collect::<Vec<_>>();
+        let [color, x, y] = words.as_slice() else {
+            return Err(InvalidValue::new("ODF shadow", text));
+        };
+        let color = parse_color(color)?;
+        let offset_x = parse_length(x)?;
+        let offset_y = parse_length(y)?;
+        Ok(Self::Offset {
+            color,
+            offset_x,
+            offset_y,
+        })
+    }
+}
+
 // ============================================================================
 // XLINK
 // ============================================================================

@@ -111,7 +111,8 @@ impl Action {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The ODF lexical action name used when authoring an event listener.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::PreviousPage => "previous-page",
@@ -162,6 +163,18 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// The no-op effect.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Known(KnownEffect(0))
+    }
+
+    /// The standard appear effect.
+    #[must_use]
+    pub const fn appear() -> Self {
+        Self::Known(KnownEffect(11))
+    }
+
     /// Create a schema-defined presentation effect.
     ///
     /// # Errors
@@ -226,6 +239,18 @@ pub enum EffectDirection {
 }
 
 impl EffectDirection {
+    /// No directional movement.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Known(KnownEffectDirection(0))
+    }
+
+    /// Start the effect from the left edge.
+    #[must_use]
+    pub const fn from_left() -> Self {
+        Self::Known(KnownEffectDirection(1))
+    }
+
     /// Create a schema-defined presentation effect direction.
     ///
     /// # Errors
@@ -772,6 +797,10 @@ mod tests {
 
     #[test]
     fn exposes_all_schema_effect_values() {
+        assert_eq!(Effect::none().as_str(), "none");
+        assert_eq!(Effect::appear().as_str(), "appear");
+        assert_eq!(EffectDirection::none().as_str(), "none");
+        assert_eq!(EffectDirection::from_left().as_str(), "from-left");
         for value in Action::supported_values() {
             assert_eq!(Action::parse(value).unwrap().as_str(), *value);
         }

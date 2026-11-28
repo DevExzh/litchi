@@ -26,6 +26,21 @@ fn parses_all_border_attributes() {
     let style = set.get("P1").unwrap();
     let p = style.properties.as_ref().unwrap();
     assert_eq!(p.border.as_ref().unwrap().as_str(), "0.74pt solid #808080");
+    assert_eq!(
+        p.border.as_ref().unwrap().spec().style,
+        litchi_odf_common::value::BorderStyle::Solid
+    );
+    assert_eq!(
+        p.border
+            .as_ref()
+            .unwrap()
+            .spec()
+            .width
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "0.74pt"
+    );
     assert_eq!(p.border_top.as_ref().unwrap().as_str(), "none");
     assert_eq!(
         p.border_line_width.as_ref().unwrap().space.as_str(),
@@ -45,6 +60,10 @@ fn parses_all_border_attributes() {
         Some(NonNegativeLength::new("0.199cm").unwrap())
     );
     assert_eq!(p.shadow.as_ref().unwrap().as_str(), "none");
+    assert!(matches!(
+        p.shadow.as_ref().unwrap().spec(),
+        litchi_odf_common::value::ShadowSpec::None
+    ));
     assert_eq!(p.background_color.as_ref().unwrap().as_str(), "#FFCC00");
     assert_eq!(
         p.background_transparency,

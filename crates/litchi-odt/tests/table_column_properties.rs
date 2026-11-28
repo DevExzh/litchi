@@ -25,6 +25,7 @@ fn complete_round_trip_and_mutation() {
         litchi_odf_common::value::LengthUnit::Centimeter
     );
     assert_eq!(props.rel_column_width.as_ref().unwrap().as_str(), "12*");
+    assert_eq!(props.rel_column_width.as_ref().unwrap().value(), 12);
     assert_eq!(props.use_optimal_column_width, Some(true));
     assert_eq!(props.break_before, Some(row::Break::Page));
     assert_eq!(props.break_after, Some(row::Break::Auto));

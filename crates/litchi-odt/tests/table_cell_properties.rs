@@ -44,6 +44,10 @@ fn complete_round_trip_and_mutation() {
         "0.74pt solid #808080"
     );
     assert_eq!(
+        props.border.as_ref().unwrap().spec().style,
+        litchi_odf_common::value::BorderStyle::Solid
+    );
+    assert_eq!(
         props.diagonal_tl_br_widths.as_ref().unwrap().space.as_str(),
         "0.07cm"
     );

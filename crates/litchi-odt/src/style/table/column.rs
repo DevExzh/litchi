@@ -89,7 +89,10 @@ impl Length {
 
 /// An ODF relative column width (`relativeLength`, digits followed by `*`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelativeWidth(Box<str>);
+pub struct RelativeWidth {
+    value: u64,
+    lexical: Box<str>,
+}
 impl RelativeWidth {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
@@ -99,10 +102,20 @@ impl RelativeWidth {
         if x.len() > MAX_VALUE || number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit()) {
             return Err(bad("invalid style:rel-column-width"));
         }
-        Ok(Self(x.into()))
+        Ok(Self {
+            value: number
+                .parse()
+                .map_err(|_| bad("invalid style:rel-column-width"))?,
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The relative width multiplier before the `*` suffix.
+    #[must_use]
+    pub fn value(&self) -> u64 {
+        self.value
     }
 }
 

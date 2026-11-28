@@ -12,7 +12,7 @@ use super::row::{
 use super::table::{Shadow, WritingMode};
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
-use litchi_odf_common::value::{LengthUnit, parse_length};
+use litchi_odf_common::value::{BorderSpec, LengthUnit, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -107,16 +107,37 @@ impl Length {
 }
 
 /// An `fo:border*` or `style:diagonal-*` border description.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Border(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Border {
+    spec: BorderSpec,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Border {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Border {}
+
 impl Border {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         safe(&x, "table-cell border", false)?;
-        Ok(Self(x.into()))
+        let spec = x.parse().map_err(|_| bad("invalid table-cell border"))?;
+        Ok(Self {
+            spec,
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// Parsed border components. Unknown producer values remain in the spec.
+    #[must_use]
+    pub fn spec(&self) -> &BorderSpec {
+        &self.spec
     }
 }
 
@@ -220,17 +241,24 @@ impl Direction {
 
 /// `style:glyph-orientation-vertical`: `auto` or a zero angle in any unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GlyphOrientation(Box<str>);
+pub enum GlyphOrientation {
+    Auto,
+    Zero(Box<str>),
+}
 impl GlyphOrientation {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         match x.as_str() {
-            "auto" | "0" | "0deg" | "0rad" | "0grad" => Ok(Self(x.into())),
+            "auto" => Ok(Self::Auto),
+            "0" | "0deg" | "0rad" | "0grad" => Ok(Self::Zero(x.into())),
             _ => Err(bad("invalid style:glyph-orientation-vertical")),
         }
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Auto => "auto",
+            Self::Zero(value) => value,
+        }
     }
 }
 

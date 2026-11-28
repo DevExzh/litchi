@@ -91,7 +91,8 @@ impl Type {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The ODF lexical transition trigger name.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Manual => "manual",
             Self::Automatic => "automatic",
@@ -121,7 +122,8 @@ impl Speed {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The ODF lexical transition speed name.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Slow => "slow",
             Self::Medium => "medium",
@@ -148,7 +150,8 @@ impl Direction {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The ODF lexical transition direction name.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Forward => "forward",
             Self::Reverse => "reverse",
@@ -188,6 +191,18 @@ pub enum Style {
 }
 
 impl Style {
+    /// The no-op transition.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Known(KnownStyle(0))
+    }
+
+    /// A common fade transition entering from the left.
+    #[must_use]
+    pub const fn fade_from_left() -> Self {
+        Self::Known(KnownStyle(1))
+    }
+
     /// Parse a transition style defined by ODF 1.0 through 1.2.
     ///
     /// # Errors
@@ -543,6 +558,8 @@ mod tests {
 
     #[test]
     fn accepts_every_schema_transition_style() {
+        assert_eq!(Style::none().as_str(), "none");
+        assert_eq!(Style::fade_from_left().as_str(), "fade-from-left");
         for value in Style::supported_values() {
             assert_eq!(Style::new(*value).unwrap().as_str(), *value);
         }
