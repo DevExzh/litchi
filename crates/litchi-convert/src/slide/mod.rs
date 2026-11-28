@@ -4,11 +4,19 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+#![allow(dead_code, reason = "the PPTX to PPT direction uses the rest")]
+
+mod model;
+mod ppt_read;
+mod pptx_write;
+mod presets;
+mod xml;
+
 use litchi_core::FileFormat;
 
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
-use crate::report::Converted;
+use crate::report::{Converted, Recorder};
 
 /// Converts a PPT presentation into a PPTX package.
 ///
@@ -20,8 +28,10 @@ pub fn ppt_to_pptx(
     source: &litchi_ppt::Package,
     options: &Options,
 ) -> Result<Converted<litchi_pptx::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Ppt, FileFormat::Pptx))
+    let mut recorder = Recorder::new(options);
+    let deck = ppt_read::read(source, &mut recorder)?;
+    let output = pptx_write::write(&deck, &mut recorder)?;
+    Ok(recorder.finish(output))
 }
 
 /// Converts a PPTX package into a PPT presentation.

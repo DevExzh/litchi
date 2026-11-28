@@ -1,0 +1,373 @@
+//! A bounded element tree over PresentationML parts, and an escaping writer.
+//!
+//! The PPTX reader walks slides, layouts, masters and themes through this
+//! tree. Markup compatibility is resolved while the tree is built: of an
+//! `mc:AlternateContent` block the `mc:Fallback` branch is kept when present
+//! (it only uses the base vocabulary), otherwise the first `mc:Choice`.
+
+use std::fmt::Write as _;
+
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+
+/// Nesting depth beyond which a part is refused.
+const MAX_DEPTH: usize = 256;
+/// Elements beyond which a part is refused.
+const MAX_ELEMENTS: usize = 4_000_000;
+
+/// One element: its prefix and local name, attributes and children.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Element {
+    /// The namespace prefix as written, empty for none.
+    pub(crate) prefix: String,
+    /// The local name.
+    pub(crate) name: String,
+    /// Attributes as `(qualified name, value)`.
+    pub(crate) attributes: Vec<(String, String)>,
+    /// Child elements in document order.
+    pub(crate) children: Vec<Element>,
+    /// The concatenated character data directly inside this element.
+    pub(crate) text: String,
+}
+
+/// Why a part could not be read as a tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TreeError;
+
+impl Element {
+    /// Parses `bytes` into the tree of its root element.
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TreeError> {
+        let mut reader = Reader::from_reader(bytes);
+        reader.config_mut().trim_text(false);
+        let mut stack: Vec<Element> = Vec::new();
+        // Depth inside a discarded markup-compatibility branch.
+        let mut skipping: usize = 0;
+        // For each open `mc:AlternateContent`, whether a branch was taken.
+        let mut alternates: Vec<(usize, bool, bool)> = Vec::new();
+        let mut elements = 0usize;
+        let mut root = None;
+        loop {
+            let event = reader.read_event().map_err(|_| TreeError)?;
+            match event {
+                Event::Start(_) if skipping > 0 => skipping += 1,
+                Event::Empty(_) if skipping > 0 => {},
+                Event::Start(start) => {
+                    elements += 1;
+                    if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
+                        return Err(TreeError);
+                    }
+                    let element = open(&start)?;
+                    if element.prefix == "mc" && element.name == "AlternateContent" {
+                        let has_fallback = has_fallback(bytes, reader.buffer_position());
+                        alternates.push((stack.len(), false, has_fallback));
+                        continue;
+                    }
+                    if element.prefix == "mc" && (element.name == "Choice" || element.name == "Fallback")
+                    {
+                        if let Some(state) = alternates.last_mut() {
+                            let take = if element.name == "Fallback" {
+                                !state.1
+                            } else {
+                                !state.1 && !state.2
+                            };
+                            if take {
+                                state.1 = true;
+                                // Transparent: children attach to the parent.
+                                alternates.push((usize::MAX, true, true));
+                                continue;
+                            }
+                        }
+                        skipping = 1;
+                        continue;
+                    }
+                    stack.push(element);
+                },
+                Event::Empty(start) => {
+                    elements += 1;
+                    if elements > MAX_ELEMENTS {
+                        return Err(TreeError);
+                    }
+                    let element = open(&start)?;
+                    if element.prefix == "mc" {
+                        continue;
+                    }
+                    match stack.last_mut() {
+                        Some(parent) => parent.children.push(element),
+                        None => {
+                            root = Some(element);
+                            break;
+                        },
+                    }
+                },
+                Event::End(_) if skipping > 0 => skipping -= 1,
+                Event::End(end) => {
+                    let name = end.name();
+                    let qualified = name.as_ref();
+                    if qualified == b"mc:AlternateContent" {
+                        // Pop the transparent marker of a taken branch if any.
+                        while alternates
+                            .last()
+                            .is_some_and(|state| state.0 == usize::MAX)
+                        {
+                            alternates.pop();
+                        }
+                        alternates.pop();
+                        continue;
+                    }
+                    if qualified == b"mc:Choice" || qualified == b"mc:Fallback" {
+                        if alternates.last().is_some_and(|state| state.0 == usize::MAX) {
+                            alternates.pop();
+                        }
+                        continue;
+                    }
+                    let element = stack.pop().ok_or(TreeError)?;
+                    match stack.last_mut() {
+                        Some(parent) => parent.children.push(element),
+                        None => {
+                            root = Some(element);
+                            break;
+                        },
+                    }
+                },
+                Event::Text(text) if skipping == 0 => {
+                    if let Some(current) = stack.last_mut() {
+                        let decoded = text.decode().map_err(|_| TreeError)?;
+                        current.text.push_str(&decoded);
+                    }
+                },
+                Event::CData(data) if skipping == 0 => {
+                    if let Some(current) = stack.last_mut() {
+                        let decoded = data.decode().map_err(|_| TreeError)?;
+                        current.text.push_str(&decoded);
+                    }
+                },
+                Event::GeneralRef(reference) if skipping == 0 => {
+                    if let Some(current) = stack.last_mut() {
+                        let name = reference.decode().map_err(|_| TreeError)?;
+                        current.text.push(resolve_reference(&name).ok_or(TreeError)?);
+                    }
+                },
+                Event::DocType(_) => return Err(TreeError),
+                Event::Eof => break,
+                _ => {},
+            }
+        }
+        root.ok_or(TreeError)
+    }
+
+    /// Whether this element has local name `name`.
+    pub(crate) fn is(&self, name: &str) -> bool {
+        self.name == name
+    }
+
+    /// The first child with local name `name`.
+    pub(crate) fn child(&self, name: &str) -> Option<&Element> {
+        self.children.iter().find(|child| child.name == name)
+    }
+
+    /// Every child with local name `name`.
+    pub(crate) fn children_named<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = &'a Element> + 'a {
+        self.children.iter().filter(move |child| child.name == name)
+    }
+
+    /// The element at the end of a path of local names.
+    pub(crate) fn path(&self, names: &[&str]) -> Option<&Element> {
+        let mut current = self;
+        for name in names {
+            current = current.child(name)?;
+        }
+        Some(current)
+    }
+
+    /// The first descendant (depth first) with local name `name`.
+    pub(crate) fn descendant(&self, name: &str) -> Option<&Element> {
+        for child in &self.children {
+            if child.name == name {
+                return Some(child);
+            }
+            if let Some(found) = child.descendant(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// The value of the attribute whose qualified name is `name`, or whose
+    /// local name is `name` when `name` has no prefix.
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The value of the attribute with local name `name`, whatever its prefix.
+    pub(crate) fn attr_local(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key.rsplit(':').next() == Some(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// An attribute parsed as an integer.
+    pub(crate) fn attr_i64(&self, name: &str) -> Option<i64> {
+        self.attr(name)?.trim().parse().ok()
+    }
+
+    /// An attribute parsed as an XML Schema boolean.
+    pub(crate) fn attr_bool(&self, name: &str) -> Option<bool> {
+        match self.attr(name)?.trim() {
+            "1" | "true" | "on" => Some(true),
+            "0" | "false" | "off" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the `mc:AlternateContent` starting before `offset` holds an
+/// `mc:Fallback`, found by scanning to its end.
+fn has_fallback(bytes: &[u8], offset: u64) -> bool {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let Some(rest) = bytes.get(start..) else {
+        return false;
+    };
+    let mut depth = 1usize;
+    let mut index = 0usize;
+    while index < rest.len() {
+        let tail = &rest[index..];
+        if tail.starts_with(b"<mc:AlternateContent") {
+            depth += 1;
+        } else if tail.starts_with(b"</mc:AlternateContent") {
+            depth -= 1;
+            if depth == 0 {
+                return false;
+            }
+        } else if depth == 1 && tail.starts_with(b"<mc:Fallback") {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
+    let qualified = std::str::from_utf8(start.name().as_ref())
+        .map_err(|_| TreeError)?
+        .to_owned();
+    let (prefix, name) = match qualified.split_once(':') {
+        Some((prefix, name)) => (prefix.to_owned(), name.to_owned()),
+        None => (String::new(), qualified),
+    };
+    let mut attributes = Vec::new();
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|_| TreeError)?;
+        let key = std::str::from_utf8(attribute.key.as_ref())
+            .map_err(|_| TreeError)?
+            .to_owned();
+        let value = attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0).map_err(|_| TreeError)?.into_owned();
+        attributes.push((key, value));
+    }
+    Ok(Element {
+        prefix,
+        name,
+        attributes,
+        children: Vec::new(),
+        text: String::new(),
+    })
+}
+
+fn resolve_reference(name: &str) -> Option<char> {
+    match name {
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "amp" => Some('&'),
+        "apos" => Some('\''),
+        "quot" => Some('"'),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix('x') {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        },
+    }
+}
+
+/// Appends `text` escaped for an XML attribute value or character data.
+///
+/// Characters XML 1.0 cannot hold are dropped.
+pub(crate) fn escape_into(out: &mut String, text: &str) {
+    for character in text.chars() {
+        match character {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => {
+                let _ = write!(out, "&#{};", u32::from(character));
+            },
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {},
+            c => out.push(c),
+        }
+    }
+}
+
+/// `text` escaped for XML.
+pub(crate) fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    escape_into(&mut out, text);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_nested_elements_text_and_references() {
+        let tree =
+            Element::parse(br#"<?xml version="1.0"?><a:p xmlns:a="x"><a:r><a:t>1 &lt; 2 &#x41;</a:t></a:r><a:br/></a:p>"#)
+                .unwrap();
+        assert_eq!(tree.name, "p");
+        assert_eq!(tree.prefix, "a");
+        assert_eq!(tree.path(&["r", "t"]).unwrap().text, "1 < 2 A");
+        assert!(tree.child("br").is_some());
+    }
+
+    #[test]
+    fn keeps_the_fallback_of_alternate_content() {
+        let tree = Element::parse(
+            br#"<root xmlns:mc="m"><mc:AlternateContent><mc:Choice Requires="p14"><new/></mc:Choice><mc:Fallback><old/></mc:Fallback></mc:AlternateContent><after/></root>"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = tree.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["old", "after"]);
+    }
+
+    #[test]
+    fn takes_the_choice_without_fallback() {
+        let tree = Element::parse(
+            br#"<root xmlns:mc="m"><mc:AlternateContent><mc:Choice Requires="p14"><new><x/></new></mc:Choice></mc:AlternateContent></root>"#,
+        )
+        .unwrap();
+        assert_eq!(tree.children[0].name, "new");
+        assert_eq!(tree.children[0].children[0].name, "x");
+    }
+
+    #[test]
+    fn refuses_a_doctype_and_garbage() {
+        assert!(Element::parse(b"<!DOCTYPE x><x/>").is_err());
+        assert!(Element::parse(b"<a><b></a>").is_err());
+        assert!(Element::parse(b"").is_err());
+    }
+
+    #[test]
+    fn escapes_markup() {
+        assert_eq!(escape("a<b & \"c\"\u{1}"), "a&lt;b &amp; &quot;c&quot;");
+    }
+}

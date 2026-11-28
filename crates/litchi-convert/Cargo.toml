@@ -15,7 +15,7 @@ word = ["dep:litchi-doc", "dep:litchi-docx"]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = ["dep:litchi-xls", "dep:litchi-xlsx", "dep:litchi-xlsb"]
 # PPT <-> PPTX.
-slide = ["dep:litchi-ppt", "dep:litchi-pptx"]
+slide = ["dep:litchi-ppt", "dep:litchi-pptx", "dep:quick-xml"]
 
 [dependencies]
 image           = { workspace = true }
@@ -31,6 +31,7 @@ litchi-pptx     = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+quick-xml       = { workspace = true, optional = true }
 thiserror       = { workspace = true }
 
 [dev-dependencies]
