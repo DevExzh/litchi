@@ -11,10 +11,15 @@ rust-version.workspace = true
 [features]
 default = []
 # DOC <-> DOCX.
-word = ["dep:litchi-doc", "dep:litchi-docx"]
+word = [
+    "dep:litchi-doc",
+    "dep:litchi-docx",
+    "litchi-doc/equation",
+    "litchi-docx/equation",
+    "litchi-docx/vba-inspection",
+]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = [
-    "dep:litchi-ole-common",
     "dep:litchi-sheet",
     "dep:litchi-xls",
     "dep:litchi-xlsb",
@@ -31,7 +36,7 @@ litchi-doc      = { workspace = true, optional = true }
 litchi-docx     = { workspace = true, optional = true }
 litchi-equation = { workspace = true }
 litchi-imgconv  = { workspace = true }
-litchi-ole-common = { workspace = true, optional = true }
+litchi-ole-common = { workspace = true }
 litchi-opc      = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
@@ -39,6 +44,7 @@ litchi-sheet    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+litchi-ooxml-common = { workspace = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }
 

@@ -219,16 +219,38 @@ impl Builder {
             );
             chpx_entries.push((fc_story_start, fc_marker_end, marker_grpprl));
 
-            let body_chars = utf16_code_unit_len(&entry.text)?;
-            let fc_body_start = text_fc_start + text_stream.text_len() as u32;
-            text_stream.push_utf16le(&entry.text, body_chars);
+            let runs = if entry.runs.is_empty() {
+                vec![(entry.text.as_str(), CharacterFormatting::default())]
+            } else {
+                entry
+                    .runs
+                    .iter()
+                    .map(|(text, formatting)| (text.as_str(), formatting.clone()))
+                    .collect()
+            };
+            let body_chars = runs.iter().try_fold(0u32, |total, (text, _)| {
+                total
+                    .checked_add(utf16_code_unit_len(text)?)
+                    .ok_or_else(|| {
+                        WriteError::InvalidData("DOC comment run CP range overflows".to_string())
+                    })
+            })?;
+            for (text, formatting) in runs {
+                let fc_body_start = text_fc_start + text_stream.text_len() as u32;
+                let run_chars = utf16_code_unit_len(text)?;
+                text_stream.push_utf16le(text, run_chars);
+                let fc_body_end = fc_body_start + run_chars * 2;
+                chpx_entries.push((
+                    fc_body_start,
+                    fc_body_end,
+                    codec::build_chpx_grpprl(&formatting, font_builder),
+                ));
+            }
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
             let fc_story_end = text_fc_start + text_stream.text_len() as u32;
-            chpx_entries.push((
-                fc_body_start,
-                fc_story_end,
-                codec::build_chpx_grpprl(&CharacterFormatting::default(), font_builder),
-            ));
+            if let Some(last) = chpx_entries.last_mut() {
+                last.1 = fc_story_end;
+            }
             papx_entries.push((
                 fc_story_start,
                 fc_story_end,

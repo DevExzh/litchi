@@ -21,15 +21,15 @@ use crate::sprm_operations::{
     SPRM_P_DYA_ABS, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_DYA_FROM_TEXT, SPRM_P_DYA_LINE,
     SPRM_P_DYL_AFTER, SPRM_P_DYL_BEFORE, SPRM_P_F_ADJUST_RIGHT, SPRM_P_F_AUTO_SPACE_DE,
     SPRM_P_F_AUTO_SPACE_DN, SPRM_P_F_BI_DI, SPRM_P_F_CONTEXTUAL_SPACING, SPRM_P_F_DYA_AFTER_AUTO,
-    SPRM_P_F_DYA_BEFORE_AUTO, SPRM_P_F_IN_TABLE, SPRM_P_F_KEEP, SPRM_P_F_KEEP_FOLLOW,
-    SPRM_P_F_KINSOKU, SPRM_P_F_LOCKED, SPRM_P_F_MIRROR_INDENTS, SPRM_P_F_NO_ALLOW_OVERLAP,
-    SPRM_P_F_NO_AUTO_HYPH, SPRM_P_F_NO_LINE_NUMB, SPRM_P_F_NUM_RM_INS, SPRM_P_F_OPEN_TCH,
-    SPRM_P_F_OVERFLOW_PUNCT, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_F_SIDE_BY_SIDE,
-    SPRM_P_F_TOP_LINE_PUNCT, SPRM_P_F_TTP, SPRM_P_F_USE_PGSU_SETTINGS, SPRM_P_F_WIDOW_CONTROL,
-    SPRM_P_F_WORD_WRAP, SPRM_P_FRAME_TEXT_FLOW, SPRM_P_ILFO, SPRM_P_ILVL, SPRM_P_ISTD, SPRM_P_ITAP,
-    SPRM_P_JC, SPRM_P_JC_LOGICAL, SPRM_P_NUM_RM, SPRM_P_OUT_LVL, SPRM_P_PC,
-    SPRM_P_PROP_RMARK_CURRENT, SPRM_P_RSID, SPRM_P_SHD, SPRM_P_TTWO, SPRM_P_W_ALIGN_FONT,
-    SPRM_P_W_HEIGHT_ABS, SPRM_P_WALL, SPRM_P_WR,
+    SPRM_P_F_DYA_BEFORE_AUTO, SPRM_P_F_IN_TABLE, SPRM_P_F_INNER_TABLE_CELL, SPRM_P_F_INNER_TTP,
+    SPRM_P_F_KEEP, SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_KINSOKU, SPRM_P_F_LOCKED,
+    SPRM_P_F_MIRROR_INDENTS, SPRM_P_F_NO_ALLOW_OVERLAP, SPRM_P_F_NO_AUTO_HYPH,
+    SPRM_P_F_NO_LINE_NUMB, SPRM_P_F_NUM_RM_INS, SPRM_P_F_OPEN_TCH, SPRM_P_F_OVERFLOW_PUNCT,
+    SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_F_SIDE_BY_SIDE, SPRM_P_F_TOP_LINE_PUNCT, SPRM_P_F_TTP,
+    SPRM_P_F_USE_PGSU_SETTINGS, SPRM_P_F_WIDOW_CONTROL, SPRM_P_F_WORD_WRAP, SPRM_P_FRAME_TEXT_FLOW,
+    SPRM_P_ILFO, SPRM_P_ILVL, SPRM_P_ISTD, SPRM_P_ITAP, SPRM_P_JC, SPRM_P_JC_LOGICAL,
+    SPRM_P_NUM_RM, SPRM_P_OUT_LVL, SPRM_P_PC, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_RSID, SPRM_P_SHD,
+    SPRM_P_TTWO, SPRM_P_W_ALIGN_FONT, SPRM_P_W_HEIGHT_ABS, SPRM_P_WALL, SPRM_P_WR,
 };
 use crate::writer::font_table::FontTableBuilder;
 use crate::writer::revisions::TextRevision;
@@ -161,8 +161,134 @@ pub(super) fn build_chpx_grpprl(
     if let Some(effect) = fmt.text_effect {
         push_byte(&mut grp, SPRM_C_SFXT_TEXT, effect.into());
     }
+    append_extended_character_sprms(&mut grp, fmt, font_builder);
 
     grp
+}
+
+/// The SPRMs of the extended character properties.
+fn append_extended_character_sprms(
+    grp: &mut Vec<u8>,
+    fmt: &CharacterFormatting,
+    font_builder: &mut FontTableBuilder,
+) {
+    use crate::sprm_operations as op;
+    fn word(grp: &mut Vec<u8>, opcode: u16, value: u16) {
+        grp.extend_from_slice(&opcode.to_le_bytes());
+        grp.extend_from_slice(&value.to_le_bytes());
+    }
+    fn byte(grp: &mut Vec<u8>, opcode: u16, value: u8) {
+        grp.extend_from_slice(&opcode.to_le_bytes());
+        grp.push(value);
+    }
+    if let Some(style) = fmt.underline_style {
+        byte(grp, SPRM_C_KUL, underline_code(style));
+    }
+    if let Some(highlight) = fmt.highlight {
+        byte(grp, op::SPRM_C_ICO_HIGHLIGHT, highlight_code(highlight));
+    }
+    if let Some(name) = &fmt.font_name {
+        let index = font_builder.get_or_add(name);
+        word(grp, op::SPRM_C_RG_FTC0, index);
+        if fmt.other_font.is_none() {
+            word(grp, op::SPRM_C_RG_FTC2, index);
+        }
+    }
+    if let Some(name) = &fmt.east_asian_font {
+        let index = font_builder.get_or_add(name);
+        word(grp, op::SPRM_C_RG_FTC1, index);
+    }
+    if let Some(name) = &fmt.other_font {
+        let index = font_builder.get_or_add(name);
+        word(grp, op::SPRM_C_RG_FTC2, index);
+    }
+    if let Some(name) = &fmt.complex_script_font {
+        let index = font_builder.get_or_add(name);
+        word(grp, op::SPRM_C_FTC_BI, index);
+    }
+    if let Some(id) = fmt.language {
+        word(grp, op::SPRM_C_RG_LID0, id);
+    }
+    if let Some(id) = fmt.east_asian_language {
+        word(grp, op::SPRM_C_RG_LID1, id);
+    }
+    if let Some(id) = fmt.complex_script_language {
+        word(grp, op::SPRM_C_LID_BI, id);
+    }
+    if let Some(spacing) = fmt.spacing {
+        grp.extend_from_slice(&op::SPRM_C_DXA_SPACE.to_le_bytes());
+        grp.extend_from_slice(&spacing.to_le_bytes());
+    }
+    if let Some(kerning) = fmt.kerning {
+        word(grp, op::SPRM_C_HPS_KERN, kerning);
+    }
+    if let Some(scale) = fmt.scale {
+        word(grp, op::SPRM_C_CHAR_SCALE, scale.clamp(1, 600));
+    }
+    for (opcode, value) in [
+        (op::SPRM_C_F_OUTLINE, fmt.outline),
+        (op::SPRM_C_F_SHADOW, fmt.shadow),
+        (op::SPRM_C_F_EMBOSS, fmt.emboss),
+        (op::SPRM_C_F_IMPRINT, fmt.imprint),
+        (op::SPRM_C_F_NO_PROOF, fmt.no_proof),
+        (op::SPRM_C_F_BI_DI, fmt.right_to_left),
+        (op::SPRM_C_F_BOLD_BI, fmt.bold_complex_script),
+        (op::SPRM_C_F_ITALIC_BI, fmt.italic_complex_script),
+    ] {
+        if let Some(value) = value {
+            byte(grp, opcode, u8::from(value));
+        }
+    }
+    if let Some(size) = fmt.complex_script_size {
+        word(grp, op::SPRM_C_HPS_BI, size);
+    }
+    if let Some((font, character)) = &fmt.symbol {
+        let index = font_builder.get_or_add(font);
+        grp.extend_from_slice(&op::SPRM_C_SYMBOL.to_le_bytes());
+        grp.extend_from_slice(&index.to_le_bytes());
+        grp.extend_from_slice(&character.to_le_bytes());
+    }
+}
+
+/// The `kul` code of an underline kind ([MS-DOC] 2.9.133).
+const fn underline_code(style: crate::parts::chp::UnderlineStyle) -> u8 {
+    use crate::parts::chp::UnderlineStyle as U;
+    match style {
+        U::None => 0,
+        U::Single => 1,
+        U::WordsOnly => 2,
+        U::Double => 3,
+        U::Dotted => 4,
+        U::Thick => 6,
+        U::Dashed => 7,
+        U::DashDot => 9,
+        U::DashDotDot => 10,
+        U::Wavy => 11,
+    }
+}
+
+/// The `ico` code of a highlight colour ([MS-DOC] 2.9.119).
+const fn highlight_code(color: crate::parts::chp::HighlightColor) -> u8 {
+    use crate::parts::chp::HighlightColor as H;
+    match color {
+        H::None => 0,
+        H::Black => 1,
+        H::Blue => 2,
+        H::Cyan => 3,
+        H::Green => 4,
+        H::Magenta => 5,
+        H::Red => 6,
+        H::Yellow => 7,
+        H::White => 8,
+        H::DarkBlue => 9,
+        H::DarkCyan => 10,
+        H::DarkGreen => 11,
+        H::DarkMagenta => 12,
+        H::DarkRed => 13,
+        H::DarkYellow => 14,
+        H::DarkGray => 15,
+        H::LightGray => 16,
+    }
 }
 
 pub(super) fn build_revision_chpx_grpprl(
@@ -1085,18 +1211,38 @@ pub(super) fn build_revision_papx_grpprl(
     Ok(grp)
 }
 
-pub(super) fn append_table_depth_sprms(grp: &mut Vec<u8>) {
+pub(super) fn append_table_depth_sprms_with_flags(
+    grp: &mut Vec<u8>,
+    depth: i32,
+    inner_cell: bool,
+    inner_row_end: bool,
+    open_cell: bool,
+) {
     grp.extend_from_slice(&SPRM_P_F_IN_TABLE.to_le_bytes());
     grp.push(1);
     grp.extend_from_slice(&SPRM_P_ITAP.to_le_bytes());
-    grp.extend_from_slice(&1u32.to_le_bytes());
+    grp.extend_from_slice(&depth.max(1).to_le_bytes());
+    if inner_cell {
+        grp.extend_from_slice(&SPRM_P_F_INNER_TABLE_CELL.to_le_bytes());
+        grp.push(1);
+    }
+    if inner_row_end {
+        grp.extend_from_slice(&SPRM_P_F_INNER_TTP.to_le_bytes());
+        grp.push(1);
+    }
+    if open_cell {
+        grp.extend_from_slice(&SPRM_P_F_OPEN_TCH.to_le_bytes());
+        grp.push(1);
+    }
 }
 
-pub(super) fn build_table_row_papx_grpprl(
+pub(super) fn build_table_row_papx_grpprl_depth(
     formatting: &crate::writer::tap::TableRow,
+    depth: i32,
+    inner_row_end: bool,
 ) -> Result<Vec<u8>, WriteError> {
     let mut grp = Vec::new();
-    append_table_depth_sprms(&mut grp);
+    append_table_depth_sprms_with_flags(&mut grp, depth, false, inner_row_end, false);
     grp.extend_from_slice(&SPRM_P_F_TTP.to_le_bytes());
     grp.push(1);
     grp.extend_from_slice(
