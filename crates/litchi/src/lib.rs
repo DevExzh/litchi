@@ -6,6 +6,7 @@
 //! is available through the unified `File` API.
 //!
 #![cfg_attr(litchi_unified, doc = include_str!("unified_api.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 /// Common types, traits, and utilities shared across formats.

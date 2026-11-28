@@ -87,6 +87,7 @@
 //! element and format; [`File::capabilities`] reports the supported verbs and
 //! properties and the typed gaps of each handle. The element wrappers in
 //! [`compat`] are retained for the facade's family views.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 // `iwork-adapter` is the shared umbrella of the iWork features; on its own it

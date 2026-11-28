@@ -518,6 +518,15 @@ fn scan(xml: &str) -> Result<Scan> {
                     return invalid("textarea paragraph exceeds 1 MiB");
                 }
             },
+            Event::GeneralRef(reference) if stack.last().is_some_and(|open| open.paragraph) => {
+                litchi_odf_common::core::xml::push_reference(&mut paragraph_text, &reference)
+                    .map_err(|error| {
+                        Error::InvalidFormat(format!("invalid textarea text: {error}"))
+                    })?;
+                if paragraph_text.len() > MAX_STRING {
+                    return invalid("textarea paragraph exceeds 1 MiB");
+                }
+            },
             Event::End(ref element) => {
                 let open = stack.pop().ok_or_else(|| {
                     Error::InvalidFormat("form control XML stack underflow".to_string())
@@ -987,6 +996,15 @@ mod tests {
         let parsed = text_controls(&producer).unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[1].paragraphs, ["body"]);
+    }
+
+    #[test]
+    fn textarea_paragraphs_keep_entity_and_character_references() {
+        let xml = format!(
+            r#"{ROOT}<f:form f:name="F"><f:textarea f:name="T" xml:id="t"><t:p>Fish &amp; chips caf&#233;</t:p></f:textarea></f:form>{END}"#
+        );
+        let parsed = text_controls(&xml).unwrap();
+        assert_eq!(parsed[0].paragraphs, ["Fish & chips café"]);
     }
 
     #[test]

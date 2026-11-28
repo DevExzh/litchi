@@ -5,6 +5,7 @@
 //! read-only [`Workbook`] projection with its sheet handles. Package
 //! relationships and physical identifiers remain in [`raw`].
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).

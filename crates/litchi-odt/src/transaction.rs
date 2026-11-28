@@ -737,6 +737,9 @@ pub struct Edit {
 
 impl Edit {
     /// Stages insertion of one plain paragraph at a semantic position.
+    ///
+    /// Refused when the document has footnotes or endnotes, which the
+    /// paragraph model this edit rebuilds the body from does not carry.
     pub fn insert_paragraph(
         &mut self,
         position: Position,
@@ -750,6 +753,9 @@ impl Edit {
     }
 
     /// Stages replacement of one paragraph's content with plain text.
+    ///
+    /// Refused when the document has footnotes or endnotes, which the
+    /// paragraph model this edit rebuilds the body from does not carry.
     pub fn replace_paragraph(
         &mut self,
         position: Position,
@@ -763,6 +769,9 @@ impl Edit {
     }
 
     /// Stages removal of one paragraph selected by semantic position.
+    ///
+    /// Refused when the document has footnotes or endnotes, which the
+    /// paragraph model this edit rebuilds the body from does not carry.
     pub fn remove_paragraph(&mut self, position: Position) -> FamilyResult<&mut Self> {
         self.push(Operation::RemoveParagraph {
             index: position.get(),
@@ -866,6 +875,9 @@ impl Edit {
     }
 
     /// Stages one typed text run at the end of a paragraph.
+    ///
+    /// Refused when the document has footnotes or endnotes, which the
+    /// paragraph model this edit rebuilds the body from does not carry.
     pub fn append_run(
         &mut self,
         paragraph: Position,

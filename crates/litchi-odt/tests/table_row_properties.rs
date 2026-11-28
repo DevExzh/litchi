@@ -140,3 +140,15 @@ fn rejects_malformed_and_unsafe_forms() {
         assert!(row::parse(&xml).is_err(), "accepted {xml}");
     }
 }
+
+#[test]
+fn embedded_binary_data_keeps_character_references() {
+    let embedded = wrap(
+        r#"<s:default-style s:family="table-row"><s:table-row-properties><s:background-image><o:binary-data>AQIDBA==</o:binary-data></s:background-image></s:table-row-properties></s:default-style>"#,
+    );
+    let expected = row::parse(&embedded).unwrap();
+    let embedded = wrap(
+        r#"<s:default-style s:family="table-row"><s:table-row-properties><s:background-image><o:binary-data>AQ&#73;D&#x42;A==&#10;</o:binary-data></s:background-image></s:table-row-properties></s:default-style>"#,
+    );
+    assert_eq!(row::parse(&embedded).unwrap(), expected);
+}

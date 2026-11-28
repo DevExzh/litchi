@@ -3,7 +3,8 @@
 All notable changes to Litchi are documented in this file.
 
 The format is based on [Keep a Changelog], and this project adheres to
-[Semantic Versioning].
+[Semantic Versioning]. The versioning, MSRV and deprecation rules are in
+[docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
@@ -61,6 +62,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `minified_xml!` moved to the new `xml-minifier-macros` crate.
 - Dependency updates, including PyO3 0.30 and zip 9; `reqwest` and `rowan`
   removed; allsorts, flate2 and zlib-rs vendored.
+- Release engineering: docs.rs metadata on every published crate, an
+  ordered crate publish script, MSRV and Python-binding CI, Python wheels on
+  tags and a weekly fuzz run.
 
 ### Deprecated
 
@@ -76,8 +80,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   and `formula` modules, and the `litchi-ole`, `litchi-ooxml`, `litchi-iwa`
   and `litchi-formula` crates.
 - **Breaking:** the old OpenDocument, RTF and iWork root types.
-- **Breaking:** the old feature names `iwa`, `formula`, `imgconv`,
-  `ooxml_encryption`, `eval_engine`, `eval_engine_web_functions` and `full`.
+- **Breaking:** old feature names. Use `iwork` (or `pages`, `keynote` and
+  `numbers`) for `iwa`, `equation` for `formula`, `images` for `imgconv`,
+  `encryption` for `ooxml_encryption`, `eval` for `eval_engine`,
+  `web-functions` for `eval_engine_web_functions`, and `all` for `full`.
+  `ooxml` and `odf` now select the formats they name, and `ole` enables only
+  the shared OLE structures; use `legacy` for DOC, PPT and XLS.
 
 ### Fixed
 
@@ -86,13 +94,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Security
 
-- Passwords never pass through `OpenOptions`, and signed content cannot change
+- Passwords never pass through `OpenOptions`: an encrypted file stays
+  `File::Locked` until `Locked::unlock`, and signed content cannot change
   without an explicit `unsign()`.
-- Every reader is bounded by configurable limits.
-- Macros, controls, OLE objects, DDE, external links and scripts are never
-  executed or fetched.
-- iWork package directories reject symbolic links and special files.
-- XML attribute parsing avoids quadratic duplicate checks.
+- Every reader is bounded by configurable limits (input size, archive
+  expansion, ZIP members, relationship traversal, nesting depth, image
+  decoding); exceeding one fails with `limit_exceeded`.
+- Macros, ActiveX controls, OLE objects, DDE and external links, scripts and
+  database connections are never executed or fetched.
+- iWork package directories reject symbolic links and special files, and a
+  source that changes while it is read is refused.
+- XML attribute parsing avoids quadratic duplicate checks on hostile tags.
 
 ## [0.0.1] - 2025-10-19
 

@@ -42,6 +42,7 @@ impl Slide {
     /// Get the slide's primary body text.
     ///
     /// Use [`Self::all_text`] to include the title and labeled drawing shapes.
+    /// Speaker notes are never part of it; see [`Self::notes`].
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
@@ -50,6 +51,8 @@ impl Slide {
     }
 
     /// Compose all visible text from the title, body, and labeled shapes.
+    ///
+    /// Speaker notes are not included; see [`Self::notes`].
     pub fn all_text(&self) -> String {
         let mut parts = Vec::with_capacity(self.shapes.len() + 2);
         if let Some(title) = self.title.as_deref().map(str::trim)
@@ -92,7 +95,9 @@ impl Slide {
 
     /// Get the slide notes.
     ///
-    /// Returns speaker notes for this slide if present, None otherwise.
+    /// Returns the text of the slide's speaker notes (`presentation:notes`)
+    /// if present, `None` otherwise. Notes text is kept out of [`Self::text`]
+    /// and [`Self::all_text`].
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
