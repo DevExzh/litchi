@@ -1,4 +1,4 @@
-//! The read-only Numbers workbook projection (ADR 0034 §2).
+//! The read-only Numbers workbook projection.
 //!
 //! [`Workbook`] is the archive-free, owned semantic snapshot of a Numbers
 //! document: its sheets, their tables and the tables' cells. It is obtained

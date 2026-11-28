@@ -1734,9 +1734,11 @@ impl SelectedTextBlockOutput for BlockOutput {
 /// Each nested paragraph becomes its own block, emitted in document (start)
 /// order so an enclosing paragraph precedes the frame content it carries.
 ///
-/// Stored tracked-change definitions, note bodies, and ruby pronunciation runs
-/// are excluded from the visible flow; they are exposed through their own
-/// dedicated readers instead.
+/// Stored tracked-change definitions, note citations, and ruby pronunciation
+/// runs are excluded from the visible flow; they are exposed through their own
+/// dedicated readers instead. A note body is not excluded: its paragraphs are
+/// nested blocks like those of a text box, so they follow the paragraph that
+/// carries the note, and the note citation never joins the word before it.
 pub(crate) fn parse_text_blocks(xml_content: &str) -> Result<Vec<TextBlock>> {
     parse_text_blocks_with_ownership(xml_content, false)
 }
@@ -1869,8 +1871,7 @@ impl TextBlockKindHandler {
                                 )
                             })?;
                     } else if self.active_depths.last().is_some()
-                        && (is_text_element(text_namespace, element, b"note-body")
-                            || is_text_element(text_namespace, element, b"ruby-text"))
+                        && is_suppressed_inline(text_namespace, element)
                     {
                         self.skipped_depth = 1;
                     }
@@ -1943,7 +1944,7 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
     let mut active: Vec<ActiveTextBlock> = Vec::new();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
-    // Depth of the note-body/ruby-text subtree whose content is suppressed.
+    // Depth of the note-citation/ruby-text subtree whose content is suppressed.
     let mut skipped_depth = 0usize;
     let mut total_text_bytes = 0usize;
 
@@ -1999,9 +2000,7 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                 } else if skipped_depth > 0 {
                     skipped_depth += 1;
                 } else if let Some(current) = active.last_mut() {
-                    if is_text_element(text_namespace, element, b"note-body")
-                        || is_text_element(text_namespace, element, b"ruby-text")
-                    {
+                    if is_suppressed_inline(text_namespace, element) {
                         skipped_depth = 1;
                     } else {
                         append_text_control(&reader, text_namespace, element, &mut current.text)?;
@@ -2009,9 +2008,7 @@ fn parse_text_blocks_with_ownership(xml_content: &str, own_text: bool) -> Result
                 }
             },
             Event::Empty(ref element) if tracked_changes_depth == 0 && skipped_depth == 0 => {
-                if is_text_element(text_namespace, element, b"note-body")
-                    || is_text_element(text_namespace, element, b"ruby-text")
-                {
+                if is_suppressed_inline(text_namespace, element) {
                     // An empty suppressed run contributes nothing either way.
                 } else if is_text_block(text_namespace, element) {
                     let slot = reserve_text_block(&mut blocks)?;
@@ -2290,7 +2287,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
     let mut active: Vec<ActiveTextBlockText> = Vec::new();
     let mut document_depth = 0usize;
     let mut tracked_changes_depth = 0usize;
-    // Depth of the note-body/ruby-text subtree whose content is suppressed.
+    // Depth of the note-citation/ruby-text subtree whose content is suppressed.
     let mut skipped_depth = 0usize;
     let mut total_text_bytes = 0usize;
     // Last-resolution memo state (see `TextNamespaceMemo`): a monotone
@@ -2421,9 +2418,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 } else if skipped_depth > 0 {
                     skipped_depth += 1;
                 } else if let Some(current) = active.last_mut() {
-                    if is_text_element(text_namespace, element, b"note-body")
-                        || is_text_element(text_namespace, element, b"ruby-text")
-                    {
+                    if is_suppressed_inline(text_namespace, element) {
                         skipped_depth = 1;
                     } else {
                         append_text_control(
@@ -2436,9 +2431,7 @@ pub(crate) fn parse_text_block_texts(xml_content: &str) -> Result<Vec<String>> {
                 }
             },
             Event::Empty(ref element) if tracked_changes_depth == 0 && skipped_depth == 0 => {
-                if is_text_element(text_namespace, element, b"note-body")
-                    || is_text_element(text_namespace, element, b"ruby-text")
-                {
+                if is_suppressed_inline(text_namespace, element) {
                     // An empty suppressed run contributes nothing either way.
                 } else if is_text_block(text_namespace, element) {
                     // The retained path reserves the slot before validating
@@ -2784,30 +2777,9 @@ fn append_sink_reference(
     budget: &mut SinkTextBudget,
     output: &mut String,
 ) -> Result<()> {
-    if let Some(character) = reference.resolve_char_ref().map_err(|error| {
-        Error::InvalidFormat(format!("invalid ODF text character reference: {error}"))
-    })? {
-        let mut encoded = [0_u8; 4];
-        let value = character.encode_utf8(&mut encoded);
-        budget.charge(value.len())?;
-        return append_sink_precharged(output, value, value.len());
-    }
-
-    let name = reference
-        .decode()
-        .map_err(|error| Error::InvalidFormat(format!("invalid ODF text entity: {error}")))?;
-    let value = match name.as_ref() {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        _ => {
-            return Err(Error::InvalidFormat(format!(
-                "unsupported ODF text entity '&{name};'"
-            )));
-        },
-    };
+    let character = litchi_odf_common::core::xml::decode_reference(reference)?;
+    let mut encoded = [0_u8; 4];
+    let value = character.encode_utf8(&mut encoded);
     budget.charge(value.len())?;
     append_sink_precharged(output, value, value.len())
 }
@@ -2934,9 +2906,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                 } else if skipped_depth > 0 {
                     skipped_depth += 1;
                 } else if let Some(current) = active.last_mut() {
-                    if is_text_element(text_namespace, element, b"note-body")
-                        || is_text_element(text_namespace, element, b"ruby-text")
-                    {
+                    if is_suppressed_inline(text_namespace, element) {
                         skipped_depth = 1;
                     } else {
                         parse!(append_sink_text_control(
@@ -2950,9 +2920,7 @@ pub(crate) fn write_text_blocks_to_writer<'options, 'output, W: Write + ?Sized>(
                 }
             },
             Event::Empty(ref element) if tracked_changes_depth == 0 && skipped_depth == 0 => {
-                if is_text_element(text_namespace, element, b"note-body")
-                    || is_text_element(text_namespace, element, b"ruby-text")
-                {
+                if is_suppressed_inline(text_namespace, element) {
                     // An empty suppressed run contributes nothing.
                 } else if is_text_block(text_namespace, element) {
                     let slot = parse!(pending.reserve());
@@ -3118,9 +3086,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                 } else if skipped_depth > 0 {
                     skipped_depth += 1;
                 } else if let Some(current) = active.last_mut() {
-                    if is_text_element(text_namespace, element, b"note-body")
-                        || is_text_element(text_namespace, element, b"ruby-text")
-                    {
+                    if is_suppressed_inline(text_namespace, element) {
                         skipped_depth = 1;
                     } else {
                         append_selected_text_control(
@@ -3133,9 +3099,7 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
                 }
             },
             Event::Empty(ref element) if tracked_changes_depth == 0 && skipped_depth == 0 => {
-                if is_text_element(text_namespace, element, b"note-body")
-                    || is_text_element(text_namespace, element, b"ruby-text")
-                {
+                if is_suppressed_inline(text_namespace, element) {
                     // An empty suppressed run contributes nothing either way.
                 } else if is_text_block(text_namespace, element) {
                     count_text_block(&mut block_count)?;
@@ -3227,6 +3191,20 @@ fn parse_selected_paragraph<O: SelectedTextBlockOutput + ?Sized>(
 
 fn is_text_element(text_namespace: bool, element: &BytesStart<'_>, local_name: &[u8]) -> bool {
     text_namespace && element.local_name().as_ref() == local_name
+}
+
+/// Inline markers whose content is not part of the running text of the
+/// enclosing block: a note citation (`text:note-citation`, the footnote or
+/// endnote number) and a ruby pronunciation run (`text:ruby-text`).
+///
+/// A note body (`text:note-body`) is not listed: its paragraphs are blocks of
+/// their own and follow the paragraph that carries the note.
+fn is_suppressed_inline(text_namespace: bool, element: &BytesStart<'_>) -> bool {
+    text_namespace
+        && matches!(
+            element.local_name().as_ref(),
+            b"note-citation" | b"ruby-text"
+        )
 }
 
 fn is_text_block(text_namespace: bool, element: &BytesStart<'_>) -> bool {
@@ -3700,28 +3678,12 @@ fn finish_selected_text_block<O: SelectedTextBlockOutput + ?Sized>(
 }
 
 fn decode_reference(reference: &BytesRef<'_>) -> Result<String> {
-    if let Some(character) = reference.resolve_char_ref().map_err(|error| {
-        Error::InvalidFormat(format!("invalid ODF text character reference: {error}"))
-    })? {
-        let mut encoded = [0_u8; 4];
-        return try_owned_string(
-            character.encode_utf8(&mut encoded),
-            "ODT text character reference",
-        );
-    }
-    let name = reference
-        .decode()
-        .map_err(|error| Error::InvalidFormat(format!("invalid ODF text entity: {error}")))?;
-    match name.as_ref() {
-        "amp" => try_owned_string("&", "ODT text entity reference"),
-        "lt" => try_owned_string("<", "ODT text entity reference"),
-        "gt" => try_owned_string(">", "ODT text entity reference"),
-        "quot" => try_owned_string("\"", "ODT text entity reference"),
-        "apos" => try_owned_string("'", "ODT text entity reference"),
-        _ => Err(Error::InvalidFormat(format!(
-            "unsupported ODF text entity '&{name};'"
-        ))),
-    }
+    let character = litchi_odf_common::core::xml::decode_reference(reference)?;
+    let mut encoded = [0_u8; 4];
+    try_owned_string(
+        character.encode_utf8(&mut encoded),
+        "ODT text character reference",
+    )
 }
 
 #[cfg(test)]
@@ -4667,12 +4629,58 @@ mod tests {
     }
 
     #[test]
-    fn keeps_note_citations_but_excludes_note_bodies_from_outer_paragraphs() {
-        let xml = r#"<o:text xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:p>Before<t:note t:note-class="footnote" t:id="n1"><t:note-citation>1</t:note-citation><t:note-body><t:p>Hidden body</t:p><t:list><t:list-item><t:p>Hidden item</t:p></t:list-item></t:list></t:note-body></t:note>After</t:p></o:text>"#;
-        assert_eq!(TextElements::extract_text(xml).unwrap(), "Before1After");
+    fn excludes_note_citations_and_puts_note_bodies_after_the_outer_paragraph() {
+        let xml = r#"<o:text xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:p>Before<t:note t:note-class="footnote" t:id="n1"><t:note-citation>1</t:note-citation><t:note-body><t:p>Body</t:p><t:list><t:list-item><t:p>Item</t:p></t:list-item></t:list></t:note-body></t:note>After</t:p></o:text>"#;
+        assert_eq!(
+            TextElements::extract_text(xml).unwrap(),
+            "BeforeAfter\nBody\nItem"
+        );
         let paragraphs = TextElements::parse_paragraphs(xml).unwrap();
-        assert_eq!(paragraphs.len(), 1);
-        assert_eq!(paragraphs[0].text().unwrap(), "Before1After");
+        let texts: Vec<String> = paragraphs
+            .iter()
+            .map(|paragraph| paragraph.text().unwrap())
+            .collect();
+        assert_eq!(texts, ["BeforeAfter", "Body", "Item"]);
+        assert_eq!(
+            TextElements::parse_paragraph_at(xml, 1)
+                .unwrap()
+                .unwrap()
+                .text()
+                .unwrap(),
+            "Body"
+        );
+    }
+
+    #[test]
+    fn footnote_citation_does_not_join_the_preceding_word() {
+        let xml = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>Smith<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>A note.</text:p></text:note-body></text:note> said.</text:p></office:text></office:body></office:document-content>"#;
+        assert_eq!(
+            TextElements::extract_text(xml).unwrap(),
+            "Smith said.\nA note."
+        );
+        let paragraphs = TextElements::parse_paragraphs(xml).unwrap();
+        assert_eq!(paragraphs[0].text().unwrap(), "Smith said.");
+        assert_extract_text_parity(xml);
+
+        // An empty citation and an endnote behave the same way.
+        let endnote = r#"<o:text xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:h t:outline-level="1">Title<t:note t:note-class="endnote"><t:note-citation t:label="*"/><t:note-body><t:p>End &amp; note</t:p></t:note-body></t:note></t:h></o:text>"#;
+        assert_eq!(
+            TextElements::extract_text(endnote).unwrap(),
+            "Title\nEnd & note"
+        );
+        assert_extract_text_parity(endnote);
+    }
+
+    #[test]
+    fn decodes_entity_and_character_references_in_text() {
+        let xml = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>Fish &amp; chips, 5 &lt; 6, caf&#233;</text:p><text:h text:outline-level="1">&quot;&apos;&gt;&#x41;</text:h></office:text></office:body></office:document-content>"#;
+        assert_eq!(
+            TextElements::extract_text(xml).unwrap(),
+            "Fish & chips, 5 < 6, café\n\"'>A"
+        );
+        assert_extract_text_parity(xml);
+        let paragraphs = TextElements::parse_paragraphs(xml).unwrap();
+        assert_eq!(paragraphs[0].text().unwrap(), "Fish & chips, 5 < 6, café");
     }
 
     #[test]
@@ -4736,7 +4744,7 @@ mod tests {
             r#"<o:text xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="{text_ns}"><t:tracked-changes><t:changed-region><t:deletion><t:p>Deleted</t:p></t:deletion></t:changed-region></t:tracked-changes><t:p>Visible</t:p></o:text>"#
         );
         assert_extract_text_parity(&tracked);
-        // Note bodies stay suppressed while citations remain.
+        // Note citations stay excluded; note bodies become their own blocks.
         let note = format!(
             r#"<o:text xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="{text_ns}"><t:p>Before<t:note t:note-class="footnote" t:id="n1"><t:note-citation>1</t:note-citation><t:note-body><t:p>Hidden</t:p></t:note-body></t:note>After</t:p></o:text>"#
         );

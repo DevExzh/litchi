@@ -1,0 +1,90 @@
+name: Python binding CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'crates/**'
+      - 'test-data/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/python.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'crates/**'
+      - 'test-data/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/python.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  pytest:
+    name: maturin build + pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The wheel is abi3 for Python 3.9 and later, but the stub-sync tests
+        # read extension signatures through `inspect`, which needs 3.10.
+        python: ['3.10', '3.13']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler pkg-config
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: python-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Python tooling
+        run: python -m pip install 'maturin>=1.9,<2' pytest mypy pyright
+
+      - name: Build the wheel
+        run: maturin build --manifest-path crates/pyo3-litchi/Cargo.toml --out dist
+
+      - name: Install the wheel
+        run: python -m pip install dist/*.whl
+
+      - name: Run the pytest suite
+        run: python -m pytest crates/pyo3-litchi/tests -p no:cacheprovider
+
+      # The tests themselves are not strictly typed yet; the shipped stub is.
+      - name: Type-check the stub (mypy --strict)
+        run: mypy --strict crates/pyo3-litchi/python/litchi_py/__init__.pyi
+
+      - name: Type-check the stub (pyright)
+        run: pyright crates/pyo3-litchi/python/litchi_py/__init__.pyi

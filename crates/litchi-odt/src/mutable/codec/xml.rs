@@ -11,7 +11,7 @@ pub(super) fn with_content_snapshot<T>(
     if let Some(xml) = document.content_xml.as_deref() {
         operation(xml)
     } else {
-        let xml = document.generate_content_xml();
+        let xml = document.checked_generated_content_xml()?;
         operation(&xml)
     }
 }

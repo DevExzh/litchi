@@ -1,8 +1,8 @@
-//! Typed nodes and the generic node view (design §5).
+//! Typed nodes and the generic node view.
 //!
 //! The planned `get`, `find`, `query` and `children` APIs yield a [`Node`]: one flat,
 //! data-bearing enum with a variant per format, each wrapping that format's own node,
-//! which carries the leaf's ADR 0007 values. Typed reads never build the generic
+//! which carries the leaf's typed object-model values. Typed reads never build the generic
 //! view.
 //!
 //! On demand, any node projects into a [`View`]: OfficeCLI's eight-member

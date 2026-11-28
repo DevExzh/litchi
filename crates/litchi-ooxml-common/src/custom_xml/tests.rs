@@ -228,7 +228,7 @@ fn package_writer_round_trips_without_interpreting_payload() {
         conformance: Conformance::Transitional,
     };
     // Adding an item changes the signed package, so it is refused before any
-    // part is inserted until the signature is removed explicitly (ADR 0006).
+    // part is inserted until the signature is removed explicitly.
     let parts = package.part_count();
     assert!(matches!(add_item(&mut package, item()), Err(Error::Signed)));
     assert!(package.is_signed());
@@ -1185,7 +1185,7 @@ fn changed_transactions_and_patches_refuse_a_signed_package() {
             .is_ok_and(|commit| !commit.diagnostics().changed())
     );
 
-    // A changed transaction and a changed patch are refused (ADR 0006).
+    // A changed transaction and a changed patch are refused.
     let mut edit = Edit::new(&package).unwrap();
     edit.insert(item()).unwrap();
     assert!(matches!(edit.commit(), Err(Error::Signed)));

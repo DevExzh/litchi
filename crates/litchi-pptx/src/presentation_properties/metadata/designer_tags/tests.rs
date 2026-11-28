@@ -87,7 +87,7 @@ fn inserts_replaces_and_removes_without_touching_opaque_bytes() {
         before_noop
     );
 
-    // Removing the tags refuses the signed package (ADR 0006) and leaves it
+    // Removing the tags refuses the signed package and leaves it
     // untouched; it is published after the signature is removed explicitly.
     assert!(matches!(
         remove(&mut package, 256),

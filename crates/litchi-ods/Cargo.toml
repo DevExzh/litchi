@@ -20,7 +20,7 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [lints]
 workspace = true

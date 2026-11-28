@@ -1,4 +1,4 @@
-//! The unified write surface (design §3 and §8): the pieces the write
+//! The unified write surface: the pieces the write
 //! verbs of [`crate::file::File`] share, the [`Commit`] result of
 //! `edit`, `batch` and `apply`, and the [`Edit`] transaction.
 //!

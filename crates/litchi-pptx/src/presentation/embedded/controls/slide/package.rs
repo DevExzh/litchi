@@ -81,7 +81,7 @@ pub fn load(
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -131,7 +131,7 @@ pub(crate) fn apply_patch(package: &mut OpcPackage, patch: &Change) -> Result<Sn
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -282,7 +282,7 @@ fn validate_internal_targets(package: &OpcPackage, part: &dyn Part) -> Result<()
 /// snapshot `Revision` through `fingerprint`. Sorting here by rId — the key
 /// `transaction::sorted_relationships` already uses for the slide and
 /// descriptor arrays, and the key `Relationships::to_xml` emits in — makes all
-/// of them functions of the package, as ADR 0006 requires.
+/// of them functions of the package, as deterministic serialization requires.
 fn relationship_states<'a>(
     relationships: impl Iterator<Item = &'a Relationship>,
 ) -> Result<Vec<RelationshipState>> {

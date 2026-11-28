@@ -176,7 +176,7 @@ fn facade_publishes_and_reverses_exact_source_checked_commit() {
     assert!(!no_op.diagnostics().changed());
     assert!(no_op.package().opc.is_signed());
 
-    // A changed edit refuses the signed package (ADR 0006) and leaves it
+    // A changed edit refuses the signed package and leaves it
     // untouched; it is published after the signature is removed explicitly.
     let mut edit = signed.edit_change_tracking().unwrap();
     assert!(matches!(

@@ -1,4 +1,4 @@
-//! Field and table-of-contents refresh (design §13).
+//! Field and table-of-contents refresh.
 //!
 //! [`File::refresh`](crate::File::refresh) recomputes the derived results a
 //! document caches: tables of contents and computable fields in DOCX,

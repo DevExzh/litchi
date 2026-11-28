@@ -706,8 +706,8 @@ impl Patch {
         {
             return Ok(false);
         }
-        // Payloads are compared, so both sides decode the part here
-        // (ADR 0030); iteration itself yields only metadata.
+        // Payloads are compared, so both sides decode the part here;
+        // iteration itself yields only metadata.
         for part in self.before.package.iter_parts() {
             let current = package.get_part(part.partname())?;
             let expected = self.before.package.get_part(part.partname())?.blob();

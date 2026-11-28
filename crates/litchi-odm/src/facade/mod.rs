@@ -8,7 +8,7 @@ pub use crate::authoring::Builder;
 
 type FamilyResult<T> = Result<T, PackageError>;
 
-/// The immutable, cheap-to-clone master-document owner (ADR 0034 §2).
+/// The immutable, cheap-to-clone master-document owner.
 ///
 /// It owns every state verb: opening, the transactions (`edit`,
 /// `edit_title`, `edit_link`), patch application and publication. Reads go

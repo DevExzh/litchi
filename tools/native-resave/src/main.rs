@@ -1,3 +1,13 @@
+//! Generates or reads back native-resave fixtures for one format.
+//!
+//! ```text
+//! cargo run --manifest-path tools/native-resave/Cargo.toml --locked --features <fmt,...> -- generate FORMAT OUTPUT
+//! cargo run --manifest-path tools/native-resave/Cargo.toml --locked --features <fmt,...> -- readback FORMAT INPUT
+//! ```
+//!
+//! Features: doc, docx, xls, xlsx, ppt, pptx, rtf, odt, ods, odp, odf, odg, odb;
+//! enable only what the run needs.
+
 use std::env;
 use std::error::Error;
 use std::fs;

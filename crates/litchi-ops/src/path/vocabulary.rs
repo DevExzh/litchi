@@ -69,7 +69,7 @@ impl Case {
     }
 }
 
-/// A stable-identity key an element accepts as `[@key=value]` (§4.3), with
+/// A stable-identity key an element accepts as `[@key=value]`, with
 /// the rule its values compare by. Keys themselves match ASCII
 /// case-insensitively (`@PARAID` is `@paraId`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -90,7 +90,7 @@ impl Identity {
     }
 }
 
-/// What a bare token in brackets means for an element (§4.3): `col[B]`,
+/// What a bare token in brackets means for an element: `col[B]`,
 /// `namedrange[Total]`, `placeholder[ctrTitle]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Bare {
@@ -103,7 +103,7 @@ pub(crate) enum Bare {
     Token,
 }
 
-/// What a 1-based index `[N]` means for an element (§4.3).
+/// What a 1-based index `[N]` means for an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum IndexRule {
     /// The Nth child of that kind under the parent.
@@ -120,8 +120,7 @@ pub(crate) enum IndexRule {
     Column,
 }
 
-/// Children that a step names by free text rather than by element kind
-/// (§4.2).
+/// Children that a step names by free text rather than by element kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Named {
     /// Steps under this element name element kinds.

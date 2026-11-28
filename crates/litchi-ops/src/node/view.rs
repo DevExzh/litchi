@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 pub const MAX_VIEW_DEPTH: u32 = 64;
 
 /// The default node budget of a view: serializing more nodes is
-/// `output_too_large` (ADR 0006 bounded output).
+/// `output_too_large`, so output stays bounded.
 pub const DEFAULT_MAX_NODES: u32 = 100_000;
 
 /// How many characters a [`Preview::Prefix`] keeps before `...`, as OfficeCLI
@@ -52,7 +52,7 @@ pub struct ViewOptions {
     /// one more is `output_too_large`. Defaults to [`DEFAULT_MAX_NODES`].
     pub max_nodes: u32,
     /// For ranges: list empty-cell stubs up to this many cells, instead of
-    /// stored cells only (ADR 0007's budgeted `grid(range)` versus sparse
+    /// stored cells only (the budgeted `grid(range)` versus sparse
     /// `cells(range)`). `None` by default.
     pub dense: Option<u32>,
 }

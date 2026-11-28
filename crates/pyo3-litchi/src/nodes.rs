@@ -23,7 +23,7 @@
 //!
 //! One budget, `max_nodes`, bounds the nodes a whole call returns, matches
 //! and descendants together: one node past it is `output_too_large`, as
-//! for one node view in Rust (ADR 0006 bounded output).
+//! for one node view in Rust, so output stays bounded.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

@@ -556,6 +556,22 @@ impl Element {
                         current.text_content.push_str(&text);
                     }
                 },
+                Ok(Event::CData(ref data)) => {
+                    if let Some(current) = stack.last_mut() {
+                        let text = std::str::from_utf8(data).map_err(|_error| {
+                            Error::InvalidFormat("Invalid UTF-8 in CDATA content".to_string())
+                        })?;
+                        current.text_content.push_str(text);
+                    }
+                },
+                Ok(Event::GeneralRef(ref reference)) => {
+                    if let Some(current) = stack.last_mut() {
+                        litchi_odf_common::core::xml::push_reference(
+                            &mut current.text_content,
+                            reference,
+                        )?;
+                    }
+                },
                 Ok(Event::End(ref e)) => {
                     let _tag_name = String::from_utf8(e.name().as_ref().to_vec()) // Tag name for debugging - kept for future use
                         .map_err(|_error| {

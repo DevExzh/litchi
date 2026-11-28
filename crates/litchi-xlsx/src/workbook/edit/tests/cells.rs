@@ -2391,7 +2391,7 @@ fn signed_packages_refuse_changed_edits_and_keep_exact_noops() {
     let signed = crate::Package::from_opc(package).expect("signed workbook snapshot");
 
     let source_bytes = signed.to_bytes().expect("signed bytes");
-    // Exact no-ops return the signed source (ADR 0006).
+    // Exact no-ops return the signed source.
     let noop = signed.edit().expect("edit").commit().expect("no-op");
     assert!(noop.patch().is_noop());
     assert_eq!(noop.package().to_bytes().expect("bytes"), source_bytes);

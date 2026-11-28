@@ -51,8 +51,7 @@ impl Edit {
     /// ```
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006).
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy).
     ///
     /// # Errors
     ///
@@ -81,8 +80,7 @@ impl Edit {
     /// anything changed; an equal font set is an exact no-op.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006).
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy).
     ///
     /// # Errors
     ///

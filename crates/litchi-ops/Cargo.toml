@@ -8,12 +8,46 @@ license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
 
+[package.metadata.docs.rs]
+# Every public feature; `test-support` only serves the facade's own tests.
+features = [
+    "doc",
+    "docx",
+    "encryption",
+    "equation",
+    "eval",
+    "keynote",
+    "markdown",
+    "numbers",
+    "odb",
+    "odc",
+    "odf-formula",
+    "odg",
+    "odi",
+    "odm",
+    "odp",
+    "ods",
+    "odt",
+    "opc",
+    "oth",
+    "pages",
+    "ppt",
+    "pptx",
+    "rtf",
+    "sign",
+    "xls",
+    "xlsb",
+    "xlsx",
+    "yaml",
+]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 
 # Format features mirror the `litchi` facade's per-format features. Each one
 # gains its `dep:` leaf edge, and the matching `tools/crate_boundaries.json`
-# entry, in the change that first uses it (ADR 0033). The error
+# entry, in the change that first uses it. The error
 # module wires the leaf errors of the tier 1-2 formats and RTF;
 # the `OpenOptions` sub-options name OOXML, DOC, PPT and ODF limit
 # types; detection needs the OLE, OPC, ODF and RTF probes and owners;
@@ -216,7 +250,7 @@ litchi-opc = { workspace = true, features = ["sign"] }
 p256 = { workspace = true }
 proptest = "1.12.0" # PathArg display fixed point
 tempfile = { workspace = true }
-zip      = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip      = { workspace = true }
 
 [[test]]
 name = "path_allocations"

@@ -47,7 +47,7 @@ pub(crate) fn preflight_metadata(
     )?;
     for part in package.iter_parts() {
         // Only the model and connections payloads are measured, so only those
-        // parts are decoded; every other part stays metadata-only (ADR 0030).
+        // parts are decoded; every other part stays metadata-only.
         if part.content_type() == DATA_MODEL_CONTENT_TYPE {
             let actual = package.get_part(part.partname())?.blob().len();
             if actual > limits.max_part_bytes {
@@ -314,7 +314,7 @@ pub(crate) fn inspect_model_part(package: &OpcPackage) -> Result<Option<ModelPar
             return Err(invalid("Data Model part must be"));
         }
         // The model payload is the only one this pass reads, so it is the
-        // only part decoded here (ADR 0030).
+        // only part decoded here.
         let payload = package.get_part(part.partname())?;
         if payload.blob().is_empty() {
             return Err(invalid("Data Model payload cannot be empty"));

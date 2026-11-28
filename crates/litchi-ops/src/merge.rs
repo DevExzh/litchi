@@ -1,4 +1,4 @@
-//! Template merge (design §13): fill `{{key}}` placeholders and Word
+//! Template merge: fill `{{key}}` placeholders and Word
 //! `MERGEFIELD` fields from a data [`Record`].
 //!
 //! [`File::merge`](crate::File::merge) replaces every placeholder of a

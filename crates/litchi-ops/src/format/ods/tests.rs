@@ -285,3 +285,21 @@ fn row_ends_find_the_runs_sheet_cell_finds() {
         }
     }
 }
+
+/// Cell text keeps entity and character references through the unified layer.
+#[test]
+fn cell_text_keeps_entity_and_character_references() {
+    let content = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:spreadsheet>"#,
+        r#"<table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="string"><text:p>5 &lt; 6 &amp; caf&#233;</text:p></table:table-cell></table:table-row></table:table>"#,
+        r#"</office:spreadsheet></office:body></office:document-content>"#,
+    );
+    let bytes = litchi_ods::Builder::new()
+        .content_xml(content.to_string())
+        .build()
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let file = crate::open_bytes(bytes).expect("open");
+    assert_eq!(file.text().expect("text"), "5 < 6 & café");
+}

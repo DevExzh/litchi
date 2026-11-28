@@ -1,52 +1,26 @@
 ---
 name: "\U0001F41B Pull Request"
-about: Fix a bug or create new example
+about: Fix a bug or add a feature
 
 ---
 
 ## Description
 
-Please include a summary of the newly proposed example or issue being fixed. Please also include relevant motivation, context.
-
-If this is a new example, how is your example different enough from the remaining examples in the repo. 
-
-If this is a bug fix please link the issue you are fixing. Fixes #(issue)
+Summarize the change and why it is needed. If it fixes an issue, link it:
+Fixes #(issue)
 
 ## Type of change
 
-Please delete options that are not relevant.
+Delete the options that do not apply.
 
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New Example (new example contribution)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] This change requires a documentation update
+- [ ] Bug fix (non-breaking change that fixes an issue)
+- [ ] New feature (non-breaking change that adds functionality)
+- [ ] Breaking change (existing functionality changes or stops working)
+- [ ] Documentation
 
-## Feature/Issue validation/testing
+## Checklist
 
-Please describe the tests [UT/IT] that you ran to verify your changes and relevant result summary. If this is a bug fix please run `cargo test` before and after your change locally to make sure it works and add the logs here.
-
-- [ ] Logs before change
-- [ ] Logs after change
-
-- Logs
-
-If this is a new example please add a corresponding test in your PR, as shown below:
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    pub fn test() {
-        assert!(true);
-    }
-}
-```
-
-- [ ] Test Added
-
-## Checklist:
-
-- [ ] Have you added tests that prove your fix is effective or that this example works?
-- [ ] Has code been commented, particularly in hard-to-understand areas?
-- [ ] Have you made corresponding changes to the documentation?
+- [ ] `cargo fmt --all`, `cargo lint` and `cargo test --workspace --all-features` pass locally
+- [ ] Tests cover the change
+- [ ] Documentation under `docs/` is updated where behavior changed
+- [ ] The change follows the repository rules in `AGENTS.md`

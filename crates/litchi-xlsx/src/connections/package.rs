@@ -76,7 +76,7 @@ where
         .filter(|part| part.content_type() == QUERY_TABLE_CONTENT_TYPE)
     {
         // Only a query-table part's payload is parsed, so only a query-table
-        // part's payload is decoded (ADR 0030).
+        // part's payload is decoded.
         let connection_id = query_table_connection_id(package.get_part(part.partname())?.blob())?;
         if !ids.contains(&connection_id) {
             return Err(invalid(format!(
@@ -107,7 +107,7 @@ where
         .filter(|part| part.content_type() == QUERY_TABLE_CONTENT_TYPE)
     {
         // Only a query-table part's payload is parsed, so only a query-table
-        // part's payload is decoded (ADR 0030).
+        // part's payload is decoded.
         let connection_id = parse_query_table(package.get_part(part.partname())?.blob())?;
         if !ids.contains(&connection_id) {
             return Err(GraphError::Invalid(format!(
@@ -576,7 +576,7 @@ pub(crate) fn validate_graph_with_limits(
         )
     }) {
         // The owner byte ceiling is charged against the inflated payload, so
-        // each connections and query-table part is decoded here (ADR 0030).
+        // each connections and query-table part is decoded here.
         let part = package.get_part(part.partname())?;
         if part.blob().len() > limits.max_connections_bytes() {
             return Err(super::limit(

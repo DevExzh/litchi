@@ -579,7 +579,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .and_then(|paragraph| paragraph.property("styleId"))
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
-    // document does not share (ADR 0034); `numbering_warning` reports it.
+    // document does not share; `numbering_warning` reports it.
     if has_id {
         &[
             "text",

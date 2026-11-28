@@ -25,6 +25,8 @@
 //! # Ok::<(), litchi_equation::Error>(())
 //! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 use std::fmt;
 
 #[cfg(feature = "render")]

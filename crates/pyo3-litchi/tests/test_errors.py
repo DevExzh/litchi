@@ -2,14 +2,14 @@
 
 Contract tier (keep green):
   * exception classes are checked with ``isinstance``, so the bindings may raise
-    subclasses (for example a ``LitchiError`` family, design §8) but must keep
+    subclasses (for example a ``LitchiError`` family) but must keep
     ``except OSError`` / ``except ValueError`` / ``except Exception`` working
     where they work today;
   * messages are checked only for semantic fragments: the detected format of
     a wrong-family input, "password", "source changed".
 
 Snapshot tier: ``MessageSnapshotTests`` pins the exact messages. They were changed
-deliberately (design §8: errors carry code/message/suggestion, and
+deliberately (errors carry code/message/suggestion, and
 ``str()`` is the message followed by the suggestion). Change the table only
 on purpose, and name the difference in the commit message.
 

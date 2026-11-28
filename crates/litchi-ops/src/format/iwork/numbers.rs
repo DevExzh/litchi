@@ -2693,7 +2693,7 @@ pub(crate) fn create(options: &crate::CreateOptions) -> Result<Package> {
     if options.metadata.is_some() {
         return Err(refusal(
             Code::UnsupportedCapability,
-            "iWork metadata writes are not supported (ADR 0034 §7); create the workbook without initial metadata",
+            "iWork metadata writes are not supported; create the workbook without initial metadata",
         ));
     }
     Ok(Package::new())

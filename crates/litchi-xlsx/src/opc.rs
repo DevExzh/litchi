@@ -11,7 +11,7 @@
 //! scoped edit families; this is the escape hatch for graph operations no
 //! family models.
 //!
-//! Signature state is preserved (ADR 0006): a commit that changes a signed
+//! Signature state is preserved: a commit that changes a signed
 //! graph is refused with [`Error::Signed`] unless the operation removed the
 //! signature explicitly with [`OpcPackage::unsign`] (or the caller called
 //! [`Package::unsign`] first); deleting signature parts by hand does not
