@@ -916,7 +916,6 @@ pub(super) fn dash_name(dash: Dash) -> &'static str {
 
 pub(super) fn arrow_name(arrow: Arrow) -> &'static str {
     match arrow {
-        Arrow::None => "none",
         Arrow::Triangle => "triangle",
         Arrow::Stealth => "stealth",
         Arrow::Diamond => "diamond",
@@ -1087,9 +1086,6 @@ fn run_xml(run: &Run, part: &mut PartDraft) -> String {
         let (kind, guid) = match field {
             super::model::FieldKind::SlideNumber => ("slidenum", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}"),
             super::model::FieldKind::DateTime => ("datetime1", "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}"),
-            super::model::FieldKind::Footer | super::model::FieldKind::Header => {
-                return format!("<a:r>{r_pr}<a:t>{}</a:t></a:r>", escape(&run.text));
-            },
         };
         return format!("<a:fld id=\"{guid}\" type=\"{kind}\">{r_pr}<a:t>{}</a:t></a:fld>", escape(&run.text));
     }
@@ -1182,10 +1178,10 @@ fn transition_xml(transition: Transition) -> String {
             if transition.direction == Some(Direction::Vertical) { "vert" } else { "horz" },
             if transition.direction == Some(Direction::In) { "in" } else { "out" }
         ),
-        TransitionEffect::Reveal | TransitionEffect::Pull => format!("<p:pull{}/>", direction("l")),
+        TransitionEffect::Pull => format!("<p:pull{}/>", direction("l")),
         TransitionEffect::Cover => format!("<p:cover{}/>", direction("l")),
         TransitionEffect::RandomBar => format!("<p:randomBar{}/>", orientation()),
-        TransitionEffect::Shape | TransitionEffect::Circle => "<p:circle/>".to_owned(),
+        TransitionEffect::Circle => "<p:circle/>".to_owned(),
         TransitionEffect::Dissolve => "<p:dissolve/>".to_owned(),
         TransitionEffect::Checker => format!("<p:checker{}/>", orientation()),
         TransitionEffect::Blinds => format!("<p:blinds{}/>", orientation()),
@@ -1230,8 +1226,7 @@ fn opaque_category(what: super::model::Opaque) -> Category {
         super::model::Opaque::Diagram => Category::Diagrams,
         super::model::Opaque::OleObject => Category::EmbeddedObjects,
         super::model::Opaque::Media => Category::Media,
-        super::model::Opaque::Ink => Category::Ink,
-        super::model::Opaque::Model3d | super::model::Opaque::Other => Category::Other,
+        super::model::Opaque::Other => Category::Other,
     }
 }
 

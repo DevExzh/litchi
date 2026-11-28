@@ -16,9 +16,9 @@ use litchi_ppt::text_run::{
 use litchi_ppt::{Presentation, Record, RecordType};
 
 use super::model::{
-    Align, Animation, AnimationClass, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell,
+    Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell,
     Color, ColorScheme, Comment, Crop, CustomShow, Dash, Deck, Direction, Fill, Geometry,
-    HeaderFooter, Image, ImageRef, Layout, LayoutRole, Line, Link, ListStyle, Master, Opaque,
+    Image, ImageRef, Layout, LayoutRole, Line, Link, ListStyle, Master, Opaque,
     ParaProps, Paragraph, Path, PathCommand, Placeholder, PlaceholderKind, Run, RunProps,
     SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table, TextBody, Theme, Transition,
     TransitionEffect, Xfrm,
@@ -49,7 +49,6 @@ fn read_error(error: litchi_ppt::Error) -> Error {
 enum Host {
     Slide(usize),
     Master(usize),
-    Notes(usize),
 }
 
 impl Host {
@@ -57,7 +56,6 @@ impl Host {
         match self {
             Self::Slide(index) => ShapeContainer::Slide(index),
             Self::Master(index) => ShapeContainer::Master(index),
-            Self::Notes(index) => ShapeContainer::NotesPage(index),
         }
     }
 
@@ -65,7 +63,6 @@ impl Host {
         match self {
             Self::Slide(slide) => Location::Slide { slide },
             Self::Master(index) => Location::Master { index },
-            Self::Notes(slide) => Location::NotesPage { slide },
         }
     }
 }
@@ -298,7 +295,6 @@ impl Reader<'_, '_, '_> {
             };
             let background = self.background(record, Host::Master(index))?;
             deck.masters.push(Master {
-                name: None,
                 theme,
                 shapes,
                 background,
@@ -450,22 +446,14 @@ impl Reader<'_, '_, '_> {
                 .collect::<Vec<_>>();
             self.recorder
                 .converted(Category::Comments, comments.len() as u64);
-            let animations = slide
-                .animations()
-                .map(|animations| {
-                    animations
-                        .iter()
-                        .map(|animation| Animation {
-                            shape_id: animation.shape_id,
-                            class: AnimationClass::Entrance,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            if slide.animations().is_ok_and(|animations| !animations.is_empty()) {
+                self.recorder.dropped(
+                    Category::Animations,
+                    Location::Slide { slide: index },
+                    Reason::NotYetSupported,
+                )?;
+            }
             let hidden = timing.as_ref().is_some_and(|timing| timing.hidden);
-            let header_footer = header_footers
-                .as_ref()
-                .and_then(|all| slide_header_footer(all, index));
             deck.slides.push(Slide {
                 hidden,
                 master,
@@ -475,12 +463,16 @@ impl Reader<'_, '_, '_> {
                 notes,
                 transition,
                 comments,
-                header_footer,
-                animations,
             });
         }
-        if let Some(all) = &header_footers {
-            deck.header_footer = presentation_header_footer(all);
+        if header_footers.is_some_and(|all| !all.entries().is_empty()) {
+            // Which header and footer elements show is kept by the master
+            // placeholders only.
+            self.recorder.degraded(
+                Category::HeadersFooters,
+                Location::Document,
+                Reason::Approximated,
+            )?;
         }
         for show in custom_shows {
             deck.custom_shows.push(CustomShow {
@@ -1904,16 +1896,6 @@ pub(super) const fn role_name(role: LayoutRole) -> &'static str {
         LayoutRole::VerticalTitleAndText => "Vertical Title and Text",
         LayoutRole::Custom => "Custom Layout",
     }
-}
-
-fn slide_header_footer(all: &litchi_ppt::HeaderFooters, index: usize) -> Option<HeaderFooter> {
-    let _ = (all, index);
-    None
-}
-
-fn presentation_header_footer(all: &litchi_ppt::HeaderFooters) -> Option<HeaderFooter> {
-    let _ = all;
-    None
 }
 
 #[cfg(test)]

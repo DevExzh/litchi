@@ -8,14 +8,8 @@ pub(crate) struct Preset(&'static str);
 impl Preset {
     /// The rectangle.
     pub(crate) const RECT: Self = Self("rect");
-    /// The ellipse.
-    pub(crate) const ELLIPSE: Self = Self("ellipse");
     /// The rounded rectangle.
     pub(crate) const ROUND_RECT: Self = Self("roundRect");
-    /// The straight line.
-    pub(crate) const LINE: Self = Self("line");
-    /// The straight connector.
-    pub(crate) const STRAIGHT_CONNECTOR: Self = Self("straightConnector1");
 
     /// The preset named by `token`, if it is a schema token.
     pub(crate) fn from_token(token: &str) -> Option<Self> {

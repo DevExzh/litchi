@@ -32,8 +32,6 @@ pub(crate) struct Deck {
     pub(crate) metadata: Option<litchi_core::Metadata>,
     /// Named custom shows.
     pub(crate) custom_shows: Vec<CustomShow>,
-    /// Presentation-wide header and footer settings for slides.
-    pub(crate) header_footer: Option<HeaderFooter>,
 }
 
 /// A picture stored once and referenced by index.
@@ -185,7 +183,6 @@ pub(crate) enum Dash {
 /// Arrowhead kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arrow {
-    None,
     Triangle,
     Stealth,
     Diamond,
@@ -399,8 +396,6 @@ pub(crate) struct Run {
 pub(crate) enum FieldKind {
     SlideNumber,
     DateTime,
-    Footer,
-    Header,
 }
 
 /// Paragraph formatting; `None` inherits.
@@ -552,8 +547,6 @@ pub(crate) enum Opaque {
     Diagram,
     OleObject,
     Media,
-    Ink,
-    Model3d,
     Other,
 }
 
@@ -652,7 +645,6 @@ pub(crate) struct Layout {
 /// A slide master with its layouts.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Master {
-    pub(crate) name: Option<String>,
     pub(crate) theme: Theme,
     pub(crate) shapes: Vec<Shape>,
     pub(crate) background: Option<Fill>,
@@ -671,9 +663,7 @@ pub(crate) enum TransitionEffect {
     Push,
     Wipe,
     Split,
-    Reveal,
     RandomBar,
-    Shape,
     Cover,
     Pull,
     Dissolve,
@@ -740,16 +730,6 @@ pub(crate) struct Comment {
     pub(crate) date: Option<(u16, u16, u16, u16, u16, u16)>,
 }
 
-/// Which header/footer elements a slide shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HeaderFooter {
-    pub(crate) date: bool,
-    pub(crate) slide_number: bool,
-    pub(crate) footer: bool,
-    pub(crate) footer_text: Option<String>,
-    pub(crate) date_text: Option<String>,
-}
-
 /// One slide.
 #[derive(Debug, Clone)]
 pub(crate) struct Slide {
@@ -762,26 +742,6 @@ pub(crate) struct Slide {
     pub(crate) notes: Option<TextBody>,
     pub(crate) transition: Option<Transition>,
     pub(crate) comments: Vec<Comment>,
-    pub(crate) header_footer: Option<HeaderFooter>,
-    /// Animated shapes, by shape id, with what the source states.
-    pub(crate) animations: Vec<Animation>,
-}
-
-/// An entrance, exit or emphasis effect on a shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Animation {
-    pub(crate) shape_id: u32,
-    pub(crate) class: AnimationClass,
-}
-
-/// The broad class of an animation effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AnimationClass {
-    Entrance,
-    Exit,
-    Emphasis,
-    MotionPath,
-    Other,
 }
 
 /// A named custom show listing slides by zero-based index.

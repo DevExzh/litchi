@@ -204,14 +204,6 @@ impl Element {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The value of the attribute with local name `name`, whatever its prefix.
-    pub(crate) fn attr_local(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(key, _)| key.rsplit(':').next() == Some(name))
-            .map(|(_, value)| value.as_str())
-    }
-
     /// An attribute parsed as an integer.
     pub(crate) fn attr_i64(&self, name: &str) -> Option<i64> {
         self.attr(name)?.trim().parse().ok()
