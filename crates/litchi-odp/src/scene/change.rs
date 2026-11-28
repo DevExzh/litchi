@@ -123,7 +123,7 @@ pub struct NewPage {
 /// Positions in one [`crate::edit::Edit::splice_scene`] call all refer to
 /// the scene before the call; two changes in one call must not touch the
 /// same bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
     /// Replace a story with plain paragraphs (`\n` separates them), keeping

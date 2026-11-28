@@ -80,28 +80,18 @@ struct Values {
 }
 
 /// A font size as ODF points (`18pt`, `10.5pt`).
-fn points(length: Length) -> String {
-    let points = length.emu() as f64 / 12_700.0;
-    let mut text = format!("{points:.4}");
-    while text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.pop();
-    }
-    text.push_str("pt");
-    text
+fn points(length: Length) -> litchi_odf_common::value::Length {
+    // Rounded to four decimals, as the size is written in points.
+    let points = (length.emu() as f64 / 12_700.0 * 10_000.0).round() / 10_000.0;
+    litchi_odf_common::value::Length::new(points, litchi_odf_common::value::LengthUnit::Point)
 }
 
 /// An opaque colour as `#rrggbb`.
-fn rgb(color: Color) -> Result<String> {
+fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
     match color.base() {
-        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(format!(
-            "#{:02x}{:02x}{:02x}",
-            rgba.red(),
-            rgba.green(),
-            rgba.blue()
-        )),
+        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(
+            litchi_odf_common::value::RGBColor::new(rgba.red(), rgba.green(), rgba.blue()),
+        ),
         _ => Err(
             Error::new(Code::InvalidValue, "ODP colours are opaque #RRGGBB values")
                 .with_format(FileFormat::Odp)
@@ -570,16 +560,13 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
     differs(format.bold, own.bold())
         || differs(format.italic, own.italic())
         || differs(format.underline, own.underline())
-        || format
-            .size
-            .as_deref()
-            .zip(own.size())
-            .is_some_and(|(set, held)| set != held)
+        || format.size.zip(own.size()).is_some_and(|(set, held)| {
+            litchi_odf_common::value::LengthOrPercent::Length(set) != held
+        })
         || format
             .color
-            .as_deref()
             .zip(own.color())
-            .is_some_and(|(set, held)| !set.eq_ignore_ascii_case(held))
+            .is_some_and(|(set, held)| set != held)
         || format
             .font
             .as_deref()

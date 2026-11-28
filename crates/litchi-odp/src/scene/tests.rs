@@ -1,5 +1,6 @@
 use super::change::plan;
 use super::*;
+use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor};
 
 const HEAD: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8"?>"#,
@@ -484,7 +485,7 @@ fn automatic_styles_are_indexed() {
     let span = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0].runs()[1];
     let properties = styles.run_text_properties(span).unwrap();
     assert_eq!(properties.bold(), Some(true));
-    assert_eq!(properties.color(), Some("#112233"));
+    assert_eq!(properties.color(), Some(RGBColor::new(0x11, 0x22, 0x33)));
     assert_eq!(properties.italic(), None);
     let paragraph = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0];
     assert_eq!(
@@ -505,7 +506,7 @@ fn span_formatting_derives_a_new_style() {
             run: Some(1),
             properties: edit(|properties| {
                 properties.italic = Some(true);
-                properties.size = Some("24pt".into());
+                properties.size = Some(points(24.0));
             }),
         }],
     );
@@ -516,9 +517,12 @@ fn span_formatting_derives_a_new_style() {
     let properties = styles.run_text_properties(span).unwrap();
     // Kept from T1, and added.
     assert_eq!(properties.bold(), Some(true));
-    assert_eq!(properties.color(), Some("#112233"));
+    assert_eq!(properties.color(), Some(RGBColor::new(0x11, 0x22, 0x33)));
     assert_eq!(properties.italic(), Some(true));
-    assert_eq!(properties.size(), Some("24pt"));
+    assert_eq!(
+        properties.size(),
+        Some(LengthOrPercent::Length(points(24.0)))
+    );
     // T1 itself is unchanged.
     assert_eq!(
         styles.get("text", "T1").unwrap().text_properties().italic(),
@@ -608,7 +612,9 @@ fn formatting_no_ops_and_refusals() {
             story: title(0),
             paragraph: 0,
             run: None,
-            properties: edit(|properties| properties.color = Some("red".into())),
+            properties: edit(|properties| {
+                properties.size = Some(Length::new(1.0, LengthUnit::Centimeter));
+            }),
         }],
     );
     assert!(matches!(invalid, Err(litchi_core::Error::InvalidFormat(_))));
@@ -790,7 +796,7 @@ fn formatting_resolves_through_common_styles() {
     assert_eq!(resolved.bold(), Some(true));
     assert_eq!(resolved.italic(), Some(true));
     assert_eq!(resolved.font(), Some("Liberation Sans"));
-    assert_eq!(resolved.size(), Some("18pt"));
+    assert_eq!(resolved.size(), Some(LengthOrPercent::Length(points(18.0))));
     // The local properties alone are unchanged.
     assert_eq!(
         styles.paragraph_text_properties(paragraph),
@@ -799,7 +805,7 @@ fn formatting_resolves_through_common_styles() {
     // A cycle ends; a missing style resolves to the defaults.
     assert_eq!(
         styles.resolve(&common, "paragraph", Some("Loop")).size(),
-        Some("18pt")
+        Some(LengthOrPercent::Length(points(18.0)))
     );
     assert_eq!(
         styles.resolve(&common, "paragraph", Some("Missing")).bold(),
@@ -1112,4 +1118,8 @@ fn scene_scan_envelope_matrix() {
             Err(error) => format!("{error:?}"),
         },
     );
+}
+
+fn points(value: f64) -> Length {
+    Length::new(value, LengthUnit::Point)
 }
