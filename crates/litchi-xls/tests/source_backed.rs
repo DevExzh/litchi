@@ -124,6 +124,24 @@ fn insert_before_worksheet_eof(stream: &[u8], extra: &[u8]) -> Vec<u8> {
     output
 }
 
+fn replace_dimensions(stream: &[u8], payload: &[u8]) -> Vec<u8> {
+    let start = first_sheet_offset(stream);
+    let eof = worksheet_eof_offset(stream, start);
+    let mut output = stream.to_vec();
+    let mut cursor = start;
+    while cursor < eof {
+        let kind = u16::from_le_bytes([stream[cursor], stream[cursor + 1]]);
+        let length = usize::from(u16::from_le_bytes([stream[cursor + 2], stream[cursor + 3]]));
+        if kind == 0x0200 {
+            assert_eq!(length, payload.len());
+            output[cursor + 4..cursor + 4 + length].copy_from_slice(payload);
+            return output;
+        }
+        cursor += 4 + length;
+    }
+    panic!("fixture has no worksheet dimensions");
+}
+
 fn global_eof_offset(stream: &[u8]) -> usize {
     let mut cursor = 0;
     loop {
@@ -3619,6 +3637,33 @@ fn source_text_honors_valid_dimensions_and_retained_text_limits() {
             ..
         })
     ));
+}
+
+#[test]
+fn invalid_dimensions_do_not_expand_eager_or_source_projection() {
+    let original = workbook_stream(fixture("Simple.xls"), "Workbook");
+    let mut dimensions = vec![0_u8; 14];
+    dimensions[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    dimensions[10..12].copy_from_slice(&1_u16.to_le_bytes());
+    let modified = replace_dimensions(&original, &dimensions);
+    let bytes = cfb_with_streams(&[("Workbook", &modified)]);
+
+    let eager = Package::from_bytes(&bytes).unwrap();
+    let eager_text = eager.workbook().text().unwrap();
+    assert!(eager_text.len() < 64 * 1024);
+
+    let owner = SourceBackedWorkbook::from_read_at_with_options(
+        Arc::new(CountingSource::new(bytes)),
+        SourceBackedOptions::new().limits(
+            SourceBackedLimits::default()
+                .with_max_text_cells(4_096)
+                .with_max_text_bytes(64 * 1024),
+        ),
+    )
+    .unwrap();
+    let source_text = owner.text().unwrap();
+    assert_eq!(source_text, eager_text);
+    assert!(source_text.len() < 64 * 1024);
 }
 
 #[test]

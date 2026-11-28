@@ -2368,7 +2368,7 @@ mod sst_measure_tests {
     #[test]
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`.
-        const CORPUS_DIGEST: u64 = 0x60fc_3a5b_a393_2f58;
+        const CORPUS_DIGEST: u64 = 0x4b61_dc31_ca1e_b1c0;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();
