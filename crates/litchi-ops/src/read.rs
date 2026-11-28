@@ -88,13 +88,17 @@ impl File {
         }
         #[cfg(presentation_view)]
         if self.family() == Some(Family::Presentation) {
-            return write_text_value(output, options, self.text());
+            let presentation = match self.presentation() {
+                Ok(presentation) => presentation,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return presentation.write_text_to(output, options);
         }
         #[cfg(workbook_view)]
         if self.family() == Some(Family::Workbook) {
-            if self.format() != Some(FileFormat::Xls) {
-                return write_text_value(output, options, self.text());
-            }
             let workbook = match self.workbook() {
                 Ok(workbook) => workbook,
                 Err(error) => {
