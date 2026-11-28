@@ -29,7 +29,10 @@ fn core() -> Props<'static> {
         .with(litchi_ops::Key::wire("author"), "Jane Author")
         .with(litchi_ops::Key::wire("subject"), "Finance")
         .with(litchi_ops::Key::wire("keywords"), "report,q3")
-        .with(litchi_ops::Key::wire("description"), "Quarterly field summary.")
+        .with(
+            litchi_ops::Key::wire("description"),
+            "Quarterly field summary.",
+        )
         .with(litchi_ops::Key::wire("lastModifiedBy"), "Editorial")
 }
 
@@ -69,11 +72,17 @@ fn a_root_set_is_the_metadata_set() {
         }
         // `null` removes, and an equal value is a no-op.
         let cleared = root
-            .set("/", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("title") => PropValue::Null },
+            )
             .unwrap();
         assert_eq!(metadata(&cleared).title, None, "{format:?}");
         let again = root
-            .set("/", props! { litchi_ops::Key::wire("title") => "Q3 Field Report" })
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("title") => "Q3 Field Report" },
+            )
             .unwrap();
         assert_eq!(
             again.to_bytes().unwrap(),
@@ -99,7 +108,9 @@ fn the_root_refuses_other_keys_by_name() {
     }
     // No OOXML part stores `contentType`.
     let docx = create(FileFormat::Docx).expect("create");
-    let error = docx.set("/", props! { litchi_ops::Key::wire("contentType") => "x" }).unwrap_err();
+    let error = docx
+        .set("/", props! { litchi_ops::Key::wire("contentType") => "x" })
+        .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property(), Some("content_type"));
     // Every OOXML format writes application properties on the root too.
@@ -164,8 +175,14 @@ fn transactions_replay_and_invert_root_sets() {
         let file = create(format).expect("create");
         let commit = file
             .edit(|edit| {
-                edit.set("/", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
-                edit.set("/metadata", props! { litchi_ops::Key::wire("author") => "Ada" })?;
+                edit.set(
+                    "/",
+                    props! { litchi_ops::Key::wire("title") => "In a transaction" },
+                )?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("author") => "Ada" },
+                )?;
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
@@ -180,7 +197,10 @@ fn transactions_replay_and_invert_root_sets() {
         // An equal value is a no-op transaction.
         let same = after
             .edit(|edit| {
-                edit.set("/", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
+                edit.set(
+                    "/",
+                    props! { litchi_ops::Key::wire("title") => "In a transaction" },
+                )?;
                 Ok(())
             })
             .expect("no-op");
@@ -216,7 +236,10 @@ fn the_root_claims_set_for_its_document_property_keys() {
 fn docx_root_writes_application_and_custom_properties() {
     let file = create(FileFormat::Docx).expect("create");
     let file = file
-        .set("/", props! { litchi_ops::Key::wire("title") => "Q3 Field Report" })
+        .set(
+            "/",
+            props! { litchi_ops::Key::wire("title") => "Q3 Field Report" },
+        )
         .expect("core");
     let before = file.to_bytes().expect("bytes");
     let after = file
@@ -249,7 +272,10 @@ fn docx_root_writes_application_and_custom_properties() {
     );
     // An equal value publishes nothing.
     let same = after
-        .set("/", props! { litchi_ops::Key::wire("extended.company") => "Acme Corp" })
+        .set(
+            "/",
+            props! { litchi_ops::Key::wire("extended.company") => "Acme Corp" },
+        )
         .expect("same");
     assert_eq!(
         same.to_bytes().expect("bytes"),

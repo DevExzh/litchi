@@ -146,7 +146,10 @@ fn atomic_batch_coalesces_one_thousand_distinct_shapes_with_per_item_changes() {
                 } else {
                     format!("batch-{index}")
                 };
-                shape_item(index, Props::new().with(litchi_ops::Key::wire("text"), value))
+                shape_item(
+                    index,
+                    Props::new().with(litchi_ops::Key::wire("text"), value),
+                )
             })
             .collect::<Vec<_>>();
 
@@ -200,7 +203,12 @@ fn mixed_shape_batch_coalesces_geometry_and_text_and_reports_noops() {
         let commit = source
             .batch(
                 [
-                    shape_item(1, Props::new().with(litchi_ops::Key::wire("text"), "original-0").with(litchi_ops::Key::wire("x"), "0in")),
+                    shape_item(
+                        1,
+                        Props::new()
+                            .with(litchi_ops::Key::wire("text"), "original-0")
+                            .with(litchi_ops::Key::wire("x"), "0in"),
+                    ),
                     shape_item(
                         2,
                         Props::new()
@@ -295,8 +303,14 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
         let source = open(&bytes, eager);
         let repeated = source
             .edit(|edit| {
-                edit.set(&shape_path(1), props! { litchi_ops::Key::wire("text") => "first" })?;
-                edit.set(&shape_path(1), props! { litchi_ops::Key::wire("text") => "second" })?;
+                edit.set(
+                    &shape_path(1),
+                    props! { litchi_ops::Key::wire("text") => "first" },
+                )?;
+                edit.set(
+                    &shape_path(1),
+                    props! { litchi_ops::Key::wire("text") => "second" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("repeated target edit");
@@ -305,9 +319,15 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
 
         let read_barrier = source
             .edit(|edit| {
-                edit.set(&shape_path(1), props! { litchi_ops::Key::wire("text") => "before read" })?;
+                edit.set(
+                    &shape_path(1),
+                    props! { litchi_ops::Key::wire("text") => "before read" },
+                )?;
                 let _ = edit.get(&shape_path(2))?.view().text()?;
-                edit.set(&shape_path(3), props! { litchi_ops::Key::wire("text") => "after read" })?;
+                edit.set(
+                    &shape_path(3),
+                    props! { litchi_ops::Key::wire("text") => "after read" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("read barrier edit");
@@ -316,10 +336,19 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
 
         let structural_barrier = source
             .edit(|edit| {
-                edit.set(&shape_path(1), props! { litchi_ops::Key::wire("text") => "before add" })?;
-                let added = edit.add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))?;
+                edit.set(
+                    &shape_path(1),
+                    props! { litchi_ops::Key::wire("text") => "before add" },
+                )?;
+                let added = edit.add(
+                    "/",
+                    NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+                )?;
                 assert_eq!(added.to_string(), "/slide[2]");
-                edit.set(&shape_path(2), props! { litchi_ops::Key::wire("text") => "after add" })?;
+                edit.set(
+                    &shape_path(2),
+                    props! { litchi_ops::Key::wire("text") => "after add" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("structural barrier edit");
@@ -330,9 +359,15 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
         let metadata = source
             .batch(
                 [
-                    shape_item(1, Props::new().with(litchi_ops::Key::wire("text"), "before metadata")),
+                    shape_item(
+                        1,
+                        Props::new().with(litchi_ops::Key::wire("text"), "before metadata"),
+                    ),
                     meta_item(),
-                    shape_item(2, Props::new().with(litchi_ops::Key::wire("text"), "after metadata")),
+                    shape_item(
+                        2,
+                        Props::new().with(litchi_ops::Key::wire("text"), "after metadata"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -347,9 +382,15 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
         let query = source
             .batch(
                 [
-                    shape_item(1, Props::new().with(litchi_ops::Key::wire("text"), "before query")),
+                    shape_item(
+                        1,
+                        Props::new().with(litchi_ops::Key::wire("text"), "before query"),
+                    ),
                     shape_item(2, Props::new().with(litchi_ops::Key::wire("text"), "query")),
-                    shape_item(3, Props::new().with(litchi_ops::Key::wire("text"), "after query")),
+                    shape_item(
+                        3,
+                        Props::new().with(litchi_ops::Key::wire("text"), "after query"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -370,9 +411,15 @@ fn selector_and_metadata_are_explicit_batch_barriers() {
         let commit = source
             .batch(
                 [
-                    shape_item(1, Props::new().with(litchi_ops::Key::wire("text"), "before selector")),
+                    shape_item(
+                        1,
+                        Props::new().with(litchi_ops::Key::wire("text"), "before selector"),
+                    ),
                     selector,
-                    shape_item(3, Props::new().with(litchi_ops::Key::wire("text"), "after selector")),
+                    shape_item(
+                        3,
+                        Props::new().with(litchi_ops::Key::wire("text"), "after selector"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -415,7 +462,10 @@ fn an_earlier_deferred_native_failure_precedes_later_set_admission_errors() {
     let bytes = rewrite_final_transform(&fixture(3));
     for eager in [false, true] {
         for later in [
-            shape_item(1, Props::new().with(litchi_ops::Key::wire("unknownPptxProperty"), true)),
+            shape_item(
+                1,
+                Props::new().with(litchi_ops::Key::wire("unknownPptxProperty"), true),
+            ),
             {
                 let mut item = BatchItem::new("set");
                 item.path = Some("/slide[1]/shape[".into());
@@ -597,7 +647,10 @@ fn operation_and_staged_byte_limits_reject_before_publication() {
             .expect("build staged-byte limit");
         let staged_error = source
             .batch_with_options(
-                [shape_item(1, Props::new().with(litchi_ops::Key::wire("text"), "too large"))],
+                [shape_item(
+                    1,
+                    Props::new().with(litchi_ops::Key::wire("text"), "too large"),
+                )],
                 BatchMode::Atomic,
                 litchi_ops::EditOptions::new().semantic_limits(staged_limit),
             )

@@ -104,7 +104,9 @@ fn run_formatting_reads_back_on_both_owners() {
         assert_eq!(prop(&cleared, RUN, "font.latin"), None);
         assert_eq!(prop(&cleared, RUN, "italic").as_deref(), Some("true"));
         // Run text keeps the formatting.
-        let retexted = updated.set(RUN, props! { litchi_ops::Key::wire("text") => "omega" }).unwrap();
+        let retexted = updated
+            .set(RUN, props! { litchi_ops::Key::wire("text") => "omega" })
+            .unwrap();
         assert_eq!(text(&retexted, RUN), "omega");
         assert_eq!(prop(&retexted, RUN, "bold").as_deref(), Some("true"));
     }
@@ -172,7 +174,10 @@ fn table_cell_text_and_fill() {
         );
         assert_eq!(text(&reread, "/slide[1]/table[1]/tr[1]/tc[2]"), "b1");
         let cleared = updated
-            .set(CELL, props! { litchi_ops::Key::wire("fill") => PropValue::Null })
+            .set(
+                CELL,
+                props! { litchi_ops::Key::wire("fill") => PropValue::Null },
+            )
             .unwrap();
         assert_eq!(prop(&cleared, CELL, "fill"), None);
     }
@@ -187,7 +192,9 @@ fn query_fans_out_over_every_run() {
         .with_scope(litchi_core::selector::Scope::Path(Box::new(
             litchi_core::selector::Path::parse("/").unwrap(),
         )));
-    let updated = file.set(query, props! { litchi_ops::Key::wire("italic") => true }).unwrap();
+    let updated = file
+        .set(query, props! { litchi_ops::Key::wire("italic") => true })
+        .unwrap();
     assert_eq!(prop(&updated, RUN, "italic").as_deref(), Some("true"));
     assert_eq!(
         prop(&updated, "/slide[1]/table[1]/tr[1]/tc[1]", "fill"),
@@ -215,7 +222,10 @@ fn typed_refusals_leave_the_handle_unchanged() {
         Some(Code::UnsupportedCapability)
     );
     assert_eq!(
-        code(file.set("/slide[1]/shape[1]/paragraph[9]", props! { litchi_ops::Key::wire("bold") => true })),
+        code(file.set(
+            "/slide[1]/shape[1]/paragraph[9]",
+            props! { litchi_ops::Key::wire("bold") => true }
+        )),
         Some(Code::PathNotFound)
     );
     assert_eq!(
@@ -243,7 +253,10 @@ fn edit_closure_composes_text_writes_atomically() {
         let failed = file.edit(|edit| {
             edit.set(RUN, props! { litchi_ops::Key::wire("bold") => true })?;
             // A transformed theme colour is not writable.
-            edit.set(CELL, props! { litchi_ops::Key::wire("fill") => "accent1+lumMod75" })?;
+            edit.set(
+                CELL,
+                props! { litchi_ops::Key::wire("fill") => "accent1+lumMod75" },
+            )?;
             Ok(())
         });
         assert!(failed.is_err());

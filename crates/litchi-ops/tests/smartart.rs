@@ -28,7 +28,10 @@ fn text(file: &File, path: &str) -> Option<String> {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
 }
@@ -48,7 +51,10 @@ fn reopen(file: &File, eager: bool) -> File {
 fn smartart() -> NewNode<'static> {
     NewNode::wire("smartart")
         .prop(litchi_ops::Key::wire("layout"), "process")
-        .prop(litchi_ops::Key::wire("text"), "Plan\n\tScope\n\tBudget\nBuild\nShip")
+        .prop(
+            litchi_ops::Key::wire("text"),
+            "Plan\n\tScope\n\tBudget\nBuild\nShip",
+        )
 }
 
 const FOREIGN: &[u8] = include_bytes!("../../../test-data/ooxml/pptx/smartart-accent-process.pptx");
@@ -117,7 +123,10 @@ fn smartart_add_get_set_remove_round_trip() {
 
         // Node text.
         let edited = file
-            .set("/slide[1]/smartart[1]/node[2]", props! { litchi_ops::Key::wire("text") => "Make" })
+            .set(
+                "/slide[1]/smartart[1]/node[2]",
+                props! { litchi_ops::Key::wire("text") => "Make" },
+            )
             .unwrap();
         assert_eq!(
             text(&edited, "/slide[1]/smartart[1]/node[2]").as_deref(),
@@ -125,7 +134,10 @@ fn smartart_add_get_set_remove_round_trip() {
         );
         // No-op.
         let same = edited
-            .set("/slide[1]/smartart[1]/node[2]", props! { litchi_ops::Key::wire("text") => "Make" })
+            .set(
+                "/slide[1]/smartart[1]/node[2]",
+                props! { litchi_ops::Key::wire("text") => "Make" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
 
@@ -173,7 +185,10 @@ fn smartart_add_get_set_remove_round_trip() {
 
         // Layout and whole-outline changes.
         let cycled = shrunk
-            .set("/slide[1]/smartart[1]", props! { litchi_ops::Key::wire("layout") => "cycle" })
+            .set(
+                "/slide[1]/smartart[1]",
+                props! { litchi_ops::Key::wire("layout") => "cycle" },
+            )
             .unwrap();
         assert_eq!(prop(&cycled, art, "layout").as_deref(), Some("cycle"));
         assert_eq!(
@@ -244,7 +259,10 @@ fn foreign_smartart_reads_and_edits_text_in_place() {
     // Structural edits of a foreign graphic are refused; the input stays.
     let before = file.to_bytes().unwrap();
     let refused = file
-        .add(art, NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "x"))
+        .add(
+            art,
+            NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "x"),
+        )
         .unwrap_err();
     assert_eq!(refused.code(), Code::UnsupportedCapability);
     let refused = file.remove("/slide[1]/smartart[1]/node[1]").unwrap_err();
@@ -252,10 +270,15 @@ fn foreign_smartart_reads_and_edits_text_in_place() {
     assert_eq!(file.to_bytes().unwrap(), before);
 
     // A layout change rebuilds it as a Litchi graphic; then nodes can be added.
-    let rebuilt = file.set(art, props! { litchi_ops::Key::wire("layout") => "process" }).unwrap();
+    let rebuilt = file
+        .set(art, props! { litchi_ops::Key::wire("layout") => "process" })
+        .unwrap();
     assert_eq!(text(&rebuilt, art).as_deref(), Some("a\n\tb\ncc\n\td"));
     let grown = rebuilt
-        .add(art, NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "e"))
+        .add(
+            art,
+            NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "e"),
+        )
         .unwrap()
         .file;
     assert_eq!(text(&grown, art).as_deref(), Some("a\n\tb\ncc\n\td\ne"));
@@ -297,7 +320,10 @@ fn refusals_leave_the_input_unchanged() {
     assert_eq!(file.to_bytes().unwrap(), before);
     let file = file.add("/slide[1]", smartart()).unwrap().file;
     let error = file
-        .set("/slide[1]/smartart[1]/node[1]", props! { litchi_ops::Key::wire("level") => 3 })
+        .set(
+            "/slide[1]/smartart[1]/node[1]",
+            props! { litchi_ops::Key::wire("level") => 3 },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     let error = file
@@ -320,11 +346,17 @@ fn smartart_capabilities_report_the_registry() {
         .element(litchi_ops::ElementKind::SmartArt)
         .expect("smartart element");
     assert!(art.operations().add && art.operations().set && art.operations().remove);
-    let layout = art.property(litchi_ops::Key::wire("layout")).expect("layout");
+    let layout = art
+        .property(litchi_ops::Key::wire("layout"))
+        .expect("layout");
     assert!(layout.add() && layout.set() && layout.get());
     let node = caps
         .element(litchi_ops::ElementKind::Node)
         .expect("node element");
     assert!(node.operations().add && node.operations().set && node.operations().remove);
-    assert!(node.property(litchi_ops::Key::wire("text")).expect("text").set());
+    assert!(
+        node.property(litchi_ops::Key::wire("text"))
+            .expect("text")
+            .set()
+    );
 }

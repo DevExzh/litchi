@@ -152,9 +152,15 @@ fn formulas_are_written_into_absent_and_scalar_cells() {
         let owner = open_owner(&bytes, eager);
         let style = native_cell(&bytes, 0, 1).unwrap().1;
         let written = owner
-            .set("/Data/B2", props! { litchi_ops::Key::wire("formula") => "A1+B1" })
+            .set(
+                "/Data/B2",
+                props! { litchi_ops::Key::wire("formula") => "A1+B1" },
+            )
             .unwrap()
-            .set("/Data/B1", props! { litchi_ops::Key::wire("formula") => "SUM(A1:A3)" })
+            .set(
+                "/Data/B1",
+                props! { litchi_ops::Key::wire("formula") => "SUM(A1:A3)" },
+            )
             .unwrap();
         assert_eq!(
             property(&written, "/Data/B2", "formula").as_deref(),
@@ -185,7 +191,12 @@ fn formulas_are_written_into_absent_and_scalar_cells() {
 fn ranges_broadcast_one_formula_in_one_native_commit() {
     let owner = open_owner(&fixture(), true);
     let commit = owner
-        .edit(|tx| tx.set("/Data/C1:D2", props! { litchi_ops::Key::wire("formula") => "1+1" }))
+        .edit(|tx| {
+            tx.set(
+                "/Data/C1:D2",
+                props! { litchi_ops::Key::wire("formula") => "1+1" },
+            )
+        })
         .unwrap();
     assert_eq!(commit.diagnostics().operations(), 1);
     for cell in ["C1", "C2", "D1", "D2"] {
@@ -219,7 +230,10 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
     ];
     for (expression, code) in cases {
         let error = owner
-            .set("/Data/B3", props! { litchi_ops::Key::wire("formula") => expression })
+            .set(
+                "/Data/B3",
+                props! { litchi_ops::Key::wire("formula") => expression },
+            )
             .expect_err(expression);
         assert_eq!(error.code(), code, "{expression:?}: {error}");
     }
@@ -232,7 +246,10 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
     assert_eq!(error.code(), Code::InvalidArgument);
     // An existing formula record is not replaced.
     let error = owner
-        .set("/Data/A3", props! { litchi_ops::Key::wire("formula") => "A1*3" })
+        .set(
+            "/Data/A3",
+            props! { litchi_ops::Key::wire("formula") => "A1*3" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(error.property(), Some("formula"));
@@ -259,7 +276,10 @@ fn formula_writes_are_refused_on_signed_workbooks() {
     writer.write_to(&mut signed).unwrap();
     let signed = litchi_ops::open_bytes(signed.into_inner()).unwrap();
     let error = signed
-        .set("/Data/B3", props! { litchi_ops::Key::wire("formula") => "A1" })
+        .set(
+            "/Data/B3",
+            props! { litchi_ops::Key::wire("formula") => "A1" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected);
 }

@@ -195,10 +195,16 @@ fn numbering_and_paragraph_lists_answer_the_docx_keys() {
 fn paragraph_and_run_styles_are_set_by_id_or_name() {
     let file = open("ole/doc/Lists.doc");
     let by_name = file
-        .set("/body/p[2]", props! { litchi_ops::Key::wire("styleName") => "Heading 1" })
+        .set(
+            "/body/p[2]",
+            props! { litchi_ops::Key::wire("styleName") => "Heading 1" },
+        )
         .unwrap();
     let by_id = file
-        .set("/body/p[2]", props! { litchi_ops::Key::wire("style") => "Heading1" })
+        .set(
+            "/body/p[2]",
+            props! { litchi_ops::Key::wire("style") => "Heading1" },
+        )
         .unwrap();
     assert_eq!(by_name.to_bytes().unwrap(), by_id.to_bytes().unwrap());
     let reopened = reopen(&by_id);
@@ -209,13 +215,19 @@ fn paragraph_and_run_styles_are_set_by_id_or_name() {
     assert_eq!(text(&reopened, "/body/p[2]"), text(&file, "/body/p[2]"));
     // Setting the style a paragraph has publishes the source bytes.
     let same = file
-        .set("/body/p[3]", props! { litchi_ops::Key::wire("styleId") => "ListParagraph" })
+        .set(
+            "/body/p[3]",
+            props! { litchi_ops::Key::wire("styleId") => "ListParagraph" },
+        )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
 
     let run = reopen(
         &file
-            .set("/body/p[2]/r[1]", props! { litchi_ops::Key::wire("rStyle") => "Heading1Char" })
+            .set(
+                "/body/p[2]/r[1]",
+                props! { litchi_ops::Key::wire("rStyle") => "Heading1Char" },
+            )
             .unwrap(),
     );
     assert_eq!(
@@ -232,19 +244,31 @@ fn paragraph_and_run_styles_are_set_by_id_or_name() {
     assert_eq!(prop(&cleared, "/body/p[2]/r[1]", "rStyle"), None);
 
     assert_eq!(
-        code(file.set("/body/p[2]", props! { litchi_ops::Key::wire("style") => "Missing" })),
+        code(file.set(
+            "/body/p[2]",
+            props! { litchi_ops::Key::wire("style") => "Missing" }
+        )),
         Code::NotFound
     );
     assert_eq!(
-        code(file.set("/body/p[2]", props! { litchi_ops::Key::wire("style") => "Heading1Char" })),
+        code(file.set(
+            "/body/p[2]",
+            props! { litchi_ops::Key::wire("style") => "Heading1Char" }
+        )),
         Code::InvalidValue
     );
     assert_eq!(
-        code(file.set("/body/p[2]/r[1]", props! { litchi_ops::Key::wire("rStyle") => "Heading1" })),
+        code(file.set(
+            "/body/p[2]/r[1]",
+            props! { litchi_ops::Key::wire("rStyle") => "Heading1" }
+        )),
         Code::InvalidValue
     );
     assert_eq!(
-        code(file.set("/body/p[2]/r[1]", props! { litchi_ops::Key::wire("style") => "Heading1" })),
+        code(file.set(
+            "/body/p[2]/r[1]",
+            props! { litchi_ops::Key::wire("style") => "Heading1" }
+        )),
         Code::UnsupportedCapability
     );
 }
@@ -315,7 +339,9 @@ fn hyperlinks_are_read_set_added_and_removed() {
     );
     assert_eq!(prop(&changed, link, "tooltip").as_deref(), Some("Tip"));
     assert_eq!(text(&changed, link), "Other");
-    let same = linked.set(link, props! { litchi_ops::Key::wire("text") => "Example" }).unwrap();
+    let same = linked
+        .set(link, props! { litchi_ops::Key::wire("text") => "Example" })
+        .unwrap();
     assert_eq!(same.to_bytes().unwrap(), linked.to_bytes().unwrap());
 
     let removed = reopen(&changed.remove(link).unwrap());
@@ -324,15 +350,21 @@ fn hyperlinks_are_read_set_added_and_removed() {
 
     assert_eq!(
         code(
-            file.add("/body", NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("url"), "x"))
-                .map(|added| added.file)
+            file.add(
+                "/body",
+                NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("url"), "x")
+            )
+            .map(|added| added.file)
         ),
         Code::UnsupportedType
     );
     assert_eq!(
         code(
-            file.add("/body/p[2]", NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("text"), "x"))
-                .map(|added| added.file)
+            file.add(
+                "/body/p[2]",
+                NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("text"), "x")
+            )
+            .map(|added| added.file)
         ),
         Code::InvalidArgument
     );
@@ -408,7 +440,10 @@ fn bookmarks_are_added_renamed_and_removed() {
 
     let renamed = reopen(
         &marked
-            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Mark2" })
+            .set(
+                "/bookmark[1]",
+                props! { litchi_ops::Key::wire("name") => "Mark2" },
+            )
             .unwrap(),
     );
     assert_eq!(paths(&renamed, "bookmark"), ["/bookmark[1]"]);
@@ -491,14 +526,25 @@ fn sections_read_and_set_page_setup() {
         Some("3"),
         "the other section is unchanged"
     );
-    let same = file.set("/section[2]", props! { litchi_ops::Key::wire("columns") => 3 }).unwrap();
+    let same = file
+        .set(
+            "/section[2]",
+            props! { litchi_ops::Key::wire("columns") => 3 },
+        )
+        .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     assert_eq!(
-        code(file.set("/section[1]", props! { litchi_ops::Key::wire("pageNumFmt") => "upperRoman" })),
+        code(file.set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("pageNumFmt") => "upperRoman" }
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        code(file.set("/section[1]", props! { litchi_ops::Key::wire("columns") => 0 })),
+        code(file.set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("columns") => 0 }
+        )),
         Code::InvalidValue
     );
 }
@@ -528,7 +574,10 @@ fn tab_stops_are_read_added_set_and_removed() {
     assert_eq!(added.path.to_string(), "/body/p[2]/tab[1]");
     let second = added
         .file
-        .add("/body/p[2]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 1440))
+        .add(
+            "/body/p[2]",
+            NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 1440),
+        )
         .unwrap();
     assert_eq!(second.path.to_string(), "/body/p[2]/tab[1]");
     let tabs = reopen(&second.file);
@@ -568,15 +617,21 @@ fn tab_stops_are_read_added_set_and_removed() {
 
     assert_eq!(
         code(
-            tabs.add("/body/p[2]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 2880))
-                .map(|added| added.file)
+            tabs.add(
+                "/body/p[2]",
+                NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 2880)
+            )
+            .map(|added| added.file)
         ),
         Code::DuplicateName
     );
     assert_eq!(
         code(
-            file.add("/body/p[2]", NewNode::wire("tab").prop(litchi_ops::Key::wire("val"), "left"))
-                .map(|added| added.file)
+            file.add(
+                "/body/p[2]",
+                NewNode::wire("tab").prop(litchi_ops::Key::wire("val"), "left")
+            )
+            .map(|added| added.file)
         ),
         Code::InvalidArgument
     );
@@ -711,7 +766,10 @@ fn the_corpus_reads_every_part_and_mark() {
                 .and_then(|mut format| format.find(|prop| prop.key() == "styleId"))
                 .map(|prop| prop.to_string())
         }) && let Some(id) = id
-            && let Ok(same) = file.set("/body/p[1]", props! { litchi_ops::Key::wire("styleId") => id.as_str() })
+            && let Ok(same) = file.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("styleId") => id.as_str() },
+            )
         {
             assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap(), "{name}");
         }
@@ -739,7 +797,10 @@ fn libreoffice_probe_files() {
     write("equation-link", &linked);
     let toc = open("ole/doc/watermark.doc");
     let first = paths(&toc, "hyperlink").remove(0);
-    let retitled = match toc.set(first.as_str(), props! { litchi_ops::Key::wire("text") => "Retitled entry" }) {
+    let retitled = match toc.set(
+        first.as_str(),
+        props! { litchi_ops::Key::wire("text") => "Retitled entry" },
+    ) {
         Ok(file) => file,
         Err(error) => {
             let mut source: Option<&dyn std::error::Error> = Some(&error);

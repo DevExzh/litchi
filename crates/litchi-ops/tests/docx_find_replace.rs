@@ -92,7 +92,9 @@ fn a_cross_run_match_takes_the_formatting_of_its_first_run() {
         let (after, matched) = find(
             &file,
             "/body/p[1]",
-            Props::new().with(litchi_ops::Key::wire("find"), "llo w").with(litchi_ops::Key::wire("replace"), "LLO-W"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "llo w")
+                .with(litchi_ops::Key::wire("replace"), "LLO-W"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -122,7 +124,9 @@ fn the_root_searches_every_paragraph_cell_control_and_hyperlink() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         );
         assert_eq!(matched, Some(4));
         let xml = document_xml(&after);
@@ -166,7 +170,9 @@ fn zero_matches_are_an_exact_no_op() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("replace"), "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         );
         assert_eq!(matched, Some(0));
         assert_eq!(after.to_bytes().unwrap(), before);
@@ -205,7 +211,9 @@ fn format_properties_apply_to_the_replacement_only() {
         let (after, matched) = find(
             &file,
             "/body/p[1]",
-            Props::new().with(litchi_ops::Key::wire("find"), "llo w").with(litchi_ops::Key::wire("color"), "FF0000"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "llo w")
+                .with(litchi_ops::Key::wire("color"), "FF0000"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -225,7 +233,9 @@ fn a_run_or_hyperlink_scope_matches_only_its_own_text() {
         let (after, matched) = find(
             &file,
             "/body/p[2]/r[1]",
-            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "X"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "X"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -234,7 +244,9 @@ fn a_run_or_hyperlink_scope_matches_only_its_own_text() {
         let (after, matched) = find(
             &file,
             "/body/p[2]/hyperlink[1]",
-            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "X"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "X"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -251,7 +263,9 @@ fn tabs_and_hyperlink_edges_separate_text() {
     let (_, matched) = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "linkDraft").with(litchi_ops::Key::wire("replace"), "x"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "linkDraft")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     );
     assert_eq!(matched, Some(0));
     let (_, matched) = find(
@@ -308,17 +322,23 @@ fn refusals_name_the_property() {
             "regex",
         ),
         (
-            Props::new().with(litchi_ops::Key::wire("find"), "").with(litchi_ops::Key::wire("replace"), "y"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "")
+                .with(litchi_ops::Key::wire("replace"), "y"),
             Code::InvalidValue,
             "find",
         ),
         (
-            Props::new().with(litchi_ops::Key::wire("find"), "x").with(litchi_ops::Key::wire("sparkle"), true),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "x")
+                .with(litchi_ops::Key::wire("sparkle"), true),
             Code::UnsupportedProperty,
             "sparkle",
         ),
         (
-            Props::new().with(litchi_ops::Key::wire("find"), "x").with(litchi_ops::Key::wire("text"), "y"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "x")
+                .with(litchi_ops::Key::wire("text"), "y"),
             Code::InvalidArgument,
             "text",
         ),

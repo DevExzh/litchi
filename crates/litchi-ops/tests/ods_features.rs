@@ -79,7 +79,10 @@ fn workbook() -> File {
         .must()
         .set("/Sheet1/A2", props! { litchi_ops::Key::wire("value") => 2 })
         .must()
-        .set("/Sheet1/A3", props! { litchi_ops::Key::wire("value") => "x" })
+        .set(
+            "/Sheet1/A3",
+            props! { litchi_ops::Key::wire("value") => "x" },
+        )
         .must()
 }
 
@@ -164,7 +167,10 @@ fn hyperlinks_as_elements() {
             Some("https://example.org/")
         );
         let moved = edited
-            .set("/Sheet1/hyperlink[2]", props! { litchi_ops::Key::wire("ref") => "D1" })
+            .set(
+                "/Sheet1/hyperlink[2]",
+                props! { litchi_ops::Key::wire("ref") => "D1" },
+            )
             .must();
         assert_eq!(
             prop(&moved, "/Sheet1/hyperlink[1]", "ref").as_deref(),
@@ -276,11 +282,17 @@ fn pictures_and_shapes() {
             Some("Logo")
         );
         let error = edited
-            .set("/Sheet1/shape[1]", props! { litchi_ops::Key::wire("rotation") => 45 })
+            .set(
+                "/Sheet1/shape[1]",
+                props! { litchi_ops::Key::wire("rotation") => 45 },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         let error = edited
-            .set("/Sheet1/shape[1]", props! { litchi_ops::Key::wire("x") => 2 })
+            .set(
+                "/Sheet1/shape[1]",
+                props! { litchi_ops::Key::wire("x") => 2 },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         let removed = edited
@@ -327,7 +339,9 @@ fn conditional_formats_of_every_kind() {
         ("dataBar", vec![("color", "#00FF00"), ("minLength", "10")]),
         ("iconSet", vec![("iconset", "3Arrows")]),
     ] {
-        let mut node = NewNode::wire("cf").prop(litchi_ops::Key::wire("type"), kind).prop(litchi_ops::Key::wire("ref"), "C1:C5");
+        let mut node = NewNode::wire("cf")
+            .prop(litchi_ops::Key::wire("type"), kind)
+            .prop(litchi_ops::Key::wire("ref"), "C1:C5");
         for (key, value) in extra {
             node = node.prop(litchi_ops::Key::wire(key), value);
         }
@@ -414,7 +428,10 @@ fn conditional_formats_of_every_kind() {
             Some("true")
         );
         let error = edited
-            .set("/sheet1/cf[1]", props! { litchi_ops::Key::wire("stopIfTrue") => true })
+            .set(
+                "/sheet1/cf[1]",
+                props! { litchi_ops::Key::wire("stopIfTrue") => true },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         let mut removed = edited;
@@ -482,7 +499,9 @@ fn validations_bind_cells() {
         assert_eq!(prop(&file, "/Sheet1/A3", "type").as_deref(), Some("String"));
         // The worksheet family refuses a cell write that would drop the
         // binding, so the validation stays whole.
-        let error = file.set("/Sheet1/A2", props! { litchi_ops::Key::wire("value") => 7 }).unwrap_err();
+        let error = file
+            .set("/Sheet1/A2", props! { litchi_ops::Key::wire("value") => 7 })
+            .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         let edited = file
             .set(
@@ -531,10 +550,16 @@ fn auto_filter_and_page_breaks() {
     assert_eq!(added.path.to_string(), "/sheet[1]/autofilter");
     let file = added
         .file
-        .add("/Sheet1", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 2))
+        .add(
+            "/Sheet1",
+            NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 2),
+        )
         .must()
         .file
-        .add("/Sheet1", NewNode::wire("colbreak").prop(litchi_ops::Key::wire("col"), "B"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("colbreak").prop(litchi_ops::Key::wire("col"), "B"),
+        )
         .must()
         .file;
     for eager in [false, true] {
@@ -552,9 +577,15 @@ fn auto_filter_and_page_breaks() {
             Some("2")
         );
         let edited = file
-            .set("/Sheet1/autofilter", props! { litchi_ops::Key::wire("range") => "A1:B5" })
+            .set(
+                "/Sheet1/autofilter",
+                props! { litchi_ops::Key::wire("range") => "A1:B5" },
+            )
             .must()
-            .set("/Sheet1/rowbreak[1]", props! { litchi_ops::Key::wire("row") => 3 })
+            .set(
+                "/Sheet1/rowbreak[1]",
+                props! { litchi_ops::Key::wire("row") => 3 },
+            )
             .must();
         assert_eq!(
             prop(&edited, "/Sheet1/autofilter", "range").as_deref(),
@@ -565,7 +596,10 @@ fn auto_filter_and_page_breaks() {
             Some("3")
         );
         let error = edited
-            .set("/Sheet1/rowbreak[1]", props! { litchi_ops::Key::wire("min") => 1 })
+            .set(
+                "/Sheet1/rowbreak[1]",
+                props! { litchi_ops::Key::wire("min") => 1 },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         let removed = edited

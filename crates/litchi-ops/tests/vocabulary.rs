@@ -255,8 +255,7 @@ fn module_name(text: &str) -> String {
     let name = snake(text);
     if matches!(
         name.as_str(),
-        "as"
-            | "break"
+        "as" | "break"
             | "const"
             | "continue"
             | "crate"
@@ -609,7 +608,8 @@ fn render_keys(registry: &Registry) -> String {
         let namespace = root.children.entry(element.clone()).or_default();
         let mut scoped_properties: Vec<_> = properties.iter().collect();
         scoped_properties.sort_by(|(left, _), (right, _)| {
-            left.contains('.').cmp(&right.contains('.'))
+            left.contains('.')
+                .cmp(&right.contains('.'))
                 .then_with(|| left.cmp(right))
         });
         for (name, property) in scoped_properties {

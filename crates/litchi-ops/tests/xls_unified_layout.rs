@@ -98,13 +98,25 @@ fn row_and_column_layout_writes_round_trip() {
     for eager in [false, true] {
         let owner = open_owner(&bytes, eager);
         let written = owner
-            .set("/Data/row[1]", props! { litchi_ops::Key::wire("height") => "24pt" })
+            .set(
+                "/Data/row[1]",
+                props! { litchi_ops::Key::wire("height") => "24pt" },
+            )
             .unwrap()
-            .set("/Data/row[10]", props! { litchi_ops::Key::wire("hidden") => true })
+            .set(
+                "/Data/row[10]",
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
             .unwrap()
-            .set("/Data/col[C]", props! { litchi_ops::Key::wire("width") => 12.5 })
+            .set(
+                "/Data/col[C]",
+                props! { litchi_ops::Key::wire("width") => 12.5 },
+            )
             .unwrap()
-            .set("/Data/col[E]", props! { litchi_ops::Key::wire("hidden") => false })
+            .set(
+                "/Data/col[E]",
+                props! { litchi_ops::Key::wire("hidden") => false },
+            )
             .unwrap();
         let reopened = litchi_ops::open_bytes(written.to_bytes().unwrap()).unwrap();
         for file in [&written, &reopened] {
@@ -179,19 +191,23 @@ fn invalid_layout_values_are_typed_and_atomic() {
     for (path, properties) in [
         (
             "/Data/row[1]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("height") => "0pt" }).unwrap(),
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("height") => "0pt" })
+                .unwrap(),
         ),
         (
             "/Data/row[1]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("height") => "500pt" }).unwrap(),
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("height") => "500pt" })
+                .unwrap(),
         ),
         (
             "/Data/col[A]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("width") => 300 }).unwrap(),
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("width") => 300 })
+                .unwrap(),
         ),
         (
             "/Data/col[A]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 1 }).unwrap(),
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 1 })
+                .unwrap(),
         ),
     ] {
         let error = owner.set(path, properties).unwrap_err();
@@ -225,15 +241,24 @@ fn layout_path_writes_publish_the_native_edit_bytes() {
     for eager in [false, true] {
         let owner = open_owner(&bytes, eager);
         let written = owner
-            .set("/Data/row[1]", props! { litchi_ops::Key::wire("height") => "24pt" })
+            .set(
+                "/Data/row[1]",
+                props! { litchi_ops::Key::wire("height") => "24pt" },
+            )
             .unwrap();
         assert_eq!(written.to_bytes().unwrap(), row, "eager={eager}");
         let written = owner
-            .set("/Data/col[C]", props! { litchi_ops::Key::wire("width") => 12.5 })
+            .set(
+                "/Data/col[C]",
+                props! { litchi_ops::Key::wire("width") => 12.5 },
+            )
             .unwrap();
         assert_eq!(written.to_bytes().unwrap(), column, "eager={eager}");
         let last = owner
-            .set("/Data/row[last()]", props! { litchi_ops::Key::wire("height") => "24pt" })
+            .set(
+                "/Data/row[last()]",
+                props! { litchi_ops::Key::wire("height") => "24pt" },
+            )
             .unwrap();
         assert_eq!(
             property(&last, "/Data/row[3]", "height").as_deref(),

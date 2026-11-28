@@ -146,7 +146,10 @@ fn compiled_run_queries_are_reusable_and_bound_to_current_immutable_owner() {
     let plan = Plan::compile(&Query::parse("r[text=After]").unwrap(), FileFormat::Rtf).unwrap();
     assert_eq!(original.query(&plan).unwrap().count(), 0);
     let changed = original
-        .set("/body/p[1]", props! {litchi_ops::Key::wire("text")=>"After"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text")=>"After"},
+        )
         .unwrap();
     assert_eq!(changed.query(&plan).unwrap().count(), 1);
     assert_eq!(original.query(&plan).unwrap().count(), 0);
@@ -186,18 +189,27 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
             .any(|gap| matches!(gap.subject(), Subject::Operation { element: "run", .. }))
     );
     assert!(
-        file.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("font")=>"Other"})
-            .is_err()
+        file.set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("font")=>"Other"}
+        )
+        .is_err()
     );
     assert!(
-        file.set(Query::parse("p, r").unwrap(), props! {litchi_ops::Key::wire("text")=>"bad"})
-            .is_err()
+        file.set(
+            Query::parse("p, r").unwrap(),
+            props! {litchi_ops::Key::wire("text")=>"bad"}
+        )
+        .is_err()
     );
     assert!(file.remove(Query::parse("r").unwrap()).is_err()); // unscoped mutation
     assert!(file.move_to("/body/p[1]/r[1]", Placement::End).is_err());
     assert!(file.swap("/body/p[1]/r[1]", "/body/p[2]").is_err());
     let added = file
-        .add("/body/p[1]", NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "added"))
+        .add(
+            "/body/p[1]",
+            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "added"),
+        )
         .unwrap();
     assert_eq!(
         added

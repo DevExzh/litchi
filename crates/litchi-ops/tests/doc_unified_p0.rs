@@ -234,7 +234,10 @@ fn run_and_paragraph_formatting_round_trip() {
 
     // A scoped query formats every match in one native commit.
     let all = file
-        .set("/body/p[2] > r", props! { litchi_ops::Key::wire("color") => "0000FF" })
+        .set(
+            "/body/p[2] > r",
+            props! { litchi_ops::Key::wire("color") => "0000FF" },
+        )
         .unwrap();
     let all = reopen(&all);
     for run in 1..=3 {
@@ -295,7 +298,10 @@ fn paragraphs_add_remove_move_and_swap() {
     );
 
     let added = file
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "appended"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "appended"),
+        )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[6]");
     assert_eq!(
@@ -353,20 +359,38 @@ fn paragraphs_add_remove_move_and_swap() {
 fn refusals_are_typed() {
     let file = open_bytes(rich_doc()).unwrap();
     let cases = [
-        file.set("/body/p[2]/r[2]", props! { litchi_ops::Key::wire("underline") => "double" })
-            .unwrap_err(),
-        file.set("/body/p[2]/r[2]", props! { litchi_ops::Key::wire("font") => "No Such Font" })
-            .unwrap_err(),
-        file.set("/body/tbl[1]/tr[1]/tc[1]/p[1]", props! { litchi_ops::Key::wire("text") => "x" })
-            .unwrap_err(),
+        file.set(
+            "/body/p[2]/r[2]",
+            props! { litchi_ops::Key::wire("underline") => "double" },
+        )
+        .unwrap_err(),
+        file.set(
+            "/body/p[2]/r[2]",
+            props! { litchi_ops::Key::wire("font") => "No Such Font" },
+        )
+        .unwrap_err(),
+        file.set(
+            "/body/tbl[1]/tr[1]/tc[1]/p[1]",
+            props! { litchi_ops::Key::wire("text") => "x" },
+        )
+        .unwrap_err(),
         open_bytes(story_doc())
             .unwrap()
-            .set("/header[1]/p[1]", props! { litchi_ops::Key::wire("bold") => true })
+            .set(
+                "/header[1]/p[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )
             .unwrap_err(),
-        file.set("/body/p[2]/r[2]", props! { litchi_ops::Key::wire("strike") => true })
-            .unwrap_err(),
-        file.add("/body/p[1]", NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "x"))
-            .unwrap_err(),
+        file.set(
+            "/body/p[2]/r[2]",
+            props! { litchi_ops::Key::wire("strike") => true },
+        )
+        .unwrap_err(),
+        file.add(
+            "/body/p[1]",
+            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "x"),
+        )
+        .unwrap_err(),
     ];
     let codes = cases
         .iter()
@@ -384,9 +408,12 @@ fn refusals_are_typed() {
         ]
     );
     assert_eq!(
-        file.set("/body/p[2]/r[2]", props! { litchi_ops::Key::wire("size") => "0.25pt" })
-            .unwrap_err()
-            .code(),
+        file.set(
+            "/body/p[2]/r[2]",
+            props! { litchi_ops::Key::wire("size") => "0.25pt" }
+        )
+        .unwrap_err()
+        .code(),
         Code::InvalidValue
     );
     let single = open_bytes({
@@ -410,10 +437,16 @@ fn signed_documents_refuse_every_write() {
     assert!(matches!(signed, File::Signed(_)));
     let errors = [
         signed
-            .set("/body/p[2]/r[2]", props! { litchi_ops::Key::wire("bold") => false })
+            .set(
+                "/body/p[2]/r[2]",
+                props! { litchi_ops::Key::wire("bold") => false },
+            )
             .unwrap_err(),
         signed
-            .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "x"))
+            .add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "x"),
+            )
             .unwrap_err(),
         signed.remove("/body/p[1]").unwrap_err(),
         signed.move_to("/body/p[1]", Placement::End).unwrap_err(),
@@ -449,10 +482,16 @@ fn encrypted_documents_refuse_writes_without_downgrade() {
         .unwrap();
     assert_eq!(text(&file, "/body/p[1]"), "secret body");
     let errors = [
-        file.set("/body/p[1]", props! { litchi_ops::Key::wire("bold") => true })
-            .unwrap_err(),
-        file.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "x" })
-            .unwrap_err(),
+        file.set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("bold") => true },
+        )
+        .unwrap_err(),
+        file.set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "x" },
+        )
+        .unwrap_err(),
         file.add("/body", NewNode::wire("p")).unwrap_err(),
         file.remove("/body/p[2]").unwrap_err(),
         file.move_to("/body/p[1]", Placement::End).unwrap_err(),
@@ -489,8 +528,14 @@ fn transactions_and_batches_stage_structure_and_format_atomically() {
     let file = open_bytes(rich_doc()).unwrap();
     let edited = file
         .edit(|tx| {
-            tx.set("/body/p[2]/r[1]", props! { litchi_ops::Key::wire("bold") => true })?;
-            tx.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "added"))?;
+            tx.set(
+                "/body/p[2]/r[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
+            tx.add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "added"),
+            )?;
             tx.remove("/body/p[1]")?;
             tx.swap("/body/p[1]", "/body/p[2]")?;
             Ok(())
@@ -510,7 +555,10 @@ fn transactions_and_batches_stage_structure_and_format_atomically() {
     let error = file
         .edit(|tx| {
             tx.remove("/body/p[1]")?;
-            tx.set("/body/p[9]", props! { litchi_ops::Key::wire("bold") => true })?;
+            tx.set(
+                "/body/p[9]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
             Ok(())
         })
         .unwrap_err();

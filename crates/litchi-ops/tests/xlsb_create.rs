@@ -31,7 +31,10 @@ fn create_adopts_a_native_minimal_workbook_and_reopens_after_edit() {
 
     let original_bytes = file.to_bytes().expect("original bytes");
     let edited = file
-        .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "created" })
+        .set(
+            "/sheet[1]/A1",
+            props! { litchi_ops::Key::wire("value") => "created" },
+        )
         .expect("set a cell in the created workbook");
     assert_eq!(
         file.to_bytes().expect("unchanged original bytes"),

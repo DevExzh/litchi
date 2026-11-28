@@ -110,8 +110,14 @@ fn mixed_edits_keep_sequential_paths_and_content_bound_history() {
     let commit = source
         .edit(|edit| {
             edit.swap("/body/p[1]", "/body/p[4]")?;
-            edit.set("/body/p[1]", props! {litchi_ops::Key::wire("text") => "changed"})?;
-            edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "last"))?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "changed"},
+            )?;
+            edit.add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "last"),
+            )?;
             edit.remove("/body/p[2]")
         })
         .unwrap();

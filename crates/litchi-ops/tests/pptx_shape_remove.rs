@@ -125,7 +125,12 @@ fn coalesced_shape_write_charges_the_native_patch_before_publication() {
     let error = source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.set("/slide[1]/shape[2]", props! { litchi_ops::Key::wire("text") => "updated" }),
+            |edit| {
+                edit.set(
+                    "/slide[1]/shape[2]",
+                    props! { litchi_ops::Key::wire("text") => "updated" },
+                )
+            },
         )
         .expect_err("the coalesced native patch must not bypass the snapshot budget");
     assert_eq!(error.code(), Code::LimitExceeded);

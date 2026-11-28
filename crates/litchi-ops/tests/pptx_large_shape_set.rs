@@ -134,7 +134,10 @@ fn one_selector_text_fanout_crosses_native_chunk_boundary_for_both_owners() {
         let source = open(&bytes, eager);
         let before = source.to_bytes().unwrap();
         let updated = source
-            .set(SELECTOR, props! { litchi_ops::Key::wire("text") => "fanout text" })
+            .set(
+                SELECTOR,
+                props! { litchi_ops::Key::wire("text") => "fanout text" },
+            )
             .unwrap();
 
         for index in [1, CHUNK_BOUNDARY, CHUNK_BOUNDARY + 1, 512, 513, 1_000] {
@@ -144,12 +147,20 @@ fn one_selector_text_fanout_crosses_native_chunk_boundary_for_both_owners() {
 
         let updated_bytes = updated.to_bytes().unwrap();
         let noop = updated
-            .set(SELECTOR, props! { litchi_ops::Key::wire("text") => "fanout text" })
+            .set(
+                SELECTOR,
+                props! { litchi_ops::Key::wire("text") => "fanout text" },
+            )
             .unwrap();
         assert_eq!(noop.to_bytes().unwrap(), updated_bytes);
 
         let commit = source
-            .edit(|edit| edit.set(SELECTOR, props! { litchi_ops::Key::wire("text") => "transaction text" }))
+            .edit(|edit| {
+                edit.set(
+                    SELECTOR,
+                    props! { litchi_ops::Key::wire("text") => "transaction text" },
+                )
+            })
             .unwrap();
         assert_eq!(text(commit.file(), 1), "transaction text");
         assert_eq!(text(commit.file(), LARGE_SHAPE_COUNT), "transaction text");
@@ -315,7 +326,10 @@ fn selector_fanout_splits_aggregate_text_cap_for_text_and_mixed_updates() {
                     .unwrap()
             } else {
                 source
-                    .set(SELECTOR, props! { litchi_ops::Key::wire("text") => large_text.as_str() })
+                    .set(
+                        SELECTOR,
+                        props! { litchi_ops::Key::wire("text") => large_text.as_str() },
+                    )
                     .unwrap()
             };
 
@@ -365,7 +379,12 @@ fn selector_fanout_keeps_target_and_staged_byte_limits_atomic() {
         let target_error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(target_limit),
-                |edit| edit.set(SELECTOR, props! { litchi_ops::Key::wire("text") => "over target limit" }),
+                |edit| {
+                    edit.set(
+                        SELECTOR,
+                        props! { litchi_ops::Key::wire("text") => "over target limit" },
+                    )
+                },
             )
             .unwrap_err();
         assert_eq!(target_error.code(), Code::LimitExceeded);
@@ -374,7 +393,12 @@ fn selector_fanout_keeps_target_and_staged_byte_limits_atomic() {
         let staged_error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(staged_limit),
-                |edit| edit.set(SELECTOR, props! { litchi_ops::Key::wire("text") => "over staged limit" }),
+                |edit| {
+                    edit.set(
+                        SELECTOR,
+                        props! { litchi_ops::Key::wire("text") => "over staged limit" },
+                    )
+                },
             )
             .unwrap_err();
         assert_eq!(staged_error.code(), Code::LimitExceeded);
@@ -416,7 +440,10 @@ fn publication_token_limits_keep_their_code_and_native_source() {
         let source = open(&fixture(1), eager);
         let before = source.to_bytes().unwrap();
         let updated = source
-            .set(SELECTOR, props! { litchi_ops::Key::wire("text") => large_text.as_str() })
+            .set(
+                SELECTOR,
+                props! { litchi_ops::Key::wire("text") => large_text.as_str() },
+            )
             .unwrap();
         let error = updated.to_bytes().unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded);

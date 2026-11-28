@@ -283,14 +283,23 @@ mod tests {
             .expect("properties");
         assert_eq!(node.kind_name(), "paragraph");
         assert_eq!(node.props().len(), 2);
-        assert_eq!(node.props().get(crate::Key::wire("text")), Some(&PropValue::from("Hi")));
         assert_eq!(
-            NewNode::wire("table").into_node().expect("type").kind_name(),
+            node.props().get(crate::Key::wire("text")),
+            Some(&PropValue::from("Hi"))
+        );
+        assert_eq!(
+            NewNode::wire("table")
+                .into_node()
+                .expect("type")
+                .kind_name(),
             "table"
         );
         let owned = String::from("slide");
         assert_eq!(
-            NewNode::wire(owned).into_node().expect("owned type").kind_name(),
+            NewNode::wire(owned)
+                .into_node()
+                .expect("owned type")
+                .kind_name(),
             "slide"
         );
         let borrowed = String::from("sheet");
@@ -311,7 +320,10 @@ mod tests {
     fn node_inputs_refuse_empty_control_and_oversized_types() {
         for kind in ["", "  ", "bad\nname"] {
             assert_eq!(
-                NewNode::wire(kind).into_node().expect_err("invalid type").code(),
+                NewNode::wire(kind)
+                    .into_node()
+                    .expect_err("invalid type")
+                    .code(),
                 if kind.trim().is_empty() {
                     Code::MissingArgument
                 } else {
@@ -321,7 +333,10 @@ mod tests {
         }
         let oversized = "x".repeat(litchi_core::selector::limits::MAX_INPUT_BYTES + 1);
         assert_eq!(
-            NewNode::wire(oversized).into_node().expect_err("oversized type").code(),
+            NewNode::wire(oversized)
+                .into_node()
+                .expect_err("oversized type")
+                .code(),
             Code::InvalidArgument
         );
     }

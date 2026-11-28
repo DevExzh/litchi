@@ -111,7 +111,10 @@ fn create_returns_a_deterministic_minimal_workbook() {
     let again = create(FileFormat::Numbers).expect("create again");
     assert_eq!(file.to_bytes().unwrap(), again.to_bytes().unwrap());
     let edited = file
-        .set("/sheet[1]/table[1]/A1", props! { litchi_ops::Key::wire("value") => "fresh" })
+        .set(
+            "/sheet[1]/table[1]/A1",
+            props! { litchi_ops::Key::wire("value") => "fresh" },
+        )
         .expect("write into the fresh workbook");
     let reopened = reopen(&edited);
     assert_eq!(
@@ -119,7 +122,10 @@ fn create_returns_a_deterministic_minimal_workbook() {
         Some("fresh")
     );
     let numeric = reopened
-        .set("/sheet[1]/table[1]/A2", props! { litchi_ops::Key::wire("value") => 2 })
+        .set(
+            "/sheet[1]/table[1]/A2",
+            props! { litchi_ops::Key::wire("value") => 2 },
+        )
         .expect("a number into the fresh workbook");
     let reopened = reopen(&numeric);
     assert_eq!(
@@ -140,7 +146,10 @@ fn create_returns_a_deterministic_minimal_workbook() {
     // The blank's table owner carries the native table extents, so the
     // created workbook authors formulas.
     let formula = reopened
-        .set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("formula") => "A2*3" })
+        .set(
+            "/sheet[1]/table[1]/B2",
+            props! { litchi_ops::Key::wire("formula") => "A2*3" },
+        )
         .expect("a formula into the fresh workbook");
     assert_eq!(
         prop(&reopen(&formula), "/sheet[1]/table[1]/B2", "type").as_deref(),
@@ -153,8 +162,14 @@ fn renames_sheets_and_tables_in_one_names_transaction() {
     let file = read("table-relocation-native.numbers");
     let renamed = file
         .edit(|tx| {
-            tx.set("/sheet[1]", props! { litchi_ops::Key::wire("name") => "Inputs" })?;
-            tx.set("/sheet[2]/table[1]", props! { litchi_ops::Key::wire("name") => "Results" })?;
+            tx.set(
+                "/sheet[1]",
+                props! { litchi_ops::Key::wire("name") => "Inputs" },
+            )?;
+            tx.set(
+                "/sheet[2]/table[1]",
+                props! { litchi_ops::Key::wire("name") => "Results" },
+            )?;
             Ok(())
         })
         .expect("renames")
@@ -177,7 +192,10 @@ fn renames_sheets_and_tables_in_one_names_transaction() {
         .expect_err("empty name");
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set("/sheet[1]", props! { litchi_ops::Key::wire("tableCount") => 3 })
+        .set(
+            "/sheet[1]",
+            props! { litchi_ops::Key::wire("tableCount") => 3 },
+        )
         .expect_err("read-only");
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -234,7 +252,10 @@ fn moves_sheets_and_relocates_tables() {
 fn writes_formulas_through_the_formula_parser() {
     let file = read("basic.numbers");
     let edited = file
-        .set("/sheet[1]/table[1]/C3", props! { litchi_ops::Key::wire("formula") => "=B3*2+1" })
+        .set(
+            "/sheet[1]/table[1]/C3",
+            props! { litchi_ops::Key::wire("formula") => "=B3*2+1" },
+        )
         .expect("formula");
     let reopened = reopen(&edited);
     assert_eq!(
@@ -244,7 +265,10 @@ fn writes_formulas_through_the_formula_parser() {
     let formula = prop(&reopened, "/sheet[1]/table[1]/C3", "formula").expect("formula text");
     assert!(formula.contains("B3"), "{formula}");
     let error = file
-        .set("/sheet[1]/table[1]/C3", props! { litchi_ops::Key::wire("formula") => "=1+" })
+        .set(
+            "/sheet[1]/table[1]/C3",
+            props! { litchi_ops::Key::wire("formula") => "=1+" },
+        )
         .expect_err("malformed");
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
@@ -300,7 +324,10 @@ fn writes_cached_formulas_through_the_unified_route() {
         .into_package();
     let uncached_bytes = leaf_bytes(&uncached);
     let unified_uncached = source
-        .set("/sheet[1]/table[1]/C3", props! { litchi_ops::Key::wire("formula") => "=B3+1" })
+        .set(
+            "/sheet[1]/table[1]/C3",
+            props! { litchi_ops::Key::wire("formula") => "=B3+1" },
+        )
         .expect("uncached formula");
     assert_eq!(
         unified_uncached.to_bytes().expect("uncached unified bytes"),
@@ -371,7 +398,9 @@ fn cached_formula_repeated_casefolded_keys_keep_last_pair_and_reject_interleaved
     })
     .expect("properties");
     assert_eq!(
-        assignments.get(litchi_ops::Key::wire("formula")).and_then(|value| value.as_text()),
+        assignments
+            .get(litchi_ops::Key::wire("formula"))
+            .and_then(|value| value.as_text()),
         Some("=B3+1")
     );
     assert!(matches!(
@@ -394,7 +423,9 @@ fn cached_formula_repeated_casefolded_keys_keep_last_pair_and_reject_interleaved
     })
     .expect("interleaved properties");
     assert_eq!(
-        interleaved.get(litchi_ops::Key::wire("value")).and_then(|value| value.as_text()),
+        interleaved
+            .get(litchi_ops::Key::wire("value"))
+            .and_then(|value| value.as_text()),
         Some("interleaved value")
     );
     let error = source
@@ -465,7 +496,10 @@ fn cached_formula_inputs_refuse_without_mutation() {
     let source = read("basic.numbers");
     let before = source.to_bytes().expect("source bytes");
     let cached_only = source
-        .set("/sheet[1]/table[1]/C3", props! { litchi_ops::Key::wire("cachedValue") => 43.0 })
+        .set(
+            "/sheet[1]/table[1]/C3",
+            props! { litchi_ops::Key::wire("cachedValue") => 43.0 },
+        )
         .expect_err("cache without formula");
     assert_eq!(cached_only.code(), Code::InvalidArgument);
     let null_formula = source
@@ -527,7 +561,10 @@ fn sets_display_formats() {
         litchi_numbers::cell::data_format::ThousandsSeparator::Shown
     );
     let error = file
-        .set("/sheet[1]/table[1]/B3", props! { litchi_ops::Key::wire("numberFormat") => "0.0x" })
+        .set(
+            "/sheet[1]/table[1]/B3",
+            props! { litchi_ops::Key::wire("numberFormat") => "0.0x" },
+        )
         .expect_err("format code");
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -553,7 +590,10 @@ fn cell_comments_are_read_set_added_and_removed() {
         .expect("a natively commented cell");
     // Replace, clear, and set again.
     let replaced = native
-        .set(&commented, props! { litchi_ops::Key::wire("comment") => "replaced" })
+        .set(
+            &commented,
+            props! { litchi_ops::Key::wire("comment") => "replaced" },
+        )
         .expect("replace a native comment");
     assert_eq!(
         prop(&reopen(&replaced), &commented, "comment").as_deref(),
@@ -575,7 +615,10 @@ fn cell_comments_are_read_set_added_and_removed() {
     let basic = read("basic.numbers");
     let last = "/sheet[1]/table[1]/G22";
     let commented_empty = basic
-        .set(last, props! { litchi_ops::Key::wire("comment") => "on an empty cell" })
+        .set(
+            last,
+            props! { litchi_ops::Key::wire("comment") => "on an empty cell" },
+        )
         .expect("comment an empty cell");
     assert_eq!(
         prop(&reopen(&commented_empty), last, "comment").as_deref(),
@@ -586,7 +629,10 @@ fn cell_comments_are_read_set_added_and_removed() {
         read("basic.numbers"),
         create(FileFormat::Numbers)
             .expect("create")
-            .set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("value") => 1 })
+            .set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("value") => 1 },
+            )
             .expect("value"),
     ] {
         let added = file
@@ -620,7 +666,10 @@ fn cell_comments_are_read_set_added_and_removed() {
             .expect_err("one comment per cell");
         assert_eq!(error.code(), Code::InvalidArgument);
         let edited = reopened
-            .set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("comment") => "edited" })
+            .set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("comment") => "edited" },
+            )
             .expect("edit");
         assert_eq!(
             prop(&reopen(&edited), "/sheet[1]/table[1]/B2", "comment").as_deref(),
@@ -733,8 +782,14 @@ fn batch_cell_sets_share_one_leaf_commit_per_table() {
     // A repeated cell closes the run: two commits, last write wins.
     let commit = file
         .edit(|tx| {
-            tx.set("/sheet[1]/table[1]/C4", props! { litchi_ops::Key::wire("value") => 1 })?;
-            tx.set("/sheet[1]/table[1]/C4", props! { litchi_ops::Key::wire("value") => 2 })?;
+            tx.set(
+                "/sheet[1]/table[1]/C4",
+                props! { litchi_ops::Key::wire("value") => 1 },
+            )?;
+            tx.set(
+                "/sheet[1]/table[1]/C4",
+                props! { litchi_ops::Key::wire("value") => 2 },
+            )?;
             Ok(())
         })
         .expect("repeated");
@@ -793,7 +848,10 @@ fn sheets_and_tables_are_added_and_removed() {
     // It takes values.
     let written = table
         .file
-        .set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("value") => 7_i64 })
+        .set(
+            "/sheet[1]/table[1]/B2",
+            props! { litchi_ops::Key::wire("value") => 7_i64 },
+        )
         .expect("value");
     assert_eq!(
         prop(&reopen(&written), "/sheet[1]/table[1]/B2", "value").as_deref(),
@@ -837,7 +895,10 @@ fn sheets_and_tables_are_added_and_removed() {
     let error = reopened.remove("/sheet[1]").expect_err("last sheet");
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet 1"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet 1"),
+        )
         .expect_err("duplicate");
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -912,12 +973,18 @@ fn structural_round_trips_over_the_corpus() {
         files += 1;
 
         let renamed = file
-            .set("/sheet[1]", props! { litchi_ops::Key::wire("name") => "Round trip" })
+            .set(
+                "/sheet[1]",
+                props! { litchi_ops::Key::wire("name") => "Round trip" },
+            )
             .and_then(|file| {
                 let original = prop(&file.clone(), "/sheet[1]", "name");
                 assert_eq!(original.as_deref(), Some("Round trip"));
                 let back = before[0].1.clone().unwrap_or_default();
-                file.set("/sheet[1]", props! { litchi_ops::Key::wire("name") => back.as_str() })
+                file.set(
+                    "/sheet[1]",
+                    props! { litchi_ops::Key::wire("name") => back.as_str() },
+                )
             });
         match renamed {
             Ok(file) => assert_eq!(snapshot(&reopen(&file)), before, "{name}: rename"),
@@ -982,9 +1049,18 @@ fn rows_and_columns_are_inserted_and_removed() {
     let file = create(FileFormat::Numbers).expect("create");
     let filled = file
         .edit(|tx| {
-            tx.set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("value") => "b2" })?;
-            tx.set("/sheet[1]/table[1]/B3", props! { litchi_ops::Key::wire("value") => 3 })?;
-            tx.set("/sheet[1]/table[1]/D3", props! { litchi_ops::Key::wire("value") => "d3" })?;
+            tx.set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("value") => "b2" },
+            )?;
+            tx.set(
+                "/sheet[1]/table[1]/B3",
+                props! { litchi_ops::Key::wire("value") => 3 },
+            )?;
+            tx.set(
+                "/sheet[1]/table[1]/D3",
+                props! { litchi_ops::Key::wire("value") => "d3" },
+            )?;
             Ok(())
         })
         .expect("values")
@@ -1013,7 +1089,10 @@ fn rows_and_columns_are_inserted_and_removed() {
         Some("b2")
     );
     let written = reopened
-        .set("/sheet[1]/table[1]/A3", props! { litchi_ops::Key::wire("value") => "new" })
+        .set(
+            "/sheet[1]/table[1]/A3",
+            props! { litchi_ops::Key::wire("value") => "new" },
+        )
         .expect("the new row takes a value");
     assert_eq!(
         prop(&reopen(&written), "/sheet[1]/table[1]/A3", "value").as_deref(),
@@ -1096,9 +1175,18 @@ fn rows_and_columns_move_formula_references() {
     let file = create(FileFormat::Numbers)
         .expect("create")
         .edit(|tx| {
-            tx.set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("value") => 1 })?;
-            tx.set("/sheet[1]/table[1]/B3", props! { litchi_ops::Key::wire("value") => 2 })?;
-            tx.set("/sheet[1]/table[1]/C3", props! { litchi_ops::Key::wire("value") => 3 })?;
+            tx.set(
+                "/sheet[1]/table[1]/B2",
+                props! { litchi_ops::Key::wire("value") => 1 },
+            )?;
+            tx.set(
+                "/sheet[1]/table[1]/B3",
+                props! { litchi_ops::Key::wire("value") => 2 },
+            )?;
+            tx.set(
+                "/sheet[1]/table[1]/C3",
+                props! { litchi_ops::Key::wire("value") => 3 },
+            )?;
             tx.set(
                 "/sheet[1]/table[1]/D2",
                 props! { litchi_ops::Key::wire("formula") => "=SUM($B$2:B3)+C3" },
@@ -1155,7 +1243,10 @@ fn rows_and_columns_move_formula_references() {
 fn cell_fonts_are_written() {
     let file = create(FileFormat::Numbers)
         .expect("create")
-        .set("/sheet[1]/table[1]/B2", props! { litchi_ops::Key::wire("value") => "styled" })
+        .set(
+            "/sheet[1]/table[1]/B2",
+            props! { litchi_ops::Key::wire("value") => "styled" },
+        )
         .expect("value");
     let styled = file
         .set(
@@ -1207,7 +1298,10 @@ fn cell_fonts_are_written() {
     );
     // An empty cell takes a style-only cell.
     let styled_empty = file
-        .set("/sheet[1]/table[1]/D4", props! { litchi_ops::Key::wire("font.bold") => true })
+        .set(
+            "/sheet[1]/table[1]/D4",
+            props! { litchi_ops::Key::wire("font.bold") => true },
+        )
         .expect("empty cell");
     assert_eq!(
         leaf(&styled_empty)
@@ -1230,7 +1324,10 @@ fn three_sheets() -> File {
     }
     for (sheet, name) in [("/sheet[1]", "B"), ("/sheet[1]", "C"), ("/sheet[3]", "Z")] {
         file = file
-            .add(sheet, NewNode::wire("table").prop(litchi_ops::Key::wire("name"), name))
+            .add(
+                sheet,
+                NewNode::wire("table").prop(litchi_ops::Key::wire("name"), name),
+            )
             .expect("add table")
             .into_file();
     }
@@ -1362,7 +1459,10 @@ fn swaps_sheets_and_tables() {
     assert_eq!(restored.to_bytes().unwrap(), source);
     // Two tables of one name in two sheets.
     let renamed = file
-        .set("/sheet[3]/table[1]", props! { litchi_ops::Key::wire("name") => "Table 1" })
+        .set(
+            "/sheet[3]/table[1]",
+            props! { litchi_ops::Key::wire("name") => "Table 1" },
+        )
         .expect("rename");
     // A move into a sheet that holds the name is refused, typed.
     let error = renamed
@@ -1397,7 +1497,10 @@ fn swaps_sheets_and_tables() {
     assert_eq!(restored.to_bytes().unwrap(), renamed.to_bytes().unwrap());
     // A third table of the name in the destination sheet is refused.
     let error = renamed
-        .set("/sheet[1]/table[2]", props! { litchi_ops::Key::wire("name") => "Z" })
+        .set(
+            "/sheet[1]/table[2]",
+            props! { litchi_ops::Key::wire("name") => "Z" },
+        )
         .and_then(|file| file.swap("/sheet[1]/table[2]", "/sheet[3]/table[1]"))
         .map(|_| ())
         .expect_err("third name");
@@ -1408,8 +1511,16 @@ fn swaps_sheets_and_tables() {
 #[test]
 fn swap_refusals_are_typed() {
     let file = three_sheets()
-        .set("/sheet[1]/table[1]/A1", props! { litchi_ops::Key::wire("value") => 1_i64 })
-        .and_then(|file| file.set("/sheet[1]/table[1]/A2", props! { litchi_ops::Key::wire("value") => 2_i64 }))
+        .set(
+            "/sheet[1]/table[1]/A1",
+            props! { litchi_ops::Key::wire("value") => 1_i64 },
+        )
+        .and_then(|file| {
+            file.set(
+                "/sheet[1]/table[1]/A2",
+                props! { litchi_ops::Key::wire("value") => 2_i64 },
+            )
+        })
         .expect("values");
     let source = file.to_bytes().unwrap();
     for (left, right, code) in [

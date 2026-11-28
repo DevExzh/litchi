@@ -342,9 +342,13 @@ fn batch_and_sequential_adds_keep_paths_and_atomic_history() {
     let mut item = BatchItem::new("add");
     item.parent = Some("/body/p[1]".into());
     item.kind = Some("r".into());
-    item.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => "new"}).unwrap());
+    item.props = Some(
+        litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => "new"}).unwrap(),
+    );
     let mut bad = item.clone();
-    bad.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => true}).unwrap());
+    bad.props = Some(
+        litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => true}).unwrap(),
+    );
     assert_eq!(
         source
             .batch([item.clone(), bad], BatchMode::Atomic)
@@ -522,6 +526,9 @@ fn run_capability_admits_add_and_reports_remaining_structural_gaps() {
         "smallcaps",
         "outline",
     ] {
-        assert!(run.property(litchi_ops::Key::wire(name)).unwrap().add(), "{name}");
+        assert!(
+            run.property(litchi_ops::Key::wire(name)).unwrap().add(),
+            "{name}"
+        );
     }
 }

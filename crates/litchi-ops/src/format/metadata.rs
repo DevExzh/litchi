@@ -644,7 +644,11 @@ mod tests {
             .unwrap();
         assert_eq!(custom.get("Reviewed"), Some(&custom::Value::Bool(true)));
 
-        let error = admit(&Props::new().with(crate::Key::wire("titel"), "x"), FileFormat::Xlsx).unwrap_err();
+        let error = admit(
+            &Props::new().with(crate::Key::wire("titel"), "x"),
+            FileFormat::Xlsx,
+        )
+        .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         let error = admit(
             &Props::new()
@@ -654,8 +658,11 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
-        let error =
-            admit(&Props::new().with(crate::Key::wire("created"), "yesterday"), FileFormat::Xlsb).unwrap_err();
+        let error = admit(
+            &Props::new().with(crate::Key::wire("created"), "yesterday"),
+            FileFormat::Xlsb,
+        )
+        .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
     }
 
@@ -759,11 +766,18 @@ mod tests {
 
     #[test]
     fn retained_metadata_charge_includes_names_values_and_custom_shape() {
-        let short = admit(&Props::new().with(crate::Key::wire("title"), "x"), FileFormat::Xlsx).unwrap();
+        let short = admit(
+            &Props::new().with(crate::Key::wire("title"), "x"),
+            FileFormat::Xlsx,
+        )
+        .unwrap();
         let long = admit(
             &Props::new()
                 .with(crate::Key::wire("title"), "a much longer authored title")
-                .with(crate::Key::wire("custom.ReviewedBy"), "an authored reviewer"),
+                .with(
+                    crate::Key::wire("custom.ReviewedBy"),
+                    "an authored reviewer",
+                ),
             FileFormat::Xlsx,
         )
         .unwrap();

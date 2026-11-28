@@ -69,7 +69,10 @@ fn root_sets_write_core_and_app_properties_and_survive_reopen() {
         }
 
         let cleared = edited
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => PropValue::Null },
+            )
             .expect("clear title");
         assert_eq!(metadata(&cleared).title, None);
         assert_eq!(metadata(&cleared).author.as_deref(), Some("Ada"));
@@ -81,7 +84,10 @@ fn unknown_and_duplicate_root_keys_are_typed_refusals() {
     for format in FORMATS {
         let file = create(format).expect("create");
         let error = file
-            .set("/metadata", props! { litchi_ops::Key::wire("titel") => "x" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("titel") => "x" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
         let error = file
@@ -99,11 +105,17 @@ fn equal_values_keep_the_snapshot() {
     for format in FORMATS {
         let file = create(format).expect("create");
         let titled = file
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Same" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Same" },
+            )
             .expect("set");
         let bytes = titled.to_bytes().expect("bytes");
         let again = titled
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Same" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Same" },
+            )
             .expect("no-op");
         assert_eq!(again.to_bytes().expect("bytes"), bytes, "{format:?}");
     }
@@ -115,7 +127,10 @@ fn transactions_replay_and_invert_metadata_sets() {
         let file = create(format).expect("create");
         let commit = file
             .edit(|edit| {
-                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "In a transaction" },
+                )?;
                 Ok(())
             })
             .expect("transaction");
@@ -222,7 +237,10 @@ fn custom_properties_and_timestamps_are_set_and_removed() {
             .expect("remove");
         assert!(metadata(&removed).created.is_none());
         let error = file
-            .set("/metadata", props! { litchi_ops::Key::wire("contentType") => "x" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("contentType") => "x" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
         assert_eq!(error.property(), Some("content_type"));

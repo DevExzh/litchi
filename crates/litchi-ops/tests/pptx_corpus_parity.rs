@@ -122,12 +122,18 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
         );
         // Null removes the local fill choice; geometry cannot be cleared.
         let cleared = filled
-            .set(SHAPE, props! { litchi_ops::Key::wire("fill") => PropValue::Null })
+            .set(
+                SHAPE,
+                props! { litchi_ops::Key::wire("fill") => PropValue::Null },
+            )
             .unwrap();
         assert!(!slide_xml(&cleared).contains("<a:noFill/></p:spPr>"));
         assert_eq!(
             filled
-                .set(SHAPE, props! { litchi_ops::Key::wire("geometry") => PropValue::Null })
+                .set(
+                    SHAPE,
+                    props! { litchi_ops::Key::wire("geometry") => PropValue::Null }
+                )
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
@@ -149,19 +155,30 @@ fn slide_transitions_set_and_clear() {
     for eager in [false, true] {
         let file = open(&bytes, eager);
         let pushed = file
-            .set("/slide[1]", props! { litchi_ops::Key::wire("transition") => "push-right-slow" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "push-right-slow" },
+            )
             .unwrap();
         let xml = slide_xml(&pushed);
         assert!(xml.contains("<p:transition spd=\"slow\"><p:push dir=\"r\"/></p:transition>"));
         let reopened = open(&pushed.to_bytes().unwrap(), eager);
         assert_eq!(slide_xml(&reopened), xml);
         let again = pushed
-            .edit(|edit| edit.set("/slide[1]", props! { litchi_ops::Key::wire("transition") => "push-right-slow" }))
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => "push-right-slow" },
+                )
+            })
             .unwrap();
         assert!(!again.diagnostics().changed());
 
         let morphed = pushed
-            .set("/slide[1]", props! { litchi_ops::Key::wire("transition") => "morph-byword" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "morph-byword" },
+            )
             .unwrap();
         let xml = slide_xml(&morphed);
         assert!(xml.contains("option=\"byWord\""));
@@ -170,7 +187,10 @@ fn slide_transitions_set_and_clear() {
         for clear in [PropValue::from("none"), PropValue::Null] {
             let clear: PropValue<'static> = clear;
             let cleared = morphed
-                .set("/slide[1]", props! { litchi_ops::Key::wire("transition") => clear.clone() })
+                .set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => clear.clone() },
+                )
                 .unwrap();
             // The leaf clears the active branch of a markup-compatibility
             // owner and keeps its fallback for older readers.
@@ -182,12 +202,18 @@ fn slide_transitions_set_and_clear() {
             );
             // A plain transition clears completely.
             let plain = pushed
-                .set("/slide[1]", props! { litchi_ops::Key::wire("transition") => clear.clone() })
+                .set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => clear.clone() },
+                )
                 .unwrap();
             assert!(!slide_xml(&plain).contains("<p:transition"));
         }
         let error = file
-            .set("/slide[1]", props! { litchi_ops::Key::wire("transition") => "sparkle" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "sparkle" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property(), Some("transition"));
@@ -212,8 +238,14 @@ fn signed_sources_refuse_the_new_writes() {
     assert!(signed.is_signed());
     for (path, props) in [
         (SHAPE, props! { litchi_ops::Key::wire("fill") => "FF0000" }),
-        (SHAPE, props! { litchi_ops::Key::wire("geometry") => "ellipse" }),
-        ("/slide[1]", props! { litchi_ops::Key::wire("transition") => "fade" }),
+        (
+            SHAPE,
+            props! { litchi_ops::Key::wire("geometry") => "ellipse" },
+        ),
+        (
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("transition") => "fade" },
+        ),
     ] {
         assert_eq!(
             signed.set(path, props).unwrap_err().code(),
@@ -248,7 +280,10 @@ fn encrypted_sources_refuse_the_new_writes_until_reencrypted() {
     let source = locked.unlock(Password::new("secret".to_owned())).unwrap();
     for (path, props) in [
         (SHAPE, props! { litchi_ops::Key::wire("fill") => "FF0000" }),
-        ("/slide[1]", props! { litchi_ops::Key::wire("transition") => "fade" }),
+        (
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("transition") => "fade" },
+        ),
     ] {
         assert_eq!(
             source.set(path, props).unwrap_err().code(),

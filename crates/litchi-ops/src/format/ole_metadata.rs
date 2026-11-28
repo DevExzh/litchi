@@ -409,7 +409,10 @@ mod tests {
                 Props::new().with(crate::Key::wire("created"), "yesterday"),
                 Code::InvalidValue,
             ),
-            (Props::new().with(crate::Key::wire("title"), true), Code::InvalidValue),
+            (
+                Props::new().with(crate::Key::wire("title"), true),
+                Code::InvalidValue,
+            ),
             (
                 Props::new().with(crate::Key::wire("custom._PID_LINKBASE"), "x"),
                 Code::InvalidValue,

@@ -512,7 +512,9 @@ mod tests {
 
     #[test]
     fn admits_name_and_hidden_through_one_registry() {
-        let props = Props::new().with(crate::Key::wire("NaMe"), "Input").with(crate::Key::wire("HIDDEN"), true);
+        let props = Props::new()
+            .with(crate::Key::wire("NaMe"), "Input")
+            .with(crate::Key::wire("HIDDEN"), true);
         let assignments = admit_sheet_properties(Operation::Set, &props).expect("sheet properties");
         assert_eq!(
             assignments.name.as_ref().map(|name| name.as_str()),
@@ -523,7 +525,9 @@ mod tests {
 
     #[test]
     fn add_admission_uses_the_same_sheet_registry() {
-        let props = Props::new().with(crate::Key::wire("name"), "Input").with(crate::Key::wire("hidden"), false);
+        let props = Props::new()
+            .with(crate::Key::wire("name"), "Input")
+            .with(crate::Key::wire("hidden"), false);
         let assignments = admit_sheet_properties(Operation::Add, &props).expect("add properties");
         assert_eq!(
             assignments.name.as_ref().map(|name| name.as_str()),
@@ -534,7 +538,9 @@ mod tests {
 
     #[test]
     fn refuses_duplicate_sheet_assignments() {
-        let props = Props::new().with(crate::Key::wire("name"), "First").with(crate::Key::wire("NAME"), "Second");
+        let props = Props::new()
+            .with(crate::Key::wire("name"), "First")
+            .with(crate::Key::wire("NAME"), "Second");
         let error = admit_sheet_properties(Operation::Set, &props).expect_err("duplicate name");
         assert_eq!(error.code(), crate::Code::InvalidArgument);
     }

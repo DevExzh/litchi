@@ -31,15 +31,33 @@ fn value(file: &File, path: &str) -> String {
 fn workbook() -> File {
     let file = litchi_ops::create(FileFormat::Xlsx).unwrap();
     let file = file
-        .add("/", litchi_ops::NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Two"))
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Two"),
+        )
         .unwrap()
         .file;
     file.edit(|tx| {
-        tx.set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "draft one, draft two" })?;
-        tx.set("/Sheet1/B2", props! { litchi_ops::Key::wire("value") => "Draft" })?;
-        tx.set("/Sheet1/C3", props! { litchi_ops::Key::wire("value") => 42 })?;
-        tx.set("/Sheet1/D4", props! { litchi_ops::Key::wire("formula") => "\"draft\"&\"x\"" })?;
-        tx.set("/Two/A1", props! { litchi_ops::Key::wire("value") => "draft" })?;
+        tx.set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "draft one, draft two" },
+        )?;
+        tx.set(
+            "/Sheet1/B2",
+            props! { litchi_ops::Key::wire("value") => "Draft" },
+        )?;
+        tx.set(
+            "/Sheet1/C3",
+            props! { litchi_ops::Key::wire("value") => 42 },
+        )?;
+        tx.set(
+            "/Sheet1/D4",
+            props! { litchi_ops::Key::wire("formula") => "\"draft\"&\"x\"" },
+        )?;
+        tx.set(
+            "/Two/A1",
+            props! { litchi_ops::Key::wire("value") => "draft" },
+        )?;
         Ok(())
     })
     .unwrap()
@@ -53,7 +71,9 @@ fn the_workbook_and_sheet_scopes_follow_officecli() {
     let (after, matched) = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(3));
@@ -73,7 +93,9 @@ fn the_workbook_and_sheet_scopes_follow_officecli() {
     let (after, matched) = find(
         &file,
         "/Sheet1",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(2));
@@ -92,7 +114,9 @@ fn the_workbook_and_sheet_scopes_follow_officecli() {
     let (_, matched) = find(
         &file,
         "/Sheet1/row[2]",
-        Props::new().with(litchi_ops::Key::wire("find"), "Draft").with(litchi_ops::Key::wire("replace"), "x"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "Draft")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     )
     .unwrap();
     assert_eq!(matched, Some(1));
@@ -110,7 +134,9 @@ fn the_workbook_and_sheet_scopes_follow_officecli() {
     let (after, _) = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     let reopened = litchi_ops::open_bytes(after.to_bytes().unwrap()).unwrap();
@@ -134,7 +160,9 @@ fn zero_matches_are_an_exact_no_op() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("replace"), "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         )
         .unwrap();
         assert_eq!(matched, Some(0));
@@ -143,7 +171,9 @@ fn zero_matches_are_an_exact_no_op() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "draft"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "draft"),
         )
         .unwrap();
         assert_eq!(matched, Some(3));
@@ -168,11 +198,18 @@ fn formatting_and_bare_finds_are_refused() {
     let error = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("bold"), true),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("bold"), true),
     )
     .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    let error = find(&file, "/", Props::new().with(litchi_ops::Key::wire("find"), "draft")).unwrap_err();
+    let error = find(
+        &file,
+        "/",
+        Props::new().with(litchi_ops::Key::wire("find"), "draft"),
+    )
+    .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
 }
 
@@ -235,7 +272,9 @@ fn a_rich_text_cell_keeps_its_runs() {
     let (after, matched) = find(
         &file,
         "/Sheet1",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(2));
@@ -266,7 +305,9 @@ fn a_rich_text_cell_keeps_its_runs() {
     let (after, matched) = find(
         &inline,
         "/Sheet1/C1",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(1));
@@ -281,7 +322,10 @@ fn a_rich_text_cell_keeps_its_runs() {
 fn merge_keeps_rich_runs() {
     let file = litchi_ops::open_bytes(rich_package(false))
         .unwrap()
-        .set("/Sheet1/A1", litchi_ops::props! { litchi_ops::Key::wire("value") => "{{a}}" })
+        .set(
+            "/Sheet1/A1",
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "{{a}}" },
+        )
         .unwrap();
     let file = find(
         &file,

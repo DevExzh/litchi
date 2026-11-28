@@ -87,7 +87,10 @@ fn exact_noop_returns_the_source_bytes() {
     let file = open_bytes(source.clone()).unwrap();
     let name = prop(&file, "/body/tbl[1]", "name").expect("table name");
     let unchanged = file
-        .set("/body/tbl[1]", props! { litchi_ops::Key::wire("name") => name.as_str() })
+        .set(
+            "/body/tbl[1]",
+            props! { litchi_ops::Key::wire("name") => name.as_str() },
+        )
         .unwrap();
     assert_eq!(unchanged.to_bytes().unwrap(), source);
     let commit = file.edit(|_| Ok(())).unwrap();
@@ -109,7 +112,10 @@ fn add_every_insertable_element() {
     assert_eq!(added.path.to_string(), "/body/h[1]");
     let file = added.file;
     let added = file
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "First"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "First"),
+        )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]");
     let file = added.file;
@@ -143,7 +149,10 @@ fn add_every_insertable_element() {
         .unwrap()
         .file;
     let file = file
-        .add("/body/p[2]", NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "mark"))
+        .add(
+            "/body/p[2]",
+            NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "mark"),
+        )
         .unwrap()
         .file;
     let file = file
@@ -165,13 +174,18 @@ fn add_every_insertable_element() {
     let file = file
         .add(
             "/body",
-            NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 3),
+            NewNode::wire("tbl")
+                .prop(litchi_ops::Key::wire("rows"), 2)
+                .prop(litchi_ops::Key::wire("cols"), 3),
         )
         .unwrap()
         .file;
     let file = file.add("/body/tbl[1]", NewNode::wire("tr")).unwrap().file;
     let file = file
-        .add("/body", NewNode::wire("list").prop(litchi_ops::Key::wire("text"), "one\ntwo"))
+        .add(
+            "/body",
+            NewNode::wire("list").prop(litchi_ops::Key::wire("text"), "one\ntwo"),
+        )
         .unwrap()
         .file;
     let file = file
@@ -182,7 +196,10 @@ fn add_every_insertable_element() {
         .unwrap()
         .file;
     let file = file
-        .add("/body", NewNode::wire("section").prop(litchi_ops::Key::wire("name"), "Appendix"))
+        .add(
+            "/body",
+            NewNode::wire("section").prop(litchi_ops::Key::wire("name"), "Appendix"),
+        )
         .unwrap()
         .file;
     let file = reopen(&file);
@@ -221,7 +238,10 @@ fn remove_move_and_swap() {
     let mut file = file;
     for text in ["a", "b", "c", "d"] {
         file = file
-            .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text))
+            .add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text),
+            )
             .unwrap()
             .file;
     }
@@ -245,7 +265,9 @@ fn remove_move_and_swap() {
     let table = start
         .add(
             "/body",
-            NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 1).prop(litchi_ops::Key::wire("cols"), 2),
+            NewNode::wire("tbl")
+                .prop(litchi_ops::Key::wire("rows"), 1)
+                .prop(litchi_ops::Key::wire("cols"), 2),
         )
         .unwrap()
         .file;
@@ -271,11 +293,17 @@ fn metadata_reads_and_writes() {
     let metadata = file.metadata().unwrap().unwrap();
     assert_eq!(metadata.title.as_deref(), Some("Unified"));
     let error = file
-        .set("/metadata", props! { litchi_ops::Key::wire("created") => "2020-01-01" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("created") => "2020-01-01" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .set("/metadata", props! { litchi_ops::Key::wire("nonsense") => "x" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("nonsense") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 }
@@ -284,19 +312,31 @@ fn metadata_reads_and_writes() {
 fn property_errors_are_typed() {
     let file = open("corpus/writer-paragraph-styles.odt");
     let error = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("nonsense") => true })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("nonsense") => true },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     let error = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("style") => "No Such Style" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("style") => "No Such Style" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("style") => "Standard" })
+        .set(
+            "/body/p[1]/r[1]",
+            props! { litchi_ops::Key::wire("style") => "Standard" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("align") => "sideways" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("align") => "sideways" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -319,10 +359,19 @@ fn coalesced_batch_commits_once_and_inverts() {
         .edit(|tx| {
             for index in 1..=20 {
                 let path = format!("/body/p[{index}]");
-                tx.set(path.as_str(), props! { litchi_ops::Key::wire("bold") => true })?;
-                tx.set(path.as_str(), props! { litchi_ops::Key::wire("text") => format!("q{index}") })?;
+                tx.set(
+                    path.as_str(),
+                    props! { litchi_ops::Key::wire("bold") => true },
+                )?;
+                tx.set(
+                    path.as_str(),
+                    props! { litchi_ops::Key::wire("text") => format!("q{index}") },
+                )?;
             }
-            tx.set("/metadata", props! { litchi_ops::Key::wire("title") => "batched" })?;
+            tx.set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "batched" },
+            )?;
             Ok(())
         })
         .unwrap();
@@ -339,10 +388,16 @@ fn batch_runs_split_at_replaced_content() {
     let file = open("corpus/writer-paragraph-styles.odt");
     let commit = file
         .edit(|tx| {
-            tx.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "one run" })?;
+            tx.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "one run" },
+            )?;
             // The run is inside the paragraph replaced above: the batch
             // resolves it against the result.
-            tx.set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("italic") => true })?;
+            tx.set(
+                "/body/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("italic") => true },
+            )?;
             Ok(())
         })
         .unwrap();
@@ -366,7 +421,10 @@ fn create_with_metadata_and_save_atomically() {
     )
     .unwrap();
     let file = file
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"),
+        )
         .unwrap()
         .file;
     let directory = tempfile::tempdir().unwrap();
@@ -380,7 +438,10 @@ fn create_with_metadata_and_save_atomically() {
     );
     // The path-opened handle edits and saves back to its origin.
     let edited = reopened
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "again" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "again" },
+        )
         .unwrap();
     edited.save().unwrap();
     let again = litchi_ops::open(&path).unwrap();
@@ -414,7 +475,12 @@ fn capabilities_report_the_write_surface() {
     let paragraph = capabilities
         .element(litchi_ops::ElementKind::Paragraph)
         .unwrap();
-    assert!(paragraph.property(litchi_ops::Key::wire("text")).unwrap().set());
+    assert!(
+        paragraph
+            .property(litchi_ops::Key::wire("text"))
+            .unwrap()
+            .set()
+    );
 }
 
 #[test]
@@ -422,7 +488,10 @@ fn an_eagerly_opened_path_handle_saves_back_to_its_origin() {
     use litchi_ops::{OpenOptions, SourceMode};
     let file = litchi_ops::create(FileFormat::Odt).unwrap();
     let file = file
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"),
+        )
         .unwrap()
         .file;
     let directory = tempfile::tempdir().unwrap();
@@ -431,7 +500,10 @@ fn an_eagerly_opened_path_handle_saves_back_to_its_origin() {
     let options = OpenOptions::new().source_mode(SourceMode::Eager);
     let reopened = litchi_ops::open_with(&path, &options).unwrap();
     let edited = reopened
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "again" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "again" },
+        )
         .unwrap();
     edited.save().unwrap();
     let again = litchi_ops::open_with(&path, &options).unwrap();

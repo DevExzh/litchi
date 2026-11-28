@@ -100,7 +100,10 @@ mod support {
     /// untouched.
     pub(crate) fn refused(file: &File, path: &str, value: &str) -> litchi_ops::Error {
         let before = file.to_bytes().unwrap();
-        let error = match file.set(path, litchi_ops::props! { litchi_ops::Key::wire("text") => value }) {
+        let error = match file.set(
+            path,
+            litchi_ops::props! { litchi_ops::Key::wire("text") => value },
+        ) {
             Ok(_) => panic!("{path}: the text set was admitted"),
             Err(error) => error,
         };
@@ -132,14 +135,22 @@ mod odt_family {
         let old = text(&file, "/body/p[2]");
         let changed = reopen(
             &file
-                .set("/body/p[2]", props! { litchi_ops::Key::wire("text") => "New text" })
+                .set(
+                    "/body/p[2]",
+                    props! { litchi_ops::Key::wire("text") => "New text" },
+                )
                 .unwrap(),
         );
         assert_eq!(text(&changed, "/body/p[2]"), "New text");
         assert_eq!(count(&changed, "frame"), frames);
         assert_eq!(count(&changed, "/body/p[2]/frame"), 1);
         // Setting the old text back restores the source content.
-        let restored = changed.set("/body/p[2]", props! { litchi_ops::Key::wire("text") => old }).unwrap();
+        let restored = changed
+            .set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => old },
+            )
+            .unwrap();
         assert_eq!(
             member(&restored, "content.xml"),
             member(&file, "content.xml")
@@ -157,7 +168,10 @@ mod odt_family {
             assert_eq!(count(&file, "/body/p[1]/frame"), 3, "{name}");
             let changed = reopen(
                 &file
-                    .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Other text" })
+                    .set(
+                        "/body/p[1]",
+                        props! { litchi_ops::Key::wire("text") => "Other text" },
+                    )
                     .unwrap(),
             );
             assert_eq!(text(&changed, "/body/p[1]"), "Other text", "{name}");
@@ -168,7 +182,10 @@ mod odt_family {
             );
             // The frames sit after "Frames", at offset 6, in both texts.
             let restored = changed
-                .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Frames" })
+                .set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "Frames" },
+                )
                 .unwrap();
             assert_eq!(
                 member(&restored, "content.xml"),
@@ -183,14 +200,20 @@ mod odt_family {
         let file = open("odfdo/tests/samples/variable.odt");
         // "Today is <text:date>…</text:date> <text:time>…</text:time>."
         let error = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Today" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Today" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(error.message().contains("text:date"), "{}", error.message());
         // The same refusal inside a batch leaves the snapshot untouched.
         let before = file.to_bytes().unwrap();
         let result = file.edit(|tx| {
-            tx.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Today" })?;
+            tx.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Today" },
+            )?;
             Ok(())
         });
         assert!(result.is_err());
@@ -198,7 +221,10 @@ mod odt_family {
         // A paragraph whose only element is a zero-text reference mark is
         // set, and the mark is kept; the field after it is refused.
         let error = file
-            .set("/body/p[4]", props! { litchi_ops::Key::wire("text") => "Page" })
+            .set(
+                "/body/p[4]",
+                props! { litchi_ops::Key::wire("text") => "Page" },
+            )
             .unwrap_err();
         assert!(
             error.message().contains("text:reference-ref"),
@@ -246,12 +272,18 @@ mod docx {
             "<w:p><w:r><w:t>Hello </w:t></w:r>{PICT}<w:r><w:t>world</w:t></w:r></w:p>"
         ));
         let changed = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Changed" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Changed" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[1]"), "Changed");
         assert!(body(&changed).contains("<w:pict>"), "{}", body(&changed));
         let run = file
-            .set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("text") => "Hi " })
+            .set(
+                "/body/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("text") => "Hi " },
+            )
             .unwrap();
         assert!(body(&run).contains("<w:pict>"));
     }
@@ -260,7 +292,10 @@ mod docx {
     fn paragraph_text_keeps_a_comment_reference_in_a_run() {
         let file = document(r#"<w:p><w:r><w:t>Hi</w:t><w:commentReference w:id="0"/></w:r></w:p>"#);
         let changed = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Annotated" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Annotated" },
+            )
             .unwrap();
         assert!(body(&changed).contains(r#"<w:commentReference w:id="0"/>"#));
         assert_eq!(text(&changed, "/body/p[1]"), "Annotated");
@@ -278,7 +313,10 @@ mod docx {
             r#"<w:p><w:bookmarkStart w:id="1" w:name="b"/><w:r><w:t>Marked</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
         );
         let changed = bookmarked
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Replaced" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Replaced" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[1]"), "Replaced");
         assert!(body(&changed).contains(r#"<w:bookmarkStart w:id="1" w:name="b"/>"#));
@@ -310,7 +348,10 @@ mod docx {
         // Plain paragraphs are text: the set merges them into one.
         let file = cell("<w:p><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p>");
         let changed = file
-            .set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "New" })
+            .set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! { litchi_ops::Key::wire("text") => "New" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/tbl[1]/tr[1]/tc[1]"), "New");
         // A picture in a later paragraph, a nested table, a bookmark in the
@@ -327,7 +368,10 @@ mod docx {
         // A picture in the first paragraph is kept.
         let file = cell(&format!("<w:p><w:r><w:t>one</w:t></w:r>{PICT}</w:p>"));
         let changed = file
-            .set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "New" })
+            .set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! { litchi_ops::Key::wire("text") => "New" },
+            )
             .unwrap();
         assert!(body(&changed).contains("<w:pict>"));
     }
@@ -523,20 +567,32 @@ mod ods {
         let file = open_bytes(fixture(LINKED)).unwrap();
         let before = file.to_bytes().unwrap();
         let error = file
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "plain" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "plain" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
         assert_eq!(file.to_bytes().unwrap(), before);
         // The same value is an exact no-op that keeps the link.
         let same = file
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "hyperlink with #" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "hyperlink with #" },
+            )
             .unwrap();
         assert!(member(&same, "content.xml").contains("<text:a "));
         // `clear` removes the link explicitly; the value set then applies.
         let cleared = file
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("clear") => true })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("clear") => true },
+            )
             .unwrap()
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "plain" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "plain" },
+            )
             .unwrap();
         assert!(!member(&cleared, "content.xml").contains("<text:a "));
     }
@@ -554,7 +610,10 @@ mod ods {
         });
         let file = open_bytes(bytes).unwrap();
         let error = file
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "plain" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "plain" },
+            )
             .unwrap_err();
         assert_ne!(error.code(), Code::InternalError, "{error}");
     }
@@ -576,12 +635,18 @@ mod workbook {
         let file = open("ooxml/xlsx/TextColor.xlsx");
         assert_eq!(text(&file, "/sheet[1]/D6"), "Red Green");
         let changed = file
-            .set("/sheet[1]/D6", props! { litchi_ops::Key::wire("value") => "Plain" })
+            .set(
+                "/sheet[1]/D6",
+                props! { litchi_ops::Key::wire("value") => "Plain" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/sheet[1]/D6"), "Plain");
         let file = open("ooxml/xlsx/SimpleWithComments.xlsx");
         let changed = file
-            .set("/sheet[1]/B1", props! { litchi_ops::Key::wire("value") => "uno" })
+            .set(
+                "/sheet[1]/B1",
+                props! { litchi_ops::Key::wire("value") => "uno" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/sheet[1]/B1"), "uno");
         for part in ["xl/comments1.xml", "xl/drawings/vmlDrawing1.vml"] {
@@ -594,7 +659,10 @@ mod workbook {
     fn xlsb_cells_keep_comments_and_hyperlinks() {
         let file = open("ooxml/xlsb/comments.xlsb");
         let changed = file
-            .set("/sheet[1]/B1", props! { litchi_ops::Key::wire("value") => "uno" })
+            .set(
+                "/sheet[1]/B1",
+                props! { litchi_ops::Key::wire("value") => "uno" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/sheet[1]/B1"), "uno");
         assert_eq!(
@@ -603,7 +671,10 @@ mod workbook {
         );
         let file = open("ooxml/xlsb/hyperlink.xlsb");
         let changed = file
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "Tika" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "Tika" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/sheet[1]/A1"), "Tika");
         // The relationship part is rewritten, the hyperlink target kept.
@@ -643,7 +714,10 @@ mod doc {
         // A paragraph of plain text is set.
         let file = open("ole/doc/testPictures.doc");
         let changed = file
-            .set("/body/p[5]", props! { litchi_ops::Key::wire("text") => "Shape:" })
+            .set(
+                "/body/p[5]",
+                props! { litchi_ops::Key::wire("text") => "Shape:" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[5]"), "Shape:");
     }
@@ -664,7 +738,10 @@ mod doc {
         assert!(chain.contains("smart tag"), "{chain}");
         // A tag that ends at its paragraph's edge stays editable.
         let changed = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Plain" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Plain" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[1]"), "Plain");
     }
@@ -712,13 +789,19 @@ mod ppt {
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
         // The same text is an exact no-op.
         let same = file
-            .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "*" })
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "*" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         // Plain shapes are set.
         let file = open("ole/ppt/text_shapes.ppt");
         let changed = file
-            .set("/slide[1]/shape[3]", props! { litchi_ops::Key::wire("text") => "Square" })
+            .set(
+                "/slide[1]/shape[3]",
+                props! { litchi_ops::Key::wire("text") => "Square" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/slide[1]/shape[3]"), "Square");
     }
@@ -746,7 +829,10 @@ mod pages {
             let anchors = text(&file, "/section[1]").matches(ANCHOR).count();
             assert_eq!(anchors, 1, "{name}");
             let changed = file
-                .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Litchi" })
+                .set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "Litchi" },
+                )
                 .unwrap();
             assert_eq!(text(&changed, "/body/p[1]"), "Litchi", "{name}");
             assert_eq!(
@@ -774,7 +860,10 @@ mod keynote {
     fn plain_placeholders_are_set() {
         let file = open("iwork/keynote/basic.key");
         let changed = file
-            .set("/slide[1]/placeholder[1]", props! { litchi_ops::Key::wire("text") => "Litchi" })
+            .set(
+                "/slide[1]/placeholder[1]",
+                props! { litchi_ops::Key::wire("text") => "Litchi" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/slide[1]/placeholder[1]"), "Litchi");
         assert_eq!(
@@ -800,7 +889,10 @@ mod odg {
         let error = refused(&file, "/page[2]/shape[1]", "No link");
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
         let changed = file
-            .set("/page[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "Other" })
+            .set(
+                "/page[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "Other" },
+            )
             .unwrap();
         assert_eq!(text(&changed, "/page[1]/shape[1]"), "Other");
     }

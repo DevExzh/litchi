@@ -134,13 +134,19 @@ fn styles_are_read_by_id_and_name_and_written() {
             Some("DefaultParagraphFont")
         );
         let error = file
-            .add("/styles", NewNode::wire("style").prop(litchi_ops::Key::wire("id"), "Accent"))
+            .add(
+                "/styles",
+                NewNode::wire("style").prop(litchi_ops::Key::wire("id"), "Accent"),
+            )
             .expect_err("a taken identifier");
         assert_eq!(error.code(), Code::DuplicateName);
 
         // A paragraph style set by display name writes the identifier.
         let file = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("style") => "heading 1" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("style") => "heading 1" },
+            )
             .unwrap_or_else(|error| panic!("paragraph style: {error}"));
         assert_eq!(
             property(&file, "/body/p[1]", "style").as_deref(),
@@ -225,7 +231,10 @@ fn numbering_definitions_instances_and_levels_round_trip() {
         let added = file
             .add(
                 "/numbering",
-                NewNode::wire("num").prop(litchi_ops::Key::wire("abstractNumId"), id.parse::<i64>().unwrap()),
+                NewNode::wire("num").prop(
+                    litchi_ops::Key::wire("abstractNumId"),
+                    id.parse::<i64>().unwrap(),
+                ),
             )
             .unwrap_or_else(|error| panic!("num add: {error}"));
         let num = added.path.to_string();
@@ -402,7 +411,10 @@ fn headers_and_footers_are_read_written_added_and_removed() {
         assert_eq!(paths(&file, "p").len(), main);
 
         let error = file
-            .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Twice"))
+            .add(
+                "/",
+                NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Twice"),
+            )
             .expect_err("the section has a default header");
         assert_eq!(error.code(), Code::DuplicateName);
 
@@ -451,7 +463,10 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         assert_eq!(text(&file, &path), "Added note");
 
         let file = file
-            .set(path.as_str(), props! { litchi_ops::Key::wire("text") => "Changed note" })
+            .set(
+                path.as_str(),
+                props! { litchi_ops::Key::wire("text") => "Changed note" },
+            )
             .unwrap_or_else(|error| panic!("footnote set: {error}"));
         assert_eq!(text(&file, &path), "Changed note");
 
@@ -498,13 +513,22 @@ fn story_paragraphs_and_runs_are_read_and_written() {
     // and `/endnote[N]/p[M]` with the body paragraph machinery.
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"),
+        )
         .unwrap()
         .file
-        .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"))
+        .add(
+            "/",
+            NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"),
+        )
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Bottom"))
+        .add(
+            "/",
+            NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Bottom"),
+        )
         .unwrap()
         .file;
     let added = base
@@ -604,7 +628,10 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         // An equal set is an exact no-op.
         let bytes = removed.to_bytes().unwrap();
         let same = removed
-            .set("/header[1]/p[1]", props! { litchi_ops::Key::wire("text") => "Second" })
+            .set(
+                "/header[1]/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Second" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }

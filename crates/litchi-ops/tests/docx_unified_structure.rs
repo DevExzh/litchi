@@ -371,7 +371,9 @@ fn run_move_and_swap_preserve_opaque_inline_xml_and_original_snapshots() {
         let with_third_run = original
             .add(
                 "/body/p[1]",
-                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "B").at(Placement::End),
+                NewNode::wire("run")
+                    .prop(litchi_ops::Key::wire("text"), "B")
+                    .at(Placement::End),
             )
             .unwrap_or_else(|error| panic!("{owner} third-run add: {error}"))
             .into_file();

@@ -88,7 +88,9 @@ fn with_table() -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     ok(file.add(
         "/body",
-        NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), "3").prop(litchi_ops::Key::wire("cols"), "4"),
+        NewNode::wire("table")
+            .prop(litchi_ops::Key::wire("rows"), "3")
+            .prop(litchi_ops::Key::wire("cols"), "4"),
     ))
     .file
 }
@@ -107,7 +109,10 @@ fn table_borders_and_row_properties_are_set() {
             ("border.horizontal", "single;4;9DC3E6"),
             ("border.vertical", "single;4;9DC3E6"),
         ] {
-            file = ok(file.set("/body/tbl[1]", props! { litchi_ops::Key::wire(key) => value }));
+            file = ok(file.set(
+                "/body/tbl[1]",
+                props! { litchi_ops::Key::wire(key) => value },
+            ));
         }
         file = ok(file.set(
             "/body/tbl[1]/tr[1]",
@@ -138,10 +143,16 @@ fn table_borders_and_row_properties_are_set() {
             assert_eq!(prop(&read, "/body/tbl[1]/tr[2]", "header"), None);
         }
         // An identical set is an exact no-op.
-        let same = ok(file.set("/body/tbl[1]", props! { litchi_ops::Key::wire("border.top") => "double;8;1F3864" }));
+        let same = ok(file.set(
+            "/body/tbl[1]",
+            props! { litchi_ops::Key::wire("border.top") => "double;8;1F3864" },
+        ));
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         // `header=false` removes the flag; `null` removes a border.
-        let cleared = ok(file.set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("header") => false }));
+        let cleared = ok(file.set(
+            "/body/tbl[1]/tr[1]",
+            props! { litchi_ops::Key::wire("header") => false },
+        ));
         assert_eq!(prop(&cleared, "/body/tbl[1]/tr[1]", "header"), None);
         let cleared = ok(cleared.set(
             "/body/tbl[1]",
@@ -151,12 +162,18 @@ fn table_borders_and_row_properties_are_set() {
         // A bad value is refused and changes nothing.
         let before = file.to_bytes().unwrap();
         let error = file
-            .set("/body/tbl[1]", props! { litchi_ops::Key::wire("border.top") => "zigzag;8;000000" })
+            .set(
+                "/body/tbl[1]",
+                props! { litchi_ops::Key::wire("border.top") => "zigzag;8;000000" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property(), Some("border.top"));
         let error = file
-            .set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("height.exact") => "tall" })
+            .set(
+                "/body/tbl[1]/tr[1]",
+                props! { litchi_ops::Key::wire("height.exact") => "tall" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(file.to_bytes().unwrap(), before);
@@ -192,8 +209,14 @@ fn borders_seed_a_new_table_and_heights_take_their_rule() {
     };
     assert_eq!(borders(&xml, 0), all("single", "2E74B5"), "{xml}");
     assert_eq!(borders(&xml, 1), all("dashed", "FF0000"), "{xml}");
-    let file = ok(file.set("/body/tbl[1]/tr[2]", props! { litchi_ops::Key::wire("height") => "1cm" }));
-    let file = ok(file.set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("height.atLeast") => "300" }));
+    let file = ok(file.set(
+        "/body/tbl[1]/tr[2]",
+        props! { litchi_ops::Key::wire("height") => "1cm" },
+    ));
+    let file = ok(file.set(
+        "/body/tbl[1]/tr[1]",
+        props! { litchi_ops::Key::wire("height.atLeast") => "300" },
+    ));
     let xml = document_xml(&file);
     assert!(xml.contains(r#"<w:trHeight w:val="567"/>"#), "{xml}");
     assert!(

@@ -136,7 +136,10 @@ fn add_defaults_to_collision_free_name_and_preserves_active_tab_identity() {
         let source = open_owner(&fixture(), eager);
         let active = active_tab_name(&source.to_bytes().expect("publish source"));
         let claimed = source
-            .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet1"))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet1"),
+            )
             .expect("claim first default name");
         let added = claimed
             .file
@@ -202,11 +205,17 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     );
 
     let duplicate = source
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "data"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "data"),
+        )
         .expect_err("duplicate sheet name");
     assert_eq!(duplicate.code(), Code::DuplicateName);
     let invalid = source
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "bad/name"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "bad/name"),
+        )
         .expect_err("invalid sheet name");
     assert_eq!(invalid.code(), Code::InvalidValue);
     let out_of_range = source
@@ -244,8 +253,14 @@ fn add_is_atomic_in_batches_and_can_be_followed_by_cell_edits() {
 
     let commit = source
         .edit(|edit| {
-            let path = edit.add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"))?;
-            edit.set(&format!("{path}/A1"), props! { litchi_ops::Key::wire("value") => "after add" })?;
+            let path = edit.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+            )?;
+            edit.set(
+                &format!("{path}/A1"),
+                props! { litchi_ops::Key::wire("value") => "after add" },
+            )?;
             Ok(path)
         })
         .expect("add then edit cell");
@@ -330,7 +345,12 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
     let error = source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added")),
+            |edit| {
+                edit.add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+                )
+            },
         )
         .expect_err("staged limit");
     assert_eq!(error.code(), Code::LimitExceeded);
@@ -340,12 +360,18 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
 fn created_workbook_can_add_edit_save_and_reopen_the_new_sheet() {
     let created = create(FileFormat::Xlsb).expect("create XLSB workbook");
     let added = created
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+        )
         .expect("add worksheet to created workbook");
     let path = added.path.to_string();
     let edited = added
         .file
-        .set(&format!("{path}/A1"), props! { litchi_ops::Key::wire("value") => "created-add" })
+        .set(
+            &format!("{path}/A1"),
+            props! { litchi_ops::Key::wire("value") => "created-add" },
+        )
         .expect("edit cell in added worksheet");
     let saved = edited.to_bytes().expect("save created workbook");
     let reopened = open_owner(&saved, true);

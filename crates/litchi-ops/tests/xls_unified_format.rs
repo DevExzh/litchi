@@ -92,7 +92,10 @@ fn formatting_writes_read_back_on_both_routes() {
         let owner = open_owner(&bytes, eager);
         assert_eq!(property(&owner, "/Data/A1", "alignment.horizontal"), None);
         let written = styled(&owner)
-            .set("/Data/E5", props! { litchi_ops::Key::wire("border.top") => "medium" })
+            .set(
+                "/Data/E5",
+                props! { litchi_ops::Key::wire("border.top") => "medium" },
+            )
             .unwrap();
         let reopened_eager = litchi_ops::open_bytes(written.to_bytes().unwrap()).unwrap();
         let guard = tempfile::tempdir().unwrap();
@@ -147,7 +150,10 @@ fn formatting_ranges_formula_cells_and_inverse() {
     let owner = open_owner(&bytes, true);
     let commit = owner
         .edit(|tx| {
-            tx.set("/Data/A1:A3", props! { litchi_ops::Key::wire("alignment.horizontal") => "right" })?;
+            tx.set(
+                "/Data/A1:A3",
+                props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+            )?;
             tx.set(
                 "/Data/A1",
                 props! { litchi_ops::Key::wire("border.bottom") => litchi_ops::PropValue::Null },
@@ -185,7 +191,10 @@ fn formatting_ranges_formula_cells_and_inverse() {
     // Re-applying the current alignment is an exact no-op.
     let same = commit
         .file()
-        .set("/Data/A2", props! { litchi_ops::Key::wire("alignment.horizontal") => "right" })
+        .set(
+            "/Data/A2",
+            props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+        )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
 }

@@ -42,7 +42,10 @@ fn document() -> File {
         )
         .unwrap()
         .file
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), ""))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), ""),
+        )
         .unwrap()
         .file
 }
@@ -50,7 +53,10 @@ fn document() -> File {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
 }
@@ -64,7 +70,10 @@ fn column() -> NewNode<'static> {
         .prop(litchi_ops::Key::wire("chartType"), "column")
         .prop(litchi_ops::Key::wire("title"), "Sales")
         .prop(litchi_ops::Key::wire("categories"), "Q1,Q2,Q3,Q4")
-        .prop(litchi_ops::Key::wire("data"), "East:120,135,148,162;West:95,108,115,128")
+        .prop(
+            litchi_ops::Key::wire("data"),
+            "East:120,135,148,162;West:95,108,115,128",
+        )
         .prop(litchi_ops::Key::wire("gapWidth"), "80")
         .prop(litchi_ops::Key::wire("catTitle"), "Quarter")
         .prop(litchi_ops::Key::wire("axisTitle"), "Units")
@@ -76,7 +85,9 @@ fn docx_charts_round_trip_through_every_path() {
     let added = file
         .add(
             "/body/p[2]",
-            column().prop(litchi_ops::Key::wire("width"), "16cm").prop(litchi_ops::Key::wire("height"), "9cm"),
+            column()
+                .prop(litchi_ops::Key::wire("width"), "16cm")
+                .prop(litchi_ops::Key::wire("height"), "9cm"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[2]/chart[1]");
@@ -87,7 +98,10 @@ fn docx_charts_round_trip_through_every_path() {
             NewNode::wire("chart")
                 .prop(litchi_ops::Key::wire("chartType"), "waterfall")
                 .prop(litchi_ops::Key::wire("title"), "Cash")
-                .prop(litchi_ops::Key::wire("data"), "Start:100,Q1:-30,Q2:50,End:120")
+                .prop(
+                    litchi_ops::Key::wire("data"),
+                    "Start:100,Q1:-30,Q2:50,End:120",
+                )
                 .prop(litchi_ops::Key::wire("increaseColor"), "00AA00")
                 .prop(litchi_ops::Key::wire("decreaseColor"), "C00000")
                 .prop(litchi_ops::Key::wire("totalColor"), "4472C4"),
@@ -172,13 +186,19 @@ fn docx_charts_round_trip_through_every_path() {
     );
     let before = retitled.to_bytes().unwrap();
     let error = retitled
-        .set("/chart[2]", props! { litchi_ops::Key::wire("chartType") => "column" })
+        .set(
+            "/chart[2]",
+            props! { litchi_ops::Key::wire("chartType") => "column" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(retitled.to_bytes().unwrap(), before);
     // An exact no-op keeps every byte.
     let same = retitled
-        .set("/chart[1]", props! { litchi_ops::Key::wire("title") => "Revenue" })
+        .set(
+            "/chart[1]",
+            props! { litchi_ops::Key::wire("title") => "Revenue" },
+        )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), before);
 
@@ -240,7 +260,10 @@ fn extended_chart(kind: &'static str) -> NewNode<'static> {
         .prop(litchi_ops::Key::wire("categories"), "A,B,C,D,E");
     match kind {
         "histogram" | "boxWhisker" => node
-            .prop(litchi_ops::Key::wire("data"), "First:1,2,2,3,9;Second:4,5,5,6,1")
+            .prop(
+                litchi_ops::Key::wire("data"),
+                "First:1,2,2,3,9;Second:4,5,5,6,1",
+            )
             .prop(litchi_ops::Key::wire("legend"), "bottom"),
         _ => node.prop(litchi_ops::Key::wire("data"), "Values:50,-20,30,15,75"),
     }
@@ -331,7 +354,10 @@ fn histogram_and_box_keys_read_back() {
         Some("banner")
     );
     let edited = file
-        .set("/Sheet1/chart[1]", props! { litchi_ops::Key::wire("binSize") => "2.5" })
+        .set(
+            "/Sheet1/chart[1]",
+            props! { litchi_ops::Key::wire("binSize") => "2.5" },
+        )
         .unwrap();
     assert_eq!(
         prop(&reopen(&edited, true), "/Sheet1/chart[1]", "binSize").as_deref(),
@@ -359,8 +385,14 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
             &format!("{path}/axis[@role=value]"),
             props! { litchi_ops::Key::wire("min") => "-5" },
         ));
-        let edited = ok(edited.set(&format!("{path}/series[2]"), props! { litchi_ops::Key::wire("color") => "70AD47" }));
-        let edited = ok(edited.set(path, props! { litchi_ops::Key::wire("axisTitle") => "Count" }));
+        let edited = ok(edited.set(
+            &format!("{path}/series[2]"),
+            props! { litchi_ops::Key::wire("color") => "70AD47" },
+        ));
+        let edited = ok(edited.set(
+            path,
+            props! { litchi_ops::Key::wire("axisTitle") => "Count" },
+        ));
         for eager in [false, true] {
             let file = reopen(&edited, eager);
             assert_eq!(prop(&file, path, "chartType").as_deref(), Some("line"));

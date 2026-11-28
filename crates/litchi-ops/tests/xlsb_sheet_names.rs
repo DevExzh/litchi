@@ -83,7 +83,10 @@ fn complete_catalog_name_writes_round_trip_for_source_and_eager_owners() {
         );
 
         let renamed = source
-            .set(CHART, props! { litchi_ops::Key::wire("name") => "Dashboard" })
+            .set(
+                CHART,
+                props! { litchi_ops::Key::wire("name") => "Dashboard" },
+            )
             .expect("rename chart tab");
         assert_eq!(
             sheet_property(&renamed, CHART, "name").as_deref(),
@@ -221,7 +224,10 @@ fn complete_catalog_name_write_reports_missing_tab_without_mutation() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish original mixed catalog");
         let error = source
-            .set("/sheet[99]", props! { litchi_ops::Key::wire("name") => "Missing" })
+            .set(
+                "/sheet[99]",
+                props! { litchi_ops::Key::wire("name") => "Missing" },
+            )
             .expect_err("missing catalog tab");
         assert_eq!(error.code(), Code::PathNotFound);
         assert_eq!(source.to_bytes().expect("missing preserves source"), before);

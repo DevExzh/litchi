@@ -66,33 +66,51 @@ fn refusals(file: &File) -> Vec<(&'static str, litchi_ops::Error)> {
         ("swap sheets", file.swap("/Data", "/Notes").unwrap_err()),
         (
             "rename sheet",
-            file.set("/Notes", props! { litchi_ops::Key::wire("name") => "Later" })
-                .unwrap_err(),
+            file.set(
+                "/Notes",
+                props! { litchi_ops::Key::wire("name") => "Later" },
+            )
+            .unwrap_err(),
         ),
         (
             "formula",
-            file.set("/Data/B1", props! { litchi_ops::Key::wire("formula") => "A1*2" })
-                .unwrap_err(),
+            file.set(
+                "/Data/B1",
+                props! { litchi_ops::Key::wire("formula") => "A1*2" },
+            )
+            .unwrap_err(),
         ),
         (
             "row height",
-            file.set("/Data/row[1]", props! { litchi_ops::Key::wire("height") => "24pt" })
-                .unwrap_err(),
+            file.set(
+                "/Data/row[1]",
+                props! { litchi_ops::Key::wire("height") => "24pt" },
+            )
+            .unwrap_err(),
         ),
         (
             "row hidden",
-            file.set("/Data/row[2]", props! { litchi_ops::Key::wire("hidden") => true })
-                .unwrap_err(),
+            file.set(
+                "/Data/row[2]",
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
+            .unwrap_err(),
         ),
         (
             "column width",
-            file.set("/Data/col[A]", props! { litchi_ops::Key::wire("width") => 12 })
-                .unwrap_err(),
+            file.set(
+                "/Data/col[A]",
+                props! { litchi_ops::Key::wire("width") => 12 },
+            )
+            .unwrap_err(),
         ),
         (
             "cell format",
-            file.set("/Data/A1", props! { litchi_ops::Key::wire("alignment.horizontal") => "right" })
-                .unwrap_err(),
+            file.set(
+                "/Data/A1",
+                props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+            )
+            .unwrap_err(),
         ),
         (
             "row insertion",

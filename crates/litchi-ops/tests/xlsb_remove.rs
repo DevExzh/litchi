@@ -449,7 +449,10 @@ fn remove_transactions_coalesce_mixed_cell_operations_and_replay_inverse() {
         let commit = original
             .edit(|transaction| {
                 transaction.remove(A1)?;
-                transaction.set(B1, litchi_ops::props! { litchi_ops::Key::wire("value") => 8.25 })?;
+                transaction.set(
+                    B1,
+                    litchi_ops::props! { litchi_ops::Key::wire("value") => 8.25 },
+                )?;
                 transaction.remove(C1)?;
                 Ok::<_, litchi_ops::Error>(())
             })

@@ -83,14 +83,20 @@ fn the_cell_type_converts_the_value() {
     }
     // `type` alone converts the stored value.
     let retyped = file
-        .set("/Sheet1/A2", props! { litchi_ops::Key::wire("type") => "string" })
+        .set(
+            "/Sheet1/A2",
+            props! { litchi_ops::Key::wire("type") => "string" },
+        )
         .unwrap();
     assert_eq!(
         prop(&retyped, "/Sheet1/A2", "type").as_deref(),
         Some("SharedString")
     );
     let back = retyped
-        .set("/Sheet1/A2", props! { litchi_ops::Key::wire("type") => "number" })
+        .set(
+            "/Sheet1/A2",
+            props! { litchi_ops::Key::wire("type") => "number" },
+        )
         .unwrap();
     assert_eq!(prop(&back, "/Sheet1/A2", "type").as_deref(), Some("Number"));
     // Refusals: a non-number, a formula, a value that is no boolean.
@@ -100,7 +106,9 @@ fn the_cell_type_converts_the_value() {
         ("formula", "1+1", "number", Code::InvalidArgument),
         ("value", "x", "currency", Code::InvalidValue),
     ] {
-        let props = litchi_ops::Props::new().with(litchi_ops::Key::wire(key), value).with(litchi_ops::Key::wire("type"), ty);
+        let props = litchi_ops::Props::new()
+            .with(litchi_ops::Key::wire(key), value)
+            .with(litchi_ops::Key::wire("type"), ty);
         let error = file.set("/Sheet1/B1", props).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
     }
@@ -120,7 +128,9 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let added = file
         .add(
             "/Sheet1",
-            NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "B2").prop(litchi_ops::Key::wire("value"), "x"),
+            NewNode::wire("cell")
+                .prop(litchi_ops::Key::wire("ref"), "B2")
+                .prop(litchi_ops::Key::wire("value"), "x"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/B2");
@@ -128,22 +138,34 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     assert_eq!(text(&file, "/Sheet1/B2").as_deref(), Some("x"));
     // No `ref`: the first empty cell of row 1, then of the row.
     let first = file
-        .add("/Sheet1", NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "a"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "a"),
+        )
         .unwrap();
     assert_eq!(first.path.to_string(), "/sheet[1]/A1");
     let next = first
         .file
-        .add("/Sheet1", NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "b"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "b"),
+        )
         .unwrap();
     assert_eq!(next.path.to_string(), "/sheet[1]/B1");
     let in_row = next
         .file
-        .add("/Sheet1/row[2]", NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "c"))
+        .add(
+            "/Sheet1/row[2]",
+            NewNode::wire("cell").prop(litchi_ops::Key::wire("value"), "c"),
+        )
         .unwrap();
     assert_eq!(in_row.path.to_string(), "/sheet[1]/A2");
     let at_cell = in_row
         .file
-        .add("/Sheet1/D4", NewNode::wire("cell").prop(litchi_ops::Key::wire("formula"), "1+1"))
+        .add(
+            "/Sheet1/D4",
+            NewNode::wire("cell").prop(litchi_ops::Key::wire("formula"), "1+1"),
+        )
         .unwrap();
     assert_eq!(at_cell.path.to_string(), "/sheet[1]/D4");
     let file = at_cell.file;
@@ -152,26 +174,35 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let error = file
         .add(
             "/Sheet1",
-            NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "B2").prop(litchi_ops::Key::wire("value"), "y"),
+            NewNode::wire("cell")
+                .prop(litchi_ops::Key::wire("ref"), "B2")
+                .prop(litchi_ops::Key::wire("value"), "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
         .add(
             "/Sheet1/D4",
-            NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "E4").prop(litchi_ops::Key::wire("value"), "y"),
+            NewNode::wire("cell")
+                .prop(litchi_ops::Key::wire("ref"), "E4")
+                .prop(litchi_ops::Key::wire("value"), "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
         .add(
             "/Sheet1/row[3]",
-            NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "E4").prop(litchi_ops::Key::wire("value"), "y"),
+            NewNode::wire("cell")
+                .prop(litchi_ops::Key::wire("ref"), "E4")
+                .prop(litchi_ops::Key::wire("value"), "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/Sheet1", NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "Z9"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("cell").prop(litchi_ops::Key::wire("ref"), "Z9"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
@@ -295,7 +326,10 @@ fn rich_text_runs_are_added_read_set_and_removed() {
     );
     // A plain text cell becomes rich: its text is the first run.
     let plain = workbook()
-        .set("/Sheet1/B1", props! { litchi_ops::Key::wire("value") => "Hello" })
+        .set(
+            "/Sheet1/B1",
+            props! { litchi_ops::Key::wire("value") => "Hello" },
+        )
         .unwrap()
         .add(
             "/Sheet1/B1",
@@ -340,7 +374,10 @@ fn rich_text_runs_are_added_read_set_and_removed() {
     // Refusals: an unknown run key, runs that are no JSON array, runs with
     // a value, a non-richtext type with runs.
     for props in [
-        litchi_ops::Props::new().with(litchi_ops::Key::wire("runs"), r#"[{"text":"x","glow":true}]"#),
+        litchi_ops::Props::new().with(
+            litchi_ops::Key::wire("runs"),
+            r#"[{"text":"x","glow":true}]"#,
+        ),
         litchi_ops::Props::new().with(litchi_ops::Key::wire("runs"), "{}"),
         litchi_ops::Props::new().with(litchi_ops::Key::wire("runs"), "[]"),
         litchi_ops::Props::new()
@@ -353,7 +390,10 @@ fn rich_text_runs_are_added_read_set_and_removed() {
         assert!(workbook().set("/Sheet1/D1", props).is_err());
     }
     let error = file
-        .set("/Sheet1/A3/run[1]", props! { litchi_ops::Key::wire("glow") => true })
+        .set(
+            "/Sheet1/A3/run[1]",
+            props! { litchi_ops::Key::wire("glow") => true },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 }
@@ -402,7 +442,10 @@ fn a_pictures_source_is_replaced() {
         Some("image/png")
     );
     let replaced = file
-        .set("/Sheet1/picture[1]", props! { litchi_ops::Key::wire("src") => JPEG })
+        .set(
+            "/Sheet1/picture[1]",
+            props! { litchi_ops::Key::wire("src") => JPEG },
+        )
         .unwrap();
     assert_eq!(file.to_bytes().unwrap(), before, "the input is unchanged");
     for eager in [true, false] {
@@ -439,7 +482,10 @@ fn a_pictures_source_is_replaced() {
     assert!(media[0].ends_with(".jpeg"), "{media:?}");
     // `path` is the alias; the same image is an exact no-op.
     let again = replaced
-        .set("/Sheet1/picture[1]", props! { litchi_ops::Key::wire("path") => JPEG })
+        .set(
+            "/Sheet1/picture[1]",
+            props! { litchi_ops::Key::wire("path") => JPEG },
+        )
         .unwrap();
     assert_eq!(again.to_bytes().unwrap(), replaced.to_bytes().unwrap());
     // A non-image is refused.
@@ -477,11 +523,17 @@ fn chart_series_values_come_from_another_sheet() {
     let mut file = workbook();
     for (cell, value) in [("B2", "120"), ("B3", "135"), ("B4", "148")] {
         file = file
-            .set(&format!("/Sheet1/{cell}"), props! { litchi_ops::Key::wire("value") => value })
+            .set(
+                &format!("/Sheet1/{cell}"),
+                props! { litchi_ops::Key::wire("value") => value },
+            )
             .unwrap();
     }
     let file = file
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "1-Line Charts"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "1-Line Charts"),
+        )
         .unwrap()
         .file;
     let added = file
@@ -512,7 +564,10 @@ fn chart_series_values_come_from_another_sheet() {
     let local = file
         .add(
             "/Sheet1",
-            NewNode::wire("chart").prop(litchi_ops::Key::wire("series1.values"), "'Sheet1'!$B$2:$B$3"),
+            NewNode::wire("chart").prop(
+                litchi_ops::Key::wire("series1.values"),
+                "'Sheet1'!$B$2:$B$3",
+            ),
         )
         .unwrap()
         .file;

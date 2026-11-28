@@ -409,7 +409,10 @@ fn occupied_row_and_column_removals_are_granular_capability_errors() {
 fn create_set_remove_save_and_reopen_keeps_the_cell_absent() {
     let original = litchi_ops::create(FileFormat::Xls).expect("create XLS");
     let inserted = original
-        .set(A1, litchi_ops::props! { litchi_ops::Key::wire("value") => "created" })
+        .set(
+            A1,
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "created" },
+        )
         .expect("set created cell");
     let removed = inserted.remove(A1).expect("remove created cell");
     assert_eq!(cell_text(&removed, A1).as_deref(), Some(""));
@@ -433,7 +436,10 @@ fn mixed_set_remove_transactions_replay_inverse_and_accept_reopened_copies() {
         let commit = original
             .edit(|transaction| {
                 transaction.remove(A1)?;
-                transaction.set(B1, litchi_ops::props! { litchi_ops::Key::wire("value") => 8.25 })?;
+                transaction.set(
+                    B1,
+                    litchi_ops::props! { litchi_ops::Key::wire("value") => 8.25 },
+                )?;
                 transaction.remove(C1)?;
                 Ok::<_, litchi_ops::Error>(())
             })

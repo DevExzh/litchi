@@ -68,14 +68,20 @@ fn reopen(file: &File, eager: bool) -> File {
 
 fn with_paragraph(text: &str) -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
-    ok(file.add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), text))).file
+    ok(file.add(
+        "/body",
+        NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), text),
+    ))
+    .file
 }
 
 fn with_table(rows: &str, cols: &str) -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     ok(file.add(
         "/body",
-        NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), rows).prop(litchi_ops::Key::wire("cols"), cols),
+        NewNode::wire("table")
+            .prop(litchi_ops::Key::wire("rows"), rows)
+            .prop(litchi_ops::Key::wire("cols"), cols),
     ))
     .file
 }
@@ -214,7 +220,10 @@ fn a_cell_is_added_to_a_row_and_the_grid_follows() {
 #[test]
 fn cell_text_is_set_and_refused_values_leave_the_input() {
     let file = with_table("1", "1");
-    let file = ok(file.set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "Changed" }));
+    let file = ok(file.set(
+        "/body/tbl[1]/tr[1]/tc[1]",
+        props! { litchi_ops::Key::wire("text") => "Changed" },
+    ));
     assert_eq!(
         text(&file, "/body/tbl[1]/tr[1]/tc[1]").as_deref(),
         Some("Changed")
@@ -283,7 +292,10 @@ fn table_columns_are_added_read_set_and_removed() {
         assert_eq!(children(&file, "/body/tbl[1]/tr[1]"), Some(4));
 
         // A width set rewrites the grid column and the cells' widths.
-        let set = ok(file.set("/body/tbl[1]/col[2]", props! { litchi_ops::Key::wire("width") => "2cm" }));
+        let set = ok(file.set(
+            "/body/tbl[1]/col[2]",
+            props! { litchi_ops::Key::wire("width") => "2cm" },
+        ));
         let set = reopen(&set, eager);
         assert_eq!(
             prop(&set, "/body/tbl[1]/col[2]", "width").as_deref(),
@@ -294,7 +306,10 @@ fn table_columns_are_added_read_set_and_removed() {
             Some("1134dxa")
         );
         let before = set.to_bytes().unwrap();
-        let same = ok(set.set("/body/tbl[1]/col[2]", props! { litchi_ops::Key::wire("width") => "1134" }));
+        let same = ok(set.set(
+            "/body/tbl[1]/col[2]",
+            props! { litchi_ops::Key::wire("width") => "1134" },
+        ));
         assert_eq!(same.to_bytes().unwrap(), before);
 
         let removed = ok(set.remove("/body/tbl[1]/col[1]"));
@@ -318,7 +333,10 @@ fn the_last_column_and_bad_widths_are_refused() {
     let error = file.get("/body/tbl[1]/col[2]").unwrap_err();
     assert_eq!(error.code(), Code::PathNotFound, "{error}");
     let error = file
-        .add("/body/tbl[1]", NewNode::wire("col").prop(litchi_ops::Key::wire("width"), "0"))
+        .add(
+            "/body/tbl[1]",
+            NewNode::wire("col").prop(litchi_ops::Key::wire("width"), "0"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
 }
@@ -383,7 +401,10 @@ fn comment_replies_resolution_and_anchors() {
 
         // Resolve the root; `resolved` is OfficeCLI's alias.
         let file = reopen(
-            &ok(file.set("/comments/comment[1]", props! { litchi_ops::Key::wire("resolved") => true })),
+            &ok(file.set(
+                "/comments/comment[1]",
+                props! { litchi_ops::Key::wire("resolved") => true },
+            )),
             eager,
         );
         assert_eq!(
@@ -391,7 +412,10 @@ fn comment_replies_resolution_and_anchors() {
             Some("true")
         );
         let file = reopen(
-            &ok(file.set("/comments/comment[1]", props! { litchi_ops::Key::wire("done") => false })),
+            &ok(file.set(
+                "/comments/comment[1]",
+                props! { litchi_ops::Key::wire("done") => false },
+            )),
             eager,
         );
         assert_eq!(
@@ -400,7 +424,10 @@ fn comment_replies_resolution_and_anchors() {
         );
         // A parent is set on add only.
         let error = file
-            .set("/comments/comment[1]", props! { litchi_ops::Key::wire("parentId") => 0 })
+            .set(
+                "/comments/comment[1]",
+                props! { litchi_ops::Key::wire("parentId") => 0 },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     }
@@ -411,7 +438,11 @@ fn comment_replies_resolution_and_anchors() {
 #[test]
 fn comment_anchor_controls_and_refusals() {
     let file = with_paragraph("one ");
-    let file = ok(file.add("/body/p[1]", NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "two"))).file;
+    let file = ok(file.add(
+        "/body/p[1]",
+        NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "two"),
+    ))
+    .file;
     let ranged = ok(file.add(
         "/body/p[1]",
         NewNode::wire("comment")
@@ -459,7 +490,10 @@ fn comment_anchor_controls_and_refusals() {
 #[test]
 fn a_cell_comment_is_anchored_in_its_cell() {
     let file = with_table("2", "2");
-    let file = ok(file.set("/body/tbl[1]/tr[2]/tc[1]", props! { litchi_ops::Key::wire("text") => "cell" }));
+    let file = ok(file.set(
+        "/body/tbl[1]/tr[2]/tc[1]",
+        props! { litchi_ops::Key::wire("text") => "cell" },
+    ));
     let added = ok(file.add(
         "/body/tbl[1]/tr[2]/tc[1]/p[1]",
         NewNode::wire("comment")

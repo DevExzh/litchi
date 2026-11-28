@@ -76,7 +76,10 @@ fn empty_owner_and_empty_paragraphs_are_real_structural_insertions() {
     for text in ["", "Hello", "café 水 🦀", " leading", "123", "-12"] {
         let source = create(FileFormat::Rtf).unwrap();
         let result = source
-            .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text))
+            .add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text),
+            )
             .unwrap_or_else(|error| {
                 panic!("text={text:?}, error={error:?}, native={:?}", error.leaf())
             });
@@ -157,9 +160,15 @@ fn add_set_move_remove_resolve_sequentially_and_undo_exactly() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            let a = edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "one"))?;
+            let a = edit.add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "one"),
+            )?;
             edit.set(&a, props! {litchi_ops::Key::wire("text") => "changed"})?;
-            edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "two"))?;
+            edit.add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "two"),
+            )?;
             edit.move_to("/body/p[1]", Placement::End)?;
             edit.remove("/body/p[1]")
         })
@@ -214,7 +223,9 @@ fn batches_keep_created_paths_and_attribute_failure() {
         let mut item = BatchItem::new("add");
         item.parent = Some(parent.into());
         item.kind = Some("paragraph".into());
-        item.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => text}).unwrap());
+        item.props = Some(
+            litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => text}).unwrap(),
+        );
         item
     };
     let items = || {
@@ -290,7 +301,12 @@ fn typed_limits_and_protection_are_preserved() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "new")),
+                |edit| {
+                    edit.add(
+                        "/body",
+                        NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "new"),
+                    )
+                },
             )
             .unwrap_err();
         assert!(
@@ -312,7 +328,10 @@ fn added_owner_keeps_origin_for_atomic_save() {
     std::fs::write(&path, INPUT).unwrap();
     let source = litchi_ops::open(&path).unwrap();
     source
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"),
+        )
         .unwrap()
         .file
         .save()
@@ -365,7 +384,10 @@ fn insertion_delimits_controls_without_changing_authored_spaces() {
 fn encoded_source_empty_insert_never_reports_a_phantom_created_node() {
     let source = create(FileFormat::Rtf)
         .unwrap()
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "café 水 🦀"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "café 水 🦀"),
+        )
         .unwrap()
         .file;
     let before = source.to_bytes().unwrap();

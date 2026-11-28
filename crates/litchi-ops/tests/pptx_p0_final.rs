@@ -61,7 +61,8 @@ fn legacy_comment_date_and_attribution_are_set() {
         let dated = file
             .set(
                 "/slide[1]/comment[1]",
-                litchi_ops::Props::new().with(litchi_ops::Key::wire("date"), "2026-10-19T08:00:00Z"),
+                litchi_ops::Props::new()
+                    .with(litchi_ops::Key::wire("date"), "2026-10-19T08:00:00Z"),
             )
             .unwrap();
         assert_eq!(
@@ -312,7 +313,10 @@ fn modern_comments_and_replies_are_added() {
         let reply = resolved
             .add(
                 "/slide[1]",
-                thread("Grace Hopper", "Agreed").prop(litchi_ops::Key::wire("parent"), "/slide[1]/moderncomment[3]"),
+                thread("Grace Hopper", "Agreed").prop(
+                    litchi_ops::Key::wire("parent"),
+                    "/slide[1]/moderncomment[3]",
+                ),
             )
             .unwrap();
         assert_eq!(
@@ -383,7 +387,10 @@ fn modern_comment_add_refusals() {
             .add(
                 "/slide[1]",
                 thread("Ada Lovelace", "x")
-                    .prop(litchi_ops::Key::wire("parent"), "/slide[1]/moderncomment[1]")
+                    .prop(
+                        litchi_ops::Key::wire("parent"),
+                        "/slide[1]/moderncomment[1]",
+                    )
                     .prop(litchi_ops::Key::wire("resolved"), true),
             )
             .unwrap_err();
@@ -391,14 +398,18 @@ fn modern_comment_add_refusals() {
         let wrong_slide = file
             .add(
                 "/slide[2]",
-                thread("Ada Lovelace", "x").prop(litchi_ops::Key::wire("parent"), "/slide[1]/moderncomment[1]"),
+                thread("Ada Lovelace", "x").prop(
+                    litchi_ops::Key::wire("parent"),
+                    "/slide[1]/moderncomment[1]",
+                ),
             )
             .unwrap_err();
         assert_eq!(wrong_slide.code(), Code::InvalidValue);
         let not_thread = file
             .add(
                 "/slide[1]",
-                thread("Ada Lovelace", "x").prop(litchi_ops::Key::wire("parent"), "/slide[1]/comment[1]"),
+                thread("Ada Lovelace", "x")
+                    .prop(litchi_ops::Key::wire("parent"), "/slide[1]/comment[1]"),
             )
             .unwrap_err();
         assert_eq!(not_thread.code(), Code::InvalidValue);
@@ -434,7 +445,10 @@ fn modern_comments_and_replies_are_set() {
         assert_eq!(text(&set, "/slide[1]/moderncomment[2]"), "Looks ready");
         // Ada writes only this thread: her record is renamed in place.
         let renamed = file
-            .set(thread, litchi_ops::Props::new().with(litchi_ops::Key::wire("author"), "Ada King"))
+            .set(
+                thread,
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("author"), "Ada King"),
+            )
             .unwrap();
         assert_eq!(
             value(&renamed, thread, "author").as_deref(),
@@ -446,7 +460,10 @@ fn modern_comments_and_replies_are_set() {
         // initials forks a new author for it.
         let reply = "/slide[1]/moderncomment[1]/reply[1]";
         let forked = file
-            .set(reply, litchi_ops::Props::new().with(litchi_ops::Key::wire("initials"), "G."))
+            .set(
+                reply,
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("initials"), "G."),
+            )
             .unwrap();
         assert_eq!(value(&forked, reply, "initials").as_deref(), Some("G."));
         assert_eq!(
@@ -461,14 +478,20 @@ fn modern_comments_and_replies_are_set() {
         assert_eq!(authors.matches("<p188:author ").count(), 3, "{authors}");
         // Resolution is thread-level.
         let error = file
-            .set(reply, litchi_ops::Props::new().with(litchi_ops::Key::wire("resolved"), true))
+            .set(
+                reply,
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("resolved"), true),
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         // `parent` is add-only.
         let error = file
             .set(
                 thread,
-                litchi_ops::Props::new().with(litchi_ops::Key::wire("parent"), "/slide[1]/moderncomment[2]"),
+                litchi_ops::Props::new().with(
+                    litchi_ops::Key::wire("parent"),
+                    "/slide[1]/moderncomment[2]",
+                ),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -634,7 +657,10 @@ fn placeholders_are_added_with_text() {
     let bytes = layouts_deck();
     for file in files(&bytes) {
         let deck = file
-            .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
             .unwrap()
             .file;
         let added = deck
@@ -673,7 +699,10 @@ fn placeholders_are_added_with_text() {
             "Confidential"
         );
         let missing = deck
-            .add("/slide[1]", NewNode::wire("placeholder").prop(litchi_ops::Key::wire("text"), "x"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("placeholder").prop(litchi_ops::Key::wire("text"), "x"),
+            )
             .unwrap_err();
         assert_eq!(missing.code(), Code::MissingProperty);
     }
@@ -684,14 +713,18 @@ fn notes_are_added() {
     let bytes = layouts_deck();
     for file in files(&bytes) {
         let deck = file
-            .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
             .unwrap()
             .file;
         assert!(paths(&deck, "/slide[1]/notes").is_empty());
         let added = deck
             .add(
                 "/slide[1]",
-                NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "Emphasize slide 3 data"),
+                NewNode::wire("notes")
+                    .prop(litchi_ops::Key::wire("text"), "Emphasize slide 3 data"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/notes");
@@ -702,7 +735,10 @@ fn notes_are_added() {
         // Adding again replaces the text, as OfficeCLI does.
         let again = added
             .file
-            .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "Second"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "Second"),
+            )
             .unwrap()
             .file;
         assert_eq!(text(&again, "/slide[1]/notes"), "Second");
@@ -778,7 +814,10 @@ fn table_deck(size: usize) -> Vec<u8> {
         .join(";");
     let [_, eager] = files(&layouts_deck());
     let deck = eager
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file;
     deck.add(
@@ -838,7 +877,8 @@ fn cell_batches_are_one_commit() {
                     ),
                     (
                         cell(row, 3),
-                        litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), format!("new {row}")),
+                        litchi_ops::Props::new()
+                            .with(litchi_ops::Key::wire("text"), format!("new {row}")),
                     ),
                 ]
             })
@@ -913,7 +953,10 @@ fn notes_batches_are_one_commit_on_eager_owners() {
     let bytes = presentation::bytes();
     for (eager, file) in files(&bytes).into_iter().enumerate() {
         let mut file = file
-            .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "one"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "one"),
+            )
             .unwrap()
             .file;
         for text in ["two", "three"] {
@@ -994,7 +1037,10 @@ fn cell_batch_changes_are_the_items_own() {
     let bytes = table_deck(4);
     for file in files(&bytes) {
         let first: Plan = vec![
-            (cell(1, 1), litchi_ops::Props::new().with(litchi_ops::Key::wire("fill"), "FFEECC")),
+            (
+                cell(1, 1),
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("fill"), "FFEECC"),
+            ),
             (
                 format!("{}/paragraph[1]", cell(2, 2)),
                 litchi_ops::Props::new().with(litchi_ops::Key::wire("align"), "center"),
@@ -1010,13 +1056,22 @@ fn cell_batch_changes_are_the_items_own() {
             .iter()
             .cloned()
             .chain([
-                (cell(1, 2), litchi_ops::Props::new().with(litchi_ops::Key::wire("fill"), "FFEECC")),
+                (
+                    cell(1, 2),
+                    litchi_ops::Props::new().with(litchi_ops::Key::wire("fill"), "FFEECC"),
+                ),
                 (
                     format!("{}/paragraph[1]", cell(4, 4)),
                     litchi_ops::Props::new().with(litchi_ops::Key::wire("align"), "center"),
                 ),
-                (cell(4, 1), litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "r3c0")),
-                (cell(4, 2), litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "new")),
+                (
+                    cell(4, 1),
+                    litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "r3c0"),
+                ),
+                (
+                    cell(4, 2),
+                    litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "new"),
+                ),
             ])
             .collect();
         let (expected, sequential) = sequential_changes(&after, &items);
@@ -1044,14 +1099,18 @@ fn cell_batch_misses_fail_as_the_item_alone() {
             format!("{}/paragraph[1]/run[2]", cell(1, 1)),
         ] {
             let alone = file
-                .set(path.as_str(), litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true))
+                .set(
+                    path.as_str(),
+                    litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true),
+                )
                 .expect_err("a miss fails alone");
             let items: Vec<litchi_ops::BatchItem<'static>> = [cell(2, 2), path.clone()]
                 .into_iter()
                 .map(|path| {
                     let mut item = litchi_ops::BatchItem::new("set");
                     item.path = Some(path.into());
-                    item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true));
+                    item.props =
+                        Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true));
                     item
                 })
                 .collect();
@@ -1069,7 +1128,10 @@ fn notes_batches_past_one_chunk_equal_the_items() {
     let bytes = presentation::bytes();
     let [_, eager] = files(&bytes);
     let mut file = eager
-        .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "n0"))
+        .add(
+            "/slide[1]",
+            NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "n0"),
+        )
         .unwrap()
         .file;
     for index in 1..300 {
@@ -1100,7 +1162,10 @@ fn notes_batch_changes_and_misses_are_the_items_own() {
     let bytes = presentation::bytes();
     let [_, eager] = files(&bytes);
     let mut file = eager
-        .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "one"))
+        .add(
+            "/slide[1]",
+            NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "one"),
+        )
         .unwrap()
         .file;
     file = file
@@ -1138,14 +1203,18 @@ fn notes_batch_changes_and_misses_are_the_items_own() {
     assert_eq!(batched.to_bytes().unwrap(), sequential);
     for path in [notes("paragraph[3]"), notes("paragraph[1]/run[2]")] {
         let alone = after
-            .set(path.as_str(), litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true))
+            .set(
+                path.as_str(),
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true),
+            )
             .expect_err("a miss fails alone");
         let items: Vec<litchi_ops::BatchItem<'static>> = [notes("paragraph[1]"), path.clone()]
             .into_iter()
             .map(|path| {
                 let mut item = litchi_ops::BatchItem::new("set");
                 item.path = Some(path.into());
-                item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true));
+                item.props =
+                    Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true));
                 item
             })
             .collect();
@@ -1164,7 +1233,10 @@ fn notes_batch_changes_and_misses_are_the_items_own() {
 fn a_lone_cell_item_reports_the_leafs_change() {
     let bytes = table_deck(2);
     for file in files(&bytes) {
-        let items: Plan = vec![(cell(1, 1), litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true))];
+        let items: Plan = vec![(
+            cell(1, 1),
+            litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true),
+        )];
         let (after, changes, commits) = batch(&file, &items);
         assert_eq!((changes, commits), (vec![true], 1));
         assert_eq!(after.to_bytes().unwrap(), sequential(&file, &items));
@@ -1193,12 +1265,18 @@ fn shape_and_cell_formats_in_one_run_report_their_own_changes() {
                 format!("{}/paragraph[1]", shape[0]),
                 litchi_ops::Props::new().with(litchi_ops::Key::wire("align"), "center"),
             ),
-            (cell(1, 1), litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true)),
+            (
+                cell(1, 1),
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true),
+            ),
             (
                 format!("{}/paragraph[1]", shape[1]),
                 litchi_ops::Props::new().with(litchi_ops::Key::wire("align"), "right"),
             ),
-            (cell(2, 2), litchi_ops::Props::new().with(litchi_ops::Key::wire("italic"), true)),
+            (
+                cell(2, 2),
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("italic"), true),
+            ),
         ];
         let (after, changes, commits) = batch(&file, &items);
         assert_eq!((changes, commits), (vec![true, true, true, true], 1));
@@ -1215,7 +1293,10 @@ fn shape_and_cell_formats_in_one_run_report_their_own_changes() {
                 format!("{}/paragraph[1]", shape[1]),
                 litchi_ops::Props::new().with(litchi_ops::Key::wire("align"), "left"),
             ),
-            (cell(2, 1), litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true)),
+            (
+                cell(2, 1),
+                litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true),
+            ),
         ];
         let (mixed_after, mixed_changes, mixed_commits) = batch(&after, &mixed);
         assert_eq!(

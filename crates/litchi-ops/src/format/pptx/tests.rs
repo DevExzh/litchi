@@ -706,7 +706,9 @@ fn coalescer_uses_native_patch_budget_not_archive_size() {
         .unwrap();
     let mut run =
         super::write::coalesce::Run::new(&handle, &limits, remaining).expect("native edit");
-    let props = crate::Props::from_props(crate::props! { crate::Key::wire("text") => "small patch" }).unwrap();
+    let props =
+        crate::Props::from_props(crate::props! { crate::Key::wire("text") => "small patch" })
+            .unwrap();
     let plan = run
         .shape_plan(&target, &props, &limits)
         .unwrap()

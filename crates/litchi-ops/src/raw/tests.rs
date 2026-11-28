@@ -271,7 +271,8 @@ impl crate::File {
     fn set_command_free_slide(&self) -> crate::Result<Self> {
         self.add(
             "/",
-            crate::NewNode::wire("slide").with_props(crate::props! { crate::Key::wire("layout") => "Blank" })?,
+            crate::NewNode::wire("slide")
+                .with_props(crate::props! { crate::Key::wire("layout") => "Blank" })?,
         )
         .map(|added| added.file)
     }

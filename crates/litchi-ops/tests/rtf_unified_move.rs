@@ -118,7 +118,10 @@ fn mixed_sequential_edits_have_exact_content_bound_history() {
     let commit = source
         .edit(|edit| {
             edit.move_to("/body/p[1]", Placement::End)?;
-            edit.set("/body/p[1]", props! {litchi_ops::Key::wire("text") => "changed"})?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "changed"},
+            )?;
             edit.remove("/body/p[2]")
         })
         .unwrap();

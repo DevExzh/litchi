@@ -207,7 +207,10 @@ fn text_hyperlinks_set_add_and_remove() {
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     // A script link is refused.
     let error = file
-        .set(run, props! { litchi_ops::Key::wire("link") => "javascript:alert(1)" })
+        .set(
+            run,
+            props! { litchi_ops::Key::wire("link") => "javascript:alert(1)" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     // Removing the link keeps its text.
@@ -224,7 +227,8 @@ fn text_hyperlinks_set_add_and_remove() {
     let added = file
         .add(
             "/slide[1]/shape[1]/paragraph[1]/run[1]",
-            NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "https://first.example/"),
+            NewNode::wire("hyperlink")
+                .prop(litchi_ops::Key::wire("link"), "https://first.example/"),
         )
         .unwrap();
     assert_eq!(
@@ -305,7 +309,10 @@ fn shape_hyperlinks_set_add_and_remove() {
     );
     // A tooltip on a click action is refused, typed.
     let error = file
-        .set("/slide[1]/shape[2]/hyperlink", props! { litchi_ops::Key::wire("tooltip") => "x" })
+        .set(
+            "/slide[1]/shape[2]/hyperlink",
+            props! { litchi_ops::Key::wire("tooltip") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -337,7 +344,9 @@ fn read_only_elements_refuse_writes() {
         "/slide[1]/equation[1]",
         "/slide[1]/video[1]",
     ] {
-        let error = file.set(path, props! { litchi_ops::Key::wire("name") => "x" }).unwrap_err();
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire("name") => "x" })
+            .unwrap_err();
         assert!(
             matches!(
                 error.code(),

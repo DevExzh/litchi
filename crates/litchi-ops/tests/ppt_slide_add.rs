@@ -148,11 +148,17 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
         Code::UnsupportedType
     );
     assert_eq!(
-        refusal(NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "title"), "/"),
+        refusal(
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "title"),
+            "/"
+        ),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "x"), "/"),
+        refusal(
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "x"),
+            "/"
+        ),
         Code::UnsupportedProperty
     );
     assert_eq!(

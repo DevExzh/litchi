@@ -79,7 +79,9 @@ fn rows_are_added_with_seed_texts_and_placement() {
         let end = file
             .add(
                 TABLE,
-                NewNode::wire("row").prop(litchi_ops::Key::wire("c1"), "Bob").prop(litchi_ops::Key::wire("c2"), "205"),
+                NewNode::wire("row")
+                    .prop(litchi_ops::Key::wire("c1"), "Bob")
+                    .prop(litchi_ops::Key::wire("c2"), "205"),
             )
             .unwrap();
         assert_eq!(end.path.to_string(), "/slide[1]/table[1]/tr[3]");
@@ -131,15 +133,24 @@ fn rows_are_added_with_seed_texts_and_placement() {
 fn row_seed_texts_and_cols_are_checked() {
     let file = open(&fixture(), false);
     assert_eq!(
-        code(file.add(TABLE, NewNode::wire("tr").prop(litchi_ops::Key::wire("cols"), 3))),
+        code(file.add(
+            TABLE,
+            NewNode::wire("tr").prop(litchi_ops::Key::wire("cols"), 3)
+        )),
         Code::InvalidValue
     );
     assert_eq!(
-        code(file.add(TABLE, NewNode::wire("tr").prop(litchi_ops::Key::wire("c3"), "x"))),
+        code(file.add(
+            TABLE,
+            NewNode::wire("tr").prop(litchi_ops::Key::wire("c3"), "x")
+        )),
         Code::OutOfRange
     );
     assert_eq!(
-        code(file.add(TABLE, NewNode::wire("tr").prop(litchi_ops::Key::wire("c21"), "x"))),
+        code(file.add(
+            TABLE,
+            NewNode::wire("tr").prop(litchi_ops::Key::wire("c21"), "x")
+        )),
         Code::UnsupportedProperty
     );
     assert_eq!(
@@ -156,7 +167,10 @@ fn row_height_is_set_and_the_frame_follows() {
         let table_height = |file: &File| prop(file, TABLE, "height");
         let before = table_height(&file);
         let set = file
-            .set("/slide[1]/table[1]/tr[2]", props! { litchi_ops::Key::wire("height") => "2in" })
+            .set(
+                "/slide[1]/table[1]/tr[2]",
+                props! { litchi_ops::Key::wire("height") => "2in" },
+            )
             .unwrap();
         let file = reopen(&set, eager);
         assert_eq!(
@@ -166,11 +180,17 @@ fn row_height_is_set_and_the_frame_follows() {
         assert_ne!(table_height(&file), before);
         // An equal height is an exact no-op.
         let again = file
-            .set("/slide[1]/table[1]/tr[2]", props! { litchi_ops::Key::wire("height") => "2in" })
+            .set(
+                "/slide[1]/table[1]/tr[2]",
+                props! { litchi_ops::Key::wire("height") => "2in" },
+            )
             .unwrap();
         assert_eq!(again.to_bytes().unwrap(), file.to_bytes().unwrap());
         assert_eq!(
-            code(file.set("/slide[1]/table[1]/tr[2]", props! { litchi_ops::Key::wire("height") => "-1in" })),
+            code(file.set(
+                "/slide[1]/table[1]/tr[2]",
+                props! { litchi_ops::Key::wire("height") => "-1in" }
+            )),
             Code::InvalidValue
         );
     }
@@ -232,7 +252,9 @@ fn tables_are_added_from_data_or_a_grid() {
         let wide = file
             .add(
                 "/slide[1]",
-                NewNode::wire("table").prop(litchi_ops::Key::wire("data"), "a").prop(litchi_ops::Key::wire("cols"), 4),
+                NewNode::wire("table")
+                    .prop(litchi_ops::Key::wire("data"), "a")
+                    .prop(litchi_ops::Key::wire("cols"), 4),
             )
             .unwrap();
         assert_eq!(
@@ -242,11 +264,17 @@ fn tables_are_added_from_data_or_a_grid() {
         // The new table takes row and column edits.
         let more = grid
             .file
-            .add("/slide[1]/table[3]", NewNode::wire("tr").prop(litchi_ops::Key::wire("c3"), "z"))
+            .add(
+                "/slide[1]/table[3]",
+                NewNode::wire("tr").prop(litchi_ops::Key::wire("c3"), "z"),
+            )
             .unwrap();
         assert_eq!(text(&more.file, "/slide[1]/table[3]/tr[4]/tc[3]"), "z");
         assert_eq!(
-            code(file.add("/slide[1]", NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 0))),
+            code(file.add(
+                "/slide[1]",
+                NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 0)
+            )),
             Code::InvalidValue
         );
         assert_eq!(
@@ -290,7 +318,12 @@ fn table_name_and_style_switches_are_set() {
             assert_eq!(prop(&read, TABLE, "bandedRows").as_deref(), Some("true"));
             assert_eq!(prop(&read, TABLE, "bandedCols"), None);
         }
-        let off = set.set(TABLE, props! { litchi_ops::Key::wire("bandedRows") => false }).unwrap();
+        let off = set
+            .set(
+                TABLE,
+                props! { litchi_ops::Key::wire("bandedRows") => false },
+            )
+            .unwrap();
         assert_eq!(prop(&off, TABLE, "bandedRows").as_deref(), Some("false"));
         let same = set
             .set(

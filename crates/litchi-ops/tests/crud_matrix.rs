@@ -2359,7 +2359,10 @@ struct Candidate {
 
 impl Candidate {
     fn props(&self) -> Props<'_> {
-        Props::new().with(litchi_ops::Key::wire(self.key.as_str()), self.value.as_str())
+        Props::new().with(
+            litchi_ops::Key::wire(self.key.as_str()),
+            self.value.as_str(),
+        )
     }
 
     fn json(&self) -> String {

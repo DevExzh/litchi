@@ -53,16 +53,34 @@ fn property_inputs_keep_types_order_and_first_equals_split() {
             .unwrap();
     let props = item.props.unwrap();
     assert_eq!(props.len(), 3);
-    assert_eq!(props.get(crate::Key::wire("text")), Some(&PropValue::from("a=b")));
-    assert_eq!(props.get(crate::Key::wire("bold")), Some(&PropValue::from("false")));
+    assert_eq!(
+        props.get(crate::Key::wire("text")),
+        Some(&PropValue::from("a=b"))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("bold")),
+        Some(&PropValue::from("false"))
+    );
     let item: BatchItem<'_> = serde_json::from_str(r#"{"command":"set","props":{"a":null,"b":true,"c":-2,"d":18446744073709551615,"e":1.5,"f":"2"}}"#).unwrap();
     let props = item.props.unwrap();
     assert_eq!(props.get(crate::Key::wire("a")), Some(&PropValue::Null));
-    assert_eq!(props.get(crate::Key::wire("b")), Some(&PropValue::Bool(true)));
+    assert_eq!(
+        props.get(crate::Key::wire("b")),
+        Some(&PropValue::Bool(true))
+    );
     assert_eq!(props.get(crate::Key::wire("c")), Some(&PropValue::Int(-2)));
-    assert_eq!(props.get(crate::Key::wire("d")), Some(&PropValue::Unsigned(u64::MAX)));
-    assert_eq!(props.get(crate::Key::wire("e")), Some(&PropValue::Number(1.5)));
-    assert_eq!(props.get(crate::Key::wire("f")), Some(&PropValue::from("2")));
+    assert_eq!(
+        props.get(crate::Key::wire("d")),
+        Some(&PropValue::Unsigned(u64::MAX))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("e")),
+        Some(&PropValue::Number(1.5))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("f")),
+        Some(&PropValue::from("2"))
+    );
 }
 
 /// JSON numbers decode correctly rounded and the canonical wire form is a
@@ -81,7 +99,9 @@ fn numbers_decode_correctly_rounded_and_round_trip_exactly() {
     for (text, expected) in cases {
         let json = format!(r#"[{{"command":"set","props":{{"n":{text}}}}}]"#);
         let items = from_bytes(json.as_bytes(), &SourceLimits::default()).unwrap();
-        let Some(PropValue::Number(number)) = items[0].props.as_ref().unwrap().get(crate::Key::wire("n")) else {
+        let Some(PropValue::Number(number)) =
+            items[0].props.as_ref().unwrap().get(crate::Key::wire("n"))
+        else {
             panic!("{text}: not a number");
         };
         assert_eq!(number.to_bits(), expected.to_bits(), "{text}");
@@ -119,7 +139,10 @@ fn optional_nulls_are_absent_but_property_nulls_are_not() {
     );
     let item: BatchItem<'_> =
         serde_json::from_str(r#"{"command":"set","props":{"bold":null}}"#).unwrap();
-    assert_eq!(item.props.unwrap().get(crate::Key::wire("bold")), Some(&PropValue::Null));
+    assert_eq!(
+        item.props.unwrap().get(crate::Key::wire("bold")),
+        Some(&PropValue::Null)
+    );
 }
 
 #[test]

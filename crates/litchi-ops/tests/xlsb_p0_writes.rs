@@ -199,9 +199,14 @@ fn format_refusals_are_typed_and_change_nothing() {
             Props::new().with(litchi_ops::Key::wire("border.left.color"), "FF0000"),
             Code::InvalidArgument,
         ),
-        (Props::new().with(litchi_ops::Key::wire("underline"), "double"), Code::InvalidValue),
         (
-            Props::new().with(litchi_ops::Key::wire("value"), 1).with(litchi_ops::Key::wire("formula"), "A2"),
+            Props::new().with(litchi_ops::Key::wire("underline"), "double"),
+            Code::InvalidValue,
+        ),
+        (
+            Props::new()
+                .with(litchi_ops::Key::wire("value"), 1)
+                .with(litchi_ops::Key::wire("formula"), "A2"),
             Code::InvalidArgument,
         ),
     ] {
@@ -216,9 +221,15 @@ fn formulas_write_and_read_back() {
     let bytes = fixture();
     for file in owners(&bytes) {
         let edited = file
-            .set("/Data/A3", props! { litchi_ops::Key::wire("formula") => "=SUM(A1:A2)" })
+            .set(
+                "/Data/A3",
+                props! { litchi_ops::Key::wire("formula") => "=SUM(A1:A2)" },
+            )
             .expect("formula on a new cell")
-            .set("/Data/A2", props! { litchi_ops::Key::wire("formula") => "A1*2" })
+            .set(
+                "/Data/A2",
+                props! { litchi_ops::Key::wire("formula") => "A1*2" },
+            )
             .expect("formula on a value cell");
         for file in [&edited, &reopen(&edited)] {
             assert_eq!(
@@ -236,16 +247,25 @@ fn formulas_write_and_read_back() {
             );
         }
         let same = edited
-            .set("/Data/A3", props! { litchi_ops::Key::wire("formula") => "SUM(A1:A2)" })
+            .set(
+                "/Data/A3",
+                props! { litchi_ops::Key::wire("formula") => "SUM(A1:A2)" },
+            )
             .expect("equal formula");
         assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
 
         let error = file
-            .set("/Data/A4", props! { litchi_ops::Key::wire("formula") => "Other!A1" })
+            .set(
+                "/Data/A4",
+                props! { litchi_ops::Key::wire("formula") => "Other!A1" },
+            )
             .expect_err("cross-sheet formula");
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
         let error = file
-            .set("/Data/A4", props! { litchi_ops::Key::wire("formula") => "=(" })
+            .set(
+                "/Data/A4",
+                props! { litchi_ops::Key::wire("formula") => "=(" },
+            )
             .expect_err("invalid formula");
         assert_eq!(error.code(), Code::InvalidValue, "{error:?}");
     }
@@ -256,7 +276,10 @@ fn merges_set_read_back_and_unmerge_exactly() {
     let bytes = fixture();
     for file in owners(&bytes) {
         let merged = file
-            .set("/Data/A1:B2", props! { litchi_ops::Key::wire("merge") => true })
+            .set(
+                "/Data/A1:B2",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("merge");
         for file in [&merged, &reopen(&merged)] {
             assert_eq!(
@@ -274,13 +297,19 @@ fn merges_set_read_back_and_unmerge_exactly() {
             assert_eq!(property(file, "/Data/A1:B3", "merge"), None);
         }
         let again = merged
-            .set("/Data/A1:B2", props! { litchi_ops::Key::wire("merge") => true })
+            .set(
+                "/Data/A1:B2",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("equal merge");
         assert_eq!(again.to_bytes().unwrap(), merged.to_bytes().unwrap());
 
         let before_refusal = merged.to_bytes().unwrap();
         let error = merged
-            .set("/Data/B2:C3", props! { litchi_ops::Key::wire("merge") => true })
+            .set(
+                "/Data/B2:C3",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect_err("overlap");
         assert_eq!(error.code(), Code::InvalidValue, "{error:?}");
         assert!(
@@ -291,7 +320,10 @@ fn merges_set_read_back_and_unmerge_exactly() {
         assert!(error.suggestion().is_some());
         assert_eq!(merged.to_bytes().unwrap(), before_refusal);
         let error = merged
-            .set("/Data/A1:A3", props! { litchi_ops::Key::wire("merge") => false })
+            .set(
+                "/Data/A1:A3",
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect_err("partial unmerge");
         assert_eq!(error.code(), Code::UnsupportedType, "{error:?}");
         assert!(
@@ -302,12 +334,18 @@ fn merges_set_read_back_and_unmerge_exactly() {
         assert!(error.suggestion().is_some());
         assert_eq!(merged.to_bytes().unwrap(), before_refusal);
         let error = merged
-            .set("/Data/A1", props! { litchi_ops::Key::wire("merge") => true })
+            .set(
+                "/Data/A1",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect_err("a cell is not a range");
         assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
 
         let unmerged = merged
-            .set("/Data/A1:B2", props! { litchi_ops::Key::wire("merge") => false })
+            .set(
+                "/Data/A1:B2",
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect("unmerge");
         assert_eq!(property(&unmerged, "/Data/A1:B2", "merge"), None);
         assert_eq!(property(&unmerged, "/Data/A1", "merge"), None);
@@ -320,10 +358,22 @@ fn p0_writes_replay_and_invert_in_transactions() {
     for file in owners(&bytes) {
         let commit = file
             .edit(|tx| {
-                tx.set("/Data/A1", props! { litchi_ops::Key::wire("font.bold") => true })?;
-                tx.set("/Data/C1", props! { litchi_ops::Key::wire("formula") => "A1+1" })?;
-                tx.set("/Data/A2:B3", props! { litchi_ops::Key::wire("merge") => true })?;
-                tx.set("/metadata", props! { litchi_ops::Key::wire("title") => "P0" })?;
+                tx.set(
+                    "/Data/A1",
+                    props! { litchi_ops::Key::wire("font.bold") => true },
+                )?;
+                tx.set(
+                    "/Data/C1",
+                    props! { litchi_ops::Key::wire("formula") => "A1+1" },
+                )?;
+                tx.set(
+                    "/Data/A2:B3",
+                    props! { litchi_ops::Key::wire("merge") => true },
+                )?;
+                tx.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "P0" },
+                )?;
                 tx.add(
                     "/",
                     litchi_ops::NewNode::wire("namedrange")
@@ -424,10 +474,22 @@ fn signed_workbooks_refuse_every_p0_write_until_unsigned() {
     for file in owners(&bytes) {
         assert!(file.is_signed());
         for (path, props) in [
-            ("/Data/A1", Props::new().with(litchi_ops::Key::wire("font.bold"), true)),
-            ("/Data/A1", Props::new().with(litchi_ops::Key::wire("formula"), "1+1")),
-            ("/Data/A1:B2", Props::new().with(litchi_ops::Key::wire("merge"), true)),
-            ("/metadata", Props::new().with(litchi_ops::Key::wire("title"), "Signed")),
+            (
+                "/Data/A1",
+                Props::new().with(litchi_ops::Key::wire("font.bold"), true),
+            ),
+            (
+                "/Data/A1",
+                Props::new().with(litchi_ops::Key::wire("formula"), "1+1"),
+            ),
+            (
+                "/Data/A1:B2",
+                Props::new().with(litchi_ops::Key::wire("merge"), true),
+            ),
+            (
+                "/metadata",
+                Props::new().with(litchi_ops::Key::wire("title"), "Signed"),
+            ),
         ] {
             let error = file.set(path, props).expect_err("signed refusal");
             assert_eq!(error.code(), Code::DocumentProtected, "{path}: {error:?}");
@@ -447,7 +509,10 @@ fn signed_workbooks_refuse_every_p0_write_until_unsigned() {
         };
         let unsigned = signed.unsign();
         let edited = unsigned
-            .set("/Data/A1", props! { litchi_ops::Key::wire("font.bold") => true })
+            .set(
+                "/Data/A1",
+                props! { litchi_ops::Key::wire("font.bold") => true },
+            )
             .expect("explicitly unsigned edit");
         assert_eq!(
             property(&edited, "/Data/A1", "font.bold").as_deref(),
@@ -465,7 +530,12 @@ fn unsigned_metadata_snapshot_charge_is_enforced() {
         .expect("semantic limits");
     for file in owners(&fixture()) {
         let probe = file
-            .edit(|edit| edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "measured" }))
+            .edit(|edit| {
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "measured" },
+                )
+            })
             .expect("metadata probe");
         assert!(
             probe.diagnostics().snapshot_bytes() > 0,
@@ -473,7 +543,10 @@ fn unsigned_metadata_snapshot_charge_is_enforced() {
         );
         let error = file
             .edit_with_options(EditOptions::new().semantic_limits(limits), |edit| {
-                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "bounded" })
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "bounded" },
+                )
             })
             .expect_err("metadata publication must charge its retained patch");
         assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
@@ -484,7 +557,10 @@ fn unsigned_metadata_snapshot_charge_is_enforced() {
             .build()
             .expect("exact semantic limits");
         file.edit_with_options(EditOptions::new().semantic_limits(exact), |edit| {
-            edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "measured" })
+            edit.set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "measured" },
+            )
         })
         .expect("source-backed metadata must fit its exact retained-byte budget");
     }
@@ -503,7 +579,10 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
     .expect("encrypt");
     let locked = litchi_ops::open_bytes(encrypted.clone()).expect("open encrypted");
     let error = locked
-        .set("/Data/A1", props! { litchi_ops::Key::wire("font.bold") => true })
+        .set(
+            "/Data/A1",
+            props! { litchi_ops::Key::wire("font.bold") => true },
+        )
         .expect_err("a locked workbook refuses writes");
     assert_eq!(error.code(), Code::DocumentProtected, "{error:?}");
 
@@ -511,7 +590,10 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
     // re-encryption remains a typed refusal that publishes nothing.
     let edited = litchi_ops::open_bytes(plain)
         .unwrap()
-        .set("/Data/A1", props! { litchi_ops::Key::wire("font.bold") => true })
+        .set(
+            "/Data/A1",
+            props! { litchi_ops::Key::wire("font.bold") => true },
+        )
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("encrypted.xlsb");
@@ -576,14 +658,20 @@ fn named_ranges_add_set_read_back_and_remove() {
 
         let moved = scoped
             .file
-            .set("/namedrange[1]", props! { litchi_ops::Key::wire("ref") => "Data!B1:B2" })
+            .set(
+                "/namedrange[1]",
+                props! { litchi_ops::Key::wire("ref") => "Data!B1:B2" },
+            )
             .expect("set ref");
         assert_eq!(
             property(&moved, "/namedrange[1]", "ref").as_deref(),
             Some("Data!$B$1:$B$2")
         );
         let same = moved
-            .set("/namedrange[1]", props! { litchi_ops::Key::wire("ref") => "Data!$B$1:$B$2" })
+            .set(
+                "/namedrange[1]",
+                props! { litchi_ops::Key::wire("ref") => "Data!$B$1:$B$2" },
+            )
             .expect("equal ref");
         assert_eq!(same.to_bytes().unwrap(), moved.to_bytes().unwrap());
 

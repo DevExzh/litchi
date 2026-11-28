@@ -288,7 +288,10 @@ fn header_and_footer_text_sets_publish_styles_xml() {
     use litchi_ops::{Code, props};
     let file = parts();
     let edited = file
-        .set("/header[2]", props! { litchi_ops::Key::wire("text") => "New even\ttop" })
+        .set(
+            "/header[2]",
+            props! { litchi_ops::Key::wire("text") => "New even\ttop" },
+        )
         .unwrap();
     let edited = reopen(&edited);
     assert_eq!(text(&edited, "/header[2]"), "New even\ttop");
@@ -297,21 +300,33 @@ fn header_and_footer_text_sets_publish_styles_xml() {
     assert_eq!(text(&edited, "/body/p[1]"), text(&file, "/body/p[1]"));
     // Setting the shown text is an exact no-op.
     let again = edited
-        .set("/header[2]", props! { litchi_ops::Key::wire("text") => "New even\ttop" })
+        .set(
+            "/header[2]",
+            props! { litchi_ops::Key::wire("text") => "New even\ttop" },
+        )
         .unwrap();
     assert_eq!(again.to_bytes().unwrap(), edited.to_bytes().unwrap());
     // A region holding a field refuses the set instead of dropping it.
     let error = file
-        .set("/header[1]", props! { litchi_ops::Key::wire("text") => "x" })
+        .set(
+            "/header[1]",
+            props! { litchi_ops::Key::wire("text") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     // Read-only keys are refused.
     let error = file
-        .set("/footer[1]", props! { litchi_ops::Key::wire("type") => "even" })
+        .set(
+            "/footer[1]",
+            props! { litchi_ops::Key::wire("type") => "even" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let footer = file
-        .set("/footer[1]", props! { litchi_ops::Key::wire("text") => "Bottom line" })
+        .set(
+            "/footer[1]",
+            props! { litchi_ops::Key::wire("text") => "Bottom line" },
+        )
         .unwrap();
     assert_eq!(text(&reopen(&footer), "/footer[1]"), "Bottom line");
 }
@@ -336,7 +351,10 @@ fn tab_stops_set_add_and_remove() {
     assert_eq!(prop(&edited, &tab(1), "pos").as_deref(), Some("1417"));
     // Setting what a stop holds is an exact no-op.
     let same = file
-        .set(tab(1).as_str(), props! { litchi_ops::Key::wire("pos") => 1417, litchi_ops::Key::wire("val") => "left" })
+        .set(
+            tab(1).as_str(),
+            props! { litchi_ops::Key::wire("pos") => 1417, litchi_ops::Key::wire("val") => "left" },
+        )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     // Add a stop between the two: it takes position order.
@@ -355,11 +373,17 @@ fn tab_stops_set_add_and_remove() {
     assert_eq!(prop(&added, &tab(3), "val").as_deref(), Some("right"));
     // A stop needs a position, and two stops cannot share one.
     let error = file
-        .add(paragraph.as_str(), NewNode::wire("tab").prop(litchi_ops::Key::wire("val"), "left"))
+        .add(
+            paragraph.as_str(),
+            NewNode::wire("tab").prop(litchi_ops::Key::wire("val"), "left"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
-        .add(paragraph.as_str(), NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 1417))
+        .add(
+            paragraph.as_str(),
+            NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 1417),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     // Remove the first stop.
@@ -368,7 +392,10 @@ fn tab_stops_set_add_and_remove() {
     assert_eq!(prop(&removed, &tab(1), "val").as_deref(), Some("right"));
     // A tab stop on a paragraph without one starts its list.
     let first = file
-        .add("/body/p[1]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 720))
+        .add(
+            "/body/p[1]",
+            NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 720),
+        )
         .unwrap()
         .file;
     assert_eq!(
@@ -393,7 +420,9 @@ fn read_only_parts_refuse_writes() {
         ("/body/equation[1]", "latex"),
         ("/body/tbl[1]/col[1]", "width"),
     ] {
-        let error = file.set(path, props! { litchi_ops::Key::wire(key) => "1" }).unwrap_err();
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire(key) => "1" })
+            .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");
         let error = file.remove(path).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");

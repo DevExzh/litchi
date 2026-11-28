@@ -99,7 +99,10 @@ fn sheets_are_added_with_default_and_explicit_names() {
     for eager in [false, true] {
         let owner = open_owner(&bytes, eager);
         let added = owner
-            .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Summary"))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Summary"),
+            )
             .unwrap();
         assert_eq!(added.path.to_string(), "/sheet[4]");
         assert_eq!(names(&added.file), ["Data", "Archive", "Notes", "Summary"]);
@@ -147,7 +150,10 @@ fn added_names_are_validated_with_caseless_identity() {
         ("'quoted'", Code::InvalidValue),
     ] {
         let error = owner
-            .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), name))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), name),
+            )
             .expect_err(name);
         assert_eq!(error.code(), code, "{name:?}");
     }
@@ -161,7 +167,10 @@ fn added_names_are_validated_with_caseless_identity() {
     let error = owner.add("/Data", NewNode::wire("sheet")).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedType);
     let error = owner
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), true))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("hidden"), true),
+        )
         .unwrap_err();
     assert_ne!(error.code(), Code::InternalError);
     assert_eq!(owner.to_bytes().unwrap(), fixture());
@@ -174,13 +183,20 @@ fn sheet_names_resolve_and_rename_caselessly() {
         assert_eq!(text(&owner, "/DATA/A1"), "seed");
         assert_eq!(text(&owner, "/data/A1"), "seed");
         // Recasing a tab's own name is allowed; taking another's is not.
-        let recased = owner.set("/Data", props! { litchi_ops::Key::wire("name") => "DATA" }).unwrap();
+        let recased = owner
+            .set("/Data", props! { litchi_ops::Key::wire("name") => "DATA" })
+            .unwrap();
         assert_eq!(names(&recased)[0], "DATA");
         let error = owner
-            .set("/Data", props! { litchi_ops::Key::wire("name") => "archive" })
+            .set(
+                "/Data",
+                props! { litchi_ops::Key::wire("name") => "archive" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::DuplicateName);
-        let error = owner.set("/Data", props! { litchi_ops::Key::wire("name") => "a:b" }).unwrap_err();
+        let error = owner
+            .set("/Data", props! { litchi_ops::Key::wire("name") => "a:b" })
+            .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
     }
 }
@@ -274,8 +290,14 @@ fn structure_edits_compose_in_transactions_with_exact_inverse() {
         let owner = open_owner(&bytes, eager);
         let commit = owner
             .edit(|tx| {
-                tx.set("/Data/A1", props! { litchi_ops::Key::wire("value") => "changed" })?;
-                let path = tx.add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Extra"))?;
+                tx.set(
+                    "/Data/A1",
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )?;
+                let path = tx.add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Extra"),
+                )?;
                 assert_eq!(path.to_string(), "/sheet[4]");
                 tx.move_to("/Extra", Placement::Start)?;
                 tx.swap("/Data", "/Notes")?;
@@ -309,7 +331,9 @@ fn batches_carry_structure_items_with_attribution() {
     let mut add = BatchItem::new("add");
     add.parent = Some("/".into());
     add.kind = Some("sheet".into());
-    add.props = Some(litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("name") => "Batch" }).unwrap());
+    add.props = Some(
+        litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("name") => "Batch" }).unwrap(),
+    );
     let mut swap = BatchItem::new("swap");
     swap.path = Some("/Data".into());
     swap.path2 = Some("/Batch".into());

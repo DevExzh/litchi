@@ -257,7 +257,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let commit = file
                         .edit(|tx| {
                             for path in &paths[..count] {
-                                tx.set(path.as_str(), props! { litchi_ops::Key::wire("bold") => true })?;
+                                tx.set(
+                                    path.as_str(),
+                                    props! { litchi_ops::Key::wire("bold") => true },
+                                )?;
                             }
                             Ok(())
                         })
@@ -280,7 +283,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let unified_bytes = file
             .edit(|tx| {
                 for path in &paths {
-                    tx.set(path.as_str(), props! { litchi_ops::Key::wire("bold") => true })?;
+                    tx.set(
+                        path.as_str(),
+                        props! { litchi_ops::Key::wire("bold") => true },
+                    )?;
                 }
                 Ok(())
             })?

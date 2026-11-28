@@ -52,7 +52,10 @@ fn check(input: &[u8], edit: impl Fn(File) -> File, expected: &[&str]) {
 fn deck() -> Vec<u8> {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
         .add(
@@ -86,24 +89,30 @@ fn pptx_notes_and_comment_writes_keep_earlier_shape_edits() {
     check(
         &deck(),
         |file| {
-            file.set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "SHAPE_CHANGED" })
-                .unwrap()
-                .add(
-                    "/slide[1]",
-                    NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "NOTES_ADDED"),
-                )
-                .unwrap()
-                .file
-                .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "SHAPE_AGAIN" })
-                .unwrap()
-                .add(
-                    "/slide[1]",
-                    NewNode::wire("comment")
-                        .prop(litchi_ops::Key::wire("author"), "Ann")
-                        .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED"),
-                )
-                .unwrap()
-                .file
+            file.set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "SHAPE_CHANGED" },
+            )
+            .unwrap()
+            .add(
+                "/slide[1]",
+                NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "NOTES_ADDED"),
+            )
+            .unwrap()
+            .file
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "SHAPE_AGAIN" },
+            )
+            .unwrap()
+            .add(
+                "/slide[1]",
+                NewNode::wire("comment")
+                    .prop(litchi_ops::Key::wire("author"), "Ann")
+                    .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED"),
+            )
+            .unwrap()
+            .file
         },
         &["SHAPE_AGAIN", "NOTES_ADDED", "COMMENT_ADDED"],
     );
@@ -114,27 +123,33 @@ fn xlsx_comment_and_chart_writes_keep_earlier_cell_edits() {
     check(
         &workbook(),
         |file| {
-            file.set("/Sheet1/A2", props! { litchi_ops::Key::wire("value") => "CELL_CHANGED" })
-                .unwrap()
-                .add(
-                    "/Sheet1",
-                    NewNode::wire("comment")
-                        .prop(litchi_ops::Key::wire("ref"), "B2")
-                        .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED")
-                        .prop(litchi_ops::Key::wire("author"), "Ann"),
-                )
-                .unwrap()
-                .file
-                .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "CELL_AGAIN" })
-                .unwrap()
-                .add(
-                    "/Sheet1",
-                    NewNode::wire("chart")
-                        .prop(litchi_ops::Key::wire("chartType"), "bar")
-                        .prop(litchi_ops::Key::wire("dataRange"), "Sheet1!A1:B2"),
-                )
-                .unwrap()
-                .file
+            file.set(
+                "/Sheet1/A2",
+                props! { litchi_ops::Key::wire("value") => "CELL_CHANGED" },
+            )
+            .unwrap()
+            .add(
+                "/Sheet1",
+                NewNode::wire("comment")
+                    .prop(litchi_ops::Key::wire("ref"), "B2")
+                    .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED")
+                    .prop(litchi_ops::Key::wire("author"), "Ann"),
+            )
+            .unwrap()
+            .file
+            .set(
+                "/Sheet1/A1",
+                props! { litchi_ops::Key::wire("value") => "CELL_AGAIN" },
+            )
+            .unwrap()
+            .add(
+                "/Sheet1",
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("chartType"), "bar")
+                    .prop(litchi_ops::Key::wire("dataRange"), "Sheet1!A1:B2"),
+            )
+            .unwrap()
+            .file
         },
         &["CELL_CHANGED", "CELL_AGAIN", "COMMENT_ADDED"],
     );

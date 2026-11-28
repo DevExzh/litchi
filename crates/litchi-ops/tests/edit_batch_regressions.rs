@@ -40,15 +40,24 @@ mod docx {
     fn hyperlink_targets_change_through_edit_and_batch() {
         let file = with_link();
         let set = file
-            .set(LINK, props! { litchi_ops::Key::wire("url") => "https://example.test/new" })
+            .set(
+                LINK,
+                props! { litchi_ops::Key::wire("url") => "https://example.test/new" },
+            )
             .unwrap();
         let edit = file
-            .edit(|tx| tx.set(LINK, props! { litchi_ops::Key::wire("url") => "https://example.test/new" }))
+            .edit(|tx| {
+                tx.set(
+                    LINK,
+                    props! { litchi_ops::Key::wire("url") => "https://example.test/new" },
+                )
+            })
             .unwrap()
             .into_file();
         let mut item = BatchItem::new("set");
         item.path = Some(LINK.into());
-        item.props = Some(Props::new().with(litchi_ops::Key::wire("url"), "https://example.test/new"));
+        item.props =
+            Some(Props::new().with(litchi_ops::Key::wire("url"), "https://example.test/new"));
         let batch = file.batch([item], BatchMode::Atomic).unwrap().into_file();
         for changed in [&set, &edit, &batch] {
             assert_eq!(url(changed), "https://example.test/new");
@@ -62,7 +71,10 @@ mod docx {
     fn chart_sets_run_in_edit_closures() {
         let file = create(FileFormat::Docx)
             .unwrap()
-            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Lead"))
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Lead"),
+            )
             .unwrap()
             .file
             .add(
@@ -74,10 +86,18 @@ mod docx {
             .unwrap()
             .file;
         let set = file
-            .set("/body/p[1]/chart[1]", props! { litchi_ops::Key::wire("title") => "Sales" })
+            .set(
+                "/body/p[1]/chart[1]",
+                props! { litchi_ops::Key::wire("title") => "Sales" },
+            )
             .unwrap();
         let edit = file
-            .edit(|tx| tx.set("/body/p[1]/chart[1]", props! { litchi_ops::Key::wire("title") => "Sales" }))
+            .edit(|tx| {
+                tx.set(
+                    "/body/p[1]/chart[1]",
+                    props! { litchi_ops::Key::wire("title") => "Sales" },
+                )
+            })
             .unwrap()
             .into_file();
         assert_eq!(edit.to_bytes().unwrap(), set.to_bytes().unwrap());
@@ -101,10 +121,18 @@ mod doc {
         )
         .unwrap();
         let set = file
-            .set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("text") => "Run" })
+            .set(
+                "/body/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("text") => "Run" },
+            )
             .unwrap();
         let edit = file
-            .edit(|tx| tx.set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("text") => "Run" }))
+            .edit(|tx| {
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! { litchi_ops::Key::wire("text") => "Run" },
+                )
+            })
             .unwrap()
             .into_file();
         assert_eq!(edit.to_bytes().unwrap(), set.to_bytes().unwrap());
@@ -174,10 +202,13 @@ mod odf {
             )
             .unwrap();
             let write = || {
-                file.set(path, Props::new().with(litchi_ops::Key::wire(key), "Litchi"))
-                    .unwrap_or_else(|error| panic!("{relative}: {error}"))
-                    .to_bytes()
-                    .unwrap()
+                file.set(
+                    path,
+                    Props::new().with(litchi_ops::Key::wire(key), "Litchi"),
+                )
+                .unwrap_or_else(|error| panic!("{relative}: {error}"))
+                .to_bytes()
+                .unwrap()
             };
             let first = write();
             for _ in 0..4 {

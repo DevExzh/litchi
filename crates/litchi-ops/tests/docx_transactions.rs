@@ -64,10 +64,16 @@ fn sequential_addressing_and_all_five_verbs_match_single_operation_oracle() {
         let original = file.to_bytes().unwrap();
         let commit = file
             .edit(|tx| {
-                let path = tx.add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"))?;
+                let path = tx.add(
+                    "/body",
+                    NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"),
+                )?;
                 assert_eq!(path.to_string(), "/body/p[3]");
                 assert_eq!(tx.get(&path)?.view().text()?.as_deref(), Some("third"));
-                tx.set("/body/p[3]/r[1]", props! {litchi_ops::Key::wire("text") => "last"})?;
+                tx.set(
+                    "/body/p[3]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "last"},
+                )?;
                 tx.move_to(&path, Placement::Start)?;
                 tx.swap("/body/p[1]", "/body/p[2]")?;
                 tx.remove("/body/p[3]")?;
@@ -76,10 +82,16 @@ fn sequential_addressing_and_all_five_verbs_match_single_operation_oracle() {
             })
             .unwrap();
         let oracle = file
-            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"))
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"),
+            )
             .unwrap()
             .file
-            .set("/body/p[3]/r[1]", props! {litchi_ops::Key::wire("text") => "last"})
+            .set(
+                "/body/p[3]/r[1]",
+                props! {litchi_ops::Key::wire("text") => "last"},
+            )
             .unwrap()
             .move_to("/body/p[3]", Placement::Start)
             .unwrap()
@@ -136,7 +148,12 @@ fn replay_accepts_byte_identical_reopens_and_rejects_other_content() {
     for eager in [false, true] {
         let file = open(eager);
         let commit = file
-            .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "new"}))
+            .edit(|tx| {
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "new"},
+                )
+            })
             .unwrap();
         assert_eq!(text(&commit.patch().apply(&open(eager)).unwrap()), "new");
         conflict(commit.patch().apply(commit.file()).unwrap_err());
@@ -178,15 +195,24 @@ fn empty_noop_and_cancelled_edits_preserve_exact_archive_and_identity() {
             .edit(|tx| {
                 tx.set("/body/p[1]/r[1]", Props::new())?;
                 tx.swap("/body/p[1]", "/body/p[1]")?;
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "FIRST_PRIVATE"})
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "FIRST_PRIVATE"},
+                )
             })
             .unwrap();
         assert!(noop.patch().is_noop());
         assert_eq!(noop.diagnostics().operations(), 3);
         let cancel = file
             .edit(|tx| {
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "temporary"})?;
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "FIRST_PRIVATE"})
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "temporary"},
+                )?;
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "FIRST_PRIVATE"},
+                )
             })
             .unwrap();
         assert!(cancel.patch().is_noop());
@@ -219,9 +245,15 @@ fn caught_mutation_failure_poisoning_closure_error_and_panic_roll_back() {
         let file = open(eager);
         let error = file
             .edit(|tx| {
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "staged"})?;
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "staged"},
+                )?;
                 let failure = tx
-                    .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("not-a-property") => true})
+                    .set(
+                        "/body/p[1]/r[1]",
+                        props! {litchi_ops::Key::wire("not-a-property") => true},
+                    )
                     .unwrap_err();
                 assert_eq!(failure.item(), Some(1));
                 let next = tx.remove("/body/p[1]").unwrap_err();
@@ -259,7 +291,10 @@ fn read_errors_can_be_handled_without_poisoning_mutations() {
     let result = file
         .edit(|tx| {
             assert!(tx.get("/body/p[99]").is_err());
-            tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "new"})
+            tx.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => "new"},
+            )
         })
         .unwrap();
     assert_eq!(text(result.file()), "new");
@@ -296,7 +331,10 @@ fn operation_and_retention_bounds_are_typed_and_discard_candidates() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |tx| {
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "new"})?;
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "new"},
+                )?;
                 tx.remove("/body/p[2]")
             },
         )
@@ -435,18 +473,29 @@ fn signature_authorization_is_bound_and_inverse_never_restores_signatures() {
         assert_eq!(replayed_leaf.to_bytes().unwrap(), SIGNED);
         let original_text = text(&signed_inner);
         let setter_noop = signed_outer
-            .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => original_text.clone()}))
+            .edit(|tx| {
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => original_text.clone()},
+                )
+            })
             .unwrap_or_else(|error| panic!("setter no-op: {error}; leaf={:?}", error.leaf()));
         assert!(setter_noop.patch().is_noop());
         assert!(setter_noop.file().is_signed());
         assert_eq!(setter_noop.file().to_bytes().unwrap(), SIGNED);
         let leaf_setter_noop = signed_inner
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => original_text.clone()})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => original_text.clone()},
+            )
             .unwrap_or_else(|error| panic!("leaf setter no-op: {error}; leaf={:?}", error.leaf()));
         assert!(leaf_setter_noop.is_signed());
         assert_eq!(leaf_setter_noop.to_bytes().unwrap(), SIGNED);
         let facade_setter_noop = signed_outer
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => original_text})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => original_text},
+            )
             .unwrap_or_else(|error| {
                 panic!("facade setter no-op: {error}; leaf={:?}", error.leaf())
             });
@@ -454,28 +503,40 @@ fn signature_authorization_is_bound_and_inverse_never_restores_signatures() {
         assert_eq!(facade_setter_noop.to_bytes().unwrap(), SIGNED);
         assert_eq!(
             signed_inner
-                .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "blocked"}))
+                .edit(|tx| tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "blocked"}
+                ))
                 .unwrap_err()
                 .code(),
             Code::DocumentProtected
         );
         assert_eq!(
             signed_outer
-                .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "blocked"}))
+                .edit(|tx| tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "blocked"}
+                ))
                 .unwrap_err()
                 .code(),
             Code::DocumentProtected
         );
         assert_eq!(
             signed_inner
-                .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "blocked"})
+                .set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "blocked"}
+                )
                 .unwrap_err()
                 .code(),
             Code::DocumentProtected
         );
         assert_eq!(
             signed_outer
-                .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "blocked"})
+                .set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "blocked"}
+                )
                 .unwrap_err()
                 .code(),
             Code::DocumentProtected
@@ -483,7 +544,12 @@ fn signature_authorization_is_bound_and_inverse_never_restores_signatures() {
         let unsigned = signed.unsign();
         let baseline = unsigned.to_bytes().unwrap();
         let commit = unsigned
-            .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "unsigned edit"}))
+            .edit(|tx| {
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "unsigned edit"},
+                )
+            })
             .unwrap();
         assert_eq!(
             commit.patch().apply(&signed_inner).unwrap_err().code(),
@@ -559,7 +625,12 @@ fn source_guards_survive_signature_removal_promotion_to_eager_owner() {
     let unsigned = signed.unsign();
     let noop = unsigned.edit(|_| Ok(())).unwrap();
     let commit = unsigned
-        .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "unsigned edit"}))
+        .edit(|tx| {
+            tx.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => "unsigned edit"},
+            )
+        })
         .unwrap();
     std::fs::write(&path, b"changed physical source").unwrap();
     assert_eq!(
@@ -613,9 +684,15 @@ fn unsigned_noop_and_cancelled_transactions_keep_the_logical_unsigned_baseline()
             let commit = file
                 .edit(|tx| {
                     if cancel {
-                        tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "temporary"})?;
+                        tx.set(
+                            "/body/p[1]/r[1]",
+                            props! {litchi_ops::Key::wire("text") => "temporary"},
+                        )?;
                     }
-                    tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => original_text.as_str()})
+                    tx.set(
+                        "/body/p[1]/r[1]",
+                        props! {litchi_ops::Key::wire("text") => original_text.as_str()},
+                    )
                 })
                 .unwrap();
             assert!(!commit.diagnostics().changed());
@@ -645,7 +722,12 @@ fn replay_preserves_origin_for_both_endpoints() {
     let file =
         litchi_ops::open_with(&path, &OpenOptions::new().source_mode(SourceMode::Eager)).unwrap();
     let commit = file
-        .edit(|tx| tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "new"}))
+        .edit(|tx| {
+            tx.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => "new"},
+            )
+        })
         .unwrap();
     let forward = commit.patch().apply(&file).unwrap();
     let inverse = commit.patch().inverse().apply(&forward).unwrap();
@@ -729,14 +811,20 @@ fn closure_formatting_coalesces_typed_targets_and_preserves_exact_inverse() {
             .edit(|tx| {
                 tx.set(&path, props! {litchi_ops::Key::wire("bold") => true})?;
                 tx.set(&path, props! {litchi_ops::Key::wire("bold") => true})?;
-                tx.set("/body/p[2]", props! {litchi_ops::Key::wire("align") => "center"})?;
+                tx.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("align") => "center"},
+                )?;
                 tx.set(&path, props! {litchi_ops::Key::wire("italic") => true})
             })
             .unwrap();
         let oracle = file
             .set(&path, props! {litchi_ops::Key::wire("bold")=>true})
             .unwrap()
-            .set("/body/p[2]", props! {litchi_ops::Key::wire("align")=>"center"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("align")=>"center"},
+            )
             .unwrap()
             .set(&path, props! {litchi_ops::Key::wire("italic")=>true})
             .unwrap();
@@ -765,7 +853,10 @@ fn closure_reads_publish_pending_formatting_and_structural_barriers_readdress() 
         let file = open(eager);
         let commit = file
             .edit(|tx| {
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})?;
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("bold")=>true},
+                )?;
                 assert!(
                     tx.get("/body/p[1]/r[1]")?
                         .view()
@@ -773,19 +864,34 @@ fn closure_reads_publish_pending_formatting_and_structural_barriers_readdress() 
                         .any(|p| p.key() == "bold" && p.to_string() == "true")
                 );
                 assert!(tx.find("/body/p[9]")?.is_none());
-                tx.set("/body/p[2]", props! {litchi_ops::Key::wire("align")=>"center"})?;
+                tx.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("align")=>"center"},
+                )?;
                 tx.remove("/body/p[1]")?;
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("italic")=>true})
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("italic")=>true},
+                )
             })
             .unwrap();
         let oracle = file
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("bold")=>true},
+            )
             .unwrap()
-            .set("/body/p[2]", props! {litchi_ops::Key::wire("align")=>"center"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("align")=>"center"},
+            )
             .unwrap()
             .remove("/body/p[1]")
             .unwrap()
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("italic")=>true})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("italic")=>true},
+            )
             .unwrap();
         assert_eq!(commit.diagnostics().commits(), 4);
         assert_eq!(
@@ -800,14 +906,22 @@ fn pending_formatting_is_poisoned_by_caught_input_errors_and_operation_limits() 
     let file = open(false);
     let error = file
         .edit(|tx| {
-            tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})?;
-            let first = tx.set("/body/p[1]/r[1]", props::wire_entries(&["malformed"][..])).unwrap_err();
+            tx.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("bold")=>true},
+            )?;
+            let first = tx
+                .set("/body/p[1]/r[1]", props::wire_entries(&["malformed"][..]))
+                .unwrap_err();
             assert_eq!(first.item(), Some(1));
             assert_eq!(tx.get("/body/p[1]").unwrap_err().code(), first.code());
             assert_eq!(
-                tx.set("/body/p[2]", props! {litchi_ops::Key::wire("align")=>"center"})
-                    .unwrap_err()
-                    .item(),
+                tx.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("align")=>"center"}
+                )
+                .unwrap_err()
+                .item(),
                 Some(1)
             );
             Ok(())
@@ -824,9 +938,14 @@ fn pending_formatting_is_poisoned_by_caught_input_errors_and_operation_limits() 
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |tx| {
-                tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})?;
+                tx.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("bold")=>true},
+                )?;
                 assert_eq!(
-                    tx.set("bad[", props! {litchi_ops::Key::wire("unknown")=>true}).unwrap_err().code(),
+                    tx.set("bad[", props! {litchi_ops::Key::wire("unknown")=>true})
+                        .unwrap_err()
+                        .code(),
                     Code::LimitExceeded
                 );
                 Ok(())
@@ -840,7 +959,10 @@ fn pending_formatting_is_poisoned_by_caught_input_errors_and_operation_limits() 
 #[test]
 fn closure_group_retention_is_bounded_and_cancellation_keeps_exact_baseline() {
     let file = open(true)
-        .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>false})
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("bold")=>false},
+        )
         .unwrap();
     let original = file.to_bytes().unwrap();
     let limits = SemanticLimits::builder()
@@ -853,7 +975,10 @@ fn closure_group_retention_is_bounded_and_cancellation_keeps_exact_baseline() {
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |tx| {
                 for index in 0..100 {
-                    tx.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>index % 2 == 0})?;
+                    tx.set(
+                        "/body/p[1]/r[1]",
+                        props! {litchi_ops::Key::wire("bold")=>index % 2 == 0},
+                    )?;
                 }
                 Ok(())
             },
@@ -872,14 +997,26 @@ fn closure_selectors_observe_pending_formatting_before_matching() {
         let file = open(eager);
         let commit = file
             .edit(|tx| {
-                tx.set("/body/p[1]", props! {litchi_ops::Key::wire("align")=>"center"})?;
-                tx.set("/body/p[align=center]", props! {litchi_ops::Key::wire("style")=>"Heading1"})
+                tx.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("align")=>"center"},
+                )?;
+                tx.set(
+                    "/body/p[align=center]",
+                    props! {litchi_ops::Key::wire("style")=>"Heading1"},
+                )
             })
             .unwrap();
         let oracle = file
-            .set("/body/p[1]", props! {litchi_ops::Key::wire("align")=>"center"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align")=>"center"},
+            )
             .unwrap()
-            .set("/body/p[align=center]", props! {litchi_ops::Key::wire("style")=>"Heading1"})
+            .set(
+                "/body/p[align=center]",
+                props! {litchi_ops::Key::wire("style")=>"Heading1"},
+            )
             .unwrap();
         assert_eq!(commit.diagnostics().commits(), 2);
         assert_eq!(
@@ -895,7 +1032,10 @@ fn native_paragraph_text_controls_preserve_slots_and_inverse() {
         let file = open(eager);
         let commit = file
             .edit(|edit| {
-                edit.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "first\tline\nsecond" })?;
+                edit.set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "first\tline\nsecond" },
+                )?;
                 Ok(())
             })
             .unwrap();
@@ -907,7 +1047,12 @@ fn native_paragraph_text_controls_preserve_slots_and_inverse() {
         assert_eq!(paragraphs[0].runs().unwrap().len(), 2);
         let repeat = commit
             .file()
-            .edit(|edit| edit.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "first\tline\nsecond" }))
+            .edit(|edit| {
+                edit.set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "first\tline\nsecond" },
+                )
+            })
             .unwrap();
         assert!(!repeat.diagnostics().changed());
         assert_eq!(repeat.file().to_bytes().unwrap(), bytes_after);
@@ -925,7 +1070,10 @@ fn native_paragraph_text_controls_preserve_slots_and_inverse() {
             assert!(
                 commit
                     .file()
-                    .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => invalid })
+                    .set(
+                        "/body/p[1]",
+                        props! { litchi_ops::Key::wire("text") => invalid }
+                    )
                     .is_err()
             );
         }

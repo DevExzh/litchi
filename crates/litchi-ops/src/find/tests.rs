@@ -236,19 +236,27 @@ fn spec(props: Props<'_>) -> crate::Result<Spec<'_>> {
 #[test]
 fn admission_follows_officecli() {
     assert!(requested(&Props::new().with(crate::Key::wire("FIND"), "x")));
-    assert!(!requested(&Props::new().with(crate::Key::wire("replace"), "x")));
-    let props = Props::new().with(crate::Key::wire("find"), "a").with(crate::Key::wire("replace"), "b");
+    assert!(!requested(
+        &Props::new().with(crate::Key::wire("replace"), "x")
+    ));
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("replace"), "b");
     let admitted = spec(props.clone()).unwrap();
     assert_eq!(admitted.replacement(), Some("b"));
     assert!(!admitted.formats());
-    let props = Props::new().with(crate::Key::wire("find"), "a").with(crate::Key::wire("bold"), true);
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("bold"), true);
     assert!(spec(props.clone()).unwrap().formats());
     // A bare find does nothing: OfficeCLI refuses it.
     let error = spec(Props::new().with(crate::Key::wire("find"), "a")).unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     assert_eq!(error.property(), Some("replace"));
     // An empty replacement deletes.
-    let props = Props::new().with(crate::Key::wire("find"), "a").with(crate::Key::wire("replace"), "");
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("replace"), "");
     assert_eq!(spec(props.clone()).unwrap().replacement(), Some(""));
 }
 
@@ -256,15 +264,21 @@ fn admission_follows_officecli() {
 fn admission_refusals() {
     let codes = [
         (
-            Props::new().with(crate::Key::wire("find"), "").with(crate::Key::wire("replace"), "b"),
+            Props::new()
+                .with(crate::Key::wire("find"), "")
+                .with(crate::Key::wire("replace"), "b"),
             Code::InvalidValue,
         ),
         (
-            Props::new().with(crate::Key::wire("find"), "a\tb").with(crate::Key::wire("replace"), "b"),
+            Props::new()
+                .with(crate::Key::wire("find"), "a\tb")
+                .with(crate::Key::wire("replace"), "b"),
             Code::InvalidValue,
         ),
         (
-            Props::new().with(crate::Key::wire("find"), "a").with(crate::Key::wire("replace"), "b\nc"),
+            Props::new()
+                .with(crate::Key::wire("find"), "a")
+                .with(crate::Key::wire("replace"), "b\nc"),
             Code::InvalidValue,
         ),
         (
@@ -282,7 +296,9 @@ fn admission_refusals() {
             Code::UnsupportedCapability,
         ),
         (
-            Props::new().with(crate::Key::wire("find"), r#"r"\d+""#).with(crate::Key::wire("replace"), "b"),
+            Props::new()
+                .with(crate::Key::wire("find"), r#"r"\d+""#)
+                .with(crate::Key::wire("replace"), "b"),
             Code::UnsupportedCapability,
         ),
         (
@@ -293,12 +309,17 @@ fn admission_refusals() {
             Code::InvalidValue,
         ),
         (
-            Props::new().with(crate::Key::wire("find"), true).with(crate::Key::wire("replace"), "b"),
+            Props::new()
+                .with(crate::Key::wire("find"), true)
+                .with(crate::Key::wire("replace"), "b"),
             Code::InvalidValue,
         ),
         (
             Props::new()
-                .with(crate::Key::wire("find"), "a".repeat(super::MAX_TEXT_BYTES + 1))
+                .with(
+                    crate::Key::wire("find"),
+                    "a".repeat(super::MAX_TEXT_BYTES + 1),
+                )
                 .with(crate::Key::wire("replace"), "b"),
             Code::LimitExceeded,
         ),

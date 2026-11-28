@@ -148,7 +148,10 @@ fn run_removal_limits_include_retained_before_text_prior_to_native_allocation() 
                     if remove {
                         edit.remove("/body/p[1]/r[1]")
                     } else {
-                        edit.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"x"})
+                        edit.set(
+                            "/body/p[1]/r[1]",
+                            props! {litchi_ops::Key::wire("text")=>"x"},
+                        )
                     }
                 },
             )
@@ -165,7 +168,12 @@ fn run_removal_limits_include_retained_before_text_prior_to_native_allocation() 
     source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true}),
+            |edit| {
+                edit.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("bold")=>true},
+                )
+            },
         )
         .unwrap();
     assert_eq!(source.to_bytes().unwrap(), bytes);

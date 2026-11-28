@@ -292,7 +292,10 @@ fn created_workbook_accepts_its_first_text_cell() {
     let original = litchi_ops::create(FileFormat::Xls).expect("create XLS");
     let before = original.to_bytes().expect("publish empty workbook");
     let updated = original
-        .set(A1, props! { litchi_ops::Key::wire("value") => "first text" })
+        .set(
+            A1,
+            props! { litchi_ops::Key::wire("value") => "first text" },
+        )
         .expect("insert first text");
     assert_eq!(cell_text(&updated, A1).as_deref(), Some("first text"));
     assert_eq!(
@@ -309,11 +312,17 @@ fn missing_cells_insert_and_clear_for_source_and_eager_owners() {
         let original = open_owner(&fixture(), eager);
         let before = original.to_bytes().expect("publish original owner");
         let inserted = original
-            .set("/sheet[1]/D4", props! { litchi_ops::Key::wire("value") => 11 })
+            .set(
+                "/sheet[1]/D4",
+                props! { litchi_ops::Key::wire("value") => 11 },
+            )
             .expect("insert missing cell");
         assert_eq!(cell_text(&inserted, "/sheet[1]/D4").as_deref(), Some("11"));
         let cleared = inserted
-            .set("/sheet[1]/D4", props! { litchi_ops::Key::wire("clear") => true })
+            .set(
+                "/sheet[1]/D4",
+                props! { litchi_ops::Key::wire("clear") => true },
+            )
             .expect("clear inserted cell");
         assert_eq!(cell_text(&cleared, "/sheet[1]/D4").as_deref(), Some(""));
         assert_eq!(
@@ -330,7 +339,10 @@ fn null_value_and_clear_are_explicit_blank_operations() {
         let original = open_owner(&fixture(), eager);
         let before = original.to_bytes().expect("publish original owner");
         let cleared = original
-            .set(A1, Props::new().with(litchi_ops::Key::wire("value"), PropValue::Null))
+            .set(
+                A1,
+                Props::new().with(litchi_ops::Key::wire("value"), PropValue::Null),
+            )
             .expect("null clears text")
             .set(B1, props! { litchi_ops::Key::wire("clear") => true })
             .expect("clear clears number");
@@ -409,8 +421,14 @@ fn formula_scalar_set_and_clear_are_refused_without_losing_cached_formula() {
         let cached_type = cell_property(&original, FORMULA_B1, "type");
 
         for (key, properties) in [
-            ("value", Props::new().with(litchi_ops::Key::wire("value"), "replacement")),
-            ("clear", Props::new().with(litchi_ops::Key::wire("clear"), true)),
+            (
+                "value",
+                Props::new().with(litchi_ops::Key::wire("value"), "replacement"),
+            ),
+            (
+                "clear",
+                Props::new().with(litchi_ops::Key::wire("clear"), true),
+            ),
         ] {
             let error = original
                 .set(FORMULA_B1, properties)
@@ -435,13 +453,19 @@ fn scalar_type_replacements_retain_the_native_cell_style() {
         let style = native_cell_style(&before, 0, 0).expect("styled source cell");
 
         let number = original
-            .set(A1, Props::new().with(litchi_ops::Key::wire("value"), PropValue::Number(17.25)))
+            .set(
+                A1,
+                Props::new().with(litchi_ops::Key::wire("value"), PropValue::Number(17.25)),
+            )
             .expect("number replacement");
         let number_bytes = number.to_bytes().expect("publish number replacement");
         assert_eq!(native_cell_style(&number_bytes, 0, 0), Some(style));
 
         let text = number
-            .set(A1, Props::new().with(litchi_ops::Key::wire("value"), "styled text"))
+            .set(
+                A1,
+                Props::new().with(litchi_ops::Key::wire("value"), "styled text"),
+            )
             .unwrap_or_else(|error| {
                 panic!(
                     "text replacement: {error}; source={:?}",
@@ -508,7 +532,10 @@ fn worksheet_name_writes_and_queries_preserve_other_tabs() {
         let original = open_owner(&fixture(), eager);
         let before = original.to_bytes().expect("publish original owner");
         let renamed = original
-            .set("/sheet[1]", props! { litchi_ops::Key::wire("name") => "Input" })
+            .set(
+                "/sheet[1]",
+                props! { litchi_ops::Key::wire("name") => "Input" },
+            )
             .expect("rename worksheet");
         assert_eq!(
             sheet_property(&renamed, "/sheet[1]", "name").as_deref(),
@@ -535,7 +562,10 @@ fn ranges_cover_existing_and_missing_cells_on_one_worksheet() {
         let original = open_owner(&fixture(), eager);
         let before = original.to_bytes().expect("publish original owner");
         let updated = original
-            .set("Data!A1:C2", props! { litchi_ops::Key::wire("value") => "range" })
+            .set(
+                "Data!A1:C2",
+                props! { litchi_ops::Key::wire("value") => "range" },
+            )
             .expect("set worksheet range");
         for path in [A1, B1, C1, A2, B2, "/sheet[1]/C2"] {
             assert_eq!(
@@ -563,7 +593,12 @@ fn workbook_query_fanout_edits_all_stored_cells_atomically() {
         assert_eq!(matches.len(), 7);
 
         let commit = original
-            .edit(|transaction| transaction.set(selector.clone(), props! { litchi_ops::Key::wire("value") => "query" }))
+            .edit(|transaction| {
+                transaction.set(
+                    selector.clone(),
+                    props! { litchi_ops::Key::wire("value") => "query" },
+                )
+            })
             .expect("edit query matches");
         assert!(commit.diagnostics().changed());
         assert_eq!(commit.diagnostics().operations(), 1);
@@ -630,9 +665,18 @@ fn atomic_and_best_effort_batches_keep_item_attribution_and_rollback() {
         let atomic = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "atomic")),
-                    batch_set(A2, Props::new().with(litchi_ops::Key::wire("unsupported"), true)),
-                    batch_set(SECOND_A1, Props::new().with(litchi_ops::Key::wire("value"), "suffix")),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "atomic"),
+                    ),
+                    batch_set(
+                        A2,
+                        Props::new().with(litchi_ops::Key::wire("unsupported"), true),
+                    ),
+                    batch_set(
+                        SECOND_A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "suffix"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -644,9 +688,18 @@ fn atomic_and_best_effort_batches_keep_item_attribution_and_rollback() {
         let best_effort = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "best")),
-                    batch_set(A2, Props::new().with(litchi_ops::Key::wire("unsupported"), true)),
-                    batch_set(SECOND_A1, Props::new().with(litchi_ops::Key::wire("value"), "suffix")),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "best"),
+                    ),
+                    batch_set(
+                        A2,
+                        Props::new().with(litchi_ops::Key::wire("unsupported"), true),
+                    ),
+                    batch_set(
+                        SECOND_A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "suffix"),
+                    ),
                 ],
                 BatchMode::BestEffort,
             )
@@ -694,7 +747,12 @@ fn target_staged_and_snapshot_limits_fail_atomically() {
     let expanded = original
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(expanded_limits),
-            |transaction| transaction.set("Data!A1:C2", props! { litchi_ops::Key::wire("value") => "too many" }),
+            |transaction| {
+                transaction.set(
+                    "Data!A1:C2",
+                    props! { litchi_ops::Key::wire("value") => "too many" },
+                )
+            },
         )
         .expect_err("range exceeds expanded-target limit");
     assert_eq!(expanded.code(), Code::LimitExceeded);
@@ -713,7 +771,9 @@ fn target_staged_and_snapshot_limits_fail_atomically() {
     let staged = original
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(staged_limits),
-            |transaction| transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" }),
+            |transaction| {
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" })
+            },
         )
         .expect_err("staged payload exceeds bound");
     assert_eq!(staged.code(), Code::LimitExceeded);
@@ -723,7 +783,9 @@ fn target_staged_and_snapshot_limits_fail_atomically() {
     );
 
     let probe = original
-        .edit(|transaction| transaction.set(A1, props! { litchi_ops::Key::wire("value") => "snapshot" }))
+        .edit(|transaction| {
+            transaction.set(A1, props! { litchi_ops::Key::wire("value") => "snapshot" })
+        })
         .expect("measure snapshot charge");
     let charge = probe.diagnostics().snapshot_bytes();
     assert!(charge > 0);
@@ -735,7 +797,9 @@ fn target_staged_and_snapshot_limits_fail_atomically() {
     let snapshot = original
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(snapshot_limits),
-            |transaction| transaction.set(A1, props! { litchi_ops::Key::wire("value") => "snapshot" }),
+            |transaction| {
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "snapshot" })
+            },
         )
         .expect_err("snapshot charge exceeds bound");
     assert_eq!(snapshot.code(), Code::LimitExceeded);
@@ -782,7 +846,10 @@ fn saved_cell_write_reopens_and_preserves_origin_for_source_and_eager_routes() {
         )
         .expect("open origin XLS");
         path_owner
-            .set(A1, props! { litchi_ops::Key::wire("value") => "origin saved" })
+            .set(
+                A1,
+                props! { litchi_ops::Key::wire("value") => "origin saved" },
+            )
             .expect("edit origin XLS")
             .save()
             .expect("save origin XLS");
@@ -803,7 +870,10 @@ fn stale_source_is_refused_without_clobbering_destination() {
 
     assert_eq!(
         stale
-            .set(A1, props! { litchi_ops::Key::wire("value") => "must refuse" })
+            .set(
+                A1,
+                props! { litchi_ops::Key::wire("value") => "must refuse" }
+            )
             .expect_err("stale XLS edit")
             .code(),
         Code::IoError
@@ -831,7 +901,10 @@ fn signed_xls_refuses_writes_until_explicit_unsign() {
     assert_eq!(signed.to_bytes().expect("publish signed XLS"), bytes);
     assert_eq!(
         signed
-            .set(A1, props! { litchi_ops::Key::wire("value") => "must refuse" })
+            .set(
+                A1,
+                props! { litchi_ops::Key::wire("value") => "must refuse" }
+            )
             .expect_err("signed XLS edit")
             .code(),
         Code::DocumentProtected
@@ -871,7 +944,10 @@ fn unlocked_encrypted_xls_refuses_plain_writes_and_publication() {
     );
     assert_eq!(
         unlocked
-            .set("/Secret/A1", props! { litchi_ops::Key::wire("value") => "must refuse" })
+            .set(
+                "/Secret/A1",
+                props! { litchi_ops::Key::wire("value") => "must refuse" }
+            )
             .expect_err("encrypted XLS edit")
             .code(),
         Code::DocumentProtected
@@ -937,7 +1013,15 @@ fn xls_creation_and_write_capability_are_advertised() {
     let cell = capabilities
         .element(litchi_ops::ElementKind::Cell)
         .expect("cell capability");
-    assert!(cell.property(litchi_ops::Key::wire("value")).expect("value property").set());
-    assert!(cell.property(litchi_ops::Key::wire("clear")).expect("clear property").set());
+    assert!(
+        cell.property(litchi_ops::Key::wire("value"))
+            .expect("value property")
+            .set()
+    );
+    assert!(
+        cell.property(litchi_ops::Key::wire("clear"))
+            .expect("clear property")
+            .set()
+    );
     assert!(cell.operations().remove);
 }

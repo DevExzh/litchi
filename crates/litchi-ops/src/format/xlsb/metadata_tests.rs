@@ -58,7 +58,10 @@ fn a_source_backed_set_publishes_over_the_source_without_materializing() {
 
     // A later workbook edit materializes the revised parts, not the source.
     let celled = edited
-        .set("/Sheet1/A1", props! { crate::Key::wire("value") => "after" })
+        .set(
+            "/Sheet1/A1",
+            props! { crate::Key::wire("value") => "after" },
+        )
         .expect("cell set");
     let reopened = crate::open_bytes(celled.to_bytes().expect("bytes")).expect("reopen");
     assert_eq!(title(&reopened).as_deref(), Some("Quarterly"));
@@ -75,7 +78,10 @@ fn a_source_backed_set_publishes_over_the_source_without_materializing() {
 
     // A second metadata set composes over the source.
     let twice = edited
-        .set("/metadata", props! { crate::Key::wire("subject") => "Plans" })
+        .set(
+            "/metadata",
+            props! { crate::Key::wire("subject") => "Plans" },
+        )
         .expect("second set");
     assert!(xlsb(&twice).is_source_backed());
     let reopened = crate::open_bytes(twice.to_bytes().expect("bytes")).expect("reopen");
@@ -108,7 +114,10 @@ fn source_backed_metadata_sets_replay_and_invert_in_transactions() {
     let file = crate::open_bytes(fixture()).expect("open");
     let commit = file
         .edit(|tx| {
-            tx.set("/metadata", props! { crate::Key::wire("title") => "In transaction" })?;
+            tx.set(
+                "/metadata",
+                props! { crate::Key::wire("title") => "In transaction" },
+            )?;
             tx.set("/Sheet1/B2", props! { crate::Key::wire("value") => 7 })?;
             Ok(())
         })
@@ -135,7 +144,10 @@ fn source_backed_metadata_sets_replay_and_invert_in_transactions() {
 fn a_source_backed_set_rejects_unstorable_fields_and_changes_nothing() {
     let file = crate::open_bytes(fixture()).expect("open");
     let error = file
-        .set("/metadata", props! { crate::Key::wire("contentType") => "text/plain" })
+        .set(
+            "/metadata",
+            props! { crate::Key::wire("contentType") => "text/plain" },
+        )
         .expect_err("unstorable");
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property(), Some("content_type"));

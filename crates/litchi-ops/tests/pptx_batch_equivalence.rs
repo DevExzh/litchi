@@ -367,7 +367,8 @@ fn signed_edit_resolves_a_later_invalid_path_after_staging() {
 
         let mut first = BatchItem::new("set");
         first.path = Some("/slide[1]/shape[1]".into());
-        first.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "signed batch changed"));
+        first.props =
+            Some(Props::new().with(litchi_ops::Key::wire("text"), "signed batch changed"));
         let mut second = BatchItem::new("set");
         second.path = Some("/slide[1]/notes/paragraph[1]".into());
         second.props = Some(Props::new().with(litchi_ops::Key::wire("align"), "left"));
@@ -418,7 +419,10 @@ fn deck() -> Vec<u8> {
         litchi_ops::open_bytes_with(base, &OpenOptions::new().source_mode(SourceMode::Eager))
             .expect("open");
     let mut file = file
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .expect("slide")
         .file;
     file = file
@@ -432,7 +436,10 @@ fn deck() -> Vec<u8> {
         .expect("table")
         .file;
     file = file
-        .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "n1"))
+        .add(
+            "/slide[1]",
+            NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "n1"),
+        )
         .expect("notes")
         .file;
     for text in ["n2", "n3"] {

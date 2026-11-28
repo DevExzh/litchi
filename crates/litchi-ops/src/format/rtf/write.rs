@@ -1571,7 +1571,9 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
         })
     });
     let text = text.transpose()?;
-    let alignment = props.get(crate::Key::wire("align")).map(|value| paragraph_alignment(value));
+    let alignment = props
+        .get(crate::Key::wire("align"))
+        .map(|value| paragraph_alignment(value));
     let alignment = alignment.transpose()?;
 
     let mut layout = ParagraphLayoutPatch::new();

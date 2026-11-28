@@ -231,7 +231,10 @@ fn a_mathtype_object_is_added_after_the_slides_equations() {
         let copy = read
             .add(
                 "/slide[1]",
-                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), prop(&read, path, "mtef").unwrap()),
+                NewNode::wire("equation").prop(
+                    litchi_ops::Key::wire("mtef"),
+                    prop(&read, path, "mtef").unwrap(),
+                ),
             )
             .unwrap();
         assert_eq!(copy.path.to_string(), "/slide[1]/equation[3]");
@@ -248,7 +251,10 @@ fn an_ole_equation_is_replaced_keeping_its_kind() {
     for file in owners(FIXTURE) {
         let path = "/slide[1]/equation[1]";
         let changed = file
-            .set(path, props! { litchi_ops::Key::wire("latex") => r"\frac{a}{b}" })
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("latex") => r"\frac{a}{b}" },
+            )
             .unwrap();
         let bytes = changed.to_bytes().unwrap();
         let read = litchi_ops::open_bytes(bytes.clone()).unwrap();
@@ -268,12 +274,17 @@ fn an_ole_equation_is_replaced_keeping_its_kind() {
 
         // OMML and raw MTEF replace it too.
         let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>k</m:t></m:r></m:oMath>"#;
-        let changed = read.set(path, props! { litchi_ops::Key::wire("omml") => omml }).unwrap();
+        let changed = read
+            .set(path, props! { litchi_ops::Key::wire("omml") => omml })
+            .unwrap();
         assert_eq!(prop(&changed, path, "latex").as_deref(), Some("k"));
         assert_eq!(prop(&changed, path, "omml"), None);
         let mtef = prop(&file, path, "mtef").unwrap();
         let changed = changed
-            .set(path, props! { litchi_ops::Key::wire("mtef") => mtef.as_str() })
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("mtef") => mtef.as_str() },
+            )
             .unwrap();
         assert_eq!(prop(&changed, path, "mtef").as_deref(), Some(mtef.as_str()));
         assert_eq!(prop(&changed, path, "latex"), prop(&file, path, "latex"));
@@ -363,20 +374,32 @@ fn bad_ole_equation_writes_are_typed_and_leave_the_input_intact() {
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
         assert!(
-            file.add("/slide[1]", NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "AAAA"))
-                .is_err()
+            file.add(
+                "/slide[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "AAAA")
+            )
+            .is_err()
         );
         assert!(
-            file.set(path, props! { litchi_ops::Key::wire("progId") => "Equation.DSMT4" })
+            file.set(
+                path,
+                props! { litchi_ops::Key::wire("progId") => "Equation.DSMT4" }
+            )
+            .is_err()
+        );
+        assert!(
+            file.set(path, props! { litchi_ops::Key::wire("latex") => r"\frac{" })
                 .is_err()
         );
-        assert!(file.set(path, props! { litchi_ops::Key::wire("latex") => r"\frac{" }).is_err());
         assert_eq!(file.to_bytes().unwrap(), before);
     }
     // MTEF does not belong to an Office Math equation.
     for file in owners(HANDOUT) {
         let error = file
-            .set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("mtef") => "AAAA" })
+            .set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("mtef") => "AAAA" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(prop(&file, "/slide[2]/equation[1]", "progId"), None);
@@ -412,10 +435,16 @@ fn capabilities_report_ole_equation_properties() {
         .elements()
         .find(|element| element.name() == "equation")
         .expect("equation element");
-    let mtef = equation.property(litchi_ops::Key::wire("mtef")).expect("mtef");
+    let mtef = equation
+        .property(litchi_ops::Key::wire("mtef"))
+        .expect("mtef");
     assert!(mtef.get() && mtef.set() && mtef.add());
-    let prog_id = equation.property(litchi_ops::Key::wire("progId")).expect("progId");
+    let prog_id = equation
+        .property(litchi_ops::Key::wire("progId"))
+        .expect("progId");
     assert!(prog_id.get() && !prog_id.set() && prog_id.add());
-    let error = equation.property(litchi_ops::Key::wire("error")).expect("error");
+    let error = equation
+        .property(litchi_ops::Key::wire("error"))
+        .expect("error");
     assert!(error.get() && !error.set() && !error.add());
 }

@@ -107,13 +107,21 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
         return match key {
             "text" => Props::new().with(litchi_ops::Key::wire(key), "added paragraph"),
             // `styleId` and `styleName` write the style too.
-            "style" | "styleId" | "styleName" => Props::new().with(litchi_ops::Key::wire(key), "Title"),
+            "style" | "styleId" | "styleName" => {
+                Props::new().with(litchi_ops::Key::wire(key), "Title")
+            },
             "align" => Props::new().with(litchi_ops::Key::wire(key), "right"),
-            "spaceBefore" | "spaceAfter" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6)),
+            "spaceBefore" | "spaceAfter" => {
+                Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6))
+            },
             "lineSpacing" => Props::new().with(litchi_ops::Key::wire(key), "1.15x"),
             "lineRule" => Props::new().with(litchi_ops::Key::wire(key), "exact"),
-            "spaceBeforeLines" | "spaceAfterLines" => Props::new().with(litchi_ops::Key::wire(key), 1),
-            "spaceBeforeAuto" | "spaceAfterAuto" => Props::new().with(litchi_ops::Key::wire(key), true),
+            "spaceBeforeLines" | "spaceAfterLines" => {
+                Props::new().with(litchi_ops::Key::wire(key), 1)
+            },
+            "spaceBeforeAuto" | "spaceAfterAuto" => {
+                Props::new().with(litchi_ops::Key::wire(key), true)
+            },
             "firstLineIndent" | "hangingIndent" | "indent" | "rightIndent" => {
                 Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
             },
@@ -152,16 +160,24 @@ fn sample_run_props(key: &'static str) -> Props<'static> {
             Props::new().with(litchi_ops::Key::wire(key), "minorAscii")
         },
         "font.hint" => Props::new().with(litchi_ops::Key::wire(key), "default"),
-        "lang.latin" | "lang.ea" | "lang.cs" => Props::new().with(litchi_ops::Key::wire(key), "en-US"),
-        "size" | "size.cs" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(14)),
+        "lang.latin" | "lang.ea" | "lang.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), "en-US")
+        },
+        "size" | "size.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(14))
+        },
         "bold" | "italic" | "bold.cs" | "italic.cs" | "strike" | "caps" | "smallcaps"
         | "dstrike" | "vanish" | "outline" | "shadow" | "emboss" | "imprint" | "noproof"
         | "superscript" | "subscript" => Props::new().with(litchi_ops::Key::wire(key), true),
-        "color" | "underline.color" => Props::new().with(litchi_ops::Key::wire(key), Color::rgb(0x1F, 0x4E, 0x79)),
+        "color" | "underline.color" => {
+            Props::new().with(litchi_ops::Key::wire(key), Color::rgb(0x1F, 0x4E, 0x79))
+        },
         "underline" => Props::new().with(litchi_ops::Key::wire(key), "single"),
         "highlight" => Props::new().with(litchi_ops::Key::wire(key), "yellow"),
         "direction" => Props::new().with(litchi_ops::Key::wire(key), "rtl"),
-        "position" | "charSpacing" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1)),
+        "position" | "charSpacing" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
+        },
         "rStyle" => Props::new().with(litchi_ops::Key::wire(key), "Emphasis"),
         _ => panic!("unhandled advertised DOCX run add property {key}"),
     }

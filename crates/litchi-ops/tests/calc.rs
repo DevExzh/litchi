@@ -26,11 +26,20 @@ fn computes_uncached_formulas_and_reads_literals() {
     for format in [FileFormat::Xlsx, FileFormat::Xlsb, FileFormat::Xls] {
         let file = litchi_ops::create(format)
             .expect("create")
-            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => 20 })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => 20 },
+            )
             .expect("value")
-            .set("/sheet[1]/A2", props! { litchi_ops::Key::wire("formula") => "SUM(A1,22)" })
+            .set(
+                "/sheet[1]/A2",
+                props! { litchi_ops::Key::wire("formula") => "SUM(A1,22)" },
+            )
             .expect("formula")
-            .set("/sheet[1]/A3", props! { litchi_ops::Key::wire("formula") => "A2/0" })
+            .set(
+                "/sheet[1]/A3",
+                props! { litchi_ops::Key::wire("formula") => "A2/0" },
+            )
             .expect("division");
         // XLS and XLSB writers store a blank string cache with a new formula, so
         // ask for recalculation in every format.
@@ -162,7 +171,10 @@ fn volatile_formulas_keep_their_cache() {
     }
     let uncached = litchi_ops::create(FileFormat::Xlsx)
         .expect("create")
-        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("formula") => "NOW()" })
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("formula") => "NOW()" },
+        )
         .expect("formula");
     let error = uncached
         .evaluate("/Sheet1/A1", &Options::new())
@@ -176,9 +188,15 @@ fn volatile_formulas_keep_their_cache() {
 fn unsupported_syntax_is_reported_not_guessed() {
     let file = litchi_ops::create(FileFormat::Xlsx)
         .expect("create")
-        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "a" })
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "a" },
+        )
         .expect("value")
-        .set("/Sheet1/A2", props! { litchi_ops::Key::wire("formula") => "A1&\"b\"" })
+        .set(
+            "/Sheet1/A2",
+            props! { litchi_ops::Key::wire("formula") => "A1&\"b\"" },
+        )
         .expect("formula");
     assert_eq!(
         file.evaluate("/Sheet1/A2", &Options::new())

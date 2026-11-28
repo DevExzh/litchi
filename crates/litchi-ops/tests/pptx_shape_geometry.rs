@@ -64,7 +64,9 @@ fn partial_geometry_hydrates_existing_bounds_and_mixes_text_atomically() {
     let bytes = fixture();
     for eager in [false, true] {
         let source = open(&bytes, eager);
-        let updated = source.set(FIRST, props! { litchi_ops::Key::wire("x") => "1in" }).unwrap();
+        let updated = source
+            .set(FIRST, props! { litchi_ops::Key::wire("x") => "1in" })
+            .unwrap();
         assert_eq!(length(&updated, FIRST, "x"), 914_400);
         assert_eq!(length(&updated, FIRST, "y"), 0);
         assert_eq!(length(&updated, FIRST, "width"), 1_828_800);
@@ -99,7 +101,12 @@ fn geometry_batches_group_by_slide_and_reject_duplicates_or_nonpositive_extents(
     let bytes = fixture();
     for eager in [false, true] {
         let source = open(&bytes, eager);
-        let updated = source.set("/slide[1]/*", props! { litchi_ops::Key::wire("x") => "3in" }).unwrap();
+        let updated = source
+            .set(
+                "/slide[1]/*",
+                props! { litchi_ops::Key::wire("x") => "3in" },
+            )
+            .unwrap();
         assert_eq!(length(&updated, "/slide[1]/shape[1]", "x"), 2_743_200);
         assert_eq!(length(&updated, "/slide[1]/shape[2]", "x"), 2_743_200);
         assert_eq!(length(&updated, "/slide[2]/shape[1]", "x"), 0);

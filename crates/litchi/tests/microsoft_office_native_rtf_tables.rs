@@ -112,7 +112,12 @@ fn native_rtf_table_views_retain_nested_metadata_while_outer_cell_paths_edit_exa
         let source = litchi::open_with(&path, &options).unwrap();
         catalog(&source, "Apples");
         let commit = source
-            .edit(|edit| edit.set("/body/tbl[1]/tr[2]/tc[1]", props! {litchi::Key::wire("text") => "Peaches"}))
+            .edit(|edit| {
+                edit.set(
+                    "/body/tbl[1]/tr[2]/tc[1]",
+                    props! {litchi::Key::wire("text") => "Peaches"},
+                )
+            })
             .unwrap();
         let output = commit.file().to_bytes().unwrap();
         assert_eq!(

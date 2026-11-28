@@ -19,7 +19,10 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 fn document() -> File {
     create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Steps:"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Steps:"),
+        )
         .unwrap()
         .file
 }
@@ -134,15 +137,26 @@ fn refusals_leave_the_document_unchanged() {
     }
     assert_eq!(file.to_bytes().unwrap(), before);
     let added = file
-        .add("/body/p[1]", NewNode::wire("smartart").prop(litchi_ops::Key::wire("text"), "A"))
+        .add(
+            "/body/p[1]",
+            NewNode::wire("smartart").prop(litchi_ops::Key::wire("text"), "A"),
+        )
         .unwrap()
         .file;
     // `set` writes the outline; an unknown key is refused.
     let error = added
-        .set("/smartart[1]", props! { litchi_ops::Key::wire("color") => "red" })
+        .set(
+            "/smartart[1]",
+            props! { litchi_ops::Key::wire("color") => "red" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
-    let set = added.set("/smartart[1]", props! { litchi_ops::Key::wire("text") => "B" }).unwrap();
+    let set = added
+        .set(
+            "/smartart[1]",
+            props! { litchi_ops::Key::wire("text") => "B" },
+        )
+        .unwrap();
     assert_eq!(prop(&set, "/smartart[1]", "text").as_deref(), Some("B"));
     let capabilities = Capabilities::of(FileFormat::Docx);
     let element = capabilities

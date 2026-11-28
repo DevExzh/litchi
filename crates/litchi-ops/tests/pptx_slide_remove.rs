@@ -12,7 +12,10 @@ fn fixture() -> File {
     let mut file = litchi_ops::create(FileFormat::Pptx).unwrap();
     for (index, text) in ["A", "B", "C"].into_iter().enumerate() {
         file = file
-            .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
             .unwrap()
             .file;
         file = file
@@ -265,7 +268,10 @@ fn removal_patch_replays_inverts_reopens_and_allows_following_edits() {
 
     let edited = commit
         .file()
-        .set("/slide[2]/shape[1]", props! { litchi_ops::Key::wire("text") => "updated C" })
+        .set(
+            "/slide[2]/shape[1]",
+            props! { litchi_ops::Key::wire("text") => "updated C" },
+        )
         .expect("edit a surviving slide");
     assert_eq!(texts(&edited), ["A", "updated C"]);
     let directory = tempfile::tempdir().unwrap();

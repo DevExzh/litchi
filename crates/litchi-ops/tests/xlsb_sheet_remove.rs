@@ -350,7 +350,10 @@ fn removal_preserves_active_identity_and_rejects_last_visible_tab() {
         }
 
         let hidden = open_owner(&two_sheet_fixture(), eager)
-            .set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"))
+            .set(
+                SECOND,
+                Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+            )
             .expect("hide second tab");
         let hidden_before = hidden.to_bytes().expect("publish hidden workbook");
         let error = hidden
@@ -397,8 +400,14 @@ fn mixed_set_add_remove_move_commits_or_rolls_back_as_one_transaction() {
     let source = open_owner(&mixed_fixture(), false);
     let committed = source
         .edit(|edit| {
-            edit.set(SECOND, Props::new().with(litchi_ops::Key::wire("name"), "Input"))?;
-            edit.add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"))?;
+            edit.set(
+                SECOND,
+                Props::new().with(litchi_ops::Key::wire("name"), "Input"),
+            )?;
+            edit.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+            )?;
             edit.remove(THIRD)?;
             edit.move_to("/sheet[4]", litchi_ops::Placement::End)
         })
@@ -442,7 +451,10 @@ fn removal_honors_expanded_and_staged_limits_before_native_materialization() {
 fn created_workbook_can_add_remove_save_and_reopen() {
     let created = create(FileFormat::Xlsb).expect("create XLSB workbook");
     let added = created
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+        )
         .expect("add worksheet");
     let removed = added
         .file

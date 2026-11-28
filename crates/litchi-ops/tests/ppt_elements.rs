@@ -173,7 +173,10 @@ fn comment_noops_and_refusals_are_typed() {
     assert_eq!(noop.file().to_bytes().unwrap(), before);
 
     let missing_author = source
-        .add("/slide[1]", NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "x"))
+        .add(
+            "/slide[1]",
+            NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "x"),
+        )
         .unwrap_err();
     assert_eq!(missing_author.code(), Code::MissingProperty);
     let bad_date = source
@@ -186,7 +189,10 @@ fn comment_noops_and_refusals_are_typed() {
         .unwrap_err();
     assert_eq!(bad_date.code(), Code::InvalidValue);
     let author_set = source
-        .set("/slide[1]/comment[1]", props! { litchi_ops::Key::wire("author") => "B" })
+        .set(
+            "/slide[1]/comment[1]",
+            props! { litchi_ops::Key::wire("author") => "B" },
+        )
         .unwrap_err();
     assert_eq!(author_set.code(), Code::UnsupportedProperty);
     assert!(
@@ -266,7 +272,12 @@ fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
         assert_eq!(source.to_bytes().unwrap(), before);
 
         let noop = source
-            .edit(|edit| edit.set("/slide[1]/table[1]/tr[2]/tc[1]", props! { litchi_ops::Key::wire("text") => "A2" }))
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]/table[1]/tr[2]/tc[1]",
+                    props! { litchi_ops::Key::wire("text") => "A2" },
+                )
+            })
             .unwrap();
         assert!(noop.patch().is_noop());
 
@@ -331,13 +342,20 @@ fn shape_hyperlinks_add_set_and_remove_like_pptx() {
         assert_eq!(source.to_bytes().unwrap(), before);
 
         // A tooltip-only set keeps the target; a slide jump; a named action.
-        let tip = reopen(&read.set(link, props! { litchi_ops::Key::wire("tooltip") => "Other" }).unwrap());
+        let tip = reopen(
+            &read
+                .set(link, props! { litchi_ops::Key::wire("tooltip") => "Other" })
+                .unwrap(),
+        );
         assert_eq!(
             prop(&tip, link, "link").as_deref(),
             Some("https://example.com/")
         );
         assert_eq!(prop(&tip, link, "tooltip").as_deref(), Some("Other"));
-        let jump = reopen(&tip.set(link, props! { litchi_ops::Key::wire("link") => "slide[2]" }).unwrap());
+        let jump = reopen(
+            &tip.set(link, props! { litchi_ops::Key::wire("link") => "slide[2]" })
+                .unwrap(),
+        );
         assert_eq!(prop(&jump, link, "link").as_deref(), Some("slide[2]"));
         let named = reopen(
             &jump
@@ -352,7 +370,11 @@ fn shape_hyperlinks_add_set_and_remove_like_pptx() {
             prop(&named, "/slide[2]/shape[1]/hyperlink", "link").as_deref(),
             Some("nextslide")
         );
-        let cleared = reopen(&named.set(link, props! { litchi_ops::Key::wire("link") => "none" }).unwrap());
+        let cleared = reopen(
+            &named
+                .set(link, props! { litchi_ops::Key::wire("link") => "none" })
+                .unwrap(),
+        );
         assert_eq!(cleared.get(link).unwrap_err().code(), Code::PathNotFound);
         let removed = reopen(&named.remove("/slide[2]/shape[1]/hyperlink").unwrap());
         assert_eq!(
@@ -372,7 +394,9 @@ fn hyperlink_refusals_are_typed() {
     let refused =
         |node: NewNode<'static>| source.add("/slide[1]/shape[1]", node).unwrap_err().code();
     assert_eq!(
-        refused(NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "javascript:alert(1)")),
+        refused(
+            NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "javascript:alert(1)")
+        ),
         Code::InvalidValue
     );
     assert_eq!(refused(NewNode::wire("hyperlink")), Code::MissingProperty);
@@ -465,19 +489,27 @@ fn run_formatting_and_text_set_round_trip() {
 
         // The same text length keeps every run; a changed length over
         // several runs refuses with a typed error.
-        let same = reopen(&read.set(run, props! { litchi_ops::Key::wire("text") => "NEW WORLD" }).unwrap());
+        let same = reopen(
+            &read
+                .set(run, props! { litchi_ops::Key::wire("text") => "NEW WORLD" })
+                .unwrap(),
+        );
         assert_eq!(text(&same, run), "NEW WORLD");
         assert_eq!(prop(&same, run, "bold").as_deref(), Some("true"));
         assert!(
-            read.set(run, props! { litchi_ops::Key::wire("text") => "much longer text" })
-                .is_err()
+            read.set(
+                run,
+                props! { litchi_ops::Key::wire("text") => "much longer text" }
+            )
+            .is_err()
         );
 
         // A run hyperlink.
         let linked = source
             .add(
                 "/slide[1]/shape[1]/paragraph[2]/run[1]",
-                NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "https://example.com/run"),
+                NewNode::wire("hyperlink")
+                    .prop(litchi_ops::Key::wire("link"), "https://example.com/run"),
             )
             .expect("run hyperlink");
         assert_eq!(
@@ -530,7 +562,13 @@ fn theme_reads_the_round_trip_theme_like_pptx() {
             .code(),
         Code::PathNotFound
     );
-    assert!(deck.set("/theme", props! { litchi_ops::Key::wire("dk1") => "FF0000" }).is_err());
+    assert!(
+        deck.set(
+            "/theme",
+            props! { litchi_ops::Key::wire("dk1") => "FF0000" }
+        )
+        .is_err()
+    );
 }
 
 /// A deck with a bar and a pie Microsoft Graph chart.
@@ -601,7 +639,10 @@ fn ole_and_media_frames_read_their_object_kinds() {
     assert!(paths(&sound, "video").is_empty());
     assert!(
         sound
-            .add("/slide[1]", NewNode::wire("audio").prop(litchi_ops::Key::wire("src"), "a.wav"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("audio").prop(litchi_ops::Key::wire("src"), "a.wav")
+            )
             .is_err()
     );
 }

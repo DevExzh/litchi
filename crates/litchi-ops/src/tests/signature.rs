@@ -824,7 +824,10 @@ fn signed_pptx_shape_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -843,9 +846,15 @@ fn signed_pptx_shape_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let error = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())?;
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )
                 })
                 .unwrap_err();
             assert_signed_refusal(
@@ -856,7 +865,10 @@ fn signed_pptx_shape_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("text") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -927,7 +939,10 @@ fn signed_docx_paragraph_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -953,9 +968,15 @@ fn signed_docx_paragraph_setter_preserves_exact_noops_and_refuses_changes() {
 
             let error = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())?;
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )
                 })
                 .unwrap_err();
             assert_signed_refusal(
@@ -1049,7 +1070,10 @@ fn signed_xlsx_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             let changed = format!("{cell_text} changed");
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(cell_path, crate::props! { crate::Key::wire("value") => changed.as_str() })?;
+                    edit.set(
+                        cell_path,
+                        crate::props! { crate::Key::wire("value") => changed.as_str() },
+                    )?;
                     edit.set(cell_path, cell_props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1082,7 +1106,10 @@ fn signed_xlsx_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             let changed = format!("{cell_text} changed again");
             let probe = candidate
                 .edit(|edit| {
-                    edit.set(cell_path, crate::props! { crate::Key::wire("value") => changed.as_str() })?;
+                    edit.set(
+                        cell_path,
+                        crate::props! { crate::Key::wire("value") => changed.as_str() },
+                    )?;
                     edit.set(cell_path, original.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1108,9 +1135,15 @@ fn signed_xlsx_sheet_setter_preserves_exact_noops_and_refuses_changes() {
                 });
             let repeated = candidate
                 .edit_with_options(crate::EditOptions::new().semantic_limits(limits), |edit| {
-                    edit.set(cell_path, crate::props! { crate::Key::wire("value") => changed.as_str() })?;
+                    edit.set(
+                        cell_path,
+                        crate::props! { crate::Key::wire("value") => changed.as_str() },
+                    )?;
                     edit.set(cell_path, original.clone())?;
-                    edit.set(cell_path, crate::props! { crate::Key::wire("value") => changed.as_str() })?;
+                    edit.set(
+                        cell_path,
+                        crate::props! { crate::Key::wire("value") => changed.as_str() },
+                    )?;
                     edit.set(cell_path, original.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1160,7 +1193,10 @@ fn signed_xlsx_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             .unwrap_or_else(|| panic!("{}: signed XLSX fixture has no absent cell", input.label));
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let error = candidate
-                .set(missing_path.as_str(), crate::props! { crate::Key::wire("value") => 0 })
+                .set(
+                    missing_path.as_str(),
+                    crate::props! { crate::Key::wire("value") => 0 },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1170,7 +1206,10 @@ fn signed_xlsx_sheet_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("name") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("name") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1257,7 +1296,10 @@ fn signed_xlsb_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             let changed = format!("{cell_text} changed");
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(cell_path, crate::props! { crate::Key::wire("value") => changed.as_str() })?;
+                    edit.set(
+                        cell_path,
+                        crate::props! { crate::Key::wire("value") => changed.as_str() },
+                    )?;
                     edit.set(cell_path, cell_props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1307,7 +1349,10 @@ fn signed_xlsb_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             .unwrap_or_else(|| panic!("{}: signed XLSB fixture has no absent cell", input.label));
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let error = candidate
-                .set(missing_path.as_str(), crate::props! { crate::Key::wire("value") => 0 })
+                .set(
+                    missing_path.as_str(),
+                    crate::props! { crate::Key::wire("value") => 0 },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1317,7 +1362,10 @@ fn signed_xlsb_sheet_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("name") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("name") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1377,7 +1425,10 @@ fn signed_doc_paragraph_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1393,9 +1444,15 @@ fn signed_doc_paragraph_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let error = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())?;
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )
                 })
                 .unwrap_err();
             assert_signed_refusal(
@@ -1406,7 +1463,10 @@ fn signed_doc_paragraph_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("text") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1466,7 +1526,10 @@ fn signed_ppt_shape_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let commit = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())
                 })
                 .unwrap_or_else(|error| {
@@ -1482,9 +1545,15 @@ fn signed_ppt_shape_setter_preserves_exact_noops_and_refuses_changes() {
         for (route, candidate) in [("leaf", leaf.clone()), ("facade", file.clone())] {
             let error = candidate
                 .edit(|edit| {
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })?;
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )?;
                     edit.set(path, props.clone())?;
-                    edit.set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                    edit.set(
+                        path,
+                        crate::props! { crate::Key::wire("text") => changed.as_str() },
+                    )
                 })
                 .unwrap_err();
             assert_signed_refusal(
@@ -1495,7 +1564,10 @@ fn signed_ppt_shape_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("text") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("text") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1615,7 +1687,10 @@ fn signed_xls_sheet_setter_preserves_exact_noops_and_refuses_changes() {
             .unwrap_or_else(|| panic!("{}: signed XLS fixture has no absent cell", input.label));
         for (route, candidate) in [("leaf", signed_leaf(&file)), ("facade", file.clone())] {
             let error = candidate
-                .set(missing_path.as_str(), crate::props! { crate::Key::wire("value") => 0 })
+                .set(
+                    missing_path.as_str(),
+                    crate::props! { crate::Key::wire("value") => 0 },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1625,7 +1700,10 @@ fn signed_xls_sheet_setter_preserves_exact_noops_and_refuses_changes() {
         }
         for (route, candidate) in [("leaf", leaf), ("facade", file)] {
             let error = candidate
-                .set(path, crate::props! { crate::Key::wire("name") => changed.as_str() })
+                .set(
+                    path,
+                    crate::props! { crate::Key::wire("name") => changed.as_str() },
+                )
                 .unwrap_err();
             assert_signed_refusal(
                 &error,
@@ -1864,11 +1942,20 @@ fn change(file: &File, value: &'static str) -> crate::Result<File> {
             let node = file.get("/body/p[1]")?;
             let text = node.view().text()?.unwrap_or_default();
             let text = same_width(&text).expect("a DOC paragraph with text");
-            file.set("/body/p[1]", crate::props! { crate::Key::wire("text") => text.as_str() })
+            file.set(
+                "/body/p[1]",
+                crate::props! { crate::Key::wire("text") => text.as_str() },
+            )
         },
         #[cfg(feature = "xls")]
-        File::Xls(_) => file.set("/sheet[1]", crate::props! { crate::Key::wire("name") => value }),
-        _ => file.set("/metadata", crate::props! { crate::Key::wire("title") => value }),
+        File::Xls(_) => file.set(
+            "/sheet[1]",
+            crate::props! { crate::Key::wire("name") => value },
+        ),
+        _ => file.set(
+            "/metadata",
+            crate::props! { crate::Key::wire("title") => value },
+        ),
     }
 }
 
@@ -1962,7 +2049,9 @@ fn signed_cell_outcome(file: &File, path: &str, steps: &[CellStep<'_>]) -> Strin
     let result = file.edit(|edit| {
         for step in steps {
             match step {
-                CellStep::Set(value) => edit.set(path, crate::props! { crate::Key::wire("value") => *value })?,
+                CellStep::Set(value) => {
+                    edit.set(path, crate::props! { crate::Key::wire("value") => *value })?
+                },
                 CellStep::Remove => edit.remove(path)?,
             }
         }

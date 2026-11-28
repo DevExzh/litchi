@@ -534,7 +534,10 @@ fn eager_set_still_admits_the_native_graph_for_empty_and_equal_properties() {
     assert!(eager.set(path, litchi_ops::Props::new()).is_err());
     assert!(
         eager
-            .set(path, litchi_ops::props! { litchi_ops::Key::wire("text") => text.as_str() })
+            .set(
+                path,
+                litchi_ops::props! { litchi_ops::Key::wire("text") => text.as_str() }
+            )
             .is_err()
     );
     assert_eq!(eager.to_bytes().unwrap(), before);

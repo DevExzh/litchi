@@ -138,9 +138,15 @@ fn hyperlink_runs_and_hyperlink_text_are_writable() {
         let file = open(eager, fixture());
         // `r[2]` is the run inside the hyperlink.
         let file = file
-            .set("/body/p[1]/r[2]", props! { litchi_ops::Key::wire("italic") => true })
+            .set(
+                "/body/p[1]/r[2]",
+                props! { litchi_ops::Key::wire("italic") => true },
+            )
             .expect("hyperlink run format")
-            .set("/body/p[1]/hyperlink[1]", props! { litchi_ops::Key::wire("text") => "new link" })
+            .set(
+                "/body/p[1]/hyperlink[1]",
+                props! { litchi_ops::Key::wire("text") => "new link" },
+            )
             .expect("hyperlink text");
         assert!(has_format(&file, "/body/p[1]/r[2]", "italic", "true"));
         assert_eq!(text(&file, "/body/p[1]/r[2]"), "new link");
@@ -148,7 +154,10 @@ fn hyperlink_runs_and_hyperlink_text_are_writable() {
         assert!(xml.contains(r#"<w:hyperlink r:id="rIdLink"><w:r><w:rPr><w:i/></w:rPr><w:t>new link</w:t></w:r></w:hyperlink>"#), "{xml}");
         // Run formatting of an existing hyperlink goes through its runs.
         let error = file
-            .set("/body/p[1]/hyperlink[1]", props! { litchi_ops::Key::wire("bold") => true })
+            .set(
+                "/body/p[1]/hyperlink[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )
             .expect_err("bold seeds a new hyperlink only");
         assert_eq!(error.code(), Code::UnsupportedProperty);
     }
@@ -158,7 +167,10 @@ fn hyperlink_runs_and_hyperlink_text_are_writable() {
 fn cell_text_replaces_the_cell_content() {
     for eager in [false, true] {
         let file = open(eager, fixture())
-            .set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "Header" })
+            .set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! { litchi_ops::Key::wire("text") => "Header" },
+            )
             .expect("cell text");
         assert_eq!(text(&file, "/body/tbl[1]/tr[1]/tc[1]/p[1]"), "Header");
         assert_eq!(
@@ -205,7 +217,10 @@ fn paragraphs_and_runs_are_added_inside_cells_and_controls() {
         assert_eq!(text(&file, "/body/tbl[1]/tr[2]/tc[2]/p[1]"), "preB2");
         // A run after the hyperlink in a body paragraph.
         let added = file
-            .add("/body/p[1]", NewNode::wire("run").prop(litchi_ops::Key::wire("text"), " tail"))
+            .add(
+                "/body/p[1]",
+                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), " tail"),
+            )
             .expect("run after hyperlink");
         assert_eq!(added.path.to_string(), "/body/p[1]/r[3]");
         let reopened = reopen(&added.into_file(), eager);
@@ -240,7 +255,10 @@ fn tables_and_rows_are_added_removed_and_moved() {
         let file = added.into_file();
         assert_eq!(text(&file, "/body/tbl[2]/tr[2]/tc[1]"), "A1");
         let file = file
-            .set("/body/tbl[2]/tr[1]/tc[2]", props! { litchi_ops::Key::wire("text") => "new" })
+            .set(
+                "/body/tbl[2]/tr[1]/tc[2]",
+                props! { litchi_ops::Key::wire("text") => "new" },
+            )
             .expect("new row cell text");
 
         // Move the original first table row to the end and remove a cell.
@@ -326,7 +344,10 @@ fn hyperlinks_are_added_and_retargeted_on_both_owners() {
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]/p[1]",
                 NewNode::wire("hyperlink")
-                    .prop(litchi_ops::Key::wire("url"), "https://example.test/new?x=1&y=2")
+                    .prop(
+                        litchi_ops::Key::wire("url"),
+                        "https://example.test/new?x=1&y=2",
+                    )
                     .prop(litchi_ops::Key::wire("text"), " more"),
             )
             .unwrap_or_else(|error| panic!("hyperlink add: {error}"));
@@ -460,7 +481,10 @@ fn comments_are_added_read_and_removed_on_both_owners() {
 
         // An author is required.
         let error = removed
-            .add("/body/p[1]", NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "anon"))
+            .add(
+                "/body/p[1]",
+                NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "anon"),
+            )
             .expect_err("a comment needs an author");
         assert_eq!(error.code(), Code::MissingProperty);
     }
@@ -498,7 +522,10 @@ fn pictures_are_added_and_read_on_both_owners() {
         assert_eq!(text(&file, "/body/p[1]"), "Lead link");
         // A second picture at the end of the paragraph follows the first.
         let added = file
-            .add("/body/p[1]", NewNode::wire("img").prop(litchi_ops::Key::wire("src"), PNG_URI))
+            .add(
+                "/body/p[1]",
+                NewNode::wire("img").prop(litchi_ops::Key::wire("src"), PNG_URI),
+            )
             .unwrap_or_else(|error| panic!("second picture add: {error}"));
         assert_eq!(added.path.to_string(), "/body/p[1]/picture[2]");
         let file = added.into_file();
@@ -551,7 +578,10 @@ fn pictures_are_added_and_read_on_both_owners() {
         let error = reopened
             .add(
                 "/body/p[1]",
-                NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), "data:text/plain;base64,aGVsbG8gd29ybGQ="),
+                NewNode::wire("picture").prop(
+                    litchi_ops::Key::wire("src"),
+                    "data:text/plain;base64,aGVsbG8gd29ybGQ=",
+                ),
             )
             .expect_err("a picture needs an image");
         assert_eq!(error.code(), Code::InvalidValue);
@@ -584,10 +614,16 @@ fn list_styles_create_continue_and_remove_lists_on_both_owners() {
         assert!(numbering_xml(&file).is_none());
         // One write over two adjacent paragraphs: one new list, continued.
         let file = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("listStyle") => "bullet" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("listStyle") => "bullet" },
+            )
             .unwrap_or_else(|error| panic!("bullet p1: {error}"));
         let file = file
-            .set("/body/p[2]", props! { litchi_ops::Key::wire("listStyle") => "ul" })
+            .set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("listStyle") => "ul" },
+            )
             .unwrap_or_else(|error| panic!("bullet p2: {error}"));
         let first = property(&file, "/body/p[1]", "numId").expect("p1 numId");
         assert_eq!(property(&file, "/body/p[2]", "numId"), Some(first.clone()));
@@ -597,7 +633,10 @@ fn list_styles_create_continue_and_remove_lists_on_both_owners() {
         );
         // A numbered list after the bullets starts a new list.
         let file = file
-            .set("/body/p[3]", props! { litchi_ops::Key::wire("listStyle") => "ordered" })
+            .set(
+                "/body/p[3]",
+                props! { litchi_ops::Key::wire("listStyle") => "ordered" },
+            )
             .unwrap_or_else(|error| panic!("ordered p3: {error}"));
         let ordered = property(&file, "/body/p[3]", "numId").expect("p3 numId");
         assert_ne!(ordered, first);
@@ -623,7 +662,10 @@ fn list_styles_create_continue_and_remove_lists_on_both_owners() {
         assert!(numbering.contains(r#"<w:start w:val="3"/>"#));
         // `none` removes the numbering.
         let file = file
-            .set("/body/p[2]", props! { litchi_ops::Key::wire("listStyle") => "none" })
+            .set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("listStyle") => "none" },
+            )
             .unwrap_or_else(|error| panic!("none p2: {error}"));
         assert_eq!(property(&file, "/body/p[2]", "numId"), None);
         let reopened = reopen(&file, eager);
@@ -631,7 +673,10 @@ fn list_styles_create_continue_and_remove_lists_on_both_owners() {
         assert_eq!(property(&reopened, "/body/p[3]", "numId"), Some(ordered));
         // A query over adjacent paragraphs joins them into one new list.
         let joined = open(eager, paragraphs(3))
-            .set("/body > p", props! { litchi_ops::Key::wire("listStyle") => "bullet" })
+            .set(
+                "/body > p",
+                props! { litchi_ops::Key::wire("listStyle") => "bullet" },
+            )
             .unwrap_or_else(|error| panic!("query bullets: {error}"));
         let id = property(&joined, "/body/p[1]", "numId");
         assert!(id.is_some());

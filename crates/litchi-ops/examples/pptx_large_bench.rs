@@ -93,7 +93,10 @@ mod bench {
             })
             .expect("node");
         let committed = file
-            .set("/slide[1]/shape[2]", props! {litchi_ops::Key::wire("text") => "Committed earlier"})
+            .set(
+                "/slide[1]/shape[2]",
+                props! {litchi_ops::Key::wire("text") => "Committed earlier"},
+            )
             .expect("committed");
 
         let leaf_set = || {

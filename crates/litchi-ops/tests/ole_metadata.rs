@@ -91,7 +91,10 @@ fn metadata_path_sets_removes_and_reverts() {
         assert_eq!(read_title(&reopened), Some("Retitled".to_owned()));
 
         let cleared = edited
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => PropValue::Null },
+            )
             .unwrap();
         assert!(properties(&cleared).title.is_none(), "{format:?}");
         assert_eq!(
@@ -102,8 +105,14 @@ fn metadata_path_sets_removes_and_reverts() {
         // Transactions record the step and invert it exactly.
         let commit = file
             .edit(|edit| {
-                edit.set("/metadata", props! { litchi_ops::Key::wire("subject") => "Subject" })?;
-                edit.set("/metadata", props! { litchi_ops::Key::wire("category") => "Finance" })?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("subject") => "Subject" },
+                )?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("category") => "Finance" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .unwrap();
@@ -121,9 +130,18 @@ fn metadata_path_sets_removes_and_reverts() {
 
         // Refusals are typed and leave the source untouched.
         for (props, code) in [
-            (props! { litchi_ops::Key::wire("identifier") => "x" }, Code::UnsupportedProperty),
-            (props! { litchi_ops::Key::wire("created") => "yesterday" }, Code::InvalidValue),
-            (props! { litchi_ops::Key::wire("title") => true }, Code::InvalidValue),
+            (
+                props! { litchi_ops::Key::wire("identifier") => "x" },
+                Code::UnsupportedProperty,
+            ),
+            (
+                props! { litchi_ops::Key::wire("created") => "yesterday" },
+                Code::InvalidValue,
+            ),
+            (
+                props! { litchi_ops::Key::wire("title") => true },
+                Code::InvalidValue,
+            ),
         ] {
             let error = file.set("/metadata", props).unwrap_err();
             assert_eq!(error.code(), code, "{format:?}");
@@ -143,9 +161,18 @@ fn doc_metadata_and_text_edits_share_one_history() {
     let original = file.to_bytes().unwrap();
     let commit = file
         .edit(|edit| {
-            edit.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Body" })?;
-            edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "Mixed" })?;
-            edit.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Body again" })?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Body" },
+            )?;
+            edit.set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Mixed" },
+            )?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Body again" },
+            )?;
             Ok::<_, litchi_ops::Error>(())
         })
         .unwrap();
@@ -159,10 +186,16 @@ fn doc_metadata_and_text_edits_share_one_history() {
 fn xls_sheet_named_metadata_stays_renamable() {
     let file = create(FileFormat::Xls).unwrap();
     let renamed = file
-        .set("/Sheet1", props! { litchi_ops::Key::wire("name") => "metadata" })
+        .set(
+            "/Sheet1",
+            props! { litchi_ops::Key::wire("name") => "metadata" },
+        )
         .unwrap();
     let renamed = renamed
-        .set("/metadata", props! { litchi_ops::Key::wire("name") => "Data" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("name") => "Data" },
+        )
         .unwrap();
     assert_eq!(
         renamed.workbook().unwrap().worksheet_names().unwrap(),

@@ -66,7 +66,10 @@ fn title(file: &File) -> Option<String> {
 fn titled(format: FileFormat) -> Vec<u8> {
     create(format)
         .unwrap()
-        .set("/metadata", props! { litchi_ops::Key::wire("title") => "Original" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("title") => "Original" },
+        )
         .unwrap()
         .to_bytes()
         .unwrap()
@@ -94,16 +97,29 @@ fn each_route(
     value: &'static str,
     mut check: impl FnMut(&str, Option<&Error>),
 ) {
-    let set = file.set("/metadata", Props::new().with(litchi_ops::Key::wire(key), value));
+    let set = file.set(
+        "/metadata",
+        Props::new().with(litchi_ops::Key::wire(key), value),
+    );
     check("set", set.as_ref().err());
-    let edit = file.edit(|edit| edit.set("/metadata", Props::new().with(litchi_ops::Key::wire(key), value)));
+    let edit = file.edit(|edit| {
+        edit.set(
+            "/metadata",
+            Props::new().with(litchi_ops::Key::wire(key), value),
+        )
+    });
     check("edit", edit.as_ref().err());
     for (route, mode) in [
         ("atomic batch", BatchMode::Atomic),
         ("best-effort batch", BatchMode::BestEffort),
     ] {
         // A best-effort batch reports an item failure in its results.
-        match file.batch([metadata_item(Props::new().with(litchi_ops::Key::wire(key), value))], mode) {
+        match file.batch(
+            [metadata_item(
+                Props::new().with(litchi_ops::Key::wire(key), value),
+            )],
+            mode,
+        ) {
             Ok(commit) => match &commit.value()[0] {
                 ItemResult::Failed(error) => check(route, Some(error)),
                 _ => check(route, None),
@@ -154,7 +170,10 @@ fn unrewritable_property_sets_refuse_with_a_user_facing_code() {
                 });
             }
             let error = file
-                .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+                .set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => PropValue::Null },
+                )
                 .unwrap_err();
             assert_eq!(
                 error.code(),
@@ -172,14 +191,23 @@ fn signed_metadata_noop_keeps_the_signed_publication() {
         let (file, bytes) = signed(format);
 
         let direct = file
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Original" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Original" },
+            )
             .unwrap_or_else(|error| panic!("{format:?} direct no-op: {error}"));
         assert_eq!(direct.to_bytes().unwrap(), bytes, "{format:?}");
 
         let commit = file
             .edit(|edit| {
-                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "Original" })?;
-                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "Original" })
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "Original" },
+                )?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "Original" },
+                )
             })
             .unwrap_or_else(|error| panic!("{format:?} no-op transaction: {error}"));
         assert!(!commit.diagnostics().changed(), "{format:?}");
@@ -195,7 +223,9 @@ fn signed_metadata_noop_keeps_the_signed_publication() {
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let error = file
                 .batch(
-                    [metadata_item(Props::new().with(litchi_ops::Key::wire("title"), "Original"))],
+                    [metadata_item(
+                        Props::new().with(litchi_ops::Key::wire("title"), "Original"),
+                    )],
                     mode,
                 )
                 .unwrap_err();
@@ -230,7 +260,10 @@ fn signed_metadata_changes_refuse_until_the_signature_is_consumed() {
         }
         assert_signed_refusal(
             &file
-                .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+                .set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => PropValue::Null },
+                )
                 .unwrap_err(),
             "clear",
         );
@@ -238,8 +271,14 @@ fn signed_metadata_changes_refuse_until_the_signature_is_consumed() {
         assert_signed_refusal(
             &file
                 .edit(|edit| {
-                    edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "Original" })?;
-                    edit.set("/metadata", props! { litchi_ops::Key::wire("subject") => "Changed" })
+                    edit.set(
+                        "/metadata",
+                        props! { litchi_ops::Key::wire("title") => "Original" },
+                    )?;
+                    edit.set(
+                        "/metadata",
+                        props! { litchi_ops::Key::wire("subject") => "Changed" },
+                    )
                 })
                 .unwrap_err(),
             "no-op then change",
@@ -252,8 +291,14 @@ fn signed_metadata_changes_refuse_until_the_signature_is_consumed() {
         let unsigned = wrapper.unsign();
         let commit = unsigned
             .edit(|edit| {
-                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "Authorized" })?;
-                edit.set("/metadata", props! { litchi_ops::Key::wire("custom.Department") => "Research" })
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "Authorized" },
+                )?;
+                edit.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("custom.Department") => "Research" },
+                )
             })
             .unwrap_or_else(|error| panic!("{format:?} after unsign: {error}"));
         assert!(commit.diagnostics().changed(), "{format:?}");
@@ -264,14 +309,19 @@ fn signed_metadata_changes_refuse_until_the_signature_is_consumed() {
         assert_eq!(title(&reopened).as_deref(), Some("Authorized"));
 
         let cleared = unsigned
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => PropValue::Null },
+            )
             .unwrap_or_else(|error| panic!("{format:?} clear after unsign: {error}"));
         assert!(title(&cleared).is_none(), "{format:?}");
         assert!(!has_signature(&cleared.to_bytes().unwrap()), "{format:?}");
 
         let batch = unsigned
             .batch(
-                [metadata_item(Props::new().with(litchi_ops::Key::wire("title"), "Batch"))],
+                [metadata_item(
+                    Props::new().with(litchi_ops::Key::wire("title"), "Batch"),
+                )],
                 BatchMode::Atomic,
             )
             .unwrap_or_else(|error| panic!("{format:?} batch after unsign: {error}"));
@@ -309,7 +359,10 @@ fn encrypted_xls_metadata_stays_refused() {
         });
     }
     let error = file
-        .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("title") => PropValue::Null },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected, "clear: {error}");
     assert_eq!(error.suggestion(), Some(SUGGESTION), "clear: {error}");

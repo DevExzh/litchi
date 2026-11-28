@@ -108,7 +108,10 @@ fn equations_are_added_read_set_and_removed() {
         // A second equation, from MTEF (Equation Editor 3.0 keeps its kind).
         let second = added
             .file
-            .add("/Sheet1/B10", NewNode::wire("math").prop(litchi_ops::Key::wire("mtef"), EQUATION3))
+            .add(
+                "/Sheet1/B10",
+                NewNode::wire("math").prop(litchi_ops::Key::wire("mtef"), EQUATION3),
+            )
             .unwrap();
         assert_eq!(second.path.to_string(), "/sheet[1]/equation[2]");
         let file = second.file;
@@ -124,7 +127,10 @@ fn equations_are_added_read_set_and_removed() {
 
         // Set keeps the kind and leaves the other equation alone.
         let set = file
-            .set("/Sheet1/equation[2]", props! { litchi_ops::Key::wire("latex") => r"\sqrt{x}" })
+            .set(
+                "/Sheet1/equation[2]",
+                props! { litchi_ops::Key::wire("latex") => r"\sqrt{x}" },
+            )
             .unwrap();
         let file = set;
         assert_eq!(
@@ -167,7 +173,10 @@ fn equations_join_excel_embedded_objects() {
     for file in owners(&embedded()) {
         let pictures = file.query("picture").unwrap().count();
         let added = file
-            .add("/Sheet1", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "E=mc^2"))
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "E=mc^2"),
+            )
             .unwrap();
         let read = owners(&added.file.to_bytes().unwrap());
         for read in read {

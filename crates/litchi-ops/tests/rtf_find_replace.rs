@@ -34,7 +34,9 @@ fn matches_collapse_into_their_first_run() {
     let (after, matched) = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(2));
@@ -48,7 +50,9 @@ fn matches_collapse_into_their_first_run() {
     let (_, matched) = find(
         &file,
         "/body/p[1]/r[2]",
-        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "x"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     )
     .unwrap();
     assert_eq!(matched, Some(0));
@@ -66,7 +70,9 @@ fn matches_collapse_into_their_first_run() {
     let (after, matched) = find(
         &file,
         "/",
-        Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("replace"), "x"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "absent")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     )
     .unwrap();
     assert_eq!(matched, Some(0));

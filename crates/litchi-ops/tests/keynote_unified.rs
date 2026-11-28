@@ -213,16 +213,28 @@ fn exact_noop_sets_return_the_same_bytes() {
             "/slide[2]/placeholder[body]/p[1]",
             props! { litchi_ops::Key::wire("text") => "First topic" },
         ),
-        ("/slide[1]/notes", props! { litchi_ops::Key::wire("text") => "Welcome everyone." }),
-        ("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "2026-08-07" }),
-        ("/slide[3]", props! { litchi_ops::Key::wire("hidden") => true }),
+        (
+            "/slide[1]/notes",
+            props! { litchi_ops::Key::wire("text") => "Welcome everyone." },
+        ),
+        (
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("text") => "2026-08-07" },
+        ),
+        (
+            "/slide[3]",
+            props! { litchi_ops::Key::wire("hidden") => true },
+        ),
     ] {
         let edited = file.set(path, props).expect(path);
         assert_eq!(edited.to_bytes().unwrap(), bytes, "{path}");
     }
     // A frame set to the frame it has is a no-op too.
     let moved = file
-        .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("x") => "72pt" })
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("x") => "72pt" },
+        )
         .expect("move");
     let again = moved
         .set(
@@ -289,7 +301,10 @@ fn adds_slides_from_layouts_and_copies() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "No such layout"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "No such layout"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -375,7 +390,8 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let error = file
         .add(
             "/slide[1]",
-            NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), "data:image/png;base64,AAAA"),
+            NewNode::wire("picture")
+                .prop(litchi_ops::Key::wire("src"), "data:image/png;base64,AAAA"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -502,33 +518,50 @@ fn create_builds_a_presentation() {
 fn unsupported_writes_are_typed_refusals() {
     let file = read("multi-slide.key");
     let error = file
-        .set(&format!("{BODY}/p[1]"), props! { litchi_ops::Key::wire("text") => "two\nlines" })
+        .set(
+            &format!("{BODY}/p[1]"),
+            props! { litchi_ops::Key::wire("text") => "two\nlines" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("width") => "-1pt" })
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("width") => "-1pt" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("zorder") => 2 })
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("zorder") => 2 },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     // Slide 3's body placeholder has no frame on its slide.
     let error = file
-        .set("/slide[3]/placeholder[body]", props! { litchi_ops::Key::wire("x") => "1in" })
+        .set(
+            "/slide[3]/placeholder[body]",
+            props! { litchi_ops::Key::wire("x") => "1in" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     // A formula cell refuses a value (no recalculation).
     let tables = read("slide-table-read-native.key");
     let error = tables
-        .set("/slide[1]/table[1]/tr[2]/tc[4]", props! { litchi_ops::Key::wire("text") => "x" })
+        .set(
+            "/slide[1]/table[1]/tr[2]/tc[4]",
+            props! { litchi_ops::Key::wire("text") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     // A deck without a slide table has no table structure to copy.
     let error = file
         .add(
             "/slide[1]",
-            NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 2),
+            NewNode::wire("table")
+                .prop(litchi_ops::Key::wire("rows"), 2)
+                .prop(litchi_ops::Key::wire("cols"), 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -537,7 +570,9 @@ fn unsupported_writes_are_typed_refusals() {
     let error = tables
         .add(
             "/slide[1]",
-            NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 0).prop(litchi_ops::Key::wire("cols"), 2),
+            NewNode::wire("tbl")
+                .prop(litchi_ops::Key::wire("rows"), 0)
+                .prop(litchi_ops::Key::wire("cols"), 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::OutOfRange);
@@ -583,7 +618,10 @@ fn slide_tables_are_added_with_seeded_text() {
     );
     // The new table's cells take values like any other.
     let written = reopened
-        .set(&format!("{path}/tr[1]/tc[2]"), props! { litchi_ops::Key::wire("value") => 7 })
+        .set(
+            &format!("{path}/tr[1]/tc[2]"),
+            props! { litchi_ops::Key::wire("value") => 7 },
+        )
         .expect("a cell");
     assert_eq!(
         prop(&reopen(&written), &format!("{path}/tr[1]/tc[2]"), "type").as_deref(),
@@ -593,7 +631,9 @@ fn slide_tables_are_added_with_seeded_text() {
         .edit(|tx| {
             tx.add(
                 "/slide[1]",
-                NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 2),
+                NewNode::wire("tbl")
+                    .prop(litchi_ops::Key::wire("rows"), 2)
+                    .prop(litchi_ops::Key::wire("cols"), 2),
             )?;
             Ok(())
         })
@@ -609,9 +649,14 @@ fn slide_tables_are_added_with_seeded_text() {
         .edit(|tx| {
             tx.add(
                 "/slide[1]",
-                NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 3),
+                NewNode::wire("table")
+                    .prop(litchi_ops::Key::wire("rows"), 2)
+                    .prop(litchi_ops::Key::wire("cols"), 3),
             )?;
-            tx.add("/slide[1]", NewNode::wire("textbox").prop(litchi_ops::Key::wire("text"), "Note"))?;
+            tx.add(
+                "/slide[1]",
+                NewNode::wire("textbox").prop(litchi_ops::Key::wire("text"), "Note"),
+            )?;
             Ok(())
         })
         .expect("batch");
@@ -677,7 +722,10 @@ fn long_paragraph_runs_equal_their_items_one_at_a_time() {
     let lines = (0..120).map(|i| format!("line {i}")).collect::<Vec<_>>();
     let file = reopen(
         &read("multi-slide.key")
-            .set(BODY, props! { litchi_ops::Key::wire("text") => lines.join("\n") })
+            .set(
+                BODY,
+                props! { litchi_ops::Key::wire("text") => lines.join("\n") },
+            )
             .expect("body"),
     );
     let mut sets = Vec::new();
@@ -702,13 +750,17 @@ fn long_paragraph_runs_equal_their_items_one_at_a_time() {
     let mut one_by_one = file.clone();
     for (path, value) in &sets {
         one_by_one = one_by_one
-            .set(path.as_str(), props! { litchi_ops::Key::wire("text") => value.clone() })
+            .set(
+                path.as_str(),
+                props! { litchi_ops::Key::wire("text") => value.clone() },
+            )
             .expect("set");
     }
     let items = sets.iter().map(|(path, value)| {
         let mut item = BatchItem::new("set");
         item.path = Some(path.clone().into());
-        item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), value.clone()));
+        item.props =
+            Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), value.clone()));
         item
     });
     let batch = file.batch(items, BatchMode::Atomic).expect("batch");
@@ -720,7 +772,9 @@ fn long_paragraph_runs_equal_their_items_one_at_a_time() {
     let items = (0..120).map(|i| {
         let mut item = BatchItem::new("set");
         item.path = Some(format!("{BODY}/p[{}]", i + 1).into());
-        item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), format!("batch {i}")));
+        item.props = Some(
+            litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), format!("batch {i}")),
+        );
         item
     });
     let batch = file.batch(items, BatchMode::Atomic).expect("batch");
@@ -741,7 +795,10 @@ fn consecutive_new_slides_and_drawables_coalesce() {
                 "/",
                 NewNode::wire("slide").at(Placement::Position(litchi_core::Position::new(0))),
             )?;
-            let third = tx.add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("from"), "/slide[2]"))?;
+            let third = tx.add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("from"), "/slide[2]"),
+            )?;
             Ok((first, second, third))
         })
         .expect("slides");
@@ -758,13 +815,22 @@ fn consecutive_new_slides_and_drawables_coalesce() {
         .edit(|tx| {
             let mut paths = Vec::new();
             for index in 0..3 {
-                paths.push(tx.add(
-                    "/slide[1]",
-                    NewNode::wire("textbox").prop(litchi_ops::Key::wire("text"), format!("box {index}")),
-                )?);
+                paths.push(
+                    tx.add(
+                        "/slide[1]",
+                        NewNode::wire("textbox")
+                            .prop(litchi_ops::Key::wire("text"), format!("box {index}")),
+                    )?,
+                );
             }
-            paths.push(tx.add("/slide[1]", NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), PNG))?);
-            tx.set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("y") => "10pt" })?;
+            paths.push(tx.add(
+                "/slide[1]",
+                NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), PNG),
+            )?);
+            tx.set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("y") => "10pt" },
+            )?;
             Ok(paths)
         })
         .expect("drawables");
@@ -788,7 +854,10 @@ fn consecutive_new_slides_and_drawables_coalesce() {
                     .prop(litchi_ops::Key::wire("from"), "/slide[2]")
                     .at(Placement::Start),
             )?;
-            tx.set("/slide[1]/placeholder[title]", props! { litchi_ops::Key::wire("text") => "Copy" })?;
+            tx.set(
+                "/slide[1]/placeholder[title]",
+                props! { litchi_ops::Key::wire("text") => "Copy" },
+            )?;
             Ok(())
         })
         .expect("mixed");
@@ -806,8 +875,14 @@ fn a_failing_item_leaves_the_file_untouched() {
     // Refused while staging: the second item.
     let error = file
         .edit(|tx| {
-            tx.set(&format!("{BODY}/p[1]"), props! { litchi_ops::Key::wire("text") => "staged" })?;
-            tx.set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("height") => "0pt" })?;
+            tx.set(
+                &format!("{BODY}/p[1]"),
+                props! { litchi_ops::Key::wire("text") => "staged" },
+            )?;
+            tx.set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("height") => "0pt" },
+            )?;
             Ok(())
         })
         .unwrap_err();
@@ -816,8 +891,14 @@ fn a_failing_item_leaves_the_file_untouched() {
     // Refused by the leaf when the run publishes: the third item.
     let error = file
         .edit(|tx| {
-            tx.set(&format!("{BODY}/p[1]"), props! { litchi_ops::Key::wire("text") => "staged" })?;
-            tx.set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("x") => "5pt" })?;
+            tx.set(
+                &format!("{BODY}/p[1]"),
+                props! { litchi_ops::Key::wire("text") => "staged" },
+            )?;
+            tx.set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("x") => "5pt" },
+            )?;
             tx.set(
                 "/slide[1]/shape[1]",
                 props! { litchi_ops::Key::wire("text") => "object \u{fffc} marker" },
@@ -891,7 +972,10 @@ fn runs_of_shapes_take_character_properties() {
     let both = added
         .file
         .edit(|tx| {
-            tx.set(&shape, props! { litchi_ops::Key::wire("text") => "changed" })?;
+            tx.set(
+                &shape,
+                props! { litchi_ops::Key::wire("text") => "changed" },
+            )?;
             tx.set(&run, props! { litchi_ops::Key::wire("bold") => true })?;
             Ok(())
         })
@@ -950,12 +1034,20 @@ fn slide_table_cell_comments_round_trip_through_the_unified_route() {
     let existing = prop(&file, &cell, "comment").expect("comment text");
 
     let same = file
-        .set(&cell, props! { litchi_ops::Key::wire("comment") => existing.as_str() })
+        .set(
+            &cell,
+            props! { litchi_ops::Key::wire("comment") => existing.as_str() },
+        )
         .expect("same comment");
     assert_eq!(same.to_bytes().expect("same bytes"), original);
 
     let commit = file
-        .edit(|tx| tx.set(&cell, props! { litchi_ops::Key::wire("comment") => "D7 unified Keynote root" }))
+        .edit(|tx| {
+            tx.set(
+                &cell,
+                props! { litchi_ops::Key::wire("comment") => "D7 unified Keynote root" },
+            )
+        })
         .expect("set comment");
     let edited = reopen(commit.file());
     assert_eq!(
@@ -963,7 +1055,10 @@ fn slide_table_cell_comments_round_trip_through_the_unified_route() {
         Some("D7 unified Keynote root")
     );
     let cleared = edited
-        .set(&cell, props! { litchi_ops::Key::wire("comment") => litchi_ops::PropValue::Null })
+        .set(
+            &cell,
+            props! { litchi_ops::Key::wire("comment") => litchi_ops::PropValue::Null },
+        )
         .expect("clear comment");
     assert_eq!(prop(&reopen(&cleared), &cell, "comment"), None);
     let restored = commit
@@ -1015,14 +1110,22 @@ fn slide_table_cell_comment_creates_a_root_from_a_rootless_file_cell() {
     assert_eq!(prop(&file, cell, "comment"), None);
     let original = file.to_bytes().expect("source bytes");
     let added = file
-        .set(cell, props! { litchi_ops::Key::wire("comment") => "D7 Keynote created root" })
+        .set(
+            cell,
+            props! { litchi_ops::Key::wire("comment") => "D7 Keynote created root" },
+        )
         .expect("create root comment");
     assert_eq!(
         prop(&reopen(&added), cell, "comment").as_deref(),
         Some("D7 Keynote created root")
     );
     let commit = file
-        .edit(|tx| tx.set(cell, props! { litchi_ops::Key::wire("comment") => "D7 Keynote inverse root" }))
+        .edit(|tx| {
+            tx.set(
+                cell,
+                props! { litchi_ops::Key::wire("comment") => "D7 Keynote inverse root" },
+            )
+        })
         .expect("create root in a transaction");
     let restored = commit
         .patch()
@@ -1066,10 +1169,20 @@ fn slide_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_lo
     let original = file.to_bytes().expect("source bytes");
 
     let left = file
-        .edit(|tx| tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 stale left" }))
+        .edit(|tx| {
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 stale left" },
+            )
+        })
         .expect("left edit");
     let right = file
-        .edit(|tx| tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 stale right" }))
+        .edit(|tx| {
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 stale right" },
+            )
+        })
         .expect("right edit");
     let recipient = right.file().to_bytes().expect("recipient bytes");
     let stale = left
@@ -1084,7 +1197,10 @@ fn slide_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_lo
 
     let invalid = file
         .edit(|tx| {
-            tx.set(first, props! { litchi_ops::Key::wire("comment") => "must not publish" })?;
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "must not publish" },
+            )?;
             tx.set(
                 "/slide[999]/table[1]/tr[1]/tc[1]",
                 props! { litchi_ops::Key::wire("comment") => "must refuse" },
@@ -1105,8 +1221,14 @@ fn slide_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_lo
         .expect("untouched comment");
     let batch = file
         .edit(|tx| {
-            tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 batch one" })?;
-            tx.set(second, props! { litchi_ops::Key::wire("comment") => "D7 batch two" })
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 batch one" },
+            )?;
+            tx.set(
+                second,
+                props! { litchi_ops::Key::wire("comment") => "D7 batch two" },
+            )
         })
         .expect("multi-cell batch");
     let reopened = reopen(batch.file());

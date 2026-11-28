@@ -89,7 +89,9 @@ fn xls_capabilities_expose_write_surface() {
     assert!(cell.operations().set);
     assert!(cell.operations().remove);
     for key in ["value", "clear"] {
-        let property = cell.property(litchi_ops::Key::wire(key)).unwrap_or_else(|| panic!("{key}"));
+        let property = cell
+            .property(litchi_ops::Key::wire(key))
+            .unwrap_or_else(|| panic!("{key}"));
         assert!(!property.get(), "XLS {key} is write-only");
         assert!(property.set(), "XLS {key} is settable");
         assert!(!property.add(), "XLS {key} is not an add payload");
@@ -102,8 +104,18 @@ fn xls_capabilities_expose_write_surface() {
     assert!(sheet.operations().remove);
     assert!(sheet.property(litchi_ops::Key::wire("name")).unwrap().set());
     assert!(sheet.property(litchi_ops::Key::wire("name")).unwrap().add());
-    assert!(!sheet.property(litchi_ops::Key::wire("hidden")).unwrap().set());
-    assert!(!sheet.property(litchi_ops::Key::wire("visibility")).unwrap().set());
+    assert!(
+        !sheet
+            .property(litchi_ops::Key::wire("hidden"))
+            .unwrap()
+            .set()
+    );
+    assert!(
+        !sheet
+            .property(litchi_ops::Key::wire("visibility"))
+            .unwrap()
+            .set()
+    );
 
     for (verb, element, context) in [
         ("set", "cell", "non-scalar-properties"),
@@ -1118,7 +1130,12 @@ fn pptx_reports_selection_and_structural_writes() {
     assert!(slide.operations().set);
     assert!(slide.operations().add);
     assert!(slide.operations().remove);
-    assert!(slide.property(litchi_ops::Key::wire("layout")).unwrap().add());
+    assert!(
+        slide
+            .property(litchi_ops::Key::wire("layout"))
+            .unwrap()
+            .add()
+    );
     for property in slide.properties() {
         assert_eq!(
             property.add(),
@@ -1318,7 +1335,10 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
             "PPT {name}"
         );
         assert!(
-            element.property(litchi_ops::Key::wire("text")).expect("text").set(),
+            element
+                .property(litchi_ops::Key::wire("text"))
+                .expect("text")
+                .set(),
             "PPT {name}.text"
         );
     }
@@ -1326,7 +1346,10 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         let element = format.element_named(name).expect("shape element");
         for key in ["text", "x", "y", "width", "height"] {
             assert!(
-                element.property(litchi_ops::Key::wire(key)).expect("setter property").set(),
+                element
+                    .property(litchi_ops::Key::wire(key))
+                    .expect("setter property")
+                    .set(),
                 "PPT {name}.{key}"
             );
         }
@@ -1855,7 +1878,9 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     }
     // Formatting reads and writes.
     for supported in ["font.bold", "fill", "border.left", "numberformat"] {
-        let property = cell.property(litchi_ops::Key::wire(supported)).expect("advertised");
+        let property = cell
+            .property(litchi_ops::Key::wire(supported))
+            .expect("advertised");
         assert!(property.get() && property.set(), "{supported}");
     }
     for element in caps.elements() {

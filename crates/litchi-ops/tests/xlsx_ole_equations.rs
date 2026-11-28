@@ -173,7 +173,10 @@ mod with_equation {
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue);
             let set = file
-                .set(&format!("{sheet}/equation[2]"), props! { litchi_ops::Key::wire("latex") => "y" })
+                .set(
+                    &format!("{sheet}/equation[2]"),
+                    props! { litchi_ops::Key::wire("latex") => "y" },
+                )
                 .unwrap();
             assert_eq!(
                 prop(&set, &format!("{sheet}/equation[2]"), "progId").as_deref(),
@@ -222,7 +225,10 @@ mod with_equation {
             )
             .unwrap()
             .file
-            .add("/Sheet1", NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), EQUATION3))
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), EQUATION3),
+            )
             .unwrap()
             .file;
         for file in owners(&added.to_bytes().unwrap()) {
@@ -291,7 +297,10 @@ mod with_equation {
             // cell parent.
             let second = added
                 .file
-                .add("/Sheet1/B10", NewNode::wire("math").prop(litchi_ops::Key::wire("mtef"), EQUATION3))
+                .add(
+                    "/Sheet1/B10",
+                    NewNode::wire("math").prop(litchi_ops::Key::wire("mtef"), EQUATION3),
+                )
                 .unwrap();
             assert_eq!(second.path.to_string(), "/sheet[1]/equation[2]");
             let file = second.file;
@@ -311,7 +320,10 @@ mod with_equation {
             // Set keeps the kind and every byte of the other object.
             let parts = entries(&file);
             let set = file
-                .set("/Sheet1/equation[2]", props! { litchi_ops::Key::wire("latex") => r"\sqrt{x}" })
+                .set(
+                    "/Sheet1/equation[2]",
+                    props! { litchi_ops::Key::wire("latex") => r"\sqrt{x}" },
+                )
                 .unwrap();
             assert_eq!(
                 prop(&set, "/Sheet1/equation[2]", "latex").as_deref(),
@@ -348,7 +360,10 @@ mod with_equation {
                 Some("y")
             );
             let set = set
-                .set("/Sheet1/equation[2]", props! { litchi_ops::Key::wire("mtef") => EQUATION3 })
+                .set(
+                    "/Sheet1/equation[2]",
+                    props! { litchi_ops::Key::wire("mtef") => EQUATION3 },
+                )
                 .unwrap();
             assert_eq!(
                 prop(&set, "/Sheet1/equation[2]", "latex").as_deref(),
@@ -423,7 +438,10 @@ mod with_equation {
                 Code::InvalidValue
             );
             assert_eq!(
-                refuse(NewNode::wire("equation").prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")),
+                refuse(
+                    NewNode::wire("equation")
+                        .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                ),
                 Code::MissingProperty
             );
             assert_eq!(
@@ -460,7 +478,9 @@ mod with_equation {
                 Code::InvalidValue
             );
             assert_eq!(
-                refuse(NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "not base64!")),
+                refuse(
+                    NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "not base64!")
+                ),
                 Code::InvalidValue
             );
             assert_eq!(
@@ -475,7 +495,10 @@ mod with_equation {
             assert_eq!(file.to_bytes().unwrap(), before);
 
             let added = file
-                .add("/Sheet1", NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), EQUATION3))
+                .add(
+                    "/Sheet1",
+                    NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), EQUATION3),
+                )
                 .unwrap()
                 .file;
             let staged = added.to_bytes().unwrap();
@@ -498,7 +521,10 @@ mod with_equation {
                 base64::engine::general_purpose::STANDARD.encode(native.bytes())
             };
             let error = added
-                .set("/Sheet1/equation[1]", props! { litchi_ops::Key::wire("mtef") => encoded.as_str() })
+                .set(
+                    "/Sheet1/equation[1]",
+                    props! { litchi_ops::Key::wire("mtef") => encoded.as_str() },
+                )
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue);
             assert!(added.get("/Sheet1/equation[2]").is_err());

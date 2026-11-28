@@ -295,7 +295,9 @@ fn format_properties_apply_in_every_story() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("bold"), true),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("bold"), true),
         );
         assert_eq!(matched, Some(5));
         let header = member(&after, "word/header1.xml");
@@ -310,7 +312,11 @@ fn format_properties_apply_in_every_story() {
         // Values are admitted before anything is read.
         let mut item = BatchItem::new("set");
         item.path = Some("/".into());
-        item.props = Some(Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("bold"), "maybe"));
+        item.props = Some(
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("bold"), "maybe"),
+        );
         assert!(file.apply(&item).is_err());
     }
 }

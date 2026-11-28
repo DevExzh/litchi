@@ -161,7 +161,10 @@ mod odt {
         }
         // A new title is written into the title field, once.
         let retitled = file
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Rapport" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Rapport" },
+            )
             .unwrap();
         let commit = retitled.refresh(&clock()).unwrap();
         assert_eq!(commit.value().refreshed(), 1);
@@ -224,7 +227,12 @@ mod odp {
                 .unwrap()
                 .file;
         }
-        let file = file.set("/metadata", props! { litchi_ops::Key::wire("title") => "Deck" }).unwrap();
+        let file = file
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "Deck" },
+            )
+            .unwrap();
         let bytes = patch_content(
             &file.to_bytes().unwrap(),
             "FIELDS",

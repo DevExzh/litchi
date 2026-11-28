@@ -178,7 +178,10 @@ fn body_structure_edits_keep_every_wrapper_byte_for_byte() {
 
         // Set the text of the paragraph after the wrapper's.
         let changed = file
-            .set("/body/p[28]", props! { litchi_ops::Key::wire("text") => "Changed" })
+            .set(
+                "/body/p[28]",
+                props! { litchi_ops::Key::wire("text") => "Changed" },
+            )
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
         // Remove the first paragraph: the wrapper's paragraph moves up.
         let removed = changed
@@ -201,7 +204,10 @@ fn body_structure_edits_keep_every_wrapper_byte_for_byte() {
             .move_to("/body/p[27]", Placement::after("/body/p[28]").unwrap())
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
         let aligned = moved
-            .set("/body/p[28]", props! { litchi_ops::Key::wire("align") => "center" })
+            .set(
+                "/body/p[28]",
+                props! { litchi_ops::Key::wire("align") => "center" },
+            )
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
 
         for file in [&aligned, &reopen(&aligned, mode)] {
@@ -258,10 +264,16 @@ fn run_edits_place_new_runs_beside_a_wrapper_run() {
         // The wrapper's run takes run properties and keeps the wrapper; the
         // text run beside it takes a text set.
         let bold = file
-            .set("/body/p[27]/r[1]", props! { litchi_ops::Key::wire("bold") => true })
+            .set(
+                "/body/p[27]/r[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
         let retexted = bold
-            .set("/body/p[27]/r[2]", props! { litchi_ops::Key::wire("text") => "Beside" })
+            .set(
+                "/body/p[27]/r[2]",
+                props! { litchi_ops::Key::wire("text") => "Beside" },
+            )
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
         let retexted = reopen(&retexted, mode);
         assert_eq!(text(&retexted, "/body/p[27]"), "<Text>Beside");
@@ -280,7 +292,10 @@ fn a_text_set_keeps_a_wrapper_without_text() {
         let kept = wrappers(&document_xml(&file));
         assert_eq!(kept.len(), 1);
         let changed = file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Changed" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Changed" },
+            )
             .unwrap_or_else(|error| panic!("{owner}: {error}"));
         let changed = reopen(&changed, mode);
         assert_eq!(text(&changed, "/body/p[1]"), "Changed");
@@ -298,7 +313,9 @@ fn a_text_set_over_a_wrapper_with_text_is_refused() {
             (TWO_BOXES, "/body/p[1]/r[2]"),
         ] {
             let file = open(fixture(fixture_name), mode);
-            let error = refused(&file, |file| file.set(path, props! { litchi_ops::Key::wire("text") => "Lost" }));
+            let error = refused(&file, |file| {
+                file.set(path, props! { litchi_ops::Key::wire("text") => "Lost" })
+            });
             assert_eq!(error.code(), Code::UnsupportedCapability, "{owner} {path}");
             let cause = std::error::Error::source(&error).map(ToString::to_string);
             assert!(
@@ -321,7 +338,9 @@ fn find_never_reads_or_changes_a_wrapper() {
         let (unchanged, matched) = find(
             &file,
             "/",
-            Props::new().with(litchi_ops::Key::wire("find"), "Text").with(litchi_ops::Key::wire("replace"), "TEXT"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "Text")
+                .with(litchi_ops::Key::wire("replace"), "TEXT"),
         )
         .unwrap_or_else(|error| panic!("{owner}: {error}"));
         assert_eq!(matched, Some(0));
@@ -397,7 +416,9 @@ fn a_find_whose_match_would_span_a_wrapper_is_refused() {
                 find(
                     file,
                     "/",
-                    Props::new().with(litchi_ops::Key::wire("find"), needle).with(litchi_ops::Key::wire("replace"), "x"),
+                    Props::new()
+                        .with(litchi_ops::Key::wire("find"), needle)
+                        .with(litchi_ops::Key::wire("replace"), "x"),
                 )
                 .map(|(file, _)| file)
             });
@@ -467,7 +488,9 @@ fn other_producer_wrappers_are_admitted() {
             let (unchanged, matched) = find(
                 &file,
                 "/",
-                Props::new().with(litchi_ops::Key::wire("find"), "\u{2603}").with(litchi_ops::Key::wire("replace"), "x"),
+                Props::new()
+                    .with(litchi_ops::Key::wire("find"), "\u{2603}")
+                    .with(litchi_ops::Key::wire("replace"), "x"),
             )
             .unwrap();
             assert_eq!(matched, Some(0));

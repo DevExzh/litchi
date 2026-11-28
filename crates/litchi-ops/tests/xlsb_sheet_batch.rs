@@ -233,7 +233,10 @@ fn distinct_direct_sheet_states_coalesce_for_closure_and_atomic_json() {
         let source_bytes = source.to_bytes().expect("publish source");
 
         let sequential = source
-            .set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                SECOND,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide second worksheet")
             .set(THIRD, props! { litchi_ops::Key::wire("hidden") => true })
             .expect("hide third worksheet");
@@ -241,7 +244,10 @@ fn distinct_direct_sheet_states_coalesce_for_closure_and_atomic_json() {
 
         let closure = source
             .edit(|edit| {
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
                 edit.set(THIRD, props! { litchi_ops::Key::wire("hidden") => true })
             })
             .expect("coalesce direct worksheet states");
@@ -270,8 +276,14 @@ fn distinct_direct_sheet_states_coalesce_for_closure_and_atomic_json() {
         let batch = source
             .batch(
                 [
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
-                    batch_set(THIRD, Props::new().with(litchi_ops::Key::wire("hidden"), true)),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        THIRD,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -291,9 +303,15 @@ fn hiding_the_active_tab_forces_a_run_boundary_before_the_next_hide() {
     for eager in [false, true] {
         let source = open_owner(&fixture(), eager);
         let sequential = source
-            .set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide active worksheet")
-            .set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                SECOND,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide the relocated active worksheet");
         let sequential_bytes = sequential
             .to_bytes()
@@ -301,8 +319,14 @@ fn hiding_the_active_tab_forces_a_run_boundary_before_the_next_hide() {
 
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )
             })
             .expect("active hide must flush before the next hide");
         assert_eq!(commit.diagnostics().operations(), 2);
@@ -320,8 +344,14 @@ fn hiding_the_active_tab_forces_a_run_boundary_before_the_next_hide() {
         let batch = source
             .batch(
                 [
-                    batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
+                    batch_set(
+                        FIRST,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -344,8 +374,14 @@ fn active_hide_does_not_bypass_a_missing_next_chart_view() {
         let error = source
             .batch(
                 [
-                    batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("hidden"), true)),
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
+                    batch_set(
+                        FIRST,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -361,14 +397,23 @@ fn exact_sheet_state_noops_report_false_changed_and_preserve_bytes() {
     for eager in [false, true] {
         let source = open_owner(&fixture(), eager);
         let hidden = source
-            .set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("create hidden source");
         let before = hidden.to_bytes().expect("publish hidden source");
         let commit = hidden
             .batch(
                 [
-                    batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("hidden"), false)),
+                    batch_set(
+                        FIRST,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), false),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -390,11 +435,20 @@ fn mixed_hide_reveal_and_same_sheet_barriers_preserve_sequential_result() {
     for eager in [false, true] {
         let source = open_owner(&fixture(), eager);
         let sequential = source
-            .set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                SECOND,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide second")
-            .set(THIRD, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+            .set(
+                THIRD,
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide third")
-            .set(SECOND, props! { litchi_ops::Key::wire("visibility") => "visible" })
+            .set(
+                SECOND,
+                props! { litchi_ops::Key::wire("visibility") => "visible" },
+            )
             .expect("reveal second");
         let sequential_bytes = sequential
             .to_bytes()
@@ -402,9 +456,18 @@ fn mixed_hide_reveal_and_same_sheet_barriers_preserve_sequential_result() {
 
         let commit = source
             .edit(|edit| {
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set(THIRD, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "visible" })
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    THIRD,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "visible" },
+                )
             })
             .expect("mixed hide/reveal transaction");
         assert_eq!(commit.diagnostics().operations(), 3);
@@ -424,9 +487,18 @@ fn mixed_hide_reveal_and_same_sheet_barriers_preserve_sequential_result() {
         let batch = source
             .batch(
                 [
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
-                    batch_set(THIRD, Props::new().with(litchi_ops::Key::wire("visibility"), "hidden")),
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("visibility"), "visible")),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        THIRD,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "visible"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -465,7 +537,10 @@ fn name_combined_and_query_sets_are_flush_barriers_and_queries_see_staged_state(
 
         let observed = source
             .edit(|edit| {
-                edit.set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
                 edit.set(
                     scoped_sheet_query("sheet[visibility=hidden]"),
                     props! { litchi_ops::Key::wire("name") => "Hidden" },
@@ -492,7 +567,10 @@ fn name_combined_and_query_sets_are_flush_barriers_and_queries_see_staged_state(
                         litchi_ops::Key::wire("visibility") => "hidden",
                     },
                 )?;
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )
             })
             .expect("combined sheet properties are a barrier");
         assert_eq!(combined.diagnostics().operations(), 2);
@@ -514,12 +592,27 @@ fn empty_and_cell_commands_close_sheet_state_runs() {
         let source = open_owner(&fixture_with_count(6), eager);
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
                 edit.set(THIRD, Props::new())?;
-                edit.set(FOURTH, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set("/sheet[2]/A1", props! { litchi_ops::Key::wire("value") => "changed" })?;
-                edit.set("/sheet[3]", props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                edit.set(
+                    FOURTH,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    "/sheet[2]/A1",
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )?;
+                edit.set(
+                    "/sheet[3]",
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )
             })
             .expect("empty and cell barriers");
         assert_eq!(commit.diagnostics().operations(), 6);
@@ -588,8 +681,14 @@ fn transaction_quotas_distinguish_one_coalesced_patch_from_two_barrier_patches()
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(operation_limits),
                 |edit| {
-                    edit.set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                    edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                    edit.set(
+                        FIRST,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )?;
+                    edit.set(
+                        SECOND,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )
                 },
             )
             .expect_err("operation limit");
@@ -624,7 +723,12 @@ fn transaction_quotas_distinguish_one_coalesced_patch_from_two_barrier_patches()
         let staged_error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(staged_limits),
-                |edit| edit.set(FIRST, props! { litchi_ops::Key::wire("visibility") => "hidden" }),
+                |edit| {
+                    edit.set(
+                        FIRST,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )
+                },
             )
             .expect_err("staged-byte limit");
         assert_eq!(staged_error.code(), Code::LimitExceeded);
@@ -632,8 +736,14 @@ fn transaction_quotas_distinguish_one_coalesced_patch_from_two_barrier_patches()
 
         let coalesced = source
             .edit(|edit| {
-                edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                edit.set(THIRD, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    THIRD,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )
             })
             .expect("measure coalesced snapshot");
         let budget = coalesced.diagnostics().snapshot_bytes();
@@ -647,8 +757,14 @@ fn transaction_quotas_distinguish_one_coalesced_patch_from_two_barrier_patches()
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(one_patch_limits),
                 |edit| {
-                    edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                    edit.set(THIRD, props! { litchi_ops::Key::wire("visibility") => "hidden" })
+                    edit.set(
+                        SECOND,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )?;
+                    edit.set(
+                        THIRD,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )
                 },
             )
             .expect("coalesced patch fits measured snapshot budget");
@@ -658,8 +774,14 @@ fn transaction_quotas_distinguish_one_coalesced_patch_from_two_barrier_patches()
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(one_patch_limits),
                 |edit| {
-                    edit.set(SECOND, props! { litchi_ops::Key::wire("visibility") => "hidden" })?;
-                    edit.set(THIRD, props! { litchi_ops::Key::wire("visibility") => "veryHidden" })
+                    edit.set(
+                        SECOND,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )?;
+                    edit.set(
+                        THIRD,
+                        props! { litchi_ops::Key::wire("visibility") => "veryHidden" },
+                    )
                 },
             )
             .expect_err("two barrier patches exceed one-patch budget");
@@ -728,10 +850,22 @@ fn best_effort_failure_discards_its_sheet_run_and_later_commands_continue() {
         let batch = source
             .batch(
                 vec![
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("hidden"), true)),
-                    batch_set(THIRD, Props::new().with(litchi_ops::Key::wire("hidden"), true)),
-                    batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("hidden"), true)),
-                    batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("hidden"), false)),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
+                    batch_set(
+                        THIRD,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
+                    batch_set(
+                        FIRST,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("hidden"), false),
+                    ),
                 ],
                 BatchMode::BestEffort,
             )

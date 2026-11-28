@@ -103,7 +103,10 @@ fn notes_add_get_set_remove() {
     assert_eq!(file.to_bytes().unwrap(), before);
     let added = added
         .file
-        .add("/Sheet1/A1", NewNode::wire("note").prop(litchi_ops::Key::wire("text"), "First"))
+        .add(
+            "/Sheet1/A1",
+            NewNode::wire("note").prop(litchi_ops::Key::wire("text"), "First"),
+        )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/comment[1]");
     for eager in [false, true] {
@@ -148,7 +151,10 @@ fn notes_add_get_set_remove() {
     }
     let error = added
         .file
-        .add("/Sheet1", NewNode::wire("comment").prop(litchi_ops::Key::wire("ref"), "B2"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("comment").prop(litchi_ops::Key::wire("ref"), "B2"),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
@@ -195,7 +201,10 @@ fn hyperlinks_as_elements() {
         Some("Sheet1!A1")
     );
     let file = file
-        .set("/Sheet1/hyperlink[2]", props! { litchi_ops::Key::wire("display") => "Home" })
+        .set(
+            "/Sheet1/hyperlink[2]",
+            props! { litchi_ops::Key::wire("display") => "Home" },
+        )
         .unwrap();
     assert_eq!(
         prop(&file, "/Sheet1/hyperlink[2]", "display").as_deref(),
@@ -284,7 +293,10 @@ fn pictures_and_shapes() {
         assert_eq!(file.query("picture").unwrap().count(), 1);
     }
     let file = file
-        .set("/Sheet1/picture[1]", props! { litchi_ops::Key::wire("x") => 5, litchi_ops::Key::wire("alt") => "Mark" })
+        .set(
+            "/Sheet1/picture[1]",
+            props! { litchi_ops::Key::wire("x") => 5, litchi_ops::Key::wire("alt") => "Mark" },
+        )
         .unwrap();
     assert_eq!(prop(&file, "/Sheet1/picture[1]", "x").as_deref(), Some("5"));
     assert_eq!(
@@ -363,7 +375,8 @@ fn conditional_formats_of_every_kind() {
     ];
     let mut file = workbook();
     for (index, rule) in rules.iter().enumerate() {
-        let mut node = NewNode::wire("conditionalformatting").prop(litchi_ops::Key::wire("ref"), "A2:A11");
+        let mut node =
+            NewNode::wire("conditionalformatting").prop(litchi_ops::Key::wire("ref"), "A2:A11");
         for (key, value) in *rule {
             node = node.prop(litchi_ops::Key::wire(*key), *value);
         }
@@ -377,7 +390,10 @@ fn conditional_formats_of_every_kind() {
         file = added.file;
     }
     let file = file
-        .add("/Sheet1", NewNode::wire("databar").prop(litchi_ops::Key::wire("ref"), "B2:B9"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("databar").prop(litchi_ops::Key::wire("ref"), "B2:B9"),
+        )
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -496,10 +512,16 @@ fn validations_autofilter_and_breaks() {
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 20))
+        .add(
+            "/Sheet1",
+            NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 20),
+        )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("pagebreak").prop(litchi_ops::Key::wire("col"), "C"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("pagebreak").prop(litchi_ops::Key::wire("col"), "C"),
+        )
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -540,11 +562,20 @@ fn validations_autofilter_and_breaks() {
         .unwrap_err();
     assert_eq!(overlap.code(), Code::InvalidArgument);
     let file = file
-        .set("/Sheet1/dataValidation[2]", props! { litchi_ops::Key::wire("formula2") => "50" })
+        .set(
+            "/Sheet1/dataValidation[2]",
+            props! { litchi_ops::Key::wire("formula2") => "50" },
+        )
         .unwrap()
-        .set("/Sheet1/autofilter", props! { litchi_ops::Key::wire("range") => "A1:D20" })
+        .set(
+            "/Sheet1/autofilter",
+            props! { litchi_ops::Key::wire("range") => "A1:D20" },
+        )
         .unwrap()
-        .set("/Sheet1/rowbreak[1]", props! { litchi_ops::Key::wire("row") => 30 })
+        .set(
+            "/Sheet1/rowbreak[1]",
+            props! { litchi_ops::Key::wire("row") => 30 },
+        )
         .unwrap();
     assert_eq!(
         prop(&file, "/Sheet1/dataValidation[2]", "formula2").as_deref(),
@@ -578,7 +609,9 @@ fn removing_everything_restores_the_package() {
     let changed = file
         .add(
             "/Sheet1",
-            NewNode::wire("comment").prop(litchi_ops::Key::wire("ref"), "A1").prop(litchi_ops::Key::wire("text"), "x"),
+            NewNode::wire("comment")
+                .prop(litchi_ops::Key::wire("ref"), "A1")
+                .prop(litchi_ops::Key::wire("text"), "x"),
         )
         .unwrap()
         .file
@@ -598,7 +631,10 @@ fn removing_everything_restores_the_package() {
 #[test]
 fn shape_styling() {
     let file = workbook()
-        .set("/Sheet1", props! { litchi_ops::Key::wire("name") => "Data" })
+        .set(
+            "/Sheet1",
+            props! { litchi_ops::Key::wire("name") => "Data" },
+        )
         .unwrap()
         .add(
             "/Data",
@@ -749,7 +785,10 @@ fn fixture_features_read_and_keep_their_bytes() {
     );
     let bytes = file.to_bytes().unwrap();
     let changed = file
-        .add("/sheet[1]", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 4))
+        .add(
+            "/sheet[1]",
+            NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 4),
+        )
         .unwrap()
         .file
         .remove("/sheet[1]/rowbreak[1]")
@@ -804,7 +843,9 @@ fn charts_read_through_the_shared_projection() {
             "/sheet[1]/chart[1]/series[1]"
         );
         assert_eq!(file.query("series").unwrap().count(), count);
-        let error = file.set(chart, props! { litchi_ops::Key::wire("title") => "x" }).unwrap_err();
+        let error = file
+            .set(chart, props! { litchi_ops::Key::wire("title") => "x" })
+            .unwrap_err();
         assert_ne!(error.code(), Code::InternalError);
     }
 }

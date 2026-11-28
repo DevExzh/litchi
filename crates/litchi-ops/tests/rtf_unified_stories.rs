@@ -220,7 +220,9 @@ fn destination_text_sets_splice_the_source_exactly() {
         ("/comments/comment[1]", "New remark", "Remark}"),
     ];
     for (path, value, fragment) in cases {
-        let changed = source.set(path, props! {litchi_ops::Key::wire("text") => value}).unwrap();
+        let changed = source
+            .set(path, props! {litchi_ops::Key::wire("text") => value})
+            .unwrap();
         assert_eq!(text(&changed, path), value, "{path}");
         let old = fragment.split(['\\', '}']).next().unwrap();
         let expected = input.replacen(fragment, &fragment.replacen(old, value, 1), 1);
@@ -237,7 +239,10 @@ fn destination_text_sets_splice_the_source_exactly() {
 fn empty_cells_and_unicode_round_trip_through_save() {
     let source = file();
     let changed = source
-        .set("/body/tbl[1]/tr[2]/tc[2]", props! {litchi_ops::Key::wire("text") => "Zoë {x}"})
+        .set(
+            "/body/tbl[1]/tr[2]/tc[2]",
+            props! {litchi_ops::Key::wire("text") => "Zoë {x}"},
+        )
         .unwrap();
     let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
     assert_eq!(text(&reopened, "/body/tbl[1]/tr[2]/tc[2]"), "Zoë {x}");
@@ -306,11 +311,17 @@ fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
     assert_eq!(
-        refusal(source.set("/body/tbl[1]/tr[1]/tc[1]", props! {litchi_ops::Key::wire("valign") => "top"})),
+        refusal(source.set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {litchi_ops::Key::wire("valign") => "top"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set("/body/p[2]/hyperlink[1]", props! {litchi_ops::Key::wire("url") => "x"})),
+        refusal(source.set(
+            "/body/p[2]/hyperlink[1]",
+            props! {litchi_ops::Key::wire("url") => "x"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
@@ -318,11 +329,17 @@ fn unsupported_story_writes_are_typed_refusals() {
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set("/styles/Emph", props! {litchi_ops::Key::wire("name") => "x"})),
+        refusal(source.set(
+            "/styles/Emph",
+            props! {litchi_ops::Key::wire("name") => "x"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set(scoped("p, tc"), props! {litchi_ops::Key::wire("text") => "x"})),
+        refusal(source.set(
+            scoped("p, tc"),
+            props! {litchi_ops::Key::wire("text") => "x"}
+        )),
         Code::UnsupportedType
     );
     assert_eq!(source.to_bytes().unwrap(), input().as_bytes());
@@ -427,23 +444,53 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
 fn direct_destination_sets_coalesce_into_one_publication() {
     let source = file();
     let oracle = source
-        .set("/body/tbl[1]/tr[1]/tc[1]", props! {litchi_ops::Key::wire("text") => "a"})
+        .set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {litchi_ops::Key::wire("text") => "a"},
+        )
         .unwrap()
-        .set("/body/tbl[1]/tr[2]/tc[1]", props! {litchi_ops::Key::wire("text") => "b"})
+        .set(
+            "/body/tbl[1]/tr[2]/tc[1]",
+            props! {litchi_ops::Key::wire("text") => "b"},
+        )
         .unwrap()
-        .set("/footer[1]/p[1]", props! {litchi_ops::Key::wire("text") => "c"})
+        .set(
+            "/footer[1]/p[1]",
+            props! {litchi_ops::Key::wire("text") => "c"},
+        )
         .unwrap()
-        .set("/footnote[1]", props! {litchi_ops::Key::wire("text") => "d"})
+        .set(
+            "/footnote[1]",
+            props! {litchi_ops::Key::wire("text") => "d"},
+        )
         .unwrap()
-        .set("/comments/comment[1]", props! {litchi_ops::Key::wire("text") => "e"})
+        .set(
+            "/comments/comment[1]",
+            props! {litchi_ops::Key::wire("text") => "e"},
+        )
         .unwrap();
     let commit = source
         .edit(|edit| {
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {litchi_ops::Key::wire("text") => "a"})?;
-            edit.set("/body/tbl[1]/tr[2]/tc[1]", props! {litchi_ops::Key::wire("text") => "b"})?;
-            edit.set("/footer[1]/p[1]", props! {litchi_ops::Key::wire("text") => "c"})?;
-            edit.set("/footnote[1]", props! {litchi_ops::Key::wire("text") => "d"})?;
-            edit.set("/comments/comment[1]", props! {litchi_ops::Key::wire("text") => "e"})
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "a"},
+            )?;
+            edit.set(
+                "/body/tbl[1]/tr[2]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "b"},
+            )?;
+            edit.set(
+                "/footer[1]/p[1]",
+                props! {litchi_ops::Key::wire("text") => "c"},
+            )?;
+            edit.set(
+                "/footnote[1]",
+                props! {litchi_ops::Key::wire("text") => "d"},
+            )?;
+            edit.set(
+                "/comments/comment[1]",
+                props! {litchi_ops::Key::wire("text") => "e"},
+            )
         })
         .unwrap();
     assert_eq!(commit.diagnostics().operations(), 5);
@@ -466,9 +513,15 @@ fn direct_destination_sets_coalesce_into_one_publication() {
     // A second write to the same story closes the window.
     let commit = source
         .edit(|edit| {
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {litchi_ops::Key::wire("text") => "a"})?;
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "a"},
+            )?;
             edit.set("/header[1]", props! {litchi_ops::Key::wire("text") => "h"})?;
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {litchi_ops::Key::wire("text") => "b"})
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "b"},
+            )
         })
         .unwrap();
     assert_eq!(commit.diagnostics().commits(), 2);
@@ -485,7 +538,12 @@ fn repeated_header_kinds_edit_only_the_addressable_story() {
         .set("/header[2]", props! {litchi_ops::Key::wire("text") => "x"})
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    let changed = source.set("/header[1]", props! {litchi_ops::Key::wire("text") => "New"}).unwrap();
+    let changed = source
+        .set(
+            "/header[1]",
+            props! {litchi_ops::Key::wire("text") => "New"},
+        )
+        .unwrap();
     assert_eq!(
         changed.to_bytes().unwrap(),
         br"{\rtf1\ansi{\header New}{\header Second head}\pard Body\par}"

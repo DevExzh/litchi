@@ -109,7 +109,10 @@ fn alternative_text_is_set_and_cleared() {
     for eager in [false, true] {
         let file = with_picture(eager);
         let set = file
-            .set(PICTURE, props! { litchi_ops::Key::wire("altText") => "a <logo> & mark" })
+            .set(
+                PICTURE,
+                props! { litchi_ops::Key::wire("altText") => "a <logo> & mark" },
+            )
             .unwrap();
         let set = reopen(&set, eager);
         assert_eq!(
@@ -117,12 +120,18 @@ fn alternative_text_is_set_and_cleared() {
             Some("a <logo> & mark")
         );
         let cleared = set
-            .set(PICTURE, props! { litchi_ops::Key::wire("alt") => PropValue::Null })
+            .set(
+                PICTURE,
+                props! { litchi_ops::Key::wire("alt") => PropValue::Null },
+            )
             .unwrap();
         assert_eq!(prop(&cleared, PICTURE, "alt"), None);
         // An equal value is an exact no-op.
         let same = set
-            .set(PICTURE, props! { litchi_ops::Key::wire("alt") => "a <logo> & mark" })
+            .set(
+                PICTURE,
+                props! { litchi_ops::Key::wire("alt") => "a <logo> & mark" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), set.to_bytes().unwrap());
     }
@@ -147,9 +156,12 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
             Some("https://example.com")
         );
         assert_eq!(
-            file.set(PICTURE, props! { litchi_ops::Key::wire("src") => "data:text/plain;base64,aGk=" })
-                .unwrap_err()
-                .code(),
+            file.set(
+                PICTURE,
+                props! { litchi_ops::Key::wire("src") => "data:text/plain;base64,aGk=" }
+            )
+            .unwrap_err()
+            .code(),
             Code::UnsupportedCapability
         );
         // Crop is a declared gap (the leaf does not model a:srcRect).

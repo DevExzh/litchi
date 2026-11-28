@@ -118,16 +118,26 @@ fn mixed_text_and_formatting_keep_sequential_semantics() {
             ),
             (
                 run(2),
-                Props::new().with(litchi_ops::Key::wire("italic"), true).with(litchi_ops::Key::wire("text"), "two"),
+                Props::new()
+                    .with(litchi_ops::Key::wire("italic"), true)
+                    .with(litchi_ops::Key::wire("text"), "two"),
             ),
             (
                 "/slide[1]/shape[3]/paragraph[1]".into(),
-                Props::new().with(litchi_ops::Key::wire("align"), "center").with(litchi_ops::Key::wire("bold"), true),
+                Props::new()
+                    .with(litchi_ops::Key::wire("align"), "center")
+                    .with(litchi_ops::Key::wire("bold"), true),
             ),
             // The same run again: closes the run and sees the italic.
-            (run(2), Props::new().with(litchi_ops::Key::wire("italic"), true)),
+            (
+                run(2),
+                Props::new().with(litchi_ops::Key::wire("italic"), true),
+            ),
             // The shape's text after its run's formatting.
-            ("/slide[1]/shape[2]".into(), Props::new().with(litchi_ops::Key::wire("text"), "2")),
+            (
+                "/slide[1]/shape[2]".into(),
+                Props::new().with(litchi_ops::Key::wire("text"), "2"),
+            ),
             (
                 "/slide[1]/shape[1]".into(),
                 Props::new().with(litchi_ops::Key::wire("underline"), "single"),
@@ -161,8 +171,14 @@ fn a_failing_format_keeps_its_wire_index_and_rolls_back() {
     let file = open(&bytes, false);
     let before = file.to_bytes().unwrap();
     let items = vec![
-        item(run(1), Props::new().with(litchi_ops::Key::wire("bold"), true)),
-        item(run(2), Props::new().with(litchi_ops::Key::wire("bold"), true)),
+        item(
+            run(1),
+            Props::new().with(litchi_ops::Key::wire("bold"), true),
+        ),
+        item(
+            run(2),
+            Props::new().with(litchi_ops::Key::wire("bold"), true),
+        ),
         // Past the shape's runs: the ordinary writer reports it.
         item(
             "/slide[1]/shape[3]/paragraph[1]/run[9]".into(),

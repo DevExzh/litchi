@@ -235,7 +235,10 @@ mod ppt {
     #[test]
     fn merge_fills_paragraphs() {
         let deck = fixture(NOTES)
-            .set("/slide[1]/notes", props! { litchi_ops::Key::wire("text") => "Notes for {{who}}" })
+            .set(
+                "/slide[1]/notes",
+                props! { litchi_ops::Key::wire("text") => "Notes for {{who}}" },
+            )
             .unwrap();
         let commit = deck
             .merge(&record(&[("who", "Ada")]), &Options::new())
@@ -257,14 +260,29 @@ mod ppt {
 fn workbook(format: FileFormat) -> File {
     let file = create(format).unwrap();
     let file = file
-        .add("/", NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Second"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Second"),
+        )
         .unwrap()
         .file;
     file.edit(|edit| {
-        edit.set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "Dear {{name}}, hello" })?;
-        edit.set("/Sheet1/B2", props! { litchi_ops::Key::wire("value") => "hello hello" })?;
-        edit.set("/Sheet1/C3", props! { litchi_ops::Key::wire("value") => 42 })?;
-        edit.set("/Second/A1", props! { litchi_ops::Key::wire("value") => "hello from {{ city }}" })?;
+        edit.set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "Dear {{name}}, hello" },
+        )?;
+        edit.set(
+            "/Sheet1/B2",
+            props! { litchi_ops::Key::wire("value") => "hello hello" },
+        )?;
+        edit.set(
+            "/Sheet1/C3",
+            props! { litchi_ops::Key::wire("value") => 42 },
+        )?;
+        edit.set(
+            "/Second/A1",
+            props! { litchi_ops::Key::wire("value") => "hello from {{ city }}" },
+        )?;
         Ok(())
     })
     .unwrap()
@@ -383,9 +401,12 @@ fn text_document(format: FileFormat) -> File {
     // A master document's created body refuses a hyperlink add; the other
     // two take one.
     let file = if format == FileFormat::Odm {
-        file.add("/body/p[1]", NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "hello link"))
-            .unwrap()
-            .file
+        file.add(
+            "/body/p[1]",
+            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "hello link"),
+        )
+        .unwrap()
+        .file
     } else {
         file.add(
             "/body/p[1]",

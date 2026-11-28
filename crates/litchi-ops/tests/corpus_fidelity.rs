@@ -376,17 +376,21 @@ fn revert(file: &File, input: &[u8]) -> (&'static str, String) {
     }
     let mut refusals = Vec::new();
     for (path, key, original) in candidates {
-        let changed =
-            match guarded(|| file.set(path.as_str(), Props::new().with(litchi_ops::Key::wire(key.as_str()), "Litchi"))) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    if untyped(&error) {
-                        return ("mismatch", format!("{path} {key}: {error}"));
-                    }
-                    refusals.push(format!("{path} {key}: {error}"));
-                    continue;
-                },
-            };
+        let changed = match guarded(|| {
+            file.set(
+                path.as_str(),
+                Props::new().with(litchi_ops::Key::wire(key.as_str()), "Litchi"),
+            )
+        }) {
+            Ok(changed) => changed,
+            Err(error) => {
+                if untyped(&error) {
+                    return ("mismatch", format!("{path} {key}: {error}"));
+                }
+                refusals.push(format!("{path} {key}: {error}"));
+                continue;
+            },
+        };
         // Native RTF controls can split one logical text replacement into
         // several runs without changing its character formatting. Run ordinals
         // are source-relative; compare the containing paragraph after reopening.
@@ -541,7 +545,8 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                     let marked = file
                         .add(
                             "/body/p[1]",
-                            NewNode::wire("bookmark").prop(litchi_ops::Key::wire("name"), "LitchiProbe"),
+                            NewNode::wire("bookmark")
+                                .prop(litchi_ops::Key::wire("name"), "LitchiProbe"),
                         )?
                         .file;
                     marked
@@ -611,8 +616,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "tab add+remove",
                 &["/body/p[1]"],
                 Box::new(|file: &File| {
-                    file.add("/body/p[1]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 7777))
-                        .map(|added| added.file)
+                    file.add(
+                        "/body/p[1]",
+                        NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 7777),
+                    )
+                    .map(|added| added.file)
                 }),
                 Box::new(|file: &File| {
                     let tabs = file.query("/body/p[1]/tab")?.count();

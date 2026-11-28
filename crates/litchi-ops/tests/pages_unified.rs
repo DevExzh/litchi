@@ -130,7 +130,10 @@ fn paragraphs_add_remove_move_and_swap() {
         path,
         ..
     } = added
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Last"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Last"),
+        )
         .expect("append");
     assert_eq!(path.to_string(), "/body/p[5]");
 
@@ -189,7 +192,10 @@ fn anchored_objects_survive_paragraph_writes_and_go_with_their_paragraph() {
         .path()
         .to_string();
     let edited = file
-        .set(&anchored, props! { litchi_ops::Key::wire("text") => "Caption" })
+        .set(
+            &anchored,
+            props! { litchi_ops::Key::wire("text") => "Caption" },
+        )
         .expect("set keeps the table");
     let reopened = reopen(&edited);
     assert_eq!(text(&reopened, &anchored).as_deref(), Some("Caption"));
@@ -220,7 +226,10 @@ fn anchored_objects_survive_paragraph_writes_and_go_with_their_paragraph() {
     // Every other paragraph of the 16 corpus files that used to be refused
     // takes a set (see `corpus_fidelity`); a plain one here.
     let first = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Retitled" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Retitled" },
+        )
         .expect("set");
     assert_eq!(
         text(&reopen(&first), "/body/p[1]").as_deref(),
@@ -246,7 +255,10 @@ fn tables_read_cells_and_remove() {
     // The table takes part in a formula graph; a value write refreshes the
     // formulas that read it.
     let written = file
-        .set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "x" })
+        .set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! { litchi_ops::Key::wire("text") => "x" },
+        )
         .expect("a value write into a formula table");
     assert_eq!(
         prop(&reopen(&written), "/body/tbl[1]/tr[1]/tc[1]", "text").as_deref(),
@@ -281,12 +293,20 @@ fn body_table_cell_comments_round_trip_through_the_unified_route() {
 
     // A repeated root-comment write is an exact no-op, including the ZIP.
     let same = file
-        .set(&cell, props! { litchi_ops::Key::wire("comment") => existing.as_str() })
+        .set(
+            &cell,
+            props! { litchi_ops::Key::wire("comment") => existing.as_str() },
+        )
         .expect("same comment");
     assert_eq!(same.to_bytes().expect("same bytes"), original);
 
     let commit = file
-        .edit(|tx| tx.set(&cell, props! { litchi_ops::Key::wire("comment") => "D7 unified Pages root" }))
+        .edit(|tx| {
+            tx.set(
+                &cell,
+                props! { litchi_ops::Key::wire("comment") => "D7 unified Pages root" },
+            )
+        })
         .expect("set comment");
     let edited = reopen(commit.file());
     assert_eq!(
@@ -297,7 +317,10 @@ fn body_table_cell_comments_round_trip_through_the_unified_route() {
     // Null is the canonical clear operation.  The inverse is source-bound
     // and restores the exact package, including untouched comment metadata.
     let cleared = edited
-        .set(&cell, props! { litchi_ops::Key::wire("comment") => litchi_ops::PropValue::Null })
+        .set(
+            &cell,
+            props! { litchi_ops::Key::wire("comment") => litchi_ops::PropValue::Null },
+        )
         .expect("clear comment");
     assert_eq!(prop(&reopen(&cleared), &cell, "comment"), None);
     let restored = commit
@@ -352,14 +375,22 @@ fn body_table_cell_comment_creates_a_root_from_a_rootless_file_cell() {
     assert_eq!(prop(&file, cell, "comment"), None);
     let original = file.to_bytes().expect("source bytes");
     let added = file
-        .set(cell, props! { litchi_ops::Key::wire("comment") => "D7 Pages created root" })
+        .set(
+            cell,
+            props! { litchi_ops::Key::wire("comment") => "D7 Pages created root" },
+        )
         .expect("create root comment");
     assert_eq!(
         prop(&reopen(&added), cell, "comment").as_deref(),
         Some("D7 Pages created root")
     );
     let commit = file
-        .edit(|tx| tx.set(cell, props! { litchi_ops::Key::wire("comment") => "D7 Pages inverse root" }))
+        .edit(|tx| {
+            tx.set(
+                cell,
+                props! { litchi_ops::Key::wire("comment") => "D7 Pages inverse root" },
+            )
+        })
         .expect("create root in a transaction");
     let restored = commit
         .patch()
@@ -403,10 +434,20 @@ fn body_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_loc
     let original = file.to_bytes().expect("source bytes");
 
     let left = file
-        .edit(|tx| tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 stale left" }))
+        .edit(|tx| {
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 stale left" },
+            )
+        })
         .expect("left edit");
     let right = file
-        .edit(|tx| tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 stale right" }))
+        .edit(|tx| {
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 stale right" },
+            )
+        })
         .expect("right edit");
     let recipient = right.file().to_bytes().expect("recipient bytes");
     let stale = left
@@ -421,7 +462,10 @@ fn body_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_loc
 
     let invalid = file
         .edit(|tx| {
-            tx.set(first, props! { litchi_ops::Key::wire("comment") => "must not publish" })?;
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "must not publish" },
+            )?;
             tx.set(
                 "/body/tbl[999]/tr[1]/tc[1]",
                 props! { litchi_ops::Key::wire("comment") => "must refuse" },
@@ -441,8 +485,14 @@ fn body_table_cell_comment_stale_recipient_and_batch_proofs_are_terminal_and_loc
         .expect("untouched comment");
     let batch = file
         .edit(|tx| {
-            tx.set(first, props! { litchi_ops::Key::wire("comment") => "D7 batch one" })?;
-            tx.set(second, props! { litchi_ops::Key::wire("comment") => "D7 batch two" })
+            tx.set(
+                first,
+                props! { litchi_ops::Key::wire("comment") => "D7 batch one" },
+            )?;
+            tx.set(
+                second,
+                props! { litchi_ops::Key::wire("comment") => "D7 batch two" },
+            )
         })
         .expect("multi-cell batch");
     let reopened = reopen(batch.file());
@@ -732,7 +782,10 @@ fn pages_comment_clear_full_file_cost_abba() {
 fn section_names_and_text() {
     let file = read("pages/body-sections-unicode.pages");
     let named = file
-        .set("/section[1]", props! { litchi_ops::Key::wire("name") => "Opening" })
+        .set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("name") => "Opening" },
+        )
         .expect("name");
     let reopened = reopen(&named);
     assert_eq!(
@@ -740,7 +793,10 @@ fn section_names_and_text() {
         Some("Opening")
     );
     let error = file
-        .set("/section[1]", props! { litchi_ops::Key::wire("paragraphCount") => 3 })
+        .set(
+            "/section[1]",
+            props! { litchi_ops::Key::wire("paragraphCount") => 3 },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -756,7 +812,10 @@ fn headers_and_footers_are_read_and_written() {
         Some("first")
     );
     let edited = file
-        .set("/section[1]/footer[3]", props! { litchi_ops::Key::wire("text") => "Page footer" })
+        .set(
+            "/section[1]/footer[3]",
+            props! { litchi_ops::Key::wire("text") => "Page footer" },
+        )
         .expect("footer set");
     let reopened = reopen(&edited);
     assert_eq!(
@@ -794,7 +853,10 @@ fn footnotes_are_added_written_and_removed() {
         Some("1")
     );
     let rewritten = noted
-        .set("/footnotes/footnote[1]", props! { litchi_ops::Key::wire("text") => "Revised" })
+        .set(
+            "/footnotes/footnote[1]",
+            props! { litchi_ops::Key::wire("text") => "Revised" },
+        )
         .expect("set footnote");
     assert_eq!(
         text(&reopen(&rewritten), "/footnotes/footnote[1]").as_deref(),
@@ -827,11 +889,17 @@ fn metadata_writes_through_the_metadata_path() {
         .expect("clear");
     assert_eq!(cleared.metadata().unwrap().unwrap().title, None);
     let error = file
-        .set("/metadata", props! { litchi_ops::Key::wire("subject") => "x" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("subject") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .set("/metadata", props! { litchi_ops::Key::wire("bogus") => "x" })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("bogus") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 }
@@ -842,10 +910,16 @@ fn create_builds_the_minimal_document() {
     assert!(matches!(file, File::Pages(_)));
     assert_eq!(paragraphs(&file), [""]);
     let edited = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Hello" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Hello" },
+        )
         .expect("set");
     let edited = edited
-        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "World"))
+        .add(
+            "/body",
+            NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "World"),
+        )
         .expect("add")
         .file;
     assert_eq!(paragraphs(&reopen(&edited)), ["Hello", "World"]);
@@ -877,7 +951,10 @@ fn package_directories_open_save_in_place_and_save_as_single_files() {
         "the directory reads like its single-file form"
     );
     let edited = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "From a directory" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "From a directory" },
+        )
         .expect("set");
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("converted.pages");
@@ -895,7 +972,10 @@ fn package_directories_open_save_in_place_and_save_as_single_files() {
     copy_tree(&fixture("directory/pages/basic.pages"), &bundle);
     let file = open(&bundle).expect("open copy");
     let edited = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Saved in place" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Saved in place" },
+        )
         .expect("set");
     edited.save().expect("save in place");
     assert!(bundle.join("Index.zip").is_file());
@@ -959,9 +1039,18 @@ fn a_batch_mixing_structure_and_sets_keeps_its_order() {
     let file = read("pages/basic.pages");
     let commit = file
         .edit(|tx| {
-            tx.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "A" })?;
-            tx.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "B"))?;
-            tx.set("/body/p[4]", props! { litchi_ops::Key::wire("text") => "C" })?;
+            tx.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "A" },
+            )?;
+            tx.add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "B"),
+            )?;
+            tx.set(
+                "/body/p[4]",
+                props! { litchi_ops::Key::wire("text") => "C" },
+            )?;
             tx.remove("/body/p[2]")?;
             Ok(())
         })
@@ -989,7 +1078,12 @@ fn paragraph_fonts_are_written() {
         text(&file, "/body/p[1]")
     );
     let commit = file
-        .edit(|tx| tx.set("/body/p[1]", props! { litchi_ops::Key::wire("font.italic") => true }))
+        .edit(|tx| {
+            tx.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("font.italic") => true },
+            )
+        })
         .expect("italic");
     let restored = commit
         .patch()
@@ -998,7 +1092,10 @@ fn paragraph_fonts_are_written() {
         .expect("inverse");
     assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
     let error = file
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("font.size") => "-3pt" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("font.size") => "-3pt" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -1008,8 +1105,14 @@ fn body_table_cells_take_values() {
     let file = read("pages/body-table-catalog-native.pages");
     let written = file
         .edit(|tx| {
-            tx.set("/body/tbl[1]/tr[1]/tc[1]", props! { litchi_ops::Key::wire("text") => "Header" })?;
-            tx.set("/body/tbl[1]/tr[2]/tc[2]", props! { litchi_ops::Key::wire("value") => 12.5 })?;
+            tx.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! { litchi_ops::Key::wire("text") => "Header" },
+            )?;
+            tx.set(
+                "/body/tbl[1]/tr[2]/tc[2]",
+                props! { litchi_ops::Key::wire("value") => 12.5 },
+            )?;
             Ok(())
         })
         .expect("cell values");
@@ -1049,7 +1152,10 @@ fn sections_are_added_and_removed() {
     let litchi_ops::Added {
         file: added, path, ..
     } = file
-        .add("/", NewNode::wire("section").prop(litchi_ops::Key::wire("name"), "Appendix"))
+        .add(
+            "/",
+            NewNode::wire("section").prop(litchi_ops::Key::wire("name"), "Appendix"),
+        )
         .expect("add section");
     assert_eq!(path.to_string(), "/section[2]");
     let reopened = reopen(&added);
@@ -1076,7 +1182,10 @@ fn sections_are_added_and_removed() {
     assert_eq!(error.code(), Code::InvalidArgument);
     // Text written into the new section joins the first one on removal.
     let written = reopened
-        .set("/section[2]", props! { litchi_ops::Key::wire("text") => "Tail" })
+        .set(
+            "/section[2]",
+            props! { litchi_ops::Key::wire("text") => "Tail" },
+        )
         .expect("set");
     let removed = written.remove("/section[2]").expect("remove section");
     let removed = reopen(&removed);
@@ -1128,7 +1237,9 @@ fn body_tables_are_added_with_seeded_text() {
         .edit(|tx| {
             tx.add(
                 "/body",
-                NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 2),
+                NewNode::wire("tbl")
+                    .prop(litchi_ops::Key::wire("rows"), 2)
+                    .prop(litchi_ops::Key::wire("cols"), 2),
             )?;
             Ok(())
         })
@@ -1149,14 +1260,18 @@ fn body_tables_are_added_with_seeded_text() {
     let error = read("pages/basic.pages")
         .add(
             "/body",
-            NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 2),
+            NewNode::wire("tbl")
+                .prop(litchi_ops::Key::wire("rows"), 2)
+                .prop(litchi_ops::Key::wire("cols"), 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
         .add(
             "/body/p[1]",
-            NewNode::wire("tbl").prop(litchi_ops::Key::wire("rows"), 2).prop(litchi_ops::Key::wire("cols"), 2),
+            NewNode::wire("tbl")
+                .prop(litchi_ops::Key::wire("rows"), 2)
+                .prop(litchi_ops::Key::wire("cols"), 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);

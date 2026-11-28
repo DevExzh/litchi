@@ -93,13 +93,26 @@ fn ppt_hidden_on_a_created_slide() {
             .find(|prop| prop.key() == "hidden")
             .map(|prop| prop.to_string())
     };
-    let shown = file.set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => false }).unwrap();
+    let shown = file
+        .set(
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("hidden") => false },
+        )
+        .unwrap();
     assert_eq!(shown.to_bytes().unwrap(), file.to_bytes().unwrap());
-    let set = file.set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => true }).unwrap();
+    let set = file
+        .set(
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("hidden") => true },
+        )
+        .unwrap();
     let reopened = litchi_ops::open_bytes(set.to_bytes().unwrap()).unwrap();
     assert_eq!(hidden(&reopened).as_deref(), Some("true"));
     let back = reopened
-        .set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => false })
+        .set(
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("hidden") => false },
+        )
         .unwrap();
     assert_eq!(hidden(&back).as_deref(), Some("false"));
 }

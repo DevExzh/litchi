@@ -248,7 +248,10 @@ fn dimension_target_limits_and_mixed_families_refuse_atomically() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(root_query("row[1], row[3]"), props! { litchi_ops::Key::wire("height") => "20pt" })?;
+                    transaction.set(
+                        root_query("row[1], row[3]"),
+                        props! { litchi_ops::Key::wire("height") => "20pt" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -287,7 +290,9 @@ fn dimension_outline_aliases_and_collapsed_round_trip_for_rows_and_columns() {
             let row = original
                 .set(
                     ROW3,
-                    Props::new().with(litchi_ops::Key::wire(alias), level).with(litchi_ops::Key::wire("collapsed"), true),
+                    Props::new()
+                        .with(litchi_ops::Key::wire(alias), level)
+                        .with(litchi_ops::Key::wire("collapsed"), true),
                 )
                 .expect("row outline aliases are accepted");
             assert_eq!(
@@ -302,7 +307,9 @@ fn dimension_outline_aliases_and_collapsed_round_trip_for_rows_and_columns() {
             let column = original
                 .set(
                     COL_B,
-                    Props::new().with(litchi_ops::Key::wire(alias), level).with(litchi_ops::Key::wire("collapsed"), true),
+                    Props::new()
+                        .with(litchi_ops::Key::wire(alias), level)
+                        .with(litchi_ops::Key::wire("collapsed"), true),
                 )
                 .expect("column outline aliases are accepted");
             assert_eq!(
@@ -385,13 +392,20 @@ fn duplicate_dimension_aliases_are_invalid_arguments() {
         let row_error = original
             .set(
                 ROW3,
-                Props::new().with(litchi_ops::Key::wire("outline"), 1).with(litchi_ops::Key::wire("outlineLevel"), 2),
+                Props::new()
+                    .with(litchi_ops::Key::wire("outline"), 1)
+                    .with(litchi_ops::Key::wire("outlineLevel"), 2),
             )
             .expect_err("duplicate row outline aliases");
         assert_eq!(row_error.code(), Code::InvalidArgument);
 
         let column_error = original
-            .set(COL_B, Props::new().with(litchi_ops::Key::wire("group"), 1).with(litchi_ops::Key::wire("outline"), 2))
+            .set(
+                COL_B,
+                Props::new()
+                    .with(litchi_ops::Key::wire("group"), 1)
+                    .with(litchi_ops::Key::wire("outline"), 2),
+            )
             .expect_err("duplicate column outline aliases");
         assert_eq!(column_error.code(), Code::InvalidArgument);
     }
@@ -405,9 +419,21 @@ fn dimension_values_outside_native_domains_are_invalid() {
         let original_bytes = original.to_bytes().expect("serialize original");
 
         for (path, properties, property) in [
-            (ROW3, Props::new().with(litchi_ops::Key::wire("height"), "410pt"), "height"),
-            (COL_B, Props::new().with(litchi_ops::Key::wire("width"), 256.0_f64), "width"),
-            (ROW3, Props::new().with(litchi_ops::Key::wire("outline"), 8_i32), "outline"),
+            (
+                ROW3,
+                Props::new().with(litchi_ops::Key::wire("height"), "410pt"),
+                "height",
+            ),
+            (
+                COL_B,
+                Props::new().with(litchi_ops::Key::wire("width"), 256.0_f64),
+                "width",
+            ),
+            (
+                ROW3,
+                Props::new().with(litchi_ops::Key::wire("outline"), 8_i32),
+                "outline",
+            ),
         ] {
             let error = original
                 .set(path, properties)

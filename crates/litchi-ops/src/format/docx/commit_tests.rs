@@ -466,7 +466,10 @@ fn paragraph_text_fanout_keeps_ordered_assignments_and_error_properties() {
 
 #[test]
 fn immediate_assignment_borrows_and_deferred_assignment_owns_input() {
-    let props = crate::Props::new().with(crate::Key::wire(String::from("text")), "authored".repeat(1024));
+    let props = crate::Props::new().with(
+        crate::Key::wire(String::from("text")),
+        "authored".repeat(1024),
+    );
     let (key, value) = props.iter().next().unwrap();
     let assignments = super::admit_assignments(super::TargetKind::Paragraph, &props).unwrap();
     assert_eq!(assignments[0].key.as_str().as_ptr(), key.as_str().as_ptr());
@@ -574,7 +577,8 @@ fn direct_paragraph_text_matches_the_general_route() {
                     let target = path.as_str().into_target().unwrap();
                     for value in &values {
                         let props =
-                            crate::Props::from_props([(crate::Key::wire("text"), value.clone())]).unwrap();
+                            crate::Props::from_props([(crate::Key::wire("text"), value.clone())])
+                                .unwrap();
                         if handle.direct_paragraph(&target, &props).is_some() {
                             direct += 1;
                         }

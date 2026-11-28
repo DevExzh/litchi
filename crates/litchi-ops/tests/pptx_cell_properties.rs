@@ -60,17 +60,27 @@ fn cell_fill_takes_theme_colours_and_none() {
     let bytes = fixture();
     for eager in [false, true] {
         let file = open(&bytes, eager);
-        let themed = file.set(CELL, props! { litchi_ops::Key::wire("fill") => "accent1" }).unwrap();
+        let themed = file
+            .set(CELL, props! { litchi_ops::Key::wire("fill") => "accent1" })
+            .unwrap();
         let themed = reopen(&themed, eager);
         assert_eq!(prop(&themed, CELL, "fill").as_deref(), Some("accent1"));
         let aliased = themed
-            .set(CELL, props! { litchi_ops::Key::wire("background") => "4472C4" })
+            .set(
+                CELL,
+                props! { litchi_ops::Key::wire("background") => "4472C4" },
+            )
             .unwrap();
         assert_eq!(prop(&aliased, CELL, "fill").as_deref(), Some("#4472C4"));
-        let none = aliased.set(CELL, props! { litchi_ops::Key::wire("fill") => "none" }).unwrap();
+        let none = aliased
+            .set(CELL, props! { litchi_ops::Key::wire("fill") => "none" })
+            .unwrap();
         assert_eq!(prop(&none, CELL, "fill"), None);
         let cleared = none
-            .set(CELL, props! { litchi_ops::Key::wire("fill") => PropValue::Null })
+            .set(
+                CELL,
+                props! { litchi_ops::Key::wire("fill") => PropValue::Null },
+            )
             .unwrap();
         assert_eq!(prop(&cleared, CELL, "fill"), None);
         // Untouched cells keep no local fill.
@@ -80,7 +90,10 @@ fn cell_fill_takes_theme_colours_and_none() {
         );
         // A transformed colour is refused, typed.
         let error = file
-            .set(CELL, props! { litchi_ops::Key::wire("fill") => "accent1+lumMod75" })
+            .set(
+                CELL,
+                props! { litchi_ops::Key::wire("fill") => "accent1+lumMod75" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
     }
@@ -157,7 +170,10 @@ fn runs_paragraphs_and_shapes_take_underline_and_strike() {
         assert_eq!(prop(&run, RUN, "underline").as_deref(), Some("single"));
         assert_eq!(prop(&run, RUN, "strike").as_deref(), Some("single"));
         let shape = file
-            .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("underline") => "double" })
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("underline") => "double" },
+            )
             .unwrap();
         assert_eq!(prop(&shape, RUN, "underline").as_deref(), Some("double"));
         let paragraph = shape
@@ -168,9 +184,12 @@ fn runs_paragraphs_and_shapes_take_underline_and_strike() {
             .unwrap();
         assert_eq!(prop(&paragraph, RUN, "underline").as_deref(), None);
         assert_eq!(
-            file.set(RUN, props! { litchi_ops::Key::wire("underline") => "zigzag" })
-                .unwrap_err()
-                .code(),
+            file.set(
+                RUN,
+                props! { litchi_ops::Key::wire("underline") => "zigzag" }
+            )
+            .unwrap_err()
+            .code(),
             Code::InvalidValue
         );
     }

@@ -135,7 +135,10 @@ fn an_equation_is_added_to_a_slide() {
         // OMML converts too.
         let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
         let added = read
-            .add("/slide[2]", NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), omml))
+            .add(
+                "/slide[2]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), omml),
+            )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[2]/equation[2]");
         assert_eq!(
@@ -151,7 +154,10 @@ fn the_powerpoint_equation_is_replaced_keeping_its_kind() {
     for file in owners(FIXTURE) {
         let x = prop(&file, EQUATION, "x");
         let changed = file
-            .set(EQUATION, props! { litchi_ops::Key::wire("latex") => r"\frac{1}{2}" })
+            .set(
+                EQUATION,
+                props! { litchi_ops::Key::wire("latex") => r"\frac{1}{2}" },
+            )
             .unwrap();
         let read = reopen(&changed);
         assert_eq!(
@@ -166,12 +172,18 @@ fn the_powerpoint_equation_is_replaced_keeping_its_kind() {
         // Raw MTEF of another version is refused.
         let mathtype = {
             let added = read
-                .add("/slide[1]", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "m"))
+                .add(
+                    "/slide[1]",
+                    NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "m"),
+                )
                 .unwrap();
             prop(&reopen(&added.file), "/slide[1]/equation[1]", "mtef").unwrap()
         };
         let error = read
-            .set(EQUATION, props! { litchi_ops::Key::wire("mtef") => mathtype.as_str() })
+            .set(
+                EQUATION,
+                props! { litchi_ops::Key::wire("mtef") => mathtype.as_str() },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
     }
@@ -204,27 +216,42 @@ fn bad_equations_are_refused_with_typed_errors() {
     for file in owners(FIXTURE) {
         let before = file.to_bytes().unwrap();
         let malformed = file
-            .set(EQUATION, props! { litchi_ops::Key::wire("latex") => r"\frac{" })
+            .set(
+                EQUATION,
+                props! { litchi_ops::Key::wire("latex") => r"\frac{" },
+            )
             .unwrap_err();
         assert_eq!(malformed.code(), Code::InvalidValue);
         assert_eq!(malformed.property(), Some("latex"));
-        let not_base64 = file.set(EQUATION, props! { litchi_ops::Key::wire("mtef") => "%%" }).unwrap_err();
+        let not_base64 = file
+            .set(EQUATION, props! { litchi_ops::Key::wire("mtef") => "%%" })
+            .unwrap_err();
         assert_eq!(not_base64.code(), Code::InvalidValue);
-        let not_mtef = file.set(EQUATION, props! { litchi_ops::Key::wire("mtef") => "AAAA" }).unwrap_err();
+        let not_mtef = file
+            .set(EQUATION, props! { litchi_ops::Key::wire("mtef") => "AAAA" })
+            .unwrap_err();
         assert_eq!(not_mtef.code(), Code::InvalidValue);
         let two = file
             .set(EQUATION, props! { litchi_ops::Key::wire("latex") => "x", litchi_ops::Key::wire("omml") => "<m:oMath/>" })
             .unwrap_err();
         assert_eq!(two.code(), Code::InvalidArgument);
         let none = file
-            .add("/slide[1]", NewNode::wire("equation").prop(litchi_ops::Key::wire("x"), "1in"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("x"), "1in"),
+            )
             .unwrap_err();
         assert_eq!(none.code(), Code::MissingProperty);
         let wrong_parent = file
-            .add("/", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"))
+            .add(
+                "/",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         assert_ne!(wrong_parent.code(), Code::InternalError);
-        let set_position = file.set(EQUATION, props! { litchi_ops::Key::wire("x") => "1in" }).unwrap_err();
+        let set_position = file
+            .set(EQUATION, props! { litchi_ops::Key::wire("x") => "1in" })
+            .unwrap_err();
         assert_ne!(set_position.code(), Code::InternalError);
         assert_eq!(file.to_bytes().unwrap(), before);
     }

@@ -102,7 +102,9 @@ fn paragraph_formatting_and_no_ops() {
         "<style:style style:name=\"{style}\" style:family=\"paragraph\"><style:paragraph-properties fo:margin-left=\"0cm\""
     )));
     // A value the style already has is an exact no-op.
-    let same = file.set(RUN, props! { litchi_ops::Key::wire("size") => "24pt" }).unwrap();
+    let same = file
+        .set(RUN, props! { litchi_ops::Key::wire("size") => "24pt" })
+        .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     // A set of the text and the formatting of one run in one call.
     let both = file
@@ -143,8 +145,14 @@ fn batches_and_refusals() {
     // the text set's result.
     let commit = file
         .edit(|tx| {
-            tx.set("/slide[1]/shape[2]/p[1]", props! { litchi_ops::Key::wire("text") => "Plain" })?;
-            tx.set("/slide[1]/shape[2]/p[1]/r[1]", props! { litchi_ops::Key::wire("bold") => true })?;
+            tx.set(
+                "/slide[1]/shape[2]/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Plain" },
+            )?;
+            tx.set(
+                "/slide[1]/shape[2]/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
             Ok(())
         })
         .unwrap();
@@ -160,7 +168,10 @@ fn batches_and_refusals() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let error = file
-        .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("strike") => true })
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("strike") => true },
+        )
         .map(drop)
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
@@ -171,7 +182,10 @@ fn batches_and_refusals() {
 #[test]
 fn shapes_cells_and_notes_take_formatting_as_a_whole() {
     let file = open("odf/corpus/impress-basic.odp")
-        .set("/slide[1]/notes", props! { litchi_ops::Key::wire("text") => "Speaker notes" })
+        .set(
+            "/slide[1]/notes",
+            props! { litchi_ops::Key::wire("text") => "Speaker notes" },
+        )
         .unwrap();
     let file = reopen(&file);
     let shape = "/slide[1]/shape[2]";
@@ -209,7 +223,10 @@ fn shapes_cells_and_notes_take_formatting_as_a_whole() {
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
     // The same values again: an exact no-op.
-    let again = commit.file().set(shape, props! { litchi_ops::Key::wire("bold") => true }).unwrap();
+    let again = commit
+        .file()
+        .set(shape, props! { litchi_ops::Key::wire("bold") => true })
+        .unwrap();
     assert_eq!(again.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
 
     let table = open("odf/odp/cellspan.odp");

@@ -1130,7 +1130,12 @@ fn capabilities_match_live_paths_queries_and_views() {
             "/styles",
             crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent"),
         )
-        .or_else(|_| file.add("/", crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent")))
+        .or_else(|_| {
+            file.add(
+                "/",
+                crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent"),
+            )
+        })
         .expect("add a style")
         .into_file();
     let parted = parted
@@ -1146,11 +1151,17 @@ fn capabilities_match_live_paths_queries_and_views() {
         .expect("add a numbering instance")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::wire("header").prop(crate::Key::wire("text"), "Head"))
+        .add(
+            "/",
+            crate::NewNode::wire("header").prop(crate::Key::wire("text"), "Head"),
+        )
         .expect("add a header")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::wire("footer").prop(crate::Key::wire("text"), "Foot"))
+        .add(
+            "/",
+            crate::NewNode::wire("footer").prop(crate::Key::wire("text"), "Foot"),
+        )
         .expect("add a footer")
         .into_file();
     let parted = parted

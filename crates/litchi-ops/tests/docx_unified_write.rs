@@ -137,13 +137,21 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
         return match key {
             "text" => Props::new().with(litchi_ops::Key::wire(key), "live paragraph"),
             // `styleId` and `styleName` write the style too.
-            "style" | "styleId" | "styleName" => Props::new().with(litchi_ops::Key::wire(key), "Title"),
+            "style" | "styleId" | "styleName" => {
+                Props::new().with(litchi_ops::Key::wire(key), "Title")
+            },
             "align" => Props::new().with(litchi_ops::Key::wire(key), "right"),
-            "spaceBefore" | "spaceAfter" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6)),
+            "spaceBefore" | "spaceAfter" => {
+                Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6))
+            },
             "lineSpacing" => Props::new().with(litchi_ops::Key::wire(key), "1.15x"),
             "lineRule" => Props::new().with(litchi_ops::Key::wire(key), "exact"),
-            "spaceBeforeLines" | "spaceAfterLines" => Props::new().with(litchi_ops::Key::wire(key), 1),
-            "spaceBeforeAuto" | "spaceAfterAuto" => Props::new().with(litchi_ops::Key::wire(key), true),
+            "spaceBeforeLines" | "spaceAfterLines" => {
+                Props::new().with(litchi_ops::Key::wire(key), 1)
+            },
+            "spaceBeforeAuto" | "spaceAfterAuto" => {
+                Props::new().with(litchi_ops::Key::wire(key), true)
+            },
             "firstLineIndent" | "hangingIndent" | "indent" | "rightIndent" => {
                 Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
             },
@@ -178,16 +186,24 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             Props::new().with(litchi_ops::Key::wire(key), "minorAscii")
         },
         "font.hint" => Props::new().with(litchi_ops::Key::wire(key), "default"),
-        "lang.latin" | "lang.ea" | "lang.cs" => Props::new().with(litchi_ops::Key::wire(key), "en-US"),
-        "size" | "size.cs" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(14)),
+        "lang.latin" | "lang.ea" | "lang.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), "en-US")
+        },
+        "size" | "size.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(14))
+        },
         "bold" | "italic" | "bold.cs" | "italic.cs" | "strike" | "caps" | "smallcaps"
         | "dstrike" | "vanish" | "outline" | "shadow" | "emboss" | "imprint" | "noproof"
         | "superscript" | "subscript" => Props::new().with(litchi_ops::Key::wire(key), true),
-        "color" | "underline.color" => Props::new().with(litchi_ops::Key::wire(key), Color::rgb(0x1F, 0x4E, 0x79)),
+        "color" | "underline.color" => {
+            Props::new().with(litchi_ops::Key::wire(key), Color::rgb(0x1F, 0x4E, 0x79))
+        },
         "underline" => Props::new().with(litchi_ops::Key::wire(key), "single"),
         "highlight" => Props::new().with(litchi_ops::Key::wire(key), "yellow"),
         "direction" => Props::new().with(litchi_ops::Key::wire(key), "rtl"),
-        "position" | "charSpacing" => Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1)),
+        "position" | "charSpacing" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
+        },
         "rStyle" => Props::new().with(litchi_ops::Key::wire(key), "Emphasis"),
         _ => panic!("unhandled writable DOCX run property {key}"),
     }
@@ -251,7 +267,10 @@ fn paragraph_and_run_sets_are_immutable_chainable_and_match_source_modes() {
         }
 
         let chained = edited
-            .set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("text") => "second run" })
+            .set(
+                "/body/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("text") => "second run" },
+            )
             .expect("a second immutable edit");
         assert_eq!(
             snapshot(&chained, "/body/p[1]/r[1]").0.as_deref(),
@@ -318,21 +337,30 @@ fn borrowed_and_compiled_targets_keep_the_mutation_scope_guard() {
 
     let bare_query = Query::parse("p").expect("bare query");
     let borrowed_error = original
-        .set(&bare_query, props! { litchi_ops::Key::wire("align") => "center" })
+        .set(
+            &bare_query,
+            props! { litchi_ops::Key::wire("align") => "center" },
+        )
         .expect_err("a borrowed unscoped query must be guarded");
     assert_code(borrowed_error, Code::BareSelectorRejected);
 
     let bare_query = Query::parse("p").expect("bare query for plan");
     let bare_plan = Plan::compile(&bare_query, FileFormat::Docx).expect("compile bare plan");
     let typed_error = original
-        .set(bare_plan, props! { litchi_ops::Key::wire("align") => "center" })
+        .set(
+            bare_plan,
+            props! { litchi_ops::Key::wire("align") => "center" },
+        )
         .expect_err("a compiled unscoped plan must be guarded");
     assert_code(typed_error, Code::BareSelectorRejected);
 
     let scoped_query = Query::parse("/body/p[style=Heading1]").expect("scoped query");
     let scoped_plan = Plan::compile(&scoped_query, FileFormat::Docx).expect("compile scoped plan");
     let edited = original
-        .set(scoped_plan, props! { litchi_ops::Key::wire("align") => "right" })
+        .set(
+            scoped_plan,
+            props! { litchi_ops::Key::wire("align") => "right" },
+        )
         .expect("a scoped compiled plan is a valid mutation target");
     for path in ["/body/p[1]", "/body/p[2]"] {
         assert!(
@@ -387,7 +415,10 @@ fn mixed_paragraph_and_run_query_refuses_before_any_assignment() {
     let before_paragraph = snapshot(&original, "/body/p[1]");
     let before_run = snapshot(&original, "/body/p[1]/r[1]");
     let error = original
-        .set("/body/p, r", props! { litchi_ops::Key::wire("align") => "center" })
+        .set(
+            "/body/p, r",
+            props! { litchi_ops::Key::wire("align") => "center" },
+        )
         .expect_err("one mutation cannot mix paragraph and run targets");
     assert_code(error, Code::UnsupportedCapability);
     assert_eq!(snapshot(&original, "/body/p[1]"), before_paragraph);
@@ -400,7 +431,10 @@ fn null_clears_text_and_direct_format_without_missing_model_panics() {
     for (mode, open) in openers {
         let original = open();
         let paragraph = original
-            .set("/body/p[1]", Props::new().with(litchi_ops::Key::wire("text"), PropValue::Null))
+            .set(
+                "/body/p[1]",
+                Props::new().with(litchi_ops::Key::wire("text"), PropValue::Null),
+            )
             .unwrap_or_else(|error| panic!("{mode} paragraph text clear: {error}"));
         assert_eq!(
             snapshot(&paragraph, "/body/p[1]").0.as_deref(),
@@ -485,7 +519,10 @@ fn scoped_query_fans_out_and_bare_selector_is_rejected() {
     assert_code(rejected, Code::BareSelectorRejected);
 
     let edited = original
-        .set("/body/p[style=Heading1]", props! { litchi_ops::Key::wire("align") => "center" })
+        .set(
+            "/body/p[style=Heading1]",
+            props! { litchi_ops::Key::wire("align") => "center" },
+        )
         .expect("a scoped selector mutation");
     for path in ["/body/p[1]", "/body/p[2]"] {
         assert!(
@@ -591,7 +628,10 @@ fn table_nested_and_mce_paths_refuse_without_partial_changes() {
         "/body/p[2]/r[1]",
     ] {
         let error = original
-            .set(path, props! { litchi_ops::Key::wire("text") => "must be refused" })
+            .set(
+                path,
+                props! { litchi_ops::Key::wire("text") => "must be refused" },
+            )
             .expect_err(path);
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}: {error}");
         assert_eq!(snapshot(&original, "/body/p[1]"), before, "{path}");
@@ -606,7 +646,10 @@ fn signed_unretained_and_stale_sources_are_refused_with_typed_errors() {
     ))
     .expect("signed fixture");
     let signed_error = signed
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "no" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "no" },
+        )
         .expect_err("signed documents cannot be edited");
     assert_code(signed_error, Code::DocumentProtected);
 
@@ -614,7 +657,10 @@ fn signed_unretained_and_stale_sources_are_refused_with_typed_errors() {
         litchi_ops::open_bytes_with(fixture(), &OpenOptions::new().retain_source(false))
             .expect("unretained fixture");
     let retention_error = unretained
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "no" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "no" },
+        )
         .expect_err("editing needs a retained source");
     assert_code(retention_error, Code::UnsupportedCapability);
 
@@ -624,7 +670,10 @@ fn signed_unretained_and_stale_sources_are_refused_with_typed_errors() {
     let stale = litchi_ops::open(&path).expect("path-backed fixture");
     std::fs::write(&path, b"source changed after open").expect("change source");
     let stale_error = stale
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "no" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "no" },
+        )
         .expect_err("stale source");
     assert_code(stale_error, Code::IoError);
 }
@@ -717,7 +766,10 @@ fn signed_noop_is_exact_and_explicit_unsign_removes_signature_on_write() {
     };
     assert!(!unsigned.is_signed());
     let edited = unsigned
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "explicitly unsigned" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "explicitly unsigned" },
+        )
         .expect("explicitly unsigned edit");
     let bytes = edited.to_bytes().expect("publish explicitly unsigned edit");
     assert!(
@@ -738,7 +790,10 @@ fn signed_noop_is_exact_and_explicit_unsign_removes_signature_on_write() {
         other => panic!("expected a file-backed eager signed file, got {other:?}"),
     };
     let eager_edit = eager_unsigned
-        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "eager unsigned" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "eager unsigned" },
+        )
         .expect("file-backed eager explicitly unsigned edit");
     let eager_bytes = eager_edit
         .to_bytes()
@@ -888,7 +943,10 @@ fn prepared_eager_ingress_preserves_exact_noop_and_untouched_members() {
         &bytes,
     );
     let edited = eager
-        .set("/body/p[1]/r[1]", props! { litchi_ops::Key::wire("text") => "prepared edit" })
+        .set(
+            "/body/p[1]/r[1]",
+            props! { litchi_ops::Key::wire("text") => "prepared edit" },
+        )
         .expect("edit prepared fixture");
     let output = edited.to_bytes().expect("publish prepared edit");
     let original_members = zip_member_contents(&bytes);

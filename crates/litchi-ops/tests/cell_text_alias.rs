@@ -51,7 +51,9 @@ fn alias_matches_value(format: FileFormat, path: &str) {
     let cell = schema
         .element(litchi_ops::ElementKind::Cell)
         .expect("cell element");
-    let value = cell.property(litchi_ops::Key::wire("value")).expect("value property");
+    let value = cell
+        .property(litchi_ops::Key::wire("value"))
+        .expect("value property");
     assert!(
         value.aliases().any(|alias| alias == "text"),
         "{format:?}: value lists its text alias"

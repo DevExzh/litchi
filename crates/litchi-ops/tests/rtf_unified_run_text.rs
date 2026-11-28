@@ -136,14 +136,19 @@ fn fanout_uses_original_positions_and_empty_text_removes_only_selected_runs() {
     assert_eq!(text(&changed, "/body/p[2]"), "new");
     assert_eq!(property(&changed, "/body/p[1]/r[2]", "italic"), "true");
     let empty = source
-        .set(query("r[italic=true], r[text=Tail]"), props! {litchi_ops::Key::wire("text")=>""})
+        .set(
+            query("r[italic=true], r[text=Tail]"),
+            props! {litchi_ops::Key::wire("text")=>""},
+        )
         .unwrap();
     assert_eq!(text(&empty, "/body/p[1]"), "PlainBold");
     assert_eq!(text(&empty, "/body/p[2]"), "");
     assert_eq!(empty.query("p").unwrap().count(), 2);
     assert_eq!(empty.query("r").unwrap().count(), 2);
     assert_eq!(property(&empty, "/body/p[1]/r[2]", "bold"), "true");
-    let all_empty = source.set(query("r"), props! {litchi_ops::Key::wire("text")=>""}).unwrap();
+    let all_empty = source
+        .set(query("r"), props! {litchi_ops::Key::wire("text")=>""})
+        .unwrap();
     assert_eq!(all_empty.query("p").unwrap().count(), 2);
     assert_eq!(all_empty.query("r").unwrap().count(), 0);
     assert_eq!(source.to_bytes().unwrap(), INPUT);
@@ -238,21 +243,33 @@ fn run_text_bounds_reject_before_publication_and_compound_cost_is_one_target() {
 fn invalid_values_and_read_only_resources_do_not_publish_partial_text() {
     let source = open_bytes(INPUT).unwrap();
     let error = source
-        .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>true})
+        .set(
+            "/body/p[1]/r[2]",
+            props! {litchi_ops::Key::wire("text")=>true},
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property(), Some("text"));
     assert_eq!(error.format(), Some(litchi_core::FileFormat::Rtf));
     for props in [
-        Props::new().with(litchi_ops::Key::wire("text"), "new").with(litchi_ops::Key::wire("size"), "12.25pt"),
-        Props::new().with(litchi_ops::Key::wire("text"), "new").with(litchi_ops::Key::wire("font"), "Other"),
-        Props::new().with(litchi_ops::Key::wire("text"), "new").with(litchi_ops::Key::wire("color"), "#008800"),
+        Props::new()
+            .with(litchi_ops::Key::wire("text"), "new")
+            .with(litchi_ops::Key::wire("size"), "12.25pt"),
+        Props::new()
+            .with(litchi_ops::Key::wire("text"), "new")
+            .with(litchi_ops::Key::wire("font"), "Other"),
+        Props::new()
+            .with(litchi_ops::Key::wire("text"), "new")
+            .with(litchi_ops::Key::wire("color"), "#008800"),
     ] {
         assert!(source.set("/body/p[1]/r[2]", props).is_err());
     }
     assert_eq!(
         source
-            .set(query("r[text=missing]"), props! {litchi_ops::Key::wire("text")=>"new"})
+            .set(
+                query("r[text=missing]"),
+                props! {litchi_ops::Key::wire("text")=>"new"}
+            )
             .unwrap_err()
             .code(),
         Code::ZeroMatches
@@ -265,8 +282,14 @@ fn atomic_and_best_effort_batches_keep_run_text_history_and_query_visibility() {
     let source = open_bytes(INPUT).unwrap();
     let commands = || {
         [
-            item("/body/p[1]/r[2]", Props::new().with(litchi_ops::Key::wire("text"), "new")),
-            item("/body/p[1]/r[3]", Props::new().with(litchi_ops::Key::wire("text"), true)),
+            item(
+                "/body/p[1]/r[2]",
+                Props::new().with(litchi_ops::Key::wire("text"), "new"),
+            ),
+            item(
+                "/body/p[1]/r[3]",
+                Props::new().with(litchi_ops::Key::wire("text"), true),
+            ),
         ]
     };
     assert!(source.batch(commands(), BatchMode::Atomic).is_err());
@@ -275,8 +298,14 @@ fn atomic_and_best_effort_batches_keep_run_text_history_and_query_visibility() {
     assert_eq!(text(changed.file(), "/body/p[1]/r[2]"), "new");
     let changed = source
         .edit(|edit| {
-            edit.set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>"new"})?;
-            edit.set(query("r[text=new]"), props! {litchi_ops::Key::wire("bold")=>true})
+            edit.set(
+                "/body/p[1]/r[2]",
+                props! {litchi_ops::Key::wire("text")=>"new"},
+            )?;
+            edit.set(
+                query("r[text=new]"),
+                props! {litchi_ops::Key::wire("bold")=>true},
+            )
         })
         .unwrap();
     assert_eq!(property(changed.file(), "/body/p[1]/r[2]", "bold"), "true");
@@ -298,7 +327,10 @@ fn unchanged_text_preserves_protected_source_and_atomic_save_origin() {
     let source = open_bytes(input).unwrap();
     assert_eq!(
         source
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"Text"})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text")=>"Text"}
+            )
             .unwrap()
             .to_bytes()
             .unwrap(),
@@ -306,7 +338,10 @@ fn unchanged_text_preserves_protected_source_and_atomic_save_origin() {
     );
     assert_eq!(
         source
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"changed"})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text")=>"changed"}
+            )
             .unwrap_err()
             .code(),
         Code::DocumentProtected
@@ -316,7 +351,10 @@ fn unchanged_text_preserves_protected_source_and_atomic_save_origin() {
     std::fs::write(&path, INPUT).unwrap();
     litchi_ops::open(&path)
         .unwrap()
-        .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>"saved"})
+        .set(
+            "/body/p[1]/r[2]",
+            props! {litchi_ops::Key::wire("text")=>"saved"},
+        )
         .unwrap()
         .save()
         .unwrap();
@@ -332,7 +370,10 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
     let source = open_bytes(INPUT).unwrap();
     for value in ["first\nsecond", "first\r\nsecond"] {
         let error = source
-            .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>value})
+            .set(
+                "/body/p[1]/r[2]",
+                props! {litchi_ops::Key::wire("text")=>value},
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(matches!(error.leaf(), Source::RtfEdit(_)));
@@ -340,7 +381,10 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
     // Literal CR/VT/NUL are hex-encoded native run text, not RTF break controls.
     for value in ["first\rsecond", "first\u{b}second", "first\0second"] {
         let changed = source
-            .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>value})
+            .set(
+                "/body/p[1]/r[2]",
+                props! {litchi_ops::Key::wire("text")=>value},
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[1]"), format!("Plain{value}Bold"));
     }
@@ -351,7 +395,10 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
         let source = open_bytes(input).unwrap();
         assert_eq!(
             source
-                .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"new"})
+                .set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text")=>"new"}
+                )
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
@@ -381,19 +428,28 @@ fn exact_noops_bypass_changed_source_closure_after_target_validation() {
     for bytes in inputs {
         let source = open_bytes(bytes.as_slice()).unwrap();
         let changed = source
-            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"Text"})
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text")=>"Text"},
+            )
             .unwrap();
         assert_eq!(changed.to_bytes().unwrap(), bytes);
         assert_eq!(
             source
-                .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"changed"})
+                .set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text")=>"changed"}
+                )
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
         );
         assert!(
             source
-                .set("/body/p[99]/r[1]", props! {litchi_ops::Key::wire("text")=>"Text"})
+                .set(
+                    "/body/p[99]/r[1]",
+                    props! {litchi_ops::Key::wire("text")=>"Text"}
+                )
                 .is_err()
         );
     }
@@ -453,7 +509,10 @@ fn opaque_prefix_anchors_stay_fixed_when_later_run_changes() {
     let input = br"{\rtf1{\*\vendor zero}Prefix{\i Target}{\*\vendor end}\par{\*\vendor next}Tail}";
     let source = open_bytes(input).unwrap();
     let changed = source
-        .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("text")=>"é雪"})
+        .set(
+            "/body/p[1]/r[2]",
+            props! {litchi_ops::Key::wire("text")=>"é雪"},
+        )
         .unwrap();
     let bytes = changed.to_bytes().unwrap();
     let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();

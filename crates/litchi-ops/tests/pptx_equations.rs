@@ -104,7 +104,10 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
         // OMML is written as given.
         let raw = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
         let added = read
-            .add("/slide[1]", NewNode::wire("math").prop(litchi_ops::Key::wire("omml"), raw))
+            .add(
+                "/slide[1]",
+                NewNode::wire("math").prop(litchi_ops::Key::wire("omml"), raw),
+            )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/equation[2]");
         let read = reopen(&added.file);
@@ -133,7 +136,12 @@ fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
         let raw = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>w</m:t></m:r></m:oMath>"#;
         let shape = equation_paths(&read)[0].clone();
         assert!(shape.starts_with("/slide[2]/shape["), "{shape}");
-        let changed = read.set(shape.as_str(), props! { litchi_ops::Key::wire("omml") => raw }).unwrap();
+        let changed = read
+            .set(
+                shape.as_str(),
+                props! { litchi_ops::Key::wire("omml") => raw },
+            )
+            .unwrap();
         let read = reopen(&changed);
         assert_eq!(omml(&read, 2, 1), raw);
         assert_eq!(
@@ -143,7 +151,10 @@ fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
         // The same content again is an exact no-op.
         let bytes = read.to_bytes().unwrap();
         let same = read
-            .set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("omml") => raw })
+            .set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("omml") => raw },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }
@@ -200,15 +211,21 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
             Code::InvalidArgument
         );
         assert_eq!(
-            file.set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("latex") => r"\frac{" })
-                .unwrap_err()
-                .code(),
+            file.set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => r"\frac{" }
+            )
+            .unwrap_err()
+            .code(),
             Code::InvalidValue
         );
         assert_eq!(
-            file.set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("latex") => "" })
-                .unwrap_err()
-                .code(),
+            file.set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => "" }
+            )
+            .unwrap_err()
+            .code(),
             Code::InvalidValue
         );
         assert!(
@@ -219,8 +236,11 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
             .is_err()
         );
         assert!(
-            file.set("/slide[2]/equation[9]", props! { litchi_ops::Key::wire("latex") => "x" })
-                .is_err()
+            file.set(
+                "/slide[2]/equation[9]",
+                props! { litchi_ops::Key::wire("latex") => "x" }
+            )
+            .is_err()
         );
         assert_eq!(
             code(
@@ -234,14 +254,20 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
             Code::UnsupportedProperty
         );
         assert_eq!(
-            code(file.add("/", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"))),
+            code(file.add(
+                "/",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x")
+            )),
             Code::UnsupportedType
         );
         // Caller OMML cannot refer to relationships the slide does not have.
         let linked = r#"<m:oMath><m:r><a:rPr><a:hlinkClick r:id="rId77"/></a:rPr><m:t>x</m:t></m:r></m:oMath>"#;
         assert!(
-            file.set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("omml") => linked })
-                .is_err()
+            file.set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("omml") => linked }
+            )
+            .is_err()
         );
         assert_eq!(
             code(file.add("/slide[1]", NewNode::wire("equation"))),
@@ -277,7 +303,10 @@ fn an_equation_beside_text_is_edited_with_a_text_fallback() {
     package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
     for file in owners(&bytes) {
         let changed = file
-            .set("/slide[2]/equation[1]", props! { litchi_ops::Key::wire("latex") => "y" })
+            .set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => "y" },
+            )
             .unwrap();
         let read = reopen(&changed);
         assert_eq!(
@@ -307,7 +336,9 @@ fn capabilities_report_equation_writes() {
         .elements()
         .find(|element| element.name() == "equation")
         .expect("equation element");
-    let latex = equation.property(litchi_ops::Key::wire("latex")).expect("latex");
+    let latex = equation
+        .property(litchi_ops::Key::wire("latex"))
+        .expect("latex");
     assert!(latex.get() && latex.set() && latex.add());
     for key in ["x", "y", "size"] {
         let property = equation.property(litchi_ops::Key::wire(key)).expect(key);
@@ -339,7 +370,10 @@ fn an_equation_is_added_to_a_shapes_text_and_edited_there() {
         assert!(omml(&read, 1, 1).starts_with("<m:oMath "));
         // Replace it, then remove it: the shape keeps its text.
         let changed = read
-            .set("/slide[1]/equation[1]", props! { litchi_ops::Key::wire("latex") => "x" })
+            .set(
+                "/slide[1]/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => "x" },
+            )
             .unwrap();
         let read = reopen(&changed);
         assert_eq!(

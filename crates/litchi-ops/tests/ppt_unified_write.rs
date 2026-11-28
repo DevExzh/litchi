@@ -205,14 +205,20 @@ fn scoped_queries_and_slide_visibility_write_only_selected_nodes() {
     let bytes = fixture();
     each_owner(&bytes, |source| {
         let updated = source
-            .set(scoped_shapes(), props! { litchi_ops::Key::wire("text") => "scoped" })
+            .set(
+                scoped_shapes(),
+                props! { litchi_ops::Key::wire("text") => "scoped" },
+            )
             .expect("scoped shape write");
         assert_eq!(text(&updated, "/slide[1]/shape[1]"), "scoped");
         assert_eq!(text(&updated, "/slide[1]/shape[2]"), "scoped");
         assert_eq!(text(&updated, SECOND), "second");
 
         let hidden_slide = updated
-            .set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => true })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
             .expect("hide slide");
         assert!(hidden(&hidden_slide, "/slide[1]"));
         let released = litchi_ops::open_bytes_with(
@@ -223,7 +229,10 @@ fn scoped_queries_and_slide_visibility_write_only_selected_nodes() {
         assert!(hidden(&released, "/slide[1]"));
         assert!(!hidden(&hidden_slide, "/slide[2]"));
         let visible_slide = hidden_slide
-            .set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => false })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => false },
+            )
             .expect("show slide");
         assert!(!hidden(&visible_slide, "/slide[1]"));
     });
@@ -237,7 +246,10 @@ fn edit_history_batch_modes_and_rollback_are_atomic() {
         let commit = source
             .edit(|edit| {
                 edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "staged" })?;
-                edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "second staged" })
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("text") => "second staged" },
+                )
             })
             .expect("transaction");
         assert!(commit.diagnostics().changed());
@@ -279,7 +291,10 @@ fn edit_history_batch_modes_and_rollback_are_atomic() {
         assert!(!noop.diagnostics().changed());
 
         let poisoned = source.edit(|edit| {
-            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "discarded" })?;
+            edit.set(
+                FIRST,
+                props! { litchi_ops::Key::wire("text") => "discarded" },
+            )?;
             let _ = edit.set(FIRST, props! { litchi_ops::Key::wire("id") => 1 });
             Ok::<_, litchi_ops::Error>(())
         });
@@ -288,9 +303,15 @@ fn edit_history_batch_modes_and_rollback_are_atomic() {
 
         let commands = || {
             [
-                batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("text"), "batch changed")),
+                batch_set(
+                    FIRST,
+                    Props::new().with(litchi_ops::Key::wire("text"), "batch changed"),
+                ),
                 batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("id"), 1)),
-                batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("text"), "batch later")),
+                batch_set(
+                    SECOND,
+                    Props::new().with(litchi_ops::Key::wire("text"), "batch later"),
+                ),
             ]
         };
         let atomic = source
@@ -416,7 +437,10 @@ fn positional_save_reopens_the_native_revision_and_preserves_the_old_handle() {
     std::fs::write(&path, &bytes).expect("write source");
     let source = litchi_ops::open_with(&path, &OpenOptions::new()).expect("open source");
     let updated = source
-        .set(FIRST, props! { litchi_ops::Key::wire("text") => "saved revision" })
+        .set(
+            FIRST,
+            props! { litchi_ops::Key::wire("text") => "saved revision" },
+        )
         .expect("set source");
     updated.save().expect("save source revision");
 
@@ -446,7 +470,10 @@ fn physical_shape_ordinal_maps_to_native_source_order_after_a_picture() {
         assert!(source.get("/slide[1]/picture[1]").is_ok());
         assert_eq!(text(&source, FIRST), "selected");
         let edited = source
-            .set(FIRST, props! { litchi_ops::Key::wire("text") => "correct target" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("text") => "correct target" },
+            )
             .expect("set text after picture");
         assert_eq!(text(&edited, FIRST), "correct target");
         assert!(edited.get("/slide[1]/picture[1]").is_ok());
@@ -464,11 +491,17 @@ fn absent_visibility_record_is_inserted_when_hidden() {
     each_owner(&bytes, |file| {
         assert!(property(&file, "/slide[1]", "hidden").is_none());
         let shown = file
-            .set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => false })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => false },
+            )
             .expect("showing a shown slide");
         assert_eq!(shown.to_bytes().expect("unchanged"), bytes);
         let hidden = file
-            .set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => true })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
             .expect("native timing insertion");
         assert_eq!(
             property(&hidden, "/slide[1]", "hidden").as_deref(),
@@ -533,7 +566,12 @@ fn expansion_staging_and_snapshot_limits_refuse_without_publication() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set(scoped_shapes(), props! { litchi_ops::Key::wire("text") => "bounded" }),
+                |edit| {
+                    edit.set(
+                        scoped_shapes(),
+                        props! { litchi_ops::Key::wire("text") => "bounded" },
+                    )
+                },
             )
             .expect_err("bounded fanout");
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -612,7 +650,10 @@ fn text_fanout_crosses_native_batch_boundary() {
     each_owner(&bytes, |source| {
         let before = source.to_bytes().unwrap();
         let changed = source
-            .set(scoped_shapes(), props! { litchi_ops::Key::wire("text") => "after" })
+            .set(
+                scoped_shapes(),
+                props! { litchi_ops::Key::wire("text") => "after" },
+            )
             .unwrap();
         for position in 1..=count {
             assert_eq!(

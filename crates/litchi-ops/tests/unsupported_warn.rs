@@ -63,7 +63,9 @@ fn warn_applies_the_supported_subset_exactly() {
     let subset = file
         .apply(set(
             "/Sheet1/A1",
-            Props::new().with(litchi_ops::Key::wire("value"), "Total").with(litchi_ops::Key::wire("font.bold"), true),
+            Props::new()
+                .with(litchi_ops::Key::wire("value"), "Total")
+                .with(litchi_ops::Key::wire("font.bold"), true),
         ))
         .unwrap();
     assert_eq!(
@@ -88,7 +90,9 @@ fn warn_keeps_other_failures_and_noops_exact() {
         .apply_with(
             set(
                 "/Sheet1/A1",
-                Props::new().with(litchi_ops::Key::wire("sparkle"), 1).with(litchi_ops::Key::wire("glow"), 2),
+                Props::new()
+                    .with(litchi_ops::Key::wire("sparkle"), 1)
+                    .with(litchi_ops::Key::wire("glow"), 2),
             ),
             &warn(),
         )
@@ -114,9 +118,15 @@ fn warn_keeps_other_failures_and_noops_exact() {
     assert_eq!(file.to_bytes().unwrap(), before);
     // A missing path is still a path error.
     assert_eq!(
-        file.apply_with(set("/Nope/A1", Props::new().with(litchi_ops::Key::wire("value"), 1)), &warn())
-            .unwrap_err()
-            .code(),
+        file.apply_with(
+            set(
+                "/Nope/A1",
+                Props::new().with(litchi_ops::Key::wire("value"), 1)
+            ),
+            &warn()
+        )
+        .unwrap_err()
+        .code(),
         Code::PathNotFound
     );
 }
@@ -317,7 +327,11 @@ fn warn_adds_the_element_without_the_refused_properties() {
     let mut item = BatchItem::new("add");
     item.parent = Some("/body".into());
     item.kind = Some("paragraph".into());
-    item.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "Hello").with(litchi_ops::Key::wire("em"), "dot"));
+    item.props = Some(
+        Props::new()
+            .with(litchi_ops::Key::wire("text"), "Hello")
+            .with(litchi_ops::Key::wire("em"), "dot"),
+    );
     assert_eq!(
         file.apply(&item).unwrap_err().code(),
         Code::UnsupportedProperty
@@ -356,7 +370,10 @@ fn cell_links_in_a_batch_are_applied_not_skipped() {
         "/Sheet1/A9",
         Props::new()
             .with(litchi_ops::Key::wire("value"), "OfficeCLI on GitHub")
-            .with(litchi_ops::Key::wire("link"), "https://github.com/iOfficeAI/OfficeCLI")
+            .with(
+                litchi_ops::Key::wire("link"),
+                "https://github.com/iOfficeAI/OfficeCLI",
+            )
             .with(litchi_ops::Key::wire("tooltip"), "Open the repo"),
     );
     for options in [Options::new(), warn()] {
@@ -394,7 +411,10 @@ fn cell_links_in_a_batch_are_applied_not_skipped() {
         );
     }
     // In a batch of several cell sets, the link still lands.
-    let other = set("/Sheet1/B1", Props::new().with(litchi_ops::Key::wire("value"), 2));
+    let other = set(
+        "/Sheet1/B1",
+        Props::new().with(litchi_ops::Key::wire("value"), 2),
+    );
     let batch = file
         .batch([other.clone(), item.clone(), other], BatchMode::Atomic)
         .unwrap();

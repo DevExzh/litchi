@@ -164,7 +164,10 @@ fn atomic_batch_reports_per_item_noops_while_using_one_native_commit() {
         let commit = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "seed")),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "seed"),
+                    ),
                     batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 3)),
                     batch_set(C1, Props::new().with(litchi_ops::Key::wire("clear"), true)),
                     batch_set(D1, Props::new().with(litchi_ops::Key::wire("value"), true)),
@@ -243,7 +246,10 @@ fn caught_coalesced_set_failure_poisoning_discards_the_pending_run() {
             .edit::<()>(|transaction| {
                 transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" })?;
                 let failure = transaction
-                    .set(B1, props! { litchi_ops::Key::wire("unknownCellProperty") => true })
+                    .set(
+                        B1,
+                        props! { litchi_ops::Key::wire("unknownCellProperty") => true },
+                    )
                     .expect_err("unknown property must fail");
                 assert_eq!(failure.item(), Some(1));
                 Ok(())
@@ -264,7 +270,10 @@ fn selectors_and_reads_close_a_direct_run() {
     let selector = "Sheet1!cell[value>0]";
     let commit = original
         .edit(|transaction| {
-            transaction.set(A1, props! { litchi_ops::Key::wire("value") => "before selector" })?;
+            transaction.set(
+                A1,
+                props! { litchi_ops::Key::wire("value") => "before selector" },
+            )?;
             transaction.set(selector, props! { litchi_ops::Key::wire("value") => 0 })?;
             let _ = transaction.get(A1)?.view().text()?;
             transaction.set(B1, props! { litchi_ops::Key::wire("value") => 9 })?;
@@ -291,7 +300,10 @@ fn metadata_closes_atomic_batch_coalescing() {
     let commit = original
         .batch(
             [
-                batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "before metadata")),
+                batch_set(
+                    A1,
+                    Props::new().with(litchi_ops::Key::wire("value"), "before metadata"),
+                ),
                 meta_item(),
                 batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
             ],
@@ -322,8 +334,14 @@ fn best_effort_isolates_each_item_and_preserves_wire_indices() {
     let commit = original
         .batch(
             [
-                batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "kept")),
-                batch_set(B1, Props::new().with(litchi_ops::Key::wire("unknownCellProperty"), true)),
+                batch_set(
+                    A1,
+                    Props::new().with(litchi_ops::Key::wire("value"), "kept"),
+                ),
+                batch_set(
+                    B1,
+                    Props::new().with(litchi_ops::Key::wire("unknownCellProperty"), true),
+                ),
                 batch_set(D1, Props::new().with(litchi_ops::Key::wire("value"), false)),
             ],
             BatchMode::BestEffort,
@@ -403,7 +421,12 @@ fn coalescing_limits_are_checked_before_native_publication() {
         let error = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(target_limit),
-                |transaction| transaction.set("Sheet1!A1:B1", props! { litchi_ops::Key::wire("value") => "too many" }),
+                |transaction| {
+                    transaction.set(
+                        "Sheet1!A1:B1",
+                        props! { litchi_ops::Key::wire("value") => "too many" },
+                    )
+                },
             )
             .expect_err("expanded target limit");
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -486,8 +509,14 @@ fn late_native_payload_failure_reports_wire_index_and_discards_group() {
             .batch(
                 [
                     meta_item(),
-                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "must not publish")),
-                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), "covered")),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "must not publish"),
+                    ),
+                    batch_set(
+                        B1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "covered"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )

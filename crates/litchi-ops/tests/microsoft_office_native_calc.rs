@@ -78,7 +78,9 @@ fn native_scalar_edits_leave_caches_distinct_from_computed_values() {
                 assert_eq!(cached.value(), &Value::Number(value));
                 assert_eq!(computed.value(), cached.value());
             }
-            let changed = f.set("Sheet1!B2", props! {litchi_ops::Key::wire("value") => 4}).unwrap();
+            let changed = f
+                .set("Sheet1!B2", props! {litchi_ops::Key::wire("value") => 4})
+                .unwrap();
             let before_eval = changed.to_bytes().unwrap();
             let cached = changed.evaluate("Sheet1!D2", &Options::new()).unwrap();
             assert_eq!(
@@ -252,7 +254,10 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
         // NOW is outside that authoring profile, unlike the read evaluator.
         if extension == "xls" {
             let error = f
-                .set("Sheet1!Z100", props! {litchi_ops::Key::wire("formula") => "NOW()"})
+                .set(
+                    "Sheet1!Z100",
+                    props! {litchi_ops::Key::wire("formula") => "NOW()"},
+                )
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue);
             assert_eq!(error.property(), Some("formula"));

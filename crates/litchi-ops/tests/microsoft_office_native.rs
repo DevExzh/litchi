@@ -37,7 +37,10 @@ fn native_ppt_queries_and_atomic_title_visibility_edits_preserve_timing() {
         assert_eq!(title, "/slide[2]/shape[1]");
         let committed = source
             .edit(|edit| {
-                edit.set(title.as_str(), props! {litchi_ops::Key::wire("text")=>"Reviewed native title"})?;
+                edit.set(
+                    title.as_str(),
+                    props! {litchi_ops::Key::wire("text")=>"Reviewed native title"},
+                )?;
                 edit.set("/slide[4]", props! {litchi_ops::Key::wire("hidden")=>false})
             })
             .unwrap();
@@ -119,7 +122,10 @@ fn native_xls_formula_queries_and_cell_edits_keep_array_caches_on_both_owners() 
         let committed = source
             .edit(|edit| {
                 edit.set("Sheet1!Z121", props! {litchi_ops::Key::wire("value")=>42})?;
-                edit.set("Sheet2!Z121", props! {litchi_ops::Key::wire("value")=>"=inert native text"})
+                edit.set(
+                    "Sheet2!Z121",
+                    props! {litchi_ops::Key::wire("value")=>"=inert native text"},
+                )
             })
             .unwrap();
         let after = committed.file().to_bytes().unwrap();
@@ -177,7 +183,10 @@ fn native_xlsb_formula_queries_and_scalar_crud_keep_stored_caches_on_both_owners
         let committed = source
             .edit(|edit| {
                 edit.set("Sheet1!Z100", props! {litchi_ops::Key::wire("value")=>42})?;
-                edit.set("Sheet2!Z100", props! {litchi_ops::Key::wire("value")=>"=inert native text"})
+                edit.set(
+                    "Sheet2!Z100",
+                    props! {litchi_ops::Key::wire("value")=>"=inert native text"},
+                )
             })
             .unwrap_or_else(|error| {
                 let mut detail = error.to_string();
@@ -293,7 +302,10 @@ fn native_ink_deck_missing_notes_have_the_same_first_error_in_all_edit_forms() {
         let error = file
             .edit(|edit| {
                 edit.set(path, props! {litchi_ops::Key::wire("align")=>"right"})?;
-                edit.set("/slide[1]/shape[1]", props! {litchi_ops::Key::wire("text")=>"must not publish"})
+                edit.set(
+                    "/slide[1]/shape[1]",
+                    props! {litchi_ops::Key::wire("text")=>"must not publish"},
+                )
             })
             .unwrap_err();
         assert_eq!(error.code(), Code::PathNotFound);
@@ -322,7 +334,10 @@ fn native_word_nested_table_paths_edit_and_restore_on_both_owners() {
         );
         let commit = file
             .edit(|edit| {
-                edit.set(cell, props! {litchi_ops::Key::wire("text")=>"Unicode 中文 revised"})?;
+                edit.set(
+                    cell,
+                    props! {litchi_ops::Key::wire("text")=>"Unicode 中文 revised"},
+                )?;
                 edit.set(nested, props! {litchi_ops::Key::wire("text")=>"21"})
             })
             .unwrap();
@@ -422,8 +437,14 @@ fn native_word_binary_template_queries_and_atomic_edits_preserve_autotext() {
         );
         let commit = source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {litchi_ops::Key::wire("text")=>"NATIVE_TEMPLATE_EDIT"})?;
-                edit.set("/body/p[2]", props! {litchi_ops::Key::wire("text")=>"Template metadata edited"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text")=>"NATIVE_TEMPLATE_EDIT"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text")=>"Template metadata edited"},
+                )
             })
             .unwrap();
         let published = commit.file().to_bytes().unwrap();
@@ -498,7 +519,10 @@ fn native_excel_formula_queries_and_atomic_scalar_edits_work_on_both_owners() {
         let commit = source
             .edit(|edit| {
                 edit.set("Sheet1!Z100", props! {litchi_ops::Key::wire("value")=>42})?;
-                edit.set("Sheet2!Z100", props! {litchi_ops::Key::wire("value")=>"=inert native text"})
+                edit.set(
+                    "Sheet2!Z100",
+                    props! {litchi_ops::Key::wire("value")=>"=inert native text"},
+                )
             })
             .unwrap();
         let after = commit.file().to_bytes().unwrap();
@@ -571,7 +595,10 @@ fn native_pptx_table_queries_and_cell_row_edits_preserve_other_slides() {
         let changed = source
             .edit(|edit| {
                 edit.set(cell, props! {litchi_ops::Key::wire("text")=>"Oranges"})?;
-                edit.set("/slide[3]/table[1]/tr[2]", props! {litchi_ops::Key::wire("height")=>"0.5in"})
+                edit.set(
+                    "/slide[3]/table[1]/tr[2]",
+                    props! {litchi_ops::Key::wire("height")=>"0.5in"},
+                )
             })
             .unwrap();
         let after = changed.file().to_bytes().unwrap();
@@ -656,8 +683,14 @@ fn native_pptx_transition_edits_preserve_zoom_owners_through_public_modes() {
         };
         let committed = source
             .edit(|edit| {
-                edit.set("/slide[2]", props! {litchi_ops::Key::wire("transition")=>"push-left-1750"})?;
-                edit.set("/slide[3]", props! {litchi_ops::Key::wire("transition")=>"morph-byword-1750"})
+                edit.set(
+                    "/slide[2]",
+                    props! {litchi_ops::Key::wire("transition")=>"push-left-1750"},
+                )?;
+                edit.set(
+                    "/slide[3]",
+                    props! {litchi_ops::Key::wire("transition")=>"morph-byword-1750"},
+                )
             })
             .unwrap();
         let after = committed.file().to_bytes().unwrap();
@@ -682,7 +715,10 @@ fn native_pptx_transition_edits_preserve_zoom_owners_through_public_modes() {
         }
         let cleared = committed
             .file()
-            .set("/slide[3]", props! {litchi_ops::Key::wire("transition")=>"none"})
+            .set(
+                "/slide[3]",
+                props! {litchi_ops::Key::wire("transition")=>"none"},
+            )
             .unwrap();
         let cleared_owner = litchi_pptx::Package::from_bytes(&cleared.to_bytes().unwrap()).unwrap();
         assert!(
@@ -697,7 +733,10 @@ fn native_pptx_transition_edits_preserve_zoom_owners_through_public_modes() {
             .is_none()
         );
         let restored = cleared
-            .set("/slide[3]", props! {litchi_ops::Key::wire("transition")=>"morph-byword-1750"})
+            .set(
+                "/slide[3]",
+                props! {litchi_ops::Key::wire("transition")=>"morph-byword-1750"},
+            )
             .unwrap();
         let reopened = litchi_ops::open_bytes_with(restored.to_bytes().unwrap(), &options).unwrap();
         let restored_owner =
@@ -775,7 +814,12 @@ fn native_word_layout_extension_values_survive_public_title_edits() {
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].path().to_string(), "/body/p[3]");
             let commit = file
-                .edit(|edit| edit.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"LAYOUT_PUBLIC_REVIEWED"}))
+                .edit(|edit| {
+                    edit.set(
+                        "/body/p[1]/r[1]",
+                        props! {litchi_ops::Key::wire("text")=>"LAYOUT_PUBLIC_REVIEWED"},
+                    )
+                })
                 .unwrap();
             let after = commit.file().to_bytes().unwrap();
             let reopened = litchi_ops::open_bytes_with(after.clone(), &options).unwrap();
@@ -854,7 +898,10 @@ fn native_word_mail_merge_and_form_payloads_survive_public_title_edits() {
                 Some(title)
             );
             let changed = file
-                .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"NATIVE_FIELDS_REVIEWED"})
+                .set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text")=>"NATIVE_FIELDS_REVIEWED"},
+                )
                 .unwrap();
             let directory = tempfile::tempdir().unwrap();
             let destination = directory.path().join(name);
@@ -1047,7 +1094,8 @@ fn native_pptx_equation_shape_text_edits_are_refused_in_every_edit_form() {
         item.path = Some(path.into());
         item.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "EDITED"));
         for error in [
-            file.set(path, props! {litchi_ops::Key::wire("text")=>"EDITED"}).unwrap_err(),
+            file.set(path, props! {litchi_ops::Key::wire("text")=>"EDITED"})
+                .unwrap_err(),
             file.batch([item], BatchMode::Atomic).unwrap_err(),
             file.edit(|edit| edit.set(path, props! {litchi_ops::Key::wire("text")=>"EDITED"}))
                 .unwrap_err(),
@@ -1102,7 +1150,10 @@ fn native_pptx_notes_text_edits_reach_the_body_and_refuse_equations() {
         let options = OpenOptions::new().source_mode(mode);
         let file = litchi_ops::open_bytes_with(bytes.to_vec(), &options).unwrap();
         let edited = file
-            .set("/slide[1]/notes", props! {litchi_ops::Key::wire("text")=>"CHANGED"})
+            .set(
+                "/slide[1]/notes",
+                props! {litchi_ops::Key::wire("text")=>"CHANGED"},
+            )
             .unwrap();
         let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
         let text = reopened
@@ -1123,7 +1174,10 @@ fn native_pptx_notes_text_edits_reach_the_body_and_refuse_equations() {
         let file = litchi_ops::open_bytes_with(equation.clone(), &options).unwrap();
         let before = file.to_bytes().unwrap();
         let error = file
-            .set("/slide[1]/notes", props! {litchi_ops::Key::wire("text")=>"CHANGED"})
+            .set(
+                "/slide[1]/notes",
+                props! {litchi_ops::Key::wire("text")=>"CHANGED"},
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{mode:?}");
         assert!(file.to_bytes().unwrap() == before);

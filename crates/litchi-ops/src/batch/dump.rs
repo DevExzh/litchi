@@ -831,8 +831,14 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         ElementKind::Table,
         &["rows", "cols", "data", "colWidths"],
     )?;
-    add.push(crate::Key::wire("rows"), i64::try_from(rows.len()).unwrap_or(i64::MAX));
-    add.push(crate::Key::wire("cols"), i64::try_from(columns).unwrap_or(i64::MAX));
+    add.push(
+        crate::Key::wire("rows"),
+        i64::try_from(rows.len()).unwrap_or(i64::MAX),
+    );
+    add.push(
+        crate::Key::wire("cols"),
+        i64::try_from(columns).unwrap_or(i64::MAX),
+    );
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
@@ -1021,8 +1027,9 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             None => {
                 let probe = blank.add(
                     "/",
-                    crate::NewNode::wire("slide")
-                        .with_props(Props::new().with(crate::Key::wire("layout"), layout.as_str()))?,
+                    crate::NewNode::wire("slide").with_props(
+                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
+                    )?,
                 );
                 match probe {
                     Ok(added) => {
@@ -1121,7 +1128,10 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                 ElementKind::Notes => {
                     let text = text(&shape)?;
                     if !text.is_empty() {
-                        out.set(&format!("{path}/notes"), Props::new().with(crate::Key::wire("text"), text));
+                        out.set(
+                            &format!("{path}/notes"),
+                            Props::new().with(crate::Key::wire("text"), text),
+                        );
                     }
                 },
                 _ => out.skip(&shape),

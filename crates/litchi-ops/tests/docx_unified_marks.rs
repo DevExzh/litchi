@@ -76,7 +76,9 @@ fn tab_stops_are_read_set_added_and_removed() {
         let added = file
             .add(
                 paragraph.as_str(),
-                NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 9360).prop(litchi_ops::Key::wire("val"), "right"),
+                NewNode::wire("tab")
+                    .prop(litchi_ops::Key::wire("pos"), 9360)
+                    .prop(litchi_ops::Key::wire("val"), "right"),
             )
             .unwrap_or_else(|error| panic!("tab add: {error}"));
         assert_eq!(
@@ -231,7 +233,10 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
     // and tables of contents.
     let start = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Intro"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Intro"),
+        )
         .unwrap()
         .file;
     let file = start
@@ -336,12 +341,18 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         );
         // A duplicate name is refused; an equal name is an exact no-op.
         let error = set
-            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Body" })
+            .set(
+                "/bookmark[1]",
+                props! { litchi_ops::Key::wire("name") => "Body" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), litchi_ops::Code::DuplicateName);
         let bytes = set.to_bytes().unwrap();
         let same = set
-            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })
+            .set(
+                "/bookmark[1]",
+                props! { litchi_ops::Key::wire("name") => "Renamed" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
 
@@ -364,10 +375,16 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
     // Fields.sh's footer page numbers, REF \h and IF fields.
     let file = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"),
+        )
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Page "))
+        .add(
+            "/",
+            NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Page "),
+        )
         .unwrap()
         .file;
     let added = file

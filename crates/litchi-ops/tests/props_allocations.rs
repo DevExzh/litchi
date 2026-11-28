@@ -73,7 +73,10 @@ fn borrowed_macro_and_string_inputs_do_not_allocate() {
     );
     assert_eq!(
         allocations(|| {
-            for pair in props::wire_entries(["text=some=a=b", "bold=true"]).into_props().unwrap() {
+            for pair in props::wire_entries(["text=some=a=b", "bold=true"])
+                .into_props()
+                .unwrap()
+            {
                 std::hint::black_box(pair);
             }
         }),

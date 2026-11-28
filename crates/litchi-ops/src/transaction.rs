@@ -4253,7 +4253,10 @@ mod tests {
             .unwrap()
             .file;
         assert_discarded(&source, |edit| {
-            edit.set("/query[1]", crate::props! { crate::Key::wire("command") => "SELECT 2" })
+            edit.set(
+                "/query[1]",
+                crate::props! { crate::Key::wire("command") => "SELECT 2" },
+            )
         });
     }
 }

@@ -49,10 +49,16 @@ fn reopen(file: &File, eager: bool) -> File {
 fn document() -> File {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Logo: "))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Logo: "),
+        )
         .unwrap()
         .file
-        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Second"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Second"),
+        )
         .unwrap()
         .file
 }
@@ -144,13 +150,22 @@ fn picture_refusals_and_no_ops_leave_bytes_unchanged() {
     let file = with_pictures();
     let before = file.to_bytes().unwrap();
     for (props, code) in [
-        (props! { litchi_ops::Key::wire("width") => "0in" }, Code::InvalidValue),
+        (
+            props! { litchi_ops::Key::wire("width") => "0in" },
+            Code::InvalidValue,
+        ),
         (
             props! { litchi_ops::Key::wire("src") => "data:image/png;base64,bm90IGFuIGltYWdl" },
             Code::InvalidValue,
         ),
-        (props! { litchi_ops::Key::wire("relId") => "rId9" }, Code::UnsupportedProperty),
-        (props! { litchi_ops::Key::wire("rotation") => "90" }, Code::UnsupportedProperty),
+        (
+            props! { litchi_ops::Key::wire("relId") => "rId9" },
+            Code::UnsupportedProperty,
+        ),
+        (
+            props! { litchi_ops::Key::wire("rotation") => "90" },
+            Code::UnsupportedProperty,
+        ),
     ] {
         let error = file.set("/body/p[1]/picture[1]", props).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
@@ -158,7 +173,10 @@ fn picture_refusals_and_no_ops_leave_bytes_unchanged() {
     assert!(file.remove("/body/p[1]/picture[3]").is_err());
     assert_eq!(file.to_bytes().unwrap(), before);
     // The same values again publish the same bytes.
-    let same = ok(file.set("/body/p[1]/picture[1]", props! { litchi_ops::Key::wire("alt") => "first" }));
+    let same = ok(file.set(
+        "/body/p[1]/picture[1]",
+        props! { litchi_ops::Key::wire("alt") => "first" },
+    ));
     assert_eq!(same.to_bytes().unwrap(), before);
 }
 
@@ -199,7 +217,10 @@ fn comments_are_set() {
             assert_eq!(text(&edited, "/body/p[1]").as_deref(), Some("Logo: "));
         }
         let before = edited.to_bytes().unwrap();
-        let same = ok(edited.set("/comments/comment[1]", props! { litchi_ops::Key::wire("author") => "Grace" }));
+        let same = ok(edited.set(
+            "/comments/comment[1]",
+            props! { litchi_ops::Key::wire("author") => "Grace" },
+        ));
         assert_eq!(same.to_bytes().unwrap(), before);
     }
 }
@@ -212,21 +233,33 @@ fn comment_replies_and_bad_values_are_refused() {
     let file = with_comment();
     let before = file.to_bytes().unwrap();
     let error = file
-        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("parentId") => "1" })
+        .set(
+            "/comments/comment[1]",
+            props! { litchi_ops::Key::wire("parentId") => "1" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     for key in ["done", "resolved"] {
         let error = file
-            .set("/comments/comment[1]", props! { litchi_ops::Key::wire(key) => "maybe" })
+            .set(
+                "/comments/comment[1]",
+                props! { litchi_ops::Key::wire(key) => "maybe" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
     }
     let error = file
-        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("author") => "" })
+        .set(
+            "/comments/comment[1]",
+            props! { litchi_ops::Key::wire("author") => "" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let error = file
-        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("id") => "4" })
+        .set(
+            "/comments/comment[1]",
+            props! { litchi_ops::Key::wire("id") => "4" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     assert_eq!(file.to_bytes().unwrap(), before);
@@ -261,8 +294,14 @@ fn smartart_graphics_and_nodes_are_edited() {
         );
         assert_eq!(file.query("node").unwrap().count(), 4);
         // Node text, node add and node remove.
-        let edited = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Design" }));
-        let added = ok(edited.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "Review")));
+        let edited = ok(file.set(
+            "/smartart[1]/node[1]",
+            props! { litchi_ops::Key::wire("text") => "Design" },
+        ));
+        let added = ok(edited.add(
+            "/smartart[1]",
+            NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "Review"),
+        ));
         assert_eq!(added.path.to_string(), "/smartart[1]/node[4]");
         let child = ok(added.file.add(
             "/smartart[1]/node[2]",
@@ -342,7 +381,10 @@ fn smartart_refusals_and_no_ops_leave_bytes_unchanged() {
     assert!(error.code() == Code::OutOfRange, "{error}");
     assert!(file.get("/smartart[1]/node[9]").is_err());
     assert_eq!(file.to_bytes().unwrap(), before);
-    let same = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Plan" }));
+    let same = ok(file.set(
+        "/smartart[1]/node[1]",
+        props! { litchi_ops::Key::wire("text") => "Plan" },
+    ));
     assert_eq!(same.to_bytes().unwrap(), before);
 }
 
@@ -486,7 +528,10 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     let file = foreign();
     let before = file.to_bytes().unwrap();
     let first = text(&file, "/smartart[1]/node[1]").unwrap();
-    let edited = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Edited" }));
+    let edited = ok(file.set(
+        "/smartart[1]/node[1]",
+        props! { litchi_ops::Key::wire("text") => "Edited" },
+    ));
     let edited = reopen(&edited, false);
     assert_eq!(
         text(&edited, "/smartart[1]/node[1]").as_deref(),
@@ -495,8 +540,11 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     assert_ne!(first, "Edited");
     // Nodes of a graphic Litchi did not author are not added or removed.
     for error in [
-        file.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New"))
-            .unwrap_err(),
+        file.add(
+            "/smartart[1]",
+            NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New"),
+        )
+        .unwrap_err(),
         file.remove("/smartart[1]/node[1]").unwrap_err(),
     ] {
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
@@ -504,8 +552,14 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     assert_eq!(file.to_bytes().unwrap(), before);
     // A layout set rebuilds it as a Litchi graphic from its outline, after
     // which nodes can be added.
-    let rebuilt = ok(file.set("/smartart[1]", props! { litchi_ops::Key::wire("layout") => "list" }));
-    let rebuilt = ok(rebuilt.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New")));
+    let rebuilt = ok(file.set(
+        "/smartart[1]",
+        props! { litchi_ops::Key::wire("layout") => "list" },
+    ));
+    let rebuilt = ok(rebuilt.add(
+        "/smartart[1]",
+        NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New"),
+    ));
     let rebuilt = reopen(&rebuilt.file, true);
     assert_eq!(
         prop(&rebuilt, "/smartart[1]", "layout").as_deref(),
