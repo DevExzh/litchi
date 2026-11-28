@@ -266,7 +266,7 @@ fn length_text_of(coerced: Option<Coerced>, key: &'static str) -> Result<String>
 /// Parse a unified value's ODF spelling into the leaf's typed value.
 fn typed<T: std::str::FromStr>(text: &str, key: &'static str) -> Result<T> {
     text.parse().map_err(|_| {
-        refusal(Code::InvalidValue, "the ODT property value is invalid").with_property(key)
+        refusal(Code::InvalidValue, "the ODT property value is invalid").with_property_wire(key)
     })
 }
 
