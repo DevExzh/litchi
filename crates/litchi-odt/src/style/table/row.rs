@@ -71,7 +71,7 @@ impl Length {
         }
         let parsed = parse_length(&value)
             .map_err(|_| bad("table-row length must use an ODF physical unit"))?;
-        if !zero && parsed.value() <= 0.0 {
+        if parsed.value() < 0.0 || (!zero && parsed.value() <= 0.0) {
             return Err(bad("style:row-height must be positive"));
         }
         Ok(Self {
