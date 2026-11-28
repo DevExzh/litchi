@@ -18,20 +18,26 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 fn chart() -> NewNode<'static> {
-    NewNode::new("chart")
-        .prop("chartType", "stackedColumn")
-        .prop("title", "Sales")
-        .prop("legend", "right")
-        .prop("categories", "Q1,Q2,Q3,Q4")
-        .prop("data", "East:120,135,148,162;West:95,108,115,128")
-        .prop("catTitle", "Quarter")
-        .prop("axisTitle", "Units")
+    NewNode::wire("chart")
+        .prop(litchi_ops::Key::wire("chartType"), "stackedColumn")
+        .prop(litchi_ops::Key::wire("title"), "Sales")
+        .prop(litchi_ops::Key::wire("legend"), "right")
+        .prop(litchi_ops::Key::wire("categories"), "Q1,Q2,Q3,Q4")
+        .prop(
+            litchi_ops::Key::wire("data"),
+            "East:120,135,148,162;West:95,108,115,128",
+        )
+        .prop(litchi_ops::Key::wire("catTitle"), "Quarter")
+        .prop(litchi_ops::Key::wire("axisTitle"), "Units")
 }
 
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
 }
@@ -56,10 +62,10 @@ fn pptx_chart_add_get_set_remove_round_trip() {
         .add(
             "/slide[1]",
             chart()
-                .prop("x", "0.5in")
-                .prop("y", "1in")
-                .prop("width", "6in")
-                .prop("height", "3in"),
+                .prop(litchi_ops::Key::wire("x"), "0.5in")
+                .prop(litchi_ops::Key::wire("y"), "1in")
+                .prop(litchi_ops::Key::wire("width"), "6in")
+                .prop(litchi_ops::Key::wire("height"), "3in"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/slide[1]/chart[1]");
@@ -101,17 +107,17 @@ fn pptx_chart_add_get_set_remove_round_trip() {
         let edited = file
             .set(
                 chart,
-                props! { "title" => "Revenue", "legend" => "none", "catTitle" => "Period" },
+                props! { litchi_ops::Key::wire("title") => "Revenue", litchi_ops::Key::wire("legend") => "none", litchi_ops::Key::wire("catTitle") => "Period" },
             )
             .unwrap()
             .set(
                 "/slide[1]/chart[1]/series[1]",
-                props! { "name" => "North", "values" => "1,2,3,4" },
+                props! { litchi_ops::Key::wire("name") => "North", litchi_ops::Key::wire("values") => "1,2,3,4" },
             )
             .unwrap()
-            .set("/slide[1]/chart[1]/axis[2]", props! { "title" => "Count" })
+            .set("/slide[1]/chart[1]/axis[2]", props! { litchi_ops::Key::wire("title") => "Count" })
             .unwrap()
-            .set(chart, props! { "categories" => "A,B,C,D" })
+            .set(chart, props! { litchi_ops::Key::wire("categories") => "A,B,C,D" })
             .unwrap();
         let reread = reopen(&edited, eager);
         assert_eq!(prop(&reread, chart, "title").as_deref(), Some("Revenue"));
@@ -135,7 +141,10 @@ fn pptx_chart_add_get_set_remove_round_trip() {
         );
         // A title can be cleared.
         let cleared = reread
-            .set(chart, props! { "title" => litchi_ops::PropValue::Null })
+            .set(
+                chart,
+                props! { litchi_ops::Key::wire("title") => litchi_ops::PropValue::Null },
+            )
             .unwrap();
         assert_eq!(prop(&cleared, chart, "title"), None);
 
@@ -211,7 +220,10 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
     let before = file.to_bytes().unwrap();
     let same = file
         .edit(|edit| {
-            edit.set("/slide[1]/chart[1]", props! { "title" => "Sales" })?;
+            edit.set(
+                "/slide[1]/chart[1]",
+                props! { litchi_ops::Key::wire("title") => "Sales" },
+            )?;
             Ok(())
         })
         .unwrap();
@@ -219,41 +231,41 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
     assert_eq!(same.file().to_bytes().unwrap(), before);
     for (node, code) in [
         (
-            NewNode::new("chart").prop("chartType", "column"),
+            NewNode::wire("chart").prop(litchi_ops::Key::wire("chartType"), "column"),
             Code::MissingProperty,
         ),
         (
-            NewNode::new("chart").prop("data", "A:1,x"),
+            NewNode::wire("chart").prop(litchi_ops::Key::wire("data"), "A:1,x"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
-                .prop("chartType", "warp")
-                .prop("data", "A:1"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("chartType"), "warp")
+                .prop(litchi_ops::Key::wire("data"), "A:1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
-                .prop("chartType", "pieOfPie")
-                .prop("data", "A:1"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("chartType"), "pieOfPie")
+                .prop(litchi_ops::Key::wire("data"), "A:1"),
             Code::UnsupportedCapability,
         ),
         (
-            NewNode::new("chart")
-                .prop("chartType", "waterfall")
-                .prop("data", "A:1,2;B:3,4"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("chartType"), "waterfall")
+                .prop(litchi_ops::Key::wire("data"), "A:1,2;B:3,4"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
-                .prop("legend", "middle")
-                .prop("data", "A:1"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("legend"), "middle")
+                .prop(litchi_ops::Key::wire("data"), "A:1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
-                .prop("preset", "minimal")
-                .prop("data", "A:1"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("preset"), "minimal")
+                .prop(litchi_ops::Key::wire("data"), "A:1"),
             Code::UnsupportedProperty,
         ),
     ] {
@@ -261,21 +273,27 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
     }
     // An ordinary chart does not become an extended one in place.
     assert_eq!(
-        file.set("/slide[1]/chart[1]", props! { "chartType" => "funnel" })
-            .unwrap_err()
-            .code(),
+        file.set(
+            "/slide[1]/chart[1]",
+            props! { litchi_ops::Key::wire("chartType") => "funnel" }
+        )
+        .unwrap_err()
+        .code(),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        file.set("/slide[1]/chart[1]", props! { "name" => "Renamed" })
-            .unwrap_err()
-            .code(),
+        file.set(
+            "/slide[1]/chart[1]",
+            props! { litchi_ops::Key::wire("name") => "Renamed" }
+        )
+        .unwrap_err()
+        .code(),
         Code::UnsupportedProperty
     );
     assert_eq!(
         file.set(
             "/slide[1]/chart[1]/series[1]",
-            props! { "values" => "1,nope" }
+            props! { litchi_ops::Key::wire("values") => "1,nope" }
         )
         .unwrap_err()
         .code(),
@@ -294,13 +312,13 @@ fn pptx_chart_batches_replay_and_invert() {
     add.kind = Some("chart".into());
     add.props = Some(
         Props::new()
-            .with("chartType", "line")
-            .with("data", "A:1,2,3")
-            .with("title", "Trend"),
+            .with(litchi_ops::Key::wire("chartType"), "line")
+            .with(litchi_ops::Key::wire("data"), "A:1,2,3")
+            .with(litchi_ops::Key::wire("title"), "Trend"),
     );
     let mut set = BatchItem::new("set");
     set.path = Some("/slide[1]/chart[1]".into());
-    set.props = Some(Props::new().with("title", "Renamed"));
+    set.props = Some(Props::new().with(litchi_ops::Key::wire("title"), "Renamed"));
     let commit = source.batch([add, set], BatchMode::Atomic).unwrap();
     assert_eq!(
         prop(commit.file(), "/slide[1]/chart[1]", "title").as_deref(),
@@ -382,7 +400,7 @@ fn workbook() -> File {
         file = file
             .set(
                 format!("/Sheet1/{cell}").as_str(),
-                props! { "value" => value },
+                props! { litchi_ops::Key::wire("value") => value },
             )
             .unwrap();
     }
@@ -390,7 +408,7 @@ fn workbook() -> File {
         file = file
             .set(
                 format!("/Sheet1/{cell}").as_str(),
-                props! { "value" => value },
+                props! { litchi_ops::Key::wire("value") => value },
             )
             .unwrap();
     }
@@ -404,10 +422,10 @@ fn xlsx_chart_add_get_set_remove_round_trip() {
         .add(
             "/Sheet1",
             chart()
-                .prop("x", 4)
-                .prop("y", 0)
-                .prop("width", 8)
-                .prop("height", 12),
+                .prop(litchi_ops::Key::wire("x"), 4)
+                .prop(litchi_ops::Key::wire("y"), 0)
+                .prop(litchi_ops::Key::wire("width"), 8)
+                .prop(litchi_ops::Key::wire("height"), 12),
         )
         .unwrap();
     assert_eq!(inline.path.to_string(), "/sheet[1]/chart[1]");
@@ -415,10 +433,10 @@ fn xlsx_chart_add_get_set_remove_round_trip() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("chart")
-                .prop("chartType", "bar")
-                .prop("dataRange", "Sheet1!A1:C3")
-                .prop("title", "Ranged"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("chartType"), "bar")
+                .prop(litchi_ops::Key::wire("dataRange"), "Sheet1!A1:C3")
+                .prop(litchi_ops::Key::wire("title"), "Ranged"),
         )
         .unwrap()
         .file;
@@ -447,14 +465,14 @@ fn xlsx_chart_add_get_set_remove_round_trip() {
         let edited = file
             .set(
                 "/Sheet1/chart[2]",
-                props! { "title" => "Edited", "legend" => "top" },
+                props! { litchi_ops::Key::wire("title") => "Edited", litchi_ops::Key::wire("legend") => "top" },
             )
             .unwrap()
-            .set("/Sheet1/chart[2]/series[1]", props! { "name" => "North" })
+            .set("/Sheet1/chart[2]/series[1]", props! { litchi_ops::Key::wire("name") => "North" })
             .unwrap()
             .set(
                 "/Sheet1/chart[1]/axis[@role=category]",
-                props! { "title" => "When" },
+                props! { litchi_ops::Key::wire("title") => "When" },
             )
             .unwrap();
         let reread = reopen(&edited, eager);
@@ -504,56 +522,81 @@ fn chart_capabilities_report_the_registry() {
     use litchi_ops::capabilities::Capabilities;
     for format in [FileFormat::Pptx, FileFormat::Xlsx] {
         let caps = Capabilities::of(format);
-        let chart = caps.element("chart").expect("chart element");
+        let chart = caps
+            .element(litchi_ops::ElementKind::Chart)
+            .expect("chart element");
         assert!(chart.operations().add, "{format:?}");
         assert!(chart.operations().set, "{format:?}");
         assert!(chart.operations().remove, "{format:?}");
         assert!(chart.gap().is_none(), "{format:?}");
-        let data = chart.property("data").expect("data");
+        let data = chart.property(litchi_ops::Key::wire("data")).expect("data");
         assert!(data.add() && data.set() && !data.get());
-        let title = chart.property("title").expect("title");
+        let title = chart
+            .property(litchi_ops::Key::wire("title"))
+            .expect("title");
         assert!(title.add() && title.set() && title.get());
-        let chart_type = chart.property("chartType").expect("chartType");
+        let chart_type = chart
+            .property(litchi_ops::Key::wire("chartType"))
+            .expect("chartType");
         assert!(chart_type.add() && chart_type.set() && chart_type.get());
         // Formatting keys are read back and rebuilt on set.
-        let gap = chart.property("gapWidth").expect("gapWidth");
+        let gap = chart
+            .property(litchi_ops::Key::wire("gapWidth"))
+            .expect("gapWidth");
         assert!(gap.add() && gap.set() && gap.get());
-        let split = chart.property("comboSplit").expect("comboSplit");
+        let split = chart
+            .property(litchi_ops::Key::wire("comboSplit"))
+            .expect("comboSplit");
         assert!(split.add() && split.set() && !split.get());
-        let series = caps.element("series").expect("series element");
-        let values = series.property("values").expect("values");
+        let series = caps
+            .element(litchi_ops::ElementKind::Series)
+            .expect("series element");
+        let values = series
+            .property(litchi_ops::Key::wire("values"))
+            .expect("values");
         assert!(values.set() && values.get() && !values.add());
-        let color = series.property("color").expect("color");
+        let color = series
+            .property(litchi_ops::Key::wire("color"))
+            .expect("color");
         assert!(color.set() && color.get());
-        let axis = caps.element("axis").expect("axis element");
-        assert!(axis.property("title").expect("title").set());
-        let max = axis.property("max").expect("max");
+        let axis = caps
+            .element(litchi_ops::ElementKind::Axis)
+            .expect("axis element");
+        assert!(
+            axis.property(litchi_ops::Key::wire("title"))
+                .expect("title")
+                .set()
+        );
+        let max = axis.property(litchi_ops::Key::wire("max")).expect("max");
         assert!(max.set() && max.get());
     }
 }
 
 /// OfficeCLI's per-series add keys, as the corpus writes them.
 fn dotted_chart(kind: &'static str) -> NewNode<'static> {
-    NewNode::new("chart")
-        .prop("chartType", kind)
-        .prop("title", "Traffic")
-        .prop("categories", "Mon,Tue,Wed")
-        .prop("series1.name", "Web")
-        .prop("series1.values", "50,60,70")
-        .prop("series1.color", "4472C4")
-        .prop("series2.name", "Mobile")
-        .prop("series2.values", "30,35,42")
-        .prop("series2.color", "ED7D31")
+    NewNode::wire("chart")
+        .prop(litchi_ops::Key::wire("chartType"), kind)
+        .prop(litchi_ops::Key::wire("title"), "Traffic")
+        .prop(litchi_ops::Key::wire("categories"), "Mon,Tue,Wed")
+        .prop(litchi_ops::Key::wire("series1.name"), "Web")
+        .prop(litchi_ops::Key::wire("series1.values"), "50,60,70")
+        .prop(litchi_ops::Key::wire("series1.color"), "4472C4")
+        .prop(litchi_ops::Key::wire("series2.name"), "Mobile")
+        .prop(litchi_ops::Key::wire("series2.values"), "30,35,42")
+        .prop(litchi_ops::Key::wire("series2.color"), "ED7D31")
 }
 
 /// The same chart through `data` and the `colors` palette.
 fn data_chart(kind: &'static str) -> NewNode<'static> {
-    NewNode::new("chart")
-        .prop("chartType", kind)
-        .prop("title", "Traffic")
-        .prop("categories", "Mon,Tue,Wed")
-        .prop("data", "Web:50,60,70;Mobile:30,35,42")
-        .prop("colors", "4472C4,ED7D31")
+    NewNode::wire("chart")
+        .prop(litchi_ops::Key::wire("chartType"), kind)
+        .prop(litchi_ops::Key::wire("title"), "Traffic")
+        .prop(litchi_ops::Key::wire("categories"), "Mon,Tue,Wed")
+        .prop(
+            litchi_ops::Key::wire("data"),
+            "Web:50,60,70;Mobile:30,35,42",
+        )
+        .prop(litchi_ops::Key::wire("colors"), "4472C4,ED7D31")
 }
 
 #[test]
@@ -588,10 +631,10 @@ fn dotted_series_keys_add_the_same_chart_as_data_in_both_formats() {
         let mixed = source
             .add(
                 parent,
-                NewNode::new("chart")
-                    .prop("series1", "1,2")
-                    .prop("series1.name", "Named")
-                    .prop("series2", "Other:3,4"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("series1"), "1,2")
+                    .prop(litchi_ops::Key::wire("series1.name"), "Named")
+                    .prop(litchi_ops::Key::wire("series2"), "Other:3,4"),
             )
             .unwrap()
             .file;
@@ -606,13 +649,16 @@ fn dotted_series_keys_add_the_same_chart_as_data_in_both_formats() {
         let tinted = source
             .add(
                 parent,
-                NewNode::new("chart")
-                    .prop("data", "Web:50,60,70;Mobile:30,35,42")
-                    .prop("series2.color", "ED7D31")
-                    .prop("series1.color", "4472C4")
-                    .prop("categories", "Mon,Tue,Wed")
-                    .prop("title", "Traffic")
-                    .prop("chartType", "column"),
+                NewNode::wire("chart")
+                    .prop(
+                        litchi_ops::Key::wire("data"),
+                        "Web:50,60,70;Mobile:30,35,42",
+                    )
+                    .prop(litchi_ops::Key::wire("series2.color"), "ED7D31")
+                    .prop(litchi_ops::Key::wire("series1.color"), "4472C4")
+                    .prop(litchi_ops::Key::wire("categories"), "Mon,Tue,Wed")
+                    .prop(litchi_ops::Key::wire("title"), "Traffic")
+                    .prop(litchi_ops::Key::wire("chartType"), "column"),
             )
             .unwrap()
             .file;
@@ -634,62 +680,62 @@ fn dotted_series_refusals_leave_the_input_unchanged() {
         let before = source.to_bytes().unwrap();
         for (node, code, property) in [
             (
-                NewNode::new("chart").prop("series1.name", "Web"),
+                NewNode::wire("chart").prop(litchi_ops::Key::wire("series1.name"), "Web"),
                 Code::MissingProperty,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
-                    .prop("data", "A:1,2")
-                    .prop("series1.name", "Web")
-                    .prop("series1.values", "1,2"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("data"), "A:1,2")
+                    .prop(litchi_ops::Key::wire("series1.name"), "Web")
+                    .prop(litchi_ops::Key::wire("series1.values"), "1,2"),
                 Code::InvalidArgument,
                 "data",
             ),
             (
-                NewNode::new("chart")
-                    .prop("series1", "A:1,2")
-                    .prop("series1.values", "3,4"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("series1"), "A:1,2")
+                    .prop(litchi_ops::Key::wire("series1.values"), "3,4"),
                 Code::InvalidArgument,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
-                    .prop("series1.values", "1,2")
-                    .prop("series3.color", "FF0000"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("series1.values"), "1,2")
+                    .prop(litchi_ops::Key::wire("series3.color"), "FF0000"),
                 Code::InvalidValue,
                 "series3.color",
             ),
             (
-                NewNode::new("chart").prop("series1.values", "1,two"),
+                NewNode::wire("chart").prop(litchi_ops::Key::wire("series1.values"), "1,two"),
                 Code::InvalidValue,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
-                    .prop("series1.values", "1")
-                    .prop("series1.color", "blue"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("series1.values"), "1")
+                    .prop(litchi_ops::Key::wire("series1.color"), "blue"),
                 Code::InvalidValue,
                 "series1.color",
             ),
             // A range is refused on a slide, and on a worksheet for a
             // scatter chart (category charts bind to ranges).
             (
-                NewNode::new("chart")
-                    .prop("chartType", "scatter")
-                    .prop("series1.values", "Sheet1!B2:B3"),
+                NewNode::wire("chart")
+                    .prop(litchi_ops::Key::wire("chartType"), "scatter")
+                    .prop(litchi_ops::Key::wire("series1.values"), "Sheet1!B2:B3"),
                 Code::UnsupportedCapability,
                 "series1.values",
             ),
             (
-                NewNode::new("chart").prop("series21.values", "1"),
+                NewNode::wire("chart").prop(litchi_ops::Key::wire("series21.values"), "1"),
                 Code::UnsupportedProperty,
                 "series21.values",
             ),
         ] {
             let error = source.add(parent, node).unwrap_err();
             assert_eq!(
-                (error.code(), error.property()),
+                (error.code(), error.property_wire()),
                 (code, Some(property)),
                 "{error}"
             );
@@ -708,16 +754,19 @@ fn dotted_series_keys_set_series_names_and_values_on_the_chart() {
         let edited = added
             .set(
                 chart,
-                props! { "series2.name" => "Phone", "series1.values" => "1,2,3" },
+                props! { litchi_ops::Key::wire("series2.name") => "Phone", litchi_ops::Key::wire("series1.values") => "1,2,3" },
             )
             .unwrap();
         // The same edit through the series paths gives the same package.
         let by_path = added
-            .set(&*format!("{chart}/series[2]"), props! { "name" => "Phone" })
+            .set(
+                &*format!("{chart}/series[2]"),
+                props! { litchi_ops::Key::wire("name") => "Phone" },
+            )
             .unwrap()
             .set(
                 &*format!("{chart}/series[1]"),
-                props! { "values" => "1,2,3" },
+                props! { litchi_ops::Key::wire("values") => "1,2,3" },
             )
             .unwrap();
         assert_eq!(edited.to_bytes().unwrap(), by_path.to_bytes().unwrap());
@@ -735,18 +784,21 @@ fn dotted_series_keys_set_series_names_and_values_on_the_chart() {
         let before = added.to_bytes().unwrap();
         for (props, code, property) in [
             (
-                props! { "series3.name" => "None" },
+                props! { litchi_ops::Key::wire("series3.name") => "None" },
                 Code::OutOfRange,
                 "series3.name",
             ),
             (
-                props! { "series1.color" => "red" },
+                props! { litchi_ops::Key::wire("series1.color") => "red" },
                 Code::InvalidValue,
                 "series1.color",
             ),
         ] {
             let error = added.set(chart, props).unwrap_err();
-            assert_eq!((error.code(), error.property()), (code, Some(property)));
+            assert_eq!(
+                (error.code(), error.property_wire()),
+                (code, Some(property))
+            );
             assert_eq!(added.to_bytes().unwrap(), before);
         }
     }
@@ -766,17 +818,17 @@ fn warn_mode_failures_carry_the_skipped_properties() {
         item.kind = Some("chart".into());
         item.props = Some(
             litchi_ops::Props::new()
-                .with("chartType", "column")
-                .with("series1.trendline", "linear")
-                .with("series1.categories", "Sheet1!A2:A3"),
+                .with(litchi_ops::Key::wire("chartType"), "column")
+                .with(litchi_ops::Key::wire("series1.trendline"), "linear")
+                .with(litchi_ops::Key::wire("series1.categories"), "Sheet1!A2:A3"),
         );
         let error = source.apply_with(&item, &warn).unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
-        assert_eq!(error.property(), Some("data"));
+        assert_eq!(error.property_wire(), Some("data"));
         let skipped: Vec<_> = error
             .warnings()
             .iter()
-            .map(|warning| (warning.code(), warning.property(), warning.item()))
+            .map(|warning| (warning.code(), warning.property_wire(), warning.item()))
             .collect();
         assert_eq!(
             skipped,
@@ -805,7 +857,8 @@ fn warn_mode_failures_carry_the_skipped_properties() {
         let mut plain = BatchItem::new("add");
         plain.parent = Some(parent.into());
         plain.kind = Some("chart".into());
-        plain.props = Some(litchi_ops::Props::new().with("chartType", "column"));
+        plain.props =
+            Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("chartType"), "column"));
         let error = source.apply_with(&plain, &warn).unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
         assert!(error.warnings().is_empty());
@@ -813,10 +866,10 @@ fn warn_mode_failures_carry_the_skipped_properties() {
         let mut corpus = item.clone();
         corpus.props = Some(
             litchi_ops::Props::new()
-                .with("chartType", "area")
-                .with("series1.name", "Web")
-                .with("series1.values", "50,60")
-                .with("series1.color", "4472C4"),
+                .with(litchi_ops::Key::wire("chartType"), "area")
+                .with(litchi_ops::Key::wire("series1.name"), "Web")
+                .with(litchi_ops::Key::wire("series1.values"), "50,60")
+                .with(litchi_ops::Key::wire("series1.color"), "4472C4"),
         );
         let applied = source.apply_with(&corpus, &warn).unwrap();
         assert!(applied.value().warnings.is_empty());

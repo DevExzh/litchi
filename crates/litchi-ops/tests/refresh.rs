@@ -127,7 +127,7 @@ fn a_changed_heading_rebuilds_the_table_and_keeps_page_numbers() {
         let file = file
             .set(
                 "/body/p[2]",
-                props! { "find" => "Chapter 1", "replace" => "Chapter One" },
+                props! { litchi_ops::Key::wire("find") => "Chapter 1", litchi_ops::Key::wire("replace") => "Chapter One" },
             )
             .unwrap();
         let commit = file.refresh(&Options::new()).unwrap_or_else(|error| {
@@ -237,7 +237,7 @@ fn a_refresh_composes_in_a_transaction() {
             // The table now holds three entries and its end paragraph.
             edit.set(
                 "/body/p[6]",
-                props! { "find" => "Introduction", "replace" => "Overview" },
+                props! { litchi_ops::Key::wire("find") => "Introduction", litchi_ops::Key::wire("replace") => "Overview" },
             )?;
             let summary = edit.refresh(&Options::new())?;
             assert_eq!(summary.refreshed(), 1);

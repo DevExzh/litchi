@@ -669,42 +669,37 @@ mod ods {
         );
     }
 
-    /// ODS has no sheet adapter yet: the trait reports names and count and
-    /// refuses worksheet access with a typed capability refusal.
+    /// The trait lends ODS worksheets: names, count, lookup by index and
+    /// name, and the worksheet iterator agree.
     #[test]
-    fn the_trait_reports_ods_names_and_refuses_worksheet_access() {
+    fn the_trait_lends_ods_worksheets() {
+        use litchi_core::sheet::Worksheet as _;
+
         let file = crate::open_bytes(package("trait")).unwrap();
         let view = file.workbook().unwrap();
         assert_eq!(generic_names(&view), ["Sheet1", "Sheet2"]);
         assert_eq!(WorkbookTrait::worksheet_count(&view), 2);
-        let refused = |error: crate::Error| {
-            assert_eq!(error.code(), Code::UnsupportedCapability);
-            assert_eq!(error.format(), Some(litchi_core::FileFormat::Ods));
-        };
-        refused(
-            WorkbookTrait::worksheet_by_index(&view, 0)
-                .map(drop)
-                .unwrap_err(),
+        let first = WorkbookTrait::worksheet_by_index(&view, 0).unwrap();
+        assert_eq!(first.name(), "Sheet1");
+        assert_eq!(
+            WorkbookTrait::worksheet_by_name(&view, "Sheet2")
+                .unwrap()
+                .name(),
+            "Sheet2"
         );
-        refused(
-            WorkbookTrait::worksheet_by_name(&view, "Sheet1")
-                .map(drop)
-                .unwrap_err(),
+        assert_eq!(
+            WorkbookTrait::active_worksheet(&view).unwrap().name(),
+            "Sheet1"
         );
-        refused(
-            WorkbookTrait::active_worksheet(&view)
-                .map(drop)
-                .unwrap_err(),
-        );
-        let mut worksheets = WorkbookTrait::worksheets(&view);
-        refused(
-            worksheets
-                .next()
-                .expect("one refusal")
-                .map(drop)
-                .unwrap_err(),
-        );
-        assert!(worksheets.next().is_none());
+        let missing = WorkbookTrait::worksheet_by_name(&view, "Nope")
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(missing.code(), Code::NotFound);
+        assert_eq!(missing.format(), Some(litchi_core::FileFormat::Ods));
+        let names: Vec<String> = WorkbookTrait::worksheets(&view)
+            .map(|sheet| sheet.unwrap().name().to_owned())
+            .collect();
+        assert_eq!(names, ["Sheet1", "Sheet2"]);
     }
 
     #[test]
@@ -740,7 +735,10 @@ mod ods {
         assert_eq!(opened.format(), Some(litchi_core::FileFormat::Ods));
         assert_eq!(opened.text().unwrap(), "value");
         let edited = opened
-            .set("/Sheet1/A1", crate::props! { "value" => 1 })
+            .set(
+                "/Sheet1/A1",
+                crate::props! { crate::Key::wire("value") => 1 },
+            )
             .unwrap();
         let published = edited.to_bytes().unwrap();
         assert!(published.starts_with(b"<?xml"));

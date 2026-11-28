@@ -33,12 +33,12 @@ impl File {
     /// # #[cfg(feature = "xlsx")]
     /// # {
     /// use litchi_core::FileFormat;
-    /// use litchi_ops::merge::{Options, Record};
+    /// use litchi_ops::merge::{FieldName, Options, Record};
     /// use litchi_ops::props;
     ///
     /// let template = litchi_ops::create(FileFormat::Xlsx)?
-    ///     .set("/Sheet1/A1", props! { "value" => "Invoice for {{client}}" })?;
-    /// let record: Record = [("client", "Acme")].into_iter().collect();
+    ///     .set("/Sheet1/A1", props! { litchi_ops::keys::cell::VALUE => "Invoice for {{client}}" })?;
+    /// let record: Record = [(FieldName::wire("client"), "Acme")].into_iter().collect();
     /// let commit = template.merge(&record, &Options::new())?;
     /// let cell = commit.file().get("/Sheet1/A1")?;
     /// assert_eq!(cell.view().text()?.as_deref(), Some("Invoice for Acme"));

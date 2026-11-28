@@ -86,7 +86,7 @@ fn formula_cells(items: &[litchi_ops::BatchItem<'static>]) -> Vec<(String, Strin
         .filter(|item| {
             item.props
                 .as_ref()
-                .is_some_and(|props| props.get("formula").is_some())
+                .is_some_and(|props| props.get(litchi_ops::Key::wire("formula")).is_some())
         })
         .filter_map(|item| {
             let path = item.path.as_deref()?;
@@ -187,12 +187,15 @@ fn built_presentation_round_trips() {
         let mut add = BatchItem::new("add");
         add.parent = Some("/".into());
         add.kind = Some("slide".into());
-        add.props = Some(litchi_ops::Props::new().with("layout", layout));
+        add.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("layout"), layout));
         items.push(add);
         if slide < 3 {
             let mut title = BatchItem::new("set");
             title.path = Some(format!("/slide[{slide}]/shape[1]").into());
-            title.props = Some(litchi_ops::Props::new().with("text", format!("Title {slide}")));
+            title.props = Some(
+                litchi_ops::Props::new()
+                    .with(litchi_ops::Key::wire("text"), format!("Title {slide}")),
+            );
             items.push(title);
         }
         let mut shape = BatchItem::new("add");
@@ -200,12 +203,12 @@ fn built_presentation_round_trips() {
         shape.kind = Some("shape".into());
         shape.props = Some(
             litchi_ops::Props::new()
-                .with("x", "2cm")
-                .with("y", "6cm")
-                .with("width", "12cm")
-                .with("height", "4cm")
-                .with("text", format!("Body {slide}"))
-                .with("bold", true),
+                .with(litchi_ops::Key::wire("x"), "2cm")
+                .with(litchi_ops::Key::wire("y"), "6cm")
+                .with(litchi_ops::Key::wire("width"), "12cm")
+                .with(litchi_ops::Key::wire("height"), "4cm")
+                .with(litchi_ops::Key::wire("text"), format!("Body {slide}"))
+                .with(litchi_ops::Key::wire("bold"), true),
         );
         items.push(shape);
     }
@@ -238,18 +241,29 @@ fn built_workbooks_round_trip() {
         let file = file
             .add(
                 "/",
-                litchi_ops::NewNode::new("sheet")
-                    .with_props(props! { "name" => "Data" })
+                litchi_ops::NewNode::wire("sheet")
+                    .with_props(props! { litchi_ops::Key::wire("name") => "Data" })
                     .unwrap(),
             )
             .unwrap()
             .file;
         let file = file
-            .set("/sheet[1]/A1", props! { "value" => "name" })
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => "name" },
+            )
             .unwrap();
-        let file = file.set("/sheet[1]/B2", props! { "value" => 42 }).unwrap();
         let file = file
-            .set("/sheet[2]/C3", props! { "value" => true })
+            .set(
+                "/sheet[1]/B2",
+                props! { litchi_ops::Key::wire("value") => 42 },
+            )
+            .unwrap();
+        let file = file
+            .set(
+                "/sheet[2]/C3",
+                props! { litchi_ops::Key::wire("value") => true },
+            )
             .unwrap();
         match round_trip(&file) {
             Outcome::Exact { items, .. } => assert!(items >= 5, "{format:?}"),
@@ -287,11 +301,13 @@ fn built_documents_round_trip() {
         let file = if format == FileFormat::Doc {
             // DOC adds a paragraph with its text, after the empty one its
             // created body already holds.
-            let paragraph = NewNode::new("paragraph").with_props(props! { "text" => "Hello" });
+            let paragraph = NewNode::wire("paragraph")
+                .with_props(props! { litchi_ops::Key::wire("text") => "Hello" });
             file.add("/body", paragraph.unwrap()).unwrap().file
         } else {
-            let file = file.add("/body", NewNode::new("paragraph")).unwrap().file;
-            let run = NewNode::new("run").with_props(props! { "text" => "Hello" });
+            let file = file.add("/body", NewNode::wire("paragraph")).unwrap().file;
+            let run = NewNode::wire("run")
+                .with_props(props! { litchi_ops::Key::wire("text") => "Hello" });
             file.add("/body/p[1]", run.unwrap()).unwrap().file
         };
         match round_trip(&file) {

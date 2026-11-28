@@ -119,13 +119,13 @@
       "supported": false,
       "code": "unsupported_capability",
       "followUp": "validate",
-      "reason": "the issues view needs the validators `validate` adds"
+      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     "forms": {
       "supported": false,
       "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the forms view needs the validators `validate` adds"
+      "followUp": "form-fields",
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     "html": {
       "supported": false,
@@ -800,14 +800,14 @@
       "mode": "issues",
       "code": "unsupported_capability",
       "followUp": "validate",
-      "reason": "the issues view needs the validators `validate` adds"
+      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the forms view needs the validators `validate` adds"
+      "followUp": "form-fields",
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",

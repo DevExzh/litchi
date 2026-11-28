@@ -4,8 +4,9 @@
 //! hyperlinks, pictures, styles and lists.
 
 use litchi_core::selector::{Path, Scope};
+use litchi_ops::capabilities::Verb;
 use litchi_ops::query::Query;
-use litchi_ops::{BatchItem, BatchMode, Code, File, Props, open_bytes, props};
+use litchi_ops::{BatchItem, BatchMode, Code, ElementKind, File, Props, open_bytes, props};
 
 const PNG: &str = "89504e470d0a1a0a0000000d49484452";
 
@@ -220,7 +221,9 @@ fn destination_text_sets_splice_the_source_exactly() {
         ("/comments/comment[1]", "New remark", "Remark}"),
     ];
     for (path, value, fragment) in cases {
-        let changed = source.set(path, props! {"text" => value}).unwrap();
+        let changed = source
+            .set(path, props! {litchi_ops::Key::wire("text") => value})
+            .unwrap();
         assert_eq!(text(&changed, path), value, "{path}");
         let old = fragment.split(['\\', '}']).next().unwrap();
         let expected = input.replacen(fragment, &fragment.replacen(old, value, 1), 1);
@@ -237,7 +240,10 @@ fn destination_text_sets_splice_the_source_exactly() {
 fn empty_cells_and_unicode_round_trip_through_save() {
     let source = file();
     let changed = source
-        .set("/body/tbl[1]/tr[2]/tc[2]", props! {"text" => "Zoë {x}"})
+        .set(
+            "/body/tbl[1]/tr[2]/tc[2]",
+            props! {litchi_ops::Key::wire("text") => "Zoë {x}"},
+        )
         .unwrap();
     let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
     assert_eq!(text(&reopened, "/body/tbl[1]/tr[2]/tc[2]"), "Zoë {x}");
@@ -249,7 +255,7 @@ fn empty_cells_and_unicode_round_trip_through_save() {
 fn query_fanout_publishes_one_native_transaction() {
     let source = file();
     let commit = source
-        .edit(|edit| edit.set(scoped("tc"), props! {"text" => "x"}))
+        .edit(|edit| edit.set(scoped("tc"), props! {litchi_ops::Key::wire("text") => "x"}))
         .unwrap();
     assert_eq!(commit.diagnostics().operations(), 1);
     for path in [
@@ -269,7 +275,7 @@ fn batches_mix_destination_kinds_atomically() {
     fn set(path: &'static str, value: &'static str) -> BatchItem<'static> {
         let mut item = BatchItem::new("set");
         item.path = Some(path.into());
-        item.props = Some(Props::new().with("text", value));
+        item.props = Some(Props::new().with(litchi_ops::Key::wire("text"), value));
         item
     }
     let source = file();
@@ -306,11 +312,17 @@ fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
     assert_eq!(
-        refusal(source.set("/body/tbl[1]/tr[1]/tc[1]", props! {"valign" => "top"})),
+        refusal(source.set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {litchi_ops::Key::wire("valign") => "top"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set("/body/p[2]/hyperlink[1]", props! {"url" => "x"})),
+        refusal(source.set(
+            "/body/p[2]/hyperlink[1]",
+            props! {litchi_ops::Key::wire("url") => "x"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
@@ -318,11 +330,17 @@ fn unsupported_story_writes_are_typed_refusals() {
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set("/styles/Emph", props! {"name" => "x"})),
+        refusal(source.set(
+            "/styles/Emph",
+            props! {litchi_ops::Key::wire("name") => "x"}
+        )),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(source.set(scoped("p, tc"), props! {"text" => "x"})),
+        refusal(source.set(
+            scoped("p, tc"),
+            props! {litchi_ops::Key::wire("text") => "x"}
+        )),
         Code::UnsupportedType
     );
     assert_eq!(source.to_bytes().unwrap(), input().as_bytes());
@@ -369,21 +387,70 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
         "num",
         "level",
     ] {
-        let element = capabilities.element(element).expect(element);
+        let element = capabilities.element_named(element).expect(element);
         assert!(element.operations().get, "{}", element.name());
     }
-    assert!(capabilities.element("cell").unwrap().operations().set);
-    assert!(capabilities.element("footnote").unwrap().operations().set);
-    assert!(!capabilities.element("hyperlink").unwrap().operations().set);
-    assert!(capabilities.element("picture").unwrap().operations().remove);
-    assert!(!capabilities.element("picture").unwrap().operations().add);
+    assert!(
+        capabilities
+            .element(ElementKind::Cell)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        capabilities
+            .element(ElementKind::Footnote)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        !capabilities
+            .element(ElementKind::Hyperlink)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        capabilities
+            .element(ElementKind::Picture)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    assert!(
+        !capabilities
+            .element(ElementKind::Picture)
+            .unwrap()
+            .operations()
+            .add
+    );
     let gap = |verb: &'static str, element: &'static str| {
-        capabilities.gaps().any(|gap| {
-            matches!(
-                gap.subject(),
-                litchi_ops::capabilities::Subject::Operation { verb: v, element: e, .. }
-                    if v == verb && e == element
-            )
+        let verb = match verb {
+            "add" => Verb::Add,
+            "set" => Verb::Set,
+            _ => unreachable!("the test only names add and set"),
+        };
+        let element = match element {
+            "table" => ElementKind::Table,
+            "picture" => ElementKind::Picture,
+            "hyperlink" => ElementKind::Hyperlink,
+            "style" => ElementKind::Style,
+            "abstractNum" => ElementKind::AbstractNum,
+            _ => unreachable!("the test only names known element kinds"),
+        };
+        capabilities.gaps().any(|gap| match gap.subject() {
+            litchi_ops::capabilities::Subject::Operation {
+                verb: v,
+                element: e,
+                ..
+            } => v == verb && e == element,
+            litchi_ops::capabilities::Subject::OperationWire {
+                verb: v,
+                element: e,
+                ..
+            } => v == verb.as_str() && e.eq_ignore_ascii_case(element.as_str()),
+            _ => false,
         })
     };
     assert!(gap("add", "table"));
@@ -397,23 +464,53 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
 fn direct_destination_sets_coalesce_into_one_publication() {
     let source = file();
     let oracle = source
-        .set("/body/tbl[1]/tr[1]/tc[1]", props! {"text" => "a"})
+        .set(
+            "/body/tbl[1]/tr[1]/tc[1]",
+            props! {litchi_ops::Key::wire("text") => "a"},
+        )
         .unwrap()
-        .set("/body/tbl[1]/tr[2]/tc[1]", props! {"text" => "b"})
+        .set(
+            "/body/tbl[1]/tr[2]/tc[1]",
+            props! {litchi_ops::Key::wire("text") => "b"},
+        )
         .unwrap()
-        .set("/footer[1]/p[1]", props! {"text" => "c"})
+        .set(
+            "/footer[1]/p[1]",
+            props! {litchi_ops::Key::wire("text") => "c"},
+        )
         .unwrap()
-        .set("/footnote[1]", props! {"text" => "d"})
+        .set(
+            "/footnote[1]",
+            props! {litchi_ops::Key::wire("text") => "d"},
+        )
         .unwrap()
-        .set("/comments/comment[1]", props! {"text" => "e"})
+        .set(
+            "/comments/comment[1]",
+            props! {litchi_ops::Key::wire("text") => "e"},
+        )
         .unwrap();
     let commit = source
         .edit(|edit| {
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {"text" => "a"})?;
-            edit.set("/body/tbl[1]/tr[2]/tc[1]", props! {"text" => "b"})?;
-            edit.set("/footer[1]/p[1]", props! {"text" => "c"})?;
-            edit.set("/footnote[1]", props! {"text" => "d"})?;
-            edit.set("/comments/comment[1]", props! {"text" => "e"})
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "a"},
+            )?;
+            edit.set(
+                "/body/tbl[1]/tr[2]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "b"},
+            )?;
+            edit.set(
+                "/footer[1]/p[1]",
+                props! {litchi_ops::Key::wire("text") => "c"},
+            )?;
+            edit.set(
+                "/footnote[1]",
+                props! {litchi_ops::Key::wire("text") => "d"},
+            )?;
+            edit.set(
+                "/comments/comment[1]",
+                props! {litchi_ops::Key::wire("text") => "e"},
+            )
         })
         .unwrap();
     assert_eq!(commit.diagnostics().operations(), 5);
@@ -436,9 +533,15 @@ fn direct_destination_sets_coalesce_into_one_publication() {
     // A second write to the same story closes the window.
     let commit = source
         .edit(|edit| {
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {"text" => "a"})?;
-            edit.set("/header[1]", props! {"text" => "h"})?;
-            edit.set("/body/tbl[1]/tr[1]/tc[1]", props! {"text" => "b"})
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "a"},
+            )?;
+            edit.set("/header[1]", props! {litchi_ops::Key::wire("text") => "h"})?;
+            edit.set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                props! {litchi_ops::Key::wire("text") => "b"},
+            )
         })
         .unwrap();
     assert_eq!(commit.diagnostics().commits(), 2);
@@ -452,10 +555,15 @@ fn repeated_header_kinds_edit_only_the_addressable_story() {
     let source = open_bytes(input.as_slice()).unwrap();
     assert_eq!(text(&source, "/header[2]"), "Second head");
     let error = source
-        .set("/header[2]", props! {"text" => "x"})
+        .set("/header[2]", props! {litchi_ops::Key::wire("text") => "x"})
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    let changed = source.set("/header[1]", props! {"text" => "New"}).unwrap();
+    let changed = source
+        .set(
+            "/header[1]",
+            props! {litchi_ops::Key::wire("text") => "New"},
+        )
+        .unwrap();
     assert_eq!(
         changed.to_bytes().unwrap(),
         br"{\rtf1\ansi{\header New}{\header Second head}\pard Body\par}"

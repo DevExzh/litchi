@@ -644,33 +644,32 @@ fn shape_plan(
     let current_bounds = common
         .bounds()
         .map(|bounds| (bounds.x(), bounds.y(), bounds.width(), bounds.height()));
-    let bounds =
-        if values.has_geometry() {
-            let current = current_bounds.ok_or_else(|| {
-                error(
-                    Code::MissingProperty,
-                    "shape geometry requires a complete local transform",
-                )
-                .with_property("geometry")
-            })?;
-            let complete = (
-                values.geometry[0].unwrap_or(current.0),
-                values.geometry[1].unwrap_or(current.1),
-                values.geometry[2].unwrap_or(current.2),
-                values.geometry[3].unwrap_or(current.3),
-            );
-            if complete.2 <= 0 {
-                return Err(error(Code::InvalidValue, "shape width must be positive")
-                    .with_property("width"));
-            }
-            if complete.3 <= 0 {
-                return Err(error(Code::InvalidValue, "shape height must be positive")
-                    .with_property("height"));
-            }
-            Some(complete)
-        } else {
-            None
-        };
+    let bounds = if values.has_geometry() {
+        let current = current_bounds.ok_or_else(|| {
+            error(
+                Code::MissingProperty,
+                "shape geometry requires a complete local transform",
+            )
+            .with_property_wire("geometry")
+        })?;
+        let complete = (
+            values.geometry[0].unwrap_or(current.0),
+            values.geometry[1].unwrap_or(current.1),
+            values.geometry[2].unwrap_or(current.2),
+            values.geometry[3].unwrap_or(current.3),
+        );
+        if complete.2 <= 0 {
+            return Err(error(Code::InvalidValue, "shape width must be positive")
+                .with_property_wire("width"));
+        }
+        if complete.3 <= 0 {
+            return Err(error(Code::InvalidValue, "shape height must be positive")
+                .with_property_wire("height"));
+        }
+        Some(complete)
+    } else {
+        None
+    };
     let current_text = values.text.as_ref().and_then(|_| {
         common.text().map(|text| {
             if file.signature() == crate::format::signature::Signature::Signed {

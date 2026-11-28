@@ -4,6 +4,7 @@
 //! address into that index and its canonical path steps. Text, previews
 //! and property values are read from the indexed producer markup on demand.
 
+use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
@@ -96,11 +97,11 @@ pub(crate) fn is_placeholder(object: &Object) -> bool {
 }
 
 /// The OfficeCLI type name of an object.
-fn object_type(object: &Object, kind: Kind) -> &'static str {
+fn object_type(object: &Object, kind: Kind) -> ElementKind {
     match kind {
-        Kind::Shape if object.class() == Some("title") => "title",
-        Kind::Shape if object.class().is_some() => "placeholder",
-        kind => kind.name(),
+        Kind::Shape if object.class() == Some("title") => ElementKind::Title,
+        Kind::Shape if object.class().is_some() => ElementKind::Placeholder,
+        kind => kind.element_kind(),
     }
 }
 
@@ -259,9 +260,14 @@ impl<'f> Node<'f> {
 
     /// The OfficeCLI type name.
     pub(crate) fn type_name(&self) -> &'static str {
+        self.element_kind().as_str()
+    }
+
+    /// The unified element kind: the OfficeCLI type.
+    pub(crate) fn element_kind(&self) -> ElementKind {
         match (&self.item, self.object()) {
             (Item::Object(_, kind), Some(object)) => object_type(object, *kind),
-            _ => self.element().name(),
+            _ => self.element().element_kind(),
         }
     }
 
@@ -474,8 +480,8 @@ pub(crate) fn page_comments(file: &Odp, page: usize) -> Result<impl Iterator<Ite
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        self.type_name()
+    fn kind(&self) -> ElementKind {
+        self.element_kind()
     }
 
     fn file_format(&self) -> FileFormat {

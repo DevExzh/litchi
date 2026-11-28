@@ -1,12 +1,10 @@
-//! Ordered document elements, moved from the facade's `document::element`.
+//! Ordered document elements: a paragraph or a table.
 
 use super::{Paragraph, Table};
 
 /// An element in a document's natural content order: a paragraph or a
 /// table, as [`DocumentView::elements`](crate::DocumentView::elements)
 /// returns them.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum DocumentElement {
@@ -18,24 +16,18 @@ pub enum DocumentElement {
 
 impl DocumentElement {
     /// Whether this element is a paragraph.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn is_paragraph(&self) -> bool {
         matches!(self, Self::Paragraph(_))
     }
 
     /// Whether this element is a table.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn is_table(&self) -> bool {
         matches!(self, Self::Table(_))
     }
 
     /// The paragraph, when this element is one.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn as_paragraph(&self) -> Option<&Paragraph> {
         match self {
@@ -45,8 +37,6 @@ impl DocumentElement {
     }
 
     /// The table, when this element is one.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn as_table(&self) -> Option<&Table> {
         match self {
@@ -56,8 +46,6 @@ impl DocumentElement {
     }
 
     /// Consume the element and return its paragraph, when it is one.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn into_paragraph(self) -> Option<Paragraph> {
         match self {
@@ -67,8 +55,6 @@ impl DocumentElement {
     }
 
     /// Consume the element and return its table, when it is one.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn into_table(self) -> Option<Table> {
         match self {

@@ -73,13 +73,13 @@ fn styled(file: &File) -> File {
     file.set(
         "/Data/A1",
         props! {
-            "alignment.horizontal" => "center",
-            "alignment.vertical" => "top",
-            "alignment.wrapText" => true,
-            "alignment.indent" => 2,
-            "border.bottom" => "thin",
-            "border.left" => "double",
-            "fill" => "#FF0000",
+            litchi_ops::Key::wire("alignment.horizontal") => "center",
+            litchi_ops::Key::wire("alignment.vertical") => "top",
+            litchi_ops::Key::wire("alignment.wrapText") => true,
+            litchi_ops::Key::wire("alignment.indent") => 2,
+            litchi_ops::Key::wire("border.bottom") => "thin",
+            litchi_ops::Key::wire("border.left") => "double",
+            litchi_ops::Key::wire("fill") => "#FF0000",
         },
     )
     .unwrap()
@@ -92,7 +92,10 @@ fn formatting_writes_read_back_on_both_routes() {
         let owner = open_owner(&bytes, eager);
         assert_eq!(property(&owner, "/Data/A1", "alignment.horizontal"), None);
         let written = styled(&owner)
-            .set("/Data/E5", props! { "border.top" => "medium" })
+            .set(
+                "/Data/E5",
+                props! { litchi_ops::Key::wire("border.top") => "medium" },
+            )
             .unwrap();
         let reopened_eager = litchi_ops::open_bytes(written.to_bytes().unwrap()).unwrap();
         let guard = tempfile::tempdir().unwrap();
@@ -147,10 +150,13 @@ fn formatting_ranges_formula_cells_and_inverse() {
     let owner = open_owner(&bytes, true);
     let commit = owner
         .edit(|tx| {
-            tx.set("/Data/A1:A3", props! { "alignment.horizontal" => "right" })?;
+            tx.set(
+                "/Data/A1:A3",
+                props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+            )?;
             tx.set(
                 "/Data/A1",
-                props! { "border.bottom" => litchi_ops::PropValue::Null },
+                props! { litchi_ops::Key::wire("border.bottom") => litchi_ops::PropValue::Null },
             )?;
             Ok::<_, litchi_ops::Error>(())
         })
@@ -185,7 +191,10 @@ fn formatting_ranges_formula_cells_and_inverse() {
     // Re-applying the current alignment is an exact no-op.
     let same = commit
         .file()
-        .set("/Data/A2", props! { "alignment.horizontal" => "right" })
+        .set(
+            "/Data/A2",
+            props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+        )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
 }
@@ -196,15 +205,15 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
     let owner = open_owner(&bytes, true);
     let cases: Vec<(Props<'static>, Code)> = vec![
         (
-            Props::from_props(props! { "fill" => "#123456" }).unwrap(),
+            Props::from_props(props! { litchi_ops::Key::wire("fill") => "#123456" }).unwrap(),
             Code::InvalidValue,
         ),
         (
-            Props::from_props(props! { "alignment.horizontal" => "sideways" }).unwrap(),
+            Props::from_props(props! { litchi_ops::Key::wire("alignment.horizontal") => "sideways" }).unwrap(),
             Code::InvalidValue,
         ),
         (
-            Props::from_props(props! { "value" => 2, "alignment.horizontal" => "left" }).unwrap(),
+            Props::from_props(props! { litchi_ops::Key::wire("value") => 2, litchi_ops::Key::wire("alignment.horizontal") => "left" }).unwrap(),
             Code::InvalidArgument,
         ),
     ];
@@ -216,7 +225,7 @@ fn unsupported_and_invalid_formatting_is_typed_and_atomic() {
         let error = owner
             .set(
                 "/Data/A1",
-                Props::from_props(props! { key => true }).unwrap(),
+                Props::from_props(props! { litchi_ops::Key::wire(key) => true }).unwrap(),
             )
             .unwrap_err();
         assert!(

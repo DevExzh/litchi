@@ -136,7 +136,7 @@ fn assert_navigation_and_views(file: &File) {
     assert_eq!(file.format(), Some(litchi_core::FileFormat::Ppt));
     assert_eq!(
         file.root().expect("presentation root").kind(),
-        "presentation"
+        litchi_ops::ElementKind::Presentation
     );
 
     let root = file.get("/").expect("root");
@@ -144,7 +144,7 @@ fn assert_navigation_and_views(file: &File) {
     assert_eq!(child_paths(&root), ["/slide[1]", "/slide[2]"]);
 
     let first = file.get("/slide[1]").expect("first slide");
-    assert_eq!(first.kind(), "slide");
+    assert_eq!(first.kind(), litchi_ops::ElementKind::Slide);
     assert_eq!(first.positional_path().to_string(), "/slide[1]");
     assert_eq!(
         child_paths(&first),
@@ -152,7 +152,7 @@ fn assert_navigation_and_views(file: &File) {
     );
 
     let title = file.get("/slide[1]/shape[1]").expect("first title shape");
-    assert_eq!(title.kind(), "shape");
+    assert_eq!(title.kind(), litchi_ops::ElementKind::Shape);
     assert_eq!(title.positional_path().to_string(), "/slide[1]/shape[1]");
     assert_eq!(text(&title).as_deref(), Some("Quarterly Review"));
 

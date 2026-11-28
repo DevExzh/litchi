@@ -467,7 +467,7 @@ pub(crate) fn single_text_set(
 ) -> Option<super::WriteCommit> {
     if file.signature() == crate::format::signature::Signature::Signed
         || props.len() != 1
-        || props.get("text").is_none()
+        || props.get(crate::Key::wire("text")).is_none()
         || file.admit_edit_for_write().is_err()
     {
         return None;

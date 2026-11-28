@@ -1,7 +1,7 @@
 # litchi-py
 
 Python bindings for [Litchi](https://github.com/DevExzh/litchi): read and edit
-Microsoft Office, OpenDocument, RTF and Apple iWork files from Python 3.9 and
+Microsoft Office, OpenDocument, RTF and Apple iWork files from Python 3.10 and
 later.
 
 > [!WARNING]

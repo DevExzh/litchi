@@ -259,7 +259,7 @@ impl<'a> Spec<'a> {
         }
         let Some(pattern) = pattern else {
             return Err(
-                Error::new(Code::MissingProperty, "a find needs `find`").with_property(FIND)
+                Error::new(Code::MissingProperty, "a find needs `find`").with_property_wire(FIND)
             );
         };
         if regex == Some(true) || is_raw_regex(&pattern) {
@@ -267,14 +267,14 @@ impl<'a> Spec<'a> {
                 Code::UnsupportedCapability,
                 "regular-expression find is not supported",
             )
-            .with_property(REGEX)
+            .with_property_wire(REGEX)
             .with_suggestion(
                 "search for literal text; Litchi has no approved regular-expression engine",
             ));
         }
         if pattern.is_empty() {
             return Err(
-                Error::new(Code::InvalidValue, "the find text is empty").with_property(FIND)
+                Error::new(Code::InvalidValue, "the find text is empty").with_property_wire(FIND)
             );
         }
         if replacement.is_none() && format.is_empty() {
@@ -282,7 +282,7 @@ impl<'a> Spec<'a> {
                 Code::MissingProperty,
                 "a find needs `replace` or a format property to apply",
             )
-            .with_property(REPLACE)
+            .with_property_wire(REPLACE)
             .with_suggestion("add `replace=TEXT`, or a run property such as `bold=true`"));
         }
         Ok(Self {
@@ -332,7 +332,7 @@ pub(crate) fn unsupported(file: &crate::File) -> Error {
         Code::UnsupportedCapability,
         "find/replace is not integrated for this format",
     )
-    .with_property(FIND)
+    .with_property_wire(FIND)
     .with_suggestion("see the format's capability report");
     match file.format() {
         Some(format) => error.with_format(format),
@@ -411,7 +411,7 @@ pub(crate) fn set(
 }
 
 fn repeated(name: &'static str) -> Error {
-    Error::new(Code::InvalidArgument, "a find key is given more than once").with_property(name)
+    Error::new(Code::InvalidArgument, "a find key is given more than once").with_property_wire(name)
 }
 
 fn admit_text<'a>(
@@ -427,9 +427,8 @@ fn admit_text<'a>(
         PropValue::Int(value) => Cow::Owned(value.to_string()),
         PropValue::Unsigned(value) => Cow::Owned(value.to_string()),
         _ => {
-            return Err(
-                Error::new(Code::InvalidValue, "a find value must be text").with_property(name)
-            );
+            return Err(Error::new(Code::InvalidValue, "a find value must be text")
+                .with_property_wire(name));
         },
     };
     if text.len() > MAX_TEXT_BYTES {
@@ -437,14 +436,14 @@ fn admit_text<'a>(
             Code::LimitExceeded,
             format!("a find value is limited to {MAX_TEXT_BYTES} bytes"),
         )
-        .with_property(name));
+        .with_property_wire(name));
     }
     if text.chars().any(char::is_control) {
         return Err(Error::new(
             Code::InvalidValue,
             "find and replace text cannot hold tabs, line breaks or other control characters",
         )
-        .with_property(name)
+        .with_property_wire(name)
         .with_suggestion(
             "tabs and breaks separate the text find searches; match the text on either side",
         ));
@@ -457,8 +456,8 @@ fn admit_bool(name: &'static str, value: &PropValue<'_>) -> Result<bool> {
     match value {
         PropValue::Bool(value) => Ok(*value),
         PropValue::Text(text) => Ok(crate::value::parse_bool(text).map_err(|_error| {
-            Error::new(Code::InvalidValue, "expected a boolean").with_property(name)
+            Error::new(Code::InvalidValue, "expected a boolean").with_property_wire(name)
         })?),
-        _ => Err(Error::new(Code::InvalidValue, "expected a boolean").with_property(name)),
+        _ => Err(Error::new(Code::InvalidValue, "expected a boolean").with_property_wire(name)),
     }
 }

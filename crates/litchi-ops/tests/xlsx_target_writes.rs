@@ -156,7 +156,10 @@ fn range_writes_cover_existing_and_missing_cells_for_source_and_eager_owners() {
         let original_bytes = original.to_bytes().expect("publish original owner");
 
         let valued = original
-            .set("Sheet1!A1:C2", props! { "value" => "range" })
+            .set(
+                "Sheet1!A1:C2",
+                props! { litchi_ops::Key::wire("value") => "range" },
+            )
             .expect("set a two-row range");
         for path in [A1, B1, C1, A2, B2, C2] {
             assert_eq!(
@@ -167,7 +170,10 @@ fn range_writes_cover_existing_and_missing_cells_for_source_and_eager_owners() {
         }
 
         let formula = valued
-            .set("Sheet1!A1:C2", props! { "formula" => "1+1" })
+            .set(
+                "Sheet1!A1:C2",
+                props! { litchi_ops::Key::wire("formula") => "1+1" },
+            )
             .expect("set a formula across the range");
         for path in [A1, B1, C1, A2, B2, C2] {
             assert_eq!(
@@ -178,7 +184,10 @@ fn range_writes_cover_existing_and_missing_cells_for_source_and_eager_owners() {
         }
 
         let cleared = formula
-            .set("Sheet1!A1:C2", props! { "clear" => true })
+            .set(
+                "Sheet1!A1:C2",
+                props! { litchi_ops::Key::wire("clear") => true },
+            )
             .expect("clear the complete range");
         for path in [A1, B1, C1, A2, B2, C2] {
             assert_eq!(cell_text(&cleared, path).as_deref(), Some(""));
@@ -210,7 +219,7 @@ fn selector_writes_use_the_original_match_set_and_one_transaction_commit() {
 
         let commit = original
             .edit(|transaction| {
-                transaction.set(selector, props! { "value" => 0 })?;
+                transaction.set(selector, props! { litchi_ops::Key::wire("value") => 0 })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("set all original selector matches");
@@ -267,12 +276,18 @@ fn atomic_range_batch_rolls_back_before_an_unsupported_mixed_target() {
         let error = original
             .batch(
                 [
-                    batch_set("Sheet1!A1:A2", Props::new().with("value", "staged")),
+                    batch_set(
+                        "Sheet1!A1:A2",
+                        Props::new().with(litchi_ops::Key::wire("value"), "staged"),
+                    ),
                     batch_set(
                         "Sheet1!cell[value>0], row[1]",
-                        Props::new().with("value", "must-not-apply"),
+                        Props::new().with(litchi_ops::Key::wire("value"), "must-not-apply"),
                     ),
-                    batch_set("Sheet1!C1", Props::new().with("value", "suffix")),
+                    batch_set(
+                        "Sheet1!C1",
+                        Props::new().with(litchi_ops::Key::wire("value"), "suffix"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -297,14 +312,20 @@ fn exact_range_noops_reuse_the_input_bytes_and_zero_matches_are_typed() {
         let original_bytes = original.to_bytes().expect("publish original owner");
 
         let exact = original
-            .set("Sheet1!A1:A2", props! { "value" => "seed" })
+            .set(
+                "Sheet1!A1:A2",
+                props! { litchi_ops::Key::wire("value") => "seed" },
+            )
             .expect("repeat an exact two-cell range value");
         assert_eq!(
             exact.to_bytes().expect("publish exact target no-op"),
             original_bytes
         );
         let blank_clear = original
-            .set("Sheet1!D4:E5", props! { "clear" => true })
+            .set(
+                "Sheet1!D4:E5",
+                props! { litchi_ops::Key::wire("clear") => true },
+            )
             .expect("clear an entirely blank rectangle");
         assert_eq!(
             blank_clear.to_bytes().expect("publish blank clear no-op"),
@@ -313,7 +334,10 @@ fn exact_range_noops_reuse_the_input_bytes_and_zero_matches_are_typed() {
 
         assert_eq!(
             original
-                .set("Sheet1!cell[value>999]", props! { "value" => "no-match" })
+                .set(
+                    "Sheet1!cell[value>999]",
+                    props! { litchi_ops::Key::wire("value") => "no-match" }
+                )
                 .expect_err("zero-match selector must be refused")
                 .code(),
             Code::ZeroMatches
@@ -348,7 +372,10 @@ fn scoped_multi_sheet_selector_keeps_same_addresses_distinct_in_one_commit() {
 
         let commit = original
             .edit(|transaction| {
-                transaction.set(selector.clone(), props! { "value" => 0 })?;
+                transaction.set(
+                    selector.clone(),
+                    props! { litchi_ops::Key::wire("value") => 0 },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("mutate both scoped matches in one transaction");
@@ -408,7 +435,10 @@ fn range_expansion_limit_and_unknown_predicates_fail_before_mutation() {
         // The leaf expands finite ranges before opening the native editor.
         // This is one cell beyond the 65,536-cell admission ceiling.
         let limit_error = original
-            .set("Sheet1!A1:A65537", props! { "value" => "too-many" })
+            .set(
+                "Sheet1!A1:A65537",
+                props! { litchi_ops::Key::wire("value") => "too-many" },
+            )
             .expect_err("the bounded range target must refuse oversized expansion");
         assert_eq!(limit_error.code(), Code::LimitExceeded);
         assert_eq!(
@@ -419,7 +449,7 @@ fn range_expansion_limit_and_unknown_predicates_fail_before_mutation() {
         let invalid = original
             .set(
                 "Sheet1!cell[unknownPrivatePredicate=1]",
-                props! { "value" => "must-not-apply" },
+                props! { litchi_ops::Key::wire("value") => "must-not-apply" },
             )
             .expect_err("unknown mutation predicates must be refused");
         assert_eq!(invalid.code(), Code::InvalidSelector);
@@ -445,7 +475,12 @@ fn custom_expanded_target_limits_reject_before_mutation_and_allow_the_bound() {
         let error = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(strict),
-                |transaction| transaction.set("Sheet1!A1:A3", props! { "value" => "bounded" }),
+                |transaction| {
+                    transaction.set(
+                        "Sheet1!A1:A3",
+                        props! { litchi_ops::Key::wire("value") => "bounded" },
+                    )
+                },
             )
             .expect_err("three targets must exceed a two-target limit");
         assert_eq!(error.item(), Some(0));
@@ -470,7 +505,12 @@ fn custom_expanded_target_limits_reject_before_mutation_and_allow_the_bound() {
         let commit = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(raised),
-                |transaction| transaction.set("Sheet1!A1:A3", props! { "value" => "bounded" }),
+                |transaction| {
+                    transaction.set(
+                        "Sheet1!A1:A3",
+                        props! { litchi_ops::Key::wire("value") => "bounded" },
+                    )
+                },
             )
             .expect("the configured bound admits three targets");
         assert!(commit.diagnostics().changed());
@@ -503,7 +543,10 @@ fn staged_bytes_are_checked_before_a_huge_range_can_reserve_targets() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set("Sheet1!A1:XFD1048576", Props::new().with("value", "x"))
+                    transaction.set(
+                        "Sheet1!A1:XFD1048576",
+                        Props::new().with(litchi_ops::Key::wire("value"), "x"),
+                    )
                 },
             )
             .expect_err("staged bytes must fail before huge target reservation");
@@ -532,7 +575,10 @@ fn default_target_limit_precedes_a_deferred_corrupt_worksheet_read() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let error = original
-            .set("Sheet1!A1:XFD1048576", props! { "value" => "x" })
+            .set(
+                "Sheet1!A1:XFD1048576",
+                props! { litchi_ops::Key::wire("value") => "x" },
+            )
             .expect_err("the target limit must fire before worksheet parsing");
         assert_eq!(error.code(), Code::LimitExceeded);
         assert!(matches!(
@@ -562,7 +608,9 @@ fn duplicate_selector_matches_are_deduplicated_before_the_target_limit() {
         let commit = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |transaction| transaction.set(selector, props! { "value" => 0 }),
+                |transaction| {
+                    transaction.set(selector, props! { litchi_ops::Key::wire("value") => 0 })
+                },
             )
             .expect("duplicate matches must count once");
         assert_eq!(commit.diagnostics().operations(), 1);
@@ -591,7 +639,12 @@ fn custom_staged_byte_limits_refuse_before_native_staging_and_can_be_raised() {
         let error = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(strict),
-                |transaction| transaction.set(A1, Props::new().with("value", "text")),
+                |transaction| {
+                    transaction.set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "text"),
+                    )
+                },
             )
             .expect_err("a nonempty scalar must exceed the 64-byte entry charge");
         assert_eq!(error.item(), Some(0));
@@ -618,7 +671,12 @@ fn custom_staged_byte_limits_refuse_before_native_staging_and_can_be_raised() {
         let commit = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(raised),
-                |transaction| transaction.set(A1, Props::new().with("value", "text")),
+                |transaction| {
+                    transaction.set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "text"),
+                    )
+                },
             )
             .expect("the raised staged-byte limit admits the scalar");
         assert_eq!(cell_text(commit.file(), A1).as_deref(), Some("text"));
@@ -635,7 +693,10 @@ fn large_repeated_text_range_hits_staged_bytes_before_cloning_a_candidate() {
         let original_bytes = original.to_bytes().expect("publish original owner");
         let error = original
             .edit(|transaction| {
-                transaction.set("Sheet1!A1:AF32", Props::new().with("value", huge.as_str()))
+                transaction.set(
+                    "Sheet1!A1:AF32",
+                    Props::new().with(litchi_ops::Key::wire("value"), huge.as_str()),
+                )
             })
             .expect_err("1,024 repeated 32,000-byte values exceed the default staged budget");
         assert_eq!(error.item(), Some(0));
@@ -660,12 +721,12 @@ fn large_repeated_text_range_hits_staged_bytes_before_cloning_a_candidate() {
 #[test]
 fn range_capability_is_advertised_as_a_single_unified_write_surface() {
     let range = Capabilities::of(FileFormat::Xlsx)
-        .element("range")
+        .element(litchi_ops::ElementKind::Range)
         .expect("XLSX range capability");
     assert!(range.operations().set);
     for key in ["value", "formula", "clear"] {
         let property = range
-            .property(key)
+            .property(litchi_ops::Key::wire(key))
             .unwrap_or_else(|| panic!("missing XLSX range property {key}"));
         assert!(!property.get(), "range {key} must be write-only");
         assert!(property.set(), "range {key} must be settable");
@@ -678,10 +739,13 @@ fn best_effort_keeps_a_successful_range_before_a_failed_selector() {
     let result = original
         .batch(
             [
-                batch_set("Sheet1!A1:A2", Props::new().with("value", "kept")),
+                batch_set(
+                    "Sheet1!A1:A2",
+                    Props::new().with(litchi_ops::Key::wire("value"), "kept"),
+                ),
                 batch_set(
                     "Sheet1!cell[value>0], row[1]",
-                    Props::new().with("value", "failed"),
+                    Props::new().with(litchi_ops::Key::wire("value"), "failed"),
                 ),
             ],
             BatchMode::BestEffort,

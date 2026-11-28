@@ -304,7 +304,7 @@ impl Projection<'_, '_> {
         let py = out.py;
         let dict = PyDict::new(py);
         dict.set_item(intern!(py, "path"), out.display(node.path()))?;
-        dict.set_item(intern!(py, "type"), out.shared(node.kind()))?;
+        dict.set_item(intern!(py, "type"), out.shared(node.kind().as_str()))?;
         if let Some(text) = &record.text {
             dict.set_item(intern!(py, "text"), text.as_ref())?;
         }

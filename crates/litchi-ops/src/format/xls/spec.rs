@@ -420,7 +420,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
 
 const fn gap(element: &'static str, follow_up: &'static str, reason: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -434,7 +434,7 @@ const fn property_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -523,7 +523,7 @@ const fn with_props(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,
@@ -537,7 +537,7 @@ const fn with_props(
 const fn with_gap(element: &'static ElementSpec<Kind>, gap: &'static GapSpec) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,
@@ -607,7 +607,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
         ),
         GapSpec {
-            subject: Subject::Operation {
+            subject: Subject::OperationWire {
                 verb: "query",
                 element: "row",
                 context: "header-column-predicates",
@@ -617,7 +617,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             reason: "legacy XLS does not yet bind row predicate names to header columns",
         },
         GapSpec {
-            subject: Subject::Operation {
+            subject: Subject::OperationWire {
                 verb: "get",
                 element: "cell",
                 context: "non-worksheet-tab",
@@ -627,7 +627,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             reason: "chart and macro tabs retain catalog positions but do not expose ordinary worksheet cells",
         },
         GapSpec {
-            subject: Subject::Operation {
+            subject: Subject::OperationWire {
                 verb: "view",
                 element: "workbook",
                 context: "non-worksheet-content",
@@ -708,7 +708,7 @@ const fn operation_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb,
             element,
             context,

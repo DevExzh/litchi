@@ -148,7 +148,7 @@ fn native_rtf_edit_reopen_and_inverse_keep_the_original_word_source() {
     let refusal = source
         .set(
             "/body/p[1]",
-            litchi::props! {"text" => "replace mixed formatting"},
+            litchi::props! {litchi::Key::wire("text") => "replace mixed formatting"},
         )
         .unwrap_err();
     assert_eq!(refusal.code(), litchi::Code::UnsupportedCapability);
@@ -163,7 +163,7 @@ fn native_rtf_edit_reopen_and_inverse_keep_the_original_word_source() {
         .edit(|edit| {
             edit.set(
                 "/body/p[1]/r[1]",
-                litchi::props! {"text" => "Native Word edited through File"},
+                litchi::props! {litchi::Key::wire("text") => "Native Word edited through File"},
             )
         })
         .unwrap_or_else(|error| panic!("{error:?}: {:?}", std::error::Error::source(&error)));
@@ -241,7 +241,7 @@ fn native_ppt_table_query_edit_reopen_and_inverse_preserve_neighbor_cells() {
         .edit(|edit| {
             edit.set(
                 "/slide[3]/table[1]/tr[2]/tc[1]",
-                litchi::props! {"text"=>"Oranges"},
+                litchi::props! {litchi::Key::wire("text")=>"Oranges"},
             )
         })
         .unwrap();
@@ -309,7 +309,7 @@ fn native_pptx_template_show_and_macro_variants_preserve_inert_members_on_public
             .edit(|edit| {
                 edit.set(
                     "/slide[1]/shape[1]",
-                    litchi::props! {"text"=>"Native variant edited title"},
+                    litchi::props! {litchi::Key::wire("text")=>"Native variant edited title"},
                 )
             })
             .unwrap();
@@ -444,7 +444,7 @@ fn native_word_ole_and_chart_children_expose_distinct_workbook_values() {
     let edited = child
         .set(
             "Sheet2!Z100",
-            litchi::props! {"value"=>"Word child reviewed"},
+            litchi::props! {litchi::Key::wire("value")=>"Word child reviewed"},
         )
         .unwrap();
     check(&edited.to_bytes().unwrap());
@@ -547,7 +547,7 @@ fn native_legacy_word_embedded_worksheets_open_as_inert_xlsx_children() {
         let changed = child
             .set(
                 "Sheet2!Z100",
-                litchi::props! {"value"=>"Legacy Word child reviewed"},
+                litchi::props! {litchi::Key::wire("value")=>"Legacy Word child reviewed"},
             )
             .unwrap();
         check(&changed.to_bytes().unwrap());
@@ -708,7 +708,7 @@ fn native_powerpoint_ole_workbook_reads_formula_caches_and_accepts_inert_child_e
     let edited = child
         .set(
             "Sheet2!Z100",
-            litchi::props! {"value"=>"Embedded child reviewed"},
+            litchi::props! {litchi::Key::wire("value")=>"Embedded child reviewed"},
         )
         .unwrap();
     let edited_bytes = edited.to_bytes().unwrap();
@@ -783,7 +783,7 @@ fn native_rtf_font_run_edit_preserves_charset_text_and_font_declarations() {
         .edit(|edit| {
             edit.set(
                 "/body/p[1]/r[1]",
-                litchi::props! {"text"=>"FONT_RUN_REVIEWED"},
+                litchi::props! {litchi::Key::wire("text")=>"FONT_RUN_REVIEWED"},
             )
         })
         .unwrap();

@@ -165,7 +165,7 @@ fn sheet_property(file: &File, path: &str, key: &str) -> Option<String> {
 fn set_batch(path: &'static str, name: &'static str) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
     item.path = Some(path.into());
-    item.props = Some(Props::new().with("name", name));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("name"), name));
     item
 }
 
@@ -190,7 +190,7 @@ fn sheet_name_set_query_and_publication_round_trip_for_source_and_eager() {
         );
 
         let renamed = original
-            .set(FIRST, props! { "name" => "Input" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect("rename first worksheet");
         assert_eq!(
             sheet_property(&renamed, FIRST, "name").as_deref(),
@@ -240,7 +240,7 @@ fn sheet_name_set_query_and_publication_round_trip_for_source_and_eager() {
         )
         .expect("open XLSB origin");
         path_owner
-            .set(FIRST, props! { "name" => "Input" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect("rename path-backed worksheet")
             .save()
             .expect("save path-backed XLSB");
@@ -277,7 +277,7 @@ fn signed_xlsb_routes_preserve_exact_bytes_until_explicit_unsign() {
         assert_eq!(streamed, bytes);
 
         let unchanged = signed
-            .set(FIRST, props! { "name" => "Data" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect("signed exact no-op preserves the signature");
         assert!(unchanged.is_signed());
         assert_eq!(unchanged.to_bytes().expect("publish signed no-op"), bytes);
@@ -304,7 +304,7 @@ fn signed_xlsb_routes_preserve_exact_bytes_until_explicit_unsign() {
         assert_eq!(no_edit_stream, no_edit);
 
         let changed = unsigned
-            .set(FIRST, props! { "name" => "Input" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect("edit explicitly unsigned XLSB");
         let changed_bytes = changed.to_bytes().expect("publish changed XLSB");
         assert!(!has_signature_graph(&changed_bytes));
@@ -324,7 +324,12 @@ fn signed_coalesced_cell_cancellation_keeps_a_positive_snapshot_peak() {
     for eager in [false, true] {
         let signed = open_owner(&bytes, eager);
         let canonical = signed
-            .edit(|edit| edit.set("/sheet[1]/A1", props! { "value" => "source" }))
+            .edit(|edit| {
+                edit.set(
+                    "/sheet[1]/A1",
+                    props! { litchi_ops::Key::wire("value") => "source" },
+                )
+            })
             .expect("commit the signed canonical identity patch");
         let canonical_charge = canonical.diagnostics().snapshot_bytes();
         assert!(
@@ -336,9 +341,12 @@ fn signed_coalesced_cell_cancellation_keeps_a_positive_snapshot_peak() {
             .edit(|edit| {
                 edit.set(
                     "/sheet[1]/A1",
-                    props! { "value" => "transient native value" },
+                    props! { litchi_ops::Key::wire("value") => "transient native value" },
                 )?;
-                edit.set("/sheet[1]/A1", props! { "value" => "source" })?;
+                edit.set(
+                    "/sheet[1]/A1",
+                    props! { litchi_ops::Key::wire("value") => "source" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("commit the signed cancellation");
@@ -359,7 +367,12 @@ fn unsigned_cell_snapshot_budget_is_exact_for_runs_and_ranges() {
 
     for eager in [false, true] {
         let probe = open_owner(&bytes, eager)
-            .edit(|edit| edit.set("/sheet[1]/A1", props! { "value" => "changed" }))
+            .edit(|edit| {
+                edit.set(
+                    "/sheet[1]/A1",
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )
+            })
             .expect("probe the unsigned coalesced cell patch");
         let charge = probe.diagnostics().snapshot_bytes();
         assert!(charge > 0, "cell runs must retain their native proof");
@@ -371,7 +384,10 @@ fn unsigned_cell_snapshot_budget_is_exact_for_runs_and_ranges() {
             .expect("exact cell-run semantic limits");
         open_owner(&bytes, eager)
             .edit_with_options(EditOptions::new().semantic_limits(exact), |edit| {
-                edit.set("/sheet[1]/A1", props! { "value" => "changed" })
+                edit.set(
+                    "/sheet[1]/A1",
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )
             })
             .expect("the exact unsigned coalesced proof budget must fit");
 
@@ -382,13 +398,21 @@ fn unsigned_cell_snapshot_budget_is_exact_for_runs_and_ranges() {
             .expect("under-budget cell-run semantic limits");
         let error = open_owner(&bytes, eager)
             .edit_with_options(EditOptions::new().semantic_limits(under), |edit| {
-                edit.set("/sheet[1]/A1", props! { "value" => "changed" })
+                edit.set(
+                    "/sheet[1]/A1",
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )
             })
             .expect_err("an unsigned coalesced proof must not bypass the limit");
         assert_eq!(error.code(), Code::LimitExceeded);
 
         let probe = open_owner(&bytes, eager)
-            .edit(|edit| edit.set("Data!A1:B1", props! { "value" => "range" }))
+            .edit(|edit| {
+                edit.set(
+                    "Data!A1:B1",
+                    props! { litchi_ops::Key::wire("value") => "range" },
+                )
+            })
             .expect("probe the unsigned grouped cell patch");
         let charge = probe.diagnostics().snapshot_bytes();
         assert!(
@@ -402,7 +426,10 @@ fn unsigned_cell_snapshot_budget_is_exact_for_runs_and_ranges() {
             .expect("exact grouped semantic limits");
         open_owner(&bytes, eager)
             .edit_with_options(EditOptions::new().semantic_limits(exact), |edit| {
-                edit.set("Data!A1:B1", props! { "value" => "range" })
+                edit.set(
+                    "Data!A1:B1",
+                    props! { litchi_ops::Key::wire("value") => "range" },
+                )
             })
             .expect("the exact unsigned grouped proof budget must fit");
     }
@@ -417,8 +444,11 @@ fn worksheet_name_transactions_replay_inverse_and_collapse_noops() {
         let before = original.to_bytes().expect("publish original XLSB");
         let commit = original
             .edit(|edit| {
-                edit.set(FIRST, props! { "name" => "Input" })?;
-                edit.set(SECOND, props! { "name" => "Archive 2026" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })?;
+                edit.set(
+                    SECOND,
+                    props! { litchi_ops::Key::wire("name") => "Archive 2026" },
+                )
             })
             .expect("stage worksheet renames");
         assert!(commit.diagnostics().changed());
@@ -451,7 +481,7 @@ fn worksheet_name_transactions_replay_inverse_and_collapse_noops() {
         );
 
         let noop = original
-            .edit(|edit| edit.set(FIRST, props! { "name" => "Data" }))
+            .edit(|edit| edit.set(FIRST, props! { litchi_ops::Key::wire("name") => "Data" }))
             .expect("stage same worksheet name");
         assert!(!noop.diagnostics().changed());
         assert!(noop.patch().is_noop());
@@ -508,35 +538,49 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
         let before = original.to_bytes().expect("publish original XLSB");
 
         let duplicate = original
-            .set(SECOND, props! { "name" => "Data" })
+            .set(SECOND, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect_err("duplicate worksheet name");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
 
         let duplicate_key = original
-            .set(FIRST, Props::new().with("name", "One").with("NAME", "Two"))
+            .set(
+                FIRST,
+                Props::new()
+                    .with(litchi_ops::Key::wire("name"), "One")
+                    .with(litchi_ops::Key::wire("NAME"), "Two"),
+            )
             .expect_err("duplicate worksheet property key");
         assert_eq!(duplicate_key.code(), Code::InvalidArgument);
-        assert_eq!(duplicate_key.property(), Some("name"));
+        assert_eq!(duplicate_key.property_wire(), Some("name"));
 
         let invalid_char = original
-            .set(FIRST, props! { "name" => "bad/name" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("name") => "bad/name" },
+            )
             .expect_err("slash in worksheet name");
         assert_eq!(invalid_char.code(), Code::InvalidValue);
-        assert_eq!(invalid_char.property(), Some("name"));
+        assert_eq!(invalid_char.property_wire(), Some("name"));
 
         let control = original
-            .set(FIRST, props! { "name" => "bad\u{3}" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("name") => "bad\u{3}" },
+            )
             .expect_err("control character in worksheet name");
         assert_eq!(control.code(), Code::InvalidValue);
-        assert_eq!(control.property(), Some("name"));
+        assert_eq!(control.property_wire(), Some("name"));
 
         let too_long = "x".repeat(32);
         let length = original
-            .set(FIRST, Props::new().with("name", too_long.as_str()))
+            .set(
+                FIRST,
+                Props::new().with(litchi_ops::Key::wire("name"), too_long.as_str()),
+            )
             .expect_err("worksheet name over the XLSB limit");
         assert_eq!(length.code(), Code::InvalidValue);
-        assert_eq!(length.property(), Some("name"));
+        assert_eq!(length.property_wire(), Some("name"));
 
         assert_eq!(original.to_bytes().unwrap(), before);
     }
@@ -549,13 +593,16 @@ fn worksheet_names_use_unicode_caseless_duplicate_detection() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let composed = original
-            .set(FIRST, props! { "name" => "Café" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Café" })
             .expect("set composed Unicode worksheet name");
         let duplicate = composed
-            .set(SECOND, props! { "name" => "Cafe\u{0301}" })
+            .set(
+                SECOND,
+                props! { litchi_ops::Key::wire("name") => "Cafe\u{0301}" },
+            )
             .expect_err("canonically equivalent worksheet name must be refused");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
         assert_eq!(
             sheet_property(&composed, FIRST, "name").as_deref(),
             Some("Café")
@@ -575,10 +622,13 @@ fn multi_match_sheet_name_set_refuses_before_any_native_mutation() {
         let original = open_owner(&bytes, eager);
         let before = original.to_bytes().expect("publish original XLSB");
         let error = original
-            .set(scoped_sheet_query("sheet"), props! { "name" => "Merged" })
+            .set(
+                scoped_sheet_query("sheet"),
+                props! { litchi_ops::Key::wire("name") => "Merged" },
+            )
             .expect_err("renaming multiple sheets is ambiguous");
         assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(original.to_bytes().unwrap(), before);
         assert_eq!(
             sheet_property(&original, FIRST, "name").as_deref(),
@@ -599,10 +649,10 @@ fn unsupported_sheet_properties_are_rejected_before_editor_admission() {
         let original = open_owner(&bytes, eager);
         let before = original.to_bytes().expect("publish original XLSB");
         let error = original
-            .set(FIRST, props! { "zoom" => 125 })
+            .set(FIRST, props! { litchi_ops::Key::wire("zoom") => 125 })
             .expect_err("unsupported XLSB sheet property");
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property(), Some("zoom"));
+        assert_eq!(error.property_wire(), Some("zoom"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
@@ -624,8 +674,11 @@ fn transaction_operation_and_snapshot_limits_leave_xlsb_input_unchanged() {
             .edit_with_options(
                 EditOptions::new().semantic_limits(operation_limits),
                 |edit| {
-                    edit.set(FIRST, props! { "name" => "Input" })?;
-                    edit.set(SECOND, props! { "name" => "Archive 2026" })
+                    edit.set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })?;
+                    edit.set(
+                        SECOND,
+                        props! { litchi_ops::Key::wire("name") => "Archive 2026" },
+                    )
                 },
             )
             .expect_err("second worksheet mutation exceeds operation limit");
@@ -640,7 +693,7 @@ fn transaction_operation_and_snapshot_limits_leave_xlsb_input_unchanged() {
         let snapshot_error = original
             .edit_with_options(
                 EditOptions::new().semantic_limits(snapshot_limits),
-                |edit| edit.set(FIRST, props! { "name" => "Input" }),
+                |edit| edit.set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" }),
             )
             .expect_err("worksheet patch exceeds snapshot limit");
         assert_eq!(snapshot_error.code(), Code::LimitExceeded);
@@ -658,7 +711,7 @@ fn stale_source_is_refused_and_save_noclobber_preserves_destination() {
 
     std::fs::write(&origin, b"source changed after open").expect("change XLSB source");
     let error = stale
-        .set(FIRST, props! { "name" => "Input" })
+        .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
         .expect_err("stale source edit");
     assert_eq!(error.code(), Code::IoError);
     let destination = directory.path().join("stale-destination.xlsb");
@@ -673,7 +726,7 @@ fn stale_source_is_refused_and_save_noclobber_preserves_destination() {
     for eager in [false, true] {
         let source = open_owner(&bytes, eager);
         let updated = source
-            .set(FIRST, props! { "name" => "Input" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect("rename for no-clobber save");
         let target = directory.path().join(format!("noclobber-{eager}.xlsb"));
         std::fs::write(&target, b"keep this destination").expect("write existing target");
@@ -700,7 +753,7 @@ fn retained_source_policy_refuses_xlsb_writes_without_changing_reads() {
         );
         let before = file.to_bytes().expect("publish unretained no-op");
         let error = file
-            .set(FIRST, props! { "name" => "Input" })
+            .set(FIRST, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect_err("unretained XLSB cannot be edited");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(error.suggestion().is_some());
@@ -750,10 +803,13 @@ fn worksheet_names_cannot_collide_with_chart_tabs() {
         let file = open_owner(&bytes, eager);
         let before = file.to_bytes().unwrap();
         let error = file
-            .set(FIRST, props! { "name" => "CAFE\u{0301}" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("name") => "CAFE\u{0301}" },
+            )
             .expect_err("complete tab names are unique");
         assert_eq!(error.code(), Code::DuplicateName);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(file.to_bytes().unwrap(), before);
     }
 }

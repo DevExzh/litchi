@@ -7,16 +7,19 @@ fn fixture() -> File {
     let mut file = litchi_ops::create(FileFormat::Pptx).unwrap();
     for (i, text) in ["A", "B", "C"].into_iter().enumerate() {
         file = file
-            .add("/", NewNode::new("slide").prop("layout", "Blank"))
+            .add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )
             .unwrap()
             .file;
         file = file
             .add(
                 &format!("/slide[{}]", i + 1),
-                NewNode::new("shape")
-                    .prop("text", text)
-                    .prop("width", "1in")
-                    .prop("height", "1in"),
+                NewNode::wire("shape")
+                    .prop(litchi_ops::Key::wire("text"), text)
+                    .prop(litchi_ops::Key::wire("width"), "1in")
+                    .prop(litchi_ops::Key::wire("height"), "1in"),
             )
             .unwrap()
             .file;
@@ -98,7 +101,10 @@ fn ordered_edits_replay_undo_and_reopen() {
         .edit(|edit| {
             edit.move_to("/slide[1]", Placement::End)?;
             edit.swap("/slide[1]", "/slide[2]")?;
-            edit.set("/slide[3]/shape[1]", props! { "text" => "updated A" })
+            edit.set(
+                "/slide[3]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "updated A" },
+            )
         })
         .unwrap();
     assert_eq!(texts(commit.file()), ["C", "B", "updated A"]);
@@ -177,7 +183,10 @@ fn order_boundaries_batches_and_source_owner_keep_original_snapshot() {
     let source_commit = deferred
         .edit(|edit| {
             edit.move_to("/slide[1]", Placement::End)?;
-            edit.set("/slide[3]/shape[1]", props! { "text" => "updated A" })
+            edit.set(
+                "/slide[3]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "updated A" },
+            )
         })
         .unwrap();
     assert_eq!(texts(source_commit.file()), ["B", "C", "updated A"]);
