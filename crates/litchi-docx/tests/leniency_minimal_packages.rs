@@ -1,4 +1,4 @@
-//! Phase-2 (P1) leniency acceptance tests for WordprocessingML reads.
+//! Leniency acceptance tests for WordprocessingML reads, on minimal packages.
 //!
 //! Each finding gets a hand-built minimal package carrying the deviation,
 //! asserting that the read succeeds under the default posture with the repair

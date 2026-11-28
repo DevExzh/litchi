@@ -1,4 +1,4 @@
-//! Phase-3 (P2) leniency acceptance tests for WordprocessingML reads.
+//! Leniency acceptance tests for WordprocessingML reads, on patched fixtures.
 //!
 //! Each finding patches a real test-data package to carry the deviation and
 //! asserts that it opens under the default posture through the owning and
