@@ -561,12 +561,11 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "doc")]
             Inner::Doc(_) => {},
             #[cfg(feature = "pages")]
-            Inner::Pages { handle, .. } => {
+            Inner::Pages { package, .. } => {
                 let mut writer = SequentialTextWriter::new(output, options);
-                let text = handle
-                    .text()
-                    .map_err(|error| writer.document_error(error))?;
-                writer.write_object(TextObjectKind::Paragraph, &text)?;
+                for section in package.sections() {
+                    writer.write_object(TextObjectKind::Paragraph, &section.plain_text())?;
+                }
                 return Ok(writer.finish());
             },
         }
