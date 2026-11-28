@@ -1,5 +1,7 @@
 use super::json::{self, Value};
-use super::{Data, Error, Missing, Options, Planner, Record, normalize_breaks, placeholders};
+use super::{
+    Data, Error, FieldName, Missing, Options, Planner, Record, normalize_breaks, placeholders,
+};
 use crate::transaction::SemanticLimits;
 
 fn keys(text: &str) -> Vec<(&str, &str)> {
@@ -82,13 +84,13 @@ fn records_flatten_nested_members_with_literal_keys_winning() {
     let data = Data::from_json(br#"{"a": {"b": "nested", "c": {"d": 1}}, "a.b": "literal", "list": [{"k": "v"}, [true]], "none": null}"#, &SemanticLimits::default())
     .unwrap();
     let record = &data.records()[0];
-    assert_eq!(record.get("a.b"), Some("literal"));
-    assert_eq!(record.get("a.c.d"), Some("1"));
-    assert_eq!(record.get("a.c"), Some("{\n  \"d\": 1\n}"));
-    assert_eq!(record.get("list[0].k"), Some("v"));
-    assert_eq!(record.get("list[1][0]"), Some("true"));
-    assert_eq!(record.get("none"), Some(""));
-    assert!(record.get("list[1]").is_none());
+    assert_eq!(record.get_wire("a.b"), Some("literal"));
+    assert_eq!(record.get_wire("a.c.d"), Some("1"));
+    assert_eq!(record.get_wire("a.c"), Some("{\n  \"d\": 1\n}"));
+    assert_eq!(record.get_wire("list[0].k"), Some("v"));
+    assert_eq!(record.get_wire("list[1][0]"), Some("true"));
+    assert_eq!(record.get_wire("none"), Some(""));
+    assert!(record.get_wire("list[1]").is_none());
     let many = Data::from_json(br#"[{"a": 1}, {"a": 2}]"#, &SemanticLimits::default()).unwrap();
     assert_eq!(many.len(), 2);
     assert!(matches!(
@@ -110,14 +112,14 @@ fn csv_records_take_their_keys_from_the_header() {
     assert_eq!(data.len(), 2);
     let first = &data.records()[0];
     assert_eq!(
-        (first.get("name"), first.get("city")),
+        (first.get_wire("name"), first.get_wire("city")),
         (Some("Ada"), Some("London"))
     );
     assert_eq!(first.len(), 2);
-    assert_eq!(data.records()[1].get("city"), Some(""));
+    assert_eq!(data.records()[1].get_wire("city"), Some(""));
     let options = crate::import::Options::tsv();
     let tabbed = Data::from_csv(b"a\tb\n1\t2\n", &options, &SemanticLimits::default()).unwrap();
-    assert_eq!(tabbed.records()[0].get("b"), Some("2"));
+    assert_eq!(tabbed.records()[0].get_wire("b"), Some("2"));
     let limits = SemanticLimits::builder()
         .max_staged_bytes(8)
         .unwrap()
@@ -128,7 +130,7 @@ fn csv_records_take_their_keys_from_the_header() {
 
 #[test]
 fn the_planner_counts_keys_and_honours_the_missing_policy() {
-    let record: Record = [("a", "1")].into_iter().collect();
+    let record: Record = [(FieldName::wire("a"), "1")].into_iter().collect();
     let limits = SemanticLimits::default();
     for (missing, expected) in [
         (Missing::Keep, vec!["1", "1"]),
@@ -167,9 +169,12 @@ fn the_planner_counts_keys_and_honours_the_missing_policy() {
 #[cfg(feature = "docx")]
 #[test]
 fn merge_fields_apply_their_switches() {
-    let record: Record = [("Name", "ada lovelace"), ("Empty", "")]
-        .into_iter()
-        .collect();
+    let record: Record = [
+        (FieldName::wire("Name"), "ada lovelace"),
+        (FieldName::wire("Empty"), ""),
+    ]
+    .into_iter()
+    .collect();
     let limits = SemanticLimits::default();
     let mut planner = Planner::new(&record, &Options::new(), &limits);
     let cases = [

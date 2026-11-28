@@ -769,7 +769,7 @@ const fn element_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -783,7 +783,7 @@ const fn property_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -832,7 +832,7 @@ const fn with_props(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,
@@ -951,7 +951,7 @@ static GAPS: &[GapSpec] = &[
     // only the last name can go: removing an earlier one would renumber the
     // name index every formula's name references use.
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "namedrange",
             context: "earlier-name",

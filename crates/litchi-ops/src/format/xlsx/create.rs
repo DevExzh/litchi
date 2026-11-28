@@ -68,7 +68,7 @@ mod tests {
         }))
         .expect_err("codepage is not an OOXML property");
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property(), Some("codepage"));
+        assert_eq!(error.property_wire(), Some("codepage"));
     }
 
     #[test]

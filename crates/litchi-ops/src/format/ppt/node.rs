@@ -6,6 +6,7 @@
 //! resolver and the node view one stable object without retaining a whole
 //! presentation scene for an unrelated sibling.
 
+use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
@@ -355,14 +356,19 @@ impl<'f> Node<'f> {
 
     /// The OfficeCLI semantic type name.
     pub(crate) fn type_name(&self) -> &'static str {
+        self.element_kind().as_str()
+    }
+
+    /// The unified element kind: the OfficeCLI type.
+    pub(crate) fn element_kind(&self) -> ElementKind {
         match (&self.item, self.shape()) {
             (Item::Shape(_), Some(ShapeEnum::Placeholder(placeholder)))
                 if placeholder.is_title() =>
             {
-                "title"
+                ElementKind::Title
             },
-            (Item::Shape(_), Some(ShapeEnum::Placeholder(_))) => "placeholder",
-            _ => self.element().name(),
+            (Item::Shape(_), Some(ShapeEnum::Placeholder(_))) => ElementKind::Placeholder,
+            _ => self.element().element_kind(),
         }
     }
 
@@ -441,8 +447,8 @@ impl<'f> Node<'f> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        self.type_name()
+    fn kind(&self) -> ElementKind {
+        self.element_kind()
     }
 
     fn file_format(&self) -> FileFormat {

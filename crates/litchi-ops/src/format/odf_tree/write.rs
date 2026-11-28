@@ -279,7 +279,7 @@ pub(crate) fn text(value: &PropValue<'_>, key: &'static str) -> Result<Option<St
                 other => other.to_string(),
             }))
         })
-        .map_err(|error| error.with_property(key))
+        .map_err(|error| error.with_property_wire(key))
 }
 
 #[cfg(any(feature = "odg", feature = "odc", feature = "odi"))]
@@ -296,7 +296,7 @@ pub(crate) fn length(
                 _ => None,
             }))
         })
-        .map_err(|error| error.with_property(key))
+        .map_err(|error| error.with_property_wire(key))
 }
 
 #[cfg(feature = "odi")]
@@ -309,7 +309,7 @@ pub(crate) fn int(value: &PropValue<'_>, key: &'static str) -> Result<Option<i64
                 _ => None,
             }))
         })
-        .map_err(|error| error.with_property(key))
+        .map_err(|error| error.with_property_wire(key))
 }
 
 #[cfg(any(
@@ -322,7 +322,7 @@ pub(crate) fn int(value: &PropValue<'_>, key: &'static str) -> Result<Option<i64
 pub(crate) fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
     value.ok_or_else(|| {
         refusal(Code::InvalidValue, "the property cannot be cleared")
-            .with_property(key.to_owned())
+            .with_property_wire(key.to_owned())
             .with_suggestion("set a value; clearing this property is not supported")
     })
 }
@@ -335,7 +335,7 @@ pub(crate) fn unwritable(element: &'static str, key: &str) -> Error {
         Code::UnsupportedProperty,
         format!("`{key}` is not a writable property of `{element}`"),
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_suggestion("list the writable properties with capabilities()")
 }
 
@@ -351,7 +351,7 @@ pub(crate) fn key_refusal(node: &Node<'_>, key: &str) -> Error {
             Code::UnsupportedCapability,
             format!("`{key}` of `{}` is read-only", item.type_name()),
         )
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
     } else {
         unwritable(item.type_name(), key)
     }

@@ -39,8 +39,8 @@ impl File {
     /// use litchi_ops::refresh::{Options, Status};
     ///
     /// let file = litchi_ops::create(FileFormat::Xlsx)?
-    ///     .set("/Sheet1/A1", props! { "value" => 20 })?
-    ///     .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
+    ///     .set("/Sheet1/A1", props! { litchi_ops::keys::cell::VALUE => 20 })?
+    ///     .set("/Sheet1/A2", props! { litchi_ops::Key::wire("formula") => "A1*2" })?;
     /// let report = file.refresh(&Options::new())?;
     /// assert_eq!(report.value().count(Status::Stale), 1);
     /// assert!(report.patch().is_noop());

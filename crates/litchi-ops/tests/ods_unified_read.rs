@@ -42,7 +42,7 @@ fn cells_resolve_by_name_position_and_coordinate() {
     let file = open("odf/corpus/calc-two-sheets.ods");
     assert_eq!(file.format(), Some(FileFormat::Ods));
     let cell = file.get("/sheet1/A1").expect("by name");
-    assert_eq!(cell.kind(), "cell");
+    assert_eq!(cell.kind().as_str(), "cell");
     assert_eq!(cell.path().to_string(), "/sheet[1]/A1");
     assert_eq!(cell.view().text().unwrap().as_deref(), Some("col A"));
 
@@ -204,9 +204,17 @@ fn gaps_are_typed_per_element() {
     for verb in [Verb::Get, Verb::Find, Verb::Query, Verb::View, Verb::Save] {
         assert!(capabilities.verb(verb).is_supported(), "{verb:?}");
     }
-    let cell = capabilities.element("cell").expect("cell element");
+    let cell = capabilities
+        .element(litchi_ops::ElementKind::Cell)
+        .expect("cell element");
     assert!(cell.operations().get && cell.operations().query);
-    assert!(capabilities.element("chart").unwrap().gap().is_some());
+    assert!(
+        capabilities
+            .element(litchi_ops::ElementKind::Chart)
+            .unwrap()
+            .gap()
+            .is_some()
+    );
 }
 
 #[test]

@@ -153,7 +153,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
-    if node.kind().eq_ignore_ascii_case("r") || node.kind().eq_ignore_ascii_case("run") {
+    if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
         if parent.element_kind() != super::Kind::Paragraph {
             return Err(Error::new(
                 Code::UnsupportedType,
@@ -163,7 +163,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         return add_run_with_limits(file, parent, node, limits);
     }
-    if node.kind().eq_ignore_ascii_case("tab") {
+    if node.kind_name().eq_ignore_ascii_case("tab") {
         let paragraph = parent
             .body_paragraph()
             .and(parent.paragraph_position())
@@ -186,7 +186,9 @@ pub(crate) fn add_with_limits<'p, 'n>(
         )
         .with_format(FileFormat::Rtf));
     }
-    if !node.kind().eq_ignore_ascii_case("p") && !node.kind().eq_ignore_ascii_case("paragraph") {
+    if !node.kind_name().eq_ignore_ascii_case("p")
+        && !node.kind_name().eq_ignore_ascii_case("paragraph")
+    {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the RTF structural verb supports paragraph nodes only",
@@ -333,7 +335,7 @@ fn run_add_properties<'a>(props: &'a Props<'_>) -> Result<(&'a str, RunFormatPat
             Code::MissingProperty,
             "RTF run additions require a `text` property",
         )
-        .with_property("text")
+        .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })?;
     Ok((text, run_format_patch(props)?))
@@ -418,7 +420,7 @@ fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
             Code::UnsupportedCapability,
             "the requested RTF add property is not supported",
         )
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Rtf));
     }
     value.as_text().ok_or_else(|| {
@@ -426,7 +428,7 @@ fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
             Code::InvalidValue,
             "RTF paragraph text requires a text property value",
         )
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Rtf)
     })
 }
@@ -1006,7 +1008,7 @@ fn run_text<'a>(props: &'a Props<'_>) -> Result<Option<&'a str>> {
         if key.eq_ignore_ascii_case("text") {
             text = Some(value.as_text().ok_or_else(|| {
                 Error::new(Code::InvalidValue, "RTF run text requires a text value")
-                    .with_property("text")
+                    .with_property_wire("text")
                     .with_format(FileFormat::Rtf)
             })?);
         }
@@ -1048,7 +1050,7 @@ fn run_format_patch(props: &Props<'_>) -> Result<RunFormatPatch> {
                 Code::UnsupportedCapability,
                 "the requested RTF run property is not writable",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(FileFormat::Rtf));
         }
     }
@@ -1063,12 +1065,12 @@ fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
                     Code::InvalidValue,
                     "RTF run character formatting requires a boolean value",
                 )
-                .with_property(key)
+                .with_property_wire(key)
                 .with_format(FileFormat::Rtf));
             };
             Ok(value)
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Rtf))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
 fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
@@ -1079,7 +1081,7 @@ fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
                     Code::InvalidValue,
                     "RTF run size requires a font-size length",
                 )
-                .with_property("size")
+                .with_property_wire("size")
                 .with_format(FileFormat::Rtf));
             };
             let emu = value.emu();
@@ -1088,7 +1090,7 @@ fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
                     Code::InvalidValue,
                     "RTF run size must be a positive whole half-point",
                 )
-                .with_property("size")
+                .with_property_wire("size")
                 .with_format(FileFormat::Rtf));
             }
             let half_points = emu / 6_350;
@@ -1097,16 +1099,20 @@ fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
                     Code::InvalidValue,
                     "RTF run size is outside the native half-point range",
                 )
-                .with_property("size")
+                .with_property_wire("size")
                 .with_format(FileFormat::Rtf)
             })?;
             NonZeroU16::new(half_points).ok_or_else(|| {
                 Error::new(Code::InvalidValue, "RTF run size must be positive")
-                    .with_property("size")
+                    .with_property_wire("size")
                     .with_format(FileFormat::Rtf)
             })
         })
-        .map_err(|error| error.with_property("size").with_format(FileFormat::Rtf))
+        .map_err(|error| {
+            error
+                .with_property_wire("size")
+                .with_format(FileFormat::Rtf)
+        })
 }
 
 fn run_underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
@@ -1117,7 +1123,7 @@ fn run_underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
                     Code::InvalidValue,
                     "RTF run underline requires a known underline token",
                 )
-                .with_property("underline")
+                .with_property_wire("underline")
                 .with_format(FileFormat::Rtf));
             };
             let underline = match value {
@@ -1145,7 +1151,7 @@ fn run_underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
                         Code::InvalidValue,
                         "RTF run underline token is not supported",
                     )
-                    .with_property("underline")
+                    .with_property_wire("underline")
                     .with_format(FileFormat::Rtf));
                 },
             };
@@ -1153,7 +1159,7 @@ fn run_underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
         })
         .map_err(|error| {
             error
-                .with_property("underline")
+                .with_property_wire("underline")
                 .with_format(FileFormat::Rtf)
         })
 }
@@ -1553,56 +1559,58 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
                 Code::UnsupportedCapability,
                 "the requested RTF property is not writable",
             )
-            .with_property(key.as_str().to_owned())
+            .with_property_wire(key.as_str().to_owned())
             .with_format(FileFormat::Rtf));
         }
     }
 
-    let text = props.get("text").map(|value| {
+    let text = props.get(crate::Key::wire("text")).map(|value| {
         value.as_text().ok_or_else(|| {
             Error::new(
                 Code::InvalidValue,
                 "RTF paragraph text requires a text property value",
             )
-            .with_property("text")
+            .with_property_wire("text")
             .with_format(FileFormat::Rtf)
         })
     });
     let text = text.transpose()?;
-    let alignment = props.get("align").map(|value| paragraph_alignment(value));
+    let alignment = props
+        .get(crate::Key::wire("align"))
+        .map(|value| paragraph_alignment(value));
     let alignment = alignment.transpose()?;
 
     let mut layout = ParagraphLayoutPatch::new();
     let mut has_layout = false;
-    if let Some(value) = props.get("spaceBefore") {
+    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
         layout = layout.with_space_before(paragraph_twips(value, "spaceBefore", true)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("spaceAfter") {
+    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
         layout = layout.with_space_after(paragraph_twips(value, "spaceAfter", true)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("indent") {
+    if let Some(value) = props.get(crate::Key::wire("indent")) {
         layout = layout.with_left_indent(paragraph_twips(value, "indent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("rightIndent") {
+    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
         layout = layout.with_right_indent(paragraph_twips(value, "rightIndent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("firstLineIndent") {
+    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
         layout = layout.with_first_line_indent(paragraph_twips(value, "firstLineIndent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("keepNext") {
+    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
         layout = layout.with_keep_with_next(paragraph_bool(value, "keepNext")?);
         has_layout = true;
     }
-    if let Some(value) = props.get("keepLines") {
+    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
         layout = layout.with_keep_together(paragraph_bool(value, "keepLines")?);
         has_layout = true;
     }
-    if let Some(value) = props.get("pageBreakBefore") {
+    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
         layout = layout.with_page_break_before(paragraph_bool(value, "pageBreakBefore")?);
         has_layout = true;
     }
@@ -1634,7 +1642,7 @@ fn paragraph_twips(value: &PropValue<'_>, key: &'static str, nonnegative: bool) 
                     Code::InvalidValue,
                     "RTF paragraph layout requires a length value",
                 )
-                .with_property(key)
+                .with_property_wire(key)
                 .with_format(FileFormat::Rtf));
             };
             let Some(twips) = value.checked_twips() else {
@@ -1642,12 +1650,12 @@ fn paragraph_twips(value: &PropValue<'_>, key: &'static str, nonnegative: bool) 
                     Code::InvalidValue,
                     "RTF paragraph layout length is outside the native twip range",
                 )
-                .with_property(key)
+                .with_property_wire(key)
                 .with_format(FileFormat::Rtf));
             };
             Ok(twips)
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Rtf))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
 fn paragraph_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
@@ -1658,12 +1666,12 @@ fn paragraph_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
                     Code::InvalidValue,
                     "RTF paragraph layout requires a boolean value",
                 )
-                .with_property(key)
+                .with_property_wire(key)
                 .with_format(FileFormat::Rtf));
             };
             Ok(value)
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Rtf))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
 fn paragraph_alignment(value: &PropValue<'_>) -> Result<Alignment> {
@@ -1674,7 +1682,7 @@ fn paragraph_alignment(value: &PropValue<'_>) -> Result<Alignment> {
                     Code::InvalidValue,
                     "RTF paragraph alignment requires a token value",
                 )
-                .with_property("align")
+                .with_property_wire("align")
                 .with_format(FileFormat::Rtf));
             };
             match value {
@@ -1686,11 +1694,15 @@ fn paragraph_alignment(value: &PropValue<'_>) -> Result<Alignment> {
                     Code::InvalidValue,
                     "RTF paragraph alignment has an unknown token",
                 )
-                .with_property("align")
+                .with_property_wire("align")
                 .with_format(FileFormat::Rtf)),
             }
         })
-        .map_err(|error| error.with_property("align").with_format(FileFormat::Rtf))
+        .map_err(|error| {
+            error
+                .with_property_wire("align")
+                .with_format(FileFormat::Rtf)
+        })
 }
 
 fn append_paragraph(positions: &mut Vec<Position>, node: Node<'_>, maximum: usize) -> Result<()> {

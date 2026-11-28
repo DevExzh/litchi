@@ -54,10 +54,16 @@ fn edits_keep_the_master_package_and_round_trip() {
     let file = open_bytes(std::fs::read(fixture(MASTER)).unwrap()).expect("open ODM");
     let before = file.to_bytes().unwrap();
     let file = file
-        .set("/body/p[1]", props! { "text" => "Edited master" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Edited master" },
+        )
         .expect("set");
     let file = file
-        .add("/body", NewNode::new("paragraph").prop("text", "Appended"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Appended"),
+        )
         .expect("add")
         .file;
     let bytes = file.to_bytes().unwrap();
@@ -88,7 +94,10 @@ fn an_unchanged_value_is_an_exact_no_op() {
         .map(|prop| prop.to_string())
         .expect("section name");
     let file = file
-        .set("/body/section[1]", props! { "name" => name.as_str() })
+        .set(
+            "/body/section[1]",
+            props! { litchi_ops::Key::wire("name") => name.as_str() },
+        )
         .expect("set");
     assert_eq!(file.to_bytes().unwrap(), before);
     let file = file.edit(|_| Ok(())).expect("empty edit").into_file();
@@ -101,7 +110,10 @@ fn errors_name_the_master_format() {
     let error = file.get("/body/p[9999]").expect_err("missing");
     assert_eq!(error.format(), Some(FileFormat::Odm));
     let error = file
-        .set("/body/p[1]", props! { "noSuchKey" => true })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("noSuchKey") => true },
+        )
         .expect_err("unknown key");
     assert_eq!(error.format(), Some(FileFormat::Odm));
     assert_ne!(error.code(), Code::InternalError);
@@ -114,7 +126,10 @@ fn save_writes_back_to_the_origin() {
     std::fs::copy(fixture(MASTER), &path).unwrap();
     let file = open(&path).expect("open");
     let file = file
-        .set("/body/p[1]", props! { "text" => "Saved" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Saved" },
+        )
         .expect("set");
     file.save().expect("save");
     let reopened = open(&path).expect("reopen");
@@ -133,7 +148,10 @@ fn create_makes_an_empty_master_document() {
     );
     let file = open_bytes(bytes)
         .expect("reopen")
-        .add("/body", NewNode::new("paragraph").prop("text", "Hello"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Hello"),
+        )
         .expect("add")
         .file;
     let reopened = open_bytes(file.to_bytes().unwrap()).expect("reopen");
@@ -159,5 +177,5 @@ fn capabilities_report_the_shared_adapter() {
     ] {
         assert!(report.verb(verb).is_supported(), "{verb:?}");
     }
-    assert!(report.element("section").is_some());
+    assert!(report.element(litchi_ops::ElementKind::Section).is_some());
 }

@@ -68,7 +68,12 @@ fn every_alignment_matches_native_publication_and_reopens() {
         ("justify", Alignment::Justify),
     ] {
         let source = file();
-        let result = source.set("/body/p[2]", props! {"align" => name}).unwrap();
+        let result = source
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("align") => name},
+            )
+            .unwrap();
         let native = litchi_rtf::Package::from_bytes(INPUT).unwrap();
         let mut edit = native.edit();
         edit.set_body_paragraph_alignments(&[ParagraphAlignmentUpdate::new(
@@ -95,7 +100,7 @@ fn selector_fanout_and_mixed_properties_match_one_native_commit() {
         .edit(|edit| {
             edit.set(
                 query("p[align=left]"),
-                props! {"align" => "right", "text" => "same"},
+                props! {litchi_ops::Key::wire("align") => "right", litchi_ops::Key::wire("text") => "same"},
             )
         })
         .unwrap();
@@ -152,12 +157,18 @@ fn selector_fanout_and_mixed_properties_match_one_native_commit() {
         Source::Transaction(Error::PatchConflict)
     ));
     let alignment_only = source
-        .set(query("p"), props! {"align" => "center"})
+        .set(
+            query("p"),
+            props! {litchi_ops::Key::wire("align") => "center"},
+        )
         .unwrap();
     assert_eq!(alignment_only.query("p[align=center]").unwrap().count(), 3);
     assert_eq!(
         source
-            .set(query("p[align=right]"), props! {"align" => "left"})
+            .set(
+                query("p[align=right]"),
+                props! {litchi_ops::Key::wire("align") => "left"}
+            )
             .unwrap_err()
             .code(),
         Code::ZeroMatches
@@ -172,7 +183,12 @@ fn same_alignment_preserves_exact_bytes_and_protection_policy() {
     ] {
         let source = open_bytes(input).unwrap();
         let commit = source
-            .edit(|edit| edit.set("/body/p[1]", props! {"align" => "left"}))
+            .edit(|edit| {
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("align") => "left"},
+                )
+            })
             .unwrap();
         assert!(!commit.diagnostics().changed());
         assert_eq!(commit.diagnostics().operations(), 1);
@@ -180,7 +196,10 @@ fn same_alignment_preserves_exact_bytes_and_protection_policy() {
     }
     let protected = open_bytes(br"{\rtf1\ansi\readprot\enforceprot1 First}".as_slice()).unwrap();
     let error = protected
-        .set("/body/p[1]", props! {"align"=>"center"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("align")=>"center"},
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected);
     assert!(matches!(error.leaf(), Source::RtfEdit(_)));
@@ -190,9 +209,9 @@ fn same_alignment_preserves_exact_bytes_and_protection_policy() {
 fn malformed_and_unsupported_properties_fail_without_partial_publication() {
     let source = file();
     for properties in [
-        Props::new().with("align", "diagonal"),
-        Props::new().with("align", true),
-        Props::new().with("align", 42),
+        Props::new().with(litchi_ops::Key::wire("align"), "diagonal"),
+        Props::new().with(litchi_ops::Key::wire("align"), true),
+        Props::new().with(litchi_ops::Key::wire("align"), 42),
     ] {
         assert_eq!(
             source.set("/body/p[1]", properties).unwrap_err().code(),
@@ -201,20 +220,23 @@ fn malformed_and_unsupported_properties_fail_without_partial_publication() {
     }
     assert!(
         source
-            .set("/body/p[1]", props! {"align"=>"center","bold"=>true})
+            .set("/body/p[1]", props! {litchi_ops::Key::wire("align")=>"center",litchi_ops::Key::wire("bold")=>true})
             .is_err()
     );
     assert!(
         source
             .set(
                 "/body/p[1]",
-                props! {"align"=>"center","text"=>"two\nparagraphs"}
+                props! {litchi_ops::Key::wire("align")=>"center",litchi_ops::Key::wire("text")=>"two\nparagraphs"}
             )
             .is_err()
     );
     assert!(
         source
-            .add("/body", NewNode::new("p").prop("align", "center"))
+            .add(
+                "/body",
+                NewNode::wire("p").prop(litchi_ops::Key::wire("align"), "center")
+            )
             .is_err()
     );
     assert_eq!(source.to_bytes().unwrap(), INPUT);
@@ -260,7 +282,7 @@ fn mixed_assignment_budgets_count_both_native_facets() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set(query("p"), props! {"text"=>"updated","align"=>"center"}),
+                |edit| edit.set(query("p"), props! {litchi_ops::Key::wire("text")=>"updated",litchi_ops::Key::wire("align")=>"center"}),
             )
             .unwrap_err();
         assert!(
@@ -276,7 +298,7 @@ fn alignment_batches_keep_error_indices_and_sequential_queries() {
     let command = |path: &'static str, align: &'static str| {
         let mut item = BatchItem::new("set");
         item.path = Some(path.into());
-        item.props = Some(Props::new().with("align", align));
+        item.props = Some(Props::new().with(litchi_ops::Key::wire("align"), align));
         item
     };
     let commands = || {
@@ -300,8 +322,14 @@ fn alignment_batches_keep_error_indices_and_sequential_queries() {
     assert_eq!(align(best.file(), "/body/p[3]"), "center");
     let sequential = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"align"=>"right"})?;
-            edit.set(query("p[align=right]"), props! {"align"=>"justify"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align")=>"right"},
+            )?;
+            edit.set(
+                query("p[align=right]"),
+                props! {litchi_ops::Key::wire("align")=>"justify"},
+            )
         })
         .unwrap();
     assert_eq!(align(sequential.file(), "/body/p[1]"), "justify");
@@ -319,7 +347,10 @@ fn changed_alignment_retains_origin_for_atomic_save() {
     std::fs::write(&path, INPUT).unwrap();
     litchi_ops::open(&path)
         .unwrap()
-        .set("/body/p[2]", props! {"align"=>"justify"})
+        .set(
+            "/body/p[2]",
+            props! {litchi_ops::Key::wire("align")=>"justify"},
+        )
         .unwrap()
         .save()
         .unwrap();

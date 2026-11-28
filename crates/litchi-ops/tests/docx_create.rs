@@ -137,24 +137,33 @@ fn create_is_deterministic_and_debug_redacts_metadata() {
 fn created_docx_remains_a_normal_editable_owner() {
     let original = create(FileFormat::Docx).expect("create DOCX");
     let first = original
-        .add("/body", NewNode::new("paragraph").prop("text", "First"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "First"),
+        )
         .expect("add first paragraph")
         .into_file();
     let second = first
-        .add("/body", NewNode::new("paragraph").prop("text", "Second"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Second"),
+        )
         .expect("add second paragraph")
         .into_file();
     let with_run = second
         .add(
             "/body/p[1]",
-            NewNode::new("run")
-                .prop("text", " suffix")
+            NewNode::wire("run")
+                .prop(litchi_ops::Key::wire("text"), " suffix")
                 .at(Placement::End),
         )
         .expect("add run")
         .into_file();
     let set = with_run
-        .set("/body/p[1]", props! { "text" => "Revised" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "Revised" },
+        )
         .expect("set paragraph text");
     let moved = set
         .move_to("/body/p[1]", Placement::End)

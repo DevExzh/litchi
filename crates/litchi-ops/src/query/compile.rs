@@ -166,7 +166,7 @@ pub(crate) fn native_key<K: ElementKind>(spec: &ElementSpec<K>, name: &str) -> b
                 .iter()
                 .any(|prop| prop.raw && prop.name.eq_ignore_ascii_case(name))
             || K::VOCABULARY
-                .canonical(spec.name)
+                .canonical(spec.name())
                 .and_then(|canonical| K::VOCABULARY.rule(canonical))
                 .and_then(|rule| rule.identity(name))
                 .is_some_and(|identity| identity.is_native()))
@@ -958,8 +958,8 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             return Ok((TargetKey::Type, Target::Type(test(None))));
         }
         for gap in N::SPEC.gaps {
-            if let Subject::Property { element, key } = gap.subject {
-                if element == spec.name && key.eq_ignore_ascii_case(name) {
+            if let Subject::PropertyWire { element, key } = gap.subject {
+                if element == spec.name() && key.eq_ignore_ascii_case(name) {
                     return Err(gap.error().with_format(N::FORMAT));
                 }
             }
@@ -1008,9 +1008,9 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         }
         if !any {
             for gap in N::SPEC.gaps {
-                if let Subject::Property { element, key } = gap.subject {
+                if let Subject::PropertyWire { element, key } = gap.subject {
                     if key == "alt"
-                        && ordinals(kinds).any(|ordinal| self.spec(ordinal).name == element)
+                        && ordinals(kinds).any(|ordinal| self.spec(ordinal).name() == element)
                     {
                         return Err(gap.error().with_format(N::FORMAT));
                     }

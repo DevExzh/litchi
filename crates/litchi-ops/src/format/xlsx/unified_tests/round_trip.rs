@@ -77,7 +77,7 @@ fn walk(
     round_trip(file, node, origin, tally);
     let limit = match depth {
         0 | 1 => CHILDREN,
-        2 if node.kind() == "row" && position < ROWS_WITH_CELLS => CELLS,
+        2 if node.kind() == crate::vocab::ElementKind::Row && position < ROWS_WITH_CELLS => CELLS,
         _ => return,
     };
     for (index, child) in node.children().take(limit).enumerate() {

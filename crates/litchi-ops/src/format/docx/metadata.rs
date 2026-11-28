@@ -35,7 +35,7 @@ impl Docx {
                 Code::UnsupportedProperty,
                 "the format cannot store this metadata field",
             )
-            .with_property(key)
+            .with_property_wire(key)
             .with_format(FileFormat::Docx));
         }
         let package = if self.signature() == crate::format::signature::Signature::RemovalAuthorized

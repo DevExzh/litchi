@@ -118,18 +118,18 @@ pub(super) fn layout_name(outline: &Outline) -> Option<String> {
 fn parse_layout(value: &str) -> Result<Layout> {
     Layout::parse(value).ok_or_else(|| {
         error(Code::InvalidValue, "unknown SmartArt layout")
-            .with_property("layout")
+            .with_property_wire("layout")
             .with_suggestion("use list, process, cycle, hierarchy, pyramid, matrix or venn")
     })
 }
 
 fn parse_outline(layout: Layout, value: &str) -> Result<Spec> {
     let spec = Spec::parse_outline(layout, value, &Limits::default())
-        .map_err(|error| leaf_error(Code::InvalidValue, error).with_property("text"))?;
+        .map_err(|error| leaf_error(Code::InvalidValue, error).with_property_wire("text"))?;
     if spec.nodes().is_empty() {
         return Err(
             error(Code::InvalidValue, "the SmartArt outline has no nodes")
-                .with_property("text")
+                .with_property_wire("text")
                 .with_suggestion("give one node per line, children indented by a tab"),
         );
     }
@@ -438,14 +438,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = SMARTART_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a SmartArt property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
@@ -486,7 +486,7 @@ impl Pptx {
         }
         let outline = outline.ok_or_else(|| {
             error(Code::MissingProperty, "a SmartArt needs its outline")
-                .with_property("text")
+                .with_property_wire("text")
                 .with_suggestion("text=\"Plan\\nBuild\\n\\tTest\\nShip\"")
         })?;
         let spec = parse_outline(layout, &outline)?;
@@ -574,7 +574,7 @@ impl Pptx {
         for (key, scalar) in node.props().iter() {
             let (_, entry) = NODE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Add, scalar, |setter, scalar| {
                 match setter {
                     NodeSetter::Text => {
@@ -591,7 +591,8 @@ impl Pptx {
             })?;
         }
         let value = value.ok_or_else(|| {
-            error(Code::MissingProperty, "a SmartArt node needs its text").with_property("text")
+            error(Code::MissingProperty, "a SmartArt node needs its text")
+                .with_property_wire("text")
         })?;
         let commit = self.change_smartart(
             &tree,
@@ -662,7 +663,7 @@ impl Pptx {
                 for (key, scalar) in props.iter() {
                     let (_, entry) = NODE_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     entry.prepare(Operation::Set, scalar, |setter, scalar| {
                         charge(&scalar)?;
                         match setter {
@@ -682,7 +683,7 @@ impl Pptx {
                 for (key, scalar) in props.iter() {
                     let (_, entry) = SMARTART_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     entry.prepare(Operation::Set, scalar, |setter, scalar| {
                         charge(&scalar)?;
                         match setter {

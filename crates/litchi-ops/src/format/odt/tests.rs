@@ -202,14 +202,21 @@ mod unified {
     fn root_body_and_paragraphs_resolve() {
         let file = open_fixture("odf/corpus/writer-paragraph-styles.odt");
         let root = file.root().expect("root");
-        assert_eq!(root.kind(), "document");
+        assert_eq!(root.kind(), crate::vocab::ElementKind::Document);
         let kinds: Vec<_> = root
             .children()
             .map(|child| child.expect("child").kind())
             .collect();
-        assert_eq!(kinds, ["body", "styles", "metadata"]);
+        assert_eq!(
+            kinds,
+            [
+                crate::vocab::ElementKind::Body,
+                crate::vocab::ElementKind::Styles,
+                crate::vocab::ElementKind::Metadata
+            ]
+        );
         let paragraph = file.get("/body/p[1]").expect("first paragraph");
-        assert_eq!(paragraph.kind(), "paragraph");
+        assert_eq!(paragraph.kind(), crate::vocab::ElementKind::Paragraph);
         assert_eq!(paragraph.path().to_string(), "/body/p[1]");
         let leaf = litchi_odt::Package::from_bytes(
             &std::fs::read(fixture("odf/corpus/writer-paragraph-styles.odt")).unwrap(),
@@ -258,9 +265,9 @@ mod unified {
     fn tables_rows_cells_and_styles() {
         let file = open_fixture("odf/corpus/writer-table.odt");
         let table = file.get("/body/tbl[1]").expect("table");
-        assert_eq!(table.kind(), "table");
+        assert_eq!(table.kind(), crate::vocab::ElementKind::Table);
         let cell = file.get("/body/tbl[1]/tr[1]/tc[1]").expect("cell");
-        assert_eq!(cell.kind(), "cell");
+        assert_eq!(cell.kind(), crate::vocab::ElementKind::Cell);
         let cells = file.query("tc").unwrap().count();
         assert!(cells > 0);
         let styles = file.get("/styles").expect("styles");
@@ -271,7 +278,10 @@ mod unified {
             .expect("style");
         let path = first.path().to_string();
         assert!(path.starts_with("/styles/"), "{path}");
-        assert_eq!(file.get(path.as_str()).unwrap().kind(), "style");
+        assert_eq!(
+            file.get(path.as_str()).unwrap().kind(),
+            crate::vocab::ElementKind::Style
+        );
     }
 
     #[test]

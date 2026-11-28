@@ -76,6 +76,7 @@
 
 mod arg;
 mod bounds;
+mod build;
 mod cache;
 pub(crate) mod compile;
 #[cfg(any(test, feature = "test-support"))]
@@ -88,6 +89,7 @@ mod tests;
 pub(crate) mod walk;
 
 pub use arg::{IntoQuery, QueryArg};
+pub use build::Selector;
 pub use litchi_core::selector::Query;
 pub use matches::Matches;
 pub use plan::{Diagnostic, DiagnosticKind, Plan};

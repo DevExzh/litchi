@@ -307,7 +307,7 @@ impl Run {
         let Ok(parent) = crate::path::resolve::get(&Nav::<Keynote>::new(&self.base), parent) else {
             return Ok(None);
         };
-        let kind = node.kind().to_ascii_lowercase();
+        let kind = node.kind_name().to_ascii_lowercase();
         match (parent.item().type_name(), kind.as_str()) {
             ("presentation", "slide") if self.pending.is_empty() => {
                 let structural = !self.slides.is_empty();

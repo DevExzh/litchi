@@ -158,7 +158,7 @@ fn text_value(text: &str) -> Result<String> {
         return Err(
             Error::new(Code::InvalidValue, "the XLS cell text is too long")
                 .with_format(FileFormat::Xls)
-                .with_property("value"),
+                .with_property_wire("value"),
         );
     }
     Ok(text.to_owned())
@@ -171,7 +171,7 @@ fn refuse_formula(stored: Option<bool>) -> Result<()> {
             "importing over an XLS formula cell requires formula-cache or formula-token editing",
         )
         .with_format(FileFormat::Xls)
-        .with_property("value"));
+        .with_property_wire("value"));
     }
     Ok(())
 }

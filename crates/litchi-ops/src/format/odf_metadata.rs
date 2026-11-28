@@ -94,7 +94,7 @@ pub(crate) fn field(key: &str, format: FileFormat) -> Result<Field> {
             "use title, subject, description, author, lastModifiedBy, language or keywords",
         )
     }
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format))
 }
 
@@ -135,10 +135,10 @@ pub(crate) fn stage<P: Owner>(
                     "the keywords take a list, or text separated by ';' or ','",
                 )
                 .with_format(format)
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
             })?;
             edit.set_keywords(&keywords)
-                .map_err(|error| staging(error, format).with_property(name.to_owned()))?;
+                .map_err(|error| staging(error, format).with_property_wire(name.to_owned()))?;
             continue;
         }
         let value = match value {
@@ -146,11 +146,11 @@ pub(crate) fn stage<P: Owner>(
             other => Some(other.as_text().ok_or_else(|| {
                 Error::new(Code::InvalidValue, "a metadata value must be text or null")
                     .with_format(format)
-                    .with_property(name.to_owned())
+                    .with_property_wire(name.to_owned())
             })?),
         };
         edit.set(field, value)
-            .map_err(|error| staging(error, format).with_property(name.to_owned()))?;
+            .map_err(|error| staging(error, format).with_property_wire(name.to_owned()))?;
     }
     Ok(())
 }

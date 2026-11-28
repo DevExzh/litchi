@@ -474,7 +474,7 @@ const fn xls_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedProperty,
         follow_up,
         reason,

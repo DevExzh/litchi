@@ -68,14 +68,14 @@ static CELL_TYPE: Tokens = Tokens::new(
 const SPACING: LengthSpec = LengthSpec::new(LengthContext::Extent, LengthStyle::Points);
 
 static CHART_GAP: GapSpec = GapSpec {
-    subject: Subject::Element("chart"),
+    subject: Subject::ElementWire("chart"),
     code: Code::UnsupportedCapability,
     follow_up: "not supported yet",
     reason: "the fake leaf has no chart reader",
 };
 
 static PIVOT_GAP: GapSpec = GapSpec {
-    subject: Subject::Element("pivottable"),
+    subject: Subject::ElementWire("pivottable"),
     code: Code::UnsupportedCapability,
     follow_up: "not supported yet",
     reason: "the fake leaf has no pivot-table reader",
@@ -185,7 +185,7 @@ const fn element<K: Copy>(
 ) -> ElementSpec<K> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -342,7 +342,7 @@ pub(crate) static WORD_SPEC: FormatSpec<WordKind> = {
             ),
         ],
         gaps: &[GapSpec {
-            subject: Subject::Property {
+            subject: Subject::PropertyWire {
                 element: "run",
                 key: "highlight",
             },
@@ -474,7 +474,7 @@ pub(crate) static SLIDE_SPEC: FormatSpec<SlideKind> = {
             element(Notes, "notes", &["notes"], &[Slide], &[Paragraph], &[]),
         ],
         gaps: &[GapSpec {
-            subject: Subject::Property {
+            subject: Subject::PropertyWire {
                 element: "group",
                 key: "alt",
             },
@@ -742,7 +742,7 @@ impl<K: FakeKind> Item<K> {
         else {
             panic!(
                 "the fake `{}` kind has no `{key}` property",
-                spec(self.kind).name
+                spec(self.kind).name()
             );
         };
         self.values[index] = Some(value.into());
@@ -1079,7 +1079,7 @@ impl<'d, K: FakeKind> Inspect<'d> for &Nav<'d, K> {
 
     fn type_name(&self, node: &Node<'d, K>) -> &'static str {
         match node {
-            Node::Item { item, .. } => item.flavour.unwrap_or(spec(item.kind).name),
+            Node::Item { item, .. } => item.flavour.unwrap_or(spec(item.kind).name()),
             Node::Row { .. } => "row",
         }
     }

@@ -105,32 +105,40 @@ fn reopen(bytes: Vec<u8>, eager: bool) -> File {
 fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
     if kind == "paragraph" {
         return match key {
-            "text" => Props::new().with(key, "added paragraph"),
+            "text" => Props::new().with(litchi_ops::Key::wire(key), "added paragraph"),
             // `styleId` and `styleName` write the style too.
-            "style" | "styleId" | "styleName" => Props::new().with(key, "Title"),
-            "align" => Props::new().with(key, "right"),
-            "spaceBefore" | "spaceAfter" => Props::new().with(key, Length::from_points(6)),
-            "lineSpacing" => Props::new().with(key, "1.15x"),
-            "lineRule" => Props::new().with(key, "exact"),
-            "spaceBeforeLines" | "spaceAfterLines" => Props::new().with(key, 1),
-            "spaceBeforeAuto" | "spaceAfterAuto" => Props::new().with(key, true),
+            "style" | "styleId" | "styleName" => {
+                Props::new().with(litchi_ops::Key::wire(key), "Title")
+            },
+            "align" => Props::new().with(litchi_ops::Key::wire(key), "right"),
+            "spaceBefore" | "spaceAfter" => {
+                Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6))
+            },
+            "lineSpacing" => Props::new().with(litchi_ops::Key::wire(key), "1.15x"),
+            "lineRule" => Props::new().with(litchi_ops::Key::wire(key), "exact"),
+            "spaceBeforeLines" | "spaceAfterLines" => {
+                Props::new().with(litchi_ops::Key::wire(key), 1)
+            },
+            "spaceBeforeAuto" | "spaceAfterAuto" => {
+                Props::new().with(litchi_ops::Key::wire(key), true)
+            },
             "firstLineIndent" | "hangingIndent" | "indent" | "rightIndent" => {
-                Props::new().with(key, Length::from_points(1))
+                Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
             },
             "firstLineChars" | "hangingChars" | "leftChars" | "rightChars" => {
-                Props::new().with(key, 1)
+                Props::new().with(litchi_ops::Key::wire(key), 1)
             },
             "keepNext" | "keepLines" | "pageBreakBefore" | "widowControl" => {
-                Props::new().with(key, true)
+                Props::new().with(litchi_ops::Key::wire(key), true)
             },
-            "direction" => Props::new().with(key, "rtl"),
-            "contextualSpacing" => Props::new().with(key, true),
-            "numId" => Props::new().with(key, "9"),
-            "numLevel" => Props::new().with(key, "1"),
-            "outlineLvl" => Props::new().with(key, 1),
+            "direction" => Props::new().with(litchi_ops::Key::wire(key), "rtl"),
+            "contextualSpacing" => Props::new().with(litchi_ops::Key::wire(key), true),
+            "numId" => Props::new().with(litchi_ops::Key::wire(key), "9"),
+            "numLevel" => Props::new().with(litchi_ops::Key::wire(key), "1"),
+            "outlineLvl" => Props::new().with(litchi_ops::Key::wire(key), 1),
             // A new paragraph joins a new list.
-            "listStyle" => Props::new().with(key, "bullet"),
-            "start" => Props::new().with(key, 3),
+            "listStyle" => Props::new().with(litchi_ops::Key::wire(key), "bullet"),
+            "start" => Props::new().with(litchi_ops::Key::wire(key), 3),
             _ if INITIAL_RUN_KEYS.contains(&key) => sample_run_props(key),
             _ => panic!("unhandled advertised DOCX paragraph add property {key}"),
         };
@@ -144,25 +152,33 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
 
 fn sample_run_props(key: &'static str) -> Props<'static> {
     match key {
-        "text" => Props::new().with(key, "added run"),
+        "text" => Props::new().with(litchi_ops::Key::wire(key), "added run"),
         "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
-            Props::new().with(key, "Arial")
+            Props::new().with(litchi_ops::Key::wire(key), "Arial")
         },
         "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" => {
-            Props::new().with(key, "minorAscii")
+            Props::new().with(litchi_ops::Key::wire(key), "minorAscii")
         },
-        "font.hint" => Props::new().with(key, "default"),
-        "lang.latin" | "lang.ea" | "lang.cs" => Props::new().with(key, "en-US"),
-        "size" | "size.cs" => Props::new().with(key, Length::from_points(14)),
+        "font.hint" => Props::new().with(litchi_ops::Key::wire(key), "default"),
+        "lang.latin" | "lang.ea" | "lang.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), "en-US")
+        },
+        "size" | "size.cs" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(14))
+        },
         "bold" | "italic" | "bold.cs" | "italic.cs" | "strike" | "caps" | "smallcaps"
         | "dstrike" | "vanish" | "outline" | "shadow" | "emboss" | "imprint" | "noproof"
-        | "superscript" | "subscript" => Props::new().with(key, true),
-        "color" | "underline.color" => Props::new().with(key, Color::rgb(0x1F, 0x4E, 0x79)),
-        "underline" => Props::new().with(key, "single"),
-        "highlight" => Props::new().with(key, "yellow"),
-        "direction" => Props::new().with(key, "rtl"),
-        "position" | "charSpacing" => Props::new().with(key, Length::from_points(1)),
-        "rStyle" => Props::new().with(key, "Emphasis"),
+        | "superscript" | "subscript" => Props::new().with(litchi_ops::Key::wire(key), true),
+        "color" | "underline.color" => {
+            Props::new().with(litchi_ops::Key::wire(key), Color::rgb(0x1F, 0x4E, 0x79))
+        },
+        "underline" => Props::new().with(litchi_ops::Key::wire(key), "single"),
+        "highlight" => Props::new().with(litchi_ops::Key::wire(key), "yellow"),
+        "direction" => Props::new().with(litchi_ops::Key::wire(key), "rtl"),
+        "position" | "charSpacing" => {
+            Props::new().with(litchi_ops::Key::wire(key), Length::from_points(1))
+        },
+        "rStyle" => Props::new().with(litchi_ops::Key::wire(key), "Emphasis"),
         _ => panic!("unhandled advertised DOCX run add property {key}"),
     }
 }
@@ -221,11 +237,11 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
 fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
     let capabilities = Capabilities::of(FileFormat::Docx);
     let paragraph = capabilities
-        .element("paragraph")
+        .element(litchi_ops::ElementKind::Paragraph)
         .expect("DOCX paragraph capability");
     for key in INITIAL_RUN_KEYS {
         let property = paragraph
-            .property(key)
+            .property(litchi_ops::Key::wire(*key))
             .unwrap_or_else(|| panic!("missing paragraph add-only property {key}"));
         assert!(property.add(), "paragraph {key} is not add-capable");
         assert!(!property.get(), "paragraph {key} leaked into get");
@@ -237,7 +253,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
     for (mode, open, eager) in openers {
         for (kind, parent) in [("paragraph", "/body"), ("run", "/body/p[1]")] {
             let element = capabilities
-                .element(kind)
+                .element_named(kind)
                 .unwrap_or_else(|| panic!("missing DOCX {kind} capability"));
             let addable: Vec<_> = element
                 .properties()
@@ -250,7 +266,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
                 let added = original
                     .add(
                         parent,
-                        NewNode::new(kind)
+                        NewNode::wire(kind)
                             .with_props(sample_props(kind, key))
                             .unwrap_or_else(|error| panic!("{mode} {kind} {key}: {error}")),
                     )

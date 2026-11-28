@@ -222,7 +222,7 @@ fn cell_only_walks_match_the_phased_sheet_walk() {
             .query("cell, row, col, mergeCell")
             .expect("query")
             .map(|node| describe(node.expect("node")))
-            .filter(|(kind, ..)| *kind == "cell")
+            .filter(|(kind, ..)| *kind == crate::vocab::ElementKind::Cell)
             .collect();
         assert!(!direct.is_empty(), "{name}: no cells");
         assert_eq!(direct, phased, "{name}");

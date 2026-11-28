@@ -655,13 +655,13 @@ impl Docx {
         for (key, value) in node.props().iter() {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
                     Code::InvalidArgument,
                     "a chart property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
@@ -771,7 +771,7 @@ impl Docx {
         for (key, value) in props.iter() {
             let (_, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let name = entry.spec.name;
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match setter {
@@ -795,7 +795,7 @@ impl Docx {
                         let summary = summary()?;
                         let axis = summary.axis(role).ok_or_else(|| {
                             error(Code::UnsupportedCapability, "the chart has no such axis")
-                                .with_property(name)
+                                .with_property_wire(name)
                         })?;
                         edit.axis_titles.push((axis.id, text(scalar)));
                     },
@@ -845,7 +845,7 @@ impl Docx {
                     .ok_or_else(|| error(Code::PathNotFound, "the series is missing"))?;
                 let (_, entry) = SERIES_WRITE_TABLE
                     .resolve(key.as_str())
-                    .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     match setter {
                         SeriesSetter::Name => edit.series_names.push((index, text(scalar))),
@@ -869,7 +869,7 @@ impl Docx {
                     .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
                 let (_, entry) = AXIS_WRITE_TABLE
                     .resolve(key.as_str())
-                    .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                    .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                 entry.prepare(Operation::Set, value, |setter, scalar| {
                     match setter {
                         AxisSetter::Title => edit.axis_titles.push((axis.id, text(scalar))),

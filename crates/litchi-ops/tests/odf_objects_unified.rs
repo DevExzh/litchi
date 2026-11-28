@@ -97,11 +97,11 @@ mod odg {
         let file = read(FONT_WORK);
         let before = file.to_bytes().unwrap();
         let file = file
-            .set("/page[1]", props! { "name" => "Cover" })
+            .set("/page[1]", props! { litchi_ops::Key::wire("name") => "Cover" })
             .expect("page name")
             .set(
                 "/page[1]/shape[1]",
-                props! { "text" => "Hello", "name" => "Box", "x" => "2cm" },
+                props! { litchi_ops::Key::wire("text") => "Hello", litchi_ops::Key::wire("name") => "Box", litchi_ops::Key::wire("x") => "2cm" },
             )
             .expect("shape set");
         let file = reopen(&file);
@@ -116,12 +116,12 @@ mod odg {
         let producer = file
             .add(
                 "/page[1]",
-                NewNode::new("shape")
-                    .prop("x", "1cm")
-                    .prop("y", "1cm")
-                    .prop("width", "4cm")
-                    .prop("height", "2cm")
-                    .prop("text", "Producer"),
+                NewNode::wire("shape")
+                    .prop(litchi_ops::Key::wire("x"), "1cm")
+                    .prop(litchi_ops::Key::wire("y"), "1cm")
+                    .prop(litchi_ops::Key::wire("width"), "4cm")
+                    .prop(litchi_ops::Key::wire("height"), "2cm")
+                    .prop(litchi_ops::Key::wire("text"), "Producer"),
             )
             .expect("producer insert");
         let producer = reopen(&producer.file);
@@ -131,18 +131,21 @@ mod odg {
         );
         let fresh = create(FileFormat::Odg)
             .unwrap()
-            .add("/", NewNode::new("page").prop("name", "One"))
+            .add(
+                "/",
+                NewNode::wire("page").prop(litchi_ops::Key::wire("name"), "One"),
+            )
             .expect("add page")
             .file;
         let added = fresh
             .add(
                 "/page[1]",
-                NewNode::new("shape")
-                    .prop("x", "1cm")
-                    .prop("y", "1cm")
-                    .prop("width", "4cm")
-                    .prop("height", "2cm")
-                    .prop("text", "Added"),
+                NewNode::wire("shape")
+                    .prop(litchi_ops::Key::wire("x"), "1cm")
+                    .prop(litchi_ops::Key::wire("y"), "1cm")
+                    .prop(litchi_ops::Key::wire("width"), "4cm")
+                    .prop(litchi_ops::Key::wire("height"), "2cm")
+                    .prop(litchi_ops::Key::wire("text"), "Added"),
             )
             .expect("add shape");
         assert_eq!(added.path.to_string(), "/page[1]/shape[1]");
@@ -151,7 +154,7 @@ mod odg {
         let fresh = fresh
             .set(
                 "/page[1]/shape[1]",
-                props! { "text" => "Changed", "width" => "6cm" },
+                props! { litchi_ops::Key::wire("text") => "Changed", litchi_ops::Key::wire("width") => "6cm" },
             )
             .expect("set added shape");
         let fresh = reopen(&fresh);
@@ -169,7 +172,10 @@ mod odg {
             Some("0")
         );
         let fresh = fresh
-            .add("/", NewNode::new("page").prop("name", "Two"))
+            .add(
+                "/",
+                NewNode::wire("page").prop(litchi_ops::Key::wire("name"), "Two"),
+            )
             .expect("add page")
             .file;
         assert_eq!(
@@ -192,8 +198,8 @@ mod odg {
         let added = file
             .add(
                 "/",
-                NewNode::new("page")
-                    .prop("name", "first")
+                NewNode::wire("page")
+                    .prop(litchi_ops::Key::wire("name"), "first")
                     .at(litchi_ops::Placement::Start),
             )
             .expect("insert page");
@@ -211,12 +217,12 @@ mod odg {
         let added = file
             .add(
                 "/page[2]",
-                NewNode::new("shape")
-                    .prop("x", "1cm")
-                    .prop("y", "1cm")
-                    .prop("width", "2cm")
-                    .prop("height", "2cm")
-                    .prop("text", "Front")
+                NewNode::wire("shape")
+                    .prop(litchi_ops::Key::wire("x"), "1cm")
+                    .prop(litchi_ops::Key::wire("y"), "1cm")
+                    .prop(litchi_ops::Key::wire("width"), "2cm")
+                    .prop(litchi_ops::Key::wire("height"), "2cm")
+                    .prop(litchi_ops::Key::wire("text"), "Front")
                     .at(litchi_ops::Placement::Start),
             )
             .expect("insert shape first");
@@ -282,7 +288,10 @@ mod odg {
     fn drawing_with_shapes(count: usize) -> File {
         let mut file = create(FileFormat::Odg)
             .unwrap()
-            .add("/", NewNode::new("page").prop("name", "One"))
+            .add(
+                "/",
+                NewNode::wire("page").prop(litchi_ops::Key::wire("name"), "One"),
+            )
             .unwrap()
             .file;
         file = file
@@ -290,13 +299,13 @@ mod odg {
                 for index in 0..count {
                     tx.add(
                         "/page[1]",
-                        NewNode::new("shape")
-                            .prop("x", "1cm")
-                            .prop("y", "1cm")
-                            .prop("width", "2cm")
-                            .prop("height", "1cm")
-                            .prop("text", format!("s{index}").as_str())
-                            .prop("name", format!("n{index}").as_str()),
+                        NewNode::wire("shape")
+                            .prop(litchi_ops::Key::wire("x"), "1cm")
+                            .prop(litchi_ops::Key::wire("y"), "1cm")
+                            .prop(litchi_ops::Key::wire("width"), "2cm")
+                            .prop(litchi_ops::Key::wire("height"), "1cm")
+                            .prop(litchi_ops::Key::wire("text"), format!("s{index}").as_str())
+                            .prop(litchi_ops::Key::wire("name"), format!("n{index}").as_str()),
                     )?;
                 }
                 Ok(())
@@ -315,15 +324,15 @@ mod odg {
                 for index in 1..=6 {
                     tx.set(
                         format!("/page[1]/shape[{index}]").as_str(),
-                        props! { "text" => format!("t{index}").as_str() },
+                        props! { litchi_ops::Key::wire("text") => format!("t{index}").as_str() },
                     )?;
                 }
                 // Another property family of an already-written shape.
                 tx.set(
                     "/page[1]/shape[1]",
-                    props! { "name" => "First", "x" => "3cm" },
+                    props! { litchi_ops::Key::wire("name") => "First", litchi_ops::Key::wire("x") => "3cm" },
                 )?;
-                tx.set("/page[1]", props! { "name" => "Renamed" })?;
+                tx.set("/page[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })?;
                 Ok(())
             })
             .unwrap();
@@ -347,10 +356,10 @@ mod odg {
         // name-addressed set each see the published result.
         let commit = file
             .edit(|tx| {
-                tx.set("/page[1]/shape[1]", props! { "text" => "a", "x" => "4cm" })?;
-                tx.set("/page[1]/shape[1]", props! { "width" => "5cm" })?;
-                tx.set("/page[1]/shape[1]", props! { "text" => "b" })?;
-                tx.set("/page[One]/shape[2]", props! { "text" => "c" })?;
+                tx.set("/page[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "a", litchi_ops::Key::wire("x") => "4cm" })?;
+                tx.set("/page[1]/shape[1]", props! { litchi_ops::Key::wire("width") => "5cm" })?;
+                tx.set("/page[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "b" })?;
+                tx.set("/page[One]/shape[2]", props! { litchi_ops::Key::wire("text") => "c" })?;
                 Ok(())
             })
             .unwrap();
@@ -371,8 +380,14 @@ mod odg {
         let before = file.to_bytes().unwrap();
         let error = file
             .edit(|tx| {
-                tx.set("/page[1]/shape[1]", props! { "text" => "ok" })?;
-                tx.set("/page[1]/shape[99]", props! { "text" => "missing" })?;
+                tx.set(
+                    "/page[1]/shape[1]",
+                    props! { litchi_ops::Key::wire("text") => "ok" },
+                )?;
+                tx.set(
+                    "/page[1]/shape[99]",
+                    props! { litchi_ops::Key::wire("text") => "missing" },
+                )?;
                 Ok(())
             })
             .unwrap_err();
@@ -385,7 +400,7 @@ mod odg {
         let file = read(THREE_PAGES)
             .set(
                 "/metadata",
-                props! { "title" => "Drawn", "author" => "Ann", "keywords" => "a, b" },
+                props! { litchi_ops::Key::wire("title") => "Drawn", litchi_ops::Key::wire("author") => "Ann", litchi_ops::Key::wire("keywords") => "a, b" },
             )
             .expect("metadata");
         let file = reopen(&file);
@@ -394,7 +409,10 @@ mod odg {
         assert_eq!(prop(&file, "/", "title").as_deref(), Some("Drawn"));
         assert_eq!(prop(&file, "/", "author").as_deref(), Some("Ann"));
         let error = file
-            .set("/metadata", props! { "created" => "2020-01-01" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("created") => "2020-01-01" },
+            )
             .expect_err("dates are producer-maintained");
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -403,7 +421,12 @@ mod odg {
     fn unchanged_values_are_exact_no_ops() {
         let file = read(THREE_PAGES);
         let before = file.to_bytes().unwrap();
-        let file = file.set("/page[2]", props! { "name" => "page2" }).unwrap();
+        let file = file
+            .set(
+                "/page[2]",
+                props! { litchi_ops::Key::wire("name") => "page2" },
+            )
+            .unwrap();
         assert_eq!(file.to_bytes().unwrap(), before);
     }
 
@@ -411,11 +434,17 @@ mod odg {
     fn refusals_are_typed() {
         let file = read(THREE_PAGES);
         let error = file
-            .set("/page[1]/layer[1]", props! { "name" => "x" })
+            .set(
+                "/page[1]/layer[1]",
+                props! { litchi_ops::Key::wire("name") => "x" },
+            )
             .expect_err("layers are read-only");
         assert_eq!(error.format(), Some(FileFormat::Odg));
         let error = file
-            .set("/page[1]/shape[1]", props! { "shapeType" => "ellipse" })
+            .set(
+                "/page[1]/shape[1]",
+                props! { litchi_ops::Key::wire("shapeType") => "ellipse" },
+            )
             .expect_err("read-only");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file.get("/slide[1]").expect_err("no slides");
@@ -429,13 +458,19 @@ mod odg {
         let file = create(FileFormat::Odg).expect("create");
         assert_eq!(file.format(), Some(FileFormat::Odg));
         let file = file
-            .add("/", NewNode::new("page").prop("name", "First"))
+            .add(
+                "/",
+                NewNode::wire("page").prop(litchi_ops::Key::wire("name"), "First"),
+            )
             .expect("add page")
             .file;
         file.save_as(&path).expect("save");
         let reopened = open(&path).expect("reopen");
         let file = reopened
-            .set("/page[1]", props! { "name" => "Named" })
+            .set(
+                "/page[1]",
+                props! { litchi_ops::Key::wire("name") => "Named" },
+            )
             .expect("set");
         file.save().expect("save in place");
         assert_eq!(
@@ -486,7 +521,10 @@ mod odc {
     fn renames_axes_and_removes_series() {
         let file = read(CHART);
         let file = file
-            .set("/axis[1]", props! { "name" => "horizontal" })
+            .set(
+                "/axis[1]",
+                props! { litchi_ops::Key::wire("name") => "horizontal" },
+            )
             .expect("rename axis");
         let file = reopen(&file);
         assert_eq!(
@@ -499,14 +537,17 @@ mod odc {
         let error = file.remove("/series[1]").expect_err("lossy typed edit");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .set("/", props! { "title" => "x" })
+            .set("/", props! { litchi_ops::Key::wire("title") => "x" })
             .expect_err("producer chart title");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let file = file
-            .set("/", props! { "chartType" => "bar" })
+            .set("/", props! { litchi_ops::Key::wire("chartType") => "bar" })
             .expect("chart class");
         let file = file
-            .set("/series[1]", props! { "chartType" => "chart:line" })
+            .set(
+                "/series[1]",
+                props! { litchi_ops::Key::wire("chartType") => "chart:line" },
+            )
             .expect("series class");
         let file = reopen(&file);
         assert_eq!(prop(&file, "/", "chartType").as_deref(), Some("chart:bar"));
@@ -515,7 +556,10 @@ mod odc {
             Some("chart:line")
         );
         let unchanged = file
-            .set("/", props! { "chartType" => "chart:bar" })
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("chartType") => "chart:bar" },
+            )
             .expect("no-op");
         assert_eq!(unchanged.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
@@ -526,16 +570,16 @@ mod odc {
         let file = file
             .set(
                 "/",
-                props! { "title" => "Sales", "subtitle" => "FY", "chartType" => "bar" },
+                props! { litchi_ops::Key::wire("title") => "Sales", litchi_ops::Key::wire("subtitle") => "FY", litchi_ops::Key::wire("chartType") => "bar" },
             )
             .expect("chart props");
         let added = file
             .add(
                 "/",
-                NewNode::new("axis")
-                    .prop("dimension", "x")
-                    .prop("name", "primary-x")
-                    .prop("categories", "local-table.A2:A5"),
+                NewNode::wire("axis")
+                    .prop(litchi_ops::Key::wire("dimension"), "x")
+                    .prop(litchi_ops::Key::wire("name"), "primary-x")
+                    .prop(litchi_ops::Key::wire("categories"), "local-table.A2:A5"),
             )
             .expect("add x axis");
         assert_eq!(added.path.to_string(), "/axis[1]");
@@ -543,20 +587,20 @@ mod odc {
             .file
             .add(
                 "/",
-                NewNode::new("axis")
-                    .prop("dimension", "y")
-                    .prop("name", "primary-y")
-                    .prop("title", "Units"),
+                NewNode::wire("axis")
+                    .prop(litchi_ops::Key::wire("dimension"), "y")
+                    .prop(litchi_ops::Key::wire("name"), "primary-y")
+                    .prop(litchi_ops::Key::wire("title"), "Units"),
             )
             .expect("add y axis");
         let added = added
             .file
             .add(
                 "/",
-                NewNode::new("series")
-                    .prop("values", "local-table.B2:B5")
-                    .prop("label", "local-table.B1")
-                    .prop("axis", "primary-y"),
+                NewNode::wire("series")
+                    .prop(litchi_ops::Key::wire("values"), "local-table.B2:B5")
+                    .prop(litchi_ops::Key::wire("label"), "local-table.B1")
+                    .prop(litchi_ops::Key::wire("axis"), "primary-y"),
             )
             .expect("add series");
         assert_eq!(added.path.to_string(), "/series[1]");
@@ -564,12 +608,12 @@ mod odc {
             .file
             .set(
                 "/series[1]",
-                props! { "values" => "local-table.C2:C5", "chartType" => "line" },
+                props! { litchi_ops::Key::wire("values") => "local-table.C2:C5", litchi_ops::Key::wire("chartType") => "line" },
             )
             .expect("series props")
-            .set("/axis[2]", props! { "title" => "Count" })
+            .set("/axis[2]", props! { litchi_ops::Key::wire("title") => "Count" })
             .expect("axis title")
-            .set("/", props! { "width" => "12cm", "height" => "8cm" })
+            .set("/", props! { litchi_ops::Key::wire("width") => "12cm", litchi_ops::Key::wire("height") => "8cm" })
             .expect("chart size");
         let file = reopen(&file);
         assert_eq!(text(&file, "/").as_deref(), Some("Sales"));
@@ -591,7 +635,10 @@ mod odc {
             Some("local-table.A2:A5")
         );
         let file = file
-            .set("/", props! { "title" => litchi_ops::PropValue::Null })
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("title") => litchi_ops::PropValue::Null },
+            )
             .expect("clear");
         assert_eq!(prop(&reopen(&file), "/", "title"), None);
         let file = file.remove("/series[1]").expect("remove series");
@@ -600,11 +647,17 @@ mod odc {
             Some("0")
         );
         let error = file
-            .set("/", props! { "chartType" => "pyramid" })
+            .set(
+                "/",
+                props! { litchi_ops::Key::wire("chartType") => "pyramid" },
+            )
             .expect_err("unknown type");
         assert_eq!(error.code(), Code::InvalidValue);
         let error = file
-            .add("/", NewNode::new("series").prop("label", "x"))
+            .add(
+                "/",
+                NewNode::wire("series").prop(litchi_ops::Key::wire("label"), "x"),
+            )
             .expect_err("values required");
         assert_ne!(error.code(), Code::InternalError);
     }
@@ -620,9 +673,9 @@ mod odc {
             file = file
                 .add(
                     "/",
-                    NewNode::new("series")
-                        .prop("values", values)
-                        .prop("label", label),
+                    NewNode::wire("series")
+                        .prop(litchi_ops::Key::wire("values"), values)
+                        .prop(litchi_ops::Key::wire("label"), label),
                 )
                 .expect("add series")
                 .file;
@@ -631,9 +684,9 @@ mod odc {
             file = file
                 .add(
                     "/",
-                    NewNode::new("axis")
-                        .prop("dimension", dimension)
-                        .prop("name", name),
+                    NewNode::wire("axis")
+                        .prop(litchi_ops::Key::wire("dimension"), dimension)
+                        .prop(litchi_ops::Key::wire("name"), name),
                 )
                 .expect("add axis")
                 .file;
@@ -666,7 +719,10 @@ mod odc {
         // The legend: add, set, remove.
         assert!(file.find("/legend").unwrap().is_none());
         let added = file
-            .add("/", NewNode::new("legend").prop("position", "bottom"))
+            .add(
+                "/",
+                NewNode::wire("legend").prop(litchi_ops::Key::wire("position"), "bottom"),
+            )
             .expect("add legend");
         assert_eq!(added.path.to_string(), "/legend");
         let file = reopen(&added.file);
@@ -675,18 +731,24 @@ mod odc {
             Some("bottom")
         );
         let error = file
-            .add("/", NewNode::new("legend"))
+            .add("/", NewNode::wire("legend"))
             .expect_err("one legend");
         assert_eq!(error.code(), Code::InvalidArgument);
         let file = file
-            .set("/legend", props! { "position" => "top" })
+            .set(
+                "/legend",
+                props! { litchi_ops::Key::wire("position") => "top" },
+            )
             .expect("legend position");
         assert_eq!(
             prop(&reopen(&file), "/legend", "position").as_deref(),
             Some("top")
         );
         let error = file
-            .set("/legend", props! { "position" => "left" })
+            .set(
+                "/legend",
+                props! { litchi_ops::Key::wire("position") => "left" },
+            )
             .expect_err("unknown position");
         assert_eq!(error.code(), Code::InvalidValue);
         let file = file.remove("/legend").expect("remove legend");
@@ -733,11 +795,11 @@ mod odi {
         let file = reopen(&file);
         assert_eq!(prop(&file, "/", "frameCount").as_deref(), Some("1"));
         let file = file
-            .set("/frame[1]", props! { "name" => "Logo", "title" => "Mark" })
+            .set("/frame[1]", props! { litchi_ops::Key::wire("name") => "Logo", litchi_ops::Key::wire("title") => "Mark" })
             .expect("frame")
             .set(
                 "/metadata",
-                props! { "title" => "Image title", "author" => "Ada" },
+                props! { litchi_ops::Key::wire("title") => "Image title", litchi_ops::Key::wire("author") => "Ada" },
             )
             .expect("metadata");
         let file = reopen(&file);
@@ -749,14 +811,17 @@ mod odi {
         let file = file
             .set(
                 "/frame[1]",
-                props! { "x" => "1cm", "y" => "2cm", "width" => "5cm", "height" => "3cm" },
+                props! { litchi_ops::Key::wire("x") => "1cm", litchi_ops::Key::wire("y") => "2cm", litchi_ops::Key::wire("width") => "5cm", litchi_ops::Key::wire("height") => "3cm" },
             )
             .expect("fresh geometry");
         let file = reopen(&file);
         assert_eq!(prop(&file, "/frame[1]", "width").as_deref(), Some("5cm"));
         assert_eq!(prop(&file, "/frame[1]", "y").as_deref(), Some("2cm"));
         let file = file
-            .set("/frame[1]", props! { "width" => "6cm" })
+            .set(
+                "/frame[1]",
+                props! { litchi_ops::Key::wire("width") => "6cm" },
+            )
             .expect("one geometry value");
         assert_eq!(
             prop(&reopen(&file), "/frame[1]", "width").as_deref(),
@@ -777,7 +842,7 @@ mod odi {
             .expect_err("frames are not removable");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/", litchi_ops::NewNode::new("frame"))
+            .add("/", litchi_ops::NewNode::wire("frame"))
             .expect_err("one frame");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         // The singletons move and swap only onto themselves.
@@ -848,19 +913,28 @@ mod odb {
         let added = file
             .add(
                 "/",
-                NewNode::new("query")
-                    .prop("name", "Recent")
-                    .prop("command", "SELECT * FROM \"test\""),
+                NewNode::wire("query")
+                    .prop(litchi_ops::Key::wire("name"), "Recent")
+                    .prop(litchi_ops::Key::wire("command"), "SELECT * FROM \"test\""),
             )
             .expect("add query");
         assert_eq!(added.path.to_string(), "/query[2]");
         let file = added
             .file
-            .set("/query[Recent]", props! { "command" => "SELECT 1" })
+            .set(
+                "/query[Recent]",
+                props! { litchi_ops::Key::wire("command") => "SELECT 1" },
+            )
             .expect("set command")
-            .set("/table[1]/column[2]", props! { "name" => "label" })
+            .set(
+                "/table[1]/column[2]",
+                props! { litchi_ops::Key::wire("name") => "label" },
+            )
             .expect("rename column")
-            .set("/table[1]", props! { "name" => "items" })
+            .set(
+                "/table[1]",
+                props! { litchi_ops::Key::wire("name") => "items" },
+            )
             .expect("rename table");
         let file = reopen(&file);
         assert_eq!(
@@ -875,7 +949,10 @@ mod odb {
         let file = file.remove("/query[Recent]").expect("remove query");
         assert_eq!(reopen(&file).query("query").unwrap().count(), 1);
         let error = file
-            .set("/query[1]", props! { "name" => "Renamed" })
+            .set(
+                "/query[1]",
+                props! { litchi_ops::Key::wire("name") => "Renamed" },
+            )
             .expect_err("query rename is a gap");
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -887,9 +964,12 @@ mod odb {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
-                        .prop("name", format!("q{index}").as_str())
-                        .prop("command", format!("SELECT {index}").as_str()),
+                    NewNode::wire("query")
+                        .prop(litchi_ops::Key::wire("name"), format!("q{index}").as_str())
+                        .prop(
+                            litchi_ops::Key::wire("command"),
+                            format!("SELECT {index}").as_str(),
+                        ),
                 )
                 .expect("add query")
                 .file;
@@ -945,9 +1025,12 @@ mod odb {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
-                        .prop("name", format!("q{index}").as_str())
-                        .prop("command", format!("SELECT {index}").as_str()),
+                    NewNode::wire("query")
+                        .prop(litchi_ops::Key::wire("name"), format!("q{index}").as_str())
+                        .prop(
+                            litchi_ops::Key::wire("command"),
+                            format!("SELECT {index}").as_str(),
+                        ),
                 )
                 .expect("add query")
                 .file;
@@ -957,7 +1040,7 @@ mod odb {
                 for index in 1..=3 {
                     tx.set(
                         format!("/query[{index}]").as_str(),
-                        props! { "command" => format!("SELECT {index} FROM u").as_str() },
+                        props! { litchi_ops::Key::wire("command") => format!("SELECT {index} FROM u").as_str() },
                     )?;
                 }
                 Ok(())
@@ -1018,15 +1101,21 @@ mod formula {
             .path()
             .to_string();
         let file = file
-            .set(token.as_str(), props! { "text" => "g" })
+            .set(
+                token.as_str(),
+                props! { litchi_ops::Key::wire("text") => "g" },
+            )
             .expect("token text")
-            .set("/", props! { "starmath" => "g" })
+            .set("/", props! { litchi_ops::Key::wire("starmath") => "g" })
             .expect("starmath");
         let file = reopen(&file);
         assert_eq!(text(&file, &token).as_deref(), Some("g"));
         assert_eq!(prop(&file, "/", "starmath").as_deref(), Some("g"));
         let error = file
-            .set("/element[1]", props! { "text" => "x" })
+            .set(
+                "/element[1]",
+                props! { litchi_ops::Key::wire("text") => "x" },
+            )
             .expect_err("layout elements hold no text");
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -1036,7 +1125,10 @@ mod formula {
         use litchi_ops::NewNode;
         let file = create(FileFormat::Odf).expect("create");
         let added = file
-            .add("/", NewNode::new("element").prop("tag", "mrow"))
+            .add(
+                "/",
+                NewNode::wire("element").prop(litchi_ops::Key::wire("tag"), "mrow"),
+            )
             .expect("add row");
         let row = added.path.to_string();
         let mut file = added.file;
@@ -1044,9 +1136,9 @@ mod formula {
             file = file
                 .add(
                     row.as_str(),
-                    NewNode::new("element")
-                        .prop("tag", tag)
-                        .prop("text", content),
+                    NewNode::wire("element")
+                        .prop(litchi_ops::Key::wire("tag"), tag)
+                        .prop(litchi_ops::Key::wire("text"), content),
                 )
                 .expect("add token")
                 .file;
@@ -1070,9 +1162,9 @@ mod formula {
         let added = file
             .add(
                 row.as_str(),
-                NewNode::new("element")
-                    .prop("tag", "mn")
-                    .prop("text", "2")
+                NewNode::wire("element")
+                    .prop(litchi_ops::Key::wire("tag"), "mn")
+                    .prop(litchi_ops::Key::wire("text"), "2")
                     .at(litchi_ops::Placement::Start),
             )
             .expect("add first");
@@ -1081,9 +1173,9 @@ mod formula {
             .file
             .add(
                 row.as_str(),
-                NewNode::new("element")
-                    .prop("tag", "mrow")
-                    .prop("text", "x"),
+                NewNode::wire("element")
+                    .prop(litchi_ops::Key::wire("tag"), "mrow")
+                    .prop(litchi_ops::Key::wire("text"), "x"),
             )
             .expect_err("layout text");
         assert_eq!(error.code(), Code::UnsupportedCapability);

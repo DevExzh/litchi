@@ -387,9 +387,8 @@ impl TextValues {
                         "double" => Strike::Double,
                         "none" => Strike::None,
                         _ => {
-                            return Err(
-                                error(Code::InvalidValue, "unknown strike").with_property("strike")
-                            );
+                            return Err(error(Code::InvalidValue, "unknown strike")
+                                .with_property_wire("strike"));
                         },
                     }),
                     None => None,
@@ -404,7 +403,7 @@ impl TextValues {
                         "bottom" => Anchor::Bottom,
                         _ => {
                             return Err(error(Code::InvalidValue, "unknown vertical alignment")
-                                .with_property("valign"));
+                                .with_property_wire("valign"));
                         },
                     }),
                     None => None,
@@ -420,7 +419,7 @@ impl TextValues {
                                 Code::InvalidValue,
                                 "a cell inset cannot be negative",
                             )
-                            .with_property("padding"));
+                            .with_property_wire("padding"));
                         }
                         Some(emu)
                     },
@@ -433,7 +432,7 @@ impl TextValues {
                         Code::InvalidArgument,
                         "a cell inset was assigned more than once",
                     )
-                    .with_property("padding"));
+                    .with_property_wire("padding"));
                 }
                 match setter {
                     TextSetter::Margin(margin) => self.margins[margin as usize] = Some(inset),
@@ -486,11 +485,11 @@ fn shape_fill(text: &str) -> Result<ShapeFill> {
     let color =
         crate::value::Color::parse(text, crate::value::ColorContext::Drawing).map_err(|_| {
             error(Code::InvalidValue, "a shape fill is `none` or a colour")
-                .with_property("fill")
+                .with_property_wire("fill")
                 .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
         })?;
     Ok(ShapeFill::Solid(
-        rgb(&color).map_err(|error| error.with_property("fill"))?,
+        rgb(&color).map_err(|error| error.with_property_wire("fill"))?,
     ))
 }
 
@@ -508,7 +507,7 @@ fn geometry(token: &str) -> Result<Preset> {
         })
         .ok_or_else(|| {
             let error =
-                error(Code::InvalidValue, "unknown preset geometry").with_property("geometry");
+                error(Code::InvalidValue, "unknown preset geometry").with_property_wire("geometry");
             match crate::value::suggest::nearest_keyed(
                 token,
                 Preset::ALL
@@ -531,7 +530,7 @@ fn font_size(points: f64) -> Result<u32> {
             Code::InvalidValue,
             "font size must be between 1pt and 4000pt",
         )
-        .with_property("size"));
+        .with_property_wire("size"));
     }
     Ok(hundredths as u32)
 }
@@ -558,7 +557,7 @@ fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
         return Ok(CellFill::Scheme(drawing_scheme(scheme)));
     }
     rgb(color).map(CellFill::Rgb).map_err(|error| {
-        error.with_property("fill").with_suggestion(
+        error.with_property_wire("fill").with_suggestion(
             "use a hex colour such as 1F4E79, a theme colour such as accent1, or none",
         )
     })
@@ -610,7 +609,11 @@ fn underline(token: &str) -> Result<Underline> {
         "wavy" => Underline::Wavy,
         "wavyHeavy" => Underline::WavyHeavy,
         "wavyDbl" => Underline::WavyDouble,
-        _ => return Err(error(Code::InvalidValue, "unknown underline").with_property("underline")),
+        _ => {
+            return Err(
+                error(Code::InvalidValue, "unknown underline").with_property_wire("underline")
+            );
+        },
     })
 }
 
@@ -623,7 +626,7 @@ fn alignment(token: &str) -> Result<Alignment> {
         "justLow" => Alignment::JustifiedLow,
         "dist" => Alignment::Distributed,
         "thaiDist" => Alignment::ThaiDistributed,
-        _ => return Err(error(Code::InvalidValue, "unknown alignment").with_property("align")),
+        _ => return Err(error(Code::InvalidValue, "unknown alignment").with_property_wire("align")),
     })
 }
 
@@ -656,7 +659,7 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
         let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(litchi_core::FileFormat::Pptx)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u64 << index;
         if seen & bit != 0 {
@@ -664,7 +667,7 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
                 Code::InvalidArgument,
                 "a text property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         seen |= bit;
         // OfficeCLI's `fill=none` is an explicit no-fill, not a colour.
@@ -703,7 +706,7 @@ impl Pptx {
         {
             return Err(
                 error(Code::InvalidValue, "run text cannot contain a line break")
-                    .with_property("text"),
+                    .with_property_wire("text"),
             );
         }
         let per_target = values.charge();

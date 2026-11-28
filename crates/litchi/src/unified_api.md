@@ -191,11 +191,11 @@ list of [`BatchItem`]s. A snapshot publishes through `save`, `save_as`,
 ```
 # #[cfg(feature = "docx")]
 # {
-use litchi::{FileFormat, NewNode, props};
+use litchi::{ElementKind, FileFormat, NewNode, keys, props};
 
 let file = litchi::create(FileFormat::Docx)?;
-let added = file.add("/body", NewNode::new("paragraph").prop("text", "Hello"))?;
-let file = added.file.set(&added.path, props! { "text" => "Hello, world" })?;
+let added = file.add("/body", NewNode::new(ElementKind::Paragraph).prop(keys::TEXT, "Hello"))?;
+let file = added.file.set(&added.path, props! { keys::TEXT => "Hello, world" })?;
 assert_eq!(file.text()?.trim(), "Hello, world");
 # }
 # Ok::<(), Box<dyn std::error::Error>>(())

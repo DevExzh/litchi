@@ -93,8 +93,8 @@ fn a_cross_run_match_takes_the_run_where_it_starts() {
             &file,
             "/slide[1]/shape[1]",
             Props::new()
-                .with("find", "draft two")
-                .with("replace", "final 2"),
+                .with(litchi_ops::Key::wire("find"), "draft two")
+                .with(litchi_ops::Key::wire("replace"), "final 2"),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -117,7 +117,9 @@ fn scopes_follow_the_target() {
         let (after, matched) = find(
             &file,
             "/slide[1]",
-            Props::new().with("find", "draft").with("replace", "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         )
         .unwrap();
         assert_eq!(matched, Some(2));
@@ -127,9 +129,9 @@ fn scopes_follow_the_target() {
             &file,
             "/slide[1]",
             Props::new()
-                .with("find", "draft")
-                .with("replace", "final")
-                .with("matchCase", false),
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final")
+                .with(litchi_ops::Key::wire("matchCase"), false),
         )
         .unwrap();
         assert_eq!(matched, Some(3));
@@ -138,14 +140,18 @@ fn scopes_follow_the_target() {
         let (_, matched) = find(
             &file,
             "/slide[1]/shape[1]/paragraph[1]/run[2]",
-            Props::new().with("find", "draft").with("replace", "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         )
         .unwrap();
         assert_eq!(matched, Some(0));
         let (_, matched) = find(
             &file,
             "/slide[1]/shape[1]/paragraph[1]/run[2]",
-            Props::new().with("find", "two").with("replace", "2"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "two")
+                .with(litchi_ops::Key::wire("replace"), "2"),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -161,9 +167,9 @@ fn format_properties_cover_exactly_the_replacement() {
             &file,
             "/slide[1]/shape[1]",
             Props::new()
-                .with("find", "one")
-                .with("replace", "ONE")
-                .with("italic", true),
+                .with(litchi_ops::Key::wire("find"), "one")
+                .with(litchi_ops::Key::wire("replace"), "ONE")
+                .with(litchi_ops::Key::wire("italic"), true),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -192,7 +198,9 @@ fn format_properties_cover_exactly_the_replacement() {
         let (after, matched) = find(
             &file,
             "/slide[1]/shape[1]",
-            Props::new().with("find", "draft two").with("italic", true),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft two")
+                .with(litchi_ops::Key::wire("italic"), true),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -218,13 +226,15 @@ fn zero_matches_are_an_exact_no_op() {
         let (after, matched) = find(
             &file,
             "/slide[1]",
-            Props::new().with("find", "absent").with("replace", "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         )
         .unwrap();
         assert_eq!(matched, Some(0));
         assert_eq!(after.to_bytes().unwrap(), before);
         let set = file
-            .set("/", props! { "find" => "absent", "replace" => "x" })
+            .set("/", props! { litchi_ops::Key::wire("find") => "absent", litchi_ops::Key::wire("replace") => "x" })
             .unwrap();
         assert_eq!(set.to_bytes().unwrap(), before);
     }
@@ -239,7 +249,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with("find", "draft").with("replace", "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         )
         .unwrap();
         assert_eq!(matched, Some(4));
@@ -250,7 +262,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (after, matched) = find(
             &file,
             "/slide[1]",
-            Props::new().with("find", "draft").with("replace", "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         )
         .unwrap();
         assert_eq!(matched, Some(2));
@@ -259,7 +273,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (after, matched) = find(
             &file,
             "/slide[1]/notes",
-            Props::new().with("find", "draft").with("replace", "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -269,7 +285,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (after, matched) = find(
             &file,
             cell,
-            Props::new().with("find", "raf").with("bold", true),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "raf")
+                .with(litchi_ops::Key::wire("bold"), true),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -291,7 +309,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (_, matched) = find(
             &reopened,
             "/slide[2]/table[1]",
-            Props::new().with("find", "draft").with("replace", "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         )
         .unwrap();
         assert_eq!(matched, Some(1));
@@ -299,7 +319,9 @@ fn table_cells_and_speaker_notes_are_searched() {
         let (after, matched) = find(
             &file,
             "/slide[2]",
-            Props::new().with("find", "absent").with("replace", "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         )
         .unwrap();
         assert_eq!(matched, Some(0));

@@ -344,7 +344,7 @@ fn decode_mtef(text: &str) -> Result<Vec<u8>> {
                 Code::InvalidValue,
                 "mtef is the base64 of an Equation Native stream",
             )
-            .with_property("mtef")
+            .with_property_wire("mtef")
         })
 }
 
@@ -354,14 +354,14 @@ fn input(props: &crate::Props<'_>, operation: Operation, limits: &SemanticLimits
     for (key, value) in props.iter() {
         let (index, entry) = EQUATION_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+            .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
             return Err(error(
                 Code::InvalidArgument,
                 "an equation property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry.prepare(operation, value, |setter, scalar| {
@@ -393,7 +393,7 @@ fn input(props: &crate::Props<'_>, operation: Operation, limits: &SemanticLimits
                             Code::InvalidValue,
                             "a new equation object is a MathType object (Equation.DSMT4)",
                         )
-                        .with_property("progId")
+                        .with_property_wire("progId")
                         .with_suggestion("set progId to Equation.DSMT4, or omit it"));
                     }
                     input.ole = true;
@@ -447,14 +447,14 @@ fn refuse_losses(losses: &[String], content: &Source, ole: bool) -> Result<()> {
             format!("the equation does not convert to MTEF without loss: {loss}"),
         )
         .with_format(litchi_core::FileFormat::Pptx)
-        .with_property(content.key())
+        .with_property_wire(content.key())
         .with_suggestion("write the equation as mtef")),
         Some(loss) => Err(crate::Error::new(
             Code::InvalidValue,
             format!("the LaTeX equation does not convert to OMML without loss: {loss}"),
         )
         .with_format(litchi_core::FileFormat::Pptx)
-        .with_property("latex")
+        .with_property_wire("latex")
         .with_suggestion("write the equation as omml")),
     }
 }
@@ -474,7 +474,7 @@ fn mtef_on_omml() -> crate::Error {
         Code::UnsupportedProperty,
         "an Office Math equation has no MTEF; only OLE equation objects do",
     )
-    .with_property("mtef")
+    .with_property_wire("mtef")
     .with_suggestion("write the equation as latex or omml")
 }
 
@@ -525,7 +525,7 @@ impl Pptx {
                 Code::MissingProperty,
                 "an equation needs latex, omml or mtef",
             )
-            .with_property("latex"));
+            .with_property_wire("latex"));
         };
         if input.ole && shape.is_some() {
             return Err(error(
@@ -556,7 +556,7 @@ impl Pptx {
                     Code::InvalidValue,
                     "a MathType object (Equation.DSMT4) holds MTEF 5",
                 )
-                .with_property("mtef")
+                .with_property_wire("mtef")
                 .with_suggestion("omit progId to add an Equation Editor 3.0 object"));
             }
             let source = self.editable_owner()?;
@@ -568,7 +568,7 @@ impl Pptx {
             let (written, offset) = if input.ole {
                 let written = edit
                     .add_ole_equation(slide, ole_source(content), origin, input.size)
-                    .map_err(|e| crate::Error::from(e).with_property(content.key()))?;
+                    .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
                 (written, self.slide_equations(slide)?.len())
             } else {
                 if matches!(content, Source::Mtef(_)) {
@@ -586,7 +586,7 @@ impl Pptx {
                         edit.add_equation_to_shape(slide, id, self::source(content)?)
                     },
                 }
-                .map_err(|e| crate::Error::from(e).with_property(content.key()))?;
+                .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
                 (written, 0)
             };
             refuse_losses(&written.losses, content, input.ole)?;
@@ -653,7 +653,7 @@ impl Pptx {
             } else {
                 edit.set_equation(slide, ordinal, self::source(content)?)
             }
-            .map_err(|e| crate::Error::from(e).with_property(content.key()))?;
+            .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
             if let Some(written) = &written {
                 refuse_losses(&written.losses, content, ole)?;
             }
