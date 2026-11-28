@@ -23,4 +23,4 @@ pub use codec::parse;
 pub(crate) use codec::{
     parse_page_layout_property_footnote_separators, replace_page_layout_footnote_separator,
 };
-pub use model::{Adjustment, Length, LineStyle, Percent, Separator};
+pub use model::{Adjustment, Length, LengthUnit, LineStyle, Percent, Separator};
