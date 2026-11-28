@@ -1,0 +1,147 @@
+name: Python wheels
+
+# Builds the abi3 wheels on version tags and on demand. Nothing
+# reaches PyPI unless a manual run sets `publish_to_pypi`.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_to_pypi:
+        description: 'Upload the built wheels to PyPI'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PROTOC_VERSION: '29.3'
+
+jobs:
+  linux:
+    name: wheel (linux ${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: '2_28'
+          working-directory: crates/pyo3-litchi
+          args: --release --out dist
+          # Build scripts run on the x86_64 build host, also when the
+          # wheel targets aarch64, so they need an x86_64 protoc.
+          before-script-linux: |
+            curl -sSfL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-linux-x86_64.zip"
+            if command -v unzip >/dev/null; then
+              unzip -q -o /tmp/protoc.zip -d /usr/local
+            else
+              python3 -m zipfile -e /tmp/protoc.zip /usr/local
+            fi
+            chmod +x /usr/local/bin/protoc
+            protoc --version
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux-${{ matrix.target }}
+          path: crates/pyo3-litchi/dist/*.whl
+          if-no-files-found: error
+
+  macos:
+    name: wheel (macos ${{ matrix.target }})
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: ${{ env.PROTOC_VERSION }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          working-directory: crates/pyo3-litchi
+          args: --release --out dist
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-${{ matrix.target }}
+          path: crates/pyo3-litchi/dist/*.whl
+          if-no-files-found: error
+
+  windows:
+    name: wheel (windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: ${{ env.PROTOC_VERSION }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          working-directory: crates/pyo3-litchi
+          args: --release --out dist
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows-x64
+          path: crates/pyo3-litchi/dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    name: Upload to PyPI
+    needs: [linux, macos, windows]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_to_pypi
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pypi
+    permissions:
+      # PyPI trusted publishing.
+      id-token: write
+
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

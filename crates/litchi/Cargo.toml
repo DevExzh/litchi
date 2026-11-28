@@ -6,6 +6,7 @@ description = "High-performance parser for Microsoft Office, OpenDocument, and A
 authors = ["Ryker Zhu <ryker.zhu@outlook.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/DevExzh/litchi"
+rust-version.workspace = true
 documentation = "https://docs.rs/litchi"
 readme = "../../README.md"
 keywords = ["office", "docx", "xlsx", "pptx", "parser"]
@@ -39,6 +40,10 @@ exclude = [
     ".git/*",
     ".gitignore",
 ]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -278,7 +283,7 @@ litchi-ops = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 tempfile = "3.27.0"
 tokio = { workspace = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [[example]]
 name = "docx_with_fonts"
