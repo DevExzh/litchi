@@ -1,5 +1,5 @@
 //! Markdown output: `ToMarkdown` for [`File`], its family views and the
-//! [`view::document`](crate::view::document) elements. The crate documentation's
+//! `view::document` elements. The crate documentation's
 //! "Markdown" section describes what converts and how each refusal is
 //! typed.
 //!

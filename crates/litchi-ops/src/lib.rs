@@ -38,7 +38,7 @@
 //! # Markdown
 //!
 //! With the `markdown` feature, [`File`], its document and presentation
-//! views and the document elements of [`view::document`] implement
+//! views and the document elements of `view::document` implement
 //! `litchi_markdown::ToMarkdown`, reporting this crate's typed [`Error`].
 //!
 //! ```no_run

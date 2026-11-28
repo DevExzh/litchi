@@ -1,5 +1,5 @@
 //! The low-level Markdown writer for word-processing content: the
-//! [`view::document`](crate::view::document) elements, reporting the typed
+//! `view::document` elements, reporting the typed
 //! [`Error`](crate::Error).
 //!
 //! The rendering is unchanged: every input the facade's writer accepted

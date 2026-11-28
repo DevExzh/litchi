@@ -1,5 +1,5 @@
 //! Package-aware DOCX inline projection built on typed source-order APIs,
-//! over the [`view::document`](crate::view::document) elements, reporting
+//! over the `view::document` elements, reporting
 //! the typed [`Error`].
 
 use std::collections::BTreeMap;

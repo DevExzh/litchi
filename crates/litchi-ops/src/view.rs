@@ -8,10 +8,10 @@
 //! Every format [`Family::of`](crate::Family::of) places in a family is
 //! served by that family's view.
 //!
-//! The views are the typed, family-level model of a file: [`document`]
-//! returns paragraphs, runs and tables, [`presentation`] returns slides, and
+//! The views are the typed, family-level model of a file: `document`
+//! returns paragraphs, runs and tables, `presentation` returns slides, and
 //! the workbook view lends worksheets and cells through the generic
-//! [`litchi_core::sheet`] traits ([`sheet`]). Each element keeps its
+//! [`litchi_core::sheet`] traits (`sheet`). Each element keeps its
 //! format's own value, so format-specific detail stays one match away. The
 //! node view (`File::get`, `File::query`) is the element-level model that
 //! addresses and edits individual nodes by path.
