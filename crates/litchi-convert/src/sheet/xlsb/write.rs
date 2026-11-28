@@ -431,8 +431,14 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 Reason::NotYetSupported,
             )?;
         }
-        if sheet.autofilter.is_some() {
-            recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
+        if let Some(range) = sheet.autofilter {
+            target.set_auto_filter(
+                range.first_row,
+                range.last_row,
+                range.first_column,
+                range.last_column,
+            );
+            recorder.converted(Category::AutoFilters, 1);
         }
         if sheet.page_setup != crate::sheet::model::PageSetup::default() {
             recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
