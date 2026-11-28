@@ -23,7 +23,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// What a `Document` reads: a unified file of the word-processing family,
-/// or a Pages `File`, which this binding reads through its leaf package.
+/// including a Pages file whose binding-specific projections use its leaf
+/// package.
 enum Source {
     File(litchi::File),
     Pages(litchi::File),
@@ -62,9 +63,8 @@ pub struct Document {
 impl Document {
     fn read(path: &std::path::Path) -> Result<Source, Failure> {
         match litchi::open(path) {
-            // `litchi::File` opens Pages packages and package
-            // directories, but its family views do not cover them; this
-            // reader projects the package the file retains.
+            // Keep the binding's existing leaf-backed Pages projection. The
+            // Rust facade also exposes a Pages family view.
             Ok(file) if file.format() == Some(CoreFormat::Pages) => Ok(Source::Pages(file)),
             Ok(file) => match file.document() {
                 Ok(_) => Ok(Source::File(file)),
@@ -141,7 +141,8 @@ impl Document {
 
     /// Get all tables in the document
     ///
-    /// Pages tables are not exposed; the list is empty for .pages files.
+    /// The binding currently exposes no Pages table objects, so this list is
+    /// empty for `.pages` files.
     ///
     /// Returns:
     ///     List of Table objects
