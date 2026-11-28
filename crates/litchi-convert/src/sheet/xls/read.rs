@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use litchi_core::RGBColor;
 use litchi_core::sheet::{Cell as _, CellValue};
 use litchi_xls::Package;
+use litchi_xls::cell_style::CellStyleKind;
+use litchi_xls::{NameBody, SupportingBook};
 
-use super::raw::{self, RawWorkbook, SupBook};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::biff8::{self, DecodeContext, DecodeError, NameTarget};
@@ -26,14 +27,10 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
-    let raw = package
-        .source_bytes()
-        .ok()
-        .and_then(|bytes| raw::scan(&bytes));
     let mut workbook = Workbook::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
-    let context = Context::new(reader, raw.as_ref(), &sheet_names, &mut workbook);
+    let context = Context::new(reader, &sheet_names);
 
     workbook.date1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);
     if let Some(window) = reader.workbook_view().primary_window() {
@@ -58,7 +55,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 .collect(),
         );
     }
-    let xf_map = read_styles(reader, raw.as_ref(), &mut workbook.styles);
+    let xf_map = read_styles(reader, &mut workbook.styles);
 
     for (tab_index, tab) in tabs.iter().enumerate() {
         let mut sheet = Sheet::new(tab.name());
@@ -76,11 +73,9 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         if let Some(index) = tab.parsed_worksheet_index()
             && let Ok(worksheet) = reader.xls_worksheet(index)
         {
-            let raw_sheet = raw.as_ref().and_then(|raw| raw.sheets.get(tab_index));
             read_sheet(
                 reader,
                 worksheet,
-                raw_sheet,
                 &context,
                 &xf_map,
                 tab_index,
@@ -141,11 +136,33 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     Ok(workbook)
 }
 
+/// A supporting workbook formulas refer through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SupBook {
+    Internal,
+    AddIn,
+    /// Another workbook, by its encoded path, with its sheet names.
+    External {
+        path: String,
+        sheets: Vec<String>,
+    },
+    /// A DDE or OLE link, or a book formulas cannot refer to.
+    Other,
+}
+
+/// One EXTERNSHEET entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Xti {
+    sup_book: u16,
+    first: i16,
+    last: i16,
+}
+
 /// Resolves sheet, name and external references of the source workbook.
 struct Context {
     sheet_names: Vec<String>,
     sup_books: Vec<SupBook>,
-    xti: Vec<raw::Xti>,
+    xti: Vec<Xti>,
     /// Defined names by one-based NAME index.
     names: Vec<(String, Option<usize>)>,
     extern_names: Vec<Vec<String>>,
@@ -155,12 +172,7 @@ struct Context {
 }
 
 impl Context {
-    fn new(
-        reader: &Reader,
-        raw: Option<&RawWorkbook>,
-        sheet_names: &[String],
-        _workbook: &mut Workbook,
-    ) -> Self {
+    fn new(reader: &Reader, sheet_names: &[String]) -> Self {
         let mut context = Self {
             sheet_names: sheet_names.to_vec(),
             sup_books: Vec::new(),
@@ -180,22 +192,46 @@ impl Context {
             book_of: Vec::new(),
             books: Vec::new(),
         };
-        if let Some(raw) = raw {
-            context.sup_books = raw.sup_books.clone();
-            context.xti = raw.xti.clone();
-            context.extern_names = raw.extern_names.clone();
-            if context.names.is_empty() {
-                context.names = raw
-                    .names
-                    .iter()
-                    .map(|name| {
-                        let display = name
-                            .builtin
-                            .and_then(BuiltinName::from_code)
-                            .map_or_else(|| name.name.clone(), |builtin| builtin.name().to_owned());
-                        (display, (name.itab > 0).then(|| usize::from(name.itab) - 1))
-                    })
-                    .collect();
+        let links = reader.external_links();
+        context.sup_books = links
+            .supporting_books()
+            .iter()
+            .map(|book| match book {
+                SupportingBook::SelfReference => SupBook::Internal,
+                SupportingBook::AddIn => SupBook::AddIn,
+                SupportingBook::ExternalWorkbook(book) => SupBook::External {
+                    path: book.encoded_virtual_path().to_owned(),
+                    sheets: book
+                        .sheets()
+                        .iter()
+                        .map(|sheet| sheet.name().to_owned())
+                        .collect(),
+                },
+                _ => SupBook::Other,
+            })
+            .collect();
+        context.xti = links
+            .sheet_references()
+            .iter()
+            .map(|reference| Xti {
+                sup_book: reference.supporting_book_index(),
+                first: reference.first_sheet_index(),
+                last: reference.last_sheet_index(),
+            })
+            .collect();
+        context.extern_names = vec![Vec::new(); context.sup_books.len()];
+        for name in links.external_names() {
+            let text = match name.body() {
+                NameBody::ExternalDefinedName { name, .. }
+                | NameBody::AddInFunction { name, .. }
+                | NameBody::DdeOrOle { name, .. }
+                | NameBody::DdeStandardDocumentName { name } => name.clone(),
+            };
+            if let Some(names) = context
+                .extern_names
+                .get_mut(usize::from(name.supporting_book_index()))
+            {
+                names.push(text);
             }
         }
         for (index, sup_book) in context.sup_books.iter().enumerate() {
@@ -591,7 +627,7 @@ impl XfMap {
     }
 }
 
-fn read_styles(reader: &Reader, raw: Option<&RawWorkbook>, styles: &mut Styles) -> XfMap {
+fn read_styles(reader: &Reader, styles: &mut Styles) -> XfMap {
     // Fonts by logical index (index 4 does not exist in BIFF8).
     styles.fonts.clear();
     let mut font_index: HashMap<u16, u32> = HashMap::new();
@@ -670,19 +706,21 @@ fn read_styles(reader: &Reader, raw: Option<&RawWorkbook>, styles: &mut Styles) 
         styles.cell_xfs.push(Xf::default());
     }
     styles.cell_styles.clear();
-    for style in raw.map(|raw| raw.styles.as_slice()).unwrap_or_default() {
-        let Some(&xf) = style_index.get(&style.xf) else {
+    for style in reader.cell_styles() {
+        let Some(&xf) = style_index.get(&style.xf()) else {
             continue;
         };
-        let name = match (&style.name, style.builtin) {
-            (Some(name), _) => name.clone(),
-            (None, Some((id, level))) => builtin_style_name(id, level),
-            (None, None) => continue,
+        let (name, builtin) = match style.kind() {
+            CellStyleKind::User(name) => (name.clone(), None),
+            CellStyleKind::BuiltIn { id, outline_level } => (
+                builtin_style_name(*id, *outline_level),
+                Some((*id, *outline_level)),
+            ),
         };
         styles.cell_styles.push(CellStyle {
             name,
             xf,
-            builtin: style.builtin,
+            builtin,
             hidden: false,
         });
     }
@@ -731,7 +769,6 @@ pub(crate) fn builtin_style_name(id: u8, level: u8) -> String {
 fn read_sheet(
     reader: &Reader,
     worksheet: &litchi_xls::Worksheet,
-    raw: Option<&raw::RawSheet>,
     context: &Context,
     xf_map: &XfMap,
     sheet_index: usize,
@@ -770,7 +807,7 @@ fn read_sheet(
         };
         let mut formula = None;
         if cell.formula_bytes().is_some() || cell.formula().is_some() {
-            match read_formula(cell, raw, context, sheet_index) {
+            match read_formula(cell, worksheet, context) {
                 FormulaRead::Formula(read) => formula = Some(Box::new(read)),
                 FormulaRead::ArrayMember => {},
                 FormulaRead::Unreadable => recorder.degraded(
@@ -959,18 +996,18 @@ enum FormulaRead {
 
 fn read_formula(
     cell: &litchi_xls::Cell,
-    raw: Option<&raw::RawSheet>,
+    worksheet: &litchi_xls::Worksheet,
     context: &Context,
-    _sheet_index: usize,
 ) -> FormulaRead {
     let row = cell.row();
     let column = cell.column();
     let origin = (row, column);
-    if let Some(raw) = raw
-        && let (Ok(row16), Ok(column16)) = (u16::try_from(row), u16::try_from(column))
-        && let Some(tokens) = raw.formulas.get(&(row16, column16))
-    {
-        match biff8::decode(tokens.rgce(), tokens.extra(), origin, context) {
+    if let Some(tokens) = cell.formula_bytes() {
+        let extra = cell
+            .formula_metadata()
+            .and_then(litchi_xls::formula_metadata::Metadata::ancillary_bytes)
+            .unwrap_or_default();
+        match biff8::decode(tokens, extra, origin, context) {
             Ok(expr) => {
                 return FormulaRead::Formula(Formula {
                     expr,
@@ -978,18 +1015,18 @@ fn read_formula(
                 });
             },
             Err(DecodeError::Exp(anchor_row, anchor_column)) => {
-                if let Some(array) = raw.array_at((anchor_row, anchor_column)) {
-                    if (anchor_row, anchor_column) != (row16, column16) {
+                if let Some(array) = cell.array_formula() {
+                    let range = array.range();
+                    let range = Range::new(
+                        u32::from(range.first().row()),
+                        u32::from(range.first().col()),
+                        u32::from(range.last().row()),
+                        u32::from(range.last().col()),
+                    );
+                    if (range.first_row, range.first_column) != origin {
                         return FormulaRead::ArrayMember;
                     }
-                    let range = Range::new(
-                        u32::from(array.first_row),
-                        u32::from(array.first_column),
-                        u32::from(array.last_row),
-                        u32::from(array.last_column),
-                    );
-                    if let Ok(expr) =
-                        biff8::decode(array.tokens.rgce(), array.tokens.extra(), origin, context)
+                    if let Ok(expr) = biff8::decode(array.tokens(), array.extra(), origin, context)
                     {
                         return FormulaRead::Formula(Formula {
                             expr,
@@ -997,9 +1034,8 @@ fn read_formula(
                         });
                     }
                 } else if let Some(shared) =
-                    raw.shared_at(row16, column16, (anchor_row, anchor_column))
-                    && let Ok(expr) =
-                        biff8::decode(shared.tokens.rgce(), shared.tokens.extra(), origin, context)
+                    worksheet.shared_formula(row, column, (anchor_row, anchor_column))
+                    && let Ok(expr) = biff8::decode(shared.tokens(), &[], origin, context)
                 {
                     return FormulaRead::Formula(Formula {
                         expr,

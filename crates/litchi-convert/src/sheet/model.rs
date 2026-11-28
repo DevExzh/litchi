@@ -1097,10 +1097,6 @@ impl BuiltinName {
             .unwrap_or(0)
     }
 
-    pub(crate) fn from_code(code: u8) -> Option<Self> {
-        Self::ALL.get(usize::from(code)).copied()
-    }
-
     /// The bare name, as BIFF8 shows it and SpreadsheetML prefixes with
     /// `_xlnm.`.
     pub(crate) const fn name(self) -> &'static str {
