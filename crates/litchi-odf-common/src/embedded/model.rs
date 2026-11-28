@@ -1,6 +1,7 @@
 //! Contextual models for inert embedded `OpenDocument` resources.
 
 use crate::drawing::{Frame, Part};
+use crate::value::{XLinkActuate, XLinkShow, XLinkType};
 
 /// Normative embedded-object element `kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +73,7 @@ pub enum Source {
 }
 
 /// One inert `draw:object` or `draw:object-ole` occurrence.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     pub part: Part,
     pub kind: Kind,
@@ -81,9 +82,9 @@ pub struct Object {
     pub xml_id: Option<String>,
     pub class_id: Option<String>,
     pub notify_on_update_of_ranges: Option<String>,
-    pub link_type: Option<String>,
-    pub show: Option<String>,
-    pub actuate: Option<String>,
+    pub link_type: Option<XLinkType>,
+    pub show: Option<XLinkShow>,
+    pub actuate: Option<XLinkActuate>,
     pub code: Option<String>,
     pub object_name: Option<String>,
     pub archive: Option<String>,

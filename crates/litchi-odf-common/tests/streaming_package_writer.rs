@@ -173,7 +173,7 @@ fn signer() -> DocumentSigner {
         SignatureAlgorithm::RsaSha256,
         RSA_KEY,
         vec![RSA_CERT.to_vec()],
-        "2026-07-19T12:00:00Z",
+        litchi_odf_common::value::parse_date_time("2026-07-19T12:00:00Z").unwrap(),
     )
     .unwrap()
 }

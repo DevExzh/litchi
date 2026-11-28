@@ -3,6 +3,7 @@
 //! This module parses the ODF signature containers and `XMLDSIG` metadata without
 //! verifying signatures, resolving external references, or executing macros.
 
+use crate::value::{Timestamp, parse_date_time};
 use litchi_core::{Error, Result};
 use quick_xml::{
     XmlVersion,
@@ -60,8 +61,9 @@ pub struct DigitalSignature {
     pub signature_value: String,
     /// Whitespace-normalized base64 DER certificates, in document order.
     pub x509_certificates: Vec<String>,
-    /// `XAdES` `SigningTime`, or the legacy Dublin Core signature date.
-    pub signing_time: Option<String>,
+    /// `XAdES` `SigningTime`, or the legacy Dublin Core signature date;
+    /// absent when the recorded value is not an XML Schema `dateTime`.
+    pub signing_time: Option<Timestamp>,
 }
 
 /// One `ds:Reference` from a signature's signed-info block.
@@ -476,7 +478,10 @@ fn finish_signature(value: SignatureBuilder) -> Result<DigitalSignature> {
             .signature_value
             .ok_or_else(|| format_error("signature has no signature value"))?,
         x509_certificates: value.certificates,
-        signing_time: value.signing_time.or(value.legacy_signing_time),
+        signing_time: value
+            .signing_time
+            .or(value.legacy_signing_time)
+            .and_then(|time| parse_date_time(&time).ok()),
     })
 }
 
@@ -664,8 +669,8 @@ mod tests {
         assert_eq!(signature.references.len(), 10);
         assert_eq!(signature.x509_certificates.len(), 3);
         assert_eq!(
-            signature.signing_time.as_deref(),
-            Some("2021-03-02T12:06:44.336956519")
+            signature.signing_time,
+            parse_date_time("2021-03-02T12:06:44.336956519").ok()
         );
         assert!(signature.references.iter().any(|reference| {
             reference.uri == "content.xml"

@@ -3,6 +3,7 @@
 use crate::drawing::{Frame, Part};
 use crate::namespace::namespaced_attribute;
 use crate::package::{PackageLookup, is_linked_href, resolve_package_path};
+use crate::value::{AnchorType, XLinkActuate, XLinkShow, XLinkType, length_or_none};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use litchi_core::{Error, Result};
@@ -65,11 +66,11 @@ fn try_clone_frame(frame: &Frame) -> Result<Frame> {
         xml_id: try_clone_option(frame.xml_id.as_deref(), "ODF image frame xml:id")?,
         title: try_clone_option(frame.title.as_deref(), "ODF image frame title")?,
         description: try_clone_option(frame.description.as_deref(), "ODF image frame description")?,
-        anchor_type: try_clone_option(frame.anchor_type.as_deref(), "ODF image frame anchor type")?,
-        x: try_clone_option(frame.x.as_deref(), "ODF image frame x")?,
-        y: try_clone_option(frame.y.as_deref(), "ODF image frame y")?,
-        width: try_clone_option(frame.width.as_deref(), "ODF image frame width")?,
-        height: try_clone_option(frame.height.as_deref(), "ODF image frame height")?,
+        anchor_type: frame.anchor_type,
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
         end_cell_address: try_clone_option(
             frame.end_cell_address.as_deref(),
             "ODF image frame end-cell address",
@@ -112,9 +113,9 @@ struct ImageBuilder {
     xml_id: Option<String>,
     filter_name: Option<String>,
     declared_media_type: Option<String>,
-    link_type: Option<String>,
-    show: Option<String>,
-    actuate: Option<String>,
+    link_type: Option<XLinkType>,
+    show: Option<XLinkShow>,
+    actuate: Option<XLinkActuate>,
     alternative_index: usize,
     inline_present: bool,
     inline_depth: Option<usize>,
@@ -637,11 +638,20 @@ fn parse_frame(
         xml_id: attribute(reader, element, XML_NAMESPACE, b"id")?,
         title: None,
         description: None,
-        anchor_type: attribute(reader, element, TEXT_NAMESPACE, b"anchor-type")?,
-        x: attribute(reader, element, SVG_NAMESPACE, b"x")?,
-        y: attribute(reader, element, SVG_NAMESPACE, b"y")?,
-        width: attribute(reader, element, SVG_NAMESPACE, b"width")?,
-        height: attribute(reader, element, SVG_NAMESPACE, b"height")?,
+        anchor_type: attribute(reader, element, TEXT_NAMESPACE, b"anchor-type")?
+            .and_then(|anchor| AnchorType::parse(&anchor)),
+        x: attribute(reader, element, SVG_NAMESPACE, b"x")?
+            .as_deref()
+            .and_then(length_or_none),
+        y: attribute(reader, element, SVG_NAMESPACE, b"y")?
+            .as_deref()
+            .and_then(length_or_none),
+        width: attribute(reader, element, SVG_NAMESPACE, b"width")?
+            .as_deref()
+            .and_then(length_or_none),
+        height: attribute(reader, element, SVG_NAMESPACE, b"height")?
+            .as_deref()
+            .and_then(length_or_none),
         end_cell_address: attribute(reader, element, TABLE_NAMESPACE, b"end-cell-address")?,
         page_name: try_clone_option(
             pages.last().and_then(|page| page.name.as_deref()),
@@ -684,9 +694,12 @@ fn start_image(
         xml_id: attribute(reader, element, XML_NAMESPACE, b"id")?,
         filter_name: attribute(reader, element, DRAW_NAMESPACE, b"filter-name")?,
         declared_media_type: attribute(reader, element, DRAW_NAMESPACE, b"mime-type")?,
-        link_type: attribute(reader, element, XLINK_NAMESPACE, b"type")?,
-        show: attribute(reader, element, XLINK_NAMESPACE, b"show")?,
-        actuate: attribute(reader, element, XLINK_NAMESPACE, b"actuate")?,
+        link_type: attribute(reader, element, XLINK_NAMESPACE, b"type")?
+            .and_then(|value| XLinkType::parse(&value)),
+        show: attribute(reader, element, XLINK_NAMESPACE, b"show")?
+            .and_then(|value| XLinkShow::parse(&value)),
+        actuate: attribute(reader, element, XLINK_NAMESPACE, b"actuate")?
+            .and_then(|value| XLinkActuate::parse(&value)),
         alternative_index,
         inline_present: false,
         inline_depth: None,

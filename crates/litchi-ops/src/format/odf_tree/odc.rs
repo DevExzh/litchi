@@ -460,10 +460,13 @@ impl Write {
             },
             Self::Class(class) => definition.class = class,
             Self::Size(width, value) => {
+                let length = value
+                    .as_deref()
+                    .and_then(litchi_odf_common::value::length_or_none);
                 if width {
-                    definition.width = value;
+                    definition.width = length;
                 } else {
-                    definition.height = value;
+                    definition.height = length;
                 }
             },
             Self::AxisName(index, value) => {
