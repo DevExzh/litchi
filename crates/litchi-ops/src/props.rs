@@ -521,6 +521,24 @@ pub(crate) enum PropCoercionError<'a> {
 }
 
 impl<'a> PropValue<'a> {
+    /// Maps the closed underline token to the boolean wire domain used by
+    /// ODP's automatic-style bridge. Other tokens remain uncoerced so an
+    /// unsupported underline style is rejected by the boolean parser.
+    pub(crate) fn underline_bool_alias(&self) -> Option<PropValue<'static>> {
+        let spelling = match self {
+            Self::Token(token) => token.as_str(),
+            Self::Text(text) => text.as_ref(),
+            _ => return None,
+        };
+        if spelling.eq_ignore_ascii_case("single") {
+            Some(PropValue::Bool(true))
+        } else if spelling.eq_ignore_ascii_case("none") {
+            Some(PropValue::Bool(false))
+        } else {
+            None
+        }
+    }
+
     /// Coerces this value for a registry property type.
     ///
     /// Text is handed to [`ValueType::coerce`] without a copy.  Other typed

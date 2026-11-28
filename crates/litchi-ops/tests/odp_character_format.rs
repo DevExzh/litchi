@@ -7,6 +7,7 @@
 
 #![cfg(feature = "odp")]
 
+use litchi_ops::vocab::tokens::Underline;
 use litchi_ops::{Code, File, keys, props};
 
 fn open(relative: &str) -> File {
@@ -47,7 +48,7 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let changed = file
         .set(
             RUN,
-            props! { keys::odp::run::UNDERLINE => true, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
+            props! { keys::run::UNDERLINE => Underline::Single, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
         )
         .unwrap();
     let changed = reopen(&changed);
@@ -59,6 +60,11 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
         prop(&changed, RUN, "font").as_deref(),
         Some("Liberation Serif")
     );
+    assert_eq!(prop(&changed, RUN, "underline").as_deref(), Some("true"));
+    let cleared = changed
+        .set(RUN, props! { keys::run::UNDERLINE => Underline::None })
+        .unwrap();
+    assert_eq!(prop(&cleared, RUN, "underline").as_deref(), Some("false"));
     let style = prop(&changed, RUN, "style").unwrap();
     assert_ne!(style, "T1");
     // The other runs that share T1 keep it, and their formatting.

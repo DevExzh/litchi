@@ -220,6 +220,11 @@ impl<S: Copy> Entry<S> {
                 )
             };
         }
+        let underline_alias = (self.spec.name.eq_ignore_ascii_case("underline")
+            && matches!(self.spec.ty, ValueType::Bool))
+        .then(|| value.underline_bool_alias())
+        .flatten();
+        let value = underline_alias.as_ref().map_or(value, |value| value);
         value
             .with_coerced(self.spec.ty, |value| {
                 let value = value.ok_or_else(|| {
