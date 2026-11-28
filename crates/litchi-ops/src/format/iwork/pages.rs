@@ -547,7 +547,11 @@ fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[sup
         paragraphs += lines;
         section_items.push((index, section.name().map(str::to_owned), value, lines));
     }
-    let parts = build_tables(package, &mut tree, body)?;
+    // A malformed body-table catalog must remain visible through the direct
+    // table APIs, but it must not hide unrelated body charts. The chart
+    // projection has its own rooted attachment walk and can still build the
+    // chart nodes when table metadata is damaged.
+    let parts = build_tables(package, &mut tree, body).unwrap_or_default();
     let tables = parts.len();
     if let Ok(charts) = package.body_chart_arrangements() {
         for chart in 0..charts.len() {

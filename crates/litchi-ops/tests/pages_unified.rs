@@ -10,7 +10,7 @@ use std::io::{Cursor, Read};
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::{Capabilities, Verb};
-use litchi_ops::{Code, File, NewNode, Placement, create, open, open_bytes, props};
+use litchi_ops::{Code, ElementKind, File, NewNode, Placement, create, open, open_bytes, props};
 
 fn fixture(path: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -358,7 +358,7 @@ fn body_table_cell_comments_round_trip_through_the_unified_route() {
 #[test]
 fn pages_cell_comment_schema_is_clearable() {
     let property = litchi_ops::schema(FileFormat::Pages)
-        .element(litchi_ops::ElementKind::Cell)
+        .element(ElementKind::Cell)
         .expect("cell schema")
         .property(litchi_ops::Key::wire("comment"))
         .expect("comment schema");
@@ -1141,6 +1141,33 @@ fn body_table_cells_take_values() {
     assert_eq!(
         prop(&reopen(&cleared), "/body/tbl[1]/tr[1]/tc[1]", "type").as_deref(),
         Some("empty")
+    );
+}
+
+#[test]
+fn chart_lookup_survives_unrelated_table_catalog_damage() {
+    let file = read("pages/chart-grid-authored-native.pages");
+    assert_eq!(
+        file.get("/body/chart[1]").unwrap().kind(),
+        ElementKind::Chart
+    );
+    assert!(file.find("/body/chart[1]").unwrap().is_some());
+    assert_eq!(file.query("chart").unwrap().count(), 1);
+    let edited = file
+        .set(
+            "/body/chart[1]",
+            props! { litchi_ops::Key::wire("font.size") => "17pt" },
+        )
+        .unwrap();
+    assert!(edited.get("/body/chart[1]").is_ok());
+    assert_eq!(
+        file.get("/body/tbl[1]").unwrap_err().code(),
+        Code::CorruptFile
+    );
+    assert_eq!(file.query("table").unwrap_err().code(), Code::CorruptFile);
+    assert_eq!(
+        file.document().unwrap().tables().unwrap_err().code(),
+        Code::CorruptFile
     );
 }
 
