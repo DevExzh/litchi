@@ -136,9 +136,30 @@ impl Action {
     }
 }
 
+/// Index of a schema-defined presentation effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownEffect(u16);
+
+impl KnownEffect {
+    #[must_use]
+    pub const fn index(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        PRESENTATION_EFFECTS[self.0 as usize]
+    }
+}
+
 /// Visual effect used by a presentation event action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Effect(String);
+///
+/// Unknown producer values are retained as bounded opaque values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Effect {
+    Known(KnownEffect),
+    Unknown(Box<str>),
+}
 
 impl Effect {
     /// Create a schema-defined presentation effect.
@@ -147,17 +168,29 @@ impl Effect {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let effect = value.into();
-        if PRESENTATION_EFFECTS.contains(&effect.as_str()) {
-            Ok(Self(effect))
-        } else {
-            Err(invalid("presentation:effect", &effect))
+        if effect.is_empty() || effect.len() > 4096 || effect.chars().any(char::is_control) {
+            return Err(invalid("presentation:effect", &effect));
         }
+        let value = PRESENTATION_EFFECTS
+            .iter()
+            .position(|candidate| *candidate == effect)
+            .map(|index| Self::Known(KnownEffect(index as u16)))
+            .unwrap_or_else(|| Self::Unknown(effect.into_boxed_str()));
+        Ok(value)
     }
 
     /// Return the ODF lexical value.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown(value) => value,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 
     /// Return every schema-defined value.
@@ -167,9 +200,30 @@ impl Effect {
     }
 }
 
+/// Index of a schema-defined presentation effect direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownEffectDirection(u16);
+
+impl KnownEffectDirection {
+    #[must_use]
+    pub const fn index(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        PRESENTATION_DIRECTIONS[self.0 as usize]
+    }
+}
+
 /// Direction used by a presentation event effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EffectDirection(String);
+///
+/// Unknown producer values are retained as bounded opaque values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EffectDirection {
+    Known(KnownEffectDirection),
+    Unknown(Box<str>),
+}
 
 impl EffectDirection {
     /// Create a schema-defined presentation effect direction.
@@ -178,17 +232,30 @@ impl EffectDirection {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let direction = value.into();
-        if PRESENTATION_DIRECTIONS.contains(&direction.as_str()) {
-            Ok(Self(direction))
-        } else {
-            Err(invalid("presentation:direction", &direction))
+        if direction.is_empty() || direction.len() > 4096 || direction.chars().any(char::is_control)
+        {
+            return Err(invalid("presentation:direction", &direction));
         }
+        let value = PRESENTATION_DIRECTIONS
+            .iter()
+            .position(|candidate| *candidate == direction)
+            .map(|index| Self::Known(KnownEffectDirection(index as u16)))
+            .unwrap_or_else(|| Self::Unknown(direction.into_boxed_str()));
+        Ok(value)
     }
 
     /// Return the ODF lexical value.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown(value) => value,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 
     /// Return every schema-defined value.

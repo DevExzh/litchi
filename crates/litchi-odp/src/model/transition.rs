@@ -156,9 +156,36 @@ impl Direction {
     }
 }
 
-/// A schema-defined legacy `presentation:transition-style` value.
+/// Index of a schema-defined legacy transition style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownStyle(u16);
+
+impl KnownStyle {
+    /// The zero-based position in [`Style::supported_values`].
+    #[must_use]
+    pub const fn index(self) -> u16 {
+        self.0
+    }
+
+    /// The schema lexical value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        TRANSITION_STYLES[self.0 as usize]
+    }
+}
+
+/// A `presentation:transition-style` value.
+///
+/// Known schema values are represented by a bounded typed index. A producer
+/// extension is retained as an opaque lexical value so opening and rewriting a
+/// document does not discard data introduced by a newer ODF version.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Style(String);
+pub enum Style {
+    /// A value from the ODF transition-style vocabulary.
+    Known(KnownStyle),
+    /// A bounded producer extension or future vocabulary value.
+    Unknown(Box<str>),
+}
 
 impl Style {
     /// Parse a transition style defined by ODF 1.0 through 1.2.
@@ -167,17 +194,30 @@ impl Style {
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let style = value.into();
-        if TRANSITION_STYLES.contains(&style.as_str()) {
-            Ok(Self(style))
-        } else {
-            Err(invalid("presentation:transition-style", &style))
+        if style.is_empty() || style.len() > 4096 || style.chars().any(char::is_control) {
+            return Err(invalid("presentation:transition-style", &style));
         }
+        let value = TRANSITION_STYLES
+            .iter()
+            .position(|candidate| *candidate == style)
+            .map(|index| Self::Known(KnownStyle(index as u16)))
+            .unwrap_or_else(|| Self::Unknown(style.into_boxed_str()));
+        Ok(value)
     }
 
     /// Return the ODF lexical value.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown(value) => value,
+        }
+    }
+
+    /// Whether this value belongs to the published ODF vocabulary.
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 
     /// Return every transition style allowed by the ODF schema.
@@ -506,7 +546,7 @@ mod tests {
         for value in Style::supported_values() {
             assert_eq!(Style::new(*value).unwrap().as_str(), *value);
         }
-        assert!(Style::new("not-a-transition").is_err());
+        assert!(!Style::new("not-a-transition").unwrap().is_known());
     }
 
     #[test]
