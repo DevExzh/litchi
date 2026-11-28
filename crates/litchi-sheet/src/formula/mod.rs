@@ -7,6 +7,9 @@
 //! zero-based coordinates; relative references of shared formulas are
 //! resolved against their cell before they enter the tree.
 
+pub mod functions;
+pub mod text;
+
 /// The largest zero-based row of an Excel 2007+ worksheet.
 pub const MAX_ROW: u32 = crate::ROWS - 1;
 /// The largest zero-based column of an Excel 2007+ worksheet.

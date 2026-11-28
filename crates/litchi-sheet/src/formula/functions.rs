@@ -12,9 +12,12 @@
 
 /// The operand class a function returns or expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Class {
+pub enum Class {
+    /// A reference operand (`R`).
     Reference,
+    /// A single value (`V`).
     Value,
+    /// An array (`A`).
     Array,
 }
 
@@ -22,20 +25,27 @@ use Class as C;
 
 /// A function of the BIFF8 function table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Biff8Function {
-    pub(crate) index: u16,
-    pub(crate) name: &'static str,
-    pub(crate) min: u8,
-    pub(crate) max: u8,
-    pub(crate) returns: Class,
+pub struct Biff8Function {
+    /// The Ftab index.
+    pub index: u16,
+    /// The upper-case name.
+    pub name: &'static str,
+    /// The fewest arguments.
+    pub min: u8,
+    /// The most arguments.
+    pub max: u8,
+    /// The class of the result.
+    pub returns: Class,
     /// Expected classes; the last repeats for further arguments.
-    pub(crate) params: &'static [Class],
-    pub(crate) volatile: bool,
+    pub params: &'static [Class],
+    /// Whether the function recalculates on every change (`RAND`, `NOW`).
+    pub volatile: bool,
 }
 
 impl Biff8Function {
     /// The class argument `index` expects.
-    pub(crate) fn param(&self, index: usize) -> Class {
+    #[must_use]
+    pub fn param(&self, index: usize) -> Class {
         self.params
             .get(index)
             .or(self.params.last())
@@ -43,7 +53,9 @@ impl Biff8Function {
             .unwrap_or(Class::Value)
     }
 
-    pub(crate) const fn fixed(&self) -> bool {
+    /// Whether the function takes a fixed number of arguments.
+    #[must_use]
+    pub const fn fixed(&self) -> bool {
         self.min == self.max
     }
 }
@@ -51,11 +63,15 @@ impl Biff8Function {
 /// A function BIFF12 holds in its Ftab but BIFF8 does not: BIFF8 calls it
 /// through an add-in or future-function name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Biff12Function {
-    pub(crate) index: u16,
-    pub(crate) name: &'static str,
-    pub(crate) min: u8,
-    pub(crate) max: u8,
+pub struct Biff12Function {
+    /// The Ftab index.
+    pub index: u16,
+    /// The upper-case name.
+    pub name: &'static str,
+    /// The fewest arguments.
+    pub min: u8,
+    /// The most arguments.
+    pub max: u8,
 }
 
 use Biff8Function as F;
@@ -63,7 +79,7 @@ use Biff12Function as E;
 
 /// The BIFF8 function table, by index.
 #[rustfmt::skip]
-pub(crate) const BIFF8: &[Biff8Function] = &[
+pub const BIFF8: &[Biff8Function] = &[
     F { index: 0, name: "COUNT", min: 0, max: 30, returns: C::Value, params: &[C::Reference], volatile: false },
     F { index: 1, name: "IF", min: 2, max: 3, returns: C::Reference, params: &[C::Value, C::Reference, C::Reference], volatile: false },
     F { index: 2, name: "ISNA", min: 1, max: 1, returns: C::Value, params: &[C::Value], volatile: false },
@@ -338,7 +354,7 @@ pub(crate) const BIFF8: &[Biff8Function] = &[
 
 /// The Ftab entries BIFF12 adds over BIFF8.
 #[rustfmt::skip]
-pub(crate) const BIFF12_ONLY: &[Biff12Function] = &[
+pub const BIFF12_ONLY: &[Biff12Function] = &[
     E { index: 368, name: "BAHTTEXT", min: 1, max: 1 },
     E { index: 369, name: "THAIDAYOFWEEK", min: 1, max: 1 },
     E { index: 370, name: "THAIDIGIT", min: 1, max: 1 },
@@ -458,17 +474,20 @@ pub(crate) const BIFF12_ONLY: &[Biff12Function] = &[
 ];
 
 /// The BIFF8 function `name` (upper case).
-pub(crate) fn biff8_by_name(name: &str) -> Option<&'static Biff8Function> {
+#[must_use]
+pub fn biff8_by_name(name: &str) -> Option<&'static Biff8Function> {
     BIFF8.iter().find(|function| function.name == name)
 }
 
 /// The BIFF8 function at Ftab `index`.
-pub(crate) fn biff8_by_index(index: u16) -> Option<&'static Biff8Function> {
+#[must_use]
+pub fn biff8_by_index(index: u16) -> Option<&'static Biff8Function> {
     BIFF8.iter().find(|function| function.index == index)
 }
 
 /// The BIFF12 Ftab index and arity of `name` (upper case).
-pub(crate) fn biff12_by_name(name: &str) -> Option<(u16, u8, u8)> {
+#[must_use]
+pub fn biff12_by_name(name: &str) -> Option<(u16, u8, u8)> {
     biff8_by_name(name)
         .map(|function| (function.index, function.min, function.max))
         .or_else(|| {

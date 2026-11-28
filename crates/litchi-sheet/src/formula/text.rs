@@ -15,15 +15,24 @@ use super::{
 
 /// Why formula text could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ParseError {
-    pub(crate) position: usize,
+pub struct ParseError {
+    /// The character position where parsing stopped.
+    pub position: usize,
 }
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "formula text is not valid at character {}", self.position)
+    }
+}
+
+impl std::error::Error for ParseError {}
 
 /// The deepest nesting the parser follows before refusing the text.
 const MAX_DEPTH: usize = 256;
 
 /// Parses formula text, with or without a leading `=`.
-pub(crate) fn parse(text: &str) -> Result<Expr, ParseError> {
+pub fn parse(text: &str) -> Result<Expr, ParseError> {
     let text = text.strip_prefix('=').unwrap_or(text);
     let mut parser = Parser {
         chars: text.chars().collect(),
@@ -692,7 +701,8 @@ fn is_sheet_span_start(chars: &[char], colon: usize) -> bool {
 
 /// A function name in canonical case: the `_xlfn.`, `_xlws.` and `_xll.`
 /// prefixes in lower case, the rest in upper case.
-pub(crate) fn function_case(word: &str) -> String {
+#[must_use]
+pub fn function_case(word: &str) -> String {
     let mut rest = word;
     let mut out = String::new();
     loop {
@@ -746,7 +756,8 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
 /// crates add around every operation: a doubled parenthesis is one written
 /// parenthesis, a single one around an operation or a unary operand is
 /// grouping only.
-pub(crate) fn clean_rendered(expr: Expr) -> Expr {
+#[must_use]
+pub fn clean_rendered(expr: Expr) -> Expr {
     fn clean(expr: Expr) -> Expr {
         match expr {
             Expr::Paren(inner) => match *inner {
@@ -771,7 +782,8 @@ pub(crate) fn clean_rendered(expr: Expr) -> Expr {
 }
 
 /// Prints an expression as SpreadsheetML formula text, without `=`.
-pub(crate) fn print(expr: &Expr) -> String {
+#[must_use]
+pub fn print(expr: &Expr) -> String {
     let mut out = String::new();
     write_expr(&mut out, expr);
     out
@@ -870,7 +882,8 @@ fn write_string(out: &mut String, value: &str) {
 
 /// A number as Excel writes it in formula text: the shortest round-trip
 /// digits, with `E+nn` exponents for very large or small magnitudes.
-pub(crate) fn number(value: f64) -> String {
+#[must_use]
+pub fn number(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude != 0.0 && !(1e-9..1e21).contains(&magnitude) {
         let text = format!("{value:E}");
@@ -885,7 +898,8 @@ pub(crate) fn number(value: f64) -> String {
 }
 
 /// Whether a sheet name must be quoted in a reference prefix.
-pub(crate) fn needs_quotes(name: &str) -> bool {
+#[must_use]
+pub fn needs_quotes(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return true;
@@ -969,7 +983,8 @@ fn write_scope(out: &mut String, scope: &SheetScope) {
 }
 
 /// The column letters of a zero-based column.
-pub(crate) fn column_letters(column: u32) -> String {
+#[must_use]
+pub fn column_letters(column: u32) -> String {
     let mut letters = Vec::new();
     let mut value = column + 1;
     while value > 0 {
@@ -1026,7 +1041,8 @@ fn write_target(out: &mut String, target: Target) {
 }
 
 /// An `A1` or `A1:B2` range text of zero-based inclusive bounds.
-pub(crate) fn range_text(
+#[must_use]
+pub fn range_text(
     first_row: u32,
     first_column: u32,
     last_row: u32,
@@ -1050,7 +1066,8 @@ fn out_ref(out: &mut String) -> &mut String {
 
 /// Parses `A1` or `A1:B2` (with optional `$`) into zero-based inclusive
 /// bounds `(first_row, first_column, last_row, last_column)`.
-pub(crate) fn parse_range(text: &str) -> Option<(u32, u32, u32, u32)> {
+#[must_use]
+pub fn parse_range(text: &str) -> Option<(u32, u32, u32, u32)> {
     let mut parser = Parser {
         chars: text.trim().chars().collect(),
         position: 0,
