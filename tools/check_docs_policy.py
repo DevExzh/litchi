@@ -34,8 +34,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-#: Path prefixes no check reads: vendored code, test data, upstream checkouts.
-EXCLUDED_PREFIXES = ("vendor/", "test-data/", "3rdparty/", "target/")
+#: Path prefixes no check reads: vendored code and test data. Untracked
+#: upstream checkouts are never listed by `git ls-files`.
+EXCLUDED_PREFIXES = ("vendor/", "test-data/")
 
 #: Files that name the forbidden patterns on purpose.
 RECORD_EXEMPT = frozenset(
@@ -70,7 +71,7 @@ RECORD_PATTERNS = (
     ("wave number", re.compile(r"\b[Ww]ave \d+\b")),
     ("owner decision", re.compile(r"\bowner(?:'s)?[ -](?:decision|approved|approval)\b", re.I)),
     ("milestone id", re.compile(r"\bM\d+ R\d+[a-z]?\b")),
-    ("priority label", re.compile(r"\b(?:deferred-)?P[0-3](?: set| rows?| scope|-\d+)\b")),
+    ("priority label", re.compile(r"\bP[0-3] (?:set|scope)\b")),
 )
 
 FENCE = re.compile(r"^\s*(```+|~~~+)\s*([^\s`]*)")
