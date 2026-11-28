@@ -39,8 +39,8 @@ fn frame_shell(frame: &Frame) -> Element {
     let mut element = Element::new("draw:frame");
     element.set_attribute("draw:name", frame.name());
     element.set_attribute("text:anchor-type", frame.anchor().as_str());
-    element.set_attribute("svg:width", frame.width().as_str());
-    element.set_attribute("svg:height", frame.height().as_str());
+    element.set_attribute("svg:width", &frame.width().as_str());
+    element.set_attribute("svg:height", &frame.height().as_str());
     element
 }
 
