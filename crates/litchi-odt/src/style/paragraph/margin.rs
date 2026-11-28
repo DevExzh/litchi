@@ -11,6 +11,7 @@
 
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{LengthOrPercent, LengthUnit, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -96,54 +97,114 @@ fn percent(value: &str) -> bool {
 
 /// A horizontal paragraph margin (`fo:margin-left`/`fo:margin-right`): a signed
 /// length or a percent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Horizontal(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Horizontal {
+    value: LengthOrPercent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Horizontal {
+    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+}
+
+impl Eq for Horizontal {}
+
 impl Horizontal {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = value.parse::<LengthOrPercent>()
+            .map_err(|_| bad("horizontal margin must be a length or a percent"))?;
         if value.len() > MAX_VALUE || !(length(&value, true) || percent(&value)) {
             return Err(bad("horizontal margin must be a length or a percent"));
         }
-        Ok(Self(value.into()))
+        Ok(Self { value: parsed, lexical: value.into() })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The parsed margin value.
+    #[must_use]
+    pub fn value(&self) -> &LengthOrPercent { &self.value }
+    /// The physical unit when this margin is an absolute length.
+    #[must_use]
+    pub fn unit(&self) -> Option<LengthUnit> {
+        match self.value {
+            LengthOrPercent::Length(length) => Some(length.unit()),
+            LengthOrPercent::Percent(_) => None,
+        }
     }
 }
 
 /// A vertical paragraph margin (`fo:margin`, `fo:margin-top`,
 /// `fo:margin-bottom`): a non-negative length or a percent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Vertical(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Vertical {
+    value: LengthOrPercent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Vertical {
+    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+}
+
+impl Eq for Vertical {}
+
 impl Vertical {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = value.parse::<LengthOrPercent>()
+            .map_err(|_| bad("vertical margin must be a non-negative length or a percent"))?;
         if value.len() > MAX_VALUE || !(length(&value, false) || percent(&value)) {
             return Err(bad(
                 "vertical margin must be a non-negative length or a percent",
             ));
         }
-        Ok(Self(value.into()))
+        Ok(Self { value: parsed, lexical: value.into() })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> &LengthOrPercent { &self.value }
+    #[must_use]
+    pub fn unit(&self) -> Option<LengthUnit> {
+        match self.value {
+            LengthOrPercent::Length(length) => Some(length.unit()),
+            LengthOrPercent::Percent(_) => None,
+        }
     }
 }
 
 /// The `fo:text-indent` value: a signed length.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextIndent(Box<str>);
+#[derive(Debug, Clone)]
+pub struct TextIndent {
+    value: litchi_core::unit::Length,
+    lexical: Box<str>,
+}
+
+impl PartialEq for TextIndent {
+    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+}
+
+impl Eq for TextIndent {}
+
 impl TextIndent {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = parse_length(&value)
+            .map_err(|_| bad("fo:text-indent must be an ODF physical length"))?;
         if value.len() > MAX_VALUE || !length(&value, true) {
             return Err(bad("fo:text-indent must be an ODF physical length"));
         }
-        Ok(Self(value.into()))
+        Ok(Self { value: parsed, lexical: value.into() })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
     }
+    #[must_use]
+    pub fn value(&self) -> f64 { self.value.value() }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit { self.value.unit() }
 }
 
 /// The margin and indentation attribute group of one `style:paragraph-properties`

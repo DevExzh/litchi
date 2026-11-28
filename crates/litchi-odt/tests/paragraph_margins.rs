@@ -25,6 +25,10 @@ fn parses_all_margin_attributes() {
     assert_eq!(p.margin_top, Some(Vertical::new("10%").unwrap()));
     assert_eq!(p.margin_bottom, Some(Vertical::new("0.212cm").unwrap()));
     assert_eq!(p.text_indent, Some(TextIndent::new("-0.635cm").unwrap()));
+    assert_eq!(p.margin_left.as_ref().unwrap().unit(), Some(litchi_odf_common::value::LengthUnit::Centimeter));
+    assert_eq!(p.margin_top.as_ref().unwrap().unit(), None);
+    assert!((p.text_indent.as_ref().unwrap().value() + 0.635).abs() < f64::EPSILON);
+    assert_eq!(p.text_indent.as_ref().unwrap().unit(), litchi_odf_common::value::LengthUnit::Centimeter);
     assert_eq!(p.contextual_spacing, Some(true));
 }
 
