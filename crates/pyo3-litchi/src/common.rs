@@ -5,11 +5,11 @@ use pyo3::types::PyModule;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use crate::errors::Failure;
+use crate::enums::FileFormat;
+use crate::ints;
 
 /// Registers common types with the Python module
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<FileFormat>()?;
     m.add_class::<RGBColor>()?;
     m.add_class::<Length>()?;
     m.add_function(wrap_pyfunction!(detect_file_format, m)?)?;
@@ -17,212 +17,23 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// File format enumeration
-///
-/// Represents the different Office file formats supported by Litchi: one
-/// value per format detection can report.
-#[pyclass(module = "litchi_py")]
-#[derive(Clone, Copy, Debug)]
-pub enum FileFormat {
-    /// Microsoft Word 97-2003 (.doc)
-    Doc,
-    /// Microsoft Word 2007+ (.docx)
-    Docx,
-    /// Microsoft PowerPoint 97-2003 (.ppt)
-    Ppt,
-    /// Microsoft PowerPoint 2007+ (.pptx)
-    Pptx,
-    /// Microsoft Excel 97-2003 (.xls)
-    Xls,
-    /// Microsoft Excel 2007+ (.xlsx)
-    Xlsx,
-    /// Microsoft Excel Binary 2007+ (.xlsb)
-    Xlsb,
-    /// OpenDocument Text (.odt)
-    Odt,
-    /// OpenDocument Spreadsheet (.ods)
-    Ods,
-    /// OpenDocument Presentation (.odp)
-    Odp,
-    /// OpenDocument Drawing (.odg, .otg)
-    Odg,
-    /// OpenDocument Chart (.odc, .otc)
-    Odc,
-    /// OpenDocument Formula (.odf, .otf)
-    Odf,
-    /// OpenDocument Image (.odi, .oti)
-    Odi,
-    /// OpenDocument Master Document (.odm)
-    Odm,
-    /// OpenDocument Web Document (.oth)
-    Oth,
-    /// Apple Pages (.pages)
-    Pages,
-    /// Apple Keynote (.key)
-    Keynote,
-    /// Apple Numbers (.numbers)
-    Numbers,
-    /// Rich Text Format (.rtf)
-    Rtf,
-    /// OpenDocument Database Front End (.odb). Last, so the integer values
-    /// of the formats before it stay as they were.
-    Odb,
-}
-
-impl FileFormat {
-    /// The Python value of a detected format.
-    ///
-    /// Every format of this Litchi build has a Python value; a format a
-    /// newer Litchi adds before these bindings learn it is reported as an
-    /// internal error instead of being given another format's name.
-    pub(crate) fn from_core(fmt: litchi::FileFormat) -> Result<Self, Failure> {
-        Ok(match fmt {
-            litchi::FileFormat::Doc => FileFormat::Doc,
-            litchi::FileFormat::Docx => FileFormat::Docx,
-            litchi::FileFormat::Ppt => FileFormat::Ppt,
-            litchi::FileFormat::Pptx => FileFormat::Pptx,
-            litchi::FileFormat::Xls => FileFormat::Xls,
-            litchi::FileFormat::Xlsx => FileFormat::Xlsx,
-            litchi::FileFormat::Xlsb => FileFormat::Xlsb,
-            litchi::FileFormat::Odt => FileFormat::Odt,
-            litchi::FileFormat::Ods => FileFormat::Ods,
-            litchi::FileFormat::Odp => FileFormat::Odp,
-            litchi::FileFormat::Odg => FileFormat::Odg,
-            litchi::FileFormat::Odc => FileFormat::Odc,
-            litchi::FileFormat::Odf => FileFormat::Odf,
-            litchi::FileFormat::Odi => FileFormat::Odi,
-            litchi::FileFormat::Odm => FileFormat::Odm,
-            litchi::FileFormat::Oth => FileFormat::Oth,
-            litchi::FileFormat::Odb => FileFormat::Odb,
-            litchi::FileFormat::Pages => FileFormat::Pages,
-            litchi::FileFormat::Keynote => FileFormat::Keynote,
-            litchi::FileFormat::Numbers => FileFormat::Numbers,
-            litchi::FileFormat::Rtf => FileFormat::Rtf,
-            other => return Err(Failure::unknown_format(other)),
-        })
-    }
-}
-
-impl FileFormat {
-    /// Every value, for parsing a format name.
-    const ALL: [Self; 21] = [
-        Self::Doc,
-        Self::Docx,
-        Self::Ppt,
-        Self::Pptx,
-        Self::Xls,
-        Self::Xlsx,
-        Self::Xlsb,
-        Self::Odt,
-        Self::Ods,
-        Self::Odp,
-        Self::Odg,
-        Self::Odc,
-        Self::Odf,
-        Self::Odi,
-        Self::Odm,
-        Self::Oth,
-        Self::Pages,
-        Self::Keynote,
-        Self::Numbers,
-        Self::Rtf,
-        Self::Odb,
-    ];
-
-    /// The core format of this value.
-    pub(crate) fn to_core(self) -> litchi::FileFormat {
-        match self {
-            FileFormat::Doc => litchi::FileFormat::Doc,
-            FileFormat::Docx => litchi::FileFormat::Docx,
-            FileFormat::Ppt => litchi::FileFormat::Ppt,
-            FileFormat::Pptx => litchi::FileFormat::Pptx,
-            FileFormat::Xls => litchi::FileFormat::Xls,
-            FileFormat::Xlsx => litchi::FileFormat::Xlsx,
-            FileFormat::Xlsb => litchi::FileFormat::Xlsb,
-            FileFormat::Odt => litchi::FileFormat::Odt,
-            FileFormat::Ods => litchi::FileFormat::Ods,
-            FileFormat::Odp => litchi::FileFormat::Odp,
-            FileFormat::Odg => litchi::FileFormat::Odg,
-            FileFormat::Odc => litchi::FileFormat::Odc,
-            FileFormat::Odf => litchi::FileFormat::Odf,
-            FileFormat::Odi => litchi::FileFormat::Odi,
-            FileFormat::Odm => litchi::FileFormat::Odm,
-            FileFormat::Oth => litchi::FileFormat::Oth,
-            FileFormat::Odb => litchi::FileFormat::Odb,
-            FileFormat::Pages => litchi::FileFormat::Pages,
-            FileFormat::Keynote => litchi::FileFormat::Keynote,
-            FileFormat::Numbers => litchi::FileFormat::Numbers,
-            FileFormat::Rtf => litchi::FileFormat::Rtf,
-        }
-    }
-
-    /// The format a `FileFormat` value or a name ("docx", "Docx", ".docx")
-    /// stands for.
-    pub(crate) fn extract(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(format) = value.cast::<Self>() {
-            return Ok(*format.borrow());
-        }
-        let Ok(name) = value.extract::<pyo3::pybacked::PyBackedStr>() else {
-            return Err(Failure::argument(
-                "format must be a FileFormat or a format name such as \"docx\"",
-            )
-            .into());
-        };
-        let bare = name.strip_prefix('.').unwrap_or(&name);
-        Self::ALL
-            .into_iter()
-            .find(|format| format.__str__().eq_ignore_ascii_case(bare))
-            .ok_or_else(|| {
-                Failure::argument(format!("unknown format name {:?}", &*name))
-                    .with_suggestion(
-                        "use a FileFormat value or a name such as \"docx\", \"xlsx\" or \"pptx\"",
-                    )
-                    .into()
-            })
-    }
-}
-
-#[pymethods]
-impl FileFormat {
-    /// Returns the string representation of the format
-    fn __str__(&self) -> &'static str {
-        match self {
-            FileFormat::Doc => "Doc",
-            FileFormat::Docx => "Docx",
-            FileFormat::Ppt => "Ppt",
-            FileFormat::Pptx => "Pptx",
-            FileFormat::Xls => "Xls",
-            FileFormat::Xlsx => "Xlsx",
-            FileFormat::Xlsb => "Xlsb",
-            FileFormat::Odt => "Odt",
-            FileFormat::Ods => "Ods",
-            FileFormat::Odp => "Odp",
-            FileFormat::Odg => "Odg",
-            FileFormat::Odc => "Odc",
-            FileFormat::Odf => "Odf",
-            FileFormat::Odi => "Odi",
-            FileFormat::Odm => "Odm",
-            FileFormat::Oth => "Oth",
-            FileFormat::Odb => "Odb",
-            FileFormat::Pages => "Pages",
-            FileFormat::Keynote => "Keynote",
-            FileFormat::Numbers => "Numbers",
-            FileFormat::Rtf => "Rtf",
-        }
-    }
-
-    fn __repr__(&self) -> String {
-        format!("FileFormat.{}", self.__str__())
-    }
-}
-
 /// RGB color representation
 ///
 /// Represents a color in RGB format with values from 0-255.
-#[pyclass(frozen, module = "litchi_py")]
-#[derive(Clone, Debug)]
+#[pyclass(frozen, eq, hash, from_py_object, module = "litchi_py")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RGBColor {
     inner: litchi::RGBColor,
+}
+
+impl RGBColor {
+    /// The text a property takes for this colour: `#RRGGBB`.
+    pub(crate) fn prop_text(&self) -> String {
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            self.inner.r, self.inner.g, self.inner.b
+        )
+    }
 }
 
 #[pymethods]
@@ -234,7 +45,11 @@ impl RGBColor {
     ///     g: Green component (0-255)
     ///     b: Blue component (0-255)
     #[new]
-    fn new(r: u8, g: u8, b: u8) -> Self {
+    fn new(
+        #[pyo3(from_py_with = ints::r)] r: u8,
+        #[pyo3(from_py_with = ints::g)] g: u8,
+        #[pyo3(from_py_with = ints::b)] b: u8,
+    ) -> Self {
         RGBColor {
             inner: litchi::RGBColor::new(r, g, b),
         }
@@ -270,10 +85,51 @@ impl RGBColor {
 /// Length with units
 ///
 /// Represents a measurement with associated units (EMUs, points, inches, etc.).
-#[pyclass(frozen, module = "litchi_py")]
+#[pyclass(frozen, eq, hash, from_py_object, module = "litchi_py")]
 #[derive(Clone, Debug)]
 pub struct Length {
     inner: litchi::Length,
+}
+
+/// Lengths are equal when their EMU counts are.
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner.emus() == other.inner.emus()
+    }
+}
+
+impl Eq for Length {}
+
+impl std::hash::Hash for Length {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.inner.emus().hash(state);
+    }
+}
+
+impl Length {
+    /// The text a property takes for this length: its exact value in
+    /// points (`12.5pt`), or in EMUs when it is not a whole hundredth of a
+    /// point (`914401emu`).
+    pub(crate) fn prop_text(&self) -> String {
+        const EMU_PER_CENTIPOINT: i64 = 127;
+        let emus = self.inner.emus();
+        if emus % EMU_PER_CENTIPOINT == 0 {
+            let centipoints = emus / EMU_PER_CENTIPOINT;
+            let (whole, fraction) = (centipoints / 100, (centipoints % 100).abs());
+            let sign = if centipoints < 0 && whole == 0 {
+                "-"
+            } else {
+                ""
+            };
+            match fraction {
+                0 => format!("{sign}{whole}pt"),
+                f if f % 10 == 0 => format!("{sign}{whole}.{}pt", f / 10),
+                f => format!("{sign}{whole}.{f:02}pt"),
+            }
+        } else {
+            format!("{emus}emu")
+        }
+    }
 }
 
 #[pymethods]
@@ -283,7 +139,7 @@ impl Length {
     /// Args:
     ///     emus: Length in EMUs (914400 EMUs = 1 inch)
     #[staticmethod]
-    fn from_emus(emus: i64) -> Self {
+    fn from_emus(#[pyo3(from_py_with = ints::emus)] emus: i64) -> Self {
         Length {
             inner: litchi::Length::from_emus(emus),
         }

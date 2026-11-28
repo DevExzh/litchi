@@ -48,11 +48,11 @@ fn error(code: Code, message: impl Into<String>) -> Error {
 }
 
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
-    error(Code::InvalidValue, message).with_property(key)
+    error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 fn missing(key: &'static str, message: &'static str) -> Error {
-    error(Code::MissingProperty, message).with_property(key)
+    error(Code::MissingProperty, message).with_property_wire(key)
 }
 
 /// A leaf error: a generic unsupported shape is a capability refusal, while a
@@ -167,7 +167,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let name = entry.spec.name;
         let (setter, arg) = entry
@@ -180,7 +180,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
                 Code::InvalidArgument,
                 "a property was assigned more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -486,7 +486,7 @@ fn link_cell(mut cell: Cell, slot: Option<usize>, request: &LinkRequest) -> Resu
                 Code::UnsupportedCapability,
                 "the display text of an ODS hyperlink is its cell's text; the cell holds a formula or a non-text value",
             )
-            .with_property("display"));
+            .with_property_wire("display"));
         }
         cell.clear_hyperlinks();
         cell.value = CellValue::Text(display.clone());
@@ -534,7 +534,7 @@ fn link_request(
                         Code::UnsupportedCapability,
                         "an ODS hyperlink is a text:a anchor in one cell",
                     )
-                    .with_property(key_name)
+                    .with_property_wire(key_name)
                     .with_suggestion("add one hyperlink per cell"));
                 }
                 at = Some((rect.0, rect.1));
@@ -658,7 +658,7 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         if payload.len() / 4 * 3 > MAX_IMAGE_BYTES {
             return Err(invalid("src", "the image is too large"));
@@ -669,12 +669,12 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property("src"))?
+        .map_err(|source| Error::from(source).with_property_wire("src"))?
         .len();
     if length > MAX_IMAGE_BYTES as u64 {
         return Err(invalid("src", "the image is too large"));
     }
-    std::fs::read(src).map_err(|source| Error::from(source).with_property("src"))
+    std::fs::read(src).map_err(|source| Error::from(source).with_property_wire("src"))
 }
 
 /// The extension and media type of image bytes.
@@ -796,7 +796,7 @@ fn stroke(key: &'static str, value: &str) -> Result<Option<(String, String)>> {
             Code::UnsupportedProperty,
             "the ODS shape editor writes solid strokes",
         )
-        .with_property(key));
+        .with_property_wire(key));
     }
     Ok(Some((color, width)))
 }
@@ -920,7 +920,7 @@ fn add_drawing(
                 Code::UnsupportedCapability,
                 "the ODS picture editor embeds PNG, JPEG and GIF images",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         let path = image_path(&data, extension);
         spec.image = Some(path.clone());
@@ -982,7 +982,7 @@ fn set_drawing(
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property(name),
+                            .with_property_wire(name),
                     );
                 },
             }
@@ -999,7 +999,7 @@ fn set_drawing(
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property(name),
+                            .with_property_wire(name),
                     );
                 },
             }
@@ -1012,7 +1012,7 @@ fn set_drawing(
                 Code::UnsupportedCapability,
                 "a cell-anchored ODS drawing is positioned by its cell; its x and y are offsets the unified layer does not author",
             )
-            .with_property("x"));
+            .with_property_wire("x"));
         }
         let current = [
             drawing.frame[0].unwrap_or(0.0),
@@ -1316,7 +1316,7 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
                             Code::UnsupportedProperty,
                             "the ODS conditional style writes single underlines",
                         )
-                        .with_property(name));
+                        .with_property_wire(name));
                     },
                     _ => return Err(invalid(name, "underline is single or none")),
                 };
@@ -2079,7 +2079,7 @@ fn add_validation(
             Code::InvalidArgument,
             "the range overlaps an existing data validation",
         )
-        .with_property("ref"));
+        .with_property_wire("ref"));
     }
     let spec = state.leaf()?;
     let name = sheet_name(file, parent.sheet)?;
@@ -2122,7 +2122,7 @@ fn set_validation(
             Code::InvalidArgument,
             "the range overlaps another data validation",
         )
-        .with_property("ref"));
+        .with_property_wire("ref"));
     }
     let spec = state.leaf()?;
     let name = sheet_name(file, sheet)?;

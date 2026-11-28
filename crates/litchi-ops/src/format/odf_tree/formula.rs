@@ -52,7 +52,7 @@ const ELEMENT_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 3] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "element",
             context: "a MathML element with attributes other than `mathvariant`, or a subtree",
@@ -62,7 +62,7 @@ static OPERATION_GAPS: [GapSpec; 3] = [
         reason: "`add` creates one element from `tag`, `text` and `mathvariant`; nested subtrees are built by further adds, and other attributes need typed values",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "element",
             context: "the `text` of a layout (non-token) element",
@@ -212,7 +212,7 @@ pub(crate) fn set(
                             Code::UnsupportedCapability,
                             "only MathML token elements hold text",
                         )
-                        .with_property("text".to_owned()));
+                        .with_property_wire("text".to_owned()));
                     }
                     edit.set_text(&NodePath::new(node.item().route()), &value)
                         .map_err(staging)?;
@@ -318,17 +318,19 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     if !matches!(
-        node.kind().to_ascii_lowercase().as_str(),
+        node.kind_name().to_ascii_lowercase().as_str(),
         "element" | "node"
     ) {
         return Err(refusal(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` elements to an ODF formula is not supported",
-                node.kind()
+                node.kind_name()
             ),
         )
-        .with_suggestion("add a MathML element: NewNode::new(\"element\").prop(\"tag\", \"mi\")"));
+        .with_suggestion(
+            "add a MathML element: NewNode::wire(\"element\").prop(\"tag\", \"mi\")",
+        ));
     }
     let parent_node = super::write::parent::<Formula>(file, parent)?;
     let parent_route = parent_node.item().route().to_vec();
@@ -345,7 +347,7 @@ pub(crate) fn add(
                     Code::UnsupportedProperty,
                     format!("`{other}` is not a property `add` accepts for a MathML element"),
                 )
-                .with_property(other.to_owned()));
+                .with_property_wire(other.to_owned()));
             },
         }
     }
@@ -353,14 +355,14 @@ pub(crate) fn add(
     let staging = |error| odf_staging_error(error, FileFormat::Odf);
     let mut element = Element::new(&tag)
         .map_err(|error| staging_error(error, FileFormat::Odf))
-        .map_err(|error| error.with_property("tag".to_owned()))?;
+        .map_err(|error| error.with_property_wire("tag".to_owned()))?;
     if let Some(content) = content.filter(|content| !content.is_empty()) {
         if !is_token(&element) {
             return Err(refusal(
                 Code::UnsupportedCapability,
                 "only MathML token elements hold text",
             )
-            .with_property("text".to_owned()));
+            .with_property_wire("text".to_owned()));
         }
         element.push_text(&content);
     }

@@ -18,13 +18,16 @@
 #[allow(unused_imports, reason = "used by a subset of the format features")]
 use litchi_core::FileFormat;
 #[allow(unused_imports, reason = "used by a subset of the format features")]
-use litchi_ops::merge::{Missing, Options, Record};
+use litchi_ops::merge::{FieldName, Missing, Options, Record};
 #[allow(unused_imports, reason = "used by a subset of the format features")]
 use litchi_ops::{BatchItem, Code, File, NewNode, create, open_bytes, props};
 
 #[allow(dead_code, reason = "used by a subset of the format features")]
 fn record(pairs: &[(&str, &str)]) -> Record {
-    pairs.iter().copied().collect()
+    pairs
+        .iter()
+        .map(|(key, value)| (FieldName::wire(*key), *value))
+        .collect()
 }
 
 #[allow(dead_code, reason = "used by a subset of the format features")]
@@ -50,8 +53,8 @@ fn find(file: &File, target: &str, pattern: &str, replacement: &str) -> (File, u
     item.path = Some(target.into());
     item.props = Some(
         litchi_ops::Props::new()
-            .with("find", pattern)
-            .with("replace", replacement),
+            .with(litchi_ops::Key::wire("find"), pattern)
+            .with(litchi_ops::Key::wire("replace"), replacement),
     );
     let commit = file.apply(&item).unwrap();
     (commit.file().clone(), commit.value().matched().unwrap())
@@ -120,7 +123,7 @@ mod doc {
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         // Formatting needs a run split.
         let error = file
-            .set("/", props! { "find" => "hello", "bold" => true })
+            .set("/", props! { litchi_ops::Key::wire("find") => "hello", litchi_ops::Key::wire("bold") => true })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
     }
@@ -227,7 +230,7 @@ mod ppt {
         assert_eq!(matched, 0);
         assert_eq!(same.to_bytes().unwrap(), deck.to_bytes().unwrap());
         let error = deck
-            .set("/", props! { "find" => "page", "bold" => true })
+            .set("/", props! { litchi_ops::Key::wire("find") => "page", litchi_ops::Key::wire("bold") => true })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
     }
@@ -235,7 +238,10 @@ mod ppt {
     #[test]
     fn merge_fills_paragraphs() {
         let deck = fixture(NOTES)
-            .set("/slide[1]/notes", props! { "text" => "Notes for {{who}}" })
+            .set(
+                "/slide[1]/notes",
+                props! { litchi_ops::Key::wire("text") => "Notes for {{who}}" },
+            )
             .unwrap();
         let commit = deck
             .merge(&record(&[("who", "Ada")]), &Options::new())
@@ -257,14 +263,29 @@ mod ppt {
 fn workbook(format: FileFormat) -> File {
     let file = create(format).unwrap();
     let file = file
-        .add("/", NewNode::new("sheet").prop("name", "Second"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Second"),
+        )
         .unwrap()
         .file;
     file.edit(|edit| {
-        edit.set("/Sheet1/A1", props! { "value" => "Dear {{name}}, hello" })?;
-        edit.set("/Sheet1/B2", props! { "value" => "hello hello" })?;
-        edit.set("/Sheet1/C3", props! { "value" => 42 })?;
-        edit.set("/Second/A1", props! { "value" => "hello from {{ city }}" })?;
+        edit.set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "Dear {{name}}, hello" },
+        )?;
+        edit.set(
+            "/Sheet1/B2",
+            props! { litchi_ops::Key::wire("value") => "hello hello" },
+        )?;
+        edit.set(
+            "/Sheet1/C3",
+            props! { litchi_ops::Key::wire("value") => 42 },
+        )?;
+        edit.set(
+            "/Second/A1",
+            props! { litchi_ops::Key::wire("value") => "hello from {{ city }}" },
+        )?;
         Ok(())
     })
     .unwrap()
@@ -296,7 +317,7 @@ fn spreadsheet_find_and_merge(format: FileFormat) {
     assert_eq!(matched, 0);
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     let error = file
-        .set("/", props! { "find" => "hello", "bold" => true })
+        .set("/", props! { litchi_ops::Key::wire("find") => "hello", litchi_ops::Key::wire("bold") => true })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 
@@ -365,30 +386,36 @@ fn ods_find_and_merge() {
 fn text_document(format: FileFormat) -> File {
     let file = create(format).unwrap();
     let file = file
-        .add("/body", NewNode::new("paragraph").prop("text", "Dear {{na"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Dear {{na"),
+        )
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[1]",
-            NewNode::new("r")
-                .prop("text", "me}}, hello  world")
-                .prop("bold", true),
+            NewNode::wire("r")
+                .prop(litchi_ops::Key::wire("text"), "me}}, hello  world")
+                .prop(litchi_ops::Key::wire("bold"), true),
         )
         .unwrap()
         .file;
     // A master document's created body refuses a hyperlink add; the other
     // two take one.
     let file = if format == FileFormat::Odm {
-        file.add("/body/p[1]", NewNode::new("r").prop("text", "hello link"))
-            .unwrap()
-            .file
+        file.add(
+            "/body/p[1]",
+            NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "hello link"),
+        )
+        .unwrap()
+        .file
     } else {
         file.add(
             "/body/p[1]",
-            NewNode::new("hyperlink")
-                .prop("url", "https://example.org/")
-                .prop("text", "hello link"),
+            NewNode::wire("hyperlink")
+                .prop(litchi_ops::Key::wire("url"), "https://example.org/")
+                .prop(litchi_ops::Key::wire("text"), "hello link"),
         )
         .unwrap()
         .file
@@ -396,20 +423,20 @@ fn text_document(format: FileFormat) -> File {
     let file = file
         .add(
             "/body",
-            NewNode::new("paragraph").prop("text", "hello again"),
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "hello again"),
         )
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("footnote").prop("text", "hello note"),
+            NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "hello note"),
         )
         .unwrap()
         .file;
     file.add(
         "/body/p[2]",
-        NewNode::new("comment").prop("text", "hello comment"),
+        NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "hello comment"),
     )
     .unwrap()
     .file
@@ -440,7 +467,7 @@ fn odt_find_and_merge(format: FileFormat) {
     assert_eq!(matched, 0);
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     let error = file
-        .set("/", props! { "find" => "hello", "bold" => true })
+        .set("/", props! { litchi_ops::Key::wire("find") => "hello", litchi_ops::Key::wire("bold") => true })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 
@@ -480,22 +507,22 @@ fn odp_find_and_merge() {
         .unwrap()
         .add(
             "/slide[1]",
-            NewNode::new("shape")
-                .prop("text", "Dear {{name}}\nhello world")
-                .prop("width", "10cm")
-                .prop("height", "3cm"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "Dear {{name}}\nhello world")
+                .prop(litchi_ops::Key::wire("width"), "10cm")
+                .prop(litchi_ops::Key::wire("height"), "3cm"),
         )
         .unwrap()
         .file
-        .add("/", NewNode::new("slide"))
+        .add("/", NewNode::wire("slide"))
         .unwrap()
         .file
         .add(
             "/slide[2]",
-            NewNode::new("shape")
-                .prop("text", "hello again")
-                .prop("width", "10cm")
-                .prop("height", "3cm"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "hello again")
+                .prop(litchi_ops::Key::wire("width"), "10cm")
+                .prop(litchi_ops::Key::wire("height"), "3cm"),
         )
         .unwrap()
         .file;
@@ -520,7 +547,7 @@ fn odp_find_and_merge() {
     assert_eq!(matched, 0);
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     let error = file
-        .set("/", props! { "find" => "hello", "bold" => true })
+        .set("/", props! { litchi_ops::Key::wire("find") => "hello", litchi_ops::Key::wire("bold") => true })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 

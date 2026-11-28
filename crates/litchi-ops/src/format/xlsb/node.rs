@@ -632,7 +632,7 @@ impl<'f> Node<'f> {
 
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        super::spec::SPEC.elements[self.element() as usize].name
+        super::spec::SPEC.elements[self.element() as usize].name()
     }
 
     /// The semantic name of the node's tab, or `None` for workbook/name roots.
@@ -886,8 +886,8 @@ impl CellItem {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        super::spec::SPEC.elements[self.element() as usize].element
     }
 
     fn file_format(&self) -> FileFormat {

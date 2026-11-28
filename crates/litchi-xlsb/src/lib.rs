@@ -115,7 +115,7 @@ pub(crate) mod writer;
 pub use builder::Builder;
 
 pub use open_options::{OpenOptions, OpenPolicy};
-pub use raw::Error;
+pub use raw::{Error, Result};
 pub use semantic_limits::SemanticLimits;
 
 pub use leniency::{

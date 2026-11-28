@@ -114,9 +114,9 @@ fn closure_direct_payload_formula_and_clear_share_one_native_commit() {
         let original_bytes = original.to_bytes().expect("serialize source");
         let commit = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "changed" })?;
-                transaction.set(C1, props! { "formula" => "A1" })?;
-                transaction.set(D1, props! { "clear" => true })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "changed" })?;
+                transaction.set(C1, props! { litchi_ops::Key::wire("formula") => "A1" })?;
+                transaction.set(D1, props! { litchi_ops::Key::wire("clear") => true })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("coalesced closure edit");
@@ -164,10 +164,13 @@ fn atomic_batch_reports_per_item_noops_while_using_one_native_commit() {
         let commit = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with("value", "seed")),
-                    batch_set(B1, Props::new().with("value", 3)),
-                    batch_set(C1, Props::new().with("clear", true)),
-                    batch_set(D1, Props::new().with("value", true)),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "seed"),
+                    ),
+                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 3)),
+                    batch_set(C1, Props::new().with(litchi_ops::Key::wire("clear"), true)),
+                    batch_set(D1, Props::new().with(litchi_ops::Key::wire("value"), true)),
                 ],
                 BatchMode::Atomic,
             )
@@ -209,10 +212,10 @@ fn repeated_cells_and_font_assignments_are_barriers() {
     let original = open_owner(&fixture(), false);
     let commit = original
         .edit(|transaction| {
-            transaction.set(A1, props! { "value" => "first" })?;
-            transaction.set(A1, props! { "value" => "second" })?;
-            transaction.set(A1, props! { "font.bold" => true })?;
-            transaction.set(B1, props! { "font.italic" => true })?;
+            transaction.set(A1, props! { litchi_ops::Key::wire("value") => "first" })?;
+            transaction.set(A1, props! { litchi_ops::Key::wire("value") => "second" })?;
+            transaction.set(A1, props! { litchi_ops::Key::wire("font.bold") => true })?;
+            transaction.set(B1, props! { litchi_ops::Key::wire("font.italic") => true })?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("repeated cell/font barrier transaction");
@@ -241,9 +244,12 @@ fn caught_coalesced_set_failure_poisoning_discards_the_pending_run() {
         let original_bytes = original.to_bytes().expect("serialize source");
         let error = original
             .edit::<()>(|transaction| {
-                transaction.set(A1, props! { "value" => "staged" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" })?;
                 let failure = transaction
-                    .set(B1, props! { "unknownCellProperty" => true })
+                    .set(
+                        B1,
+                        props! { litchi_ops::Key::wire("unknownCellProperty") => true },
+                    )
                     .expect_err("unknown property must fail");
                 assert_eq!(failure.item(), Some(1));
                 Ok(())
@@ -264,10 +270,13 @@ fn selectors_and_reads_close_a_direct_run() {
     let selector = "Sheet1!cell[value>0]";
     let commit = original
         .edit(|transaction| {
-            transaction.set(A1, props! { "value" => "before selector" })?;
-            transaction.set(selector, props! { "value" => 0 })?;
+            transaction.set(
+                A1,
+                props! { litchi_ops::Key::wire("value") => "before selector" },
+            )?;
+            transaction.set(selector, props! { litchi_ops::Key::wire("value") => 0 })?;
             let _ = transaction.get(A1)?.view().text()?;
-            transaction.set(B1, props! { "value" => 9 })?;
+            transaction.set(B1, props! { litchi_ops::Key::wire("value") => 9 })?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("selector/read barrier transaction");
@@ -291,9 +300,12 @@ fn metadata_closes_atomic_batch_coalescing() {
     let commit = original
         .batch(
             [
-                batch_set(A1, Props::new().with("value", "before metadata")),
+                batch_set(
+                    A1,
+                    Props::new().with(litchi_ops::Key::wire("value"), "before metadata"),
+                ),
                 meta_item(),
-                batch_set(B1, Props::new().with("value", 9)),
+                batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
             ],
             BatchMode::Atomic,
         )
@@ -322,9 +334,15 @@ fn best_effort_isolates_each_item_and_preserves_wire_indices() {
     let commit = original
         .batch(
             [
-                batch_set(A1, Props::new().with("value", "kept")),
-                batch_set(B1, Props::new().with("unknownCellProperty", true)),
-                batch_set(D1, Props::new().with("value", false)),
+                batch_set(
+                    A1,
+                    Props::new().with(litchi_ops::Key::wire("value"), "kept"),
+                ),
+                batch_set(
+                    B1,
+                    Props::new().with(litchi_ops::Key::wire("unknownCellProperty"), true),
+                ),
+                batch_set(D1, Props::new().with(litchi_ops::Key::wire("value"), false)),
             ],
             BatchMode::BestEffort,
         )
@@ -373,9 +391,9 @@ fn coalescing_limits_are_checked_before_native_publication() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(operation_limit),
                 |transaction| {
-                    transaction.set(A1, props! { "value" => "one" })?;
-                    transaction.set(B1, props! { "value" => "two" })?;
-                    transaction.set(C1, props! { "value" => "three" })?;
+                    transaction.set(A1, props! { litchi_ops::Key::wire("value") => "one" })?;
+                    transaction.set(B1, props! { litchi_ops::Key::wire("value") => "two" })?;
+                    transaction.set(C1, props! { litchi_ops::Key::wire("value") => "three" })?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -403,7 +421,12 @@ fn coalescing_limits_are_checked_before_native_publication() {
         let error = original
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(target_limit),
-                |transaction| transaction.set("Sheet1!A1:B1", props! { "value" => "too many" }),
+                |transaction| {
+                    transaction.set(
+                        "Sheet1!A1:B1",
+                        props! { litchi_ops::Key::wire("value") => "too many" },
+                    )
+                },
             )
             .expect_err("expanded target limit");
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -427,9 +450,9 @@ fn staged_bytes_budget_closes_a_payload_run() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |transaction| {
-                transaction.set(A1, props! { "value" => false })?;
-                transaction.set(B1, props! { "value" => false })?;
-                transaction.set(D1, props! { "value" => false })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => false })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => false })?;
+                transaction.set(D1, props! { litchi_ops::Key::wire("value") => false })?;
                 Ok::<_, litchi_ops::Error>(())
             },
         )
@@ -459,10 +482,10 @@ fn source_change_while_a_payload_run_is_pending_refuses_the_stage_or_flush() {
 
         let error = original
             .edit::<()>(|transaction| {
-                transaction.set(A1, props! { "value" => "staged" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" })?;
                 fs::write(&path, b"changed physical source").expect("mutate source");
                 if mutate_before_next_stage {
-                    transaction.set(B1, props! { "value" => "rejected" })?;
+                    transaction.set(B1, props! { litchi_ops::Key::wire("value") => "rejected" })?;
                 }
                 Ok(())
             })
@@ -486,8 +509,14 @@ fn late_native_payload_failure_reports_wire_index_and_discards_group() {
             .batch(
                 [
                     meta_item(),
-                    batch_set(A1, Props::new().with("value", "must not publish")),
-                    batch_set(B1, Props::new().with("value", "covered")),
+                    batch_set(
+                        A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "must not publish"),
+                    ),
+                    batch_set(
+                        B1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "covered"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )

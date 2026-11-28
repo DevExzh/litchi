@@ -77,8 +77,8 @@ use litchi::{NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
-    let file = file.set("/body/p[1]", props! { "text" => "Revised text" })?;
-    let added = file.add("/body", NewNode::new("paragraph").prop("text", "Appendix"))?;
+    let file = file.set("/body/p[1]", props! { litchi::keys::TEXT => "Revised text" })?;
+    let added = file.add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Appendix"))?;
     added.file.save_as(std::env::temp_dir().join("report-revised.docx"))?;
     Ok(())
 }

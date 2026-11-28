@@ -112,7 +112,7 @@ pub(super) fn replacement_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
                 Code::UnsupportedCapability,
                 "RTF destination stories accept only a `text` property",
             )
-            .with_property(key.as_str().to_owned())
+            .with_property_wire(key.as_str().to_owned())
             .with_format(FileFormat::Rtf));
         }
         text = Some(value.as_text().ok_or_else(|| {
@@ -120,7 +120,7 @@ pub(super) fn replacement_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
                 Code::InvalidValue,
                 "RTF destination text requires a text value",
             )
-            .with_property("text")
+            .with_property_wire("text")
             .with_format(FileFormat::Rtf)
         })?);
     }
@@ -129,7 +129,7 @@ pub(super) fn replacement_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
             Code::MissingProperty,
             "RTF destination writes require a `text` property",
         )
-        .with_property("text")
+        .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })
 }

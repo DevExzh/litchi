@@ -96,7 +96,10 @@ mod pages {
     fn sets_paragraph_text_and_round_trips() {
         let file = read("pages/body-sections-unicode.pages");
         let edited = file
-            .set("/body/p[2]", props! { "text" => "Edited marker ✓" })
+            .set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => "Edited marker ✓" },
+            )
             .expect("set");
         let reopened = reopen(&edited);
         assert_eq!(
@@ -122,7 +125,10 @@ mod pages {
     fn sets_section_text() {
         let file = read("pages/body-sections-unicode.pages");
         let edited = file
-            .set("/section[2]", props! { "text" => "Replaced section" })
+            .set(
+                "/section[2]",
+                props! { litchi_ops::Key::wire("text") => "Replaced section" },
+            )
             .expect("set");
         let reopened = reopen(&edited);
         assert_eq!(
@@ -135,7 +141,10 @@ mod pages {
     fn refuses_a_newline_in_paragraph_text() {
         let file = read("pages/basic.pages");
         let error = file
-            .set("/body/p[1]", props! { "text" => "two\nlines" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "two\nlines" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
     }
@@ -145,7 +154,10 @@ mod pages {
         let file = read("pages/basic.pages");
         let current = text(&file, "/body/p[1]").expect("text");
         let edited = file
-            .set("/body/p[1]", props! { "text" => current.as_str() })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => current.as_str() },
+            )
             .expect("set");
         assert_eq!(edited.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
@@ -157,7 +169,7 @@ mod pages {
         assert!(create(FileFormat::Pages).is_ok());
         let file = read("pages/basic.pages");
         let added = file
-            .add("/", litchi_ops::NewNode::new("section"))
+            .add("/", litchi_ops::NewNode::wire("section"))
             .expect("add a section");
         assert_eq!(added.path.to_string(), "/section[2]");
         // A body table copies the document's first one; this
@@ -165,9 +177,9 @@ mod pages {
         let error = file
             .add(
                 "/body",
-                litchi_ops::NewNode::new("tbl")
-                    .prop("rows", 2)
-                    .prop("cols", 2),
+                litchi_ops::NewNode::wire("tbl")
+                    .prop(litchi_ops::Key::wire("rows"), 2)
+                    .prop(litchi_ops::Key::wire("cols"), 2),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -188,7 +200,10 @@ mod pages {
         std::fs::copy(fixture("pages/basic.pages"), &path).expect("copy");
         let file = open(&path).expect("open");
         let edited = file
-            .set("/body/p[1]", props! { "text" => "Saved through File" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Saved through File" },
+            )
             .expect("set");
         edited.save().expect("save");
         let reopened = open(&path).expect("reopen");
@@ -225,15 +240,18 @@ mod keynote {
         let edited = file
             .set(
                 "/slide[1]/placeholder[title]",
-                props! { "text" => "New title" },
+                props! { litchi_ops::Key::wire("text") => "New title" },
             )
             .expect("title")
             .set(
                 "/slide[1]/placeholder[body]",
-                props! { "text" => "New body" },
+                props! { litchi_ops::Key::wire("text") => "New body" },
             )
             .expect("body")
-            .set("/slide[1]", props! { "hidden" => true })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
             .expect("hidden");
         let reopened = reopen(&edited);
         assert_eq!(
@@ -303,7 +321,10 @@ mod numbers {
     fn sets_stored_and_empty_cells() {
         let file = read("numbers/basic.numbers");
         let edited = file
-            .set("/sheet[1]/table[1]/B3", props! { "value" => 7.5 })
+            .set(
+                "/sheet[1]/table[1]/B3",
+                props! { litchi_ops::Key::wire("value") => 7.5 },
+            )
             .expect("number");
         let reopened = reopen(&edited);
         assert_eq!(
@@ -311,7 +332,10 @@ mod numbers {
             Some("7.5")
         );
         let edited = reopened
-            .set("/sheet[1]/table[1]/C4", props! { "value" => true })
+            .set(
+                "/sheet[1]/table[1]/C4",
+                props! { litchi_ops::Key::wire("value") => true },
+            )
             .expect("empty cell");
         let reopened = reopen(&edited);
         assert_eq!(
@@ -319,7 +343,10 @@ mod numbers {
             Some("boolean")
         );
         let error = file
-            .set("/sheet[1]/table[1]/Z99", props! { "value" => 1 })
+            .set(
+                "/sheet[1]/table[1]/Z99",
+                props! { litchi_ops::Key::wire("value") => 1 },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::PathNotFound);
     }
@@ -415,7 +442,10 @@ mod directories {
 
             // An edit saves back in place as a directory and reopens.
             let edited = file
-                .set(path, props! { key => "Saved in place" })
+                .set(
+                    path,
+                    props! { litchi_ops::Key::wire(key) => "Saved in place" },
+                )
                 .expect("set");
             edited.save().expect("save in place");
             assert!(copy.join("Index.zip").is_file(), "{bundle}");
@@ -531,7 +561,7 @@ mod iwork_metadata_write {
             let file = read(path);
             let before = file.to_bytes().expect("publish");
             let error = file
-                .set("/", props! { "title" => "Renamed" })
+                .set("/", props! { litchi_ops::Key::wire("title") => "Renamed" })
                 .expect_err("metadata write must be refused");
             assert!(
                 matches!(

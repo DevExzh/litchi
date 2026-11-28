@@ -49,7 +49,7 @@ pub(super) fn set_merges_with_limits(
                 "an XLSB merge cannot be combined with other properties",
             )
             .with_format(FileFormat::Xlsb)
-            .with_property("merge")
+            .with_property_wire("merge")
             .with_suggestion("set `merge` in its own command"));
         }
         let entry = *entry;
@@ -60,7 +60,7 @@ pub(super) fn set_merges_with_limits(
                     None => false,
                     _ => {
                         return Err(Error::new(Code::InvalidValue, "merge must be boolean")
-                            .with_property("merge"));
+                            .with_property_wire("merge"));
                     },
                 });
                 Ok(())
@@ -111,7 +111,7 @@ fn resolve_ranges(
                 "an XLSB merge targets a range such as /Sheet1/A1:B2",
             )
             .with_format(FileFormat::Xlsb)
-            .with_property("merge"));
+            .with_property_wire("merge"));
         }
         let Item::Range(range) = node.item() else {
             return Err(
@@ -133,7 +133,7 @@ fn resolve_ranges(
                 "a merged range must span more than one cell",
             )
             .with_format(FileFormat::Xlsb)
-            .with_property("merge"));
+            .with_property_wire("merge"));
         }
         if targets.len() >= limits.max_expanded_targets() {
             return Err(crate::transaction::Error::Limit {
@@ -190,7 +190,7 @@ fn resolve_ranges(
 fn merge_error(error: litchi_xlsb::package::PackageError) -> Error {
     match error {
         error @ litchi_xlsb::package::PackageError::Refused(_) => native_error(error)
-            .with_property("merge")
+            .with_property_wire("merge")
             .with_suggestion("name an existing merge exactly, or a range clear of other merges"),
         litchi_xlsb::package::PackageError::UnsupportedFeature(_)
         | litchi_xlsb::package::PackageError::MergedCell(_)
@@ -199,7 +199,7 @@ fn merge_error(error: litchi_xlsb::package::PackageError) -> Error {
             "the XLSB range overlaps a different merge or is not a valid merge",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("merge")
+        .with_property_wire("merge")
         .with_suggestion("name an existing merge exactly, or a range clear of other merges"),
         error => native_error(error),
     }

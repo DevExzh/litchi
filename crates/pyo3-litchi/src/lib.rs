@@ -1,24 +1,31 @@
 //! Python bindings for Litchi - High-performance Office file format parser
 //!
-//! This module provides Python bindings for the Litchi Rust library using PyO3.
+//! This crate is the extension module `litchi_py._native`. The `litchi_py`
+//! package (`python/litchi_py`) re-exports it with the pure-Python parts of
+//! the API: the enumerations, the exceptions, the generated element and
+//! property vocabulary, and the types of JSON results.
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 mod common;
 mod document;
+mod enums;
 mod errors;
 mod file;
 mod import_eval;
+mod ints;
 mod iwork;
 mod merge;
 mod nodes;
+mod paths;
 mod presentation;
 mod props;
 mod pyde;
 mod pyser;
 mod raw;
 mod refresh;
+mod results;
 mod sheet;
 mod write;
 
@@ -106,9 +113,14 @@ mod write;
 ///     print(f"Slide {i + 1}: {slide.text()}")
 /// ```
 #[pymodule]
-fn litchi_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // Register the exception classes
-    errors::register(m)?;
+#[pyo3(name = "_native")]
+fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // The private vocabulary tables of the sync test.
+    m.add_function(wrap_pyfunction!(enums::_vocabularies, m)?)?;
+
+    // Register paths, selectors and result records
+    paths::register(m)?;
+    results::register(m)?;
 
     // Register common types
     common::register(m)?;

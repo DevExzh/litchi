@@ -203,8 +203,14 @@ fn body_paths_resolve_on_the_visible_view() {
     let file = report();
     let docx = docx(&file);
     let root = get(docx, "/").unwrap();
-    assert_eq!((root.kind(), path(&root)), ("document", "/".to_owned()));
-    assert_eq!(get(docx, "/body").unwrap().kind(), "body");
+    assert_eq!(
+        (root.kind().as_str(), path(&root)),
+        ("document", "/".to_owned())
+    );
+    assert_eq!(
+        get(docx, "/body").unwrap().kind(),
+        crate::vocab::ElementKind::Body
+    );
     // `/body/p[N]` counts the body's own paragraphs: the customXml wrapper
     // is flattened and the display equation is `oMathPara[1]` instead.
     let expected = [
@@ -215,7 +221,7 @@ fn body_paths_resolve_on_the_visible_view() {
     ];
     for (at, wanted) in expected {
         let node = get(docx, at).unwrap();
-        assert_eq!(node.kind(), "paragraph", "{at}");
+        assert_eq!(node.kind(), crate::vocab::ElementKind::Paragraph, "{at}");
         assert_eq!(text(&node).as_deref(), Some(wanted), "{at}");
     }
     assert_eq!(
@@ -229,10 +235,22 @@ fn body_paths_resolve_on_the_visible_view() {
             .to_string(),
         "/body/p[4]"
     );
-    assert_eq!(get(docx, "/body/oMathPara[1]").unwrap().kind(), "equation");
-    assert_eq!(get(docx, "/body/equation[1]").unwrap().kind(), "equation");
-    assert_eq!(get(docx, "/body/section[1]").unwrap().kind(), "section");
-    assert_eq!(get(docx, "/BODY/Paragraph[2]").unwrap().kind(), "paragraph");
+    assert_eq!(
+        get(docx, "/body/oMathPara[1]").unwrap().kind(),
+        crate::vocab::ElementKind::Equation
+    );
+    assert_eq!(
+        get(docx, "/body/equation[1]").unwrap().kind(),
+        crate::vocab::ElementKind::Equation
+    );
+    assert_eq!(
+        get(docx, "/body/section[1]").unwrap().kind(),
+        crate::vocab::ElementKind::Section
+    );
+    assert_eq!(
+        get(docx, "/BODY/Paragraph[2]").unwrap().kind(),
+        crate::vocab::ElementKind::Paragraph
+    );
 }
 
 #[test]
@@ -277,7 +295,7 @@ fn table_paths_reach_cells_and_their_own_blocks() {
     let file = report();
     let docx = docx(&file);
     let cell = get(docx, "/body/tbl[1]/tr[1]/tc[2]").unwrap();
-    assert_eq!(cell.kind(), "cell");
+    assert_eq!(cell.kind(), crate::vocab::ElementKind::Cell);
     assert_eq!(text(&cell).as_deref(), Some("Sales"));
     let merged = get(docx, "/body/table[1]/row[2]/cell[1]").unwrap();
     assert_eq!(path(&merged), "/body/tbl[1]/tr[2]/tc[1]");
@@ -294,7 +312,8 @@ fn table_paths_reach_cells_and_their_own_blocks() {
     assert_eq!(
         get(docx, "/body/tbl[1]/tr[last()]/tc[last()]")
             .unwrap()
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 }
@@ -311,7 +330,7 @@ fn runs_follow_officecli_run_set_and_hyperlinks_resolve() {
     assert_eq!(texts, ["See ", "the report", " or ", "the introduction"]);
     assert!(find(docx, "/body/p[2]/r[5]").unwrap().is_none());
     let link = get(docx, "/body/p[2]/hyperlink[1]").unwrap();
-    assert_eq!(link.kind(), "hyperlink");
+    assert_eq!(link.kind(), crate::vocab::ElementKind::Hyperlink);
     assert_eq!(text(&link).as_deref(), Some("the report"));
     let format = format_map(&link);
     // The link's attributes, then its first text run's formatting.
@@ -741,7 +760,7 @@ fn annotated_outline_and_stats_views() {
     let html = super::views::view_to(docx, Mode::Html, &Options::default(), &mut String::new());
     assert_eq!(html.unwrap_err().code(), Code::UnsupportedCapability);
     let range = Options {
-        columns: Some(vec![0]),
+        columns: Some(vec![crate::view::Column::from_index(0).unwrap()]),
         ..Options::default()
     };
     assert_eq!(
@@ -1038,9 +1057,9 @@ fn capabilities_match_live_paths_queries_and_views() {
     let commented = file
         .add(
             "/body/p[1]",
-            crate::NewNode::new("comment")
-                .prop("author", "Ada")
-                .prop("text", "note"),
+            crate::NewNode::wire("comment")
+                .prop(crate::Key::wire("author"), "Ada")
+                .prop(crate::Key::wire("text"), "note"),
         )
         .expect("add a comment")
         .into_file();
@@ -1048,8 +1067,8 @@ fn capabilities_match_live_paths_queries_and_views() {
     let pictured = file
         .add(
             "/body/p[1]",
-            crate::NewNode::new("picture").prop(
-                "src",
+            crate::NewNode::wire("picture").prop(
+                crate::Key::wire("src"),
                 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC",
             ),
         )
@@ -1069,7 +1088,7 @@ fn capabilities_match_live_paths_queries_and_views() {
     let charted = file
         .add(
             "/body/p[1]",
-            crate::NewNode::new("chart").prop("data", "A:1,2"),
+            crate::NewNode::wire("chart").prop(crate::Key::wire("data"), "A:1,2"),
         )
         .expect("add a chart")
         .into_file();
@@ -1077,7 +1096,7 @@ fn capabilities_match_live_paths_queries_and_views() {
     let smartart = file
         .add(
             "/body/p[1]",
-            crate::NewNode::new("smartart").prop("text", "A\n\tA1\nB"),
+            crate::NewNode::wire("smartart").prop(crate::Key::wire("text"), "A\n\tA1\nB"),
         )
         .expect("add a SmartArt graphic")
         .into_file();
@@ -1107,41 +1126,55 @@ fn capabilities_match_live_paths_queries_and_views() {
     };
     // And the part elements.
     let parted = file
-        .add("/styles", crate::NewNode::new("style").prop("id", "Accent"))
-        .or_else(|_| file.add("/", crate::NewNode::new("style").prop("id", "Accent")))
+        .add(
+            "/styles",
+            crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent"),
+        )
+        .or_else(|_| {
+            file.add(
+                "/",
+                crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent"),
+            )
+        })
         .expect("add a style")
         .into_file();
     let parted = parted
-        .add("/numbering", crate::NewNode::new("abstractNum"))
-        .or_else(|_| parted.add("/", crate::NewNode::new("abstractNum")))
+        .add("/numbering", crate::NewNode::wire("abstractNum"))
+        .or_else(|_| parted.add("/", crate::NewNode::wire("abstractNum")))
         .expect("add a numbering definition")
         .into_file();
     let parted = parted
         .add(
             "/numbering",
-            crate::NewNode::new("num").prop("abstractNumId", 0),
+            crate::NewNode::wire("num").prop(crate::Key::wire("abstractNumId"), 0),
         )
         .expect("add a numbering instance")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::new("header").prop("text", "Head"))
+        .add(
+            "/",
+            crate::NewNode::wire("header").prop(crate::Key::wire("text"), "Head"),
+        )
         .expect("add a header")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::new("footer").prop("text", "Foot"))
+        .add(
+            "/",
+            crate::NewNode::wire("footer").prop(crate::Key::wire("text"), "Foot"),
+        )
         .expect("add a footer")
         .into_file();
     let parted = parted
         .add(
             "/body/p[1]",
-            crate::NewNode::new("footnote").prop("text", "Note"),
+            crate::NewNode::wire("footnote").prop(crate::Key::wire("text"), "Note"),
         )
         .expect("add a footnote")
         .into_file();
     let parted = parted
         .add(
             "/body/p[1]",
-            crate::NewNode::new("endnote").prop("text", "End"),
+            crate::NewNode::wire("endnote").prop(crate::Key::wire("text"), "End"),
         )
         .expect("add an endnote")
         .into_file();
@@ -1216,10 +1249,10 @@ fn capabilities_match_live_paths_queries_and_views() {
             let node = owner
                 .get(path.as_str())
                 .unwrap_or_else(|error| panic!("{path}: {error}"));
-            assert_eq!(node.kind(), element.name());
+            assert_eq!(node.kind().as_str(), element.name());
             for entry in node.view().format().unwrap() {
                 assert!(
-                    element.property(entry.key()).is_some(),
+                    element.property(crate::Key::wire(entry.key())).is_some(),
                     "{path}: {}",
                     entry.key()
                 );

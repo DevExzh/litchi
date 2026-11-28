@@ -223,7 +223,7 @@ pub(in super::super) fn check_prog_id(prog_id: &str) -> Result<()> {
             Code::InvalidValue,
             "a new equation object is a MathType one: progId is Equation.DSMT4",
         )
-        .with_property("progId"))
+        .with_property_wire("progId"))
     }
 }
 
@@ -237,7 +237,7 @@ pub(in super::super) fn decode_mtef(text: &str) -> Result<Vec<u8>> {
                 Code::InvalidValue,
                 "mtef is the base64 of an Equation Native stream or of bare MTEF",
             )
-            .with_property("mtef")
+            .with_property_wire("mtef")
         })
 }
 
@@ -267,7 +267,7 @@ pub(in super::super) fn content(
             Code::InvalidValue,
             format!("the equation does not convert to MTEF: {error}"),
         )
-        .with_property(key)
+        .with_property_wire(key)
         .with_format(FileFormat::Docx)
     })?;
     if let Some(loss) = content.losses().first() {
@@ -275,7 +275,7 @@ pub(in super::super) fn content(
             Code::InvalidValue,
             format!("the equation does not convert to MTEF without loss: {loss}"),
         )
-        .with_property(key)
+        .with_property_wire(key)
         .with_format(FileFormat::Docx)
         .with_suggestion("write the equation as mtef"));
     }

@@ -9,6 +9,7 @@ use litchi_odf_common::chart::read;
 use litchi_odf_common::constants::{ODF_CHART, ODF_CHART_TEMPLATE};
 use litchi_odf_common::drawing::Part as DrawingPart;
 use litchi_odf_common::embedded::{Kind, Root, Source, scan_package};
+use litchi_odf_common::value::{XLinkActuate, XLinkShow, XLinkType};
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
@@ -209,13 +210,11 @@ fn is_chart_object(object: &litchi_odf_common::embedded::Object) -> bool {
         && object.parameters.is_empty()
         && object
             .link_type
-            .as_deref()
-            .is_none_or(|value| value == "simple")
-        && object.show.as_deref().is_none_or(|value| value == "embed")
+            .is_none_or(|value| value == XLinkType::Simple)
+        && object.show.is_none_or(|value| value == XLinkShow::Embed)
         && object
             .actuate
-            .as_deref()
-            .is_none_or(|value| value == "onLoad")
+            .is_none_or(|value| value == XLinkActuate::OnLoad)
 }
 
 fn is_chart_media_type(value: Option<&str>) -> bool {

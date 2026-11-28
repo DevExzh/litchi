@@ -1244,8 +1244,16 @@ mod tests {
             .set_smil_type(Some("fade & dissolve"))
             .set_smil_subtype(Some("crossfade"))
             .set_direction(Some(Direction::Reverse));
-        transition.set_fade_color(Some("#102030")).unwrap();
-        transition.set_duration(Some("PT6.5S")).unwrap();
+        transition
+            .set_fade_color(Some(
+                crate::model::transition::FadeColor::new("#102030").unwrap(),
+            ))
+            .unwrap();
+        transition
+            .set_duration(Some(
+                litchi_odf_common::datatype::Duration::decode_exact("PT6.5S").unwrap(),
+            ))
+            .unwrap();
         let mut sound = Sound::new("Sounds/a&b.ogg");
         sound.play_full = Some(true);
         sound.actuate_on_request = true;
@@ -1262,8 +1270,18 @@ mod tests {
         assert_eq!(transition.smil_type(), Some("fade & dissolve"));
         assert_eq!(transition.smil_subtype(), Some("crossfade"));
         assert_eq!(transition.direction(), Some(Direction::Reverse));
-        assert_eq!(transition.fade_color(), Some("#102030"));
-        assert_eq!(transition.duration(), Some("PT6.5S"));
+        assert_eq!(
+            transition
+                .fade_color()
+                .map(crate::model::transition::FadeColor::as_str),
+            Some("#102030")
+        );
+        assert_eq!(
+            transition
+                .duration()
+                .map(litchi_odf_common::datatype::DurationValue::as_str),
+            Some("PT6.5S")
+        );
         let sound = transition.sound().unwrap();
         assert_eq!(sound.href, "Sounds/a&b.ogg");
         assert_eq!(sound.play_full, Some(true));

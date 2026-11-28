@@ -71,7 +71,7 @@ const LEGEND_PROPS: &[PropSpec] = &[addable("position", ValueType::Text)];
 
 static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "chart",
             context: "a chart outside the leaf's lossless typed definition surface",
@@ -81,7 +81,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "title, type, size, series and axis writes replace the chart through its typed definition; a producer chart the leaf cannot project losslessly is refused rather than rewritten",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "series",
             context: "data points, data labels, regressions and series styles",
@@ -91,7 +91,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "the unified registry writes a series' ranges, label, class and axis; its data points, labels, regression curves and styles stay as authored",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "series",
             context: "a chart outside the leaf's lossless typed definition surface",
@@ -101,7 +101,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "series and axes reorder, and the legend is added or removed, through the chart's typed definition; a producer chart the leaf cannot project losslessly is refused rather than rewritten",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "legend",
             context: "the chart's single legend",
@@ -460,10 +460,13 @@ impl Write {
             },
             Self::Class(class) => definition.class = class,
             Self::Size(width, value) => {
+                let length = value
+                    .as_deref()
+                    .and_then(litchi_odf_common::value::length_or_none);
                 if width {
-                    definition.width = value;
+                    definition.width = length;
                 } else {
-                    definition.height = value;
+                    definition.height = length;
                 }
             },
             Self::AxisName(index, value) => {
@@ -569,7 +572,7 @@ fn chart_class(value: &str) -> Result<ChartClass> {
         "surface" => ChartClass::surface(),
         _ => {
             return Err(refusal(Code::InvalidValue, "unknown ODF chart type")
-                .with_property("chartType".to_owned())
+                .with_property_wire("chartType".to_owned())
                 .with_suggestion(
                     "use area, bar, bubble, circle, filled-radar, gantt, line, radar, ring, scatter, stock or surface",
                 ));
@@ -590,7 +593,7 @@ fn legend_position(value: &str) -> Result<LegendPosition> {
         "bottom-end" => LegendPosition::BottomEnd,
         _ => {
             return Err(refusal(Code::InvalidValue, "unknown ODF legend position")
-                .with_property("position".to_owned())
+                .with_property_wire("position".to_owned())
                 .with_suggestion(
                     "use start, end, top, bottom, top-start, top-end, bottom-start or bottom-end",
                 ));
@@ -628,7 +631,7 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let parent_node = super::write::parent::<Odc>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     if parent_node.item().type_name() != "chart"
         || !matches!(kind.as_str(), "series" | "axis" | "legend")
     {
@@ -636,7 +639,7 @@ pub(crate) fn add(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` under `{}` is not supported for ODC charts",
-                node.kind(),
+                node.kind_name(),
                 parent_node.item().type_name()
             ),
         )
@@ -686,7 +689,7 @@ pub(crate) fn add(
             _ => {
                 return Err(
                     refusal(Code::InvalidValue, "an axis dimension is x, y or z")
-                        .with_property("dimension".to_owned()),
+                        .with_property_wire("dimension".to_owned()),
                 );
             },
         };
@@ -702,7 +705,7 @@ pub(crate) fn add(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODC {kind}"),
         )
-        .with_property(key.clone()));
+        .with_property_wire(key.clone()));
     }
     let mut edit = package.edit();
     edit.replace_chart(&definition)

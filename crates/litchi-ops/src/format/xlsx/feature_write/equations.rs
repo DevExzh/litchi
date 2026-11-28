@@ -61,7 +61,7 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
                         "the equation is larger than the staged-byte limit",
                     )
                     .with_format(litchi_core::FileFormat::Xlsx)
-                    .with_property(name));
+                    .with_property_wire(name));
                 }
                 if input.content.replace((key, text)).is_some() {
                     return Err(error(
@@ -141,7 +141,7 @@ fn refuse_losses(losses: &[String]) -> Result<()> {
             format!("the LaTeX equation does not convert to OMML without loss: {loss}"),
         )
         .with_format(litchi_core::FileFormat::Xlsx)
-        .with_property("latex")
+        .with_property_wire("latex")
         .with_suggestion("write the equation as omml")),
     }
 }
@@ -149,7 +149,7 @@ fn refuse_losses(losses: &[String]) -> Result<()> {
 /// A leaf equation error, with the property whose value caused it.
 #[cfg(feature = "equation")]
 fn leaf(failure: litchi_xlsx::Error, key: &'static str) -> Error {
-    super::authored(failure).with_property(key)
+    super::authored(failure).with_property_wire(key)
 }
 
 impl Xlsx {
@@ -167,7 +167,7 @@ impl Xlsx {
         let Some(content) = input.content.as_ref() else {
             return Err(
                 error(Code::MissingProperty, "an equation needs latex or omml")
-                    .with_property("latex"),
+                    .with_property_wire("latex"),
             );
         };
         #[cfg(not(feature = "equation"))]
@@ -337,7 +337,7 @@ fn refuse_mtef_losses(losses: &[String], key: &'static str) -> Result<()> {
             format!("the equation does not convert to MTEF without loss: {loss}"),
         )
         .with_format(litchi_core::FileFormat::Xlsx)
-        .with_property(key)
+        .with_property_wire(key)
         .with_suggestion("write the equation as mtef")),
     }
 }
@@ -432,7 +432,7 @@ impl Xlsx {
                 Code::MissingProperty,
                 "an equation needs latex, omml or mtef",
             )
-            .with_property("latex"));
+            .with_property_wire("latex"));
         };
         #[cfg(not(feature = "equation"))]
         {

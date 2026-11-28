@@ -74,6 +74,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// The OfficeCLI type name.
     #[must_use]
     pub const fn type_name(self) -> &'static str {
@@ -722,7 +727,7 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
 
 const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Document,
-    name: "document",
+    element: crate::vocab::kind_of("document"),
     aliases: &["document"],
     parents: &[],
     children: &[
@@ -747,7 +752,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
 
 const BODY: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Body,
-    name: "body",
+    element: crate::vocab::kind_of("body"),
     aliases: &["body"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph, Kind::Table, Kind::TextBox, Kind::Shape],
@@ -759,7 +764,7 @@ const BODY: ElementSpec<Kind> = ElementSpec {
 
 const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
-    name: "paragraph",
+    element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
     parents: &[
         Kind::Body,
@@ -787,7 +792,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
 
 const RUN: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Run,
-    name: "run",
+    element: crate::vocab::kind_of("run"),
     aliases: &["r", "run"],
     parents: &[Kind::Paragraph],
     children: &[],
@@ -799,7 +804,7 @@ const RUN: ElementSpec<Kind> = ElementSpec {
 
 const TABLE: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Table,
-    name: "table",
+    element: crate::vocab::kind_of("table"),
     aliases: &["table", "tbl"],
     parents: &[Kind::Body],
     children: &[Kind::Row],
@@ -811,7 +816,7 @@ const TABLE: ElementSpec<Kind> = ElementSpec {
 
 const ROW: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Row,
-    name: "row",
+    element: crate::vocab::kind_of("row"),
     aliases: &["row", "tr"],
     parents: &[Kind::Table],
     children: &[Kind::Cell],
@@ -823,7 +828,7 @@ const ROW: ElementSpec<Kind> = ElementSpec {
 
 const CELL: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Cell,
-    name: "cell",
+    element: crate::vocab::kind_of("cell"),
     aliases: &["cell", "tc"],
     parents: &[Kind::Row],
     children: &[Kind::Paragraph],
@@ -835,7 +840,7 @@ const CELL: ElementSpec<Kind> = ElementSpec {
 
 const HEADER: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Header,
-    name: "header",
+    element: crate::vocab::kind_of("header"),
     aliases: &["header"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph],
@@ -847,7 +852,7 @@ const HEADER: ElementSpec<Kind> = ElementSpec {
 
 const FOOTER: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Footer,
-    name: "footer",
+    element: crate::vocab::kind_of("footer"),
     aliases: &["footer"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph],
@@ -859,7 +864,7 @@ const FOOTER: ElementSpec<Kind> = ElementSpec {
 
 const FOOTNOTE: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Footnote,
-    name: "footnote",
+    element: crate::vocab::kind_of("footnote"),
     aliases: &["footnote"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph],
@@ -871,7 +876,7 @@ const FOOTNOTE: ElementSpec<Kind> = ElementSpec {
 
 const ENDNOTE: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Endnote,
-    name: "endnote",
+    element: crate::vocab::kind_of("endnote"),
     aliases: &["endnote"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph],
@@ -883,7 +888,7 @@ const ENDNOTE: ElementSpec<Kind> = ElementSpec {
 
 const COMMENTS: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Comments,
-    name: "comments",
+    element: crate::vocab::kind_of("comments"),
     aliases: &["comments"],
     parents: &[Kind::Document],
     children: &[Kind::Comment],
@@ -895,7 +900,7 @@ const COMMENTS: ElementSpec<Kind> = ElementSpec {
 
 const COMMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Comment,
-    name: "comment",
+    element: crate::vocab::kind_of("comment"),
     aliases: &["comment"],
     parents: &[Kind::Comments],
     children: &[Kind::Paragraph],
@@ -917,7 +922,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1133,7 +1138,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         // Equation objects are `equation` nodes; the legacy `EQ` field
         // equations are not.
         GapSpec {
-            subject: Subject::Property {
+            subject: Subject::PropertyWire {
                 element: "equation",
                 key: "eqField",
             },
@@ -1153,7 +1158,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         element_gap("revision", "DOC revision nodes and accept/reject"),
         element_gap("watermark", "the DOC header WordArt watermark"),
         GapSpec {
-            subject: Subject::Element("sdt"),
+            subject: Subject::ElementWire("sdt"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: content controls are DOCX-only",
             reason: "Word 97-2003 binary documents have no structured document tags",
@@ -1205,7 +1210,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "a complex field is one field node; its field-character and instruction parts are not separate elements",
         ),
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API",
@@ -1244,7 +1249,7 @@ const fn word_family_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -1253,7 +1258,7 @@ const fn word_family_gap(
 
 const fn element_gap(element: &'static str, follow_up: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up,
         reason: "this native DOC concept is not yet projected into generic paths and queries",

@@ -1,6 +1,7 @@
 //! Public image media values.
 
 use crate::drawing::{Frame, Part};
+use crate::value::{XLinkActuate, XLinkShow, XLinkType};
 
 /// The inert source of an `OpenDocument` image.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +28,7 @@ pub enum Source {
 }
 
 /// One `draw:image` occurrence and its safely classified source.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub part: Part,
     pub source: Source,
@@ -35,9 +36,9 @@ pub struct Image {
     pub xml_id: Option<String>,
     pub filter_name: Option<String>,
     pub declared_media_type: Option<String>,
-    pub link_type: Option<String>,
-    pub show: Option<String>,
-    pub actuate: Option<String>,
+    pub link_type: Option<XLinkType>,
+    pub show: Option<XLinkShow>,
+    pub actuate: Option<XLinkActuate>,
     /// Zero-based position among alternative images in the same frame.
     pub alternative_index: usize,
 }

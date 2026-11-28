@@ -1,4 +1,6 @@
 use litchi_core::{Error, Result};
+use std::fmt;
+use std::str::FromStr;
 
 const MAX_FRAME_NAME_CHARS: usize = 256;
 const MAX_TEXT_BOX_BYTES: usize = 1024 * 1024;
@@ -45,62 +47,121 @@ impl Anchor {
     }
 }
 
+/// The unit of an authored ODF geometry value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum LengthUnit {
+    /// Centimeters.
+    Centimeter,
+    /// Millimeters.
+    Millimeter,
+    /// Inches.
+    Inch,
+    /// Points.
+    Point,
+    /// Picas.
+    Pica,
+    /// CSS pixels.
+    Pixel,
+    /// Relative to the containing text size.
+    Em,
+    /// Relative to the containing frame.
+    Percent,
+}
+
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Centimeter => "cm",
+            Self::Millimeter => "mm",
+            Self::Inch => "in",
+            Self::Point => "pt",
+            Self::Pica => "pc",
+            Self::Pixel => "px",
+            Self::Em => "em",
+            Self::Percent => "%",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "cm" => Some(Self::Centimeter),
+            "mm" => Some(Self::Millimeter),
+            "in" => Some(Self::Inch),
+            "pt" => Some(Self::Point),
+            "pc" => Some(Self::Pica),
+            "px" => Some(Self::Pixel),
+            "em" => Some(Self::Em),
+            "%" => Some(Self::Percent),
+            _ => None,
+        }
+    }
+}
+
 /// An ODF length value such as `5cm` (`svg:width`/`svg:height`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+///
+/// The numeric value and unit are stored separately. The lexical spelling is
+/// generated only when the value is written, so callers cannot accidentally
+/// construct an unvalidated unit-bearing string.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+}
 
 impl Length {
     /// A length in centimeters.
     #[must_use]
     pub fn centimeters(value: f64) -> Self {
-        Self::format(value, "cm")
+        Self::new(value, LengthUnit::Centimeter)
     }
 
     /// A length in millimeters.
     #[must_use]
     pub fn millimeters(value: f64) -> Self {
-        Self::format(value, "mm")
+        Self::new(value, LengthUnit::Millimeter)
     }
 
     /// A length in inches.
     #[must_use]
     pub fn inches(value: f64) -> Self {
-        Self::format(value, "in")
+        Self::new(value, LengthUnit::Inch)
     }
 
     /// A length in points.
     #[must_use]
     pub fn points(value: f64) -> Self {
-        Self::format(value, "pt")
+        Self::new(value, LengthUnit::Point)
     }
 
     /// A length in picas.
     #[must_use]
     pub fn picas(value: f64) -> Self {
-        Self::format(value, "pc")
+        Self::new(value, LengthUnit::Pica)
     }
 
     /// A length in pixels.
     #[must_use]
     pub fn pixels(value: f64) -> Self {
-        Self::format(value, "px")
+        Self::new(value, LengthUnit::Pixel)
     }
 
-    fn format(value: f64, unit: &str) -> Self {
-        debug_assert!(value.is_finite() && value >= 0.0);
-        let number = if value.fract() == 0.0 {
-            format!("{value:.0}")
-        } else {
-            let mut number = format!("{value:.2}");
-            while number.ends_with('0') {
-                number.pop();
-            }
-            if number.ends_with('.') {
-                number.pop();
-            }
-            number
-        };
-        Self(format!("{number}{unit}"))
+    /// Construct a finite ODF geometry value.
+    #[must_use]
+    pub const fn new(value: f64, unit: LengthUnit) -> Self {
+        Self { value, unit }
+    }
+
+    /// The numeric component.
+    #[must_use]
+    pub const fn value(self) -> f64 {
+        self.value
+    }
+
+    /// The unit component.
+    #[must_use]
+    pub const fn unit(self) -> LengthUnit {
+        self.unit
     }
 
     /// Parse and validate an ODF length (`<number><unit>`).
@@ -113,30 +174,41 @@ impl Length {
         let split = value
             .find(|character: char| character.is_ascii_alphabetic() || character == '%')
             .ok_or_else(|| invalid(format!("ODF length '{value}' lacks a unit")))?;
-        let (number, unit) = value.split_at(split);
-        if number.is_empty()
-            || !number
-                .chars()
-                .all(|character| character.is_ascii_digit() || matches!(character, '.' | '-' | '+'))
-            || number.parse::<f64>().is_err()
-        {
-            return Err(invalid(format!("invalid ODF length number '{number}'")));
+        let (number, suffix) = value.split_at(split);
+        let unit = LengthUnit::parse(suffix)
+            .ok_or_else(|| invalid(format!("unsupported ODF length unit '{suffix}'")))?;
+        let number = number
+            .parse::<f64>()
+            .map_err(|_| invalid(format!("invalid ODF length number '{number}'")))?;
+        if !number.is_finite() {
+            return Err(invalid("ODF length number is not finite"));
         }
-        if !matches!(unit, "cm" | "mm" | "in" | "pt" | "pc" | "px" | "em" | "%") {
-            return Err(invalid(format!("unsupported ODF length unit '{unit}'")));
-        }
-        Ok(Self(value.to_string()))
+        Ok(Self::new(number, unit))
     }
 
     /// The ODF attribute spelling.
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_str(self) -> String {
+        self.to_string()
+    }
+}
+
+impl FromStr for Length {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::parse(value)
+    }
+}
+
+impl fmt::Display for Length {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&format!("{}{}", self.value, self.unit.suffix()))
     }
 }
 
 /// Validated geometry and placement for one authored ODF frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     name: String,
     width: Length,

@@ -192,7 +192,7 @@ fn ordering_is_atomic_across_set_move_and_swap_batches() {
         let before = source.to_bytes().expect("publish source");
         let mut rename = BatchItem::new("set");
         rename.path = Some(DATA.into());
-        rename.props = Some(Props::new().with("name", "Input"));
+        rename.props = Some(Props::new().with(litchi_ops::Key::wire("name"), "Input"));
 
         let result = source
             .batch(

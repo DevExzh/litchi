@@ -393,6 +393,20 @@ pub(crate) fn parse(source: &[u8], limits: Limits) -> Result<Inventory> {
                     )?;
                 }
             },
+            Event::GeneralRef(_) => {
+                if active.contains(&begin) {
+                    retain_text_span(
+                        &frames,
+                        &mut text_segments,
+                        begin,
+                        end,
+                        end.saturating_sub(begin),
+                        limits,
+                        &mut text_bytes,
+                        &mut text_segment_count,
+                    )?;
+                }
+            },
             Event::End(_) => {
                 let frame = frames
                     .pop()
@@ -422,11 +436,7 @@ pub(crate) fn parse(source: &[u8], limits: Limits) -> Result<Inventory> {
                 }
                 break;
             },
-            Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {},
+            Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
     }
     for (conflict, spans) in inventory.conflicts.iter_mut().zip(text_segments) {
@@ -725,7 +735,9 @@ fn active_starts(source: &[u8], limits: Limits) -> Result<HashSet<usize>> {
                     namespace_bindings,
                 )?;
             },
-            Event::Text(_) | Event::CData(_) => push_offset(&mut offsets, start, max_offsets)?,
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
+                push_offset(&mut offsets, start, max_offsets)?
+            },
             Event::End(_) => {
                 let frame = frames
                     .pop()
@@ -742,11 +754,7 @@ fn active_starts(source: &[u8], limits: Limits) -> Result<HashSet<usize>> {
                 }
                 break;
             },
-            Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {},
+            Event::Comment(_) | Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {},
         }
     }
     let mut capabilities = litchi_ooxml_common::mce::Capabilities::ooxml_baseline();

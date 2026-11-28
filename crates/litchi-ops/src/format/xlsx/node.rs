@@ -894,7 +894,7 @@ impl<'f> Node<'f> {
     /// ```
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        self.element().spec().name
+        self.element().spec().name()
     }
 
     /// The name of the sheet the node belongs to (`None` for the workbook
@@ -1210,8 +1210,8 @@ impl CellItem {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        self.element().spec().element
     }
 
     fn file_format(&self) -> FileFormat {

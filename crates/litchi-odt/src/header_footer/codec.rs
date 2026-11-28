@@ -5,6 +5,7 @@ use super::model::{
 };
 use super::{MAX_VALUE, bad};
 use litchi_core::Result;
+use litchi_odf_common::value::{XLinkActuate, XLinkShow, XLinkType};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -55,10 +56,10 @@ impl StyleProperties {
             String::from_utf8_lossy(XLINK)
         );
         if let Some(v) = &self.height {
-            attr(&mut xml, "svg:height", v.as_str());
+            attr(&mut xml, "svg:height", &v.as_str());
         }
         if let Some(v) = &self.min_height {
-            attr(&mut xml, "fo:min-height", v.as_str());
+            attr(&mut xml, "fo:min-height", &v.as_str());
         }
         write_edges(&mut xml, "fo:margin", &self.margins, |v| {
             v.as_str().to_string()
@@ -148,8 +149,8 @@ fn write_background(xml: &mut String, image: &crate::SectionBackgroundImage) -> 
             },
         );
     }
-    if let Some(v) = &image.position {
-        attr(xml, "style:position", v);
+    if let Some(v) = image.position {
+        attr(xml, "style:position", &v.to_string());
     }
     if let Some(v) = &image.filter_name {
         attr(xml, "style:filter-name", v);
@@ -157,14 +158,14 @@ fn write_background(xml: &mut String, image: &crate::SectionBackgroundImage) -> 
     if let Some(v) = image.opacity_percent {
         attr(xml, "draw:opacity", &format!("{v}%"));
     }
-    if let Some(v) = &image.xlink_type {
-        attr(xml, "xlink:type", v);
+    if let Some(v) = image.xlink_type {
+        attr(xml, "xlink:type", v.as_str());
     }
-    if let Some(v) = &image.show {
-        attr(xml, "xlink:show", v);
+    if let Some(v) = image.show {
+        attr(xml, "xlink:show", v.as_str());
     }
-    if let Some(v) = &image.actuate {
-        attr(xml, "xlink:actuate", v);
+    if let Some(v) = image.actuate {
+        attr(xml, "xlink:actuate", v.as_str());
     }
     xml.push_str("/>");
     Ok(())
@@ -292,11 +293,11 @@ fn parse_background(
     let mut a = attributes(reader, version, element, total)?;
     let image = crate::SectionBackgroundImage {
         href: take(&mut a, XLINK, b"href"),
-        position: take(&mut a, STYLE, b"position"),
+        position: take(&mut a, STYLE, b"position").and_then(|v| v.parse().ok()),
         filter_name: take(&mut a, STYLE, b"filter-name"),
-        xlink_type: take(&mut a, XLINK, b"type"),
-        show: take(&mut a, XLINK, b"show"),
-        actuate: take(&mut a, XLINK, b"actuate"),
+        xlink_type: take(&mut a, XLINK, b"type").and_then(|v| XLinkType::parse(&v)),
+        show: take(&mut a, XLINK, b"show").and_then(|v| XLinkShow::parse(&v)),
+        actuate: take(&mut a, XLINK, b"actuate").and_then(|v| XLinkActuate::parse(&v)),
         repeat: take(&mut a, STYLE, b"repeat")
             .map(|v| match v.as_str() {
                 "repeat" => Ok(crate::BackgroundRepeat::Repeat),

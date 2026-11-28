@@ -163,9 +163,9 @@ fn worksheet_lifecycle_verbs_are_immutable_for_source_and_eager_owners() {
         let added = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "Data")
-                    .prop("hidden", true),
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "Data")
+                    .prop(litchi_ops::Key::wire("hidden"), true),
             )
             .expect("add worksheet");
         assert_eq!(added.path.to_string(), SHEET2);
@@ -180,7 +180,10 @@ fn worksheet_lifecycle_verbs_are_immutable_for_source_and_eager_owners() {
 
         let renamed = added
             .file
-            .set(SHEET2, props! { "name" => "Renamed" })
+            .set(
+                SHEET2,
+                props! { litchi_ops::Key::wire("name") => "Renamed" },
+            )
             .expect("rename worksheet");
         assert_eq!(
             sheet_property(&renamed, SHEET2, "name").as_deref(),
@@ -235,10 +238,16 @@ fn worksheet_lifecycle_patch_replays_and_mixed_cell_runs_are_barriers() {
         let original_bytes = original.to_bytes().expect("serialize source");
         let commit = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "before sheet" })?;
-                let added = transaction.add("/", NewNode::new("sheet").prop("name", "Data"))?;
+                transaction.set(
+                    A1,
+                    props! { litchi_ops::Key::wire("value") => "before sheet" },
+                )?;
+                let added = transaction.add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Data"),
+                )?;
                 assert_eq!(added.to_string(), SHEET2);
-                transaction.set(&added, props! { "hidden" => true })?;
+                transaction.set(&added, props! { litchi_ops::Key::wire("hidden") => true })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("mixed cell and worksheet edit");
@@ -289,7 +298,10 @@ fn worksheet_rename_rewrites_formula_references() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("serialize source");
         let renamed = original
-            .set(SHEET2, Props::new().with("name", "Input 2026"))
+            .set(
+                SHEET2,
+                Props::new().with(litchi_ops::Key::wire("name"), "Input 2026"),
+            )
             .expect("rename referenced worksheet");
         let formula = cell_property(&renamed, A1, "formula").expect("formula remains present");
         assert!(formula.contains("Input 2026"), "renamed formula: {formula}");
@@ -312,7 +324,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
         let original_bytes = original.to_bytes().expect("serialize source");
 
         let default_name = original
-            .add("/", NewNode::new("sheet"))
+            .add("/", NewNode::wire("sheet"))
             .expect("the missing name uses the deterministic default");
         assert_eq!(default_name.path.to_string(), SHEET2);
         assert_eq!(
@@ -321,47 +333,59 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
         );
 
         let explicit_null = original
-            .add("/", NewNode::new("sheet").prop("name", PropValue::Null))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), PropValue::Null),
+            )
             .expect_err("an explicit null sheet name is invalid");
         assert_eq!(explicit_null.code(), Code::InvalidValue);
-        assert_eq!(explicit_null.property(), Some("name"));
+        assert_eq!(explicit_null.property_wire(), Some("name"));
 
         let empty_name = original
-            .add("/", NewNode::new("sheet").prop("name", ""))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), ""),
+            )
             .expect_err("an empty sheet name is invalid");
         assert_eq!(empty_name.code(), Code::InvalidValue);
-        assert_eq!(empty_name.property(), Some("name"));
+        assert_eq!(empty_name.property_wire(), Some("name"));
 
         let duplicate = original
-            .add("/", NewNode::new("sheet").prop("name", "Sheet1"))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet1"),
+            )
             .expect_err("duplicate worksheet names must be refused");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
 
         let invalid = original
-            .add("/", NewNode::new("sheet").prop("name", "bad/name"))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "bad/name"),
+            )
             .expect_err("invalid worksheet names must be refused");
         assert_eq!(invalid.code(), Code::InvalidValue);
-        assert_eq!(invalid.property(), Some("name"));
+        assert_eq!(invalid.property_wire(), Some("name"));
 
         let last_visible = original
-            .set(SHEET1, props! { "hidden" => true })
+            .set(SHEET1, props! { litchi_ops::Key::wire("hidden") => true })
             .expect_err("the last visible worksheet cannot be hidden");
         assert_eq!(last_visible.code(), Code::InvalidArgument);
-        assert_eq!(last_visible.property(), Some("hidden"));
+        assert_eq!(last_visible.property_wire(), Some("hidden"));
 
         let last_visible_remove = original
             .remove(SHEET1)
             .expect_err("the last visible worksheet cannot be removed");
         assert_eq!(last_visible_remove.code(), Code::InvalidArgument);
-        assert_eq!(last_visible_remove.property(), None);
+        assert_eq!(last_visible_remove.property_wire(), None);
 
         let with_hidden = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "Hidden")
-                    .prop("hidden", true),
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "Hidden")
+                    .prop(litchi_ops::Key::wire("hidden"), true),
             )
             .expect("add a hidden worksheet");
         let sole_visible_remove = with_hidden
@@ -369,7 +393,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             .remove(SHEET1)
             .expect_err("a hidden remainder cannot replace the visible tab");
         assert_eq!(sole_visible_remove.code(), Code::InvalidArgument);
-        assert_eq!(sole_visible_remove.property(), None);
+        assert_eq!(sole_visible_remove.property_wire(), None);
 
         assert_eq!(
             original.to_bytes().expect("source remains unchanged"),
@@ -387,8 +411,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let at_position = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "AtPosition")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "AtPosition")
                     .at(Placement::Position(Position::new(1))),
             )
             .expect("position one appends after the first sheet");
@@ -401,8 +425,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let before = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "Before")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "Before")
                     .at(Placement::before(SHEET1).expect("before placement")),
             )
             .expect("before placement");
@@ -415,8 +439,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let after = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "After")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "After")
                     .at(Placement::after(SHEET1).expect("after placement")),
             )
             .expect("after placement");
@@ -429,8 +453,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let into_root = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "IntoRoot")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "IntoRoot")
                     .at(Placement::inside("/").expect("into placement")),
             )
             .expect("into root placement");
@@ -443,8 +467,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_position = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "BadPosition")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "BadPosition")
                     .at(Placement::Position(Position::new(2))),
             )
             .expect_err("an insertion position beyond the catalog is refused");
@@ -453,8 +477,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_anchor = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "BadAnchor")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "BadAnchor")
                     .at(Placement::before("/sheet[99]").expect("parse bad anchor")),
             )
             .expect_err("an unknown placement anchor is refused");
@@ -463,8 +487,8 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_parent = original
             .add(
                 "/",
-                NewNode::new("sheet")
-                    .prop("name", "BadParent")
+                NewNode::wire("sheet")
+                    .prop(litchi_ops::Key::wire("name"), "BadParent")
                     .at(Placement::inside(SHEET1).expect("parse sheet parent")),
             )
             .expect_err("a worksheet cannot contain another worksheet");
@@ -509,8 +533,16 @@ fn worksheet_batches_cover_structural_atomic_and_best_effort_routes() {
         let atomic_failure = original
             .batch(
                 [
-                    batch_add("/", "sheet", Props::new().with("name", "Data")),
-                    batch_add("/", "sheet", Props::new().with("name", "Sheet1")),
+                    batch_add(
+                        "/",
+                        "sheet",
+                        Props::new().with(litchi_ops::Key::wire("name"), "Data"),
+                    ),
+                    batch_add(
+                        "/",
+                        "sheet",
+                        Props::new().with(litchi_ops::Key::wire("name"), "Sheet1"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -525,8 +557,15 @@ fn worksheet_batches_cover_structural_atomic_and_best_effort_routes() {
         let atomic = original
             .batch(
                 [
-                    batch_add("/", "sheet", Props::new().with("name", "Data")),
-                    batch_set("/sheet[2]", Props::new().with("hidden", true)),
+                    batch_add(
+                        "/",
+                        "sheet",
+                        Props::new().with(litchi_ops::Key::wire("name"), "Data"),
+                    ),
+                    batch_set(
+                        "/sheet[2]",
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
                     batch_move("/sheet[2]", 0),
                     batch_swap("/sheet[1]", "/sheet[2]"),
                     batch_remove("/sheet[2]"),
@@ -556,9 +595,20 @@ fn worksheet_batches_cover_structural_atomic_and_best_effort_routes() {
         let best_effort = original
             .batch(
                 [
-                    batch_add("/", "sheet", Props::new().with("name", "Data")),
-                    batch_add("/", "sheet", Props::new().with("name", "Sheet1")),
-                    batch_set("/sheet[2]", Props::new().with("hidden", true)),
+                    batch_add(
+                        "/",
+                        "sheet",
+                        Props::new().with(litchi_ops::Key::wire("name"), "Data"),
+                    ),
+                    batch_add(
+                        "/",
+                        "sheet",
+                        Props::new().with(litchi_ops::Key::wire("name"), "Sheet1"),
+                    ),
+                    batch_set(
+                        "/sheet[2]",
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
                     batch_move("/sheet[2]", 0),
                     batch_swap("/sheet[1]", "/sheet[2]"),
                     batch_remove("/sheet[2]"),
@@ -601,7 +651,10 @@ fn worksheet_scoped_queries_remove_and_set_bounded_targets_atomically() {
         let original_bytes = original.to_bytes().expect("serialize original");
         let data = scoped_sheet_query("sheet[name=Data]");
         let hidden = original
-            .set(data.clone(), props! { "hidden" => true })
+            .set(
+                data.clone(),
+                props! { litchi_ops::Key::wire("hidden") => true },
+            )
             .expect("scoped sheet set");
         assert_eq!(
             sheet_property(&hidden, "/sheet[2]", "hidden").as_deref(),
@@ -684,7 +737,10 @@ fn worksheet_scoped_queries_remove_and_set_bounded_targets_atomically() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(staged_limits),
                 |transaction| {
-                    transaction.set("/sheet[2]", props! { "hidden" => true })?;
+                    transaction.set(
+                        "/sheet[2]",
+                        props! { litchi_ops::Key::wire("hidden") => true },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -696,7 +752,7 @@ fn worksheet_scoped_queries_remove_and_set_bounded_targets_atomically() {
                 |transaction| {
                     transaction.set(
                         scoped_sheet_query("sheet[name!=Sheet1]"),
-                        props! { "hidden" => true },
+                        props! { litchi_ops::Key::wire("hidden") => true },
                     )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
@@ -722,7 +778,7 @@ fn worksheet_name_that_looks_like_a_cell_keeps_root_and_cell_paths_distinct() {
         assert_eq!(cell_text(&original, "/A1/A1").as_deref(), Some("seed"));
 
         let direct = original
-            .set("/A1", props! { "name" => "Renamed A1", "hidden" => true })
+            .set("/A1", props! { litchi_ops::Key::wire("name") => "Renamed A1", litchi_ops::Key::wire("hidden") => true })
             .expect("root A1 resolves to the worksheet tab");
         assert_eq!(
             sheet_property(&direct, SHEET2, "name").as_deref(),
@@ -735,8 +791,11 @@ fn worksheet_name_that_looks_like_a_cell_keeps_root_and_cell_paths_distinct() {
 
         let transaction = original
             .edit(|edit| {
-                edit.set("/A1", props! { "hidden" => true })?;
-                edit.set("/A1/A1", props! { "value" => "transaction cell" })?;
+                edit.set("/A1", props! { litchi_ops::Key::wire("hidden") => true })?;
+                edit.set(
+                    "/A1/A1",
+                    props! { litchi_ops::Key::wire("value") => "transaction cell" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("transaction routes sheet and cell paths independently");
@@ -752,8 +811,14 @@ fn worksheet_name_that_looks_like_a_cell_keeps_root_and_cell_paths_distinct() {
         let batched = original
             .batch(
                 [
-                    batch_set("/A1", Props::new().with("hidden", true)),
-                    batch_set("/A1/A1", Props::new().with("value", "batch cell")),
+                    batch_set(
+                        "/A1",
+                        Props::new().with(litchi_ops::Key::wire("hidden"), true),
+                    ),
+                    batch_set(
+                        "/A1/A1",
+                        Props::new().with(litchi_ops::Key::wire("value"), "batch cell"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )

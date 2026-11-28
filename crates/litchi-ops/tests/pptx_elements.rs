@@ -20,7 +20,10 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
 }
@@ -41,7 +44,7 @@ fn reopen(file: &File) -> File {
 fn theme_get_set_round_trip_and_no_op() {
     for file in owners(&deck()) {
         let node = file.get("/theme").unwrap();
-        assert_eq!(node.view().kind(), "theme");
+        assert_eq!(node.view().kind(), litchi_ops::ElementKind::Theme);
         let accent = prop(&file, "/theme", "accent1").expect("accent1");
         assert!(accent.starts_with('#'), "{accent}");
         assert!(prop(&file, "/theme", "bodyFont").is_some());
@@ -49,18 +52,21 @@ fn theme_get_set_round_trip_and_no_op() {
         // An equal value is an exact no-op.
         let bytes = file.to_bytes().unwrap();
         let same = file
-            .set("/theme", props! { "accent1" => accent.as_str() })
+            .set(
+                "/theme",
+                props! { litchi_ops::Key::wire("accent1") => accent.as_str() },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
         let changed = file
             .set(
                 "/theme",
                 props! {
-                    "accent1" => "FF0000",
-                    "dark2" => "#112233",
-                    "majorFont" => "Georgia",
-                    "bodyFont.ea" => "Yu Gothic",
-                    "name" => "Custom",
+                    litchi_ops::Key::wire("accent1") => "FF0000",
+                    litchi_ops::Key::wire("dark2") => "#112233",
+                    litchi_ops::Key::wire("majorFont") => "Georgia",
+                    litchi_ops::Key::wire("bodyFont.ea") => "Yu Gothic",
+                    litchi_ops::Key::wire("name") => "Custom",
                 },
             )
             .unwrap();
@@ -90,15 +96,21 @@ fn theme_refusals_leave_the_input_unchanged() {
     let file = deck();
     let bytes = file.to_bytes().unwrap();
     let error = file
-        .set("/theme", props! { "accent9" => "FF0000" })
+        .set(
+            "/theme",
+            props! { litchi_ops::Key::wire("accent9") => "FF0000" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     let error = file
-        .set("/theme", props! { "accent1" => "accent2" })
+        .set(
+            "/theme",
+            props! { litchi_ops::Key::wire("accent1") => "accent2" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(file.to_bytes().unwrap(), bytes);
-    assert!(file.add("/", NewNode::new("theme")).is_err());
+    assert!(file.add("/", NewNode::wire("theme")).is_err());
     assert!(file.remove("/theme").is_err());
 }
 
@@ -111,14 +123,20 @@ fn master_and_layout_names_and_placeholder_text() {
         let same = file
             .set(
                 "/slidemaster[1]/slidelayout[1]",
-                props! { "name" => layout.as_str() },
+                props! { litchi_ops::Key::wire("name") => layout.as_str() },
             )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
         let renamed = file
-            .set("/slidemaster[1]", props! { "name" => "Brand" })
+            .set(
+                "/slidemaster[1]",
+                props! { litchi_ops::Key::wire("name") => "Brand" },
+            )
             .unwrap()
-            .set("/slidelayout[2]", props! { "name" => "Agenda" })
+            .set(
+                "/slidelayout[2]",
+                props! { litchi_ops::Key::wire("name") => "Agenda" },
+            )
             .unwrap();
         assert_eq!(file.to_bytes().unwrap(), bytes, "input unchanged");
         let read = reopen(&renamed);
@@ -146,7 +164,10 @@ fn master_and_layout_names_and_placeholder_text() {
             .path()
             .to_string();
         let edited = read
-            .set(layout_ph.as_str(), props! { "text" => "Click to add" })
+            .set(
+                layout_ph.as_str(),
+                props! { litchi_ops::Key::wire("text") => "Click to add" },
+            )
             .unwrap();
         let edited = reopen(&edited);
         assert_eq!(
@@ -160,11 +181,17 @@ fn master_and_layout_names_and_placeholder_text() {
             Some("Click to add")
         );
         let error = read
-            .set(layout_ph.as_str(), props! { "bold" => true })
+            .set(
+                layout_ph.as_str(),
+                props! { litchi_ops::Key::wire("bold") => true },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = read
-            .set("/slidemaster[1]", props! { "preserved" => true })
+            .set(
+                "/slidemaster[1]",
+                props! { litchi_ops::Key::wire("preserved") => true },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
     }
@@ -214,11 +241,17 @@ fn table_columns_get_add_set_remove() {
         let bytes = file.to_bytes().unwrap();
         // An equal width is an exact no-op.
         let same = file
-            .set("/slide[1]/table[1]/col[1]", props! { "width" => "1in" })
+            .set(
+                "/slide[1]/table[1]/col[1]",
+                props! { litchi_ops::Key::wire("width") => "1in" },
+            )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
         let resized = file
-            .set("/slide[1]/table[1]/col[1]", props! { "width" => "2in" })
+            .set(
+                "/slide[1]/table[1]/col[1]",
+                props! { litchi_ops::Key::wire("width") => "2in" },
+            )
             .unwrap();
         let read = reopen(&resized);
         assert_eq!(
@@ -233,9 +266,9 @@ fn table_columns_get_add_set_remove() {
         let added = file
             .add(
                 "/slide[1]/table[1]",
-                NewNode::new("column")
-                    .prop("width", "3cm")
-                    .prop("text", "new")
+                NewNode::wire("column")
+                    .prop(litchi_ops::Key::wire("width"), "3cm")
+                    .prop(litchi_ops::Key::wire("text"), "new")
                     .at(litchi_ops::Placement::Position(litchi_core::Position::new(
                         1,
                     ))),
@@ -269,7 +302,7 @@ fn table_columns_get_add_set_remove() {
         assert_eq!(
             one.add(
                 "/slide[1]/table[1]",
-                NewNode::new("col").at(litchi_ops::Placement::Position(
+                NewNode::wire("col").at(litchi_ops::Placement::Position(
                     litchi_core::Position::new(5)
                 ))
             )
@@ -278,8 +311,11 @@ fn table_columns_get_add_set_remove() {
             Code::OutOfRange
         );
         assert!(
-            one.set("/slide[1]/table[1]/col[1]", props! { "width" => "-1cm" })
-                .is_err()
+            one.set(
+                "/slide[1]/table[1]/col[1]",
+                props! { litchi_ops::Key::wire("width") => "-1cm" }
+            )
+            .is_err()
         );
         assert_eq!(one.to_bytes().unwrap(), before);
     }
@@ -288,17 +324,20 @@ fn table_columns_get_add_set_remove() {
 /// A deck with two slides, each with one text box.
 fn two_slides() -> File {
     let mut file = deck()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file;
     for slide in ["/slide[1]", "/slide[2]"] {
         file = file
             .add(
                 slide,
-                NewNode::new("shape")
-                    .prop("text", "Docs")
-                    .prop("width", "2in")
-                    .prop("height", "1in"),
+                NewNode::wire("shape")
+                    .prop(litchi_ops::Key::wire("text"), "Docs")
+                    .prop(litchi_ops::Key::wire("width"), "2in")
+                    .prop(litchi_ops::Key::wire("height"), "1in"),
             )
             .unwrap()
             .file;
@@ -317,9 +356,9 @@ fn hyperlinks_add_get_set_remove() {
         let added = file
             .add(
                 "/slide[1]/shape[1]",
-                NewNode::new("hyperlink")
-                    .prop("url", "https://example.com/docs")
-                    .prop("tooltip", "Open docs"),
+                NewNode::wire("hyperlink")
+                    .prop(litchi_ops::Key::wire("url"), "https://example.com/docs")
+                    .prop(litchi_ops::Key::wire("tooltip"), "Open docs"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/shape[1]/hyperlink");
@@ -344,24 +383,42 @@ fn hyperlinks_add_get_set_remove() {
         assert_eq!(read.query("hyperlink").unwrap().count(), 2);
         // The same link again is an exact no-op.
         let again = read
-            .set(link, props! { "link" => "https://example.com/docs" })
+            .set(
+                link,
+                props! { litchi_ops::Key::wire("link") => "https://example.com/docs" },
+            )
             .unwrap();
         assert_eq!(again.to_bytes().unwrap(), read.to_bytes().unwrap());
         // A slide jump, then a named action with the tooltip kept.
-        let jump = reopen(&read.set(link, props! { "link" => "slide[2]" }).unwrap());
+        let jump = reopen(
+            &read
+                .set(link, props! { litchi_ops::Key::wire("link") => "slide[2]" })
+                .unwrap(),
+        );
         assert_eq!(prop(&jump, link, "link").as_deref(), Some("slide[2]"));
         assert_eq!(prop(&jump, link, "tooltip").as_deref(), Some("Open docs"));
-        let next = reopen(&jump.set(link, props! { "link" => "nextslide" }).unwrap());
+        let next = reopen(
+            &jump
+                .set(
+                    link,
+                    props! { litchi_ops::Key::wire("link") => "nextslide" },
+                )
+                .unwrap(),
+        );
         assert_eq!(prop(&next, link, "link").as_deref(), Some("nextslide"));
         // A tooltip-only set keeps the target.
-        let tip = reopen(&next.set(link, props! { "tooltip" => "Next" }).unwrap());
+        let tip = reopen(
+            &next
+                .set(link, props! { litchi_ops::Key::wire("tooltip") => "Next" })
+                .unwrap(),
+        );
         assert_eq!(prop(&tip, link, "link").as_deref(), Some("nextslide"));
         assert_eq!(prop(&tip, link, "tooltip").as_deref(), Some("Next"));
         // A run link on the second slide.
         let run = reopen(
             &tip.add(
                 "/slide[2]/shape[1]/paragraph[1]/run[1]",
-                NewNode::new("hyperlink").prop("link", "slide[1]"),
+                NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "slide[1]"),
             )
             .unwrap()
             .file,
@@ -386,7 +443,7 @@ fn hyperlinks_add_get_set_remove() {
         let none = reopen(
             &run.set(
                 "/slide[2]/shape[1]/paragraph[1]/run[1]/hyperlink",
-                props! { "link" => "none" },
+                props! { litchi_ops::Key::wire("link") => "none" },
             )
             .unwrap(),
         );
@@ -394,19 +451,22 @@ fn hyperlinks_add_get_set_remove() {
         // Refusals.
         let before = run.to_bytes().unwrap();
         assert_eq!(
-            run.set(link, props! { "link" => "slide[9]" })
+            run.set(link, props! { litchi_ops::Key::wire("link") => "slide[9]" })
                 .unwrap_err()
                 .code(),
             Code::OutOfRange
         );
         assert_eq!(
-            run.set(link, props! { "link" => "javascript:alert(1)" })
-                .unwrap_err()
-                .code(),
+            run.set(
+                link,
+                props! { litchi_ops::Key::wire("link") => "javascript:alert(1)" }
+            )
+            .unwrap_err()
+            .code(),
             Code::InvalidValue
         );
         assert_eq!(
-            run.add("/slide[1]/shape[1]", NewNode::new("hyperlink"))
+            run.add("/slide[1]/shape[1]", NewNode::wire("hyperlink"))
                 .unwrap_err()
                 .code(),
             Code::MissingProperty
@@ -427,12 +487,12 @@ fn media_add_get_query_remove() {
         let video = file
             .add(
                 "/slide[1]",
-                NewNode::new("video")
-                    .prop("src", MP4)
-                    .prop("poster", PNG)
-                    .prop("x", "1in")
-                    .prop("width", "4in")
-                    .prop("height", "3in"),
+                NewNode::wire("video")
+                    .prop(litchi_ops::Key::wire("src"), MP4)
+                    .prop(litchi_ops::Key::wire("poster"), PNG)
+                    .prop(litchi_ops::Key::wire("x"), "1in")
+                    .prop(litchi_ops::Key::wire("width"), "4in")
+                    .prop(litchi_ops::Key::wire("height"), "3in"),
             )
             .unwrap();
         assert_eq!(video.path.to_string(), "/slide[1]/video[1]");
@@ -441,13 +501,19 @@ fn media_add_get_query_remove() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("media").prop("src", MP3).prop("poster", PNG),
+                NewNode::wire("media")
+                    .prop(litchi_ops::Key::wire("src"), MP3)
+                    .prop(litchi_ops::Key::wire("poster"), PNG),
             )
             .unwrap();
         assert_eq!(audio.path.to_string(), "/slide[1]/media[2]");
         let read = reopen(&audio.file);
         assert_eq!(
-            read.get("/slide[1]/video[1]").unwrap().view().kind(),
+            read.get("/slide[1]/video[1]")
+                .unwrap()
+                .view()
+                .kind()
+                .as_str(),
             "video"
         );
         assert_eq!(
@@ -468,15 +534,20 @@ fn media_add_get_query_remove() {
         // Refusals leave the input unchanged.
         let before = read.to_bytes().unwrap();
         assert_eq!(
-            read.add("/slide[1]", NewNode::new("video").prop("src", MP4))
-                .unwrap_err()
-                .code(),
+            read.add(
+                "/slide[1]",
+                NewNode::wire("video").prop(litchi_ops::Key::wire("src"), MP4)
+            )
+            .unwrap_err()
+            .code(),
             Code::MissingProperty
         );
         assert_eq!(
             read.add(
                 "/slide[1]",
-                NewNode::new("audio").prop("src", MP4).prop("poster", PNG)
+                NewNode::wire("audio")
+                    .prop(litchi_ops::Key::wire("src"), MP4)
+                    .prop(litchi_ops::Key::wire("poster"), PNG)
             )
             .unwrap_err()
             .code(),
@@ -494,7 +565,10 @@ fn equations_read_from_the_choice_branch() {
     let file = litchi_ops::open_bytes(MCE.to_vec()).unwrap();
     for file in owners(&file) {
         let path = "/slide[1]/shape[1]/equation[1]";
-        assert_eq!(file.get(path).unwrap().view().kind(), "equation");
+        assert_eq!(
+            file.get(path).unwrap().view().kind(),
+            litchi_ops::ElementKind::Equation
+        );
         // The OMML's mathematical italic letters are plain variables.
         let latex = cfg!(feature = "equation").then_some(r"a= \frac{b}{c}");
         assert_eq!(prop(&file, path, "latex").as_deref(), latex);
@@ -510,7 +584,7 @@ fn equations_read_from_the_choice_branch() {
         assert_eq!(found, vec![path.to_owned()]);
         assert!(file.get("/slide[1]/shape[1]/equation[2]").is_err());
         // Writes need the renderer behind the `equation` feature.
-        let written = file.set(path, props! { "latex" => "x" });
+        let written = file.set(path, props! { litchi_ops::Key::wire("latex") => "x" });
         if cfg!(feature = "equation") {
             assert_eq!(prop(&written.unwrap(), path, "latex").as_deref(), Some("x"));
         } else {
@@ -526,7 +600,7 @@ fn star_queries_and_views_keep_their_shape() {
     let all: Vec<String> = file
         .query("*")
         .unwrap()
-        .map(|node| node.unwrap().view().kind().to_owned())
+        .map(|node| node.unwrap().view().kind().as_str().to_owned())
         .collect();
     assert!(!all.iter().any(|kind| kind == "equation"), "{all:?}");
 }
@@ -542,21 +616,21 @@ fn shape_run_picture_and_group_links_as_properties() {
     let file = two_slides()
         .add(
             "/slide[1]",
-            NewNode::new("shape")
-                .prop("text", "Go")
-                .prop("width", "1in")
-                .prop("height", "1in")
-                .prop("link", "https://example.com/a")
-                .prop("tooltip", "Open"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "Go")
+                .prop(litchi_ops::Key::wire("width"), "1in")
+                .prop(litchi_ops::Key::wire("height"), "1in")
+                .prop(litchi_ops::Key::wire("link"), "https://example.com/a")
+                .prop(litchi_ops::Key::wire("tooltip"), "Open"),
         )
         .unwrap()
         .file
         .add(
             "/slide[1]",
-            NewNode::new("picture")
-                .prop("src", PNG)
-                .prop("link", "slide[2]")
-                .prop("tooltip", "Next"),
+            NewNode::wire("picture")
+                .prop(litchi_ops::Key::wire("src"), PNG)
+                .prop(litchi_ops::Key::wire("link"), "slide[2]")
+                .prop(litchi_ops::Key::wire("tooltip"), "Next"),
         )
         .unwrap()
         .file;
@@ -587,7 +661,7 @@ fn shape_run_picture_and_group_links_as_properties() {
         let set = file
             .set(
                 "/slide[1]/shape[1]",
-                props! { "text" => "Next", "link" => "nextslide" },
+                props! { litchi_ops::Key::wire("text") => "Next", litchi_ops::Key::wire("link") => "nextslide" },
             )
             .unwrap();
         assert_eq!(
@@ -595,7 +669,10 @@ fn shape_run_picture_and_group_links_as_properties() {
             Some("nextslide")
         );
         let tipped = set
-            .set("/slide[1]/shape[1]", props! { "tooltip" => "Advance" })
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("tooltip") => "Advance" },
+            )
             .unwrap();
         assert_eq!(
             prop(&tipped, "/slide[1]/shape[1]", "tooltip").as_deref(),
@@ -609,7 +686,7 @@ fn shape_run_picture_and_group_links_as_properties() {
         let run = tipped
             .set(
                 "/slide[2]/shape[1]/paragraph[1]/run[1]",
-                props! { "link" => "slide[1]", "tooltip" => "Back" },
+                props! { litchi_ops::Key::wire("link") => "slide[1]", litchi_ops::Key::wire("tooltip") => "Back" },
             )
             .unwrap();
         assert_eq!(
@@ -617,7 +694,10 @@ fn shape_run_picture_and_group_links_as_properties() {
             Some("slide[1]")
         );
         let removed = run
-            .set("/slide[1]/picture[1]", props! { "link" => "none" })
+            .set(
+                "/slide[1]/picture[1]",
+                props! { litchi_ops::Key::wire("link") => "none" },
+            )
             .unwrap();
         assert_eq!(prop(&removed, "/slide[1]/picture[1]", "link"), None);
         // An equal link is an exact no-op.
@@ -625,19 +705,22 @@ fn shape_run_picture_and_group_links_as_properties() {
         let same = removed
             .set(
                 "/slide[1]/shape[1]",
-                props! { "link" => "nextslide", "tooltip" => "Advance" },
+                props! { litchi_ops::Key::wire("link") => "nextslide", litchi_ops::Key::wire("tooltip") => "Advance" },
             )
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
         // Refusals leave the input unchanged.
         let error = file
-            .set("/slide[2]/shape[1]", props! { "tooltip" => "x" })
+            .set(
+                "/slide[2]/shape[1]",
+                props! { litchi_ops::Key::wire("tooltip") => "x" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
         let error = file
             .set(
                 "/slide[1]/shape[1]",
-                props! { "link" => "javascript:alert(1)" },
+                props! { litchi_ops::Key::wire("link") => "javascript:alert(1)" },
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
@@ -651,7 +734,7 @@ fn shape_run_picture_and_group_links_as_properties() {
     let linked = deck
         .set(
             "/slide[1]/group[1]",
-            props! { "link" => "https://example.com/g", "tooltip" => "Group" },
+            props! { litchi_ops::Key::wire("link") => "https://example.com/g", litchi_ops::Key::wire("tooltip") => "Group" },
         )
         .unwrap();
     for file in owners(&linked) {

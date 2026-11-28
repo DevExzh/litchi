@@ -22,6 +22,7 @@
 //! The view's `format` member reads typed values from those leaf values with
 //! OfficeCLI's keys ([`super::spec`]), local properties only.
 
+use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -884,40 +885,47 @@ impl<'f> Node<'f> {
 
     /// The OfficeCLI `type` of the node.
     pub(super) fn type_name(&self) -> &'static str {
+        self.element_kind().as_str()
+    }
+
+    /// The unified element kind: the OfficeCLI type.
+    pub(super) fn element_kind(&self) -> ElementKind {
         match &self.item {
-            Item::Presentation => "presentation",
-            Item::Slide(_) => "slide",
-            Item::Master(_) => "slideMaster",
-            Item::Layout(_) => "slideLayout",
+            Item::Presentation => ElementKind::Presentation,
+            Item::Slide(_) => ElementKind::Slide,
+            Item::Master(_) => ElementKind::SlideMaster,
+            Item::Layout(_) => ElementKind::SlideLayout,
             Item::Tree(tree) => match tree.kind {
-                Kind::Shape if tree.is_title() => "title",
-                Kind::Shape if tree.handle.view().placeholder().is_some() => "placeholder",
-                Kind::Shape => "shape",
-                Kind::Picture => "picture",
-                Kind::Table => "table",
-                Kind::Chart => "chart",
-                Kind::Group => "group",
-                Kind::Connector => "connector",
-                Kind::SmartArt => "smartart",
-                Kind::Ole => "ole",
-                _ => tree.kind.spec().name,
+                Kind::Shape if tree.is_title() => ElementKind::Title,
+                Kind::Shape if tree.handle.view().placeholder().is_some() => {
+                    ElementKind::Placeholder
+                },
+                Kind::Shape => ElementKind::Shape,
+                Kind::Picture => ElementKind::Picture,
+                Kind::Table => ElementKind::Table,
+                Kind::Chart => ElementKind::Chart,
+                Kind::Group => ElementKind::Group,
+                Kind::Connector => ElementKind::Connector,
+                Kind::SmartArt => ElementKind::SmartArt,
+                Kind::Ole => ElementKind::Ole,
+                _ => tree.kind.spec().element,
             },
-            Item::Paragraph(_) => "paragraph",
-            Item::Run(_) => "run",
-            Item::LineBreak(_) => "linebreak",
-            Item::Row(_) => "tr",
-            Item::Cell(_) => "tc",
-            Item::Series(_) => "series",
-            Item::DiagramNode(_) => "node",
-            Item::Axis(_) => "axis",
-            Item::Notes(_) => "notes",
-            Item::Comment(_) => "comment",
-            Item::ModernComment(_) => "modernComment",
-            Item::Reply(_) => "reply",
-            Item::Theme(_) => "theme",
-            Item::Column(_) => "col",
-            Item::Hyperlink(_) => "hyperlink",
-            Item::Equation(_) => "equation",
+            Item::Paragraph(_) => ElementKind::Paragraph,
+            Item::Run(_) => ElementKind::Run,
+            Item::LineBreak(_) => ElementKind::LineBreak,
+            Item::Row(_) => ElementKind::Tr,
+            Item::Cell(_) => ElementKind::Tc,
+            Item::Series(_) => ElementKind::Series,
+            Item::DiagramNode(_) => ElementKind::Node,
+            Item::Axis(_) => ElementKind::Axis,
+            Item::Notes(_) => ElementKind::Notes,
+            Item::Comment(_) => ElementKind::Comment,
+            Item::ModernComment(_) => ElementKind::ModernComment,
+            Item::Reply(_) => ElementKind::Reply,
+            Item::Theme(_) => ElementKind::Theme,
+            Item::Column(_) => ElementKind::Col,
+            Item::Hyperlink(_) => ElementKind::Hyperlink,
+            Item::Equation(_) => ElementKind::Equation,
         }
     }
 
@@ -1472,8 +1480,8 @@ fn element_name(tree: &TreeItem) -> &str {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        self.type_name()
+    fn kind(&self) -> ElementKind {
+        self.element_kind()
     }
 
     fn file_format(&self) -> FileFormat {

@@ -31,6 +31,7 @@ pub mod repair;
 pub mod signature;
 pub mod style;
 pub mod validation;
+pub mod value;
 
 pub use core::{
     ArchiveLimits, OwnedPackage, PreparedPackage, SourceBackedPackage, SourceMemberReaderError,

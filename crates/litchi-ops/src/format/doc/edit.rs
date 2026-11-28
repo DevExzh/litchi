@@ -140,7 +140,7 @@ impl Assignment {
                     Code::UnsupportedCapability,
                     "the requested DOC property is not writable",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Doc));
             }
         }
@@ -207,7 +207,7 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
 
 fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
-        .with_property(key)
+        .with_property_wire(key)
         .with_format(FileFormat::Doc)
 }
 
@@ -243,7 +243,7 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
             Some(Scalar::Bool(value)) => Ok(value),
             _ => Err(invalid("DOC character formatting requires a boolean", key)),
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Doc))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
 }
 
 fn underline(value: &PropValue<'_>) -> Result<bool> {
@@ -257,7 +257,7 @@ fn underline(value: &PropValue<'_>) -> Result<bool> {
                     Code::UnsupportedCapability,
                     "DOC run writes accept the `none` and `single` underline styles",
                 )
-                .with_property("underline")
+                .with_property_wire("underline")
                 .with_format(FileFormat::Doc)),
                 _ => Err(invalid(
                     "DOC underline requires an underline token",
@@ -267,7 +267,7 @@ fn underline(value: &PropValue<'_>) -> Result<bool> {
         )
         .map_err(|error| {
             error
-                .with_property("underline")
+                .with_property_wire("underline")
                 .with_format(FileFormat::Doc)
         })
 }
@@ -290,7 +290,11 @@ fn size(value: &PropValue<'_>) -> Result<u16> {
                 .filter(|half_points| (2..=3276).contains(half_points))
                 .ok_or_else(|| invalid("DOC size must be 1 through 1638 points", "size"))
         })
-        .map_err(|error| error.with_property("size").with_format(FileFormat::Doc))
+        .map_err(|error| {
+            error
+                .with_property_wire("size")
+                .with_format(FileFormat::Doc)
+        })
 }
 
 fn color(value: &PropValue<'_>) -> Result<Option<[u8; 3]>> {
@@ -310,7 +314,11 @@ fn color(value: &PropValue<'_>) -> Result<Option<[u8; 3]>> {
                 _ => Err(unsupported_color()),
             }
         })
-        .map_err(|error| error.with_property("color").with_format(FileFormat::Doc))
+        .map_err(|error| {
+            error
+                .with_property_wire("color")
+                .with_format(FileFormat::Doc)
+        })
 }
 
 fn unsupported_color() -> Error {
@@ -318,7 +326,7 @@ fn unsupported_color() -> Error {
         Code::UnsupportedCapability,
         "DOC run colors are opaque RGB values or `auto`",
     )
-    .with_property("color")
+    .with_property_wire("color")
     .with_format(FileFormat::Doc)
 }
 
@@ -613,7 +621,7 @@ impl Doc {
                     Code::UnsupportedCapability,
                     "a DOC paragraph style applies to paragraphs; set `rStyle` on runs",
                 )
-                .with_property("style")
+                .with_property_wire("style")
                 .with_format(FileFormat::Doc));
             }
             limit(
@@ -713,7 +721,7 @@ impl Doc {
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);
             }
-            let kind = node.kind();
+            let kind = node.kind_name();
             if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
                 return Err(Error::new(
                     Code::UnsupportedElement,
@@ -835,7 +843,7 @@ fn add_text<'a>(props: &'a Props<'_>) -> Result<&'a str> {
                 Code::UnsupportedCapability,
                 "DOC paragraph additions accept a `text` property only",
             )
-            .with_property(key.as_str().to_owned())
+            .with_property_wire(key.as_str().to_owned())
             .with_format(FileFormat::Doc));
         }
         text = value

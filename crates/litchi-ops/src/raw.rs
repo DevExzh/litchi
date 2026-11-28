@@ -32,7 +32,7 @@
 //! use litchi_ops::raw::Action;
 //!
 //! let file = litchi_ops::create(FileFormat::Docx)?;
-//! let document = file.raw("/document")?;
+//! let document = file.raw_wire("/document")?;
 //! assert_eq!(document.name(), "/word/document.xml");
 //! assert!(document.text()?.contains("<w:body"));
 //!
@@ -162,6 +162,38 @@ pub struct PartInfo {
     content_type: String,
 }
 
+/// A validated package-part selector. It accepts an OPC part name or one of
+/// the format's stable aliases such as `/document` and `/sheet[1]`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PartSelector(String);
+
+impl PartSelector {
+    /// Parse a selector received from a CLI, batch payload or binding.
+    ///
+    /// # Errors
+    /// Returns `invalid_path` when the selector is not rooted.
+    pub fn parse(text: &str) -> Result<Self> {
+        if !text.starts_with('/') || text.bytes().any(|byte| byte.is_ascii_control()) {
+            return Err(
+                OpsError::new(Code::InvalidPath, "a part selector starts with '/'")
+                    .with_suggestion("for example /document or /word/document.xml"),
+            );
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    /// The selector as supplied to the wire layer.
+    pub fn wire(text: &str) -> Result<Self> {
+        Self::parse(text)
+    }
+
+    /// The canonical selector text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl PartInfo {
     /// The part name.
     #[must_use]
@@ -188,8 +220,8 @@ impl Serialize for PartInfo {
 /// A part for [`File::add_part`]: its content type, the relationship type
 /// that links it to its parent, its payload, and optionally its name.
 ///
-/// [`NewPart::of_type`] builds OfficeCLI's `add-part --type` parts (an empty
-/// chart, header or footer); [`NewPart::new`] adds any payload.
+/// [`NewPart::of_type`] builds the typed OfficeCLI `add-part --type` parts
+/// (an empty chart, header or footer); [`NewPart::new`] adds any payload.
 #[derive(Clone)]
 pub struct NewPart {
     kind: Kind,
@@ -206,6 +238,49 @@ enum Kind {
         relationship_type: String,
         bytes: Vec<u8>,
     },
+}
+
+/// A built-in package part that can be created without a custom payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PartType {
+    /// A DrawingML chart part.
+    Chart,
+    /// A WordprocessingML header part.
+    Header,
+    /// A WordprocessingML footer part.
+    Footer,
+}
+
+impl PartType {
+    /// The wire spelling accepted by the CLI and bindings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chart => "chart",
+            Self::Header => "header",
+            Self::Footer => "footer",
+        }
+    }
+
+    /// Parse a wire spelling, ignoring ASCII case.
+    pub fn from_wire(text: &str) -> Result<Self> {
+        match text.trim() {
+            text if text.eq_ignore_ascii_case("chart") => Ok(Self::Chart),
+            text if text.eq_ignore_ascii_case("header") => Ok(Self::Header),
+            text if text.eq_ignore_ascii_case("footer") => Ok(Self::Footer),
+            _ => Err(OpsError::new(Code::UnsupportedType, "unknown part type")
+                .with_suggestion("use chart, header or footer, or NewPart::new for any payload")),
+        }
+    }
+}
+
+impl FromStr for PartType {
+    type Err = OpsError;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        Self::from_wire(text)
+    }
 }
 
 /// The DrawingML chart content type.
@@ -230,18 +305,18 @@ impl NewPart {
     ///
     /// # Errors
     /// Returns `unsupported_type` for any other type.
-    pub fn of_type(kind: &str) -> Result<Self> {
-        let kind = if kind.eq_ignore_ascii_case("chart") {
-            Kind::Chart
-        } else if kind.eq_ignore_ascii_case("header") {
-            Kind::Header
-        } else if kind.eq_ignore_ascii_case("footer") {
-            Kind::Footer
-        } else {
-            return Err(OpsError::new(Code::UnsupportedType, "unknown part type")
-                .with_suggestion("use chart, header or footer, or NewPart::new for any payload"));
+    pub fn of_type(kind: PartType) -> Self {
+        let kind = match kind {
+            PartType::Chart => Kind::Chart,
+            PartType::Header => Kind::Header,
+            PartType::Footer => Kind::Footer,
         };
-        Ok(Self { kind, name: None })
+        Self { kind, name: None }
+    }
+
+    /// Parse a wire type from the CLI or a binding, then build the typed part.
+    pub fn of_wire_type(kind: &str) -> Result<Self> {
+        Ok(Self::of_type(PartType::from_wire(kind)?))
     }
 
     /// Any part: its content type, the relationship type its parent links
@@ -498,7 +573,12 @@ impl File {
     /// Returns `path_not_found` for an unknown part or alias,
     /// `invalid_path` for a name that is not absolute, and the errors of
     /// [`Self::parts`].
-    pub fn raw(&self, part: &str) -> Result<Part> {
+    pub fn raw(&self, part: &PartSelector) -> Result<Part> {
+        self.raw_wire(part.as_str())
+    }
+
+    /// Read a part from a wire selector supplied by an external caller.
+    pub fn raw_wire(&self, part: &str) -> Result<Part> {
         #[cfg(any(
             feature = "docx",
             feature = "xlsx",
@@ -547,17 +627,22 @@ impl File {
     /// ```
     /// # #[cfg(feature = "docx")]
     /// # {
-    /// use litchi_ops::raw::NewPart;
+    /// use litchi_ops::raw::{NewPart, PartType};
     ///
     /// let file = litchi_ops::create(litchi_core::FileFormat::Docx)?;
-    /// let added = file.add_part("/document", NewPart::of_type("header")?)?;
+    /// let added = file.add_part_wire("/document", NewPart::of_type(PartType::Header))?;
     /// assert_eq!(added.part, "/word/header1.xml");
     /// assert!(added.relationship_id.starts_with("rId"));
-    /// assert!(added.file.raw("/header[1]").is_ok());
+    /// assert!(added.file.raw_wire("/header[1]").is_ok());
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
-    pub fn add_part(&self, parent: &str, part: NewPart) -> Result<AddedPart> {
+    pub fn add_part(&self, parent: &PartSelector, part: NewPart) -> Result<AddedPart> {
+        self.add_part_wire(parent.as_str(), part)
+    }
+
+    /// Add a part under a wire parent selector supplied by a CLI or binding.
+    pub fn add_part_wire(&self, parent: &str, part: NewPart) -> Result<AddedPart> {
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
         {
             parts::add_part(self, parent, part)

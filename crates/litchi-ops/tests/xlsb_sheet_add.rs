@@ -118,7 +118,9 @@ fn add_supports_complete_catalog_placements_for_source_and_eager_owners() {
             let added = source
                 .add(
                     "/",
-                    NewNode::new("sheet").prop("name", "Inserted").at(placement),
+                    NewNode::wire("sheet")
+                        .prop(litchi_ops::Key::wire("name"), "Inserted")
+                        .at(placement),
                 )
                 .expect("insert worksheet");
             assert_eq!(order(&added.file), expected);
@@ -134,11 +136,14 @@ fn add_defaults_to_collision_free_name_and_preserves_active_tab_identity() {
         let source = open_owner(&fixture(), eager);
         let active = active_tab_name(&source.to_bytes().expect("publish source"));
         let claimed = source
-            .add("/", NewNode::new("sheet").prop("name", "Sheet1"))
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Sheet1"),
+            )
             .expect("claim first default name");
         let added = claimed
             .file
-            .add("/", NewNode::new("sheet"))
+            .add("/", NewNode::wire("sheet"))
             .expect("insert default worksheet");
         let path = added.path.to_string();
         assert_eq!(sheet_name(&added.file, &path), "Sheet2");
@@ -158,9 +163,9 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     let hidden = source
         .add(
             "/",
-            NewNode::new("sheet")
-                .prop("name", "Hidden")
-                .prop("hidden", true),
+            NewNode::wire("sheet")
+                .prop(litchi_ops::Key::wire("name"), "Hidden")
+                .prop(litchi_ops::Key::wire("hidden"), true),
         )
         .expect("hidden worksheet");
     let hidden_path = hidden.path.to_string();
@@ -180,9 +185,9 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     let very_hidden = source
         .add(
             "/",
-            NewNode::new("sheet")
-                .prop("name", "Very Hidden")
-                .prop("visibility", "veryHidden"),
+            NewNode::wire("sheet")
+                .prop(litchi_ops::Key::wire("name"), "Very Hidden")
+                .prop(litchi_ops::Key::wire("visibility"), "veryHidden"),
         )
         .expect("very hidden worksheet");
     let very_hidden_path = very_hidden.path.to_string();
@@ -200,24 +205,30 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     );
 
     let duplicate = source
-        .add("/", NewNode::new("sheet").prop("name", "data"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "data"),
+        )
         .expect_err("duplicate sheet name");
     assert_eq!(duplicate.code(), Code::DuplicateName);
     let invalid = source
-        .add("/", NewNode::new("sheet").prop("name", "bad/name"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "bad/name"),
+        )
         .expect_err("invalid sheet name");
     assert_eq!(invalid.code(), Code::InvalidValue);
     let out_of_range = source
         .add(
             "/",
-            NewNode::new("sheet")
-                .prop("name", "Too Far")
+            NewNode::wire("sheet")
+                .prop(litchi_ops::Key::wire("name"), "Too Far")
                 .at(Placement::Position(Position::new(4))),
         )
         .expect_err("position after catalog");
     assert_eq!(out_of_range.code(), Code::OutOfRange);
     let wrong_parent = source
-        .add("/sheet[1]", NewNode::new("sheet"))
+        .add("/sheet[1]", NewNode::wire("sheet"))
         .expect_err("worksheet parent");
     assert_eq!(wrong_parent.code(), Code::UnsupportedType);
 }
@@ -229,7 +240,7 @@ fn add_is_atomic_in_batches_and_can_be_followed_by_cell_edits() {
     let mut first = BatchItem::new("add");
     first.parent = Some("/".into());
     first.kind = Some("sheet".into());
-    first.props = Some(Props::new().with("name", "Added"));
+    first.props = Some(Props::new().with(litchi_ops::Key::wire("name"), "Added"));
     let mut bad = BatchItem::new("add");
     bad.parent = Some("/".into());
     bad.kind = Some("not-a-sheet".into());
@@ -242,8 +253,14 @@ fn add_is_atomic_in_batches_and_can_be_followed_by_cell_edits() {
 
     let commit = source
         .edit(|edit| {
-            let path = edit.add("/", NewNode::new("sheet").prop("name", "Added"))?;
-            edit.set(&format!("{path}/A1"), props! { "value" => "after add" })?;
+            let path = edit.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+            )?;
+            edit.set(
+                &format!("{path}/A1"),
+                props! { litchi_ops::Key::wire("value") => "after add" },
+            )?;
             Ok(path)
         })
         .expect("add then edit cell");
@@ -296,12 +313,12 @@ fn mixed_set_add_move_batches_commit_sequentially_and_roll_back_atomically() {
 fn mixed_batch(failing: bool) -> Vec<BatchItem<'static>> {
     let mut set = BatchItem::new("set");
     set.path = Some("/sheet[2]".into());
-    set.props = Some(Props::new().with("name", "Renamed"));
+    set.props = Some(Props::new().with(litchi_ops::Key::wire("name"), "Renamed"));
 
     let mut add = BatchItem::new("add");
     add.parent = Some("/".into());
     add.kind = Some("sheet".into());
-    add.props = Some(Props::new().with("name", "Added"));
+    add.props = Some(Props::new().with(litchi_ops::Key::wire("name"), "Added"));
 
     let mut move_to_end = BatchItem::new("move");
     move_to_end.path = Some("/sheet[1]".into());
@@ -311,7 +328,7 @@ fn mixed_batch(failing: bool) -> Vec<BatchItem<'static>> {
     if failing {
         let mut duplicate = BatchItem::new("set");
         duplicate.path = Some("/sheet[1]".into());
-        duplicate.props = Some(Props::new().with("name", "Added"));
+        duplicate.props = Some(Props::new().with(litchi_ops::Key::wire("name"), "Added"));
         items.push(duplicate);
     }
     items
@@ -328,7 +345,12 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
     let error = source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.add("/", NewNode::new("sheet").prop("name", "Added")),
+            |edit| {
+                edit.add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+                )
+            },
         )
         .expect_err("staged limit");
     assert_eq!(error.code(), Code::LimitExceeded);
@@ -338,12 +360,18 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
 fn created_workbook_can_add_edit_save_and_reopen_the_new_sheet() {
     let created = create(FileFormat::Xlsb).expect("create XLSB workbook");
     let added = created
-        .add("/", NewNode::new("sheet").prop("name", "Added"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+        )
         .expect("add worksheet to created workbook");
     let path = added.path.to_string();
     let edited = added
         .file
-        .set(&format!("{path}/A1"), props! { "value" => "created-add" })
+        .set(
+            &format!("{path}/A1"),
+            props! { litchi_ops::Key::wire("value") => "created-add" },
+        )
         .expect("edit cell in added worksheet");
     let saved = edited.to_bytes().expect("save created workbook");
     let reopened = open_owner(&saved, true);

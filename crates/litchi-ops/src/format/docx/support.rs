@@ -64,15 +64,12 @@ pub fn run<'f>(
     Ok(matches)
 }
 
-/// Writes the `mode` view (`text`, `annotated`, `outline`, `stats`) of
-/// `file` into `out`.
+/// Writes the `mode` view of `file` into `out`.
 ///
 /// # Errors
 ///
-/// `invalid_argument` for an unknown mode name, and as `File::view_to`.
-pub fn view(file: &Docx, mode: &str, out: &mut String) -> Result<()> {
-    let mode = Mode::parse(mode)
-        .ok_or_else(|| crate::Error::new(crate::Code::InvalidArgument, "unknown view mode"))?;
+/// As `File::view_to`.
+pub fn view(file: &Docx, mode: Mode, out: &mut String) -> Result<()> {
     super::views::view_to(file, mode, &Options::default(), out)
 }
 

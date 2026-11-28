@@ -47,7 +47,8 @@ use crate::error::{Error, Source};
     feature = "odt",
     feature = "ods",
     feature = "odp",
-    feature = "odg"
+    feature = "odg",
+    iwork_adapter
 ))]
 pub(crate) fn test_data(relative: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))

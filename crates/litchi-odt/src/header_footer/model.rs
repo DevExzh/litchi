@@ -1,6 +1,7 @@
 //! Typed ODT header/footer models and lexical invariants.
 
 use litchi_core::Result;
+use std::{fmt, hash::Hash};
 
 pub use litchi_odf_common::style::master::Region as MasterRegion;
 pub use litchi_odf_common::style::master::content::{
@@ -10,10 +11,49 @@ pub use litchi_odf_common::style::master::{Child, ChildKind, Kind, Master};
 
 use super::{MAX_VALUE, bad};
 
-const PHYSICAL_UNITS: [&str; 6] = ["cm", "mm", "in", "pt", "pc", "px"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthUnit {
+    Unitless,
+    Cm,
+    Mm,
+    In,
+    Pt,
+    Pc,
+    Px,
+}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Length(String);
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Unitless => "",
+            Self::Cm => "cm",
+            Self::Mm => "mm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Px => "px",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialOrd)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits() && self.unit == other.unit
+    }
+}
+impl Eq for Length {}
+impl Hash for Length {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.to_bits().hash(state);
+        self.unit.hash(state);
+    }
+}
 
 impl Length {
     pub fn new(value: impl Into<String>) -> Result<Self> {
@@ -21,35 +61,62 @@ impl Length {
         if value.is_empty() || value.len() > MAX_VALUE || value.chars().any(char::is_control) {
             return Err(bad("invalid header/footer length"));
         }
-        if value == "0" || value == "+0" || value == "-0" {
-            return Ok(Self(value));
-        }
-        let unit = PHYSICAL_UNITS
-            .into_iter()
-            .find(|unit| value.ends_with(unit))
-            .ok_or_else(|| bad("header/footer length requires a physical unit"))?;
-        let number = &value[..value.len() - unit.len()];
-        if number.is_empty()
-            || number.contains(['e', 'E'])
-            || number
-                .parse::<f64>()
-                .map_or(true, |number| !number.is_finite())
-        {
+        if value.contains(['e', 'E']) {
             return Err(bad("invalid header/footer length number"));
         }
-        Ok(Self(value))
+        let (number, unit) = if matches!(value.as_str(), "0" | "+0" | "-0") {
+            (0.0, LengthUnit::Unitless)
+        } else {
+            let (suffix, unit) = [
+                ("cm", LengthUnit::Cm),
+                ("mm", LengthUnit::Mm),
+                ("in", LengthUnit::In),
+                ("pt", LengthUnit::Pt),
+                ("pc", LengthUnit::Pc),
+                ("px", LengthUnit::Px),
+            ]
+            .into_iter()
+            .find(|(suffix, _)| value.ends_with(suffix))
+            .ok_or_else(|| bad("header/footer length requires a physical unit"))?;
+            let number = &value[..value.len() - suffix.len()];
+            let number = number
+                .parse::<f64>()
+                .map_err(|_| bad("invalid header/footer length number"))?;
+            (number, unit)
+        };
+        if !number.is_finite() {
+            return Err(bad("invalid header/footer length number"));
+        }
+        Ok(Self {
+            value: number,
+            unit,
+        })
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn value(self) -> f64 {
+        self.value
+    }
+
+    pub fn unit(self) -> LengthUnit {
+        self.unit
+    }
+
+    pub fn as_str(&self) -> String {
+        self.to_string()
     }
 
     pub(super) fn nonnegative(value: String, name: &str) -> Result<Self> {
         let parsed = Self::new(value)?;
-        if parsed.0.starts_with('-') && parsed.0 != "-0" {
+        if parsed.value < 0.0 {
             return Err(bad(format!("{name} must be nonnegative")));
         }
         Ok(parsed)
+    }
+}
+
+impl fmt::Display for Length {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", self.value, self.unit.suffix())
     }
 }
 

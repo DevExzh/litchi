@@ -195,14 +195,14 @@ impl Pptx {
         for (key, scalar) in props.iter() {
             let (index, entry) = THEME_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if seen & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a theme property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             seen |= bit;
             entry.prepare(Operation::Set, scalar, |key, value| {
