@@ -825,7 +825,47 @@ struct SourceTextSheet {
     cells: HashMap<(u16, u16), litchi_core::sheet::CellValue>,
     max_row: u16,
     max_col: u16,
+    has_dimensions: bool,
     retained_text_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TextCellBudget {
+    used: u64,
+    maximum: u64,
+}
+
+impl TextCellBudget {
+    const fn new(maximum: u64) -> Self {
+        Self { used: 0, maximum }
+    }
+
+    fn charge(&mut self, rows: u64, columns: u64) -> Result<()> {
+        let cells = rows
+            .checked_mul(columns)
+            .ok_or(SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                observed: u64::MAX,
+                maximum: self.maximum,
+            })?;
+        let next = self
+            .used
+            .checked_add(cells)
+            .ok_or(SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                observed: u64::MAX,
+                maximum: self.maximum,
+            })?;
+        if next > self.maximum {
+            return Err(SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                observed: next,
+                maximum: self.maximum,
+            });
+        }
+        self.used = next;
+        Ok(())
+    }
 }
 
 impl SourceTextSheet {
@@ -834,6 +874,7 @@ impl SourceTextSheet {
             cells: HashMap::new(),
             max_row: 0,
             max_col: 0,
+            has_dimensions: false,
             retained_text_bytes: 0,
         }
     }
@@ -1135,6 +1176,7 @@ impl SourceBackedWorkbook {
             // a position that does not apply is discarded by the reader, which
             // then walks cold exactly as before.
             let mut sheet_chain = owner.cfb.chain_hint();
+            let mut cell_budget = TextCellBudget::new(options.max_cells());
             for sheet in owner
                 .sheets
                 .iter()
@@ -1147,17 +1189,24 @@ impl SourceBackedWorkbook {
                     sheet,
                     &refs,
                     execution,
-                    options,
+                    &mut cell_budget,
                     &mut strings,
                     &mut sheet_chain,
                 )
                 .map_err(|source| writer.document_error(source))?;
-                check_text_extent(
-                    u64::from(collected.max_row).saturating_add(1),
-                    u64::from(collected.max_col).saturating_add(1),
-                    options,
-                )
-                .map_err(|source| writer.document_error(source))?;
+                if !collected.has_dimensions {
+                    let (rows, columns) = if collected.cells.is_empty() {
+                        (1, 1)
+                    } else {
+                        (
+                            u64::from(collected.max_row).saturating_add(1),
+                            u64::from(collected.max_col).saturating_add(1),
+                        )
+                    };
+                    cell_budget
+                        .charge(rows, columns)
+                        .map_err(|source| writer.document_error(source))?;
+                }
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
                 write_text_sheet(&collected, &mut writer, execution)?;
@@ -3554,7 +3603,7 @@ fn scan_text_sheet(
     sheet: &SheetEntry,
     refs: &[&str],
     execution: Option<&ExecutionContext>,
-    options: TextOutputOptions<'_>,
+    cell_budget: &mut TextCellBudget,
     strings: &mut SharedStringResolver<'_>,
     sheet_chain: &mut StreamChainHint<'_>,
 ) -> Result<SourceTextSheet> {
@@ -3657,11 +3706,13 @@ fn scan_text_sheet(
             0x0200 => {
                 let payload = scan.read_payload(&frame)?;
                 if let Ok(dimensions) = DimensionsRecord::parse(payload) {
-                    check_text_extent(
-                        u64::from(dimensions.last_row),
-                        u64::from(dimensions.last_col),
-                        options,
-                    )?;
+                    if !collected.has_dimensions {
+                        cell_budget.charge(
+                            u64::from(dimensions.last_row.max(1)),
+                            u64::from(dimensions.last_col.max(1)),
+                        )?;
+                        collected.has_dimensions = true;
+                    }
                     let max_row = dimensions.last_row.saturating_sub(1);
                     let max_column = dimensions.last_col.saturating_sub(1);
                     collected.max_row = collected
@@ -3722,24 +3773,6 @@ fn scan_text_sheet(
             _ => scan.skip_payload(&frame)?,
         }
     }
-}
-
-fn check_text_extent(rows: u64, columns: u64, options: TextOutputOptions<'_>) -> Result<()> {
-    let cells = rows
-        .checked_mul(columns)
-        .ok_or_else(|| SourceBackedError::ResourceLimit {
-            resource: "text cells",
-            observed: u64::MAX,
-            maximum: options.max_cells(),
-        })?;
-    if cells > options.max_cells() {
-        return Err(SourceBackedError::ResourceLimit {
-            resource: "text cells",
-            observed: cells,
-            maximum: options.max_cells(),
-        });
-    }
-    Ok(())
 }
 
 fn write_text_sheet<'options, 'output, W: Write + ?Sized>(

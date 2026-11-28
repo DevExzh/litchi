@@ -1655,6 +1655,7 @@ fn check_eager_text_extent(
     rows: usize,
     columns: usize,
     options: TextOutputOptions<'_>,
+    used: &mut u64,
 ) -> std::result::Result<(), TextOutputError<Error>> {
     let cells = u64::try_from(rows)
         .ok()
@@ -1664,12 +1665,14 @@ fn check_eager_text_extent(
                 .and_then(|columns| rows.checked_mul(columns))
         })
         .unwrap_or(u64::MAX);
-    if cells > options.max_cells() {
+    let next = used.checked_add(cells).unwrap_or(u64::MAX);
+    if next > options.max_cells() {
         return Err(TextOutputError::Limit {
-            limit: TextOutputLimit::new(TextOutputLimitKind::Cells, cells, options.max_cells()),
+            limit: TextOutputLimit::new(TextOutputLimitKind::Cells, next, options.max_cells()),
             progress: TextOutputReport::default(),
         });
     }
+    *used = next;
     Ok(())
 }
 
@@ -1679,6 +1682,7 @@ fn eager_text(
 ) -> std::result::Result<String, TextOutputError<Error>> {
     let mut bytes = Vec::new();
     let mut writer = SequentialTextWriter::new(&mut bytes, options);
+    let mut used_cells = 0_u64;
     for index in 0..litchi_core::sheet::WorkbookTrait::worksheet_count(reader) {
         let worksheet =
             reader
@@ -1687,7 +1691,12 @@ fn eager_text(
                     source: Error::Reader(source),
                     progress: writer.progress(),
                 })?;
-        check_eager_text_extent(worksheet.row_count(), worksheet.column_count(), options)?;
+        let extent = if worksheet.has_declared_dimensions() || worksheet.dimensions().is_some() {
+            (worksheet.row_count(), worksheet.column_count())
+        } else {
+            (1, 1)
+        };
+        check_eager_text_extent(extent.0, extent.1, options, &mut used_cells)?;
         for row in 0..worksheet.row_count() {
             let mut value = String::new();
             for column in 0..worksheet.column_count() {

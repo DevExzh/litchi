@@ -64,6 +64,17 @@ fn cfb_with_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
     output
 }
 
+fn two_sheet_package() -> Vec<u8> {
+    let mut builder = litchi_xls::Builder::new();
+    let first = builder.add_worksheet("First").unwrap();
+    let second = builder.add_worksheet("Second").unwrap();
+    builder.write_number(first, 0, 0, 1.0).unwrap();
+    builder.write_number(second, 0, 0, 2.0).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
 fn first_sheet_offset(stream: &[u8]) -> usize {
     let mut cursor = 0;
     while cursor + 4 <= stream.len() {
@@ -3716,6 +3727,56 @@ fn dense_extent_and_tiny_output_limits_refuse_before_text_projection() {
         owner.text_with_options(TextOutputOptions::new("\n", "\n\n", 1, 8)),
         Err(TextOutputError::Limit { limit, .. })
             if limit.kind() == TextOutputLimitKind::OutputBytes
+    ));
+}
+
+#[test]
+fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
+    let bytes = two_sheet_package();
+    let options = TextOutputOptions::default().with_max_cells(2);
+    let eager = Package::from_bytes(&bytes).unwrap();
+    let eager_text = eager.workbook().text_with_options(options).unwrap();
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert_eq!(owner.text_with_options(options).unwrap(), eager_text);
+
+    let too_small = TextOutputOptions::default().with_max_cells(1);
+    assert!(matches!(
+        eager.workbook().text_with_options(too_small),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        owner.text_with_options(too_small),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
+            ..
+        })
+    ));
+
+    let empty = Package::new().unwrap();
+    assert!(matches!(
+        empty
+            .workbook()
+            .text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    let empty_source = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(
+        empty.to_bytes().unwrap(),
+    )))
+    .unwrap();
+    assert!(matches!(
+        empty_source.text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
+            ..
+        })
     ));
 }
 
