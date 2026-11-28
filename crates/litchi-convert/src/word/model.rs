@@ -262,6 +262,23 @@ pub(crate) struct RunProps {
     pub(crate) complex_script: Option<bool>,
     pub(crate) emphasis: Option<Emphasis>,
     pub(crate) special_vanish: Option<bool>,
+    /// A tracked insertion or deletion of the run's content.
+    pub(crate) revision: Option<Revision>,
+}
+
+/// A tracked change of run content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Revision {
+    pub(crate) kind: RevisionKind,
+    pub(crate) author: String,
+    pub(crate) date: Option<CommentDate>,
+}
+
+/// Inserted or deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RevisionKind {
+    Inserted,
+    Deleted,
 }
 
 impl RunProps {
@@ -1025,6 +1042,7 @@ impl RunProps {
     pub(crate) fn minus(&self, base: &Self) -> Self {
         let mut out = Self {
             style: self.style,
+            revision: self.revision.clone(),
             ..Self::default()
         };
         keep_differing!(self, base, out;

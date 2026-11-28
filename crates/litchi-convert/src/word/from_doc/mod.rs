@@ -79,6 +79,8 @@ struct Reader<'d, 'r, 'o> {
     /// Picture offset or drawing shape id to model image index.
     images: HashMap<(bool, u32), usize>,
     paragraph_counter: HashMap<Story, usize>,
+    /// Character positions of section marks.
+    section_marks: std::collections::HashSet<u32>,
 }
 
 impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
@@ -98,6 +100,11 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             marks: BTreeMap::new(),
             images: HashMap::new(),
             paragraph_counter: HashMap::new(),
+            section_marks: document
+                .sections()
+                .iter()
+                .map(|section| section.end_cp.saturating_sub(1))
+                .collect(),
         }
     }
 

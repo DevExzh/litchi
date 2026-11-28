@@ -4,10 +4,10 @@ use litchi_doc::parts::tap::{
     CellMergeStatus, TableJustification, TableProperties, TextDirection, VerticalAlignment,
     VerticalMergeStatus, WidthType,
 };
-use litchi_doc::table::Table as DocTable;
+use litchi_doc::Paragraph as DocParagraph;
 
 use super::stories::Context;
-use super::{Reader, props, read_error};
+use super::{Reader, props};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason};
 use crate::word::model::{
@@ -15,16 +15,75 @@ use crate::word::model::{
     RowProps, Table, TableAlignment, TableBorders, TableProps, VerticalMerge, Width,
 };
 
+/// One row of a table being rebuilt from its paragraphs.
+struct RawRow<'p> {
+    cells: Vec<Vec<&'p DocParagraph>>,
+    properties: TableProperties,
+}
+
+/// Splits the paragraphs of a table at `depth` into rows of cells. Deeper
+/// paragraphs stay in the cell that contains them.
+fn split_rows(paragraphs: &[DocParagraph], depth: u32) -> Vec<RawRow<'_>> {
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    let mut cell = Vec::new();
+    for paragraph in paragraphs {
+        let properties = paragraph.properties();
+        let paragraph_depth = properties.table_depth().max(1);
+        if paragraph_depth > depth {
+            cell.push(paragraph);
+            continue;
+        }
+        let row_end = if depth == 1 {
+            properties.is_table_row_end
+        } else {
+            properties.inner_table_row_end
+        };
+        if row_end {
+            if !cell.is_empty() {
+                cells.push(std::mem::take(&mut cell));
+            }
+            rows.push(RawRow {
+                cells: std::mem::take(&mut cells),
+                properties: properties.table_properties.clone().unwrap_or_default(),
+            });
+            continue;
+        }
+        cell.push(paragraph);
+        let cell_end = if depth == 1 {
+            properties.is_table_cell_end
+        } else {
+            properties.inner_table_cell
+        };
+        if cell_end {
+            cells.push(std::mem::take(&mut cell));
+        }
+    }
+    if !cell.is_empty() {
+        cells.push(cell);
+    }
+    if !cells.is_empty() {
+        rows.push(RawRow {
+            cells,
+            properties: TableProperties::default(),
+        });
+    }
+    rows
+}
+
 impl Reader<'_, '_, '_> {
-    pub(super) fn table(&mut self, table: &DocTable, context: Context) -> Result<Table> {
-        let table_index = self.model_table_counter();
-        let rows = table.rows().map_err(read_error)?;
+    /// Rebuilds a table, nested tables included, from its paragraphs.
+    pub(super) fn table(
+        &mut self,
+        paragraphs: &[DocParagraph],
+        depth: u32,
+        context: Context,
+    ) -> Result<Table> {
+        let rows = split_rows(paragraphs, depth);
         // The grid is every distinct cell boundary of every row.
         let mut boundaries: Vec<i32> = Vec::new();
         for row in &rows {
-            if let Some(properties) = row.properties() {
-                boundaries.extend(properties.cell_boundaries.iter().map(|b| i32::from(*b)));
-            }
+            boundaries.extend(row.properties.cell_boundaries.iter().map(|b| i32::from(*b)));
         }
         boundaries.sort_unstable();
         boundaries.dedup();
@@ -34,21 +93,14 @@ impl Reader<'_, '_, '_> {
             .filter(|width| *width > 0)
             .collect();
         let mut model_rows = Vec::with_capacity(rows.len());
-        let mut nested_reported = false;
-        let mut first_properties: Option<TableProperties> = None;
         for row in &rows {
-            let properties = row.properties().cloned().unwrap_or_default();
-            if first_properties.is_none() {
-                first_properties = Some(properties.clone());
-            }
-            let cells = row.cells().map_err(read_error)?;
-            let mut model_cells: Vec<Cell> = Vec::with_capacity(cells.len());
-            for (column, cell) in cells.iter().enumerate() {
+            let properties = &row.properties;
+            let mut model_cells: Vec<Cell> = Vec::with_capacity(row.cells.len());
+            for (column, cell_paragraphs) in row.cells.iter().enumerate() {
                 let cell_properties = properties
                     .cell_properties
                     .get(column)
                     .cloned()
-                    .or_else(|| cell.properties().cloned())
                     .unwrap_or_default();
                 let span = match (
                     properties.cell_boundaries.get(column),
@@ -68,33 +120,19 @@ impl Reader<'_, '_, '_> {
                 {
                     previous.props.grid_span = previous.props.grid_span.saturating_add(span);
                     if let (Some(width), Some(extra)) =
-                        (previous.props.width, cell_width(&properties, column))
+                        (previous.props.width, cell_width(properties, column))
                     {
                         previous.props.width = Some(width + extra);
                     }
                     continue;
                 }
-                let mut blocks = Vec::new();
-                for paragraph in cell.paragraphs().map_err(read_error)? {
-                    if paragraph.properties().table_depth() > 1 && !nested_reported {
-                        nested_reported = true;
-                        self.recorder.degraded(
-                            Category::Tables,
-                            Location::Table { index: table_index },
-                            Reason::FlattenedToText,
-                        )?;
-                    }
-                    blocks.push(Block::Paragraph(self.paragraph(&paragraph, context)?));
-                }
-                if blocks.is_empty() {
-                    blocks.push(Block::Paragraph(Default::default()));
-                }
+                let blocks = self.cell_blocks(cell_paragraphs, depth, context)?;
                 model_cells.push(Cell {
-                    props: cell_props(&properties, column, &cell_properties, span),
+                    props: cell_props(properties, column, &cell_properties, span),
                     blocks,
                 });
             }
-            let height = row.height().and_then(|height| {
+            let height = properties.row_height.and_then(|height| {
                 let value = height.unsigned_abs();
                 match height {
                     0 => None,
@@ -105,15 +143,16 @@ impl Reader<'_, '_, '_> {
             model_rows.push(Row {
                 props: RowProps {
                     height,
-                    header: row.is_header(),
+                    header: properties.is_header_row,
                     cant_split: !properties.allow_row_break,
                 },
                 cells: model_cells,
             });
         }
         self.recorder.converted(Category::Tables, 1);
-        let props = first_properties
-            .map(|properties| self.table_props(&properties))
+        let props = rows
+            .first()
+            .map(|row| self.table_props(&row.properties))
             .unwrap_or_default();
         Ok(Table {
             props,
@@ -122,14 +161,49 @@ impl Reader<'_, '_, '_> {
         })
     }
 
-    fn model_table_counter(&mut self) -> usize {
-        let counter = self
-            .paragraph_counter
-            .entry(crate::report::Story::TextBox)
-            .or_insert(0);
-        let index = *counter;
-        *counter += 1;
-        index
+    /// The blocks of one cell: its paragraphs, with each run of deeper
+    /// paragraphs rebuilt as a nested table.
+    fn cell_blocks(
+        &mut self,
+        paragraphs: &[&DocParagraph],
+        depth: u32,
+        context: Context,
+    ) -> Result<Vec<Block>> {
+        let mut blocks = Vec::new();
+        let mut index = 0;
+        while index < paragraphs.len() {
+            let paragraph = paragraphs[index];
+            if paragraph.properties().table_depth() > depth {
+                let start = index;
+                while index < paragraphs.len() && paragraphs[index].properties().table_depth() > depth
+                {
+                    index += 1;
+                }
+                let nested: Vec<DocParagraph> = paragraphs[start..index]
+                    .iter()
+                    .map(|paragraph| (*paragraph).clone())
+                    .collect();
+                if depth >= 15 {
+                    self.recorder.degraded(
+                        Category::Tables,
+                        Location::Table { index: 0 },
+                        Reason::FlattenedToText,
+                    )?;
+                    for paragraph in &nested {
+                        blocks.push(Block::Paragraph(self.paragraph(paragraph, context)?));
+                    }
+                } else {
+                    blocks.push(Block::Table(self.table(&nested, depth + 1, context)?));
+                }
+                continue;
+            }
+            blocks.push(Block::Paragraph(self.paragraph(paragraph, context)?));
+            index += 1;
+        }
+        if blocks.is_empty() || matches!(blocks.last(), Some(Block::Table(_))) {
+            blocks.push(Block::Paragraph(Default::default()));
+        }
+        Ok(blocks)
     }
 
     fn table_props(&self, properties: &TableProperties) -> TableProps {

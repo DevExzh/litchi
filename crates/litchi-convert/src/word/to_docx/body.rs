@@ -6,7 +6,7 @@ use super::{Rels, Writer};
 use crate::error::Result;
 use crate::report::{Category, Location, Story};
 use crate::word::model::{
-    Block, BreakKind, Floating, HorizontalFrom, Inline, NoteKind, Paragraph, Picture, RunProps,
+    Block, BreakKind, RevisionKind, Floating, HorizontalFrom, Inline, NoteKind, Paragraph, Picture, RunProps,
     Table, VerticalFrom, Wrap,
 };
 
@@ -87,6 +87,25 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
     }
 
     fn run_open(&mut self, xml: &mut Xml, props: &RunProps) -> Result<()> {
+        if let Some(revision) = &props.revision {
+            let element = match revision.kind {
+                RevisionKind::Inserted => "w:ins",
+                RevisionKind::Deleted => "w:del",
+            };
+            let id = self.writer.next_drawing_id().to_string();
+            let author = if revision.author.is_empty() {
+                "Unknown"
+            } else {
+                revision.author.as_str()
+            };
+            let date = revision.date.map(super::parts::iso_date);
+            let mut attributes = vec![("w:id", id.as_str()), ("w:author", author)];
+            if let Some(date) = &date {
+                attributes.push(("w:date", date.as_str()));
+            }
+            xml.open(element, &attributes);
+            self.writer.recorder.converted(Category::TrackedChanges, 1);
+        }
         xml.open("w:r", &[]);
         let mut context = self.context();
         props::run(xml, props, &mut context)
@@ -95,16 +114,34 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
     fn simple_run(&mut self, xml: &mut Xml, props: &RunProps, content: &dyn Fn(&mut Xml)) -> Result<()> {
         self.run_open(xml, props)?;
         content(xml);
-        xml.close("w:r");
+        self.run_close(xml, props);
         Ok(())
+    }
+
+    fn run_close(&mut self, xml: &mut Xml, props: &RunProps) {
+        xml.close("w:r");
+        match props.revision.as_ref().map(|revision| revision.kind) {
+            Some(RevisionKind::Inserted) => xml.close("w:ins"),
+            Some(RevisionKind::Deleted) => xml.close("w:del"),
+            None => {},
+        }
     }
 
     fn inline(&mut self, xml: &mut Xml, inline: &Inline) -> Result<()> {
         match inline {
             Inline::Text { text, props } => {
                 if !text.is_empty() {
+                    let element = if props
+                        .revision
+                        .as_ref()
+                        .is_some_and(|revision| revision.kind == RevisionKind::Deleted)
+                    {
+                        "w:delText"
+                    } else {
+                        "w:t"
+                    };
                     self.simple_run(xml, props, &|xml| {
-                        xml.element("w:t", &[("xml:space", "preserve")], text);
+                        xml.element(element, &[("xml:space", "preserve")], text);
                     })?;
                 }
             },
@@ -134,7 +171,12 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
                 xml.empty("w:fldChar", &[("w:fldCharType", "begin")]);
             })?,
             Inline::FieldCode { code, props } => self.simple_run(xml, props, &|xml| {
-                xml.element("w:instrText", &[("xml:space", "preserve")], code);
+                let deleted = props
+                    .revision
+                    .as_ref()
+                    .is_some_and(|revision| revision.kind == RevisionKind::Deleted);
+                let element = if deleted { "w:delInstrText" } else { "w:instrText" };
+                xml.element(element, &[("xml:space", "preserve")], code);
             })?,
             Inline::FieldSeparator(props) => self.simple_run(xml, props, &|xml| {
                 xml.empty("w:fldChar", &[("w:fldCharType", "separate")]);
@@ -265,7 +307,7 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
             "wp:inline"
         });
         xml.close("w:drawing");
-        xml.close("w:r");
+        self.run_close(xml, &picture.props);
         Ok(())
     }
 

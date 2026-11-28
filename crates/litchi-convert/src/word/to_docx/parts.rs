@@ -428,16 +428,7 @@ impl Writer<'_, '_, '_> {
         };
         for (index, comment) in model.comments.iter().enumerate() {
             let id = index.to_string();
-            let date = comment.date.map(|date| {
-                format!(
-                    "{:04}-{:02}-{:02}T{:02}:{:02}:00Z",
-                    date.year,
-                    date.month.clamp(1, 12),
-                    date.day.clamp(1, 31),
-                    date.hour.min(23),
-                    date.minute.min(59)
-                )
-            });
+            let date = comment.date.map(iso_date);
             let author = if comment.author.is_empty() {
                 "Unknown"
             } else {
@@ -626,4 +617,16 @@ impl Writer<'_, '_, '_> {
         xml.close("w:sectPr");
         Ok(xml.into_string())
     }
+}
+
+/// An `xsd:dateTime` for a minute-precision date.
+pub(super) fn iso_date(date: crate::word::model::CommentDate) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:00Z",
+        date.year,
+        date.month.clamp(1, 12),
+        date.day.clamp(1, 31),
+        date.hour.min(23),
+        date.minute.min(59)
+    )
 }

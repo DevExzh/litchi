@@ -45,7 +45,7 @@ struct FieldState {
 
 impl FieldState {
     fn in_code(&self) -> bool {
-        self.open.last().copied().unwrap_or(false)
+        self.open.iter().any(|in_code| *in_code)
     }
 }
 
@@ -73,12 +73,28 @@ impl Reader<'_, '_, '_> {
         context: Context,
     ) -> Result<Vec<Block>> {
         let blocks = self.document.story_blocks(story).map_err(read_error)?;
+        let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
         let mut out = Vec::new();
         for block in blocks.iter() {
             let cp = block.cp_range();
             if let Some((start, end)) = range
                 && (cp.start() < start || cp.end() > end)
             {
+                continue;
+            }
+            if block.kind() == litchi_doc::StoryBlockKind::Table {
+                if story_paragraphs.is_none() {
+                    story_paragraphs =
+                        Some(self.document.story_paragraphs(story).map_err(read_error)?);
+                }
+                let all = story_paragraphs.as_deref().unwrap_or_default();
+                let range = block.paragraph_range();
+                let Some(paragraphs) = all.get(range) else {
+                    continue;
+                };
+                let paragraphs = paragraphs.to_vec();
+                let table = self.table(&paragraphs, 1, context)?;
+                out.push(Block::Table(table));
                 continue;
             }
             let element = match blocks.element(position(block.position())) {
@@ -96,10 +112,7 @@ impl Reader<'_, '_, '_> {
                     let paragraph = self.paragraph(&paragraph, context)?;
                     out.push(Block::Paragraph(paragraph));
                 },
-                Element::Table(table) => {
-                    let table = self.table(&table, context)?;
-                    out.push(Block::Table(table));
-                },
+                Element::Table(_) => {},
             }
         }
         Ok(out)
@@ -263,8 +276,24 @@ impl Reader<'_, '_, '_> {
                 .properties()
                 .style_index
                 .and_then(|index| self.styles.get(&index).copied());
+            run_props.revision = revision(&run);
             mark.clone_from(&run_props);
             self.run_inlines(&run, run_props, context, &mut fields, location, &mut inlines)?;
+        }
+        for inline in &inlines {
+            if let Inline::FieldCode { code, .. } = inline {
+                let keyword = code.split_whitespace().next().unwrap_or("");
+                if keyword.eq_ignore_ascii_case("EMBED") {
+                    self.recorder.degraded(
+                        Category::EmbeddedObjects,
+                        location,
+                        Reason::ReplacedByPicture,
+                    )?;
+                } else if keyword.eq_ignore_ascii_case("SHAPE") {
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::ReplacedByPicture)?;
+                }
+            }
         }
         // Unbalanced fields would leave the target malformed.
         for _ in fields.open.drain(..) {
@@ -414,6 +443,19 @@ impl Reader<'_, '_, '_> {
                     flush(&mut pending, inlines, false);
                     inlines.push(Inline::Tab(props.clone()));
                 },
+                _ if special && run.properties().symbol.is_some() => {
+                    flush(&mut pending, inlines, false);
+                    if let Some(symbol) = run.properties().symbol {
+                        let font = super::props::FontNames::font(&*self, symbol.font_index)
+                            .unwrap_or_else(|| "Symbol".to_owned());
+                        inlines.push(Inline::Symbol {
+                            font,
+                            character: symbol.character,
+                            props: props.clone(),
+                        });
+                    }
+                },
+                0x0C if cp.is_some_and(|here| self.section_marks.contains(&here)) => {},
                 0x0B | 0x0C | 0x0E => {
                     flush(&mut pending, inlines, false);
                     let kind = match code {
@@ -683,4 +725,28 @@ fn trim_trailing_empty(blocks: &mut Vec<Block>) {
             break;
         }
     }
+}
+
+/// The tracked change of a DOC run.
+fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
+    use crate::word::model::{CommentDate, Revision, RevisionKind};
+    let (kind, mark) = match (run.deletion_revision(), run.insertion_revision()) {
+        (Some(mark), _) => (RevisionKind::Deleted, mark),
+        (None, Some(mark)) => (RevisionKind::Inserted, mark),
+        (None, None) => return None,
+    };
+    Some(Revision {
+        kind,
+        author: mark.author.clone(),
+        date: mark
+            .timestamp
+            .filter(|date| date.year > 0 && date.month > 0 && date.day > 0)
+            .map(|date| CommentDate {
+                year: date.year,
+                month: date.month,
+                day: date.day,
+                hour: date.hour,
+                minute: date.minute,
+            }),
+    })
 }

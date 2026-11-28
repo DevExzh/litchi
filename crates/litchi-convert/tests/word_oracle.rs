@@ -1,0 +1,103 @@
+//! Oracle tests of DOC to DOCX conversion: every fixture Microsoft Office
+//! saved in both formats is converted, and the result must match the
+//! document Office itself wrote, up to the differences listed per fixture.
+
+#![cfg(feature = "word")]
+
+mod common;
+
+use common::word::{WordSnapshot, word_snapshot};
+use litchi_convert::{FileFormat, Options, convert};
+
+/// Differences between a converted document and its native twin that are
+/// expected, with the reason. Each entry names the fixture and the snapshot
+/// field that may differ.
+const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
+    (
+        "word-mailmerge-fields",
+        "fields",
+        "Word writes a field nested in another field's code as w:fldSimple, which the field reader counts; the converter writes it as a nested complex field, which it does not",
+    ),
+    (
+        "word-math-navigation",
+        "body",
+        "Word wraps the table of contents in a content control the body walk skips; the DOC source has the plain TOC field",
+    ),
+    (
+        "word-math-navigation",
+        "fields",
+        "the DOC stores an Equation Editor object as an EQ/QUOTE field; Word writes OMML instead",
+    ),
+    (
+        "word-math-navigation",
+        "hyperlinks",
+        "one TOC entry hyperlink lives inside the content control the snapshot skips",
+    ),
+    (
+        "word-tracked-moves",
+        "body",
+        "DOC has no move revisions: a tracked move reads as a deletion and an insertion, and the paragraph text omits the deleted copy",
+    ),
+    (
+        "word-vector-diagram",
+        "body",
+        "drawing text boxes are not converted yet (reported as a dropped shape)",
+    ),
+    (
+        "word-vector-diagram",
+        "fields",
+        "the DOC keeps the drawing canvas behind a SHAPE field with a picture result",
+    ),
+    (
+        "word-vector-diagram",
+        "images",
+        "the SHAPE field's fallback picture is carried; Word writes the drawing instead",
+    ),
+    (
+        "word-visual-objects",
+        "body",
+        "drawing text boxes are not converted yet (reported as a dropped shape)",
+    ),
+    (
+        "word-visual-objects",
+        "fields",
+        "embedded OLE objects stay EMBED fields with their picture result (reported as degraded)",
+    ),
+];
+
+fn allowed(table: &[(&str, &str, &str)], stem: &str, field: &str) -> bool {
+    table
+        .iter()
+        .any(|(fixture, name, _)| *fixture == stem && *name == field)
+}
+
+fn compare(
+    stem: &str,
+    converted: &WordSnapshot,
+    twin: &WordSnapshot,
+    table: &[(&str, &str, &str)],
+    failures: &mut Vec<String>,
+) {
+    for (field, left, right) in converted.fields_differing(twin) {
+        if !allowed(table, stem, field) {
+            failures.push(format!(
+                "{stem} {field}:\n  converted: {left}\n  native:    {right}"
+            ));
+        }
+    }
+}
+
+#[test]
+fn doc_to_docx_matches_native_twins() {
+    let pairs = common::pairs(FileFormat::Doc, FileFormat::Docx);
+    assert!(pairs.len() >= 10, "fixture pairs: {}", pairs.len());
+    let mut failures = Vec::new();
+    for pair in pairs {
+        let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new())
+            .unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
+        let ours = word_snapshot(&converted.output, FileFormat::Docx);
+        let native = word_snapshot(&pair.twin_bytes(), FileFormat::Docx);
+        compare(&pair.stem, &ours, &native, EXPECTED_DOC_TO_DOCX, &mut failures);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
