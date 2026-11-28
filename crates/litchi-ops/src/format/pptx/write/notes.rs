@@ -40,20 +40,22 @@ pub(super) fn admitted_text(
                 Code::UnsupportedProperty,
                 "speaker notes accept only their text in this call",
             )
-            .with_property(name.as_str().to_owned()));
+            .with_property_wire(name.as_str().to_owned()));
         }
         if text.is_some() {
             return Err(error(
                 Code::InvalidArgument,
                 "notes text was assigned more than once",
             )
-            .with_property(key));
+            .with_property_wire(key));
         }
         let value = match value {
             PropValue::Null => "",
             PropValue::Text(value) => value.as_ref(),
             _ => {
-                return Err(error(Code::InvalidValue, "notes text must be text").with_property(key));
+                return Err(
+                    error(Code::InvalidValue, "notes text must be text").with_property_wire(key)
+                );
             },
         };
         bound(

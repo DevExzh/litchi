@@ -29,7 +29,7 @@ fn unsupported(message: &'static str) -> Error {
 
 fn invalid(message: &'static str, key: &str) -> Error {
     Error::new(Code::InvalidValue, message)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
         .with_format(FileFormat::Doc)
 }
 
@@ -47,7 +47,7 @@ fn int(value: &PropValue<'_>, key: &str) -> Result<i64> {
         })
         .map_err(|error| {
             error
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_format(FileFormat::Doc)
         })
 }
@@ -60,7 +60,7 @@ fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
         })
         .map_err(|error| {
             error
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_format(FileFormat::Doc)
         })
 }
@@ -73,7 +73,7 @@ fn token(value: &PropValue<'_>, ty: ValueType, key: &str) -> Result<&'static str
         })
         .map_err(|error| {
             error
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_format(FileFormat::Doc)
         })
 }
@@ -90,7 +90,7 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
         })
         .map_err(|error| {
             error
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_format(FileFormat::Doc)
         })
 }
@@ -207,7 +207,7 @@ fn tab_props(stop: &mut TabStop, props: &Props<'_>) -> Result<()> {
             },
             other => {
                 return Err(unsupported("the DOC tab property is not writable")
-                    .with_property(other.to_owned()));
+                    .with_property_wire(other.to_owned()));
             },
         }
     }
@@ -260,7 +260,7 @@ fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
             ),
             other => {
                 return Err(unsupported("the DOC section property is not writable")
-                    .with_property(other.to_owned()));
+                    .with_property_wire(other.to_owned()));
             },
         });
     }
@@ -367,7 +367,7 @@ impl Doc {
                             return Err(unsupported(
                                 "DOC hyperlinks set `url` and `text`; their formatting lives on their runs",
                             )
-                            .with_property(other.to_owned()));
+                            .with_property_wire(other.to_owned()));
                         },
                     }
                     operations += 1;
@@ -377,7 +377,7 @@ impl Doc {
                 for (key, value) in props.iter() {
                     if key.as_str() != "name" {
                         return Err(unsupported("DOC bookmarks set `name`")
-                            .with_property(key.as_str().to_owned()));
+                            .with_property_wire(key.as_str().to_owned()));
                     }
                     let name = text(value, "name")?;
                     edit.rename_bookmark(&bookmark.name, name)?;
@@ -422,7 +422,7 @@ impl Doc {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
-        let kind = node.kind();
+        let kind = node.kind_name();
         let kind = if kind.eq_ignore_ascii_case("hyperlink") || kind.eq_ignore_ascii_case("link") {
             Kind::Hyperlink
         } else if kind.eq_ignore_ascii_case("bookmark") {
@@ -467,7 +467,7 @@ impl Doc {
                     return Err(unsupported(
                         "DOC hyperlink additions accept `url`, `anchor`, `tooltip` and `text`",
                     )
-                    .with_property(other.to_owned()));
+                    .with_property_wire(other.to_owned()));
                 },
             }
         }
@@ -562,7 +562,7 @@ impl Doc {
                 other => {
                     return Err(
                         unsupported("DOC bookmark additions accept `name` and `text`")
-                            .with_property(other.to_owned()),
+                            .with_property_wire(other.to_owned()),
                     );
                 },
             }

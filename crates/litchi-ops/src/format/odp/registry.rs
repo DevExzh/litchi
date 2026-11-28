@@ -263,7 +263,7 @@ const fn operation_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb,
             element,
             context,

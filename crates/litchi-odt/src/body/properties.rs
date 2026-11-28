@@ -4,6 +4,10 @@
 use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
+use litchi_odf_common::value::{
+    ColorOrTransparent, Length, LengthOrPercent, LineHeight, LineStyle, RGBColor, TabStopType,
+    TextAlign, VerticalAlign, parse_color,
+};
 
 use super::xml::{self, Ns, Prefixes};
 
@@ -76,10 +80,11 @@ impl<'a> TextProperties<'a> {
         self.underline.as_deref().map(|style| style != "none")
     }
 
-    /// The raw `style:text-underline-style`.
+    /// `style:text-underline-style`; `None` when absent or not an ODF line
+    /// style.
     #[must_use]
-    pub fn underline_style(&self) -> Option<&str> {
-        self.underline.as_deref()
+    pub fn underline_style(&self) -> Option<LineStyle> {
+        self.underline.as_deref().and_then(LineStyle::parse)
     }
 
     /// Whether text is struck through.
@@ -88,16 +93,18 @@ impl<'a> TextProperties<'a> {
         self.line_through.as_deref().map(|style| style != "none")
     }
 
-    /// `fo:font-size` as written (`12pt`, `120%`).
+    /// `fo:font-size` (`12pt`, `120%`); `None` when absent or malformed.
     #[must_use]
-    pub fn size(&self) -> Option<&str> {
-        self.font_size.as_deref()
+    pub fn size(&self) -> Option<LengthOrPercent> {
+        self.font_size.as_deref().and_then(|size| size.parse().ok())
     }
 
-    /// `fo:color` as written (`#rrggbb`).
+    /// `fo:color`; `None` when absent or not `#rrggbb`.
     #[must_use]
-    pub fn color(&self) -> Option<&str> {
-        self.color.as_deref()
+    pub fn color(&self) -> Option<RGBColor> {
+        self.color
+            .as_deref()
+            .and_then(|color| parse_color(color).ok())
     }
 
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
@@ -110,10 +117,13 @@ impl<'a> TextProperties<'a> {
         })
     }
 
-    /// `fo:background-color` as written (`#rrggbb` or `transparent`).
+    /// `fo:background-color` (`#rrggbb` or `transparent`); `None` when
+    /// absent or malformed.
     #[must_use]
-    pub fn highlight(&self) -> Option<&str> {
-        self.background.as_deref()
+    pub fn highlight(&self) -> Option<ColorOrTransparent> {
+        self.background
+            .as_deref()
+            .and_then(|color| color.parse().ok())
     }
 
     /// Whether the text is raised (`style:text-position` `super` or a
@@ -197,53 +207,56 @@ impl<'a> ParagraphProperties<'a> {
         properties
     }
 
-    /// The alignment, normalized to `left`, `right`, `center` or `justify`
-    /// (`start` reads as `left` and `end` as `right`).
+    /// The alignment, normalized to [`TextAlign::Left`], [`TextAlign::Right`],
+    /// [`TextAlign::Center`] or [`TextAlign::Justify`] (`start` reads as left
+    /// and `end` as right); `None` when absent or out of vocabulary.
     #[must_use]
-    pub fn align(&self) -> Option<&str> {
-        self.align.as_deref().map(|align| match align {
-            "start" | "left" => "left",
-            "end" | "right" => "right",
-            "center" => "center",
-            "justify" => "justify",
-            other => other,
-        })
+    pub fn align(&self) -> Option<TextAlign> {
+        self.align
+            .as_deref()
+            .and_then(TextAlign::parse)
+            .map(|align| match align {
+                TextAlign::Start => TextAlign::Left,
+                TextAlign::End => TextAlign::Right,
+                other => other,
+            })
     }
 
-    /// `fo:margin-top` as written.
+    /// `fo:margin-top`; `None` when absent or malformed.
     #[must_use]
-    pub fn space_before(&self) -> Option<&str> {
-        self.margin_top.as_deref()
+    pub fn space_before(&self) -> Option<LengthOrPercent> {
+        parse_value(self.margin_top.as_deref())
     }
 
-    /// `fo:margin-bottom` as written.
+    /// `fo:margin-bottom`; `None` when absent or malformed.
     #[must_use]
-    pub fn space_after(&self) -> Option<&str> {
-        self.margin_bottom.as_deref()
+    pub fn space_after(&self) -> Option<LengthOrPercent> {
+        parse_value(self.margin_bottom.as_deref())
     }
 
-    /// `fo:margin-left` as written.
+    /// `fo:margin-left`; `None` when absent or malformed.
     #[must_use]
-    pub fn indent(&self) -> Option<&str> {
-        self.margin_left.as_deref()
+    pub fn indent(&self) -> Option<LengthOrPercent> {
+        parse_value(self.margin_left.as_deref())
     }
 
-    /// `fo:margin-right` as written.
+    /// `fo:margin-right`; `None` when absent or malformed.
     #[must_use]
-    pub fn right_indent(&self) -> Option<&str> {
-        self.margin_right.as_deref()
+    pub fn right_indent(&self) -> Option<LengthOrPercent> {
+        parse_value(self.margin_right.as_deref())
     }
 
-    /// `fo:text-indent` as written.
+    /// `fo:text-indent`; `None` when absent or malformed.
     #[must_use]
-    pub fn first_line_indent(&self) -> Option<&str> {
-        self.text_indent.as_deref()
+    pub fn first_line_indent(&self) -> Option<LengthOrPercent> {
+        parse_value(self.text_indent.as_deref())
     }
 
-    /// `fo:line-height` as written (`115%`, `0.5cm`).
+    /// `fo:line-height` (`normal`, `115%`, `0.5cm`); `None` when absent or
+    /// malformed.
     #[must_use]
-    pub fn line_height(&self) -> Option<&str> {
-        self.line_height.as_deref()
+    pub fn line_height(&self) -> Option<LineHeight> {
+        parse_value(self.line_height.as_deref())
     }
 
     /// Whether the paragraph keeps with the next (`fo:keep-with-next`
@@ -262,11 +275,16 @@ impl<'a> ParagraphProperties<'a> {
         self.break_before.as_deref().map(|value| value == "page")
     }
 
-    /// `fo:background-color` as written.
+    /// `fo:background-color`; `None` when absent or malformed.
     #[must_use]
-    pub fn shading(&self) -> Option<&str> {
-        self.background.as_deref()
+    pub fn shading(&self) -> Option<ColorOrTransparent> {
+        parse_value(self.background.as_deref())
     }
+}
+
+/// Parse an attribute value, reading a malformed one as absent.
+fn parse_value<T: std::str::FromStr>(raw: Option<&str>) -> Option<T> {
+    raw.and_then(|value| value.parse().ok())
 }
 
 /// Cell properties a style sets (`style:table-cell-properties`).
@@ -293,22 +311,24 @@ impl<'a> CellProperties<'a> {
         properties
     }
 
-    /// `fo:background-color` as written.
+    /// `fo:background-color`; `None` when absent or malformed.
     #[must_use]
-    pub fn shading(&self) -> Option<&str> {
-        self.background.as_deref()
+    pub fn shading(&self) -> Option<ColorOrTransparent> {
+        parse_value(self.background.as_deref())
     }
 
-    /// `style:vertical-align` as written.
+    /// `style:vertical-align`; `None` when absent or out of vocabulary.
     #[must_use]
-    pub fn vertical_align(&self) -> Option<&str> {
-        self.vertical_align.as_deref()
+    pub fn vertical_align(&self) -> Option<VerticalAlign> {
+        self.vertical_align
+            .as_deref()
+            .and_then(VerticalAlign::parse)
     }
 }
 
 /// Character properties to set on a run, paragraph or heading. Each field
 /// left `None` keeps what the node's style had.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct TextPropertyUpdate {
     /// Bold (`fo:font-weight`, with its Asian and complex twins).
@@ -319,14 +339,14 @@ pub struct TextPropertyUpdate {
     pub underline: Option<bool>,
     /// Single strike-through, or none.
     pub strike: Option<bool>,
-    /// The font size, an ODF length such as `12pt`.
-    pub size: Option<String>,
-    /// The colour, `#rrggbb`.
-    pub color: Option<String>,
+    /// The font size.
+    pub size: Option<Length>,
+    /// The colour.
+    pub color: Option<RGBColor>,
     /// The font family name.
     pub font: Option<String>,
-    /// The highlight (`#rrggbb` or `transparent`).
-    pub highlight: Option<String>,
+    /// The highlight.
+    pub highlight: Option<ColorOrTransparent>,
     /// Superscript (`true`), or normal position (`false`).
     pub superscript: Option<bool>,
     /// Subscript (`true`), or normal position (`false`).
@@ -376,14 +396,8 @@ impl TextPropertyUpdate {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(size) = &self.size {
+        if let Some(size) = self.size {
             check_length(size, "font size", false)?;
-        }
-        if let Some(color) = &self.color {
-            check_color(color, false)?;
-        }
-        if let Some(color) = &self.highlight {
-            check_color(color, true)?;
         }
         if let Some(font) = &self.font {
             if font.is_empty() || font.len() > 256 {
@@ -424,13 +438,13 @@ impl TextPropertyUpdate {
             let value = if strike { "solid" } else { "none" };
             out.push((Ns::Style, "text-line-through-style", value.to_string()));
         }
-        if let Some(size) = &self.size {
-            out.push((Ns::Fo, "font-size", size.clone()));
-            out.push((Ns::Style, "font-size-asian", size.clone()));
-            out.push((Ns::Style, "font-size-complex", size.clone()));
+        if let Some(size) = self.size {
+            out.push((Ns::Fo, "font-size", size.to_string()));
+            out.push((Ns::Style, "font-size-asian", size.to_string()));
+            out.push((Ns::Style, "font-size-complex", size.to_string()));
         }
-        if let Some(color) = &self.color {
-            out.push((Ns::Fo, "color", color.to_ascii_lowercase()));
+        if let Some(color) = self.color {
+            out.push((Ns::Fo, "color", color.to_hex_string()));
         }
         if let Some(font) = &self.font {
             let quoted = if font.contains(' ') {
@@ -440,8 +454,8 @@ impl TextPropertyUpdate {
             };
             out.push((Ns::Fo, "font-family", quoted));
         }
-        if let Some(highlight) = &self.highlight {
-            out.push((Ns::Fo, "background-color", highlight.to_ascii_lowercase()));
+        if let Some(highlight) = self.highlight {
+            out.push((Ns::Fo, "background-color", highlight.to_string()));
         }
         match (self.superscript, self.subscript) {
             (Some(true), _) => out.push((Ns::Style, "text-position", "super 58%".to_string())),
@@ -464,101 +478,78 @@ impl TextPropertyUpdate {
 }
 
 /// Paragraph properties to set on a paragraph or heading.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ParagraphPropertyUpdate {
-    /// `left`, `right`, `center` or `justify`.
-    pub align: Option<String>,
-    /// Space above, an ODF length.
-    pub space_before: Option<String>,
-    /// Space below, an ODF length.
-    pub space_after: Option<String>,
-    /// Left indent, an ODF length (may be negative).
-    pub indent: Option<String>,
-    /// Right indent, an ODF length (may be negative).
-    pub right_indent: Option<String>,
-    /// First-line indent, an ODF length (may be negative).
-    pub first_line_indent: Option<String>,
-    /// Line height: a percentage (`115%`) or a length.
-    pub line_height: Option<String>,
+    /// The alignment; [`TextAlign::Left`] and [`TextAlign::Right`] are
+    /// written as `start` and `end`.
+    pub align: Option<TextAlign>,
+    /// Space above (not negative).
+    pub space_before: Option<Length>,
+    /// Space below (not negative).
+    pub space_after: Option<Length>,
+    /// Left indent (may be negative).
+    pub indent: Option<Length>,
+    /// Right indent (may be negative).
+    pub right_indent: Option<Length>,
+    /// First-line indent (may be negative).
+    pub first_line_indent: Option<Length>,
+    /// Line height: a positive percentage (`115%`) or a length; `normal`
+    /// is not written by this edit.
+    pub line_height: Option<LineHeight>,
     /// Keep with the next paragraph.
     pub keep_next: Option<bool>,
     /// Start on a new page.
     pub page_break_before: Option<bool>,
-    /// Background colour, `#rrggbb` or `transparent`.
-    pub shading: Option<String>,
+    /// Background colour, or transparent.
+    pub shading: Option<ColorOrTransparent>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
     pub tab_stops: Option<Vec<TabStopSpec>>,
 }
 
 /// One tab stop a [`ParagraphPropertyUpdate`] declares (`style:tab-stop`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TabStopSpec {
-    /// `style:position`, an ODF length from the paragraph's start indent.
-    pub position: String,
-    /// `style:type`: `left` (the default), `center`, `right` or `char`.
-    pub kind: Option<String>,
-    /// `style:leader-style`: `none`, `solid`, `dotted`, `dash`,
-    /// `long-dash`, `dot-dash`, `dot-dot-dash` or `wave`.
-    pub leader_style: Option<String>,
+    /// `style:position`, measured from the paragraph's start indent.
+    pub position: Length,
+    /// `style:type`; absent means left.
+    pub kind: Option<TabStopType>,
+    /// `style:leader-style`.
+    pub leader_style: Option<LineStyle>,
     /// `style:leader-text`: one leader character.
-    pub leader_text: Option<String>,
+    pub leader_text: Option<char>,
     /// `style:char`: the alignment character of a `char` stop.
-    pub character: Option<String>,
+    pub character: Option<char>,
 }
 
 impl TabStopSpec {
-    /// A left tab stop at `position` (an ODF length).
+    /// A left tab stop at `position`.
     #[must_use]
-    pub fn new(position: impl Into<String>) -> Self {
+    pub const fn new(position: Length) -> Self {
         Self {
-            position: position.into(),
-            ..Self::default()
+            position,
+            kind: None,
+            leader_style: None,
+            leader_text: None,
+            character: None,
         }
     }
 
     fn validate(&self) -> Result<()> {
-        check_length(&self.position, "tab stop position", false)?;
-        if let Some(kind) = &self.kind {
-            if !matches!(kind.as_str(), "left" | "center" | "right" | "char") {
-                return Err(Error::InvalidFormat(
-                    "ODT tab stop type is not left, center, right or char".to_owned(),
-                ));
-            }
-        }
-        if let Some(style) = &self.leader_style {
-            if !matches!(
-                style.as_str(),
-                "none"
-                    | "solid"
-                    | "dotted"
-                    | "dash"
-                    | "long-dash"
-                    | "dot-dash"
-                    | "dot-dot-dash"
-                    | "wave"
-            ) {
-                return Err(Error::InvalidFormat(
-                    "ODT tab stop leader style is not an ODF line style".to_owned(),
-                ));
-            }
-        }
+        check_length(self.position, "tab stop position", false)?;
         for (value, field) in [
-            (&self.leader_text, "leader text"),
-            (&self.character, "alignment character"),
+            (self.leader_text, "leader text"),
+            (self.character, "alignment character"),
         ] {
-            if let Some(value) = value {
-                let mut chars = value.chars();
-                if chars.next().is_none_or(char::is_control) || chars.next().is_some() {
-                    return Err(Error::InvalidFormat(format!(
-                        "ODT tab stop {field} is not one character"
-                    )));
-                }
+            if value.is_some_and(char::is_control) {
+                return Err(Error::InvalidFormat(format!(
+                    "ODT tab stop {field} is a control character"
+                )));
             }
         }
-        if self.kind.as_deref() == Some("char") && self.character.is_none() {
+        if self.kind == Some(TabStopType::Char) && self.character.is_none() {
             return Err(Error::InvalidFormat(
                 "an ODT char tab stop needs its alignment character".to_owned(),
             ));
@@ -570,17 +561,20 @@ impl TabStopSpec {
         out.push('<');
         prefixes.push_name(out, Ns::Style, "tab-stop");
         for (local, value) in [
-            ("position", Some(&self.position)),
-            ("type", self.kind.as_ref()),
-            ("char", self.character.as_ref()),
-            ("leader-style", self.leader_style.as_ref()),
-            ("leader-text", self.leader_text.as_ref()),
+            ("position", Some(self.position.to_string())),
+            ("type", self.kind.map(|kind| kind.as_str().to_owned())),
+            ("char", self.character.map(String::from)),
+            (
+                "leader-style",
+                self.leader_style.map(|style| style.as_str().to_owned()),
+            ),
+            ("leader-text", self.leader_text.map(String::from)),
         ] {
             if let Some(value) = value {
                 out.push(' ');
                 prefixes.push_name(out, Ns::Style, local);
                 out.push_str("=\"");
-                xml::escape_into(out, value);
+                xml::escape_into(out, &value);
                 out.push('"');
             }
         }
@@ -626,36 +620,30 @@ impl ParagraphPropertyUpdate {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(align) = &self.align {
-            if !matches!(align.as_str(), "left" | "right" | "center" | "justify") {
-                return Err(Error::InvalidFormat(
-                    "ODT paragraph alignment is not left, right, center or justify".to_owned(),
-                ));
-            }
-        }
         for (value, field, signed) in [
-            (&self.space_before, "space before", false),
-            (&self.space_after, "space after", false),
-            (&self.indent, "indent", true),
-            (&self.right_indent, "right indent", true),
-            (&self.first_line_indent, "first-line indent", true),
+            (self.space_before, "space before", false),
+            (self.space_after, "space after", false),
+            (self.indent, "indent", true),
+            (self.right_indent, "right indent", true),
+            (self.first_line_indent, "first-line indent", true),
         ] {
             if let Some(value) = value {
                 check_length(value, field, signed)?;
             }
         }
-        if let Some(height) = &self.line_height {
-            if !(height.ends_with('%')
-                && height
-                    .trim_end_matches('%')
-                    .parse::<f64>()
-                    .is_ok_and(|value| value.is_finite() && value > 0.0))
-            {
-                check_length(height, "line height", false)?;
-            }
-        }
-        if let Some(color) = &self.shading {
-            check_color(color, true)?;
+        match self.line_height {
+            Some(LineHeight::Length(height)) => check_length(height, "line height", false)?,
+            Some(LineHeight::Percent(percent)) if percent.value() <= 0.0 => {
+                return Err(Error::InvalidFormat(
+                    "ODT line height percentage is not positive".to_owned(),
+                ));
+            },
+            Some(LineHeight::Normal) => {
+                return Err(Error::InvalidFormat(
+                    "ODT line height is not a percentage or a length".to_owned(),
+                ));
+            },
+            Some(LineHeight::Percent(_)) | None => {},
         }
         if let Some(stops) = &self.tab_stops {
             if stops.len() > 256 {
@@ -692,25 +680,27 @@ impl ParagraphPropertyUpdate {
 
     pub(crate) fn attributes(&self) -> Vec<(Ns, &'static str, String)> {
         let mut out = Vec::new();
-        if let Some(align) = &self.align {
-            let value = match align.as_str() {
-                "left" => "start",
-                "right" => "end",
+        if let Some(align) = self.align {
+            let value = match align {
+                TextAlign::Left => TextAlign::Start,
+                TextAlign::Right => TextAlign::End,
                 other => other,
             };
-            out.push((Ns::Fo, "text-align", value.to_string()));
+            out.push((Ns::Fo, "text-align", value.as_str().to_owned()));
         }
         for (value, local) in [
-            (&self.space_before, "margin-top"),
-            (&self.space_after, "margin-bottom"),
-            (&self.indent, "margin-left"),
-            (&self.right_indent, "margin-right"),
-            (&self.first_line_indent, "text-indent"),
-            (&self.line_height, "line-height"),
+            (self.space_before, "margin-top"),
+            (self.space_after, "margin-bottom"),
+            (self.indent, "margin-left"),
+            (self.right_indent, "margin-right"),
+            (self.first_line_indent, "text-indent"),
         ] {
             if let Some(value) = value {
-                out.push((Ns::Fo, local, value.clone()));
+                out.push((Ns::Fo, local, value.to_string()));
             }
+        }
+        if let Some(height) = self.line_height {
+            out.push((Ns::Fo, "line-height", height.to_string()));
         }
         if let Some(keep) = self.keep_next {
             let value = if keep { "always" } else { "auto" };
@@ -720,15 +710,39 @@ impl ParagraphPropertyUpdate {
             let value = if page { "page" } else { "auto" };
             out.push((Ns::Fo, "break-before", value.to_string()));
         }
-        if let Some(color) = &self.shading {
-            out.push((Ns::Fo, "background-color", color.to_ascii_lowercase()));
+        if let Some(color) = self.shading {
+            out.push((Ns::Fo, "background-color", color.to_string()));
         }
         out
     }
 }
 
-/// An ODF length: a decimal number and one of the units ODF admits.
-pub(crate) fn check_length(value: &str, field: &str, signed: bool) -> Result<()> {
+/// A length an ODT edit may write: a unit ODF admits and a finite value
+/// below one million, not negative unless `signed`.
+pub(crate) fn check_length(value: Length, field: &str, signed: bool) -> Result<()> {
+    use litchi_odf_common::value::LengthUnit;
+
+    let unit = matches!(
+        value.unit(),
+        LengthUnit::Point
+            | LengthUnit::Pica
+            | LengthUnit::Centimeter
+            | LengthUnit::Millimeter
+            | LengthUnit::Inch
+            | LengthUnit::Pixel
+    );
+    let number = value.value();
+    if unit && number.is_finite() && (signed || number >= 0.0) && number.abs() < 1.0e6 {
+        Ok(())
+    } else {
+        Err(Error::InvalidFormat(format!(
+            "ODT {field} is not an ODF length"
+        )))
+    }
+}
+
+/// An ODF length as text: a decimal number and one of the units ODF admits.
+pub(crate) fn check_length_text(value: &str, field: &str, signed: bool) -> Result<()> {
     let unit_start = value
         .find(|c: char| c.is_ascii_alphabetic())
         .unwrap_or(value.len());
@@ -744,16 +758,5 @@ pub(crate) fn check_length(value: &str, field: &str, signed: bool) -> Result<()>
         Err(Error::InvalidFormat(format!(
             "ODT {field} is not an ODF length"
         )))
-    }
-}
-
-fn check_color(value: &str, transparent: bool) -> Result<()> {
-    let hex = value
-        .strip_prefix('#')
-        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    if hex || (transparent && value == "transparent") {
-        Ok(())
-    } else {
-        Err(Error::InvalidFormat("ODT colour is not #rrggbb".to_owned()))
     }
 }

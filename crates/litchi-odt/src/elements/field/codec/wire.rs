@@ -1313,7 +1313,8 @@ fn parse_database_field(
         data_style_name: database_attribute(&attributes, STYLE_NAMESPACE, "data-style-name")
             .map(str::to_string),
         number_format: database_attribute(&attributes, STYLE_NAMESPACE, "num-format")
-            .map(str::to_string),
+            .map(crate::line_numbering::Format::parse)
+            .transpose()?,
         number_letter_sync,
         display_text: String::new(),
     })

@@ -449,7 +449,10 @@ fn remove_transactions_coalesce_mixed_cell_operations_and_replay_inverse() {
         let commit = original
             .edit(|transaction| {
                 transaction.remove(A1)?;
-                transaction.set(B1, litchi_ops::props! { "value" => 8.25 })?;
+                transaction.set(
+                    B1,
+                    litchi_ops::props! { litchi_ops::Key::wire("value") => 8.25 },
+                )?;
                 transaction.remove(C1)?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -601,14 +604,14 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
     assert!(report.verb(Verb::Remove).is_supported());
     assert!(
         report
-            .element("cell")
+            .element(litchi_ops::ElementKind::Cell)
             .expect("cell capability")
             .operations()
             .remove
     );
     assert!(
         report
-            .element("sheet")
+            .element(litchi_ops::ElementKind::Sheet)
             .expect("sheet capability")
             .operations()
             .remove
@@ -616,7 +619,7 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
     for element in ["range", "row", "col", "table", "workbook"] {
         assert!(
             !report
-                .element(element)
+                .element_named(element)
                 .expect("declared XLSB element")
                 .operations()
                 .remove,

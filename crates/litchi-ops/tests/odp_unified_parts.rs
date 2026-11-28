@@ -160,7 +160,7 @@ fn views_and_wildcards_list_what_they_listed() {
         .unwrap()
         .view()
         .children()
-        .map(|child| child.unwrap().kind().to_owned())
+        .map(|child| child.unwrap().kind().as_str().to_owned())
         .collect();
     assert!(
         !slide
@@ -173,7 +173,7 @@ fn views_and_wildcards_list_what_they_listed() {
         paragraph
             .view()
             .children()
-            .all(|child| child.unwrap().kind() == "run")
+            .all(|child| child.unwrap().kind().as_str() == "run")
     );
     // `*` lists the slides' direct children, as the views do.
     let second = file.get("/slide[2]").unwrap().view().children().count();
@@ -188,7 +188,7 @@ fn text_hyperlinks_set_add_and_remove() {
         &file
             .set(
                 run,
-                props! { "link" => "https://litchi.example/", "tooltip" => "Litchi" },
+                props! { litchi_ops::Key::wire("link") => "https://litchi.example/", litchi_ops::Key::wire("tooltip") => "Litchi" },
             )
             .unwrap(),
     );
@@ -201,13 +201,16 @@ fn text_hyperlinks_set_add_and_remove() {
     let same = file
         .set(
             run,
-            props! { "link" => "https://example.com/", "tooltip" => "Example" },
+            props! { litchi_ops::Key::wire("link") => "https://example.com/", litchi_ops::Key::wire("tooltip") => "Example" },
         )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     // A script link is refused.
     let error = file
-        .set(run, props! { "link" => "javascript:alert(1)" })
+        .set(
+            run,
+            props! { litchi_ops::Key::wire("link") => "javascript:alert(1)" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     // Removing the link keeps its text.
@@ -224,7 +227,8 @@ fn text_hyperlinks_set_add_and_remove() {
     let added = file
         .add(
             "/slide[1]/shape[1]/paragraph[1]/run[1]",
-            NewNode::new("hyperlink").prop("link", "https://first.example/"),
+            NewNode::wire("hyperlink")
+                .prop(litchi_ops::Key::wire("link"), "https://first.example/"),
         )
         .unwrap();
     assert_eq!(
@@ -255,7 +259,7 @@ fn shape_hyperlinks_set_add_and_remove() {
         &file
             .set(
                 "/slide[1]/shape[2]/hyperlink",
-                props! { "link" => "slide[2]" },
+                props! { litchi_ops::Key::wire("link") => "slide[2]" },
             )
             .unwrap(),
     );
@@ -267,7 +271,7 @@ fn shape_hyperlinks_set_add_and_remove() {
     let added = file
         .add(
             "/slide[1]/shape[5]",
-            NewNode::new("hyperlink").prop("link", "lastslide"),
+            NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "lastslide"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/slide[1]/shape[5]/hyperlink");
@@ -281,7 +285,7 @@ fn shape_hyperlinks_set_add_and_remove() {
     let error = added
         .add(
             "/slide[1]/shape[5]",
-            NewNode::new("hyperlink").prop("link", "nextslide"),
+            NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("link"), "nextslide"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
@@ -295,7 +299,7 @@ fn shape_hyperlinks_set_add_and_remove() {
         &file
             .set(
                 "/slide[1]/shape[4]/hyperlink",
-                props! { "link" => "https://other.example/" },
+                props! { litchi_ops::Key::wire("link") => "https://other.example/" },
             )
             .unwrap(),
     );
@@ -305,7 +309,10 @@ fn shape_hyperlinks_set_add_and_remove() {
     );
     // A tooltip on a click action is refused, typed.
     let error = file
-        .set("/slide[1]/shape[2]/hyperlink", props! { "tooltip" => "x" })
+        .set(
+            "/slide[1]/shape[2]/hyperlink",
+            props! { litchi_ops::Key::wire("tooltip") => "x" },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -314,7 +321,7 @@ fn shape_hyperlinks_set_add_and_remove() {
 fn line_breaks_add_and_remove() {
     let file = parts();
     let paragraph = "/slide[1]/shape[1]/paragraph[2]";
-    let added = file.add(paragraph, NewNode::new("linebreak")).unwrap();
+    let added = file.add(paragraph, NewNode::wire("linebreak")).unwrap();
     assert_eq!(added.path.to_string(), format!("{paragraph}/linebreak[3]"));
     let added = reopen(&added.file);
     assert_eq!(count(&added, &format!("{paragraph}/linebreak")), 3);
@@ -337,7 +344,9 @@ fn read_only_elements_refuse_writes() {
         "/slide[1]/equation[1]",
         "/slide[1]/video[1]",
     ] {
-        let error = file.set(path, props! { "name" => "x" }).unwrap_err();
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire("name") => "x" })
+            .unwrap_err();
         assert!(
             matches!(
                 error.code(),

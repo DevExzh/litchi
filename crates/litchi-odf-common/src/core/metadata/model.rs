@@ -1,6 +1,8 @@
 //! Semantic ODF metadata values and conversion to common document metadata.
 
-use chrono::{DateTime, Utc};
+use crate::datatype::DurationValue;
+use crate::value::{XLinkActuate, XLinkShow};
+use litchi_core::metadata::Timestamp;
 use litchi_core::{Error, Metadata as CoreMetadata, Result};
 use std::collections::HashMap;
 
@@ -41,18 +43,18 @@ pub struct Metadata {
     pub source: Option<String>,
     /// Nature or genre of the document
     pub r#type: Option<String>,
-    /// Creation date
-    pub creation_date: Option<String>,
-    /// Last modification date
-    pub modification_date: Option<String>,
-    /// Last print date
-    pub print_date: Option<String>,
+    /// Creation date (`meta:creation-date`)
+    pub creation_date: Option<Timestamp>,
+    /// Last modification date (`dc:date`)
+    pub modification_date: Option<Timestamp>,
+    /// Last print date (`meta:print-date`)
+    pub print_date: Option<Timestamp>,
     /// Generator application
     pub generator: Option<String>,
-    /// Exact non-negative editing-cycle count
-    pub editing_cycles: Option<String>,
+    /// Non-negative editing-cycle count, saturated at `u64::MAX`
+    pub editing_cycles: Option<u64>,
     /// Exact XML Schema duration spent editing
-    pub editing_duration: Option<String>,
+    pub editing_duration: Option<DurationValue>,
     /// Template reference, if present
     pub template: Option<TemplateMetadata>,
     /// Automatic reload behavior, if present
@@ -100,10 +102,10 @@ pub struct TemplateMetadata {
     pub href: Option<String>,
     /// Human-readable template title.
     pub title: Option<String>,
-    /// Template `dateTime` lexical value.
-    pub date: Option<String>,
+    /// Template modification time (`meta:date`).
+    pub date: Option<Timestamp>,
     /// `XLink` activation behavior.
-    pub actuate: Option<String>,
+    pub actuate: Option<XLinkActuate>,
 }
 
 /// Metadata describing automatic document reload behavior.
@@ -112,11 +114,11 @@ pub struct AutoReloadMetadata {
     /// Reload URI.
     pub href: Option<String>,
     /// Exact XML Schema duration delay.
-    pub delay: Option<String>,
+    pub delay: Option<DurationValue>,
     /// `XLink` show behavior.
-    pub show: Option<String>,
+    pub show: Option<XLinkShow>,
     /// `XLink` activation behavior.
-    pub actuate: Option<String>,
+    pub actuate: Option<XLinkActuate>,
 }
 
 /// Metadata describing default hyperlink behavior.
@@ -125,54 +127,45 @@ pub struct HyperlinkBehaviourMetadata {
     /// Target frame name.
     pub target_frame_name: Option<String>,
     /// `XLink` show behavior.
-    pub show: Option<String>,
+    pub show: Option<XLinkShow>,
 }
 
 /// Document statistics from metadata
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DocumentStatistics {
     /// Number of pages
-    pub page_count: Option<String>,
+    pub page_count: Option<u64>,
     /// Number of paragraphs
-    pub paragraph_count: Option<String>,
+    pub paragraph_count: Option<u64>,
     /// Number of words
-    pub word_count: Option<String>,
+    pub word_count: Option<u64>,
     /// Number of characters
-    pub character_count: Option<String>,
+    pub character_count: Option<u64>,
     /// Number of tables
-    pub table_count: Option<String>,
+    pub table_count: Option<u64>,
     /// Number of drawing objects
-    pub draw_count: Option<String>,
+    pub draw_count: Option<u64>,
     /// Number of images
-    pub image_count: Option<String>,
+    pub image_count: Option<u64>,
     /// Number of embedded OLE objects
-    pub ole_object_count: Option<String>,
+    pub ole_object_count: Option<u64>,
     /// Number of objects
-    pub object_count: Option<String>,
+    pub object_count: Option<u64>,
     /// Number of frames
-    pub frame_count: Option<String>,
+    pub frame_count: Option<u64>,
     /// Number of sentences
-    pub sentence_count: Option<String>,
+    pub sentence_count: Option<u64>,
     /// Number of syllables
-    pub syllable_count: Option<String>,
+    pub syllable_count: Option<u64>,
     /// Number of non-whitespace characters
-    pub non_whitespace_character_count: Option<String>,
+    pub non_whitespace_character_count: Option<u64>,
     /// Number of spreadsheet rows
-    pub row_count: Option<String>,
+    pub row_count: Option<u64>,
     /// Number of spreadsheet cells
-    pub cell_count: Option<String>,
+    pub cell_count: Option<u64>,
 }
 
 impl Metadata {
-    /// Parse a date string into `DateTime<Utc>`.
-    pub(crate) fn parse_date(date_str: Option<String>) -> Option<DateTime<Utc>> {
-        date_str.and_then(|value| {
-            crate::datatype::DateTime::decode(&value)
-                .ok()
-                .map(|date| date.with_timezone(&Utc))
-        })
-    }
-
     /// Convert to common metadata while reporting every required allocation.
     pub fn try_into_core(self) -> Result<CoreMetadata> {
         let Self {
@@ -217,15 +210,14 @@ impl Metadata {
             description,
             template: template.and_then(|template| template.href),
             last_modified_by,
-            revision: editing_cycles,
-            created: Self::parse_date(creation_date).map(litchi_core::metadata::Timestamp::Utc),
-            modified: Self::parse_date(modification_date)
-                .map(litchi_core::metadata::Timestamp::Utc),
+            revision: editing_cycles.map(|cycles| cycles.to_string()),
+            created: creation_date.map(as_utc),
+            modified: modification_date.map(as_utc),
             page_count: parse_u32_count(statistics.page_count),
             word_count: parse_u32_count(statistics.word_count),
             character_count: parse_u32_count(statistics.character_count),
             application: generator,
-            last_printed: Self::parse_date(print_date).map(litchi_core::metadata::Timestamp::Utc),
+            last_printed: print_date.map(as_utc),
             language,
             ..Default::default()
         })
@@ -246,23 +238,29 @@ impl From<Metadata> for CoreMetadata {
             description: odf_meta.description,
             template: odf_meta.template.and_then(|template| template.href),
             last_modified_by: odf_meta.creator,
-            revision: odf_meta.editing_cycles,
-            created: Metadata::parse_date(odf_meta.creation_date)
-                .map(litchi_core::metadata::Timestamp::Utc),
-            modified: Metadata::parse_date(odf_meta.modification_date)
-                .map(litchi_core::metadata::Timestamp::Utc),
+            revision: odf_meta.editing_cycles.map(|cycles| cycles.to_string()),
+            created: odf_meta.creation_date.map(as_utc),
+            modified: odf_meta.modification_date.map(as_utc),
             page_count: parse_u32_count(odf_meta.statistics.page_count),
             word_count: parse_u32_count(odf_meta.statistics.word_count),
             character_count: parse_u32_count(odf_meta.statistics.character_count),
             application: odf_meta.generator,
-            last_printed: Metadata::parse_date(odf_meta.print_date)
-                .map(litchi_core::metadata::Timestamp::Utc),
+            last_printed: odf_meta.print_date.map(as_utc),
             language: odf_meta.language,
             ..Default::default()
         }
     }
 }
 
-fn parse_u32_count(source: Option<String>) -> Option<u32> {
-    source.and_then(|text| text.parse().ok())
+/// The common-metadata projection reports ODF timestamps as instants and
+/// reads a zone-less ODF value as UTC.
+fn as_utc(timestamp: Timestamp) -> Timestamp {
+    match timestamp {
+        Timestamp::Unzoned(naive) => Timestamp::Utc(naive.and_utc()),
+        Timestamp::Utc(_) => timestamp,
+    }
+}
+
+fn parse_u32_count(source: Option<u64>) -> Option<u32> {
+    source.and_then(|count| u32::try_from(count).ok())
 }

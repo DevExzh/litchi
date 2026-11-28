@@ -364,8 +364,8 @@ impl Edit {
         anchor: crate::frame::Anchor,
     ) -> FamilyResult<&mut Self> {
         let image: Vec<u8> = image.into();
-        let width = width.clone();
-        let height = height.clone();
+        let width = *width;
+        let height = *height;
         self.document_operation(move |document| {
             document
                 .insert_image(index, &image, &width, &height, anchor)
@@ -509,8 +509,8 @@ impl Edit {
         anchor: crate::frame::Anchor,
     ) -> FamilyResult<&mut Self> {
         let text: String = text.into();
-        let width = width.clone();
-        let height = height.clone();
+        let width = *width;
+        let height = *height;
         self.document_operation(move |document| {
             document
                 .insert_text_box(index, &text, &width, &height, anchor)

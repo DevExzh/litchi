@@ -790,12 +790,15 @@ class File:
     @overload
     def view(self, mode: Literal[ViewMode.Stats], *, json: Literal[True]) -> StatsView: ...
     @overload
+    def view(self, mode: Literal[ViewMode.Issues], *, json: Literal[True]) -> Validation: ...
+    @overload
     def view(self, mode: ViewMode, *, json: Literal[True]) -> ViewJson: ...
     @overload
     def view(self, mode: ViewMode, *, json: bool = False) -> Union[str, ViewJson]:
         """One of OfficeCLI's semantic views of the whole document: the text,
         or with ``json`` its JSON form. Litchi renders ``ViewMode.Text``,
-        ``Annotated``, ``Outline`` and ``Stats``.
+        ``Annotated``, ``Outline`` and ``Stats``, and ``Issues`` when the
+        format has a structural validator.
 
         Raises:
             UnsupportedError: (a ValueError) If the format or the mode is not

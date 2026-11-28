@@ -245,7 +245,7 @@ fn worksheet_visibility_round_trips_for_source_and_eager_owners() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish source");
         let hidden_second = source
-            .set(SECOND, props! { "hidden" => true })
+            .set(SECOND, props! { litchi_ops::Key::wire("hidden") => true })
             .expect("hide second worksheet");
         assert_eq!(
             sheet_property(&hidden_second, SECOND, "visibility").as_deref(),
@@ -258,7 +258,10 @@ fn worksheet_visibility_round_trips_for_source_and_eager_owners() {
         assert_eq!(source.to_bytes().expect("source remains unchanged"), before);
 
         let very_hidden = hidden_second
-            .set(THIRD, props! { "visibility" => "veryHidden" })
+            .set(
+                THIRD,
+                props! { litchi_ops::Key::wire("visibility") => "veryHidden" },
+            )
             .expect("make third worksheet very hidden");
         assert_eq!(
             sheet_property(&very_hidden, THIRD, "visibility").as_deref(),
@@ -266,16 +269,19 @@ fn worksheet_visibility_round_trips_for_source_and_eager_owners() {
         );
 
         let two_visible = very_hidden
-            .set(SECOND, props! { "hidden" => false })
+            .set(SECOND, props! { litchi_ops::Key::wire("hidden") => false })
             .expect("show second worksheet");
         let hidden_first = two_visible
-            .set(FIRST, props! { "hidden" => true })
+            .set(FIRST, props! { litchi_ops::Key::wire("hidden") => true })
             .expect("hide first worksheet");
         let very_hidden_first = hidden_first
-            .set(FIRST, props! { "visibility" => "veryHidden" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("visibility") => "veryHidden" },
+            )
             .expect("make first worksheet very hidden");
         let visible = very_hidden_first
-            .set(FIRST, props! { "hidden" => false })
+            .set(FIRST, props! { litchi_ops::Key::wire("hidden") => false })
             .expect("show first worksheet");
         assert_eq!(
             sheet_property(&visible, FIRST, "visibility").as_deref(),
@@ -309,8 +315,8 @@ fn worksheet_name_and_visibility_are_one_atomic_assignment() {
             .set(
                 FIRST,
                 props! {
-                    "name" => "Input",
-                    "visibility" => "hidden",
+                    litchi_ops::Key::wire("name") => "Input",
+                    litchi_ops::Key::wire("visibility") => "hidden",
                 },
             )
             .expect("rename and hide worksheet");
@@ -345,7 +351,7 @@ fn worksheet_visibility_queries_update_multiple_tabs_without_touching_the_rest()
         let hidden = source
             .set(
                 scoped_sheet_query("sheet[name!=Data]"),
-                props! { "visibility" => "hidden" },
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
             )
             .expect("hide both non-Data worksheets");
         assert_eq!(
@@ -364,7 +370,7 @@ fn worksheet_visibility_queries_update_multiple_tabs_without_touching_the_rest()
         let shown = hidden
             .set(
                 scoped_sheet_query("sheet[visibility=hidden]"),
-                props! { "visibility" => "visible" },
+                props! { litchi_ops::Key::wire("visibility") => "visible" },
             )
             .expect("show both hidden worksheets");
         for path in [FIRST, SECOND, THIRD] {
@@ -381,11 +387,11 @@ fn hiding_the_last_visible_worksheet_is_atomic() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish source");
         for properties in [
-            Props::new().with("hidden", true),
-            Props::new().with("visibility", "hidden"),
+            Props::new().with(litchi_ops::Key::wire("hidden"), true),
+            Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
             Props::new()
-                .with("name", "Last")
-                .with("visibility", "hidden"),
+                .with(litchi_ops::Key::wire("name"), "Last")
+                .with(litchi_ops::Key::wire("visibility"), "hidden"),
         ] {
             let error = source
                 .set(THIRD, properties)
@@ -407,15 +413,15 @@ fn malformed_duplicate_and_conflicting_visibility_properties_are_rejected_atomic
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish source");
         let cases = [
-            Props::new().with("visibility", "not-a-state"),
-            Props::new().with("hidden", "not-a-bool"),
+            Props::new().with(litchi_ops::Key::wire("visibility"), "not-a-state"),
+            Props::new().with(litchi_ops::Key::wire("hidden"), "not-a-bool"),
             Props::new()
-                .with("visibility", "hidden")
-                .with("visibility", "visible"),
+                .with(litchi_ops::Key::wire("visibility"), "hidden")
+                .with(litchi_ops::Key::wire("visibility"), "visible"),
             Props::new()
-                .with("hidden", true)
-                .with("visibility", "hidden"),
-            Props::new().with("unsupported", true),
+                .with(litchi_ops::Key::wire("hidden"), true)
+                .with(litchi_ops::Key::wire("visibility"), "hidden"),
+            Props::new().with(litchi_ops::Key::wire("unsupported"), true),
         ];
         for properties in cases {
             let error = source
@@ -441,9 +447,15 @@ fn no_op_visibility_bytes_and_inverse_patches_are_exact() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish source");
         for (path, properties) in [
-            (FIRST, props! { "visibility" => "visible" }),
-            (SECOND, props! { "hidden" => true }),
-            (THIRD, props! { "visibility" => "veryHidden" }),
+            (
+                FIRST,
+                props! { litchi_ops::Key::wire("visibility") => "visible" },
+            ),
+            (SECOND, props! { litchi_ops::Key::wire("hidden") => true }),
+            (
+                THIRD,
+                props! { litchi_ops::Key::wire("visibility") => "veryHidden" },
+            ),
         ] {
             let no_op = source
                 .set(path, properties)
@@ -456,7 +468,12 @@ fn no_op_visibility_bytes_and_inverse_patches_are_exact() {
             .to_bytes()
             .expect("publish transition source");
         let commit = transition_source
-            .edit(|edit| edit.set(FIRST, props! { "visibility" => "hidden" }))
+            .edit(|edit| {
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )
+            })
             .expect("stage visibility transition");
         assert!(commit.diagnostics().changed());
         let replayed = commit
@@ -482,8 +499,14 @@ fn no_op_visibility_bytes_and_inverse_patches_are_exact() {
         // dependencies, while a same-state request remains an exact no-op.
         let round_trip = transition_source
             .edit(|edit| {
-                edit.set(FIRST, props! { "visibility" => "hidden" })?;
-                edit.set(FIRST, props! { "visibility" => "visible" })
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                )?;
+                edit.set(
+                    FIRST,
+                    props! { litchi_ops::Key::wire("visibility") => "visible" },
+                )
             })
             .expect("stage hide then reveal");
         assert!(round_trip.diagnostics().changed());
@@ -508,9 +531,18 @@ fn mixed_visibility_cell_batches_keep_family_boundaries_and_atomicity() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish source");
         let commands = [
-            batch_set(FIRST, Props::new().with("visibility", "hidden")),
-            batch_set("/sheet[1]/A1", Props::new().with("value", "changed")),
-            batch_set(SECOND, Props::new().with("hidden", true)),
+            batch_set(
+                FIRST,
+                Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+            ),
+            batch_set(
+                "/sheet[1]/A1",
+                Props::new().with(litchi_ops::Key::wire("value"), "changed"),
+            ),
+            batch_set(
+                SECOND,
+                Props::new().with(litchi_ops::Key::wire("hidden"), true),
+            ),
         ];
         let commit = source
             .batch(commands, BatchMode::Atomic)
@@ -536,8 +568,14 @@ fn mixed_visibility_cell_batches_keep_family_boundaries_and_atomicity() {
         let failed = source
             .batch(
                 [
-                    batch_set(FIRST, Props::new().with("visibility", "hidden")),
-                    batch_set(SECOND, Props::new().with("visibility", "not-a-state")),
+                    batch_set(
+                        FIRST,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "hidden"),
+                    ),
+                    batch_set(
+                        SECOND,
+                        Props::new().with(litchi_ops::Key::wire("visibility"), "not-a-state"),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -566,8 +604,14 @@ fn visibility_queries_and_batches_honor_transaction_quotas() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(one_operation),
                 |edit| {
-                    edit.set(FIRST, props! { "visibility" => "hidden" })?;
-                    edit.set(SECOND, props! { "visibility" => "hidden" })
+                    edit.set(
+                        FIRST,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )?;
+                    edit.set(
+                        SECOND,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )
                 },
             )
             .expect_err("two visibility operations exceed the bound");
@@ -584,7 +628,7 @@ fn visibility_queries_and_batches_honor_transaction_quotas() {
                 |edit| {
                     edit.set(
                         scoped_sheet_query("sheet[name!=Data]"),
-                        props! { "visibility" => "hidden" },
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
                     )
                 },
             )
@@ -599,7 +643,12 @@ fn visibility_queries_and_batches_honor_transaction_quotas() {
         let snapshot_error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(tiny_snapshot),
-                |edit| edit.set(FIRST, props! { "visibility" => "hidden" }),
+                |edit| {
+                    edit.set(
+                        FIRST,
+                        props! { litchi_ops::Key::wire("visibility") => "hidden" },
+                    )
+                },
             )
             .expect_err("visibility patch exceeds the snapshot bound");
         assert_eq!(snapshot_error.code(), Code::LimitExceeded);
@@ -634,14 +683,20 @@ fn complete_catalog_visibility_write_preserves_chart_and_unbound_tabs() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish catalog source");
         let unchanged_unbound = source
-            .set("/sheet[3]", props! { "visibility" => "veryHidden" })
+            .set(
+                "/sheet[3]",
+                props! { litchi_ops::Key::wire("visibility") => "veryHidden" },
+            )
             .expect("equal very-hidden state is a no-op for an unbound tab");
         assert_eq!(
             unchanged_unbound.to_bytes().expect("publish unbound no-op"),
             before
         );
         let reveal_error = source
-            .set("/sheet[3]", props! { "visibility" => "visible" })
+            .set(
+                "/sheet[3]",
+                props! { litchi_ops::Key::wire("visibility") => "visible" },
+            )
             .expect_err("an unbound tab cannot be revealed");
         assert_eq!(reveal_error.code(), Code::UnsupportedCapability);
         assert_eq!(
@@ -650,14 +705,20 @@ fn complete_catalog_visibility_write_preserves_chart_and_unbound_tabs() {
         );
 
         let chart_hidden = source
-            .set("/sheet[1]", props! { "visibility" => "hidden" })
+            .set(
+                "/sheet[1]",
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide chart tab");
         assert_eq!(
             sheet_property(&chart_hidden, "/sheet[1]", "visibility").as_deref(),
             Some("hidden")
         );
         let updated = chart_hidden
-            .set("/sheet[2]", props! { "visibility" => "hidden" })
+            .set(
+                "/sheet[2]",
+                props! { litchi_ops::Key::wire("visibility") => "hidden" },
+            )
             .expect("hide worksheet after chart tab");
         assert_eq!(
             sheet_property(&updated, "/sheet[2]", "visibility").as_deref(),
@@ -727,7 +788,7 @@ fn hiding_active_or_selected_tabs_updates_view_state_and_inverse_restores_it() {
         let source = open_owner(&fixture(), eager);
         let before = source.to_bytes().unwrap();
         let commit = source
-            .edit(|edit| edit.set(FIRST, props! { "hidden" => true }))
+            .edit(|edit| edit.set(FIRST, props! { litchi_ops::Key::wire("hidden") => true }))
             .unwrap();
         let after = commit.file().to_bytes().unwrap();
         let workbook = litchi_xlsb::Workbook::new(Cursor::new(after.clone())).unwrap();
@@ -741,7 +802,9 @@ fn hiding_active_or_selected_tabs_updates_view_state_and_inverse_restores_it() {
         let restored = commit.patch().inverse().apply(commit.file()).unwrap();
         assert_eq!(restored.to_bytes().unwrap(), before);
 
-        let nonactive = source.set(THIRD, props! { "hidden" => true }).unwrap();
+        let nonactive = source
+            .set(THIRD, props! { litchi_ops::Key::wire("hidden") => true })
+            .unwrap();
         let bytes = nonactive.to_bytes().unwrap();
         assert!(!worksheet_selected(&bytes, "/xl/worksheets/sheet3.bin"));
         assert_eq!(
@@ -794,14 +857,21 @@ fn multi_window_active_relocation_is_an_explicit_capability_refusal() {
     for eager in [false, true] {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().unwrap();
-        let error = source.set(FIRST, props! { "hidden" => true }).unwrap_err();
+        let error = source
+            .set(FIRST, props! { litchi_ops::Key::wire("hidden") => true })
+            .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert_eq!(source.to_bytes().unwrap(), before);
         let equal = source
-            .set(FIRST, props! { "visibility" => "visible" })
+            .set(
+                FIRST,
+                props! { litchi_ops::Key::wire("visibility") => "visible" },
+            )
             .unwrap();
         assert_eq!(equal.to_bytes().unwrap(), before);
-        let nonactive = source.set(THIRD, props! { "hidden" => true }).unwrap();
+        let nonactive = source
+            .set(THIRD, props! { litchi_ops::Key::wire("hidden") => true })
+            .unwrap();
         assert_eq!(
             sheet_property(&nonactive, THIRD, "visibility").as_deref(),
             Some("hidden")

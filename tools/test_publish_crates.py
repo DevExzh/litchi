@@ -57,6 +57,23 @@ class PublicationOrder(unittest.TestCase):
 
 
 class ManifestCheck(unittest.TestCase):
+    def test_ci_known_blockers_are_allowed_exactly(self) -> None:
+        known, unexpected = pc.classify_ci_errors(pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(set(known), pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(unexpected, [])
+        self.assertEqual(pc.report_check(pc.Report(errors=known), ci=True), 0)
+
+    def test_ci_injected_error_fails(self) -> None:
+        errors = list(pc.KNOWN_CI_MANIFEST_BLOCKERS) + ["new manifest error"]
+        known, unexpected = pc.classify_ci_errors(errors)
+        self.assertEqual(set(known), pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(unexpected, ["new manifest error"])
+        self.assertEqual(pc.report_check(pc.Report(errors=errors), ci=True), 1)
+
+    def test_strict_check_still_fails_for_known_blocker(self) -> None:
+        report = pc.Report(errors=list(pc.KNOWN_CI_MANIFEST_BLOCKERS))
+        self.assertEqual(pc.report_check(report), 1)
+
     def test_reports_blockers(self) -> None:
         packages = pc.parse_packages(metadata(
             package("a", [
@@ -120,10 +137,19 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.publish([(0, "")], {"a"}, skip=True), 0)
         self.assertEqual([c[-1] for c in self.commands], ["b"])
 
+    def test_all_existing_versions_are_checked_before_uploading(self) -> None:
+        self.assertEqual(self.publish([(0, "")], {"b"}, skip=False), 1)
+        self.assertEqual(self.commands, [])
+
     def test_rate_limit_is_retried(self) -> None:
         outputs = [(1, "error: 429 Too Many Requests"), (0, ""), (0, "")]
         self.assertEqual(self.publish(outputs, set(), skip=False), 0)
         self.assertEqual([c[-1] for c in self.commands], ["a", "a", "b"])
+
+    def test_unrelated_429_diagnostic_is_not_retried(self) -> None:
+        outputs = [(1, "error: source line 429 is malformed")]
+        self.assertEqual(self.publish(outputs, set(), skip=False), 1)
+        self.assertEqual([c[-1] for c in self.commands], ["a"])
 
     def test_other_failures_stop(self) -> None:
         self.assertEqual(self.publish([(1, "error: compile")], set(), skip=False), 1)

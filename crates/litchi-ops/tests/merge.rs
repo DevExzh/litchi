@@ -13,7 +13,7 @@ use std::io::{Cursor, Read as _, Write as _};
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::{Capabilities, Verb};
-use litchi_ops::merge::{Data, Missing, Options, Record};
+use litchi_ops::merge::{Data, FieldName, Missing, Options, Record};
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
@@ -124,7 +124,10 @@ fn property(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 fn record(pairs: &[(&str, &str)]) -> Record {
-    pairs.iter().copied().collect()
+    pairs
+        .iter()
+        .map(|&(key, value)| (FieldName::wire(key), value))
+        .collect()
 }
 
 #[test]
@@ -334,7 +337,10 @@ fn merge_composes_with_other_edits() {
     let commit = template
         .edit(|edit| {
             let summary = edit.merge(&record(&[("greeting", "Hi {{name}}")]), &Options::new())?;
-            edit.set("/body/p[1]", props! { "align" => "center" })?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("align") => "center" },
+            )?;
             Ok(summary)
         })
         .unwrap();
@@ -397,15 +403,18 @@ fn values_and_limits_are_checked_before_any_change() {
 fn pptx_template() -> File {
     let file = litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
         .add(
             "/slide[1]",
-            NewNode::new("shape")
-                .prop("width", "2in")
-                .prop("height", "1in")
-                .prop("text", "Hello {{name}}!"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("width"), "2in")
+                .prop(litchi_ops::Key::wire("height"), "1in")
+                .prop(litchi_ops::Key::wire("text"), "Hello {{name}}!"),
         )
         .unwrap()
         .file;
@@ -478,12 +487,24 @@ fn xlsx_text_cells_are_filled_and_formulas_kept() {
         .edit(|edit| {
             edit.set(
                 "/Sheet1/A1",
-                props! { "value" => "Invoice {{number}} for {{client}}" },
+                props! { litchi_ops::Key::wire("value") => "Invoice {{number}} for {{client}}" },
             )?;
-            edit.set("/Sheet1/B2", props! { "value" => 42 })?;
-            edit.set("/Sheet1/C3", props! { "formula" => "\"{{client}}\"&\"!\"" })?;
-            edit.add("/", NewNode::new("sheet").prop("name", "Second"))?;
-            edit.set("/Second/A1", props! { "value" => "{{client}}" })?;
+            edit.set(
+                "/Sheet1/B2",
+                props! { litchi_ops::Key::wire("value") => 42 },
+            )?;
+            edit.set(
+                "/Sheet1/C3",
+                props! { litchi_ops::Key::wire("formula") => "\"{{client}}\"&\"!\"" },
+            )?;
+            edit.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Second"),
+            )?;
+            edit.set(
+                "/Second/A1",
+                props! { litchi_ops::Key::wire("value") => "{{client}}" },
+            )?;
             Ok(())
         })
         .unwrap()

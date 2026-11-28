@@ -214,7 +214,7 @@ pub(crate) fn error(error: &Error, json: bool) {
     if let Some(item) = error.item() {
         let _ = writeln!(stderr, "  item: {item}");
     }
-    if let Some(property) = error.property() {
+    if let Some(property) = error.property_wire() {
         let _ = writeln!(stderr, "  property: {property}");
     }
     if let Some(suggestion) = error.suggestion() {
@@ -235,7 +235,7 @@ pub(crate) fn warnings(warnings: &[Error]) {
         if let Some(item) = warning.item() {
             let _ = writeln!(stderr, "  item: {item}");
         }
-        if let Some(property) = warning.property() {
+        if let Some(property) = warning.property_wire() {
             let _ = writeln!(stderr, "  property: {property}");
         }
         if let Some(suggestion) = warning.suggestion() {
@@ -268,7 +268,7 @@ impl<'a> ErrorJson<'a> {
             code: error.code().as_str(),
             suggestion: error.suggestion(),
             item: error.item(),
-            property: error.property(),
+            property: error.property_wire(),
             warnings: error.warnings().iter().map(ErrorJson::of).collect(),
         }
     }
@@ -339,7 +339,7 @@ impl<'a> ItemJson<'a> {
             error: Some(error.message()),
             code: Some(error.code().as_str()),
             suggestion: error.suggestion(),
-            property: error.property(),
+            property: error.property_wire(),
             item,
             warnings: error.warnings().iter().map(ErrorJson::of).collect(),
         }

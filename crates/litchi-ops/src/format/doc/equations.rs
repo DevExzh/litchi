@@ -184,7 +184,7 @@ fn source<'a>(props: &'a Props<'_>, limits: &SemanticLimits) -> Result<Source<'a
                     Code::InvalidValue,
                     "the DOC equation property requires text",
                 )
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
             })
         };
         let source = match key.as_str() {
@@ -196,14 +196,14 @@ fn source<'a>(props: &'a Props<'_>, limits: &SemanticLimits) -> Result<Source<'a
                     Code::UnsupportedProperty,
                     "DOC equations write `latex`, `omml` or `mtef`",
                 )
-                .with_property(other.to_owned()));
+                .with_property_wire(other.to_owned()));
             },
         };
         let (Source::Latex(text) | Source::Omml(text) | Source::Mtef(text)) = source;
         if text.trim().is_empty() {
             return Err(
                 error(Code::InvalidValue, "the DOC equation content is empty")
-                    .with_property(source.key()),
+                    .with_property_wire(source.key()),
             );
         }
         limit(
@@ -255,7 +255,7 @@ fn content(
             ),
         )
         .with_format(FileFormat::Doc)
-        .with_property(source.key())
+        .with_property_wire(source.key())
     };
     let (content, losses) = match source {
         Source::Latex(latex) => {
@@ -271,7 +271,7 @@ fn content(
                 .decode(text.trim())
                 .map_err(|_| {
                     error(Code::InvalidValue, "the DOC equation `mtef` is not base64")
-                        .with_property("mtef")
+                        .with_property_wire("mtef")
                 })?;
             let content = litchi_doc::EquationContent::from_mtef(bytes, font_size_pt, &limits)
                 .map_err(invalid)?;
@@ -284,7 +284,7 @@ fn content(
             format!("the equation does not convert to MTEF without loss: {loss}"),
         )
         .with_format(FileFormat::Doc)
-        .with_property(source.key())
+        .with_property_wire(source.key())
         .with_suggestion("write the equation as mtef"));
     }
     Ok(content)
@@ -385,7 +385,7 @@ impl Doc {
                     ),
                 )
                 .with_format(FileFormat::Doc)
-                .with_property("mtef")
+                .with_property_wire("mtef")
                 .with_suggestion("an equation keeps its kind; remove it and add the new one instead"));
             }
             let mut edit = self.native_edit(limits)?;
@@ -408,7 +408,7 @@ impl Doc {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
-        let kind = node.kind();
+        let kind = node.kind_name();
         if !["equation", "math", "omath"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))

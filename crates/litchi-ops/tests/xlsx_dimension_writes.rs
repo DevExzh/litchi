@@ -71,7 +71,7 @@ fn implicit_rows_and_columns_accept_typed_dimension_writes_and_survive_reopen() 
         // addressing paths still select checked logical dimensions and the
         // native editor materializes only the requested records.
         let row = original
-            .set(ROW5, props! { "height" => "24pt", "hidden" => true })
+            .set(ROW5, props! { litchi_ops::Key::wire("height") => "24pt", litchi_ops::Key::wire("hidden") => true })
             .expect("write an implicit row dimension");
         assert_eq!(
             format_property(&row, ROW5, "height").as_deref(),
@@ -83,7 +83,7 @@ fn implicit_rows_and_columns_accept_typed_dimension_writes_and_survive_reopen() 
         );
 
         let column = row
-            .set(COL_D, props! { "width" => 12.5_f64, "hidden" => true })
+            .set(COL_D, props! { litchi_ops::Key::wire("width") => 12.5_f64, litchi_ops::Key::wire("hidden") => true })
             .expect("write an implicit column dimension");
         assert_eq!(
             format_property(&column, COL_D, "width").as_deref(),
@@ -114,9 +114,9 @@ fn implicit_rows_and_columns_accept_typed_dimension_writes_and_survive_reopen() 
         );
 
         let published_again = column
-            .set(ROW5, props! { "height" => "24pt", "hidden" => true })
+            .set(ROW5, props! { litchi_ops::Key::wire("height") => "24pt", litchi_ops::Key::wire("hidden") => true })
             .expect("repeat the same row dimensions")
-            .set(COL_D, props! { "width" => 12.5_f64, "hidden" => true })
+            .set(COL_D, props! { litchi_ops::Key::wire("width") => 12.5_f64, litchi_ops::Key::wire("hidden") => true })
             .expect("repeat the same column dimensions")
             .to_bytes()
             .expect("publish repeated dimensions");
@@ -148,7 +148,7 @@ fn scoped_dimension_selectors_deduplicate_rows_and_columns() {
             "selector unions deduplicate row nodes"
         );
         let row = original
-            .set(rows, props! { "height" => "18pt", "hidden" => true })
+            .set(rows, props! { litchi_ops::Key::wire("height") => "18pt", litchi_ops::Key::wire("hidden") => true })
             .expect("set one deduplicated row target");
         assert_eq!(
             format_property(&row, ROW3, "height").as_deref(),
@@ -171,7 +171,7 @@ fn scoped_dimension_selectors_deduplicate_rows_and_columns() {
             "selector unions deduplicate column nodes"
         );
         let column = row
-            .set(columns, props! { "width" => 14.0_f64, "hidden" => true })
+            .set(columns, props! { litchi_ops::Key::wire("width") => 14.0_f64, litchi_ops::Key::wire("hidden") => true })
             .expect("set one deduplicated column target");
         assert_eq!(
             format_property(&column, COL_B, "width").as_deref(),
@@ -192,8 +192,8 @@ fn dimension_transaction_replays_inverses_and_keeps_source_immutable() {
         let original_bytes = original.to_bytes().expect("serialize original");
         let commit = original
             .edit(|transaction| {
-                transaction.set(ROW3, props! { "height" => "22pt", "hidden" => true })?;
-                transaction.set(COL_B, props! { "width" => 16.0_f64, "hidden" => true })?;
+                transaction.set(ROW3, props! { litchi_ops::Key::wire("height") => "22pt", litchi_ops::Key::wire("hidden") => true })?;
+                transaction.set(COL_B, props! { litchi_ops::Key::wire("width") => 16.0_f64, litchi_ops::Key::wire("hidden") => true })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("stage row and column dimensions");
@@ -248,7 +248,10 @@ fn dimension_target_limits_and_mixed_families_refuse_atomically() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(root_query("row[1], row[3]"), props! { "height" => "20pt" })?;
+                    transaction.set(
+                        root_query("row[1], row[3]"),
+                        props! { litchi_ops::Key::wire("height") => "20pt" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -262,7 +265,7 @@ fn dimension_target_limits_and_mixed_families_refuse_atomically() {
         let mixed = original
             .set(
                 root_query("row[1], cell"),
-                Props::new().with("height", "20pt"),
+                Props::new().with(litchi_ops::Key::wire("height"), "20pt"),
             )
             .expect_err("row and cell targets cannot share a dimension write");
         assert_eq!(mixed.code(), Code::UnsupportedElement);
@@ -287,7 +290,9 @@ fn dimension_outline_aliases_and_collapsed_round_trip_for_rows_and_columns() {
             let row = original
                 .set(
                     ROW3,
-                    Props::new().with(alias, level).with("collapsed", true),
+                    Props::new()
+                        .with(litchi_ops::Key::wire(alias), level)
+                        .with(litchi_ops::Key::wire("collapsed"), true),
                 )
                 .expect("row outline aliases are accepted");
             assert_eq!(
@@ -302,7 +307,9 @@ fn dimension_outline_aliases_and_collapsed_round_trip_for_rows_and_columns() {
             let column = original
                 .set(
                     COL_B,
-                    Props::new().with(alias, level).with("collapsed", true),
+                    Props::new()
+                        .with(litchi_ops::Key::wire(alias), level)
+                        .with(litchi_ops::Key::wire("collapsed"), true),
                 )
                 .expect("column outline aliases are accepted");
             assert_eq!(
@@ -326,20 +333,20 @@ fn null_resets_all_row_and_column_dimension_properties() {
             .set(
                 ROW3,
                 props! {
-                    "height" => "22pt",
-                    "hidden" => true,
-                    "outline" => 2,
-                    "collapsed" => true,
+                    litchi_ops::Key::wire("height") => "22pt",
+                    litchi_ops::Key::wire("hidden") => true,
+                    litchi_ops::Key::wire("outline") => 2,
+                    litchi_ops::Key::wire("collapsed") => true,
                 },
             )
             .expect("configure row dimensions")
             .set(
                 COL_B,
                 props! {
-                    "width" => 18.0_f64,
-                    "hidden" => true,
-                    "group" => 3,
-                    "collapsed" => true,
+                    litchi_ops::Key::wire("width") => 18.0_f64,
+                    litchi_ops::Key::wire("hidden") => true,
+                    litchi_ops::Key::wire("group") => 3,
+                    litchi_ops::Key::wire("collapsed") => true,
                 },
             )
             .expect("configure column dimensions");
@@ -348,19 +355,19 @@ fn null_resets_all_row_and_column_dimension_properties() {
             .set(
                 ROW3,
                 Props::new()
-                    .with("height", PropValue::Null)
-                    .with("hidden", PropValue::Null)
-                    .with("outlineLevel", PropValue::Null)
-                    .with("collapsed", PropValue::Null),
+                    .with(litchi_ops::Key::wire("height"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("hidden"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("outlineLevel"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("collapsed"), PropValue::Null),
             )
             .expect("reset row dimensions")
             .set(
                 COL_B,
                 Props::new()
-                    .with("width", PropValue::Null)
-                    .with("hidden", PropValue::Null)
-                    .with("outline", PropValue::Null)
-                    .with("collapsed", PropValue::Null),
+                    .with(litchi_ops::Key::wire("width"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("hidden"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("outline"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("collapsed"), PropValue::Null),
             )
             .expect("reset column dimensions");
 
@@ -385,13 +392,20 @@ fn duplicate_dimension_aliases_are_invalid_arguments() {
         let row_error = original
             .set(
                 ROW3,
-                Props::new().with("outline", 1).with("outlineLevel", 2),
+                Props::new()
+                    .with(litchi_ops::Key::wire("outline"), 1)
+                    .with(litchi_ops::Key::wire("outlineLevel"), 2),
             )
             .expect_err("duplicate row outline aliases");
         assert_eq!(row_error.code(), Code::InvalidArgument);
 
         let column_error = original
-            .set(COL_B, Props::new().with("group", 1).with("outline", 2))
+            .set(
+                COL_B,
+                Props::new()
+                    .with(litchi_ops::Key::wire("group"), 1)
+                    .with(litchi_ops::Key::wire("outline"), 2),
+            )
             .expect_err("duplicate column outline aliases");
         assert_eq!(column_error.code(), Code::InvalidArgument);
     }
@@ -405,15 +419,27 @@ fn dimension_values_outside_native_domains_are_invalid() {
         let original_bytes = original.to_bytes().expect("serialize original");
 
         for (path, properties, property) in [
-            (ROW3, Props::new().with("height", "410pt"), "height"),
-            (COL_B, Props::new().with("width", 256.0_f64), "width"),
-            (ROW3, Props::new().with("outline", 8_i32), "outline"),
+            (
+                ROW3,
+                Props::new().with(litchi_ops::Key::wire("height"), "410pt"),
+                "height",
+            ),
+            (
+                COL_B,
+                Props::new().with(litchi_ops::Key::wire("width"), 256.0_f64),
+                "width",
+            ),
+            (
+                ROW3,
+                Props::new().with(litchi_ops::Key::wire("outline"), 8_i32),
+                "outline",
+            ),
         ] {
             let error = original
                 .set(path, properties)
                 .expect_err("out-of-domain dimension value");
             assert_eq!(error.code(), Code::InvalidValue, "{property}");
-            assert_eq!(error.property(), Some(property), "{property}");
+            assert_eq!(error.property_wire(), Some(property), "{property}");
             assert_eq!(
                 original.to_bytes().expect("serialize after invalid value"),
                 original_bytes,
@@ -438,7 +464,7 @@ fn dimension_staged_byte_limit_and_unknown_predicate_refuse_atomically() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(staged_limits),
                 |transaction| {
-                    transaction.set(ROW3, props! { "height" => "20pt" })?;
+                    transaction.set(ROW3, props! { litchi_ops::Key::wire("height") => "20pt" })?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -448,7 +474,7 @@ fn dimension_staged_byte_limit_and_unknown_predicate_refuse_atomically() {
         let unknown = original
             .set(
                 root_query("row[unknownDimension=true]"),
-                props! { "height" => "20pt" },
+                props! { litchi_ops::Key::wire("height") => "20pt" },
             )
             .expect_err("unknown dynamic-table dimension predicate is not a match");
         assert_eq!(unknown.code(), Code::NotFound);
@@ -456,7 +482,7 @@ fn dimension_staged_byte_limit_and_unknown_predicate_refuse_atomically() {
         let invalid = original
             .set(
                 root_query("row[@unknownDimension=true]"),
-                props! { "height" => "20pt" },
+                props! { litchi_ops::Key::wire("height") => "20pt" },
             )
             .expect_err("unknown explicit dimension predicate cannot widen a write");
         assert_eq!(invalid.code(), Code::InvalidSelector);

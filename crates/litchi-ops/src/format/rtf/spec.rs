@@ -74,6 +74,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// The OfficeCLI type name.
     #[must_use]
     pub const fn type_name(self) -> &'static str {
@@ -188,7 +193,7 @@ impl ElementKind for Kind {
 
 const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Document,
-    name: "document",
+    element: crate::vocab::kind_of("document"),
     aliases: &["document"],
     parents: &[],
     children: &[
@@ -213,7 +218,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
 
 const BODY: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Body,
-    name: "body",
+    element: crate::vocab::kind_of("body"),
     aliases: &["body"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph, Kind::Table, Kind::TextBox, Kind::Shape],
@@ -854,7 +859,7 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
 
 const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
-    name: "paragraph",
+    element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
     parents: &[Kind::Body, Kind::Header, Kind::Footer],
     children: &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Tab],
@@ -866,7 +871,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
 
 const RUN: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Run,
-    name: "run",
+    element: crate::vocab::kind_of("run"),
     aliases: &["r", "run"],
     parents: &[Kind::Paragraph],
     children: &[],
@@ -887,7 +892,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1167,32 +1172,32 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
         ],
         gaps: &[
             GapSpec {
-                subject: Subject::Element("formfield"),
+                subject: Subject::ElementWire("formfield"),
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "follow-up: RTF form fields (FORMTEXT, FORMCHECKBOX, FORMDROPDOWN) as formfield nodes and their writes",
                 reason: "RTF form fields are read by the native model but not yet projected into generic paths and queries",
             },
             read_gap("ole"),
             GapSpec {
-                subject: Subject::Element("equation"),
+                subject: Subject::ElementWire("equation"),
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "follow-up: RTF EQ fields and math zones as equation nodes",
                 reason: "RTF equation fields and math zones are read by the native model but not yet projected",
             },
             GapSpec {
-                subject: Subject::Element("revision"),
+                subject: Subject::ElementWire("revision"),
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "follow-up: RTF revision nodes and accept/reject",
                 reason: "RTF revision marks are read by the native model but not yet projected",
             },
             GapSpec {
-                subject: Subject::Element("sdt"),
+                subject: Subject::ElementWire("sdt"),
                 code: crate::Code::UnsupportedPath,
                 follow_up: "none: content controls are DOCX-only",
                 reason: "Rich Text Format has no structured document tags",
             },
             GapSpec {
-                subject: Subject::Element("watermark"),
+                subject: Subject::ElementWire("watermark"),
                 code: crate::Code::UnsupportedCapability,
                 follow_up: "follow-up: the RTF header WordArt watermark",
                 reason: "a watermark is a header shape the story reads do not project",
@@ -1244,7 +1249,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "a complex field is one field node; its field-character and instruction parts are not separate elements",
             ),
             GapSpec {
-                subject: Subject::Element("diagram"),
+                subject: Subject::ElementWire("diagram"),
                 code: crate::Code::UnsupportedPath,
                 follow_up: "none: out of scope",
                 reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API",
@@ -1268,7 +1273,7 @@ const fn word_family_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -1277,7 +1282,7 @@ const fn word_family_gap(
 
 const fn read_gap(element: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up: "unified RTF retained-node projection",
         reason: "this native RTF concept is not yet integrated into generic paths and queries",
@@ -1304,7 +1309,7 @@ const fn operation_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb,
             element,
             context,

@@ -80,32 +80,22 @@ struct Values {
 }
 
 /// A font size as ODF points (`18pt`, `10.5pt`).
-fn points(length: Length) -> String {
-    let points = length.emu() as f64 / 12_700.0;
-    let mut text = format!("{points:.4}");
-    while text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.pop();
-    }
-    text.push_str("pt");
-    text
+fn points(length: Length) -> litchi_odf_common::value::Length {
+    // Rounded to four decimals, as the size is written in points.
+    let points = (length.emu() as f64 / 12_700.0 * 10_000.0).round() / 10_000.0;
+    litchi_odf_common::value::Length::new(points, litchi_odf_common::value::LengthUnit::Point)
 }
 
 /// An opaque colour as `#rrggbb`.
-fn rgb(color: Color) -> Result<String> {
+fn rgb(color: Color) -> Result<litchi_odf_common::value::RGBColor> {
     match color.base() {
-        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(format!(
-            "#{:02x}{:02x}{:02x}",
-            rgba.red(),
-            rgba.green(),
-            rgba.blue()
-        )),
+        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(
+            litchi_odf_common::value::RGBColor::new(rgba.red(), rgba.green(), rgba.blue()),
+        ),
         _ => Err(
             Error::new(Code::InvalidValue, "ODP colours are opaque #RRGGBB values")
                 .with_format(FileFormat::Odp)
-                .with_property("color"),
+                .with_property_wire("color"),
         ),
     }
 }
@@ -151,7 +141,7 @@ fn link_values(props: &Props<'_>) -> Result<LinkValues> {
                     "an ODP hyperlink writes `link` and `tooltip`",
                 )
                 .with_format(FileFormat::Odp)
-                .with_property(key.as_str().to_owned()));
+                .with_property_wire(key.as_str().to_owned()));
             },
         };
         *slot = Some(text_value(value, "link")?);
@@ -169,7 +159,7 @@ fn link_values(props: &Props<'_>) -> Result<LinkValues> {
 fn link_refusal(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Odp)
-        .with_property("link")
+        .with_property_wire("link")
 }
 
 /// The scene change that sets a shape's click to `link` (`none` removes
@@ -204,7 +194,7 @@ fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<C
                         "an ODP shape's click action has no tooltip; set a link run's",
                     )
                     .with_format(FileFormat::Odp)
-                    .with_property("tooltip"));
+                    .with_property_wire("tooltip"));
                 }
                 if let Some(link) = &values.link {
                     changes.push(shape_click_change(file, object, link)?);
@@ -298,7 +288,7 @@ fn admit_table<const N: usize, const A: usize>(
         let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Odp)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u128 << (index % 128);
         if seen & bit != 0 {
@@ -307,7 +297,7 @@ fn admit_table<const N: usize, const A: usize>(
                 "an ODP property was assigned more than once",
             )
             .with_format(FileFormat::Odp)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         seen |= bit;
         entry
@@ -364,7 +354,7 @@ fn admit_table<const N: usize, const A: usize>(
                                 Code::OutOfRange,
                                 "ODP font sizes are positive",
                             )
-                            .with_property("size"));
+                            .with_property_wire("size"));
                         }
                         values.format.size = Some(points(length));
                     },
@@ -570,16 +560,13 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
     differs(format.bold, own.bold())
         || differs(format.italic, own.italic())
         || differs(format.underline, own.underline())
-        || format
-            .size
-            .as_deref()
-            .zip(own.size())
-            .is_some_and(|(set, held)| set != held)
+        || format.size.zip(own.size()).is_some_and(|(set, held)| {
+            litchi_odf_common::value::LengthOrPercent::Length(set) != held
+        })
         || format
             .color
-            .as_deref()
             .zip(own.color())
-            .is_some_and(|(set, held)| !set.eq_ignore_ascii_case(held))
+            .is_some_and(|(set, held)| set != held)
         || format
             .font
             .as_deref()
@@ -696,7 +683,7 @@ pub(crate) fn add_with_limits(
     file.package()?;
     let nav = Nav::new(file);
     let parent = crate::path::resolve::get(&nav, &parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {
@@ -798,7 +785,7 @@ pub(crate) fn add_with_limits(
                     "an ODP shape's click action has no tooltip; add the link to a run instead",
                 )
                 .with_format(FileFormat::Odp)
-                .with_property("tooltip"));
+                .with_property_wire("tooltip"));
             }
             let Some(link) = values.link.filter(|link| !link.eq_ignore_ascii_case("none")) else {
                 return Err(missing_link());
@@ -868,7 +855,7 @@ pub(crate) fn add_with_limits(
 fn missing_link() -> Error {
     Error::new(Code::MissingProperty, "an ODP hyperlink needs a `link`")
         .with_format(FileFormat::Odp)
-        .with_property("link")
+        .with_property_wire("link")
 }
 
 fn owned_path(steps: &[crate::node::PathStep<'_>]) -> crate::path::Path<'static> {
@@ -878,14 +865,14 @@ fn owned_path(steps: &[crate::node::PathStep<'_>]) -> crate::path::Path<'static>
 fn add_property(key: &str, message: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, message)
         .with_format(FileFormat::Odp)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
 }
 
 fn text_value(value: &crate::props::PropValue<'_>, key: &'static str) -> Result<String> {
     value.as_text().map(str::to_owned).ok_or_else(|| {
         Error::new(Code::InvalidValue, "the property takes text")
             .with_format(FileFormat::Odp)
-            .with_property(key)
+            .with_property_wire(key)
     })
 }
 
@@ -898,7 +885,7 @@ fn new_text_box(node: &crate::NewNode<'_>) -> Result<NewTextBox> {
         let (index, entry) = SHAPE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Odp)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let _ = index;
         entry

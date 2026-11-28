@@ -1,7 +1,12 @@
 //! Native nested-table ownership and the bounded RTF catalog/query surface.
 #![cfg(feature = "rtf")]
 
-use litchi::{File, OpenOptions, SourceMode, capabilities::Subject, props, view::document::Table};
+use litchi::{
+    ElementKind, File, OpenOptions, SourceMode,
+    capabilities::{Subject, Verb},
+    props,
+    view::document::Table,
+};
 
 fn catalog(file: &File, fruit: &str) {
     let tables = file.document().unwrap().tables().unwrap();
@@ -84,13 +89,13 @@ fn catalog(file: &File, fruit: &str) {
     );
     for subject in [
         Subject::Operation {
-            verb: "get",
-            element: "body",
+            verb: Verb::Get,
+            element: ElementKind::Body,
             context: "table-order",
         },
         Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "nested-table-cells",
         },
     ] {
@@ -112,7 +117,12 @@ fn native_rtf_table_views_retain_nested_metadata_while_outer_cell_paths_edit_exa
         let source = litchi::open_with(&path, &options).unwrap();
         catalog(&source, "Apples");
         let commit = source
-            .edit(|edit| edit.set("/body/tbl[1]/tr[2]/tc[1]", props! {"text" => "Peaches"}))
+            .edit(|edit| {
+                edit.set(
+                    "/body/tbl[1]/tr[2]/tc[1]",
+                    props! {litchi::Key::wire("text") => "Peaches"},
+                )
+            })
             .unwrap();
         let output = commit.file().to_bytes().unwrap();
         assert_eq!(

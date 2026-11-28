@@ -5,7 +5,7 @@ use std::io::{Cursor, Write as _};
 use super::{Commit, Docx, WorkEdit};
 use crate::format::docx::DocxOwner;
 use crate::path::IntoPath;
-use crate::props::{Key, PropValue};
+use crate::props::PropValue;
 use crate::transaction::SemanticLimits;
 use crate::{File, IntoTarget, NewNode, OpenOptions, Placement, SourceMode, props};
 
@@ -99,14 +99,14 @@ fn every_write_verb_keeps_its_leaf_patch_and_diagnostics() {
             original
                 .set(
                     &"/body/p[1]/r[1]".into_target().unwrap(),
-                    props! { "text" => "changed", "bold" => true },
+                    props! { crate::Key::wire("text") => "changed", crate::Key::wire("bold") => true },
                 )
                 .unwrap(),
         );
         let (commit, path) = original
             .add(
                 "/body".into_path().unwrap(),
-                NewNode::new("paragraph").prop("text", "third"),
+                NewNode::wire("paragraph").prop(crate::Key::wire("text"), "third"),
             )
             .unwrap();
         assert_eq!(path.to_string(), "/body/p[3]");
@@ -114,7 +114,7 @@ fn every_write_verb_keeps_its_leaf_patch_and_diagnostics() {
         let (commit, path) = original
             .add(
                 "/body/p[2]".into_path().unwrap(),
-                NewNode::new("run").prop("text", "new run"),
+                NewNode::wire("run").prop(crate::Key::wire("text"), "new run"),
             )
             .unwrap();
         assert_eq!(path.to_string(), "/body/p[2]/r[2]");
@@ -178,7 +178,7 @@ fn exact_noops_still_have_real_patches_and_preserve_the_input_archive() {
             original
                 .set(
                     &"/body/p[1]/r[1]".into_target().unwrap(),
-                    props! { "text" => "FIRST_PRIVATE" },
+                    props! { crate::Key::wire("text") => "FIRST_PRIVATE" },
                 )
                 .unwrap(),
             original
@@ -210,7 +210,7 @@ fn ordered_commits_replay_and_reverse_against_their_own_intermediate_bases() {
             original
                 .set(
                     &"/body/p[1]/r[1]".into_target().unwrap(),
-                    props! { "text" => "first step" },
+                    props! { crate::Key::wire("text") => "first step" },
                 )
                 .unwrap(),
         );
@@ -273,7 +273,7 @@ fn failed_operation_does_not_damage_an_already_retained_commit() {
             original
                 .set(
                     &"/body/p[1]/r[1]".into_target().unwrap(),
-                    props! { "text" => "accepted" },
+                    props! { crate::Key::wire("text") => "accepted" },
                 )
                 .unwrap(),
         );
@@ -282,7 +282,7 @@ fn failed_operation_does_not_damage_an_already_retained_commit() {
             first
                 .set(
                     &"/body/p[1]/r[1]".into_target().unwrap(),
-                    props! { "text" => "discard", "not.a.property" => true }
+                    props! { crate::Key::wire("text") => "discard", crate::Key::wire("not.a.property") => true }
                 )
                 .is_err()
         );
@@ -340,7 +340,7 @@ fn retained_source_commit_and_replay_still_fence_physical_source_changes() {
     let (file, patch, _) = original
         .set(
             &"/body/p[1]/r[1]".into_target().unwrap(),
-            props! { "text" => "changed" },
+            props! { crate::Key::wire("text") => "changed" },
         )
         .unwrap()
         .into_parts();
@@ -383,7 +383,7 @@ fn paragraph_text_fanout_matches_scalar_bytes_and_retains_native_history() {
                         .unwrap()
                         .into_target()
                         .unwrap(),
-                    props! { "TEXT" => value },
+                    props! { crate::Key::wire("TEXT") => value },
                 )
                 .unwrap();
             let (changed, patch) = check_commit(&original, commit);
@@ -391,14 +391,14 @@ fn paragraph_text_fanout_matches_scalar_bytes_and_retains_native_history() {
             let first = original
                 .set(
                     &"/body/p[1]".into_target().unwrap(),
-                    props! { "text" => value },
+                    props! { crate::Key::wire("text") => value },
                 )
                 .unwrap()
                 .into_file();
             let scalar = first
                 .set(
                     &"/body/p[2]".into_target().unwrap(),
-                    props! { "text" => value },
+                    props! { crate::Key::wire("text") => value },
                 )
                 .unwrap()
                 .into_file();
@@ -412,7 +412,7 @@ fn paragraph_text_fanout_matches_scalar_bytes_and_retains_native_history() {
                         .unwrap()
                         .into_target()
                         .unwrap(),
-                    props! { "text" => value },
+                    props! { crate::Key::wire("text") => value },
                 )
                 .unwrap()
                 .into_parts();
@@ -434,10 +434,10 @@ fn paragraph_text_fanout_keeps_ordered_assignments_and_error_properties() {
                     .unwrap()
                     .into_target()
                     .unwrap(),
-                props! { "TEXT" => "bad\u{b}text" },
+                props! { crate::Key::wire("TEXT") => "bad\u{b}text" },
             )
             .unwrap_err();
-        assert_eq!(error.property(), Some("TEXT"));
+        assert_eq!(error.property_wire(), Some("TEXT"));
         assert_eq!(xml(&original), before);
         let commit = original
             .set(
@@ -445,7 +445,7 @@ fn paragraph_text_fanout_keeps_ordered_assignments_and_error_properties() {
                     .unwrap()
                     .into_target()
                     .unwrap(),
-                props! { "text" => "first", "TEXT" => "second", "align" => "center" },
+                props! { crate::Key::wire("text") => "first", crate::Key::wire("TEXT") => "second", crate::Key::wire("align") => "center" },
             )
             .unwrap();
         let (changed, _) = check_commit(&original, commit);
@@ -466,7 +466,10 @@ fn paragraph_text_fanout_keeps_ordered_assignments_and_error_properties() {
 
 #[test]
 fn immediate_assignment_borrows_and_deferred_assignment_owns_input() {
-    let props = crate::Props::new().with(String::from("text"), "authored".repeat(1024));
+    let props = crate::Props::new().with(
+        crate::Key::wire(String::from("text")),
+        "authored".repeat(1024),
+    );
     let (key, value) = props.iter().next().unwrap();
     let assignments = super::admit_assignments(super::TargetKind::Paragraph, &props).unwrap();
     assert_eq!(assignments[0].key.as_str().as_ptr(), key.as_str().as_ptr());
@@ -507,8 +510,8 @@ fn find_main_story_admits_the_snapshot_budget_before_rewrite() {
     let source_bytes = xml(&original).len();
     let replacement = "X".repeat(source_bytes);
     let props = crate::Props::from_props([
-        (Key::from("find"), String::from("FIRST_PRIVATE")),
-        (Key::from("replace"), replacement.clone()),
+        (crate::Key::wire("find"), String::from("FIRST_PRIVATE")),
+        (crate::Key::wire("replace"), replacement.clone()),
     ])
     .unwrap();
     let spec = crate::find::Spec::admit(&props).unwrap();
@@ -574,7 +577,8 @@ fn direct_paragraph_text_matches_the_general_route() {
                     let target = path.as_str().into_target().unwrap();
                     for value in &values {
                         let props =
-                            crate::Props::from_props([(Key::from("text"), value.clone())]).unwrap();
+                            crate::Props::from_props([(crate::Key::wire("text"), value.clone())])
+                                .unwrap();
                         if handle.direct_paragraph(&target, &props).is_some() {
                             direct += 1;
                         }

@@ -108,12 +108,12 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
     let format = values.format.as_deref();
     let word = field_word(kind).ok_or_else(|| {
         error(Code::InvalidValue, "unknown field type")
-            .with_property("fieldType")
+            .with_property_wire("fieldType")
             .with_suggestion("give the field's instruction instead")
     })?;
     let named = |quoted: bool| -> Result<String> {
         let name = name.filter(|name| !name.trim().is_empty()).ok_or_else(|| {
-            error(Code::MissingProperty, "this field type needs a name").with_property("name")
+            error(Code::MissingProperty, "this field type needs a name").with_property_wire("name")
         })?;
         Ok(if quoted || name.contains(char::is_whitespace) {
             format!("\"{name}\"")
@@ -158,7 +158,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
                 .filter(|expression| !expression.trim().is_empty())
                 .ok_or_else(|| {
                     error(Code::MissingProperty, "an IF field needs its expression")
-                        .with_property("expression")
+                        .with_property_wire("expression")
                 })?;
             let quote =
                 |text: Option<&str>| format!("\"{}\"", text.unwrap_or("").replace('"', "'"));
@@ -365,7 +365,7 @@ fn admit_mark<const N: usize, const A: usize>(
     for (key, value) in props.iter() {
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
         entry
@@ -396,7 +396,7 @@ fn admit_mark<const N: usize, const A: usize>(
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -411,7 +411,7 @@ fn check_bookmark_name(name: &str) -> Result<()> {
             Code::InvalidValue,
             "a bookmark name has 1 to 40 characters and does not start with _",
         )
-        .with_property("name"));
+        .with_property_wire("name"));
     }
     Ok(())
 }
@@ -457,7 +457,7 @@ fn apply_tab(stop: &mut TabStop, props: &Props<'_>, operation: Operation) -> Res
     for (key, value) in props.iter() {
         let (_, entry) = TAB_REGISTRY.resolve(key.as_str()).map_err(|error| {
             error
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
         entry
@@ -483,7 +483,7 @@ fn apply_tab(stop: &mut TabStop, props: &Props<'_>, operation: Operation) -> Res
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -623,7 +623,7 @@ impl Docx {
                 for (key, value) in node.props().iter() {
                     let (_, entry) = BREAK_REGISTRY.resolve(key.as_str()).map_err(|error| {
                         error
-                            .with_property(key.as_str().to_owned())
+                            .with_property_wire(key.as_str().to_owned())
                             .with_format(FileFormat::Docx)
                     })?;
                     entry
@@ -639,7 +639,7 @@ impl Docx {
                         })
                         .map_err(|error| {
                             error
-                                .with_property(key.as_str().to_owned())
+                                .with_property_wire(key.as_str().to_owned())
                                 .with_format(FileFormat::Docx)
                         })?;
                 }
@@ -844,7 +844,7 @@ impl Docx {
     ) -> Result<(Commit, Path<'static>)> {
         let values = admit_mark(&BOOKMARK_REGISTRY, node.props(), Operation::Add)?;
         let name = values.name.ok_or_else(|| {
-            error(Code::MissingProperty, "a bookmark needs its name").with_property("name")
+            error(Code::MissingProperty, "a bookmark needs its name").with_property_wire("name")
         })?;
         check_bookmark_name(&name)?;
         if super::bookmarks(self)?
@@ -853,7 +853,7 @@ impl Docx {
         {
             return Err(
                 error(Code::DuplicateName, "a bookmark with this name exists")
-                    .with_property("name"),
+                    .with_property_wire("name"),
             );
         }
         let text = values.text.filter(|text| !text.is_empty());
@@ -891,7 +891,7 @@ impl Docx {
                         Code::UnsupportedCapability,
                         "a bookmark under the body needs text; add an empty one under a paragraph",
                     )
-                    .with_property("text"));
+                    .with_property_wire("text"));
                 };
                 edit = self.eager_work(editor)?;
                 let path = self.new_mark_paragraph(
@@ -942,7 +942,7 @@ impl Docx {
                     Code::MissingProperty,
                     "a field needs its fieldType or instruction",
                 )
-                .with_property("fieldType"));
+                .with_property_wire("fieldType"));
             },
         };
         let result = values.text.clone().or(result);
@@ -1050,9 +1050,8 @@ impl Docx {
             .chars()
             .all(|character| character.is_ascii_digit() || character == '-')
         {
-            return Err(
-                error(Code::InvalidValue, "levels are a range such as 1-3").with_property("levels")
-            );
+            return Err(error(Code::InvalidValue, "levels are a range such as 1-3")
+                .with_property_wire("levels"));
         }
         let before = super::fields(self)?
             .iter()
@@ -1192,7 +1191,7 @@ impl Docx {
                     Code::InvalidArgument,
                     "bookmark names are unique; rename one bookmark at a time",
                 )
-                .with_property("name"));
+                .with_property_wire("name"));
             }
         }
         let mut edit = self.eager_work(editor)?;
@@ -1220,7 +1219,7 @@ impl Docx {
                     {
                         return Err(
                             error(Code::DuplicateName, "a bookmark with this name exists")
-                                .with_property("name"),
+                                .with_property_wire("name"),
                         );
                     }
                     let position = bookmark_index(&index, bookmark)
@@ -1267,7 +1266,7 @@ impl Docx {
                             .all(|character| character.is_ascii_digit() || character == '-')
                     {
                         return Err(error(Code::InvalidValue, "levels are a range such as 1-3")
-                            .with_property("levels"));
+                            .with_property_wire("levels"));
                     }
                     if let Some(instruction) = instruction {
                         updates.push(Update::Instruction {
@@ -1281,7 +1280,7 @@ impl Docx {
                                 Code::UnsupportedCapability,
                                 "this field's result spans paragraphs or holds more than plain runs",
                             )
-                            .with_property("text"));
+                            .with_property_wire("text"));
                         }
                         updates.push(Update::Text {
                             field: position,

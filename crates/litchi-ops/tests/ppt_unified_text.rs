@@ -146,7 +146,7 @@ fn powerpoint_authored_shape_text_changes_length() {
         let changed = source
             .set(
                 "/slide[1]/shape[1]",
-                props! { "text" => "A much longer replacement title" },
+                props! { litchi_ops::Key::wire("text") => "A much longer replacement title" },
             )
             .expect("outline placeholder text");
         assert_eq!(
@@ -171,7 +171,12 @@ fn notes_text_set_round_trips_with_exact_history_and_noops() {
     each_owner(&fixture(NOTES), |source| {
         let before = source.to_bytes().expect("source bytes");
         let commit = source
-            .edit(|edit| edit.set("/slide[1]/notes", props! { "text" => "New notes" }))
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]/notes",
+                    props! { litchi_ops::Key::wire("text") => "New notes" },
+                )
+            })
             .expect("notes write");
         assert!(commit.diagnostics().changed());
         assert_eq!(text(commit.file(), "/slide[1]/notes"), "New notes");
@@ -200,7 +205,12 @@ fn notes_text_set_round_trips_with_exact_history_and_noops() {
 
         let unchanged = text(&source, "/slide[2]/notes");
         let noop = source
-            .edit(|edit| edit.set("/slide[2]/notes", props! { "text" => unchanged.as_str() }))
+            .edit(|edit| {
+                edit.set(
+                    "/slide[2]/notes",
+                    props! { litchi_ops::Key::wire("text") => unchanged.as_str() },
+                )
+            })
             .expect("equal notes");
         assert!(noop.patch().is_noop());
         assert!(!noop.diagnostics().changed());
@@ -208,7 +218,10 @@ fn notes_text_set_round_trips_with_exact_history_and_noops() {
 
         // Every notes page of a query in one native edit.
         let all = source
-            .set(scoped("notes"), props! { "text" => "Same everywhere" })
+            .set(
+                scoped("notes"),
+                props! { litchi_ops::Key::wire("text") => "Same everywhere" },
+            )
             .expect("notes fanout");
         assert_eq!(text(&all, "/slide[1]/notes"), "Same everywhere");
         assert_eq!(text(&all, "/slide[2]/notes"), "Same everywhere");
@@ -221,7 +234,7 @@ fn paragraph_text_set_rewrites_only_the_selected_paragraph() {
         let changed = source
             .set(
                 "/slide[1]/shape[2]/paragraph[2]",
-                props! { "text" => "This line was rewritten" },
+                props! { litchi_ops::Key::wire("text") => "This line was rewritten" },
             )
             .expect("paragraph write");
         assert_eq!(
@@ -250,7 +263,7 @@ fn paragraph_text_set_rewrites_only_the_selected_paragraph() {
 fn set_item(path: &'static str, value: &'static str) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
     item.path = Some(path.into());
-    item.props = Some(Props::new().with("text", value));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("text"), value));
     item
 }
 
@@ -262,7 +275,7 @@ fn protected_and_invalid_text_writes_are_typed_refusals() {
     for path in ["/slide[1]/notes", "/slide[1]/shape[2]/paragraph[1]"] {
         assert_eq!(
             signed
-                .set(path, props! { "text" => "refused" })
+                .set(path, props! { litchi_ops::Key::wire("text") => "refused" })
                 .expect_err("signed source")
                 .code(),
             Code::DocumentProtected
@@ -272,7 +285,10 @@ fn protected_and_invalid_text_writes_are_typed_refusals() {
     let source = eager(&bytes);
     assert_eq!(
         source
-            .set("/slide[1]/notes", props! { "bold" => true })
+            .set(
+                "/slide[1]/notes",
+                props! { litchi_ops::Key::wire("bold") => true }
+            )
             .expect_err("notes have only text")
             .code(),
         Code::UnsupportedProperty
@@ -280,8 +296,14 @@ fn protected_and_invalid_text_writes_are_typed_refusals() {
     assert_eq!(
         source
             .edit(|edit| {
-                edit.set("/slide[1]/notes", props! { "text" => "a" })?;
-                edit.set("/slide[1]/shape[1]", props! { "text" => "b" })
+                edit.set(
+                    "/slide[1]/notes",
+                    props! { litchi_ops::Key::wire("text") => "a" },
+                )?;
+                edit.set(
+                    "/slide[1]/shape[1]",
+                    props! { litchi_ops::Key::wire("text") => "b" },
+                )
             })
             .map(|commit| text(commit.file(), "/slide[1]/notes"))
             .expect("notes and shape in one transaction"),
@@ -290,7 +312,10 @@ fn protected_and_invalid_text_writes_are_typed_refusals() {
     // One call cannot mix element classes.
     assert_eq!(
         source
-            .set(scoped("notes, paragraph"), props! { "text" => "mixed" },)
+            .set(
+                scoped("notes, paragraph"),
+                props! { litchi_ops::Key::wire("text") => "mixed" },
+            )
             .map(|_| ())
             .err()
             .map(|error| error.code()),
@@ -320,9 +345,12 @@ fn unlocked_encrypted_presentations_refuse_text_writes() {
         .unwrap();
     assert_eq!(text(&file, "/slide[1]/notes"), "secret notes");
     assert_eq!(
-        file.set("/slide[1]/notes", props! { "text" => "plain" })
-            .expect_err("encrypted source")
-            .code(),
+        file.set(
+            "/slide[1]/notes",
+            props! { litchi_ops::Key::wire("text") => "plain" }
+        )
+        .expect_err("encrypted source")
+        .code(),
         Code::DocumentProtected
     );
 }

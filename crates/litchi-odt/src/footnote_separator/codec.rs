@@ -23,10 +23,10 @@ impl Separator {
             r#"<style:footnote-sep xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0""#,
         );
         if let Some(value) = &self.width {
-            attr(&mut xml, "style:width", value.as_str());
+            attr(&mut xml, "style:width", &value.as_str());
         }
         if let Some(value) = &self.relative_width {
-            attr(&mut xml, "style:rel-width", value.as_str());
+            attr(&mut xml, "style:rel-width", &value.as_str());
         }
         if let Some((red, green, blue)) = self.color {
             attr(
@@ -42,10 +42,10 @@ impl Separator {
             attr(&mut xml, "style:adjustment", value.as_str());
         }
         if let Some(value) = &self.distance_before {
-            attr(&mut xml, "style:distance-before-sep", value.as_str());
+            attr(&mut xml, "style:distance-before-sep", &value.as_str());
         }
         if let Some(value) = &self.distance_after {
-            attr(&mut xml, "style:distance-after-sep", value.as_str());
+            attr(&mut xml, "style:distance-after-sep", &value.as_str());
         }
         xml.push_str("/>");
         Ok(xml)
@@ -227,25 +227,18 @@ fn parse_separator(
 ) -> Result<Separator> {
     let mut values = attributes(reader, element, aggregate)?;
     let result = Separator {
-        width: take(&mut values, "width").map(Length::new).transpose()?,
-        relative_width: take(&mut values, "rel-width")
-            .map(Percent::new)
-            .transpose()?,
-        color: take(&mut values, "color")
-            .map(|value| parse_color(&value))
-            .transpose()?,
-        line_style: take(&mut values, "line-style")
-            .map(|value| LineStyle::parse(&value))
-            .transpose()?,
+        // ODF readers ignore malformed or producer-extension values while
+        // retaining the rest of a readable page layout.
+        width: take(&mut values, "width").and_then(|value| Length::new(value).ok()),
+        relative_width: take(&mut values, "rel-width").and_then(|value| Percent::new(value).ok()),
+        color: take(&mut values, "color").and_then(|value| parse_color(&value).ok()),
+        line_style: take(&mut values, "line-style").and_then(|value| LineStyle::parse(&value).ok()),
         adjustment: take(&mut values, "adjustment")
-            .map(|value| Adjustment::parse(&value))
-            .transpose()?,
+            .and_then(|value| Adjustment::parse(&value).ok()),
         distance_before: take(&mut values, "distance-before-sep")
-            .map(Length::new)
-            .transpose()?,
+            .and_then(|value| Length::new(value).ok()),
         distance_after: take(&mut values, "distance-after-sep")
-            .map(Length::new)
-            .transpose()?,
+            .and_then(|value| Length::new(value).ok()),
     };
     if let Some(((namespace, local), _)) = values.iter().next() {
         return invalid(format!(

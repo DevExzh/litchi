@@ -24,7 +24,7 @@ pub(crate) fn chart_length(points: f32) -> Result<crate::value::Length> {
             crate::error::Code::LimitExceeded,
             "chart font size is outside the unified length range",
         )
-        .with_property("font.size".to_owned()));
+        .with_property_wire("font.size".to_owned()));
     }
     Ok(crate::value::Length::from_emu(rounded as i64))
 }
@@ -214,8 +214,8 @@ impl std::fmt::Debug for Node<'_> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        self.item().element_kind()
     }
 
     fn file_format(&self) -> FileFormat {

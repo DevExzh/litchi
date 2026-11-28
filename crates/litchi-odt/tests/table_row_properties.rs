@@ -20,6 +20,17 @@ fn complete_linked_round_trip_and_mutation() {
     let set = row::parse(&xml).unwrap();
     let style = set.get("Row").unwrap();
     let props = style.properties.as_ref().unwrap();
+    assert!((props.row_height.as_ref().unwrap().value() - 1.2).abs() < f64::EPSILON);
+    assert_eq!(
+        props.row_height.as_ref().unwrap().unit(),
+        litchi_odf_common::value::LengthUnit::Centimeter
+    );
+    assert_eq!(
+        props.background_color.as_ref().unwrap().color(),
+        litchi_odf_common::value::ColorOrTransparent::Rgb(litchi_core::RGBColor::new(
+            0xa0, 0xb1, 0xc2
+        ))
+    );
     assert_eq!(props.use_optimal_row_height, Some(true));
     assert_eq!(props.break_before, Some(row::Break::Column));
     assert_eq!(
@@ -28,6 +39,19 @@ fn complete_linked_round_trip_and_mutation() {
             row::HorizontalBackgroundPosition::Left,
             row::VerticalBackgroundPosition::Top
         ))
+    );
+    assert!(
+        (props
+            .background_image
+            .as_ref()
+            .unwrap()
+            .opacity
+            .as_ref()
+            .unwrap()
+            .value()
+            - 42.5)
+            .abs()
+            < f64::EPSILON
     );
     let fragment = style.to_xml_fragment().unwrap();
     assert_eq!(

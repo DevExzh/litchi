@@ -9,7 +9,7 @@ mod model;
 mod package;
 
 pub use codec::parse;
-pub use model::{Alignment, FollowedBy, Kind, Length, Style, Styles};
+pub use model::{Alignment, FollowedBy, Kind, Length, LengthUnit, Style, Styles};
 
 pub(crate) use codec::set_xml;
 

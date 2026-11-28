@@ -34,7 +34,7 @@ fn a_source_backed_set_publishes_over_the_source_without_materializing() {
     let edited = file
         .set(
             "/metadata",
-            props! { "title" => "Quarterly", "extended.company" => "Litchi" },
+            props! { crate::Key::wire("title") => "Quarterly", crate::Key::wire("extended.company") => "Litchi" },
         )
         .expect("metadata set");
     assert!(
@@ -58,7 +58,10 @@ fn a_source_backed_set_publishes_over_the_source_without_materializing() {
 
     // A later workbook edit materializes the revised parts, not the source.
     let celled = edited
-        .set("/Sheet1/A1", props! { "value" => "after" })
+        .set(
+            "/Sheet1/A1",
+            props! { crate::Key::wire("value") => "after" },
+        )
         .expect("cell set");
     let reopened = crate::open_bytes(celled.to_bytes().expect("bytes")).expect("reopen");
     assert_eq!(title(&reopened).as_deref(), Some("Quarterly"));
@@ -75,7 +78,10 @@ fn a_source_backed_set_publishes_over_the_source_without_materializing() {
 
     // A second metadata set composes over the source.
     let twice = edited
-        .set("/metadata", props! { "subject" => "Plans" })
+        .set(
+            "/metadata",
+            props! { crate::Key::wire("subject") => "Plans" },
+        )
         .expect("second set");
     assert!(xlsb(&twice).is_source_backed());
     let reopened = crate::open_bytes(twice.to_bytes().expect("bytes")).expect("reopen");
@@ -91,7 +97,7 @@ fn a_source_backed_no_op_returns_the_same_snapshot() {
     let same = file
         .set(
             "/metadata",
-            props! { "title" => current.clone().unwrap_or_default() },
+            props! { crate::Key::wire("title") => current.clone().unwrap_or_default() },
         )
         .expect("no-op set");
     if current.is_some() {
@@ -108,8 +114,11 @@ fn source_backed_metadata_sets_replay_and_invert_in_transactions() {
     let file = crate::open_bytes(fixture()).expect("open");
     let commit = file
         .edit(|tx| {
-            tx.set("/metadata", props! { "title" => "In transaction" })?;
-            tx.set("/Sheet1/B2", props! { "value" => 7 })?;
+            tx.set(
+                "/metadata",
+                props! { crate::Key::wire("title") => "In transaction" },
+            )?;
+            tx.set("/Sheet1/B2", props! { crate::Key::wire("value") => 7 })?;
             Ok(())
         })
         .expect("transaction");
@@ -135,10 +144,13 @@ fn source_backed_metadata_sets_replay_and_invert_in_transactions() {
 fn a_source_backed_set_rejects_unstorable_fields_and_changes_nothing() {
     let file = crate::open_bytes(fixture()).expect("open");
     let error = file
-        .set("/metadata", props! { "contentType" => "text/plain" })
+        .set(
+            "/metadata",
+            props! { crate::Key::wire("contentType") => "text/plain" },
+        )
         .expect_err("unstorable");
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("content_type"));
+    assert_eq!(error.property_wire(), Some("content_type"));
     assert!(xlsb(&file).is_source_backed());
 }
 
@@ -152,7 +164,7 @@ fn eager_and_source_owners_store_the_same_property_parts() {
     )
     .expect("eager open");
     assert!(!xlsb(&eager).is_source_backed());
-    let props = props! { "title" => "Same", "extended.manager" => "Grace" };
+    let props = props! { crate::Key::wire("title") => "Same", crate::Key::wire("extended.manager") => "Grace" };
     let parts = |file: &File| {
         let bytes = file
             .set("/metadata", props.clone())

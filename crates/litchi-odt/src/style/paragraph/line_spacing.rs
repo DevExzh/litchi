@@ -8,6 +8,7 @@
 
 use crate::{FlatDocument, GenericPackage as Package, line_numbering::NonNegativeLength};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{LengthUnit, Percent, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -45,18 +46,45 @@ fn parse_bool(value: &str, field: &str) -> Result<bool> {
 }
 
 /// Valid ODF (possibly negative) physical length for `style:line-spacing`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineSpacingLength(String);
+#[derive(Debug, Clone)]
+pub struct LineSpacingLength {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for LineSpacingLength {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for LineSpacingLength {}
+
 impl LineSpacingLength {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = parse_length(&value)
+            .map_err(|_| bad("style:line-spacing must be an ODF physical length"))?;
         if value.len() > MAX_VALUE || !physical_length(&value) {
             return Err(bad("style:line-spacing must be an ODF physical length"));
         }
-        Ok(Self(value))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 fn physical_length(value: &str) -> bool {
@@ -104,18 +132,40 @@ fn percent(value: &str) -> bool {
 }
 
 /// Valid ODF non-negative `percent` lexical value for `fo:line-height`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineHeightPercent(String);
+#[derive(Debug, Clone)]
+pub struct LineHeightPercent {
+    value: Percent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for LineHeightPercent {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for LineHeightPercent {}
+
 impl LineHeightPercent {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = value
+            .parse::<Percent>()
+            .map_err(|_| bad("fo:line-height percent must be an ODF percent"))?;
         if !percent(&value) {
             return Err(bad("fo:line-height percent must be an ODF percent"));
         }
-        Ok(Self(value))
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value.value()
     }
 }
 
@@ -136,11 +186,11 @@ impl LineHeight {
         }
         Ok(Self::Length(NonNegativeLength::new(value)?))
     }
-    fn xml(&self) -> &str {
+    fn xml(&self) -> String {
         match self {
-            Self::Normal => "normal",
+            Self::Normal => "normal".to_owned(),
             Self::Length(value) => value.as_str(),
-            Self::Percent(value) => value.as_str(),
+            Self::Percent(value) => value.as_str().to_owned(),
         }
     }
 }
@@ -222,18 +272,21 @@ impl LineSpacing {
         let mut xml =
             format!(r#"<style:paragraph-properties xmlns:style="{STYLE_STR}" xmlns:fo="{FO_STR}""#);
         if let Some(value) = &self.line_height {
-            xml.push_str(&format!(r#" fo:line-height="{}""#, escape_xml(value.xml())));
+            xml.push_str(&format!(
+                r#" fo:line-height="{}""#,
+                escape_xml(&value.xml())
+            ));
         }
         if let Some(value) = &self.line_spacing {
             xml.push_str(&format!(
                 r#" style:line-spacing="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = &self.line_height_at_least {
             xml.push_str(&format!(
                 r#" style:line-height-at-least="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = self.font_independent_line_spacing {
@@ -256,7 +309,7 @@ impl LineSpacing {
         if let Some(value) = &self.tab_stop_distance {
             xml.push_str(&format!(
                 r#" style:tab-stop-distance="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = self.text_align_last {

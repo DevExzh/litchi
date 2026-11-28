@@ -58,6 +58,11 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub(crate) fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// Every kind, in the ordinal order used by [`SPEC`].
     pub(crate) const ALL: &'static [Self] = &[
         Self::Presentation,
@@ -105,7 +110,7 @@ impl Kind {
     }
 
     pub(crate) const fn name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 }
 
@@ -437,7 +442,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -459,7 +464,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -476,7 +481,7 @@ const fn element_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -490,7 +495,7 @@ const fn property_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -571,7 +576,7 @@ static SHAPE_FILL_GAP: GapSpec = property_gap(
     "legacy PPT exposes only common geometry in the unified node view",
 );
 static STATS_CHART_GAP: GapSpec = GapSpec {
-    subject: Subject::View("stats.charts"),
+    subject: Subject::ViewWire("stats.charts"),
     code: Code::UnsupportedCapability,
     follow_up: "not supported yet",
     reason: "legacy PPT has no chart-part model from which the stats view can count charts",
@@ -970,7 +975,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         STATS_CHART_GAP,
         // OfficeCLI's Mermaid `diagram`.
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element",

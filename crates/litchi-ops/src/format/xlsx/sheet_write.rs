@@ -65,7 +65,7 @@ pub(crate) fn try_set_sheet(
                 "renaming a selector with multiple sheet matches is ambiguous",
             )
             .with_format(FileFormat::Xlsx)
-            .with_property("name"));
+            .with_property_wire("name"));
         }
 
         // The native edit validates signed/encrypted/retained-source policy
@@ -172,7 +172,7 @@ impl Xlsx {
                 .map(|range| {
                     xlsx::auto_filter::Range::new(range.trim().replace('$', ""))
                         .map(|range| xlsx::auto_filter::Definition::new(Some(range)))
-                        .map_err(|error| Error::from(error).with_property("autoFilter"))
+                        .map_err(|error| Error::from(error).with_property_wire("autoFilter"))
                 })
                 .transpose()?;
             edit.set_auto_filter(position, value)
@@ -428,19 +428,19 @@ fn duplicate_property(key: &'static str) -> Error {
         Code::InvalidArgument,
         "the same XLSX sheet property was supplied more than once",
     )
-    .with_property(key)
+    .with_property_wire(key)
 }
 
 fn invalid_property(key: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsx)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 fn native_property_error(error: xlsx::Error, key: &'static str) -> Error {
     sheet_error(error)
         .caused_by_argument(Code::InvalidValue)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 /// Classify a native tab error at the unified XLSX boundary.
@@ -454,11 +454,11 @@ pub(super) fn sheet_error(error: xlsx::Error) -> Error {
         error @ xlsx::Error::SheetName(_) => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::InvalidValue)
-            .with_property("name"),
+            .with_property_wire("name"),
         error @ xlsx::Error::SheetNameConflict { .. } => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::DuplicateName)
-            .with_property("name"),
+            .with_property_wire("name"),
         error => Error::from(error).with_format(FileFormat::Xlsx),
     }
 }
@@ -471,7 +471,7 @@ fn native_error(error: xlsx::Error) -> Error {
         } => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::InvalidArgument)
-            .with_property("hidden"),
+            .with_property_wire("hidden"),
         error => sheet_error(error),
     }
 }
@@ -479,7 +479,7 @@ fn native_error(error: xlsx::Error) -> Error {
 fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
     error
         .with_format(FileFormat::Xlsx)
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
 }
 
 fn expanded_limit(observed: usize, maximum: usize) -> Error {
@@ -512,7 +512,9 @@ mod tests {
 
     #[test]
     fn admits_name_and_hidden_through_one_registry() {
-        let props = Props::new().with("NaMe", "Input").with("HIDDEN", true);
+        let props = Props::new()
+            .with(crate::Key::wire("NaMe"), "Input")
+            .with(crate::Key::wire("HIDDEN"), true);
         let assignments = admit_sheet_properties(Operation::Set, &props).expect("sheet properties");
         assert_eq!(
             assignments.name.as_ref().map(|name| name.as_str()),
@@ -523,7 +525,9 @@ mod tests {
 
     #[test]
     fn add_admission_uses_the_same_sheet_registry() {
-        let props = Props::new().with("name", "Input").with("hidden", false);
+        let props = Props::new()
+            .with(crate::Key::wire("name"), "Input")
+            .with(crate::Key::wire("hidden"), false);
         let assignments = admit_sheet_properties(Operation::Add, &props).expect("add properties");
         assert_eq!(
             assignments.name.as_ref().map(|name| name.as_str()),
@@ -534,7 +538,9 @@ mod tests {
 
     #[test]
     fn refuses_duplicate_sheet_assignments() {
-        let props = Props::new().with("name", "First").with("NAME", "Second");
+        let props = Props::new()
+            .with(crate::Key::wire("name"), "First")
+            .with(crate::Key::wire("NAME"), "Second");
         let error = admit_sheet_properties(Operation::Set, &props).expect_err("duplicate name");
         assert_eq!(error.code(), crate::Code::InvalidArgument);
     }

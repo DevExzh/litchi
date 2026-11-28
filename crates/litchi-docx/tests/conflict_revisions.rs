@@ -222,6 +222,34 @@ fn hand_authored_package_exposes_typed_main_and_story_inventories() {
 }
 
 #[test]
+fn conflict_inventory_preserves_entity_reference_spans() {
+    let body = r#"<w:p><q14:conflictIns w:id="8" w:author="Entity"><w:r><w:t>caf&#233;</w:t></w:r></q14:conflictIns></w:p>"#;
+    let package = Package::from_opc_package({
+        let mut opc = OpcPackage::new();
+        opc.add_part(Box::new(BlobPart::new(
+            PackURI::new("/word/document.xml").unwrap(),
+            ct::WML_DOCUMENT_MAIN.to_owned(),
+            minimal_document(body),
+        )));
+        opc.rels_mut().add_relationship(
+            rt::OFFICE_DOCUMENT.to_owned(),
+            "word/document.xml".to_owned(),
+            "rId1".to_owned(),
+            false,
+        );
+        opc
+    })
+    .unwrap();
+
+    let snapshot = package.conflicts().unwrap();
+    let conflict = &snapshot.inventory().conflicts[0];
+    assert_eq!(
+        slice(snapshot.source(), conflict.text_extent().unwrap()),
+        b"caf&#233;"
+    );
+}
+
+#[test]
 fn explicit_limits_are_exact_and_independent() {
     let source = main_xml();
     let exact = Limits {

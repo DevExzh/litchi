@@ -65,7 +65,7 @@ impl Xlsx {
         // The element kind first: a kind the
         // workbook cannot add is `unsupported_element` whatever its parent;
         // an addable kind under the wrong parent is `unsupported_type`.
-        let kind = new_kind(node.kind(), node.props())?;
+        let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
         if matches!(kind, NewKind::Chart) {
             drop(source);

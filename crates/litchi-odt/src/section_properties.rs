@@ -6,6 +6,7 @@
 
 use litchi_core::{Error, Result};
 use litchi_odf_common::XmlStreamLimits;
+use litchi_odf_common::value::{BackgroundPosition, XLinkActuate, XLinkShow, XLinkType};
 use quick_xml::{
     NsReader, XmlVersion,
     events::{BytesStart, Event},
@@ -42,7 +43,7 @@ fn escape(value: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SectionLength(String);
+pub struct SectionLength(Box<str>);
 impl SectionLength {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -61,7 +62,7 @@ impl SectionLength {
         {
             return Err(invalid("invalid section length number"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -154,38 +155,30 @@ impl BackgroundRepeat {
 pub struct SectionBackgroundImage {
     pub href: Option<String>,
     pub repeat: Option<BackgroundRepeat>,
-    pub position: Option<String>,
+    pub position: Option<BackgroundPosition>,
     pub filter_name: Option<String>,
     pub opacity_percent: Option<u8>,
-    pub xlink_type: Option<String>,
-    pub show: Option<String>,
-    pub actuate: Option<String>,
+    pub xlink_type: Option<XLinkType>,
+    pub show: Option<XLinkShow>,
+    pub actuate: Option<XLinkActuate>,
 }
 impl SectionBackgroundImage {
     pub fn validate(&self) -> Result<()> {
         for (value, label) in [
             (&self.href, "background href"),
-            (&self.position, "background position"),
             (&self.filter_name, "background filter"),
-            (&self.xlink_type, "xlink type"),
-            (&self.show, "xlink show"),
-            (&self.actuate, "xlink actuate"),
         ] {
             if let Some(value) = value {
                 bounded(value, label)?;
             }
         }
-        if self.xlink_type.as_deref().is_some_and(|v| v != "simple") {
-            return Err(invalid("xlink:type must be simple"));
-        }
         if self
             .show
-            .as_deref()
-            .is_some_and(|v| !matches!(v, "embed" | "new" | "replace"))
+            .is_some_and(|v| !matches!(v, XLinkShow::Embed | XLinkShow::New | XLinkShow::Replace))
         {
             return Err(invalid("invalid xlink:show"));
         }
-        if self.actuate.as_deref().is_some_and(|v| v != "onLoad") {
+        if self.actuate.is_some_and(|v| v != XLinkActuate::OnLoad) {
             return Err(invalid("xlink:actuate must be onLoad"));
         }
         if self.opacity_percent.is_some_and(|v| v > 100) {
@@ -206,9 +199,9 @@ impl SectionBackgroundImage {
             xml.push_str(v.lexical());
             xml.push('"');
         }
-        if let Some(v) = &self.position {
+        if let Some(v) = self.position {
             xml.push_str(" style:position=\"");
-            xml.push_str(&escape(v));
+            xml.push_str(&v.to_string());
             xml.push('"');
         }
         if let Some(v) = &self.filter_name {
@@ -219,19 +212,19 @@ impl SectionBackgroundImage {
         if let Some(v) = self.opacity_percent {
             xml.push_str(&format!(" draw:opacity=\"{v}%\""));
         }
-        if let Some(v) = &self.xlink_type {
+        if let Some(v) = self.xlink_type {
             xml.push_str(" xlink:type=\"");
-            xml.push_str(&escape(v));
+            xml.push_str(v.as_str());
             xml.push('"');
         }
-        if let Some(v) = &self.show {
+        if let Some(v) = self.show {
             xml.push_str(" xlink:show=\"");
-            xml.push_str(&escape(v));
+            xml.push_str(v.as_str());
             xml.push('"');
         }
-        if let Some(v) = &self.actuate {
+        if let Some(v) = self.actuate {
             xml.push_str(" xlink:actuate=\"");
-            xml.push_str(&escape(v));
+            xml.push_str(v.as_str());
             xml.push('"');
         }
         xml.push_str("/>");
@@ -490,7 +483,13 @@ fn parse_background(
                 }
             },
             (ResolveResult::Bound(n), b"position") if n.as_ref() == STYLE.as_bytes() => {
-                if image.position.replace(value).is_some() {
+                // A malformed position reads as absent.
+                if value
+                    .parse()
+                    .ok()
+                    .and_then(|position| image.position.replace(position))
+                    .is_some()
+                {
                     return Err(invalid("duplicate style:position"));
                 }
             },
@@ -505,17 +504,26 @@ fn parse_background(
                 }
             },
             (ResolveResult::Bound(n), b"type") if n.as_ref() == XLINK.as_bytes() => {
-                if image.xlink_type.replace(value).is_some() {
+                if XLinkType::parse(&value)
+                    .and_then(|kind| image.xlink_type.replace(kind))
+                    .is_some()
+                {
                     return Err(invalid("duplicate xlink:type"));
                 }
             },
             (ResolveResult::Bound(n), b"show") if n.as_ref() == XLINK.as_bytes() => {
-                if image.show.replace(value).is_some() {
+                if XLinkShow::parse(&value)
+                    .and_then(|show| image.show.replace(show))
+                    .is_some()
+                {
                     return Err(invalid("duplicate xlink:show"));
                 }
             },
             (ResolveResult::Bound(n), b"actuate") if n.as_ref() == XLINK.as_bytes() => {
-                if image.actuate.replace(value).is_some() {
+                if XLinkActuate::parse(&value)
+                    .and_then(|actuate| image.actuate.replace(actuate))
+                    .is_some()
+                {
                     return Err(invalid("duplicate xlink:actuate"));
                 }
             },
