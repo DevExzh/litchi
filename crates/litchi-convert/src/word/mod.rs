@@ -4,11 +4,19 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+#![allow(dead_code, reason = "the DOCX to DOC direction uses the rest as it lands")]
+
+mod from_doc;
+mod lang;
+mod model;
+mod to_docx;
+mod vocab;
+
 use litchi_core::FileFormat;
 
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
-use crate::report::Converted;
+use crate::report::{Converted, Recorder};
 
 /// Converts a DOC document into a DOCX package.
 ///
@@ -20,8 +28,10 @@ pub fn doc_to_docx(
     source: &litchi_doc::Package,
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Doc, FileFormat::Docx))
+    let mut recorder = Recorder::new(options);
+    let document = from_doc::read(source, &mut recorder)?;
+    let package = to_docx::write(&document, &mut recorder)?;
+    Ok(recorder.finish(package))
 }
 
 /// Converts a DOCX package into a DOC document.

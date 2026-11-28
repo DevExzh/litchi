@@ -1,0 +1,430 @@
+//! DOC to model: lowers a `litchi_doc` package into a [`Document`].
+
+mod props;
+mod stories;
+mod styles;
+mod tables;
+
+use std::collections::{BTreeMap, HashMap};
+
+use litchi_core::{FileFormat, Position};
+use litchi_doc::body_text::Story as DocStory;
+use litchi_doc::parts::chp::CharacterProperties;
+use litchi_doc::parts::pap::ParagraphProperties;
+
+use crate::error::{Error, Result};
+use crate::report::{Category, Location, Reason, Recorder, Story};
+use crate::word::model::{
+    Columns, Document, LineNumberRestart, LineNumbering, NumberFormat, ParaProps, RunProps,
+    Protection, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
+};
+
+/// Reads `package` into the model, recording what the model cannot hold.
+pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
+    let document = package.document();
+    let mut reader = Reader::new(&document, recorder);
+    reader.model.metadata = package.metadata().clone();
+    reader.read_numbering();
+    reader.read_styles();
+    reader.read_notes_and_comments()?;
+    reader.read_body()?;
+    reader.read_sections()?;
+    reader.read_settings();
+    reader.report_unsupported(package)?;
+    Ok(reader.model)
+}
+
+/// Converts a `litchi_doc` read error.
+fn read_error(error: litchi_doc::Error) -> Error {
+    Error::read(FileFormat::Doc, error)
+}
+
+/// A pending range mark at a character position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Mark {
+    BookmarkStart { id: u32, name: String },
+    BookmarkEnd { id: u32 },
+    CommentStart { index: usize },
+    CommentEnd { index: usize },
+}
+
+impl Mark {
+    /// Ends sort before starts at one position.
+    const fn order(&self) -> u8 {
+        match self {
+            Self::BookmarkEnd { .. } | Self::CommentEnd { .. } => 0,
+            Self::BookmarkStart { .. } | Self::CommentStart { .. } => 1,
+        }
+    }
+}
+
+struct Reader<'d, 'r, 'o> {
+    document: &'d litchi_doc::Document,
+    recorder: &'r mut Recorder<'o>,
+    model: Document,
+    fonts: HashMap<u16, Option<String>>,
+    /// Stylesheet index to model style index.
+    styles: HashMap<u16, usize>,
+    /// Resolved run formatting of a (paragraph style, character style) pair.
+    run_bases: HashMap<(u16, Option<u16>), RunProps>,
+    /// Resolved paragraph formatting of a paragraph style.
+    para_bases: HashMap<u16, (ParaProps, ParagraphProperties)>,
+    /// One-based `ilfo` to list instance index.
+    lists: HashMap<u16, usize>,
+    /// Main-story reference position to footnote, endnote and comment index.
+    footnote_refs: HashMap<u32, usize>,
+    endnote_refs: HashMap<u32, usize>,
+    comment_refs: HashMap<u32, usize>,
+    marks: BTreeMap<u32, Vec<Mark>>,
+    /// Picture offset or drawing shape id to model image index.
+    images: HashMap<(bool, u32), usize>,
+    paragraph_counter: HashMap<Story, usize>,
+}
+
+impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
+    fn new(document: &'d litchi_doc::Document, recorder: &'r mut Recorder<'o>) -> Self {
+        Self {
+            document,
+            recorder,
+            model: Document::default(),
+            fonts: HashMap::new(),
+            styles: HashMap::new(),
+            run_bases: HashMap::new(),
+            para_bases: HashMap::new(),
+            lists: HashMap::new(),
+            footnote_refs: HashMap::new(),
+            endnote_refs: HashMap::new(),
+            comment_refs: HashMap::new(),
+            marks: BTreeMap::new(),
+            images: HashMap::new(),
+            paragraph_counter: HashMap::new(),
+        }
+    }
+
+    fn next_location(&mut self, story: Story) -> Location {
+        let counter = self.paragraph_counter.entry(story).or_insert(0);
+        let index = *counter;
+        *counter += 1;
+        Location::Paragraph { story, index }
+    }
+
+    /// The base run formatting of a run in a paragraph of style `paragraph`
+    /// with character style `character`.
+    fn run_base(&mut self, paragraph: u16, character: Option<u16>) -> RunProps {
+        if let Some(base) = self.run_bases.get(&(paragraph, character)) {
+            return base.clone();
+        }
+        let mut sprms = Vec::new();
+        if let Some(stylesheet) = self.document.stylesheet() {
+            if let Ok((_, _, chpx)) = stylesheet.resolve_paragraph_style_sprms(paragraph) {
+                sprms.extend_from_slice(&chpx);
+            }
+            if let Some(character) = character
+                && let Ok((_, chpx)) = stylesheet.resolve_character_style_sprms(character)
+            {
+                sprms.extend_from_slice(&chpx);
+            }
+        }
+        let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
+        let base = props::run_props(&chp, &*self);
+        self.run_bases
+            .insert((paragraph, character), base.clone());
+        base
+    }
+
+    /// The base paragraph formatting of paragraph style `style`.
+    fn para_base(&mut self, style: u16) -> (ParaProps, ParagraphProperties) {
+        if let Some(base) = self.para_bases.get(&style) {
+            return base.clone();
+        }
+        let pap = self
+            .document
+            .stylesheet()
+            .and_then(|stylesheet| stylesheet.resolve_paragraph_style_sprms(style).ok())
+            .and_then(|(_, papx, _)| ParagraphProperties::from_sprm(&papx).ok())
+            .unwrap_or_default();
+        let base = (props::para_props(&pap), pap);
+        self.para_bases.insert(style, base.clone());
+        base
+    }
+
+    fn read_notes_and_comments(&mut self) -> Result<()> {
+        match self.document.footnotes() {
+            Ok(notes) => {
+                for (index, note) in notes.iter().enumerate() {
+                    self.footnote_refs.insert(note.reference_position, index);
+                }
+                self.model.footnotes = vec![Default::default(); notes.len()];
+            },
+            Err(_) => self.unreadable(Category::FootnotesEndnotes)?,
+        }
+        match self.document.endnotes() {
+            Ok(notes) => {
+                for (index, note) in notes.iter().enumerate() {
+                    self.endnote_refs.insert(note.reference_position, index);
+                }
+                self.model.endnotes = vec![Default::default(); notes.len()];
+            },
+            Err(_) => self.unreadable(Category::FootnotesEndnotes)?,
+        }
+        match self.document.comments() {
+            Ok(comments) => {
+                for (index, comment) in comments.iter().enumerate() {
+                    self.comment_refs.insert(comment.reference_position, index);
+                    if let (Some(start), Some(end)) = (comment.range_start, comment.range_end) {
+                        self.marks
+                            .entry(start)
+                            .or_default()
+                            .push(Mark::CommentStart { index });
+                        self.marks
+                            .entry(end)
+                            .or_default()
+                            .push(Mark::CommentEnd { index });
+                    }
+                    let date = comment
+                        .extended_metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified_at)
+                        .filter(|date| date.year > 0 && date.month > 0 && date.day > 0)
+                        .map(|date| crate::word::model::CommentDate {
+                            year: date.year,
+                            month: date.month,
+                            day: date.day,
+                            hour: date.hour,
+                            minute: date.minute,
+                        });
+                    self.model.comments.push(crate::word::model::Comment {
+                        author: comment.author.clone(),
+                        initials: comment.initials.clone(),
+                        date,
+                        blocks: Vec::new(),
+                    });
+                }
+            },
+            Err(_) => self.unreadable(Category::Comments)?,
+        }
+        match self.document.bookmarks() {
+            Ok(bookmarks) => {
+                for (id, bookmark) in bookmarks.into_iter().enumerate() {
+                    let Ok(id) = u32::try_from(id) else { break };
+                    self.marks
+                        .entry(bookmark.start)
+                        .or_default()
+                        .push(Mark::BookmarkStart {
+                            id,
+                            name: bookmark.name.clone(),
+                        });
+                    self.marks
+                        .entry(bookmark.end)
+                        .or_default()
+                        .push(Mark::BookmarkEnd { id });
+                    self.recorder.converted(Category::Bookmarks, 1);
+                }
+            },
+            Err(_) => self.unreadable(Category::Bookmarks)?,
+        }
+        for marks in self.marks.values_mut() {
+            marks.sort_by_key(Mark::order);
+        }
+        Ok(())
+    }
+
+    fn unreadable(&mut self, category: Category) -> Result<()> {
+        self.recorder
+            .dropped(category, Location::Document, Reason::UnreadableSource)
+    }
+
+    fn read_body(&mut self) -> Result<()> {
+        let blocks = self.read_story(DocStory::Main, None)?;
+        self.model.body = blocks;
+        for (story, kind) in [
+            (DocStory::Footnote, NoteStory::Footnote),
+            (DocStory::Endnote, NoteStory::Endnote),
+            (DocStory::Comment, NoteStory::Comment),
+        ] {
+            self.read_note_story(story, kind)?;
+        }
+        Ok(())
+    }
+
+    fn read_sections(&mut self) -> Result<()> {
+        let sections = self.document.sections().to_vec();
+        if sections.is_empty() {
+            self.model.sections.push(Section {
+                end: self.model.body.len(),
+                props: SectionProps::default(),
+                headers: Default::default(),
+                footers: Default::default(),
+            });
+            return Ok(());
+        }
+        let ends = self.body_block_ends()?;
+        let count = sections.len();
+        for (index, section) in sections.iter().enumerate() {
+            let end = if index + 1 == count {
+                self.model.body.len()
+            } else {
+                ends.iter()
+                    .take_while(|end| **end <= section.end_cp)
+                    .count()
+            };
+            let (headers, footers) = self.read_headers_footers(index)?;
+            self.model.sections.push(Section {
+                end,
+                props: section_props(section),
+                headers,
+                footers,
+            });
+            self.recorder.converted(Category::Sections, 1);
+        }
+        // Section ends must not decrease.
+        let mut floor = 0;
+        for section in &mut self.model.sections {
+            section.end = section.end.max(floor);
+            floor = section.end;
+        }
+        Ok(())
+    }
+
+    /// The end CP of every main-story block.
+    fn body_block_ends(&self) -> Result<Vec<u32>> {
+        let blocks = self.document.body_blocks().map_err(read_error)?;
+        Ok(blocks.iter().map(|block| block.cp_range().end()).collect())
+    }
+
+    fn read_settings(&mut self) {
+        let mut settings = Settings::default();
+        if let Ok(Some(properties)) = self.document.document_properties() {
+            let base = properties.base();
+            settings.even_and_odd_headers = base.facing_pages();
+            settings.default_tab_stop = Some(base.default_tab_stop_twips());
+            let protection = base.protection();
+            settings.track_revisions = protection.track_revisions;
+            settings.protection = if protection.form_fields {
+                Some(Protection::Forms)
+            } else if protection.tracked_revisions {
+                Some(Protection::TrackedChanges)
+            } else if protection.comments_or_read_only {
+                Some(Protection::Comments)
+            } else {
+                None
+            };
+        }
+        self.model.settings = settings;
+    }
+
+    fn report_unsupported(&mut self, package: &litchi_doc::Package) -> Result<()> {
+        let _ = package;
+        Ok(())
+    }
+}
+
+impl props::FontNames for Reader<'_, '_, '_> {
+    fn font(&self, index: u16) -> Option<String> {
+        if let Some(name) = self.fonts.get(&index) {
+            return name.clone();
+        }
+        self.document
+            .font_name(index)
+            .ok()
+            .flatten()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+}
+
+/// Which note-like story a reader walks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoteStory {
+    Footnote,
+    Endnote,
+    Comment,
+}
+
+fn section_props(section: &litchi_doc::section::Section) -> SectionProps {
+    use litchi_doc::section::{BreakKind, PageOrientation, VerticalJustification};
+    let page = &section.page;
+    let columns = match &section.columns {
+        litchi_doc::section::columns::Layout::Even {
+            count,
+            spacing_twips,
+            line_between,
+        } => Columns {
+            count: u16::from(*count).max(1),
+            space: u32::from(*spacing_twips),
+            separator: *line_between,
+            explicit: Vec::new(),
+        },
+        litchi_doc::section::columns::Layout::Unequal {
+            columns,
+            line_between,
+        } => Columns {
+            count: u16::try_from(columns.len()).unwrap_or(1).max(1),
+            space: 720,
+            separator: *line_between,
+            explicit: columns
+                .iter()
+                .map(|column| {
+                    (
+                        u32::from(column.width_twips()),
+                        u32::from(column.spacing_after_twips().unwrap_or(0)),
+                    )
+                })
+                .collect(),
+        },
+        _ => Columns::default(),
+    };
+    SectionProps {
+        start: match section.break_kind {
+            BreakKind::Continuous => SectionStart::Continuous,
+            BreakKind::NewColumn => SectionStart::NewColumn,
+            BreakKind::NewPage => SectionStart::NewPage,
+            BreakKind::EvenPage => SectionStart::EvenPage,
+            BreakKind::OddPage => SectionStart::OddPage,
+        },
+        page_width: u32::from(page.width_twips),
+        page_height: u32::from(page.height_twips),
+        landscape: page.orientation == PageOrientation::Landscape,
+        margin_top: i32::from(page.margins.top.signed_twips()),
+        margin_bottom: i32::from(page.margins.bottom.signed_twips()),
+        margin_left: u32::from(page.margins.left_twips),
+        margin_right: u32::from(page.margins.right_twips),
+        gutter: u32::from(page.margins.gutter_twips),
+        header_distance: u32::from(page.header_distance_twips),
+        footer_distance: u32::from(page.footer_distance_twips),
+        columns,
+        title_page: section.behavior.different_first_page,
+        vertical_align: match page.vertical_justification {
+            VerticalJustification::Top => SectionVerticalAlign::Top,
+            VerticalJustification::Center => SectionVerticalAlign::Center,
+            VerticalJustification::Justified => SectionVerticalAlign::Justify,
+            VerticalJustification::Bottom => SectionVerticalAlign::Bottom,
+        },
+        right_to_left: section.behavior.right_to_left,
+        page_number_start: section
+            .page_numbering
+            .restart
+            .then_some(section.page_numbering.start_at),
+        page_number_format: Some(NumberFormat(section.page_numbering.number_format as u8))
+            .filter(|format| *format != NumberFormat::DECIMAL),
+        line_numbering: (section.line_numbering.interval > 0).then(|| LineNumbering {
+            count_by: section.line_numbering.interval,
+            start: section.line_numbering.start_at,
+            distance: section.line_numbering.distance_twips,
+            restart: match section.line_numbering.restart {
+                litchi_doc::section::LineNumberRestart::EachPage => LineNumberRestart::EachPage,
+                litchi_doc::section::LineNumberRestart::EachSection => {
+                    LineNumberRestart::EachSection
+                },
+                litchi_doc::section::LineNumberRestart::Continuous => LineNumberRestart::Continuous,
+            },
+        }),
+        text_direction: None,
+        line_pitch: section.page_grid.line_pitch_twips.map(u32::from),
+    }
+}
+
+/// A `Position` for an index.
+const fn position(index: usize) -> Position {
+    Position::new(index)
+}

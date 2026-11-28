@@ -1,0 +1,335 @@
+//! DOC stylesheet and list tables as model styles and numbering.
+
+use std::collections::HashSet;
+
+use litchi_doc::parts::chp::CharacterProperties;
+use litchi_doc::parts::numbering::ListFollowCharacter;
+use litchi_doc::parts::pap::ParagraphProperties;
+use litchi_doc::parts::styles::StyleKind as DocStyleKind;
+
+use super::{Reader, props};
+use crate::report::Category;
+use crate::word::model::{
+    BuiltinStyle, LevelAlignment, LevelSuffix, LevelText, ListDefinition, ListInstance, ListKind,
+    ListLevel, NumberFormat, NumberingRef, ParaProps, RunProps, Style, StyleKind,
+};
+
+/// The OOXML style identifier Word derives from a style name.
+pub(crate) fn style_id(name: &str, taken: &mut HashSet<String>) -> String {
+    let base: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    let base = if base.is_empty() {
+        "Style".to_owned()
+    } else {
+        base
+    };
+    let mut candidate = base.clone();
+    let mut suffix = 1u32;
+    while !taken.insert(candidate.clone()) {
+        suffix += 1;
+        candidate = format!("{base}{suffix}");
+    }
+    candidate
+}
+
+/// The built-in identity of a DOC style identifier (`sti`).
+pub(crate) const fn builtin_style(sti: u16) -> Option<BuiltinStyle> {
+    match sti {
+        0 => Some(BuiltinStyle::Normal),
+        1..=9 => Some(BuiltinStyle::Heading(sti as u8)),
+        65 => Some(BuiltinStyle::DefaultParagraphFont),
+        105 => Some(BuiltinStyle::TableNormal),
+        107 => Some(BuiltinStyle::NoList),
+        0x0FFE.. => None,
+        _ => Some(BuiltinStyle::Other(sti)),
+    }
+}
+
+impl Reader<'_, '_, '_> {
+    pub(super) fn read_styles(&mut self) {
+        let Some(sheet) = self.document.stylesheet() else {
+            return;
+        };
+        let header = sheet.header().clone();
+        let default_font = |reader: &Self, index: i16| {
+            u16::try_from(index)
+                .ok()
+                .and_then(|index| props::FontNames::font(reader, index))
+        };
+        let ascii = default_font(self, header.ascii_font);
+        let other = default_font(self, header.other_font);
+        let east_asia = default_font(self, header.east_asian_font);
+        self.model.defaults.run.fonts.ascii = ascii;
+        self.model.defaults.run.fonts.high_ansi = other;
+        self.model.defaults.run.fonts.east_asia = east_asia;
+
+        let mut taken = HashSet::new();
+        let definitions: Vec<_> = sheet.styles().iter().flatten().cloned().collect();
+        for definition in &definitions {
+            let kind = match definition.kind {
+                DocStyleKind::Paragraph => StyleKind::Paragraph,
+                DocStyleKind::Character => StyleKind::Character,
+                DocStyleKind::Table => StyleKind::Table,
+                DocStyleKind::Numbering => StyleKind::Numbering,
+            };
+            let builtin = builtin_style(definition.invariant_id);
+            let id = match builtin {
+                Some(BuiltinStyle::Normal) => {
+                    taken.insert("Normal".to_owned());
+                    "Normal".to_owned()
+                },
+                _ => style_id(&definition.name, &mut taken),
+            };
+            self.styles.insert(definition.index, self.model.styles.len());
+            self.model.styles.push(Style {
+                id,
+                name: definition.name.clone(),
+                kind,
+                based_on: None,
+                next: None,
+                linked: None,
+                builtin,
+                is_default: matches!(
+                    builtin,
+                    Some(
+                        BuiltinStyle::Normal
+                            | BuiltinStyle::DefaultParagraphFont
+                            | BuiltinStyle::TableNormal
+                            | BuiltinStyle::NoList
+                    )
+                ),
+                hidden: definition.flags.hidden,
+                semi_hidden: definition.flags.semi_hidden,
+                unhide_when_used: definition.flags.unhide_when_used,
+                quick_format: definition.flags.quick_format,
+                locked: definition.flags.locked,
+                priority: definition.post_2000.as_ref().map(|post| post.priority),
+                run: RunProps::default(),
+                paragraph: ParaProps::default(),
+                table: None,
+            });
+        }
+        for definition in &definitions {
+            let Some(&index) = self.styles.get(&definition.index) else {
+                continue;
+            };
+            let based_on = definition
+                .base_style
+                .and_then(|base| self.styles.get(&base).copied());
+            let next = self
+                .styles
+                .get(&definition.next_style)
+                .copied()
+                .filter(|next| *next != index);
+            let linked = definition
+                .post_2000
+                .as_ref()
+                .and_then(|post| post.linked_style)
+                .and_then(|linked| self.styles.get(&linked).copied());
+            let (run, paragraph) = match definition.kind {
+                DocStyleKind::Paragraph => {
+                    let own_run = self.run_base(definition.index, None);
+                    let own_para = self.para_base(definition.index).0;
+                    let (base_run, base_para) = match definition.base_style {
+                        Some(base) if self.styles.contains_key(&base) => {
+                            (self.run_base(base, None), self.para_base(base).0)
+                        },
+                        _ => (
+                            self.run_base(u16::MAX, None),
+                            props::para_props(&ParagraphProperties::default()),
+                        ),
+                    };
+                    let mut paragraph = own_para.minus(&base_para);
+                    paragraph.style = None;
+                    paragraph.numbering = self.style_numbering(definition.index);
+                    let mut run = own_run.minus(&base_run);
+                    run.style = None;
+                    (run, paragraph)
+                },
+                DocStyleKind::Character => {
+                    let own = self.character_style_run(definition.index);
+                    let base = match definition.base_style {
+                        Some(base) => self.character_style_run(base),
+                        None => self.run_base(u16::MAX, None),
+                    };
+                    let mut run = own.minus(&base);
+                    run.style = None;
+                    (run, ParaProps::default())
+                },
+                DocStyleKind::Table | DocStyleKind::Numbering => {
+                    (RunProps::default(), ParaProps::default())
+                },
+            };
+            let style = &mut self.model.styles[index];
+            style.based_on = based_on.filter(|base| *base != index);
+            style.next = next;
+            style.linked = linked;
+            style.run = run;
+            style.paragraph = paragraph;
+            self.recorder.converted(Category::Styles, 1);
+        }
+    }
+
+    /// The fully resolved run formatting of character style `index`.
+    fn character_style_run(&mut self, index: u16) -> RunProps {
+        let sprms = self
+            .document
+            .stylesheet()
+            .and_then(|sheet| sheet.resolve_character_style_sprms(index).ok())
+            .map(|(_, chpx)| chpx)
+            .unwrap_or_default();
+        let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
+        props::run_props(&chp, &*self)
+    }
+
+    /// The list a paragraph style applies.
+    fn style_numbering(&mut self, style: u16) -> Option<NumberingRef> {
+        let (_, pap) = self.para_base(style);
+        self.numbering_ref(&pap)
+    }
+
+    /// The model list membership of a paragraph property set.
+    pub(super) fn numbering_ref(&self, pap: &ParagraphProperties) -> Option<NumberingRef> {
+        let lfo = pap.list_format_override?;
+        let level = pap.list_level.unwrap_or(0).min(8);
+        if lfo == 0 {
+            return Some(NumberingRef {
+                instance: None,
+                level,
+            });
+        }
+        let instance = self.lists.get(&lfo.unsigned_abs()).copied()?;
+        Some(NumberingRef {
+            instance: Some(instance),
+            level,
+        })
+    }
+
+    pub(super) fn read_numbering(&mut self) {
+        let Some(tables) = self.document.list_tables() else {
+            return;
+        };
+        let default_run = props::run_props(&CharacterProperties::default(), &*self);
+        let default_para = props::para_props(&ParagraphProperties::default());
+        let mut definitions = Vec::new();
+        for (index, structure) in tables.structures().iter().enumerate() {
+            let metadata = tables.metadata().definition(index);
+            let kind = if structure.is_simple {
+                ListKind::SingleLevel
+            } else if metadata.is_some_and(|metadata| metadata.hybrid) {
+                ListKind::HybridMultiLevel
+            } else {
+                ListKind::MultiLevel
+            };
+            let mut levels = Vec::new();
+            for level in &structure.levels {
+                let level_metadata = u8::try_from(levels.len())
+                    .ok()
+                    .and_then(|number| tables.metadata().level(index, number));
+                let paragraph = level_metadata
+                    .and_then(|metadata| {
+                        ParagraphProperties::from_sprm(&metadata.paragraph_properties).ok()
+                    })
+                    .map(|pap| props::para_props(&pap).minus(&default_para))
+                    .unwrap_or_default();
+                let run = level_metadata
+                    .and_then(|metadata| {
+                        CharacterProperties::from_sprm(&metadata.number_properties).ok()
+                    })
+                    .map(|chp| props::run_props(&chp, &*self).minus(&default_run))
+                    .unwrap_or_default();
+                let suffix = level_metadata.map_or(LevelSuffix::Tab, |metadata| {
+                    match metadata.follow_character {
+                        ListFollowCharacter::Tab => LevelSuffix::Tab,
+                        ListFollowCharacter::Space => LevelSuffix::Space,
+                        ListFollowCharacter::Nothing => LevelSuffix::Nothing,
+                    }
+                });
+                let restart_after = level_metadata.and_then(|metadata| {
+                    if metadata.no_restart {
+                        Some(0)
+                    } else {
+                        metadata.restart_limit
+                    }
+                });
+                levels.push(ListLevel {
+                    start: level.start_at,
+                    format: NumberFormat(level.number_format as u8),
+                    text: level_text(&level.number_text),
+                    alignment: match level.alignment {
+                        litchi_doc::parts::numbering::ListAlignment::Left => LevelAlignment::Left,
+                        litchi_doc::parts::numbering::ListAlignment::Center => {
+                            LevelAlignment::Center
+                        },
+                        litchi_doc::parts::numbering::ListAlignment::Right => {
+                            LevelAlignment::Right
+                        },
+                    },
+                    suffix,
+                    restart_after,
+                    legal: level_metadata.is_some_and(|metadata| metadata.legal_numbering),
+                    style: None,
+                    paragraph,
+                    run,
+                });
+            }
+            definitions.push(ListDefinition {
+                id: structure.list_id,
+                template: Some(structure.template_id).filter(|id| *id != 0),
+                kind,
+                levels,
+                name: self
+                    .document
+                    .list_name_for_definition_index(index)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+            });
+        }
+        let mut instances = Vec::new();
+        for (index, lfo) in tables.overrides().iter().enumerate() {
+            let Some(definition) = definitions
+                .iter()
+                .position(|definition| definition.id == lfo.list_id)
+            else {
+                continue;
+            };
+            let start_overrides = lfo
+                .level_overrides
+                .iter()
+                .filter_map(|level| level.start_at.map(|start| (level.level.min(8), start)))
+                .collect();
+            if let Ok(ilfo) = u16::try_from(index + 1) {
+                self.lists.insert(ilfo, instances.len());
+            }
+            instances.push(ListInstance {
+                definition,
+                start_overrides,
+            });
+        }
+        self.recorder
+            .converted(Category::Numbering, definitions.len() as u64);
+        self.model.numbering.definitions = definitions;
+        self.model.numbering.instances = instances;
+    }
+}
+
+/// Splits a DOC level text into literals and level placeholders
+/// (characters U+0000 through U+0008).
+fn level_text(text: &str) -> Vec<LevelText> {
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    for character in text.chars() {
+        let code = u32::from(character);
+        if code <= 8 {
+            if !literal.is_empty() {
+                parts.push(LevelText::Literal(std::mem::take(&mut literal)));
+            }
+            parts.push(LevelText::Level(code as u8));
+        } else {
+            literal.push(character);
+        }
+    }
+    if !literal.is_empty() {
+        parts.push(LevelText::Literal(literal));
+    }
+    parts
+}
