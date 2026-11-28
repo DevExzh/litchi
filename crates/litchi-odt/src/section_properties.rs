@@ -4,9 +4,9 @@
 //! dedicated modules. This module validates their grammar placement without
 //! duplicating their data models.
 
-use litchi_odf_common::value::{BackgroundPosition, XLinkActuate, XLinkShow, XLinkType};
 use litchi_core::{Error, Result};
 use litchi_odf_common::XmlStreamLimits;
+use litchi_odf_common::value::{BackgroundPosition, XLinkActuate, XLinkShow, XLinkType};
 use quick_xml::{
     NsReader, XmlVersion,
     events::{BytesStart, Event},
@@ -43,7 +43,7 @@ fn escape(value: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SectionLength(String);
+pub struct SectionLength(Box<str>);
 impl SectionLength {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -62,7 +62,7 @@ impl SectionLength {
         {
             return Err(invalid("invalid section length number"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -172,9 +172,10 @@ impl SectionBackgroundImage {
                 bounded(value, label)?;
             }
         }
-        if self.show.is_some_and(|v| {
-            !matches!(v, XLinkShow::Embed | XLinkShow::New | XLinkShow::Replace)
-        }) {
+        if self
+            .show
+            .is_some_and(|v| !matches!(v, XLinkShow::Embed | XLinkShow::New | XLinkShow::Replace))
+        {
             return Err(invalid("invalid xlink:show"));
         }
         if self.actuate.is_some_and(|v| v != XLinkActuate::OnLoad) {
