@@ -3435,33 +3435,44 @@ impl<'a> TableDataExtractor<'a> {
             return Ok(None);
         };
         let cached = match source {
-            CachedValueSource::Number(value) => FormulaCachedValue::number(value.get()),
-            CachedValueSource::Boolean(value) => Ok(FormulaCachedValue::Boolean(value)),
-            CachedValueSource::Date(value) => FormulaCachedValue::date(value.get()),
-            CachedValueSource::Duration(value) => FormulaCachedValue::duration(value.get()),
+            CachedValueSource::Number(value) => {
+                Some(FormulaCachedValue::number(value.get()).map_err(|error| {
+                    Error::ParseError(format!("invalid Numbers formula cache: {error}"))
+                })?)
+            },
+            CachedValueSource::Boolean(value) => Some(FormulaCachedValue::Boolean(value)),
+            CachedValueSource::Date(value) => {
+                Some(FormulaCachedValue::date(value.get()).map_err(|error| {
+                    Error::ParseError(format!("invalid Numbers formula cache: {error}"))
+                })?)
+            },
+            CachedValueSource::Duration(value) => {
+                Some(FormulaCachedValue::duration(value.get()).map_err(|error| {
+                    Error::ParseError(format!("invalid Numbers formula cache: {error}"))
+                })?)
+            },
             CachedValueSource::Text(identifier) => {
                 retained_table_text(cell_tables.strings, identifier, projection_budget)?
-                    .map_or_else(
-                        || Ok(FormulaCachedValue::Text(String::new())),
-                        |text| Ok(FormulaCachedValue::Text(text)),
-                    )
+                    .map(FormulaCachedValue::Text)
             },
             CachedValueSource::RichText(identifier) => {
                 retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
-                    .map_or_else(
-                        || Ok(FormulaCachedValue::Text(String::new())),
-                        |text| Ok(FormulaCachedValue::Text(text)),
-                    )
+                    .map(FormulaCachedValue::Text)
             },
-            CachedValueSource::Error(identifier) => {
-                let text = identifier
-                    .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
-                    .map_or("FORMULA", String::as_str);
-                Ok(FormulaCachedValue::Text(text.to_owned()))
+            CachedValueSource::Error(identifier) => match identifier {
+                None => Some(FormulaCachedValue::Text("FORMULA".to_owned())),
+                Some(id) => Some(
+                    compact_table_get(cell_tables.formula_errors, id)
+                        .map(|text| FormulaCachedValue::Text(text.to_owned()))
+                        .ok_or_else(|| {
+                            Error::InvalidFormat(format!(
+                                "Numbers formula error table has no entry {id}"
+                            ))
+                        })?,
+                ),
             },
-        }
-        .map_err(|error| Error::ParseError(format!("invalid Numbers formula cache: {error}")))?;
-        Ok(Some(cached))
+        };
+        Ok(cached)
     }
 
     /// Render a formula through the bounded, non-copying expression arena.
