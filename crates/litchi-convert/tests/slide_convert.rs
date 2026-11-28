@@ -145,6 +145,12 @@ fn compare_slide(
             left.comments, right.comments
         ));
     }
+    if left.transition && right.transition && left.effect != right.effect {
+        problems.push(format!(
+            "{context} slide {index}: effect {:?} != {:?}",
+            left.effect, right.effect
+        ));
+    }
     if left.transition != right.transition && !ok(Allowed::Transition(index)) {
         problems.push(format!(
             "{context} slide {index}: transition {} != {}",

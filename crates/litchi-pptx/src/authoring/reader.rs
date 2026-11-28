@@ -374,6 +374,18 @@ impl Reader<'_> {
                 Some(element) => self.transition(element, index)?,
                 None => None,
             };
+            if self
+                .opc
+                .get_part(name)
+                .is_ok_and(|part| contains(part.blob(), b"</p:transition></mc:Choice>"))
+            {
+                // A PowerPoint 2010+ effect; its fallback effect was read.
+                self.issue(
+                    Subject::Transitions,
+                    Effect::Approximated,
+                    Location::Slide { slide: index },
+                );
+            }
             if slide
                 .root
                 .child("timing")

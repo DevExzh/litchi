@@ -51,6 +51,8 @@ pub(crate) struct SlideSummary {
     pub(crate) comments: usize,
     /// Whether the slide has a transition effect.
     pub(crate) transition: bool,
+    /// The transition effect family, as PresentationML names it.
+    pub(crate) effect: Option<String>,
     /// Whether the slide is hidden.
     pub(crate) hidden: bool,
 }
@@ -110,6 +112,24 @@ fn ppt(bytes: &[u8]) -> DeckSummary {
             transition: slide.transition().ok().flatten().is_some_and(|transition| {
                 transition.transition_type != litchi_ppt::transition::TransitionType::None
             }),
+            effect: slide
+                .transition()
+                .ok()
+                .flatten()
+                .filter(|transition| {
+                    transition.transition_type != litchi_ppt::transition::TransitionType::None
+                })
+                .map(|transition| {
+                    let name = format!("{:?}", transition.transition_type).to_lowercase();
+                    match name.as_str() {
+                        "uncover" => "pull".to_owned(),
+                        "randombars" => "randombar".to_owned(),
+                        "checkerboard" => "checker".to_owned(),
+                        "alphafade" => "fade".to_owned(),
+                        "box" => "zoom".to_owned(),
+                        _ => name,
+                    }
+                }),
             hidden: slide.timing().is_some_and(|timing| timing.hidden),
             ..SlideSummary::default()
         };
@@ -175,6 +195,7 @@ fn pptx(bytes: &[u8]) -> DeckSummary {
                 let xml = String::from_utf8_lossy(litchi_opc::Part::blob(slide.part().part()));
                 xml.contains("<p:transition") && !xml.contains("<p:transition/>")
             },
+            effect: transition_effect(litchi_opc::Part::blob(slide.part().part())),
             hidden: slide.is_hidden().unwrap_or(false),
             ..SlideSummary::default()
         };
@@ -204,4 +225,25 @@ fn pptx(bytes: &[u8]) -> DeckSummary {
         slides.push(summary);
     }
     DeckSummary { size, slides }
+}
+
+/// The first effect element inside `p:transition`, lower-cased, skipping
+/// sounds and extensions; markup-compatibility branches take the fallback.
+fn transition_effect(xml: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(xml);
+    let start = text
+        .find("<mc:Fallback><p:transition")
+        .map(|index| index + "<mc:Fallback>".len())
+        .or_else(|| text.find("<p:transition"))?;
+    let rest = &text[start..];
+    let body = &rest[..rest.find("</p:transition>")?];
+    body.match_indices("<p:")
+        .map(|(index, _)| {
+            body[index + 3..]
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or_default()
+                .to_lowercase()
+        })
+        .find(|name| !matches!(name.as_str(), "sndac" | "extlst" | "transition" | ""))
 }
