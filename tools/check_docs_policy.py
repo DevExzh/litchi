@@ -4,15 +4,23 @@
 The checks run over tracked files only (`git ls-files`), skipping vendored
 code, test data and upstream checkouts:
 
-- readme: the root `README.md` and each `crates/<name>/README.md` stay
-  concise: at most one fenced code block, which must be an install snippet,
-  and at most a fixed number of lines.
+- readme: every tracked `README.md`. The root and `crates/<name>/README.md`
+  stay concise: at most one fenced code block, an install snippet, and a
+  line budget. A fuzz package's README lists its targets in plain language
+  with one generic `cargo fuzz run` block and names no internal API. A
+  `docs/` index has no code. Any other README is refused: fixture and asset
+  notes are `PROVENANCE.md` files.
 - matrix: `FEATURE_MATRIX.md` tables have only a feature column and status
   columns (`Status`, `Read`, `Write`); the index also links matrices.
 - links: relative links in Markdown point to a tracked file or directory,
-  and `#anchor` fragments to a heading of the linked Markdown file.
+  `#anchor` fragments to a heading of the linked Markdown file, and links to
+  this repository's host (`https://github.com/DevExzh/litchi/blob/main/...`)
+  to a path that exists in the tree.
 - records: no internal record, design or milestone citation (`ADR 0034`,
-  `design §12`, `record 0351`, `wave 3`, ...) in any tracked text file.
+  `design §12`, a bare `§13`, `record 0351`, `wave 3`, `Phase 2 (P1)`, ...)
+  in any tracked text file, also when wrapped across a line break.
+- guide: every page of `docs/guide/` and `docs/getting-started.md` is
+  included by the facade's doc-test module, so its examples are compiled.
 - trees: nothing is tracked under `docs/adr`, `docs/performance`,
   `docs/report` or `docs/unified-ops`.
 
@@ -51,6 +59,7 @@ FORBIDDEN_TREES = ("docs/adr", "docs/performance", "docs/report", "docs/unified-
 
 ROOT_README_MAX_LINES = 120
 CRATE_README_MAX_LINES = 40
+FUZZ_README_MAX_LINES = 80
 INSTALL_LANGUAGES = frozenset({"toml", "sh", "shell", "bash", "console"})
 
 MATRIX_FEATURE_COLUMNS = frozenset({"Feature"})
@@ -59,20 +68,41 @@ MATRIX_INDEX = "docs/FEATURE_MATRIX.md"
 MATRIX_INDEX_COLUMNS = frozenset({"Crate", "Format", "Matrix"})
 
 #: Internal record, design and milestone citations (AGENTS.md "No internal
-#: record numbers"). Specification citations and file-format record numbers
-#: (`BIFF record 0x0809`) do not match.
+#: record numbers"). Lines are matched together with the next line, with that
+#: line's comment marker removed, so a citation wrapped across a line break is
+#: still found. Specification citations and file-format record numbers
+#: (`BIFF record 0x0809`) do not match, nor do the OfficeCLI priority-tier
+#: data values (`P0`, `v1`, `P1`, `P2`, `deferred-P1`, `deferred-P2`).
 RECORD_PATTERNS = (
-    ("ADR number", re.compile(r"\bADR[ -]?\d{4}\b")),
+    ("ADR number", re.compile(r"\bADR[ -]?\d{4}\b", re.I)),
     ("ADR path", re.compile(r"docs/adr\b")),
-    ("design section", re.compile(r"\bdesign §")),
+    ("design section", re.compile(r"\bdesign\s*(?:§|section\s+\d)", re.I)),
+    ("design record", re.compile(r"\bdesign\s+(?:record|note|document|consensus)\b", re.I)),
     ("design document", re.compile(r"UNIFIED_OPS_API_DESIGN")),
     ("record number", re.compile(r"\brecord[ -]0\d{3}\b")),
     ("change number", re.compile(r"\bchange-\d{4}\b")),
-    ("wave number", re.compile(r"\b[Ww]ave \d+\b")),
+    ("wave number", re.compile(r"\bwave \d+\b", re.I)),
     ("owner decision", re.compile(r"\bowner(?:'s)?[ -](?:decision|approved|approval)\b", re.I)),
     ("milestone id", re.compile(r"\bM\d+ R\d+[a-z]?\b")),
-    ("priority label", re.compile(r"\bP[0-3] (?:set|scope)\b")),
+    ("milestone label", re.compile(r"\bphase[- ]?\d+\s*\(P\d\)|\bP[0-3] (?:set|scope|milestone)\b", re.I)),
 )
+
+#: A bare single-level section reference (`§13`) that no specification name
+#: precedes: a citation of a design document's section.
+BARE_SECTION = re.compile(r"(?<![\w§])§\s?\d+(?![.\d\w])")
+SPECIFICATION = re.compile(
+    r"ECMA|\[?MS-[A-Z]|ISO|IEC|ODF|OpenDocument|OpenFormula|MathML|XML|RFC|Part \d|"
+    r"[Ss]pecification|spec\b|[Cc]lause|W3C|XSD|OASIS|Unicode|EMF|WMF|PICT|CommonMark|GFM"
+)
+COMMENT_MARKER = re.compile(r"^\s*(?://[/!]?|#+|\*+|--|;+|<!--)?\s*")
+
+#: A link into this repository on its host, checked against the tree offline.
+REPOSITORY_URL = re.compile(r"^https://github\.com/DevExzh/litchi/(?:blob|tree)/main/(\S*)$")
+
+#: The doc-test module that compiles the guide's examples, and the pages it
+#: must include.
+GUIDE_HARNESS = "crates/litchi/src/lib.rs"
+GUIDE_PAGES = re.compile(r"^docs/(?:getting-started\.md|guide/(?!README\.md$)[^/]+\.md)$")
 
 FENCE = re.compile(r"^\s*(```+|~~~+)\s*([^\s`]*)")
 INLINE_LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -171,9 +201,18 @@ def is_link_checked(name: str) -> bool:
     return True
 
 
-def is_policy_readme(name: str) -> bool:
+def readme_kind(name: str) -> str | None:
+    """The README rule set a tracked `README.md` falls under, or None."""
     parts = name.split("/")
-    return name == "README.md" or (len(parts) == 3 and parts[0] == "crates" and parts[2] == "README.md")
+    if parts[-1] != "README.md":
+        return None
+    if name == "README.md" or (len(parts) == 3 and parts[0] == "crates"):
+        return "product"
+    if len(parts) == 4 and parts[0] == "crates" and parts[2] == "fuzz":
+        return "fuzz"
+    if parts[0] == "docs":
+        return "docs"
+    return "other"
 
 
 def is_install_snippet(language: str, body: str) -> bool:
@@ -185,6 +224,24 @@ def is_install_snippet(language: str, body: str) -> bool:
 
 
 def check_readme(name: str, text: str) -> list[Finding]:
+    kind = readme_kind(name)
+    if kind == "fuzz":
+        return check_fuzz_readme(name, text)
+    if kind == "docs":
+        return [
+            Finding("readme", name, line, "code block in a documentation index")
+            for line, _, _ in code_blocks(text)
+        ]
+    if kind == "other":
+        return [
+            Finding(
+                "readme",
+                name,
+                0,
+                "README outside a crate root, a fuzz package or docs/; fixture and asset "
+                "notes carry provenance only and are named PROVENANCE.md",
+            )
+        ]
     findings: list[Finding] = []
     budget = ROOT_README_MAX_LINES if name == "README.md" else CRATE_README_MAX_LINES
     count = len(text.splitlines())
@@ -205,6 +262,33 @@ def check_readme(name: str, text: str) -> list[Finding]:
                 "usage examples belong in docs/",
             )
         )
+    return findings
+
+
+#: Inline code in a fuzz README that names an internal API or type.
+API_NAME = re.compile(r"::|\(|\b[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*\b")
+
+
+def check_fuzz_readme(name: str, text: str) -> list[Finding]:
+    """A fuzz README lists targets in plain language and one generic run command."""
+    findings: list[Finding] = []
+    count = len(text.splitlines())
+    if count > FUZZ_README_MAX_LINES:
+        findings.append(
+            Finding("readme", name, 0, f"{count} lines; a fuzz README stays within {FUZZ_README_MAX_LINES} lines")
+        )
+    for index, (line, language, body) in enumerate(code_blocks(text)):
+        if index == 0 and language in INSTALL_LANGUAGES and re.search(r"\bfuzz run\b", body):
+            continue
+        findings.append(
+            Finding("readme", name, line, "a fuzz README has one code block: the generic `cargo fuzz run` command")
+        )
+    for number, line in enumerate(text.splitlines(), 1):
+        for code in re.findall(r"`([^`]+)`", line):
+            if API_NAME.search(code):
+                findings.append(
+                    Finding("readme", name, number, f"internal API name {code!r}; describe it in plain words")
+                )
     return findings
 
 
@@ -275,6 +359,12 @@ def check_links(name: str, text: str, tracked: set[str], directories: set[str], 
     findings: list[Finding] = []
     base = Path(name).parent
     for line, target in link_targets(text):
+        own = REPOSITORY_URL.match(target)
+        if own:
+            path = own.group(1).split("#", 1)[0].rstrip("/")
+            if path and path not in tracked and path not in directories:
+                findings.append(Finding("links", name, line, f"repository URL to a missing path {target!r}"))
+            continue
         if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) or target.startswith("//"):
             continue
         path_part, _, fragment = target.partition("#")
@@ -307,20 +397,53 @@ def check_links(name: str, text: str, tracked: set[str], directories: set[str], 
 
 def check_records(name: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        found = len(findings)
+        head = line.rstrip()
+        following = COMMENT_MARKER.sub("", lines[index + 1], count=1) if index + 1 < len(lines) else ""
+        joined = f"{head} {following}"
         for label, pattern in RECORD_PATTERNS:
-            match = pattern.search(line)
+            match = next((m for m in pattern.finditer(joined) if m.start() < len(head)), None)
             if match:
                 findings.append(
                     Finding(
                         "records",
                         name,
-                        number,
-                        f"internal {label} {match.group(0)!r}; state the reason instead of "
-                        "where it was decided",
+                        index + 1,
+                        f"internal {label} {' '.join(match.group(0).split())!r}; state the reason "
+                        "instead of where it was decided",
+                    )
+                )
+        for match in BARE_SECTION.finditer(head) if len(findings) == found else ():
+            context = " ".join(lines[max(0, index - 3) : index]) + " " + head[: match.start()]
+            if not SPECIFICATION.search(context[-300:]):
+                findings.append(
+                    Finding(
+                        "records",
+                        name,
+                        index + 1,
+                        f"bare section reference {match.group(0)!r}; name the specification or "
+                        "state the reason",
                     )
                 )
     return findings
+
+
+def check_guide(files: list[str], root: Path) -> list[Finding]:
+    """Every guide page is included by the facade's doc-test module."""
+    harness = read_text(root, GUIDE_HARNESS) or ""
+    included = set(re.findall(r'include_str!\("\.\./\.\./\.\./([^"]+)"\)', harness))
+    return [
+        Finding(
+            "guide",
+            name,
+            0,
+            f"guide page not compiled: add it to the `user_guide` module in {GUIDE_HARNESS}",
+        )
+        for name in files
+        if GUIDE_PAGES.match(name) and name not in included
+    ]
 
 
 def check_trees(files: list[str]) -> list[Finding]:
@@ -331,7 +454,7 @@ def check_trees(files: list[str]) -> list[Finding]:
     ]
 
 
-CHECKS = ("readme", "matrix", "links", "records", "trees")
+CHECKS = ("readme", "matrix", "links", "records", "trees", "guide")
 
 
 def run(root: Path = ROOT, only: tuple[str, ...] = CHECKS, files: list[str] | None = None) -> list[Finding]:
@@ -346,6 +469,8 @@ def run(root: Path = ROOT, only: tuple[str, ...] = CHECKS, files: list[str] | No
     findings: list[Finding] = []
     if "trees" in only:
         findings.extend(check_trees(names))
+    if "guide" in only:
+        findings.extend(check_guide(names, root))
     for name in names:
         is_markdown = name.endswith(".md")
         wants_records = "records" in only and name not in RECORD_EXEMPT
@@ -354,7 +479,7 @@ def run(root: Path = ROOT, only: tuple[str, ...] = CHECKS, files: list[str] | No
         text = read_text(root, name)
         if text is None:
             continue
-        if is_markdown and "readme" in only and is_policy_readme(name):
+        if is_markdown and "readme" in only and readme_kind(name):
             findings.extend(check_readme(name, text))
         if is_markdown and "matrix" in only and name.endswith("FEATURE_MATRIX.md"):
             findings.extend(check_matrix(name, text))

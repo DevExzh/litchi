@@ -64,9 +64,26 @@ class ReadmeTests(unittest.TestCase):
         root = "# x\n" + "line\n" * (policy.CRATE_README_MAX_LINES + 1)
         self.assertEqual(self.check({"README.md": root}), [])
 
-    def test_nested_readmes_are_not_crate_readmes(self) -> None:
-        text = "# fuzz\n\n```sh\ncargo fuzz run a\n```\n\n```sh\ncargo fuzz run b\n```\n"
+    def test_a_fuzz_readme_lists_targets_and_one_run_command(self) -> None:
+        text = "# a fuzzing\n\n| Target | Purpose |\n|---|---|\n| `parse_a` | Reads bytes. |\n\n" \
+            "```sh\ncargo +nightly fuzz run parse_a\n```\n"
         self.assertEqual(self.check({"crates/a/fuzz/README.md": text}), [])
+
+    def test_a_fuzz_readme_with_two_blocks_or_api_names_fails(self) -> None:
+        text = "# a\n\n```sh\ncargo fuzz run a\n```\n\n```sh\ncargo fuzz run b\n```\n"
+        self.assertEqual(self.check({"crates/a/fuzz/README.md": text}), ["readme:crates/a/fuzz/README.md:7"])
+        for code in ("`litchi::open_bytes`", "`PathArg`", "`parse()`"):
+            text = f"# a\n\nFeeds {code}.\n"
+            self.assertEqual(self.check({"crates/a/fuzz/README.md": text}), ["readme:crates/a/fuzz/README.md:3"], code)
+
+    def test_fixture_and_asset_readmes_must_be_provenance_files(self) -> None:
+        for name in ("crates/a/tests/data/README.md", "crates/a/assets/README.md", "crates/a/fuzz/corpus/x/README.md"):
+            self.assertEqual(self.check({name: "# x\n"}), [f"readme:{name}:0"])
+        self.assertEqual(self.check({"crates/a/tests/data/PROVENANCE.md": "# x\n"}), [])
+
+    def test_docs_indexes_have_no_code(self) -> None:
+        self.assertEqual(self.check({"docs/guide/README.md": "# g\n\n- [a](a.md)\n"}), [])
+        self.assertEqual(self.check({"docs/README.md": "# d\n\n```sh\nls\n```\n"}), ["readme:docs/README.md:3"])
 
 
 class MatrixTests(unittest.TestCase):
@@ -125,6 +142,15 @@ class LinkTests(unittest.TestCase):
             ["links:docs/a.md:3", "links:docs/a.md:4", "links:docs/a.md:5"],
         )
 
+    def test_repository_urls_are_checked_against_the_tree(self) -> None:
+        base = "https://github.com/DevExzh/litchi"
+        files = {
+            "crates/a/README.md": f"[d]({base}/blob/main/docs/b.md) [t]({base}/tree/main/crates) "
+            f"[gone]({base}/blob/main/docs/gone.md) [home]({base})\n",
+            "docs/b.md": "# B\n",
+        }
+        self.assertEqual(self.check(files), ["links:crates/a/README.md:1"])
+
     def test_links_in_code_are_ignored(self) -> None:
         files = {"a.md": "`[x](missing.md)`\n\n```md\n[y](missing.md)\n```\n"}
         self.assertEqual(self.check(files), [])
@@ -163,6 +189,29 @@ class RecordTests(unittest.TestCase):
             ],
         )
 
+    def test_citations_wrapped_across_lines_and_any_case_fail(self) -> None:
+        files = {
+            "a.rs": "/// refused for a signed package (ADR\n/// 0006): remove it.\n",
+            "b.py": '"""Design §13 binds the formats."""\n',
+            "c.rs": "// closed by the design record.\n// used by the design note.\n",
+            "d.rs": "//! Phase-2 (P1) leniency tests.\n// beyond the P0 set\n",
+            "e.json": '{"basis": "§13 P0: basic CRUD"}\n',
+        }
+        self.assertEqual(
+            sorted(self.check(files)),
+            ["records:a.rs:1", "records:b.py:1", "records:c.rs:1", "records:c.rs:2",
+             "records:d.rs:1", "records:d.rs:2", "records:e.json:1"],
+        )
+
+    def test_priority_tier_data_values_and_spec_sections_pass(self) -> None:
+        files = {
+            "a.json": '{"tier": "P0", "disposition": "deferred-P1", "basis": "priority P2: pivots"}\n',
+            "b.rs": "// The ODF specification: §2 (Documents), §3 (Metadata).\n"
+                    "// OpenFormula §6.3.11 omission rules; ECMA-376 Part 2 §9 applies.\n",
+            "c.rs": "// Phase 1: decompress every part.\n",
+        }
+        self.assertEqual(self.check(files), [])
+
     def test_specification_and_format_record_numbers_pass(self) -> None:
         files = {"a.rs": "// BIFF record 0x0809, [MS-XLS] 2.4.21, ECMA-376 §17.3\n"}
         self.assertEqual(self.check(files), [])
@@ -179,6 +228,30 @@ class TreeTests(unittest.TestCase):
             self.assertEqual(messages(repo.run("trees")), ["trees:docs/adr/0001-x.md:0"])
         finally:
             repo.close()
+
+
+class GuideTests(unittest.TestCase):
+    def test_every_guide_page_is_compiled(self) -> None:
+        harness = 'mod g {\n    #[doc = include_str!("../../../docs/guide/a.md")]\n    mod a {}\n}\n'
+        repo = RepositoryFixture({
+            "crates/litchi/src/lib.rs": harness,
+            "docs/guide/a.md": "# A\n",
+            "docs/guide/b.md": "# B\n",
+            "docs/guide/README.md": "# Guide\n",
+            "docs/getting-started.md": "# Start\n",
+        })
+        try:
+            self.assertEqual(
+                messages(repo.run("guide")),
+                ["guide:docs/getting-started.md:0", "guide:docs/guide/b.md:0"],
+            )
+        finally:
+            repo.close()
+
+
+class WholeRepositoryTests(unittest.TestCase):
+    def test_the_repository_has_no_findings(self) -> None:
+        self.assertEqual([str(finding) for finding in policy.run()], [])
 
 
 class CommandLineTests(unittest.TestCase):
