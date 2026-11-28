@@ -42,3 +42,8 @@ jobs:
         run: >-
           cargo bench -p litchi-bench --bench matched_docx --
           --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
+
+      - name: Run the matched XLSX smoke benchmark
+        run: >-
+          cargo bench -p litchi-bench --bench matched_xlsx --
+          --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
