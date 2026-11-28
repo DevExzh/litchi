@@ -741,7 +741,7 @@ fn annotated_outline_and_stats_views() {
     let html = super::views::view_to(docx, Mode::Html, &Options::default(), &mut String::new());
     assert_eq!(html.unwrap_err().code(), Code::UnsupportedCapability);
     let range = Options {
-        columns: Some(vec![0]),
+        columns: Some(vec![crate::view::Column::from_index(0).unwrap()]),
         ..Options::default()
     };
     assert_eq!(

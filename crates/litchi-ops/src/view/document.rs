@@ -1,12 +1,24 @@
-//! The word-processing family view, ported from the facade's
-//! `document::Document` reads.
+//! The word-processing family view, [`DocumentView`], and the elements it
+//! returns: [`Paragraph`], [`Run`], [`Table`], [`Row`], [`Cell`],
+//! [`CellMerge`] and [`DocumentElement`].
+
+mod cell_merge;
+mod element;
+mod paragraph;
+mod run;
+mod table;
+
+pub use cell_merge::CellMerge;
+pub use element::DocumentElement;
+pub use paragraph::Paragraph;
+pub use run::Run;
+pub use table::{Cell, Row, Table};
 
 use litchi_core::FileFormat;
 
-#[cfg(any(feature = "docx", feature = "odt"))]
+#[cfg(any(feature = "docx", feature = "odt", feature = "pages"))]
 use crate::Error;
 use crate::Result;
-use crate::compat::word::{DocumentElement, Paragraph, Table};
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;
 #[cfg(feature = "docx")]
@@ -17,14 +29,20 @@ use crate::format::odt::{Odt, OdtOwner};
 use crate::format::rtf::Rtf;
 
 /// The word-processing view of a [`File`](crate::File): paragraphs, tables
-/// and the ordered elements of DOC, DOCX, RTF and ODT documents.
+/// and the ordered elements of DOC, DOCX, RTF, ODT (with OTH and ODM) and
+/// Pages documents.
 ///
-/// [`File::document`](crate::File::document) returns it. Reads keep the
-/// facade's per-format behavior: DOCX and ODT select single paragraphs
+/// [`File::document`](crate::File::document) returns it. Reads keep each
+/// format's behavior: DOCX and ODT select single paragraphs
 /// through their owners, so a source-backed document reads only what it is
 /// asked for and reports a source changed after open as
 /// [`Code::IoError`](crate::Code::IoError); DOC and RTF project all
 /// paragraphs, as their readers do.
+///
+/// A Pages document's paragraphs are the lines of its sections' body text,
+/// section by section, with the anchor characters of inline objects
+/// removed: the same paragraphs `/body/p[N]` addresses. Its tables are the
+/// body tables, read through the leaf's cell reader.
 ///
 /// ```no_run
 /// # fn main() -> litchi_ops::Result<()> {
@@ -54,6 +72,59 @@ pub(crate) enum Inner<'a> {
     Rtf(&'a Rtf),
     #[cfg(feature = "odt")]
     Odt(&'a Odt),
+    #[cfg(feature = "pages")]
+    Pages {
+        /// The unified handle: its paragraph cache, and Markdown output.
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_pages::Package,
+    },
+}
+
+/// Type a Pages leaf failure.
+#[cfg(feature = "pages")]
+fn pages_error(error: crate::format::iwork::LeafError) -> Error {
+    crate::format::iwork::leaf_error(error, FileFormat::Pages)
+}
+
+/// The visible text of every Pages body paragraph, section by section,
+/// built once per handle.
+#[cfg(feature = "pages")]
+fn pages_paragraphs<'a>(
+    handle: &'a crate::format::iwork::Iwork,
+    package: &litchi_pages::Package,
+) -> &'a [String] {
+    use crate::format::iwork::pages::{section_text, visible};
+
+    handle.paragraph_texts(|| {
+        let mut paragraphs = Vec::new();
+        for index in 0..package.sections().len() {
+            let text = section_text(package, index);
+            paragraphs.extend(text.split('\n').map(|line| visible(line).0));
+        }
+        paragraphs.into_boxed_slice()
+    })
+}
+
+/// Every Pages body table with its values, in catalog order: the tables
+/// `/body/tbl[N]` addresses.
+#[cfg(feature = "pages")]
+fn pages_tables(package: &litchi_pages::Package) -> Result<Vec<Table>> {
+    use crate::format::iwork::LeafError;
+
+    // The leaf returns an empty catalog for a valid body-less or tableless
+    // root. Every catalog error describes malformed rooted content or a
+    // caller-selected resource failure and must reach the family view.
+    let catalog = package
+        .body_tables()
+        .map_err(|error| pages_error(LeafError::PagesTableCatalog(error)))?;
+    (0..catalog.len())
+        .map(|index| {
+            package
+                .body_table_cells(litchi_pages::BodyTableSelector::index(index))
+                .map(|table| Table::Pages(Box::new(table)))
+                .map_err(|error| pages_error(LeafError::PagesTableCells(error)))
+        })
+        .collect()
 }
 
 /// Type an ODT element read: the ODT leaf reports `litchi_core::Error`.
@@ -167,6 +238,14 @@ impl<'a> DocumentView<'a> {
         Self(Inner::Odt(handle))
     }
 
+    #[cfg(feature = "pages")]
+    pub(crate) fn pages(
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_pages::Package,
+    ) -> Self {
+        Self(Inner::Pages { handle, package })
+    }
+
     /// The handle this view reads.
     #[cfg_attr(
         not(feature = "markdown"),
@@ -188,6 +267,8 @@ impl<'a> DocumentView<'a> {
             Inner::Rtf(_) => FileFormat::Rtf,
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.format(),
+            #[cfg(feature = "pages")]
+            Inner::Pages { .. } => FileFormat::Pages,
         }
     }
 
@@ -220,6 +301,8 @@ impl<'a> DocumentView<'a> {
             Inner::Rtf(rtf) => Ok(rtf.document().paragraph_count()),
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.paragraph_count(),
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package).len()),
         }
     }
 
@@ -286,6 +369,10 @@ impl<'a> DocumentView<'a> {
                     }))
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, package } => {
+                Ok(pages_paragraphs(handle, package).get(index).cloned())
+            },
         }
     }
 
@@ -339,6 +426,11 @@ impl<'a> DocumentView<'a> {
                         .map(|paragraph| paragraph.map(Paragraph::Odt)),
                 ),
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+                .get(index)
+                .cloned()
+                .map(Paragraph::Pages)),
         }
     }
 
@@ -408,6 +500,12 @@ impl<'a> DocumentView<'a> {
                     Ok(projected)
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+                .iter()
+                .cloned()
+                .map(Paragraph::Pages)
+                .collect()),
         }
     }
 
@@ -480,13 +578,16 @@ impl<'a> DocumentView<'a> {
                     Ok(projected)
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => pages_tables(package),
         }
     }
 
     /// Every paragraph and table for sequential processing such as Markdown
-    /// conversion. DOC and DOCX retain document order; RTF exposes its separate
-    /// catalogs as paragraphs followed by tables (the `table-order` capability
-    /// gap).
+    /// conversion. DOC, DOCX and ODT retain document order; RTF exposes its
+    /// separate catalogs as paragraphs followed by tables (the `table-order`
+    /// capability gap), and so does Pages, whose body tables are anchored
+    /// objects the paragraph text does not place.
     ///
     /// DOCX section properties are skipped; any other unmodeled DOCX body
     /// block is refused rather than dropped. ODT headings become paragraphs;
@@ -545,6 +646,22 @@ impl<'a> DocumentView<'a> {
                 .collect()),
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt_elements(odt),
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, package } => {
+                let tables = pages_tables(package)?;
+                Ok(pages_paragraphs(handle, package)
+                    .iter()
+                    .cloned()
+                    .map(|paragraph| {
+                        DocumentElement::Paragraph(Box::new(Paragraph::Pages(paragraph)))
+                    })
+                    .chain(
+                        tables
+                            .into_iter()
+                            .map(|table| DocumentElement::Table(Box::new(table))),
+                    )
+                    .collect())
+            },
         }
     }
 }

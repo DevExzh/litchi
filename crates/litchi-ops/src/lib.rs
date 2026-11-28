@@ -38,7 +38,7 @@
 //! # Markdown
 //!
 //! With the `markdown` feature, [`File`], its document and presentation
-//! views and the [`compat`] element wrappers implement
+//! views and the document elements of `view::document` implement
 //! `litchi_markdown::ToMarkdown`, reporting this crate's typed [`Error`].
 //!
 //! ```no_run
@@ -56,9 +56,11 @@
 //!
 //! - Documents (DOC, DOCX, RTF, ODT) convert paragraph by paragraph and
 //!   table by table, in document order; DOCX adds hyperlinks, embedded
-//!   images, footnotes and endnotes from its package.
-//! - Presentations (PPT, PPTX, ODP) convert to one `# Slide N` section per
-//!   slide, separated by thematic breaks.
+//!   images, footnotes and endnotes from its package. A Pages document
+//!   converts its body paragraphs and refuses body tables, which the
+//!   paragraph text does not place.
+//! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
+//!   section per slide, separated by thematic breaks.
 //! - Workbooks are refused with [`Code::UnsupportedCapability`].
 //! - A [`File::Locked`] is refused with [`Code::DocumentProtected`]; a
 //!   [`File::Signed`] converts the file it wraps.
@@ -85,20 +87,11 @@
 //! publication through [`File::save`], [`File::save_as`], [`File::to_bytes`]
 //! and [`File::write_to`]. [`create`] starts a new file. Coverage differs per
 //! element and format; [`File::capabilities`] reports the supported verbs and
-//! properties and the typed gaps of each handle. The element wrappers in
-//! [`compat`] are retained for the facade's family views.
+//! properties and the typed gaps of each handle. The family views of
+//! [`view`] read a whole document, presentation or workbook as typed
+//! paragraphs, tables, slides and worksheets.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
-
-// `iwork-adapter` is the shared umbrella of the iWork features; on its own it
-// selects no iWork format and the adapter has nothing to dispatch to.
-#[cfg(all(
-    feature = "iwork-adapter",
-    not(any(feature = "pages", feature = "keynote", feature = "numbers"))
-))]
-compile_error!(
-    "the `iwork-adapter` feature is internal: enable `pages`, `keynote` or `numbers` instead"
-);
 
 pub mod batch;
 #[cfg(all(
@@ -107,13 +100,11 @@ pub mod batch;
 ))]
 pub mod calc;
 pub mod capabilities;
-pub mod compat;
 mod create;
 pub mod error;
 mod file;
 mod find;
 pub mod format;
-mod handler;
 pub mod import;
 mod locked;
 #[cfg(feature = "markdown")]
@@ -203,11 +194,11 @@ pub use signed::{SignatureOrigin, Signed};
 pub use target::{IntoTarget, TargetArg};
 pub use tolerance::ToleranceReport;
 pub use transaction::EditOptions;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub use view::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub use view::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub use view::WorkbookView;
 
 /// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted

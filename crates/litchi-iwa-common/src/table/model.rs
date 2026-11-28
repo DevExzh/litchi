@@ -4,6 +4,7 @@
 //! and bounded views contain no native archive identifiers or producer state.
 
 use super::cell::value::Value;
+use crate::formula::FormulaCachedValue;
 use std::fmt;
 
 /// Compact grid coordinates used by the shared model API.
@@ -149,13 +150,28 @@ impl Dimensions {
 pub struct Cell {
     position: At,
     value: Value,
+    formula_cache: Option<FormulaCachedValue>,
 }
 
 impl Cell {
     /// Creates a cell record.
     #[must_use]
     pub const fn new(position: At, value: Value) -> Self {
-        Self { position, value }
+        Self {
+            position,
+            value,
+            formula_cache: None,
+        }
+    }
+
+    /// Creates a formula cell with its typed display cache.
+    #[must_use]
+    pub const fn with_formula_cache(position: At, value: Value, cache: FormulaCachedValue) -> Self {
+        Self {
+            position,
+            value,
+            formula_cache: Some(cache),
+        }
     }
 
     /// Returns the cell coordinate.
@@ -168,6 +184,12 @@ impl Cell {
     #[must_use]
     pub const fn value(&self) -> &Value {
         &self.value
+    }
+
+    /// Borrows the typed display cache stored beside a formula, when present.
+    #[must_use]
+    pub const fn formula_cache(&self) -> Option<&FormulaCachedValue> {
+        self.formula_cache.as_ref()
     }
 
     /// Returns the owned value.
@@ -484,6 +506,15 @@ impl Table {
             View::Stored(value) => Some(value),
             View::Missing | View::Covered => None,
         }
+    }
+
+    /// Borrows the typed display cache stored beside a formula, when present.
+    #[must_use]
+    pub fn formula_cache(&self, position: At) -> Option<&FormulaCachedValue> {
+        self.cells
+            .binary_search_by_key(&position, Cell::position)
+            .ok()
+            .and_then(|index| self.cells[index].formula_cache())
     }
 
     /// Looks up a materialized value by a checked A1 selector.
@@ -813,10 +844,14 @@ impl Builder {
             Some(last) if position == last => {
                 if let Some(cell) = self.cells.last_mut() {
                     cell.value = value;
+                    cell.formula_cache = None;
                 }
             },
             _ => match self.cells.binary_search_by_key(&position, Cell::position) {
-                Ok(index) => self.cells[index].value = value,
+                Ok(index) => {
+                    self.cells[index].value = value;
+                    self.cells[index].formula_cache = None;
+                },
                 Err(index) => {
                     if let Err(_allocation) = self.cells.try_reserve(1) {
                         return Err(InsertError::new(
@@ -831,6 +866,34 @@ impl Builder {
                 },
             },
         }
+        Ok(())
+    }
+
+    /// Sets a typed display cache on an existing formula cell.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::OutOfBounds`] when the coordinate is outside the
+    /// table or [`Error::InvalidRange`] when no materialized cell exists.
+    pub fn set_formula_cache(&mut self, position: At, cache: FormulaCachedValue) -> Result<()> {
+        if !self.dimensions.contains(position) {
+            return Err(Error::OutOfBounds {
+                position,
+                dimensions: self.dimensions,
+            });
+        }
+        if !self.sorted {
+            self.cells.sort_unstable_by_key(Cell::position);
+            self.sorted = true;
+        }
+        let index = self
+            .cells
+            .binary_search_by_key(&position, Cell::position)
+            .map_err(|_| Error::InvalidRange {
+                start: position,
+                end: position,
+            })?;
+        self.cells[index].formula_cache = Some(cache);
         Ok(())
     }
 

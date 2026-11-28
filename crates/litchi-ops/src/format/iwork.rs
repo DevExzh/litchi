@@ -116,6 +116,14 @@ struct State {
     /// building the tree.
     #[cfg(feature = "pages")]
     paragraph_starts: OnceLock<Box<[usize]>>,
+    /// The visible text of every Pages body paragraph, built on the first
+    /// read of the document view.
+    #[cfg(feature = "pages")]
+    paragraph_texts: OnceLock<Box<[String]>>,
+    /// The worksheets a Numbers workbook lends through the workbook view,
+    /// mapped from its sheets and tables on their first use.
+    #[cfg(feature = "numbers")]
+    worksheets: OnceLock<crate::view::sheet::numbers::Catalog>,
     origin: Option<Arc<Path>>,
 }
 
@@ -218,7 +226,7 @@ impl Owner {
     fn tree(&self) -> Result<(Tree, Box<[Part]>)> {
         match self {
             #[cfg(feature = "pages")]
-            Self::Pages(package) => Ok(pages::build(package)),
+            Self::Pages(package) => pages::build(package),
             #[cfg(feature = "keynote")]
             Self::Keynote(package) => keynote::build(package),
             #[cfg(feature = "numbers")]
@@ -369,6 +377,10 @@ impl Iwork {
             full: OnceLock::new(),
             #[cfg(feature = "pages")]
             paragraph_starts: OnceLock::new(),
+            #[cfg(feature = "pages")]
+            paragraph_texts: OnceLock::new(),
+            #[cfg(feature = "numbers")]
+            worksheets: OnceLock::new(),
             origin,
         }))
     }
@@ -377,6 +389,12 @@ impl Iwork {
     #[cfg(feature = "pages")]
     pub(crate) fn paragraph_starts(&self, build: impl FnOnce() -> Box<[usize]>) -> &[usize] {
         self.0.paragraph_starts.get_or_init(build)
+    }
+
+    /// The Pages paragraph texts, computed by `build` on the first call.
+    #[cfg(feature = "pages")]
+    pub(crate) fn paragraph_texts(&self, build: impl FnOnce() -> Box<[String]>) -> &[String] {
+        self.0.paragraph_texts.get_or_init(build)
     }
 
     /// The same file, saving to `origin`. Called on a handle the open route
@@ -438,6 +456,23 @@ impl Iwork {
             #[allow(unreachable_patterns, reason = "the owner arms depend on features")]
             _ => None,
         }
+    }
+
+    /// The retained Numbers package and the worksheets the workbook view
+    /// maps from it, when this is a Numbers workbook.
+    #[cfg(feature = "numbers")]
+    pub(crate) fn numbers_worksheets(
+        &self,
+    ) -> Option<(
+        &litchi_numbers::Package,
+        &crate::view::sheet::numbers::Catalog,
+    )> {
+        let package = self.numbers()?;
+        let catalog = self
+            .0
+            .worksheets
+            .get_or_init(|| crate::view::sheet::numbers::Catalog::build(package));
+        Some((package, catalog))
     }
 
     fn built(&self) -> &Built {
@@ -526,7 +561,7 @@ impl Iwork {
             Owner::Pages(package) => {
                 self.0
                     .full
-                    .get_or_init(|| Built::new(Ok(pages::build_full(package))));
+                    .get_or_init(|| Built::new(pages::build_full(package)));
             },
             #[allow(
                 unreachable_patterns,
