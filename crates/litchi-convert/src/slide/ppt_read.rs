@@ -14,6 +14,9 @@ use litchi_ppt::text_run::{
     ParagraphAlignment, ParagraphRunFormatting, TextRunExtractor, TextRunFormatting,
 };
 use litchi_ppt::{Presentation, Record, RecordType};
+use litchi_pptx::animations::{
+    Direction as PptxDirection, Effect as PptxEffect, EffectInstance, Sequence, Trigger,
+};
 
 use super::model::{
     Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, Color, ColorScheme, Comment, Crop,
@@ -42,6 +45,117 @@ pub(super) fn master_to_emu(value: i64) -> i64 {
 
 fn read_error(error: litchi_ppt::Error) -> Error {
     Error::read(FileFormat::Ppt, error)
+}
+
+fn legacy_animation_effect(
+    effect: litchi_ppt::animation::LegacyAnimationEffect,
+) -> Option<PptxEffect> {
+    use litchi_ppt::animation::LegacyAnimationEffect as Legacy;
+    Some(match effect {
+        Legacy::Fade => PptxEffect::Fade,
+        Legacy::Wipe => PptxEffect::Wipe,
+        Legacy::Cut => PptxEffect::Appear,
+        Legacy::Dissolve => PptxEffect::Fade,
+        Legacy::Blinds => PptxEffect::Split,
+        Legacy::Checker => PptxEffect::Split,
+        Legacy::Cover => PptxEffect::FlyIn,
+        Legacy::Pull => PptxEffect::FlyIn,
+        Legacy::RandomBars => PptxEffect::Wipe,
+        Legacy::Strips => PptxEffect::Wipe,
+        Legacy::Zoom => PptxEffect::Zoom,
+        Legacy::Fly => PptxEffect::FlyIn,
+        Legacy::Split => PptxEffect::Split,
+        Legacy::Diamond => PptxEffect::Split,
+        Legacy::Plus => PptxEffect::Split,
+        Legacy::Wedge => PptxEffect::Wipe,
+        Legacy::Wheel => PptxEffect::Wipe,
+        Legacy::Circle => PptxEffect::Wipe,
+        Legacy::Random | Legacy::Flash => return None,
+    })
+}
+
+fn legacy_animation_direction(
+    effect: litchi_ppt::animation::LegacyAnimationEffect,
+    value: u8,
+) -> Option<PptxDirection> {
+    use litchi_ppt::animation::LegacyAnimationEffect as Legacy;
+    match effect {
+        Legacy::Fade | Legacy::Cut | Legacy::Dissolve => None,
+        Legacy::Wipe | Legacy::RandomBars | Legacy::Strips => match value {
+            0 => Some(PptxDirection::Right),
+            1 => Some(PptxDirection::Down),
+            2 => Some(PptxDirection::Left),
+            3 => Some(PptxDirection::Up),
+            _ => None,
+        },
+        Legacy::Fly | Legacy::Cover | Legacy::Pull => match value {
+            0 => Some(PptxDirection::Left),
+            1 => Some(PptxDirection::Up),
+            2 => Some(PptxDirection::Right),
+            3 => Some(PptxDirection::Down),
+            4 => Some(PptxDirection::UpLeft),
+            5 => Some(PptxDirection::UpRight),
+            6 => Some(PptxDirection::DownLeft),
+            7 => Some(PptxDirection::DownRight),
+            _ => None,
+        },
+        Legacy::Zoom => match value {
+            0 => Some(PptxDirection::Out),
+            1 => Some(PptxDirection::In),
+            _ => None,
+        },
+        Legacy::Split => match value {
+            0 => Some(PptxDirection::HorizontalIn),
+            1 => Some(PptxDirection::HorizontalOut),
+            2 => Some(PptxDirection::VerticalIn),
+            3 => Some(PptxDirection::VerticalOut),
+            _ => None,
+        },
+        Legacy::Blinds | Legacy::Checker => match value {
+            0 => Some(PptxDirection::HorizontalIn),
+            1 => Some(PptxDirection::VerticalIn),
+            _ => None,
+        },
+        Legacy::Diamond | Legacy::Plus | Legacy::Wedge | Legacy::Wheel | Legacy::Circle => None,
+        Legacy::Random | Legacy::Flash => None,
+    }
+}
+
+fn legacy_animations(
+    slide: &litchi_ppt::Slide<'_>,
+    index: usize,
+    recorder: &mut Recorder<'_>,
+) -> Result<Option<Sequence>> {
+    let mut sequence = Sequence::new();
+    for animation in slide.animations().map_err(read_error)? {
+        let Some(atom) = animation.animation.legacy_atom.as_ref() else {
+            recorder.dropped(
+                Category::Animations,
+                Location::Slide { slide: index },
+                Reason::NotYetSupported,
+            )?;
+            continue;
+        };
+        let Some(effect) = legacy_animation_effect(atom.effect) else {
+            recorder.dropped(
+                Category::Animations,
+                Location::Slide { slide: index },
+                Reason::NotYetSupported,
+            )?;
+            continue;
+        };
+        let mut converted = EffectInstance::new(animation.shape_id, effect)
+            .with_trigger(if atom.automatic {
+                Trigger::AfterPrevious
+            } else {
+                Trigger::OnClick
+            })
+            .with_delay(u32::try_from(atom.delay_time_ms.max(0)).unwrap_or(u32::MAX));
+        converted.direction = legacy_animation_direction(atom.effect, atom.effect_direction);
+        sequence.add(converted);
+        recorder.converted(Category::Animations, 1);
+    }
+    Ok((!sequence.is_empty()).then_some(sequence))
 }
 
 /// Where the shapes being read live, for findings.
@@ -453,16 +567,7 @@ impl Reader<'_, '_, '_> {
                 .collect::<Vec<_>>();
             self.recorder
                 .converted(Category::Comments, comments.len() as u64);
-            if slide
-                .animations()
-                .is_ok_and(|animations| !animations.is_empty())
-            {
-                self.recorder.dropped(
-                    Category::Animations,
-                    Location::Slide { slide: index },
-                    Reason::NotYetSupported,
-                )?;
-            }
+            let animations = legacy_animations(slide, index, self.recorder)?;
             let hidden = timing.as_ref().is_some_and(|timing| timing.hidden);
             deck.slides.push(Slide {
                 hidden,
@@ -472,7 +577,7 @@ impl Reader<'_, '_, '_> {
                 background,
                 notes,
                 transition,
-                timing: None,
+                timing: animations,
                 comments,
             });
         }

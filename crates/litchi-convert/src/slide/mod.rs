@@ -194,4 +194,48 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    fn fade_animation_round_trips_through_the_legacy_leaf_writer() {
+        let mut shape = litchi_pptx::authoring::Shape::new(
+            7,
+            litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
+        );
+        shape.xfrm = Some(litchi_pptx::authoring::Xfrm {
+            cx: 2_000_000,
+            cy: 800_000,
+            ..litchi_pptx::authoring::Xfrm::default()
+        });
+        shape.text = Some(litchi_pptx::authoring::TextBody::plain("Animated"));
+        let mut timing = litchi_pptx::animations::Sequence::new();
+        timing.add(litchi_pptx::animations::EffectInstance::new(
+            7,
+            litchi_pptx::animations::Effect::Fade,
+        ));
+        let mut deck = litchi_pptx::authoring::Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            ..litchi_pptx::authoring::Deck::default()
+        };
+        let mut slide = litchi_pptx::authoring::Slide::new(vec![shape]);
+        slide.timing = Some(timing);
+        deck.slides.push(slide);
+        let source = litchi_pptx::authoring::write(&deck).unwrap();
+        let converted = pptx_to_ppt(&source, &Options::new()).unwrap();
+        let presentation = converted.output.presentation().unwrap();
+        let slide = presentation.slides().unwrap().remove(0);
+        let animations = slide.animations().unwrap();
+        assert_eq!(animations.len(), 1);
+        assert_eq!(
+            animations[0].animation.legacy_atom.as_ref().unwrap().effect,
+            litchi_ppt::animation::LegacyAnimationEffect::Fade
+        );
+        let round_trip = ppt_to_pptx(&converted.output, &Options::new()).unwrap();
+        let typed = litchi_pptx::authoring::read(&round_trip.output).unwrap();
+        assert_eq!(typed.slides[0].timing.as_ref().unwrap().len(), 1);
+        assert_eq!(
+            typed.slides[0].timing.as_ref().unwrap().animations[0].effect,
+            litchi_pptx::animations::Effect::Fade
+        );
+    }
 }

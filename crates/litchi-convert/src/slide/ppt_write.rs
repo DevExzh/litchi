@@ -9,6 +9,9 @@
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, RGBColor};
+use litchi_ppt::animation::{
+    AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
+};
 use litchi_ppt::odraw::Native;
 use litchi_ppt::writer::shape_style::{
     ArrowSize as PptArrowSize, ArrowStyle, FillType, LineDashStyle,
@@ -20,6 +23,7 @@ use litchi_ppt::writer::{
     SlideTiming, Table as PptTable, TextAlign, TextAnchor, TextColor, TextInsets, TextLayout,
     TextRun as PptTextRun,
 };
+use litchi_pptx::animations::{Direction as PptxDirection, Effect as PptxEffect, Trigger};
 
 use super::model::Preset;
 use super::model::{
@@ -99,6 +103,7 @@ impl Writer<'_, '_, '_> {
         for (index, slide) in deck.slides.iter().enumerate() {
             let number = self.builder.add_slide().map_err(write_error)?;
             let location = Location::Slide { slide: index };
+            let mut output_shape_index = 0usize;
             // The background, then the layout and master decorations.
             let master = deck.masters.get(slide.master);
             let layout = master
@@ -122,6 +127,7 @@ impl Writer<'_, '_, '_> {
                 shape.line = Line::None;
                 shape.name = Some("Background".to_owned());
                 self.shape(number, &shape, Space::IDENTITY, location)?;
+                output_shape_index += 1;
                 self.recorder
                     .degraded(Category::Backgrounds, location, Reason::Approximated)?;
             }
@@ -137,6 +143,7 @@ impl Writer<'_, '_, '_> {
                 .filter(|shape| shape.placeholder.is_none())
             {
                 self.shape(number, decoration, Space::IDENTITY, location)?;
+                output_shape_index += 1;
                 flattened_masters = true;
             }
             for (shape_index, shape) in slide.shapes.iter().enumerate() {
@@ -145,6 +152,14 @@ impl Writer<'_, '_, '_> {
                     index: shape_index,
                 };
                 self.shape(number, shape, Space::IDENTITY, location)?;
+                self.animation(
+                    number,
+                    output_shape_index,
+                    shape,
+                    slide.timing.as_ref(),
+                    location,
+                )?;
+                output_shape_index += 1;
             }
             if let Some(notes) = &slide.notes {
                 self.builder
@@ -182,14 +197,6 @@ impl Writer<'_, '_, '_> {
             }
             if let Some(transition) = slide.transition {
                 self.transition(number, transition, location)?;
-            }
-            if slide
-                .timing
-                .as_ref()
-                .is_some_and(|timing| !timing.is_empty())
-            {
-                self.recorder
-                    .dropped(Category::Animations, location, Reason::NotYetSupported)?;
             }
             if slide.hidden {
                 let timing = SlideTiming {
@@ -236,6 +243,76 @@ impl Writer<'_, '_, '_> {
                     Reason::NotRepresentable,
                 )?,
             }
+        }
+        Ok(())
+    }
+
+    fn animation(
+        &mut self,
+        slide: usize,
+        shape_index: usize,
+        shape: &Shape,
+        timing: Option<&litchi_pptx::animations::Sequence>,
+        location: Location,
+    ) -> Result<()> {
+        let Some(timing) = timing else {
+            return Ok(());
+        };
+        for animation in timing
+            .animations
+            .iter()
+            .filter(|animation| animation.shape_id == shape.id)
+        {
+            let (effect, direction) = match animation.effect {
+                PptxEffect::Fade => (LegacyAnimationEffect::Fade, 0),
+                PptxEffect::Wipe => {
+                    let direction = match animation.direction {
+                        None | Some(PptxDirection::Right) => 0,
+                        Some(PptxDirection::Down) => 1,
+                        Some(PptxDirection::Left) => 2,
+                        Some(PptxDirection::Up) => 3,
+                        _ => {
+                            self.recorder.dropped(
+                                Category::Animations,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                            continue;
+                        },
+                    };
+                    (LegacyAnimationEffect::Wipe, direction)
+                },
+                _ => {
+                    self.recorder.dropped(
+                        Category::Animations,
+                        location,
+                        Reason::NotYetSupported,
+                    )?;
+                    continue;
+                },
+            };
+            let mut atom = LegacyAnimationAtom {
+                build_type: LegacyAnimationBuild::OneBuild,
+                effect,
+                effect_direction: direction,
+                automatic: matches!(
+                    animation.trigger,
+                    Trigger::AfterPrevious | Trigger::WithPrevious
+                ),
+                play: true,
+                delay_time_ms: i32::try_from(animation.delay).unwrap_or(i32::MAX),
+                order_id: i16::try_from(animation.order).unwrap_or(i16::MAX),
+                ..LegacyAnimationAtom::default()
+            };
+            if atom.delay_time_ms < 0 {
+                atom.delay_time_ms = 0;
+            }
+            let mut info = AnimationInfo::new();
+            info.legacy_atom = Some(atom);
+            self.builder
+                .set_shape_animation(slide, shape_index, info)
+                .map_err(write_error)?;
+            self.recorder.converted(Category::Animations, 1);
         }
         Ok(())
     }
