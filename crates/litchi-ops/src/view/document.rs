@@ -1,12 +1,24 @@
-//! The word-processing family view, ported from the facade's
-//! `document::Document` reads.
+//! The word-processing family view, [`DocumentView`], and the elements it
+//! returns: [`Paragraph`], [`Run`], [`Table`], [`Row`], [`Cell`],
+//! [`CellMerge`] and [`DocumentElement`].
+
+mod cell_merge;
+mod element;
+mod paragraph;
+mod run;
+mod table;
+
+pub use cell_merge::CellMerge;
+pub use element::DocumentElement;
+pub use paragraph::Paragraph;
+pub use run::Run;
+pub use table::{Cell, Row, Table};
 
 use litchi_core::FileFormat;
 
 #[cfg(any(feature = "docx", feature = "odt", feature = "pages"))]
 use crate::Error;
 use crate::Result;
-use crate::compat::word::{DocumentElement, Paragraph, Table};
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;
 #[cfg(feature = "docx")]
@@ -20,8 +32,8 @@ use crate::format::rtf::Rtf;
 /// and the ordered elements of DOC, DOCX, RTF, ODT (with OTH and ODM) and
 /// Pages documents.
 ///
-/// [`File::document`](crate::File::document) returns it. Reads keep the
-/// facade's per-format behavior: DOCX and ODT select single paragraphs
+/// [`File::document`](crate::File::document) returns it. Reads keep each
+/// format's behavior: DOCX and ODT select single paragraphs
 /// through their owners, so a source-backed document reads only what it is
 /// asked for and reports a source changed after open as
 /// [`Code::IoError`](crate::Code::IoError); DOC and RTF project all
@@ -630,7 +642,9 @@ impl<'a> DocumentView<'a> {
                 let tables = pages_tables(package)?;
                 Ok(pages_paragraphs(package)
                     .into_iter()
-                    .map(|paragraph| DocumentElement::Paragraph(Box::new(Paragraph::Pages(paragraph))))
+                    .map(|paragraph| {
+                        DocumentElement::Paragraph(Box::new(Paragraph::Pages(paragraph)))
+                    })
                     .chain(
                         tables
                             .into_iter()

@@ -1,5 +1,5 @@
 //! Markdown output: `ToMarkdown` for [`File`], its family views and the
-//! [`compat`](crate::compat) element wrappers. The crate documentation's
+//! [`view::document`](crate::view::document) elements. The crate documentation's
 //! "Markdown" section describes what converts and how each refusal is
 //! typed.
 //!
@@ -166,7 +166,7 @@ impl ToMarkdown for PresentationView<'_> {
 }
 
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
-impl ToMarkdown for crate::compat::word::Paragraph {
+impl ToMarkdown for crate::view::document::Paragraph {
     type Error = Error;
 
     /// Convert one paragraph without its package context. A DOCX paragraph
@@ -180,7 +180,7 @@ impl ToMarkdown for crate::compat::word::Paragraph {
 }
 
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
-impl ToMarkdown for crate::compat::word::Run {
+impl ToMarkdown for crate::view::document::Run {
     type Error = Error;
 
     /// Convert one run with its direct formatting.
@@ -192,7 +192,7 @@ impl ToMarkdown for crate::compat::word::Run {
 }
 
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
-impl ToMarkdown for crate::compat::word::Table {
+impl ToMarkdown for crate::view::document::Table {
     type Error = Error;
 
     /// Convert one table: a Markdown table, or HTML when cells are merged or
@@ -205,7 +205,7 @@ impl ToMarkdown for crate::compat::word::Table {
 }
 
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
-impl ToMarkdown for crate::compat::slide::Slide {
+impl ToMarkdown for crate::view::presentation::Slide {
     type Error = Error;
 
     /// The slide's text, escaped; presentations format whole slides.

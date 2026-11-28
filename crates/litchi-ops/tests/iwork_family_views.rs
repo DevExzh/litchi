@@ -46,7 +46,9 @@ mod pages {
     fn the_document_view_reads_the_paragraphs_and_tables_the_node_view_addresses() {
         let file = read("pages/body-table-catalog-native.pages");
         assert_eq!(file.family(), Some(Family::Document));
-        let document = file.document().expect("a Pages document has a document view");
+        let document = file
+            .document()
+            .expect("a Pages document has a document view");
         assert_eq!(document.format(), litchi_core::FileFormat::Pages);
 
         let expected: Vec<String> = file
@@ -170,7 +172,10 @@ mod numbers {
         for sheet in 1..=sheets {
             let sheet_path = format!("/sheet[{sheet}]");
             let name = prop(file, &sheet_path, "name").unwrap();
-            let tables: usize = prop(file, &sheet_path, "tableCount").unwrap().parse().unwrap();
+            let tables: usize = prop(file, &sheet_path, "tableCount")
+                .unwrap()
+                .parse()
+                .unwrap();
             match tables {
                 0 => worksheets.push((name, None)),
                 1 => worksheets.push((name, Some(format!("{sheet_path}/table[1]")))),
@@ -228,7 +233,10 @@ mod numbers {
                 let again = sheet.cell(cell.row(), cell.column()).unwrap();
                 assert_eq!(again.value(), cell.value());
                 assert_eq!(
-                    sheet.cell_by_coordinate(&cell.coordinate()).unwrap().value(),
+                    sheet
+                        .cell_by_coordinate(&cell.coordinate())
+                        .unwrap()
+                        .value(),
                     cell.value()
                 );
             }
@@ -247,7 +255,10 @@ mod numbers {
     fn a_sheet_with_several_tables_lends_one_worksheet_per_table() {
         let file = create(FileFormat::Numbers).unwrap();
         let file = file
-            .set("/sheet[1]/table[1]/A1", litchi_ops::props! { "value" => "first" })
+            .set(
+                "/sheet[1]/table[1]/A1",
+                litchi_ops::props! { "value" => "first" },
+            )
             .unwrap();
         let file = file
             .add(
@@ -260,7 +271,10 @@ mod numbers {
             .unwrap()
             .into_file();
         let file = file
-            .set("/sheet[1]/table[2]/B3", litchi_ops::props! { "value" => 7_i64 })
+            .set(
+                "/sheet[1]/table[2]/B3",
+                litchi_ops::props! { "value" => 7_i64 },
+            )
             .unwrap();
         let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
         let expected = expected(&file);
@@ -270,7 +284,10 @@ mod numbers {
 
         let workbook = file.workbook().unwrap();
         let data = WorkbookTrait::worksheet_by_name(&workbook, &expected[1].0).unwrap();
-        assert_eq!(data.cell_value(3, 2).unwrap().as_ref(), &CellValue::Float(7.0));
+        assert_eq!(
+            data.cell_value(3, 2).unwrap().as_ref(),
+            &CellValue::Float(7.0)
+        );
         assert_eq!(data.dimensions(), Some((1, 1, 3, 2)));
         let first = WorkbookTrait::worksheet_by_index(&workbook, 0).unwrap();
         assert_eq!(

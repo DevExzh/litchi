@@ -687,7 +687,10 @@ mod ods {
                 .name(),
             "Sheet2"
         );
-        assert_eq!(WorkbookTrait::active_worksheet(&view).unwrap().name(), "Sheet1");
+        assert_eq!(
+            WorkbookTrait::active_worksheet(&view).unwrap().name(),
+            "Sheet1"
+        );
         let missing = WorkbookTrait::worksheet_by_name(&view, "Nope")
             .map(drop)
             .unwrap_err();

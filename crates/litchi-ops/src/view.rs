@@ -5,16 +5,22 @@
 //! `File::presentation` and
 //! `File::workbook` return them, refusing a file of
 //! another family with [`Code::UnsupportedFormat`](crate::Code::UnsupportedFormat).
-//! The views carry the reads the facade's `Document`, `Presentation` and
-//! `sheet::Workbook` types offered, with the same per-format behavior; the
-//! element values they return are the [`crate::compat`] wrappers, which the
-//! node view replaces.
+//! Every format [`Family::of`](crate::Family::of) places in a family is
+//! served by that family's view.
+//!
+//! The views are the typed, family-level model of a file: [`document`]
+//! returns paragraphs, runs and tables, [`presentation`] returns slides, and
+//! the workbook view lends worksheets and cells through the generic
+//! [`litchi_core::sheet`] traits ([`sheet`]). Each element keeps its
+//! format's own value, so format-specific detail stays one match away. The
+//! node view (`File::get`, `File::query`) is the element-level model that
+//! addresses and edits individual nodes by path.
 
 #[cfg(document_view)]
-pub(crate) mod document;
+pub mod document;
 pub(crate) mod mode;
 #[cfg(presentation_view)]
-pub(crate) mod presentation;
+pub mod presentation;
 #[cfg(workbook_view)]
 pub mod sheet;
 #[cfg(workbook_view)]

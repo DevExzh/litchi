@@ -1,6 +1,5 @@
-//! The low-level Markdown writer for word-processing content, moved from the
-//! `litchi` facade's `markdown::writer` and switched to the
-//! [`compat`](crate::compat) element wrappers and the typed
+//! The low-level Markdown writer for word-processing content: the
+//! [`view::document`](crate::view::document) elements, reporting the typed
 //! [`Error`](crate::Error).
 //!
 //! The rendering is unchanged: every input the facade's writer accepted
@@ -15,7 +14,7 @@ use memchr::memchr;
 use super::docx::{ParagraphProjection, RunProjection};
 use super::{invariant, unrepresentable};
 use crate::Result;
-use crate::compat::word::{Paragraph, Run, Table};
+use crate::view::document::{Paragraph, Run, Table};
 
 /// Information about a detected list item.
 #[derive(Debug, Clone)]
@@ -287,9 +286,9 @@ fn extract_table_cell_data(table: &Table) -> Result<Vec<Vec<Vec<CellPart>>>> {
     irrefutable_let_patterns,
     reason = "DOCX is the only cell variant in a docx-only feature build"
 )]
-fn cell_parts(cell: &crate::compat::word::Cell) -> Result<Vec<CellPart>> {
+fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
     #[cfg(feature = "docx")]
-    if let crate::compat::word::Cell::Docx(cell) = cell {
+    if let crate::view::document::Cell::Docx(cell) = cell {
         let paragraphs = cell.paragraphs()?;
         let mut pieces = Vec::with_capacity(paragraphs.len());
         for paragraph in &paragraphs {
@@ -599,7 +598,7 @@ impl MarkdownWriter {
 
     #[allow(
         irrefutable_let_patterns,
-        reason = "the compat enum collapses to DOCX in a docx-only feature build"
+        reason = "the element enum collapses to DOCX in a docx-only feature build"
     )]
     pub(super) fn write_paragraph_with_projection(
         &mut self,
@@ -1100,7 +1099,7 @@ impl MarkdownWriter {
     /// text and properties simultaneously, providing 2x speedup over separate calls.
     #[allow(
         irrefutable_let_patterns,
-        reason = "the compat enum collapses to a single variant when only one format feature is enabled"
+        reason = "the element enum collapses to a single variant when only one format feature is enabled"
     )]
     pub(super) fn write_run(&mut self, run: &Run) -> Result<()> {
         #[cfg(feature = "doc")]
@@ -1961,7 +1960,7 @@ mod tests {
     use litchi_markdown::{MarkdownOptions, ToMarkdown};
 
     use super::{ListItemInfo, ListOrigin, ListType, MarkdownWriter};
-    use crate::compat::word::{Paragraph, Run};
+    use crate::view::document::{Paragraph, Run};
     use crate::{Code, Result};
 
     fn paragraph(properties: &str, text: &str) -> Paragraph {
@@ -2094,7 +2093,7 @@ mod odt_tests {
     use litchi_markdown::ToMarkdown;
     use litchi_odt::elements::text::{Hyperlink, LinkShow};
 
-    use crate::compat::word::Paragraph;
+    use crate::view::document::Paragraph;
     use crate::{Code, Result};
 
     #[test]

@@ -142,11 +142,20 @@ mod families {
         #[cfg(feature = "odm")]
         fixtures.push(("unified-ops/acceptance-fixtures/parts.odm", FileFormat::Odm));
         #[cfg(feature = "pages")]
-        fixtures.push(("iwork/pages/body-table-catalog-native.pages", FileFormat::Pages));
+        fixtures.push((
+            "iwork/pages/body-table-catalog-native.pages",
+            FileFormat::Pages,
+        ));
         #[cfg(feature = "keynote")]
-        fixtures.push(("iwork/keynote/slide-table-read-native.key", FileFormat::Keynote));
+        fixtures.push((
+            "iwork/keynote/slide-table-read-native.key",
+            FileFormat::Keynote,
+        ));
         #[cfg(feature = "numbers")]
-        fixtures.push(("iwork/numbers/chart-font-size-two-sheet.numbers", FileFormat::Numbers));
+        fixtures.push((
+            "iwork/numbers/chart-font-size-two-sheet.numbers",
+            FileFormat::Numbers,
+        ));
         fixtures
     }
 

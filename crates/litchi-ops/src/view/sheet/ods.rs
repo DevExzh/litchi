@@ -42,8 +42,11 @@ impl<'a> OdsSheet<'a> {
     pub(crate) fn at(handle: &'a Ods, position: usize) -> Result<Self> {
         let sheets = handle.worksheets()?;
         let sheet = sheets.get(position).ok_or_else(|| {
-            Error::new(Code::NotFound, "the ODS worksheet index is past the last worksheet")
-                .with_format(FileFormat::Ods)
+            Error::new(
+                Code::NotFound,
+                "the ODS worksheet index is past the last worksheet",
+            )
+            .with_format(FileFormat::Ods)
         })?;
         let index = handle.cache().sheet(sheets, position)?;
         Ok(Self { sheet, index })
@@ -136,9 +139,10 @@ impl<'a> OdsSheet<'a> {
     fn dense_row(&self, row: u32) -> Vec<CellValue> {
         let mut values = vec![CellValue::Empty; self.column_count()];
         for entry in self.index.row_cells(row) {
-            if let (Some(slot), Some(cell)) =
-                (values.get_mut(entry.column as usize), entry.cell(self.sheet))
-            {
+            if let (Some(slot), Some(cell)) = (
+                values.get_mut(entry.column as usize),
+                entry.cell(self.sheet),
+            ) {
                 *slot = convert(cell);
             }
         }
@@ -305,7 +309,9 @@ fn date_serial(lexical: &str) -> Option<f64> {
             let mut fields = time.splitn(3, ':');
             let hours: f64 = fields.next()?.parse().ok()?;
             let minutes: f64 = fields.next()?.parse().ok()?;
-            let seconds: f64 = fields.next().map_or(Some(0.0), |field| field.parse().ok())?;
+            let seconds: f64 = fields
+                .next()
+                .map_or(Some(0.0), |field| field.parse().ok())?;
             hours * 3_600.0 + minutes * 60.0 + seconds
         },
         None => 0.0,

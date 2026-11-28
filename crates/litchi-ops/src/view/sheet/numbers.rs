@@ -100,7 +100,9 @@ impl Catalog {
         index: usize,
     ) -> Result<NumbersSheet<'a>> {
         let (Some(name), Some(target)) = (self.names.get(index), self.targets.get(index)) else {
-            return Err(not_found("the Numbers worksheet index is past the last worksheet"));
+            return Err(not_found(
+                "the Numbers worksheet index is past the last worksheet",
+            ));
         };
         let sheet = package
             .sheets()
@@ -197,12 +199,11 @@ impl<'a> NumbersSheet<'a> {
 
     /// The stored cells, row-major, straight from the leaf table.
     pub(crate) fn cells(&self) -> Cells<'a> {
-        Cells(
-            self.table
-                .map(|table| -> Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a> {
-                    Box::new(table.iter_cells())
-                }),
-        )
+        Cells(self.table.map(
+            |table| -> Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a> {
+                Box::new(table.iter_cells())
+            },
+        ))
     }
 
     pub(crate) fn column_count(&self) -> usize {

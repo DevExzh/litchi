@@ -62,11 +62,10 @@ pub(crate) fn column_letters(column: u32) -> String {
 /// Check one-based `(row, column)` and return it zero-based.
 pub(crate) fn zero_based(row: u32, column: u32, format: FileFormat) -> Result<(u32, u32)> {
     if row == 0 || column == 0 {
-        return Err(Error::new(
-            Code::OutOfRange,
-            "worksheet cell coordinates are one-based",
-        )
-        .with_format(format));
+        return Err(
+            Error::new(Code::OutOfRange, "worksheet cell coordinates are one-based")
+                .with_format(format),
+        );
     }
     Ok((row - 1, column - 1))
 }
@@ -101,10 +100,7 @@ mod tests {
 
     #[test]
     fn coordinates_are_checked() {
-        assert_eq!(
-            parse_coordinate("C7", FileFormat::Ods).unwrap(),
-            (7, 3)
-        );
+        assert_eq!(parse_coordinate("C7", FileFormat::Ods).unwrap(), (7, 3));
         assert_eq!(
             parse_coordinate("7C", FileFormat::Ods).unwrap_err().code(),
             Code::InvalidArgument

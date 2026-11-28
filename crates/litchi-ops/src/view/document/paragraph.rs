@@ -1,15 +1,13 @@
-//! Paragraph wrapper, moved from the facade's `document::paragraph`.
+//! The paragraphs of a word-processing document.
 
 use super::Run;
 use crate::Result;
 
 /// A paragraph of a word-processing document.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
-    reason = "moved unchanged from the facade, where boxing the large variant would have broken the public API"
+    reason = "variants hold the leaf element by value, so projecting an element allocates nothing beyond it"
 )]
 #[non_exhaustive]
 pub enum Paragraph {
@@ -35,8 +33,6 @@ pub enum Paragraph {
 impl Paragraph {
     /// The text content of the paragraph.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// Returns the format's typed error when the paragraph's text cannot be
@@ -57,8 +53,6 @@ impl Paragraph {
     }
 
     /// The runs of the paragraph.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///

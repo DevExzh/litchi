@@ -130,11 +130,17 @@ fn every_worksheet_cell_agrees_with_the_node_view() {
                         cell.value()
                     );
                     assert_eq!(
-                        sheet.cell_value(cell.row(), cell.column()).unwrap().as_ref(),
+                        sheet
+                            .cell_value(cell.row(), cell.column())
+                            .unwrap()
+                            .as_ref(),
                         cell.value()
                     );
                     assert_eq!(
-                        sheet.cell_by_coordinate(&cell.coordinate()).unwrap().value(),
+                        sheet
+                            .cell_by_coordinate(&cell.coordinate())
+                            .unwrap()
+                            .value(),
                         cell.value()
                     );
                     let row = sheet.row(cell.row() as usize - 1).unwrap();
@@ -144,8 +150,7 @@ fn every_worksheet_cell_agrees_with_the_node_view() {
                 }
                 assert_eq!(sheet.row_count(), rows, "{relative} {name}");
                 assert_eq!(sheet.rows().count(), rows, "{relative} {name}");
-                if let Some((first_row, first_column, last_row, last_column)) = sheet.dimensions()
-                {
+                if let Some((first_row, first_column, last_row, last_column)) = sheet.dimensions() {
                     assert!(first_row <= last_row && first_column <= last_column);
                     assert_eq!(last_row as usize, rows);
                     assert_eq!(last_column as usize, sheet.column_count());
@@ -184,10 +189,7 @@ fn padding_runs_are_not_cells_and_coordinates_are_checked() {
     // The extent ends at the last content cell, far inside the padded grid.
     assert!(sheet.row_count() < 1_000, "{}", sheet.row_count());
     assert!(sheet.column_count() < 1_000, "{}", sheet.column_count());
-    assert_eq!(
-        sheet.cell(1_000_000, 1).unwrap().value(),
-        &CellValue::Empty
-    );
+    assert_eq!(sheet.cell(1_000_000, 1).unwrap().value(), &CellValue::Empty);
     assert_eq!(sheet.cell(0, 1).unwrap_err().code(), Code::OutOfRange);
     assert_eq!(
         sheet.cell_by_coordinate("1A").unwrap_err().code(),

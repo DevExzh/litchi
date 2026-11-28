@@ -495,9 +495,7 @@ impl CoreWorksheet for Worksheet<'_> {
             #[cfg(feature = "ods")]
             SheetInner::Ods(sheet) => CellInner::Ods(sheet.cell_by_coordinate(coordinate)?),
             #[cfg(feature = "numbers")]
-            SheetInner::Numbers(sheet) => {
-                CellInner::Numbers(sheet.cell_by_coordinate(coordinate)?)
-            },
+            SheetInner::Numbers(sheet) => CellInner::Numbers(sheet.cell_by_coordinate(coordinate)?),
             SheetInner::Never(never, _) => match *never {},
         };
         Ok(Cell(cell))

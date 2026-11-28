@@ -740,8 +740,8 @@ assert_eq!(error.code(), litchi::Code::UnsupportedFormat);
 assert_eq!(error.detected(), Some(litchi::FileFormat::Docx));
 ```
 
-The paragraph, table, and slide values the views return are interim wrappers
-(`litchi::compat`) that a node view will replace.
+The paragraph, table, and slide values the views return live next to the
+views, in `litchi::view::document` and `litchi::view::presentation`.
 
 `WorkbookView` also implements the generic `litchi::sheet::WorkbookTrait` by
 static dispatch, so formula evaluation borrows it directly (feature `eval`;

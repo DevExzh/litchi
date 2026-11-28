@@ -1,14 +1,13 @@
-//! The presentation family view, ported from the facade's
-//! `presentation::Presentation` reads.
+//! The presentation family view, [`PresentationView`], and the slides it
+//! returns.
+
+mod slide;
+
+pub use slide::{PptSlide, PptxSlide, Slide};
 
 use litchi_core::FileFormat;
 
 use crate::Result;
-#[cfg(feature = "ppt")]
-use crate::compat::slide::LegacySlideData;
-use crate::compat::slide::Slide;
-#[cfg(feature = "pptx")]
-use crate::compat::slide::SlideData;
 #[cfg(feature = "odp")]
 use crate::format::odp::Odp;
 #[cfg(feature = "ppt")]
@@ -73,7 +72,7 @@ fn keynote_slides(package: &litchi_keynote::Package) -> Result<&[litchi_keynote:
 #[cfg(feature = "pptx")]
 fn pptx_slide(slide: crate::format::pptx::Slide) -> Slide {
     let (text, name) = slide.into_parts();
-    Slide::Pptx(SlideData {
+    Slide::Pptx(PptxSlide {
         text,
         name: Some(name),
     })
@@ -81,7 +80,7 @@ fn pptx_slide(slide: crate::format::pptx::Slide) -> Slide {
 
 #[cfg(feature = "ppt")]
 fn ppt_slide(slide: &litchi_ppt::Slide<'_>) -> Result<Slide> {
-    Ok(Slide::Ppt(LegacySlideData {
+    Ok(Slide::Ppt(PptSlide {
         text: slide.text()?.to_string(),
         slide_number: slide.slide_number(),
         shape_count: slide.shape_count().unwrap_or(0),

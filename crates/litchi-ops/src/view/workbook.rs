@@ -1,6 +1,5 @@
-//! The workbook family view, ported from the facade's `sheet::Workbook`
-//! reads, with the generic [`WorkbookTrait`] the facade's boxed openers
-//! provided.
+//! The workbook family view, [`WorkbookView`], with the generic
+//! [`WorkbookTrait`] it implements by static dispatch.
 
 use litchi_core::FileFormat;
 use litchi_core::sheet::WorkbookTrait;

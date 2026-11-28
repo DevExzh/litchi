@@ -451,7 +451,10 @@ impl Iwork {
     #[cfg(feature = "numbers")]
     pub(crate) fn numbers_worksheets(
         &self,
-    ) -> Option<(&litchi_numbers::Package, &crate::view::sheet::numbers::Catalog)> {
+    ) -> Option<(
+        &litchi_numbers::Package,
+        &crate::view::sheet::numbers::Catalog,
+    )> {
         let package = self.numbers()?;
         let catalog = self
             .0

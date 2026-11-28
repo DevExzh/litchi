@@ -1,19 +1,13 @@
-//! Presentation slide wrappers: [`Slide`], [`SlideData`] and
-//! [`LegacySlideData`].
-//!
-//! Moved from the facade's `presentation::{slide, types}`. The
-//! [`PresentationView`](crate::PresentationView) family view returns them.
-//!
-//! **Scheduled for deletion**, with the rest of [`crate::compat`].
+//! The slides of a presentation: [`Slide`], and the text the PPTX and PPT
+//! readers extract for one, [`PptxSlide`] and [`PptSlide`].
+//! [`PresentationView`](crate::PresentationView) returns them.
 
 use crate::Result;
 
 /// The text and name extracted from a PPTX slide.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct SlideData {
+pub struct PptxSlide {
     /// The slide's text, in reading order.
     pub text: String,
     /// The slide's name (`p:cSld@name`).
@@ -22,11 +16,9 @@ pub struct SlideData {
 
 /// The text, one-based number and shape count extracted from a legacy PPT
 /// slide.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct LegacySlideData {
+pub struct PptSlide {
     /// The slide's text.
     pub text: String,
     /// The slide's one-based number in the presentation.
@@ -36,21 +28,19 @@ pub struct LegacySlideData {
 }
 
 /// A slide of a presentation.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
-    reason = "moved unchanged from the facade, where boxing the large variant would have broken the public API"
+    reason = "variants hold the leaf element by value, so projecting an element allocates nothing beyond it"
 )]
 #[non_exhaustive]
 pub enum Slide {
     /// A legacy PowerPoint (`.ppt`) slide.
     #[cfg(feature = "ppt")]
-    Ppt(LegacySlideData),
+    Ppt(PptSlide),
     /// A PresentationML (`.pptx`) slide.
     #[cfg(feature = "pptx")]
-    Pptx(SlideData),
+    Pptx(PptxSlide),
     /// An OpenDocument Presentation slide.
     #[cfg(feature = "odp")]
     Odp(litchi_odp::Slide),
@@ -63,8 +53,6 @@ impl Slide {
     /// The text content of the slide. A Keynote slide's text is its title,
     /// its text blocks and its non-empty text storages, one per line; its
     /// speaker notes are [`Self::notes`].
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -84,8 +72,6 @@ impl Slide {
 
     /// The slide's one-based position in the presentation, for legacy
     /// PowerPoint slides; `None` for PPTX and ODP slides.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn number(&self) -> Option<usize> {
         match self {
@@ -103,8 +89,6 @@ impl Slide {
     /// The title visible on the slide canvas, for ODP and Keynote slides with
     /// a semantic title; `None` for legacy PowerPoint and PPTX slides, whose
     /// extracted data does not model a distinct title.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -129,8 +113,6 @@ impl Slide {
 
     /// The number of shapes on the slide, for legacy PowerPoint slides;
     /// `None` for PPTX and ODP slides.
-    ///
-    /// Scheduled for deletion.
     #[must_use]
     pub fn shape_count(&self) -> Option<usize> {
         match self {
@@ -148,8 +130,6 @@ impl Slide {
     /// The slide's non-content name, for PPTX slides and Keynote navigator
     /// names; `None` when the format does not expose a name or the slide has
     /// none.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///

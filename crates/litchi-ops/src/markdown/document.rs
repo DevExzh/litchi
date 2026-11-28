@@ -29,7 +29,7 @@ pub(super) fn convert(view: &DocumentView<'_>, options: &MarkdownOptions) -> Res
     )
 )]
 fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Result<String> {
-    use crate::compat::word::DocumentElement;
+    use crate::view::document::DocumentElement;
 
     validate_projection(view)?;
 

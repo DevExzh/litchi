@@ -1,6 +1,6 @@
 //! Package-aware DOCX inline projection built on typed source-order APIs,
-//! moved from the `litchi` facade's `markdown::docx` and switched to the
-//! [`compat`](crate::compat) element wrappers and the typed [`Error`].
+//! over the [`view::document`](crate::view::document) elements, reporting
+//! the typed [`Error`].
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,7 @@ use litchi_markdown::{MarkdownOptions, escape};
 
 use super::writer::MarkdownWriter;
 use super::{allocation, invariant, unrepresentable};
-use crate::compat::word::{DocumentElement, Paragraph};
+use crate::view::document::{DocumentElement, Paragraph};
 use crate::{Code, Error, Result};
 
 #[derive(Clone, Debug)]

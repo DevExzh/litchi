@@ -1,4 +1,4 @@
-//! Table, row and cell wrappers, moved from the facade's `document::table`.
+//! The tables of a word-processing document, their rows and their cells.
 
 use super::CellMerge;
 use crate::Result;
@@ -7,8 +7,6 @@ use crate::Result;
 const UNMERGED_SPAN: usize = 1;
 
 /// A table of a word-processing document.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Table {
@@ -34,8 +32,6 @@ pub enum Table {
 impl Table {
     /// The number of rows.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// Returns the format's typed error when the rows cannot be decoded.
@@ -58,8 +54,6 @@ impl Table {
     ///
     /// This allocates and clones the whole row collection; prefer
     /// [`Self::row_count`] and [`Self::row_at`] to visit rows one by one.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -100,8 +94,6 @@ impl Table {
     }
 
     /// The row at zero-based `index`, or `None` past the last row.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -144,8 +136,6 @@ impl Table {
 }
 
 /// A row of a word-processing table.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Row {
@@ -170,8 +160,6 @@ pub enum Row {
 impl Row {
     /// The number of cells in the row.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// Returns the format's typed error when the cells cannot be decoded.
@@ -194,8 +182,6 @@ impl Row {
     ///
     /// This allocates and clones the whole cell collection; prefer
     /// [`Self::cell_count`] and [`Self::cell_at`] to visit cells one by one.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -223,18 +209,11 @@ impl Row {
                 .map(Cell::Odt)
                 .collect()),
             #[cfg(feature = "pages")]
-            Self::Pages(row) => Ok(row
-                .iter()
-                .cloned()
-                .map(Box::new)
-                .map(Cell::Pages)
-                .collect()),
+            Self::Pages(row) => Ok(row.iter().cloned().map(Box::new).map(Cell::Pages).collect()),
         }
     }
 
     /// The cell at zero-based `index`, or `None` past the last cell.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -270,8 +249,6 @@ impl Row {
     /// RTF, which tag each covered cell with a role instead, are resolved by
     /// counting the continuation cells that follow the range's first cell.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// Returns the format's typed error when the cells cannot be decoded.
@@ -306,8 +283,6 @@ impl Row {
 }
 
 /// A cell of a word-processing table.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Cell {
@@ -330,8 +305,6 @@ pub enum Cell {
 
 impl Cell {
     /// The text content of the cell.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -362,8 +335,6 @@ impl Cell {
     /// [`Row::grid_span_at`] for a true count in every format, or
     /// [`Self::horizontal_merge`] for the portable merge signal.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// Returns the DOCX typed error when the cell properties cannot be read.
@@ -393,8 +364,6 @@ impl Cell {
     /// walk the following rows. ODF stores `table:number-rows-spanned` and
     /// always yields `Some`.
     ///
-    /// Scheduled for deletion.
-    ///
     /// # Errors
     ///
     /// None today; the `Result` keeps the surface uniform.
@@ -416,8 +385,6 @@ impl Cell {
 
     /// The horizontal merge state of the cell, resolved for every format,
     /// including the role-based DOC and RTF encodings.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -445,8 +412,6 @@ impl Cell {
     }
 
     /// The vertical merge state of the cell, resolved for every format.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -476,8 +441,6 @@ impl Cell {
     /// The DOCX `w:vMerge` state of the cell; `None` for every other format,
     /// which has no `w:vMerge` equivalent. Prefer the format-neutral
     /// [`Self::vertical_merge`].
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///

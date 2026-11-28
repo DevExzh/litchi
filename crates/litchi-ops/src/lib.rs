@@ -39,7 +39,7 @@
 //! # Markdown
 //!
 //! With the `markdown` feature, [`File`], its document and presentation
-//! views and the [`compat`] element wrappers implement
+//! views and the document elements of [`view::document`] implement
 //! `litchi_markdown::ToMarkdown`, reporting this crate's typed [`Error`].
 //!
 //! ```no_run
@@ -86,8 +86,9 @@
 //! publication through [`File::save`], [`File::save_as`], [`File::to_bytes`]
 //! and [`File::write_to`]. [`create`] starts a new file. Coverage differs per
 //! element and format; [`File::capabilities`] reports the supported verbs and
-//! properties and the typed gaps of each handle. The element wrappers in
-//! [`compat`] are retained for the facade's family views.
+//! properties and the typed gaps of each handle. The family views of
+//! [`view`] read a whole document, presentation or workbook as typed
+//! paragraphs, tables, slides and worksheets.
 #![forbid(unsafe_code)]
 
 // `iwork-adapter` is the shared umbrella of the iWork features; on its own it
@@ -107,7 +108,6 @@ pub mod batch;
 ))]
 pub mod calc;
 pub mod capabilities;
-pub mod compat;
 mod create;
 pub mod error;
 mod file;

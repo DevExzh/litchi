@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use litchi::FileFormat as CoreFormat;
-use litchi::compat::slide;
+use litchi::view::presentation as slide;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
