@@ -223,10 +223,7 @@ impl SlideBackground {
 
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
-                            stops.push(
-                                GradientStop::new(position, color)
-                                    ?,
-                            );
+                            stops.push(GradientStop::new(position, color)?);
                         }
                     } else if matches!(tag_name.as_ref(), b"lin" | b"path") {
                         Self::parse_gradient_descriptor(e, &mut gradient_type, &mut angle);
