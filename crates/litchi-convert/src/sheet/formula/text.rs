@@ -743,6 +743,32 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
     }
 }
 
+/// Undoes the grouping parentheses the BIFF formula renderers of the leaf
+/// crates add around every operation: a doubled parenthesis is one written
+/// parenthesis, a single one around an operation or a unary operand is
+/// grouping only.
+pub(crate) fn clean_rendered(expr: Expr) -> Expr {
+    fn clean(expr: Expr) -> Expr {
+        match expr {
+            Expr::Paren(inner) => match *inner {
+                Expr::Paren(written) => Expr::Paren(Box::new(clean(*written))),
+                Expr::Binary(..) | Expr::Reference(_) | Expr::Name(_) | Expr::Number(_) => clean(*inner),
+                other => Expr::Paren(Box::new(clean(other))),
+            },
+            Expr::Binary(operator, left, right) => {
+                Expr::Binary(operator, Box::new(clean(*left)), Box::new(clean(*right)))
+            },
+            Expr::Unary(operator, operand) => Expr::Unary(operator, Box::new(clean(*operand))),
+            Expr::Percent(operand) => Expr::Percent(Box::new(clean(*operand))),
+            Expr::Call(function, arguments) => {
+                Expr::Call(function, arguments.into_iter().map(clean).collect())
+            },
+            other => other,
+        }
+    }
+    clean(expr)
+}
+
 /// Prints an expression as SpreadsheetML formula text, without `=`.
 pub(crate) fn print(expr: &Expr) -> String {
     let mut out = String::new();
@@ -1085,6 +1111,15 @@ mod tests {
         ] {
             round_trip(text);
         }
+    }
+
+    #[test]
+    fn rendered_grouping_is_undone() {
+        let clean = |text: &str| print(&clean_rendered(parse(text).unwrap()));
+        assert_eq!(clean("(A1+B1)"), "A1+B1");
+        assert_eq!(clean("(((A1+B1))*2)"), "(A1+B1)*2");
+        assert_eq!(clean("-(A1)"), "-A1");
+        assert_eq!(clean("SUM((A1*2),3)"), "SUM(A1*2,3)");
     }
 
     #[test]

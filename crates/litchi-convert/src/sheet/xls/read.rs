@@ -936,7 +936,7 @@ fn read_formula(
     }
     match cell.formula().and_then(|text| text::parse(text).ok()) {
         Some(expr) => FormulaRead::Formula(Formula {
-            expr: strip_redundant(expr),
+            expr: text::clean_rendered(expr),
             kind: FormulaKind::Normal,
         }),
         None => FormulaRead::Unreadable,
@@ -987,7 +987,7 @@ fn read_names(
                     name.formula
                         .as_deref()
                         .and_then(|text| text::parse(text).ok())
-                        .map(strip_redundant)
+                        .map(text::clean_rendered)
                 })
         };
         if formula.is_none() && !name.formula_tokens.is_empty() {

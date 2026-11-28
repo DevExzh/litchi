@@ -11,6 +11,7 @@ mod model;
 mod numfmt;
 mod opc;
 mod xls;
+mod xlsb;
 mod xlsx;
 
 use litchi_core::FileFormat;
@@ -31,10 +32,7 @@ pub fn xls_to_xlsx(
 ) -> Result<Converted<litchi_xlsx::Package>> {
     let mut recorder = Recorder::new(options);
     let workbook = xls::read::read(source, &mut recorder)?;
-    let bytes = xlsx::write::write(&workbook, &mut recorder)?;
-    let package = litchi_xlsx::Package::from_bytes(&bytes)
-        .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
-    Ok(recorder.finish(package))
+    finish_xlsx(workbook, recorder)
 }
 
 /// Converts an XLS workbook into an XLSB package.
@@ -47,8 +45,10 @@ pub fn xls_to_xlsb(
     source: &litchi_xls::Package,
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Xls, FileFormat::Xlsb))
+    let mut recorder = Recorder::new(options);
+    let workbook = xls::read::read(source, &mut recorder)?;
+    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    Ok(recorder.finish(package))
 }
 
 /// Converts an XLSX package into an XLS workbook.
@@ -76,8 +76,9 @@ pub fn xlsb_to_xls(
     source: &litchi_xlsb::Package,
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Xlsb, FileFormat::Xls))
+    let mut recorder = Recorder::new(options);
+    let workbook = xlsb::read::read(source, &mut recorder)?;
+    finish_xls(workbook, recorder)
 }
 
 /// Converts an XLSX package into an XLSB package.
@@ -90,8 +91,10 @@ pub fn xlsx_to_xlsb(
     source: &litchi_xlsx::Package,
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Xlsx, FileFormat::Xlsb))
+    let mut recorder = Recorder::new(options);
+    let workbook = xlsx::read::read(source, &mut recorder)?;
+    let package = xlsb::write::write(&workbook, &mut recorder)?;
+    Ok(recorder.finish(package))
 }
 
 /// Converts an XLSB package into an XLSX package.
@@ -104,8 +107,17 @@ pub fn xlsb_to_xlsx(
     source: &litchi_xlsb::Package,
     options: &Options,
 ) -> Result<Converted<litchi_xlsx::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Xlsb, FileFormat::Xlsx))
+    let mut recorder = Recorder::new(options);
+    let workbook = xlsb::read::read(source, &mut recorder)?;
+    finish_xlsx(workbook, recorder)
+}
+
+/// Writes `workbook` as XLSX and reopens it with `litchi-xlsx`.
+fn finish_xlsx(workbook: model::Workbook, mut recorder: Recorder<'_>) -> Result<Converted<litchi_xlsx::Package>> {
+    let bytes = xlsx::write::write(&workbook, &mut recorder)?;
+    let package = litchi_xlsx::Package::from_bytes(&bytes)
+        .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
+    Ok(recorder.finish(package))
 }
 
 /// Writes `workbook` as XLS and reopens it with `litchi-xls`.
@@ -186,55 +198,3 @@ pub(crate) fn convert_bytes(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn assert_not_implemented<T>(result: Result<T>, from: FileFormat, to: FileFormat) {
-        assert!(matches!(
-            result,
-            Err(Error::Unsupported { from: f, to: t, reason: Unsupported::NotImplemented })
-                if f == from && t == to
-        ));
-    }
-
-    #[test]
-    fn xls_to_xlsb_is_not_implemented_yet() {
-        let source = litchi_xls::Package::new().unwrap();
-        assert_not_implemented(
-            xls_to_xlsb(&source, &Options::new()),
-            FileFormat::Xls,
-            FileFormat::Xlsb,
-        );
-    }
-
-    #[test]
-    fn xlsb_to_xls_is_not_implemented_yet() {
-        let source = litchi_xlsb::Package::new().unwrap();
-        assert_not_implemented(
-            xlsb_to_xls(&source, &Options::new()),
-            FileFormat::Xlsb,
-            FileFormat::Xls,
-        );
-    }
-
-    #[test]
-    fn xlsx_to_xlsb_is_not_implemented_yet() {
-        let source = litchi_xlsx::Package::new().unwrap();
-        assert_not_implemented(
-            xlsx_to_xlsb(&source, &Options::new()),
-            FileFormat::Xlsx,
-            FileFormat::Xlsb,
-        );
-    }
-
-    #[test]
-    fn xlsb_to_xlsx_is_not_implemented_yet() {
-        let source = litchi_xlsb::Package::new().unwrap();
-        assert_not_implemented(
-            xlsb_to_xlsx(&source, &Options::new()),
-            FileFormat::Xlsb,
-            FileFormat::Xlsx,
-        );
-    }
-}

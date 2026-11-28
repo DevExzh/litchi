@@ -339,6 +339,23 @@ impl Expr {
         moved
     }
 
+    /// Rewrites areas spanning every row (or column) of the Excel 2007+
+    /// grid as whole-column (or whole-row) references.
+    pub(crate) fn whole_lines(mut self) -> Self {
+        self.walk_mut(&mut |node| {
+            if let Self::Reference(reference) = node
+                && let Target::Area(first, last) = reference.target
+            {
+                if first.row == 0 && last.row == MAX_ROW {
+                    reference.target = Target::Columns(first, last);
+                } else if first.column == 0 && last.column == MAX_COLUMN {
+                    reference.target = Target::Rows(first, last);
+                }
+            }
+        });
+        self
+    }
+
     /// The largest nesting depth of function calls.
     pub(crate) fn call_depth(&self) -> usize {
         match self {

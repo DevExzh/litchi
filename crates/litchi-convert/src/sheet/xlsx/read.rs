@@ -584,7 +584,7 @@ fn read_sheet(
     Ok(())
 }
 
-fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> RichText {
+pub(crate) fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> RichText {
     let mut text = String::new();
     let mut runs = Vec::new();
     let mut position = 0u32;
@@ -616,7 +616,7 @@ fn cell_at(cell: litchi_xlsx::Address) -> (u32, u32) {
     (cell.row().get(), cell.column().get())
 }
 
-fn read_view(view: &litchi_sheet::view::View) -> SheetView {
+pub(crate) fn read_view(view: &litchi_sheet::view::View) -> SheetView {
     let (top_row, left_column) = cell_at(view.origin);
     let mut model = SheetView {
         selected: view.tab_selected,
