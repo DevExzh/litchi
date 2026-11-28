@@ -14,7 +14,7 @@ use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
     ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
     Fill, Geometry, Image, ImageRef, Issue, Layout, LayoutRole, Line, Link, ListStyle, Location,
-    Master, Numbering, Opaque, OpaquePayload, ParaProps, Paragraph, Path, PathCommand,
+    Master, MediaKind, Numbering, Opaque, OpaquePayload, ParaProps, Paragraph, Path, PathCommand,
     PictureFormat, Placeholder, PlaceholderKind, Preset, Run, RunProps, SchemeSlot, Shape,
     ShapeKind, Slide, Spacing, Speed, Subject, Table, TextBody, Theme, Transition,
     TransitionEffect, Xfrm,
@@ -741,7 +741,12 @@ impl Reader<'_> {
                         || nv_pr.child("audioFile").is_some()
                         || nv_pr.descendant("media").is_some()
                 });
-                if is_media {
+                let media_payload = if is_media {
+                    self.media_payload(owner, id)
+                } else {
+                    None
+                };
+                if is_media && media_payload.is_none() {
                     self.issue(Subject::Media, Effect::PreviewOnly, location);
                 }
                 let crop =
@@ -753,9 +758,20 @@ impl Reader<'_> {
                             right: rect.attr_i64("r").unwrap_or(0) as i32,
                             bottom: rect.attr_i64("b").unwrap_or(0) as i32,
                         });
-                match image {
-                    Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
-                    None => return Ok(None),
+                if is_media {
+                    Shape::new(
+                        id,
+                        ShapeKind::Opaque {
+                            what: Opaque::Media,
+                            fallback: image,
+                            payload: media_payload,
+                        },
+                    )
+                } else {
+                    match image {
+                        Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
+                        None => return Ok(None),
+                    }
                 }
             },
             "grpSp" => {
@@ -872,6 +888,24 @@ impl Reader<'_> {
             shape.text = Some(text);
         }
         Ok(Some(shape))
+    }
+
+    fn media_payload(&self, owner: &PackURI, shape_id: u32) -> Option<OpaquePayload> {
+        let list = crate::media_parts::load(self.opc, owner).ok()?;
+        let picture = list
+            .pictures
+            .into_iter()
+            .find(|picture| picture.shape_id == shape_id)?;
+        let resource = picture.resource?;
+        Some(OpaquePayload {
+            content_type: resource.content_type,
+            bytes: resource.data.as_slice().to_vec(),
+            media_kind: Some(match picture.kind {
+                crate::media_parts::Kind::Audio => MediaKind::Audio,
+                crate::media_parts::Kind::Video => MediaKind::Video,
+            }),
+            target: Some(resource.part_name),
+        })
     }
 
     /// The list style text in a shape inherits: the master text style for
@@ -1018,6 +1052,8 @@ impl Reader<'_> {
                 .map(|part| OpaquePayload {
                     content_type: part.content_type().to_owned(),
                     bytes: part.blob().to_vec(),
+                    media_kind: None,
+                    target: None,
                 })
         } else {
             None

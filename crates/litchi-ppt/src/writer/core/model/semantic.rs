@@ -3,8 +3,8 @@
 #[cfg(feature = "encryption")]
 use super::WriterEncryption;
 use super::{
-    Builder, HyperlinkCollection, Pictures, ShapeProperties, ShapeType, TextAlignment,
-    WritableGroup, WritableGroupChild, WritableShape, WritableSlide, WriteError,
+    Builder, HyperlinkCollection, Pictures, PositionedMedia, ShapeProperties, ShapeType,
+    TextAlignment, WritableGroup, WritableGroupChild, WritableShape, WritableSlide, WriteError,
     WriterModifyPassword,
 };
 use crate::animation::AnimationInfo;
@@ -321,6 +321,7 @@ impl Builder {
             tables: Vec::new(),
             charts: Vec::new(),
             ole_objects: Vec::new(),
+            media_objects: Vec::new(),
             notes: None,
             notes_page: None,
             comments: Vec::new(),
@@ -470,6 +471,42 @@ impl Builder {
 }
 
 impl Builder {
+    /// Add an inert legacy audio/video object and its visible frame.
+    ///
+    /// The media definition retains only validated record metadata and never
+    /// opens or follows an external path. Embedded WAV payloads reference the
+    /// sound collection registered with [`Self::add_embedded_sound`].
+    pub fn add_external_media(
+        &mut self,
+        slide: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        object: crate::external_media::Object,
+    ) -> Result<(), WriteError> {
+        if width <= 0 || height <= 0 {
+            return Err(WriteError::InvalidData(
+                "media frame dimensions must be positive".into(),
+            ));
+        }
+        object
+            .to_record_bytes()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.media_objects.push(PositionedMedia {
+            x: pt_to_emu_i32(x),
+            y: pt_to_emu_i32(y),
+            width: pt_to_emu_i32(width),
+            height: pt_to_emu_i32(height),
+            object,
+        });
+        Ok(())
+    }
+
     /// Set presentation-wide header/footer defaults for ordinary slides.
     ///
     /// # Errors

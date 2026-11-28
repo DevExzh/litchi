@@ -661,6 +661,19 @@ pub struct OpaquePayload {
     pub content_type: String,
     /// Encoded payload bytes.
     pub bytes: Vec<u8>,
+    /// The media family when this payload belongs to an audio/video picture.
+    pub media_kind: Option<MediaKind>,
+    /// The source target when the payload came from a linked media part.
+    pub target: Option<String>,
+}
+
+/// A PresentationML audio or video payload kept inert by the authoring model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    /// An `a:audioFile` relationship.
+    Audio,
+    /// An `a:videoFile` relationship.
+    Video,
 }
 
 /// The variant part of a shape.

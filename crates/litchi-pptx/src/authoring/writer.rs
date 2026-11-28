@@ -12,7 +12,7 @@ use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
 
 use super::model::{
     Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Cell, Color, Dash, Deck, Direction,
-    Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master, Paragraph,
+    Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master, MediaKind, Paragraph,
     PathCommand, PlaceholderKind, SchemeSlot, Shape, ShapeKind, Speed, Table, TextBody, Theme,
     Transition, TransitionEffect, Xfrm,
 };
@@ -499,6 +499,45 @@ impl Writer<'_> {
         )
     }
 
+    fn media_rel(
+        &mut self,
+        payload: &super::model::OpaquePayload,
+        kind: MediaKind,
+        part: &mut PartDraft,
+    ) -> String {
+        let rel_type = match kind {
+            MediaKind::Audio => rt::AUDIO,
+            MediaKind::Video => rt::VIDEO,
+        };
+        if payload.bytes.is_empty() {
+            if let Some(target) = &payload.target {
+                return part.relate(rel_type, target.clone(), true);
+            }
+        }
+        let extension = payload
+            .content_type
+            .rsplit_once('/')
+            .map(|(_, value)| match value {
+                "mpeg" => "mp3",
+                "mp4" => "mp4",
+                "x-ms-wma" => "wma",
+                "x-ms-wmv" => "wmv",
+                "quicktime" => "mov",
+                "avi" => "avi",
+                "wav" => "wav",
+                value => value,
+            })
+            .unwrap_or("bin");
+        let name = format!("/ppt/media/media{}.{}", self.next_media, extension);
+        self.next_media += 1;
+        self.media_parts.push((
+            name.clone(),
+            payload.content_type.clone(),
+            payload.bytes.clone(),
+        ));
+        part.relate(rel_type, format!("../media/{}", file_name(&name)), false)
+    }
+
     fn image_rel(&mut self, image: usize, part: &mut PartDraft) -> Result<Option<String>> {
         Ok(self
             .media(image)
@@ -636,6 +675,31 @@ impl Writer<'_> {
                             xfrm.y,
                             xfrm.cx.max(0),
                             xfrm.cy.max(0)
+                        );
+                        return Ok(());
+                    }
+                }
+                if *what == super::model::Opaque::Media {
+                    if let Some(payload) = payload
+                        && let Some(kind) = payload.media_kind
+                    {
+                        let rel = self.media_rel(payload, kind, part);
+                        let tag = match kind {
+                            MediaKind::Audio => "audioFile",
+                            MediaKind::Video => "videoFile",
+                        };
+                        let poster = match fallback {
+                            Some(image) => self.image_rel(image.0, part)?.map(|id| {
+                                format!(
+                                    "<a:blip r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch>"
+                                )
+                            }).unwrap_or_default(),
+                            None => String::new(),
+                        };
+                        let sp_pr = self.sp_pr(shape, part)?;
+                        let _ = write!(
+                            xml,
+                            "<p:pic><p:nvPicPr>{c_nv_pr}<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr><a:{tag} r:link=\"{rel}\"/></p:nvPr></p:nvPicPr><p:blipFill>{poster}</p:blipFill>{sp_pr}</p:pic>"
                         );
                         return Ok(());
                     }

@@ -715,6 +715,100 @@ impl Writer<'_, '_, '_> {
             },
             ShapeKind::Opaque { fallback, .. } => {
                 if let ShapeKind::Opaque {
+                    what: super::model::Opaque::Media,
+                    payload: Some(payload),
+                    ..
+                } = &shape.kind
+                {
+                    let Some(frame) = xfrm else {
+                        self.recorder.dropped(
+                            Category::Media,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                        return Ok(());
+                    };
+                    let object = match payload.media_kind {
+                        Some(litchi_pptx::authoring::MediaKind::Audio)
+                            if payload.content_type == "audio/wav" && !payload.bytes.is_empty() =>
+                        {
+                            let sound = self
+                                .builder
+                                .add_embedded_sound("media.wav", payload.bytes.clone())
+                                .map_err(write_error)?;
+                            litchi_ppt::external_media::Object::EmbeddedWav(
+                                litchi_ppt::external_media::EmbeddedWav {
+                                    media: litchi_ppt::external_media::Media {
+                                        id: 1,
+                                        loop_playback: false,
+                                        rewind_after_playing: false,
+                                        narration: false,
+                                        unused: [0, 0],
+                                    },
+                                    sound_id: Some(sound.get()),
+                                    duration_ms: 0,
+                                },
+                            )
+                        },
+                        Some(litchi_pptx::authoring::MediaKind::Audio)
+                            if let Some(target) = payload.target.clone() =>
+                        {
+                            litchi_ppt::external_media::Object::LinkedAudio(
+                                litchi_ppt::external_media::LinkedAudio {
+                                    kind: litchi_ppt::external_media::LinkedAudioKind::Wav,
+                                    media: litchi_ppt::external_media::Media {
+                                        id: 1,
+                                        loop_playback: false,
+                                        rewind_after_playing: false,
+                                        narration: false,
+                                        unused: [0, 0],
+                                    },
+                                    path: Some(target),
+                                },
+                            )
+                        },
+                        Some(litchi_pptx::authoring::MediaKind::Video)
+                            if let Some(target) = payload.target.clone() =>
+                        {
+                            litchi_ppt::external_media::Object::Movie(
+                                litchi_ppt::external_media::Movie {
+                                    kind: litchi_ppt::external_media::MovieKind::Avi,
+                                    video: litchi_ppt::external_media::Video {
+                                        media: litchi_ppt::external_media::Media {
+                                            id: 1,
+                                            loop_playback: false,
+                                            rewind_after_playing: false,
+                                            narration: false,
+                                            unused: [0, 0],
+                                        },
+                                        path: Some(target),
+                                    },
+                                },
+                            )
+                        },
+                        _ => {
+                            self.recorder.dropped(
+                                Category::Media,
+                                location,
+                                Reason::NotRepresentable,
+                            )?;
+                            return Ok(());
+                        },
+                    };
+                    self.builder
+                        .add_external_media(
+                            slide,
+                            emu_to_points(frame.x),
+                            emu_to_points(frame.y),
+                            emu_to_points(frame.cx).max(1),
+                            emu_to_points(frame.cy).max(1),
+                            object,
+                        )
+                        .map_err(write_error)?;
+                    self.recorder.converted(Category::Media, 1);
+                    return Ok(());
+                }
+                if let ShapeKind::Opaque {
                     what: super::model::Opaque::OleObject,
                     payload: Some(payload),
                     ..

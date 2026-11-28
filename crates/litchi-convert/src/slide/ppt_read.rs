@@ -21,9 +21,9 @@ use litchi_pptx::animations::{
 use super::model::{
     Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, Color, ColorScheme, Comment, Crop,
     CustomShow, Dash, Deck, Direction, Fill, Geometry, Image, ImageRef, Layout, LayoutRole, Line,
-    Link, ListStyle, Master, Opaque, ParaProps, Paragraph, Path, PathCommand, Placeholder,
-    PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table,
-    TextBody, Theme, Transition, TransitionEffect, Xfrm,
+    Link, ListStyle, Master, MediaKind, Opaque, OpaquePayload, ParaProps, Paragraph, Path,
+    PathCommand, Placeholder, PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide,
+    Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
 use super::model::{PictureFormat, Preset};
 use super::presets;
@@ -994,17 +994,24 @@ impl Reader<'_, '_, '_> {
                         )
                     },
                     (odraw::FrameKind::Media, image) => {
-                        self.recorder.degraded(
-                            Category::Media,
-                            location,
-                            Reason::ReplacedByPicture,
-                        )?;
+                        let payload = shape
+                            .external_object_id()
+                            .ok()
+                            .flatten()
+                            .and_then(|id| self.media_payload(id));
+                        if payload.is_none() {
+                            self.recorder.degraded(
+                                Category::Media,
+                                location,
+                                Reason::ReplacedByPicture,
+                            )?;
+                        }
                         Shape::new(
                             shape.id(),
                             ShapeKind::Opaque {
                                 what: Opaque::Media,
                                 fallback: image,
-                                payload: None,
+                                payload,
                             },
                         )
                     },
@@ -1063,6 +1070,37 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::Placeholders, 1);
         }
         Ok(Some(converted))
+    }
+
+    fn media_payload(&self, id: u32) -> Option<OpaquePayload> {
+        let media = self.presentation.external_media().ok().flatten()?;
+        let object = media.get(id)?;
+        match object {
+            litchi_ppt::external_media::Object::LinkedAudio(value) => Some(OpaquePayload {
+                content_type: "audio/wav".into(),
+                bytes: Vec::new(),
+                media_kind: Some(MediaKind::Audio),
+                target: value.path.clone(),
+            }),
+            litchi_ppt::external_media::Object::Movie(value) => Some(OpaquePayload {
+                content_type: "video/avi".into(),
+                bytes: Vec::new(),
+                media_kind: Some(MediaKind::Video),
+                target: value.video.path.clone(),
+            }),
+            litchi_ppt::external_media::Object::EmbeddedWav(value) => {
+                let sound_id = value.sound_id?;
+                let sounds = self.presentation.embedded_sounds().ok().flatten()?;
+                let sound = sounds.get(sound_id)?;
+                Some(OpaquePayload {
+                    content_type: "audio/wav".into(),
+                    bytes: sound.data.to_vec(),
+                    media_kind: Some(MediaKind::Audio),
+                    target: None,
+                })
+            },
+            litchi_ppt::external_media::Object::CdAudio(_) => None,
+        }
     }
 
     fn click(&mut self, shape: &odraw::Shape<'_>) -> Option<Link> {

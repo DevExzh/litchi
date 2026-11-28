@@ -394,6 +394,40 @@ fn inert_ole_frame_and_payload_round_trip() {
 }
 
 #[test]
+fn linked_media_frame_and_metadata_round_trip() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let object = crate::external_media::Object::LinkedAudio(crate::external_media::LinkedAudio {
+        kind: crate::external_media::LinkedAudioKind::Wav,
+        media: crate::external_media::Media {
+            id: 1,
+            loop_playback: false,
+            rewind_after_playing: false,
+            narration: false,
+            unused: [0, 0],
+        },
+        path: Some("C:\\media\\theme.wav".into()),
+    });
+    writer
+        .add_external_media(slide, 50, 50, 160, 100, object)
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let media = package
+        .presentation()
+        .unwrap()
+        .external_media()
+        .unwrap()
+        .expect("external media list");
+    assert_eq!(media.objects.len(), 1);
+    let crate::external_media::Object::LinkedAudio(audio) = &media.objects[0] else {
+        panic!("linked audio expected");
+    };
+    assert_eq!(audio.path.as_deref(), Some("C:\\media\\theme.wav"));
+}
+
+#[test]
 fn test_add_arrow_line() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

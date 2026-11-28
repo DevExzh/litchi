@@ -478,28 +478,47 @@ impl Builder {
             doc_container.write_child(&slwt_notes);
         }
 
-        // ExObjList for hyperlinks and embedded chart objects (if any)
+        // SoundCollection IDs are resolved before external-media records are
+        // serialized because embedded WAV containers refer to this table.
+        let (sound_collection, sound_id_mapping) =
+            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
+
+        // ExObjList for hyperlinks, charts, OLE objects and media.
         let chart_plans = self.plan_charts(&mut persist_builder)?;
         let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
-        let ole_records: Vec<Vec<u8>> = ole_plans
+        let media_plans =
+            self.plan_media_objects(chart_plans.len(), &ole_plans, &sound_id_mapping)?;
+        let mut ole_records: Vec<Vec<u8>> = ole_plans
             .iter()
             .map(|plan| {
                 plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
             })
             .collect::<Result<Vec<_>, _>>()?;
+        ole_records.extend(
+            media_plans
+                .iter()
+                .map(|plan| {
+                    self.slides[plan.slide].media_objects[plan.object]
+                        .object
+                        .to_record_bytes()
+                        .map_err(|error| WriteError::InvalidData(error.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
             &self.hyperlinks,
             &chart_plans,
             &ole_records,
-            ole_plans.last().map(|plan| plan.ex_obj_id),
+            media_plans
+                .last()
+                .map(|plan| plan.ex_obj_id)
+                .or_else(|| ole_plans.last().map(|plan| plan.ex_obj_id)),
         )?;
         if !ex_obj_list.is_empty() {
             doc_container.write_child(&ex_obj_list);
         }
 
         // SoundCollection for animation, shape, and text-action references.
-        let (sound_collection, sound_id_mapping) =
-            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
         if !sound_collection.is_empty() {
             doc_container.write_child(&sound_collection);
         }
@@ -626,6 +645,16 @@ impl Builder {
                 }
                 let mut object_frames = chart_frames;
                 object_frames.extend(ole_frames);
+                for plan in media_plans.iter().filter(|plan| plan.slide == i) {
+                    let object = &slide.media_objects[plan.object];
+                    object_frames.push(super::super::chart::ChartFrame::new(
+                        object.x,
+                        object.y,
+                        object.width,
+                        object.height,
+                        plan.ex_obj_id,
+                    )?);
+                }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
                     append_dg_container_with_charts_and_groups(
                         ppt_stream,

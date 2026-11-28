@@ -284,6 +284,8 @@ fn opaque_ole_payload_round_trips_as_an_inert_package_part() {
             payload: Some(OpaquePayload {
                 content_type: "application/vnd.openxmlformats-officedocument.oleObject".into(),
                 bytes: b"inert embedded bytes".to_vec(),
+                media_kind: None,
+                target: None,
             }),
         },
     );
@@ -300,6 +302,43 @@ fn opaque_ole_payload_round_trips_as_an_inert_package_part() {
         panic!("opaque OLE payload expected");
     };
     assert_eq!(payload.bytes, b"inert embedded bytes");
+}
+
+#[test]
+fn opaque_audio_payload_round_trips_as_inert_media() {
+    let mut deck = Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        ..Deck::default()
+    };
+    let mut audio = Shape::new(
+        10,
+        ShapeKind::Opaque {
+            what: Opaque::Media,
+            fallback: None,
+            payload: Some(OpaquePayload {
+                content_type: "audio/wav".into(),
+                bytes: b"inert audio bytes".to_vec(),
+                media_kind: Some(MediaKind::Audio),
+                target: Some("/ppt/media/input.wav".into()),
+            }),
+        },
+    );
+    audio.xfrm = frame(914_400, 914_400, 1_828_800, 914_400);
+    deck.slides.push(Slide::new(vec![audio]));
+    let package = write(&deck).expect("writes");
+    let reopened = read(&package).expect("reads");
+    let ShapeKind::Opaque {
+        what: Opaque::Media,
+        payload: Some(payload),
+        ..
+    } = &reopened.slides[0].shapes[0].kind
+    else {
+        panic!("opaque audio payload expected");
+    };
+    assert_eq!(payload.media_kind, Some(MediaKind::Audio));
+    assert_eq!(payload.content_type, "audio/wav");
+    assert_eq!(payload.bytes, b"inert audio bytes");
 }
 
 #[test]

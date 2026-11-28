@@ -26,6 +26,7 @@ use super::super::text_format::{Paragraph, TextAlign};
 use crate::animation::AnimationInfo;
 #[cfg(feature = "encryption")]
 use crate::encryption::{EncryptionEntropy, EncryptionProfile};
+use crate::external_media::Object as ExternalMediaObject;
 use crate::header_footer::HeaderFooter;
 use crate::transition::TransitionInfo;
 use crate::view_info::SlideViewInfo;
@@ -315,6 +316,8 @@ pub(super) struct WritableSlide {
     /// Native charts on this slide
     pub(super) charts: Vec<PositionedChart>,
     pub(super) ole_objects: Vec<PositionedOle>,
+    /// Typed legacy audio/video objects with inert payload or link metadata.
+    pub(super) media_objects: Vec<PositionedMedia>,
     /// Slide notes text (simple)
     pub(super) notes: Option<String>,
     /// Rich notes page
@@ -360,8 +363,19 @@ impl WritableSlide {
             + table_shapes
             + self.charts.len() as u32
             + self.ole_objects.len() as u32
+            + self.media_objects.len() as u32
             + group_shapes
     }
+}
+
+/// One typed external-media definition pinned to a slide frame.
+#[derive(Debug, Clone)]
+pub(super) struct PositionedMedia {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) object: ExternalMediaObject,
 }
 
 fn group_shape_count(group: &WritableGroup) -> u32 {
