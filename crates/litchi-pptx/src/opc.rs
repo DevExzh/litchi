@@ -13,7 +13,7 @@
 //! commit after at least one successful [`Edit::update`] publishes a package
 //! without encryption provenance.
 //!
-//! Signature state is preserved (ADR 0006). An operation that changes a
+//! Signature state is preserved. An operation that changes a
 //! signed graph must remove the signature explicitly with
 //! [`OpcPackage::unsign`], or the caller calls [`Package::unsign`] first;
 //! deleting signature parts alone does not authorize the change of a

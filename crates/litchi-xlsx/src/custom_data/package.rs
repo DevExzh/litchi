@@ -1444,8 +1444,7 @@ fn load_entries(package: &OpcPackage, limits: &Limits) -> Result<Vec<Part>> {
         if !data_part.rels().is_empty() {
             return Err(invalid("Custom Data payload has outbound relationships"));
         }
-        // The Properties payload is read below, so it is decoded here
-        // (ADR 0030).
+        // The Properties payload is read below, so it is decoded here.
         let properties_part = package.get_part(properties_part.partname())?;
         if properties_part.blob().len() > limits.max_properties_xml_bytes() {
             return Err(limit(
@@ -1680,7 +1679,7 @@ fn package_size(package: &OpcPackage, limits: Limits) -> Result<usize> {
         )
         .ok_or_else(|| invalid("Custom Data package byte count overflow"))?;
     // The package byte ceiling is charged against inflated bytes, so this
-    // census decodes every payload (ADR 0030).
+    // census decodes every payload.
     for part in package.try_iter_parts() {
         let part = part?;
         total = total
@@ -1862,7 +1861,7 @@ fn incoming_relationships(
 /// Whether the package holds a part named `name`.
 ///
 /// Only `PartNotFound` proves absence; any other refusal from an existing
-/// part propagates instead of reading as a free name (ADR 0030).
+/// part propagates instead of reading as a free name.
 fn part_exists(package: &OpcPackage, name: &PackURI) -> Result<bool> {
     match package.get_part(name) {
         Ok(_) => Ok(true),
@@ -2256,7 +2255,7 @@ fn preflight_snapshot_output_budget(
         }
         let relationships = package.source_relationships(part.partname(), read_limits)?;
         // The output ceiling is charged against inflated bytes, so each
-        // retained part is decoded here (ADR 0030).
+        // retained part is decoded here.
         let bytes = package.get_part(part.partname())?.blob().len();
         total = total
             .checked_add(bytes)
@@ -2344,7 +2343,7 @@ fn preflight_staged_output_budget(
         }
         let relationships = package.source_relationships(part.partname(), read_limits)?;
         // The output ceiling is charged against inflated bytes, so each
-        // retained part is decoded here (ADR 0030).
+        // retained part is decoded here.
         let bytes = package.get_part(part.partname())?.blob().len();
         total = total
             .checked_add(bytes)

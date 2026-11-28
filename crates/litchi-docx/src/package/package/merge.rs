@@ -34,7 +34,7 @@ impl Package {
     /// Resolve a mail-merge relationship without opening or fetching its target.
     ///
     /// The typed [`RelationshipId`] is validated and opaque: raw OPC
-    /// relationship IDs are package plumbing (ADR-0004) and never appear on
+    /// relationship IDs are package plumbing and never appear on
     /// this semantic facade.
     ///
     /// # Errors
@@ -74,7 +74,7 @@ impl Package {
     /// Setting always republishes the settings part and its sources, so a
     /// signed package is refused with
     /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] before
-    /// anything is changed (ADR 0006): remove the signature explicitly first
+    /// anything is changed: remove the signature explicitly first
     /// with [`Package::unsign`].
     ///
     /// # Errors
@@ -273,8 +273,8 @@ impl Package {
     ///
     /// A document without mail merge is left untouched and returns `false`,
     /// signed or not. Clearing changes the package, so a signed package is
-    /// refused with [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
-    /// (ADR 0006): remove the signature explicitly first with
+    /// refused with [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
+    /// remove the signature explicitly first with
     /// [`Package::unsign`].
     ///
     /// # Errors
@@ -402,7 +402,7 @@ impl Package {
 
     fn mail_merge_internal_targets(&self, snapshot: &SettingsPartSnapshot) -> Result<Vec<PackURI>> {
         // Relationships are metadata: reading them never decodes the settings
-        // payload (ADR 0030), and only an absent settings part has no targets.
+        // payload, and only an absent settings part has no targets.
         let Some(part) = self.opc.part_metadata(&snapshot.target) else {
             return Ok(Vec::new());
         };
@@ -480,7 +480,7 @@ mod tests {
 
     /// A lazily opened package whose stored settings part owns one internal
     /// mail-merge source relationship, optionally with the settings payload
-    /// corrupted so that only a decode of it fails (ADR 0030).
+    /// corrupted so that only a decode of it fails.
     fn package(corrupt_settings: bool) -> Package {
         let content_types = format!(
             r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{}"/><Override PartName="/word/settings.xml" ContentType="{}"/></Types>"#,

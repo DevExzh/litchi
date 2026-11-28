@@ -550,7 +550,7 @@ impl Package {
     /// Return a new package without its package signatures; this package
     /// keeps them.
     ///
-    /// This is the explicit authorization ADR 0006 requires: an edit never
+    /// This is the explicit authorization a signed package requires: an edit never
     /// removes a signature itself, so a changed commit of a signed package
     /// is refused with [`PackageError::Signed`] until this is called.
     #[must_use]

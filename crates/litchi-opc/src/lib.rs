@@ -32,6 +32,7 @@
 //! only as inert blobs when exposed or preserved. This crate never executes or
 //! activates them.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; see
 // `xml_attributes` and the workspace `clippy.toml`.

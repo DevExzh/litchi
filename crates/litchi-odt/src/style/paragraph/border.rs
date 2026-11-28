@@ -841,6 +841,17 @@ pub fn parse(xml: &str) -> Result<Styles> {
                     state.binary.push_str(&String::from_utf8_lossy(bytes));
                 }
             },
+            Ok(Event::GeneralRef(reference)) => {
+                if let Some(state) = active.as_mut()
+                    && state.binary_depth.is_some()
+                {
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)?;
+                    if state.binary.len() + character.len_utf8() > MAX_BINARY * 2 {
+                        return Err(bad("encoded office:binary-data is too large"));
+                    }
+                    state.binary.push(character);
+                }
+            },
             Ok(Event::End(_)) => {
                 let depth = stack.len();
                 if let Some(state) = active.as_mut() {

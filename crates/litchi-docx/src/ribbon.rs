@@ -45,7 +45,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns a typed refusal for XML the Ribbon owner rejects, and the
-    /// signed-package refusal for a change to a signed package (ADR 0006).
+    /// signed-package refusal for a change to a signed package.
     pub fn put(&mut self, version: Version, xml: Vec<u8>) -> Result<&mut Self> {
         self.stage(|package| package.put_ribbon(version, xml).map(|_| ()))?;
         Ok(self)

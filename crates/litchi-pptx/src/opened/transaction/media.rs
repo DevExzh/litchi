@@ -46,8 +46,7 @@ impl Edit {
     /// Returns the new picture's shape ID.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006).
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy).
     ///
     /// # Errors
     ///

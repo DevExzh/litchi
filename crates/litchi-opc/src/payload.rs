@@ -21,9 +21,9 @@
 //! so neither keeps the capture; relationship changes do not touch the
 //! payload.
 //!
-//! See [ADR 0030](../../../../docs/adr/0030-lazy-opc-part-decode.md) for the
-//! contract this implements, in particular which refusals stay at `open()` and
-//! which become first-access refusals.
+//! Size limits on the declared central-directory sizes are still charged at
+//! `open()`. The recheck against the actual inflated size moves to first access:
+//! a part that fails it is refused there, with the same error, on every access.
 
 use std::io;
 use std::sync::Arc;

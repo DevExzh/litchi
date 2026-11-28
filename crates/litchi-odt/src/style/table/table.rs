@@ -892,6 +892,19 @@ pub fn parse(xml: &str) -> Result<Styles> {
                     }
                 }
             },
+            Ok(Event::GeneralRef(reference)) => {
+                if let Some(s) = active.as_mut() {
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)?;
+                    if s.bd.is_some() {
+                        if s.binary.len() + character.len_utf8() > MAX_BINARY * 2 {
+                            return Err(bad("encoded binary data too large"));
+                        }
+                        s.binary.push(character);
+                    } else if s.pd.is_some() && !character.is_ascii_whitespace() {
+                        return Err(bad("unexpected text in table-properties"));
+                    }
+                }
+            },
             Ok(Event::End(_)) => {
                 let d = stack.len();
                 if let Some(s) = active.as_mut() {

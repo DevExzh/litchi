@@ -2639,7 +2639,7 @@ impl SourceCommit {
 
 fn package_total_bytes(package: &OpcPackage) -> Result<u64> {
     // The aggregate Part ceiling is charged against inflated bytes, so this
-    // census decodes every payload (ADR 0030).
+    // census decodes every payload.
     package.try_iter_parts().try_fold(0u64, |total, part| {
         total
             .checked_add(u64::try_from(part?.blob().len()).unwrap_or(u64::MAX))

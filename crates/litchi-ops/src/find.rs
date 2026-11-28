@@ -181,7 +181,7 @@ pub(crate) const KEYWORDS: [Keyword; 5] = [
 ];
 
 /// What makes `regex=true` available.
-const REGEX_FOLLOW_UP: &str = "an owner-approved regular-expression dependency";
+const REGEX_FOLLOW_UP: &str = "a regular-expression engine dependency";
 
 /// The longest accepted `find` or `replace` text, in bytes.
 pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024;

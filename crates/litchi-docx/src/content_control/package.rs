@@ -1574,8 +1574,8 @@ fn signature_token(package: &OpcPackage, limit: usize) -> Result<Arc<[u8]>> {
 /// the root or a signature part owned two relationships, and `require_current`
 /// refused an exact no-op as stale. rId byte order is the key
 /// `Relationships::to_xml` emits the `.rels` member in, so the token now reads
-/// the graph in published order and is a function of the package, as ADR 0006
-/// requires. The order does not change what is charged: `add_signature_part`
+/// the graph in published order and is a deterministic function of the
+/// package. The order does not change what is charged: `add_signature_part`
 /// charges every relationship of every reachable part, so the total and the
 /// limit verdict were already order-free.
 fn sorted_relationships(relationships: &Relationships) -> Result<Vec<&Relationship>> {

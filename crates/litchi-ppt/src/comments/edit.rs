@@ -170,7 +170,7 @@ pub struct NewComment {
     /// The comment text (at most 32,000 UTF-16 units).
     pub text: String,
     /// The creation time; `None` writes an all-zero `SYSTEMTIME`, since a
-    /// writer never consults the ambient clock (ADR 0034 §9).
+    /// writer never consults the ambient clock.
     pub date: Option<DateTime>,
     /// The anchor, in master units (1/576 inch).
     pub x: i32,

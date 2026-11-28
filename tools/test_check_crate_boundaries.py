@@ -11637,7 +11637,7 @@ fn rewrite_movie_title_operation(
                 any("missing canonical package type Patch" in item for item in violations),
                 violations,
             )
-            # ADR 0034: a reintroduced prefixed spelling is rejected.
+            # A reintroduced prefixed spelling is rejected.
             self.assertTrue(
                 any("defines retired name BodyFootnoteEdit" in item for item in violations),
                 violations,
@@ -17412,7 +17412,7 @@ fn rewrite_movie_title_operation(
         """
 
         owner_path = boundaries.KEYNOTE_CHART_LEGEND_OWNER_SOURCE
-        # ADR 0034: the family's public home is the focused
+        # The family's public home is the focused
         # `chart::legend` module rather than the package/crate-root facades.
         family_path = boundaries.KEYNOTE_CHART_LEGEND_FAMILY_SOURCE
         paths = tuple(boundaries.ROOT / path for path in (owner_path, family_path))
@@ -19262,7 +19262,7 @@ fn rewrite_movie_title_operation(
             if key in spec
         ]
         if spec.get("transaction_family_owner") is not None:
-            # ADR 0034: the public ``table::merge::transaction`` chain.
+            # The public ``table::merge::transaction`` chain.
             relatives.extend(
                 (
                     boundaries.PAGES_SOURCE_ROOT / "table" / "mod.rs",

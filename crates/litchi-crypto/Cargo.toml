@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 ooxml = [
@@ -40,7 +44,7 @@ thiserror = { workspace = true, optional = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [lints]
 workspace = true

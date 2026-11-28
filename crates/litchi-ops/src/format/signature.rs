@@ -1,4 +1,4 @@
-//! The signature disposition of the tier 1 and tier 2 handles (ADR 0006).
+//! The signature disposition of the tier 1 and tier 2 handles.
 //!
 //! An open that finds a signature wraps the file in [`crate::Signed`] and
 //! marks its handle [`Signature::Signed`]: reads work, and every editor

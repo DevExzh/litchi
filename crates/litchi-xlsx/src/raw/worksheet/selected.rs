@@ -18,7 +18,7 @@
 //! validated exactly as before, so every typed refusal located there keeps its
 //! identity and still outranks the verdict; the bytes after it are read and
 //! validated once, by the materialized parser that owns this worksheet's
-//! mandatory validation and its first typed error (ADR 0005). The verified OPC
+//! mandatory validation and its first typed error. The verified OPC
 //! reader still drains and CRC/size-verifies the whole part, because that
 //! fence belongs to the reader and not to this scan.
 //!

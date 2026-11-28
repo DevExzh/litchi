@@ -1146,6 +1146,19 @@ pub fn parse(xml: &str) -> Result<Styles> {
                     }
                 }
             },
+            Ok(Event::GeneralRef(reference)) => {
+                if let Some(state) = active.as_mut() {
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)?;
+                    if state.binary_depth.is_some() {
+                        if state.binary.len() + character.len_utf8() > MAX_BINARY * 2 {
+                            return Err(bad("encoded office:binary-data is too large"));
+                        }
+                        state.binary.push(character);
+                    } else if state.properties_depth.is_some() && !character.is_ascii_whitespace() {
+                        return Err(bad("unexpected text in table-cell properties"));
+                    }
+                }
+            },
             Ok(Event::End(_)) => {
                 let depth = stack.len();
                 if let Some(state) = active.as_mut() {
