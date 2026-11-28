@@ -1318,25 +1318,86 @@ pub(crate) mod tests {
         let mut book = Book::default();
         let formulas = [
             // Operators, alone and combined.
-            "A1+B1", "A1-B1", "A1*B1", "A1/B1", "A1^B1", "A1&B1", "A1=B1", "A1<>B1", "A1<B1",
-            "A1<=B1", "A1>B1", "A1>=B1", "-A1", "+A1", "A1%", "-A1%", "(A1+B1)*(C1-D1)",
-            "A1^B1^C1", "-(A1)", "\"a\"&\"b\"&C1",
+            "A1+B1",
+            "A1-B1",
+            "A1*B1",
+            "A1/B1",
+            "A1^B1",
+            "A1&B1",
+            "A1=B1",
+            "A1<>B1",
+            "A1<B1",
+            "A1<=B1",
+            "A1>B1",
+            "A1>=B1",
+            "-A1",
+            "+A1",
+            "A1%",
+            "-A1%",
+            "(A1+B1)*(C1-D1)",
+            "A1^B1^C1",
+            "-(A1)",
+            "\"a\"&\"b\"&C1",
             // Reference forms.
-            "A1", "$A1", "A$1", "$A$1", "IV65536", "A:IV", "$A$1:$B$2", "A:A", "$A:$C",
-            "1:1", "$1:$3", "Sheet2!A1", "Sheet2!$A$1:$C$3", "Sheet2!A:A", "Sheet2!1:2",
-            "'My Sheet'!A1", "SUM(Sheet1:Sheet3!A1:B2)", "[1]Ext!A1:B2",
-            "Sheet2!#REF!", "#REF!", "A1:B2 B1:C3", "SUM((A1:B2,C3))", "SUM(A1:B2 B2:C3)",
-            "INDEX(A1:C3,2,2):C3", "Sheet2!A1:Sheet2!B2",
+            "A1",
+            "$A1",
+            "A$1",
+            "$A$1",
+            "IV65536",
+            "A:IV",
+            "$A$1:$B$2",
+            "A:A",
+            "$A:$C",
+            "1:1",
+            "$1:$3",
+            "Sheet2!A1",
+            "Sheet2!$A$1:$C$3",
+            "Sheet2!A:A",
+            "Sheet2!1:2",
+            "'My Sheet'!A1",
+            "SUM(Sheet1:Sheet3!A1:B2)",
+            "[1]Ext!A1:B2",
+            "Sheet2!#REF!",
+            "#REF!",
+            "A1:B2 B1:C3",
+            "SUM((A1:B2,C3))",
+            "SUM(A1:B2 B2:C3)",
+            "INDEX(A1:C3,2,2):C3",
+            "Sheet2!A1:Sheet2!B2",
             // Constants.
-            "0", "65535", "65536", "-1", "0.5", "1E+100", "1E-100", "TRUE", "FALSE",
-            "\"\"", "\"quote \"\"inside\"\"\"", "#NULL!", "#DIV/0!", "#VALUE!", "#NAME?",
-            "#NUM!", "#N/A", "{1}", "{1,2,3}", "{1;2;3}", "{1,\"a\";TRUE,#N/A}",
+            "0",
+            "65535",
+            "65536",
+            "-1",
+            "0.5",
+            "1E+100",
+            "1E-100",
+            "TRUE",
+            "FALSE",
+            "\"\"",
+            "\"quote \"\"inside\"\"\"",
+            "#NULL!",
+            "#DIV/0!",
+            "#VALUE!",
+            "#NAME?",
+            "#NUM!",
+            "#N/A",
+            "{1}",
+            "{1,2,3}",
+            "{1;2;3}",
+            "{1,\"a\";TRUE,#N/A}",
             "{-1.5,0}",
             // Names and calls through names.
-            "Total", "MyUdf(1,A1)", "_xlfn.CONCAT(A1,B1)", "IFERROR(A1,0)",
-            "WORKDAY(A1,5)", "_xlfn._xlws.SORT(A1:A9)",
+            "Total",
+            "MyUdf(1,A1)",
+            "_xlfn.CONCAT(A1,B1)",
+            "IFERROR(A1,0)",
+            "WORKDAY(A1,5)",
+            "_xlfn._xlws.SORT(A1:A9)",
             // Missing arguments.
-            "IF(A1,,B1)", "IF(A1,B1,)", "INDEX(A1:B9,,2)",
+            "IF(A1,,B1)",
+            "IF(A1,B1,)",
+            "INDEX(A1:B9,,2)",
         ];
         for formula in formulas {
             assert_eq!(round_trip(&mut book, formula), formula);
@@ -1351,7 +1412,9 @@ pub(crate) mod tests {
             if function.name.contains('.') || function.name == "IF" || function.name == "CHOOSE" {
                 continue;
             }
-            let upper = usize::from(function.max).min(usize::from(function.min) + 3).min(MAX_ARGUMENTS);
+            let upper = usize::from(function.max)
+                .min(usize::from(function.min) + 3)
+                .min(MAX_ARGUMENTS);
             for count in [usize::from(function.min), upper] {
                 let arguments = vec!["1"; count].join(",");
                 let formula = format!("{}({arguments})", function.name);
@@ -1372,7 +1435,11 @@ pub(crate) mod tests {
             if usize::from(function.max) < MAX_ARGUMENTS {
                 let arguments = vec!["1"; usize::from(function.max) + 1].join(",");
                 let formula = text::parse(&format!("{}({arguments})", function.name)).unwrap();
-                assert!(encode(&formula, Root::Cell, &mut book).is_err(), "{} with too many", function.name);
+                assert!(
+                    encode(&formula, Root::Cell, &mut book).is_err(),
+                    "{} with too many",
+                    function.name
+                );
             }
         }
         assert!(checked > 400, "{checked} calls checked");
