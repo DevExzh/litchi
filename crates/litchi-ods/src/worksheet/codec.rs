@@ -378,6 +378,10 @@ struct OpenCell {
     /// annotation itself included: an annotation's creator, date and
     /// paragraphs are the note, not the cell's text.
     annotation_depth: usize,
+    /// Elements inside a `text:note` are a footnote/endnote story, not the
+    /// cell's displayed text. The worksheet model has no note projection, so
+    /// this subtree is validated and skipped.
+    note_depth: usize,
 }
 
 struct OpenHyperlink {
@@ -395,12 +399,18 @@ impl OpenCell {
                 Error::InvalidFormat("ODS cell annotation depth overflows usize".to_string())
             })?;
         }
+        if self.note_depth > 0 || (namespace == NamespaceKind::Text && local == b"note") {
+            self.note_depth = self.note_depth.checked_add(1).ok_or_else(|| {
+                Error::InvalidFormat("ODS cell note depth overflows usize".to_string())
+            })?;
+        }
         Ok(())
     }
 
     /// Track an element closed inside the cell.
     fn leave(&mut self) {
         self.annotation_depth = self.annotation_depth.saturating_sub(1);
+        self.note_depth = self.note_depth.saturating_sub(1);
     }
 
     fn start_text(
@@ -411,7 +421,7 @@ impl OpenCell {
         resolver: &NamespaceResolver,
         decoder: Decoder,
     ) -> Result<()> {
-        if self.annotation_depth > 0 {
+        if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
         }
         if local == b"p" {
@@ -474,7 +484,7 @@ impl OpenCell {
     }
 
     fn append_characters(&mut self, value: &str) -> Result<()> {
-        if self.annotation_depth > 0 {
+        if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
         }
         let next = self.text.len().checked_add(value.len()).ok_or_else(|| {
@@ -507,7 +517,7 @@ impl OpenCell {
     }
 
     fn end_text(&mut self, local: &[u8]) -> Result<()> {
-        if self.annotation_depth > 0 {
+        if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
         }
         if local == b"a" {
@@ -746,6 +756,7 @@ fn parse_impl(
                             open_hyperlink: None,
                             ignored_anchor_depth: 0,
                             annotation_depth: 0,
+                            note_depth: 0,
                         });
                     },
                 }
@@ -1541,6 +1552,7 @@ impl WorksheetHandler {
                             open_hyperlink: None,
                             ignored_anchor_depth: 0,
                             annotation_depth: 0,
+                            note_depth: 0,
                         });
                     },
                 }
@@ -1987,6 +1999,16 @@ mod attribute_error_order_tests {
         let sheets = parse(&xml).expect("an annotated cell parses");
         let cell = &sheets[0].rows[0].cells[0];
         assert_eq!(cell.text, "visible");
+    }
+
+    #[test]
+    fn a_footnote_inside_a_cell_is_not_cell_text() {
+        let xml = document(
+            r#"<table:table-cell office:value-type="string"><text:p>Before<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Body</text:p></text:note-body></text:note>After</text:p></table:table-cell>"#,
+        );
+        let sheets = parse(&xml).expect("footnote-containing cell parses");
+        let cell = &sheets[0].rows[0].cells[0];
+        assert_eq!(cell.text, "BeforeAfter");
     }
 
     #[test]

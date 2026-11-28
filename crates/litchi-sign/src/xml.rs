@@ -9,7 +9,7 @@ use p256::ecdsa::{Signature as EcSignature, VerifyingKey as EcVerifyingKey};
 use p256::pkcs8::DecodePublicKey as _;
 use quick_xml::{
     Reader,
-    events::{BytesStart, Event},
+    events::{BytesRef, BytesStart, Event},
 };
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey as RsaVerifyingKey};
 use rsa::traits::PublicKeyParts as _;
@@ -1332,10 +1332,13 @@ impl Document {
                     return Err(Error::Xml("late XML declaration".into()));
                 },
                 Ok(Event::Decl(_)) => {},
-                Ok(Event::DocType(_) | Event::PI(_) | Event::GeneralRef(_)) => {
+                Ok(Event::GeneralRef(reference)) => {
+                    let value = decode_xml_reference(&reference)?;
+                    Self::push_text(&mut elements, &stack, value)?;
+                },
+                Ok(Event::DocType(_) | Event::PI(_)) => {
                     return Err(Error::Xml(
-                        "DTDs, processing instructions, and entity references are prohibited"
-                            .into(),
+                        "DTDs and processing instructions are prohibited".into(),
                     ));
                 },
                 Ok(Event::Eof) => break,
@@ -1720,6 +1723,23 @@ fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::Xml(error.to_string())
 }
 
+fn decode_xml_reference(reference: &BytesRef<'_>) -> Result<String> {
+    if let Some(character) = reference.resolve_char_ref().map_err(xml_error)? {
+        return Ok(character.to_string());
+    }
+    let name = reference.decode().map_err(xml_error)?;
+    match name.as_ref() {
+        "amp" => Ok("&".to_owned()),
+        "lt" => Ok("<".to_owned()),
+        "gt" => Ok(">".to_owned()),
+        "quot" => Ok("\"".to_owned()),
+        "apos" => Ok("'".to_owned()),
+        _ => Err(Error::Xml(format!(
+            "unsupported XML entity reference '&{name};'"
+        ))),
+    }
+}
+
 fn expanded(qualified: &str, namespaces: &BTreeMap<String, String>, element: bool) -> Result<Name> {
     if qualified.is_empty() || qualified.matches(':').count() > 1 {
         return Err(Error::Xml(format!("invalid XML name {qualified}")));
@@ -1934,6 +1954,26 @@ mod tests {
             canonicalize(b"<r><a/><a/><a/></r>", Canon::Inclusive, &expansion_limits),
             Err(Error::Limit(_))
         ));
+    }
+
+    #[test]
+    fn canonicalizer_decodes_xml_references_in_text_nodes() {
+        let limits = Limits::standard();
+        let document = Document::parse(
+            br#"<root>Fish &amp; chips, 5 &lt; 6, caf&#233;</root>"#,
+            &limits,
+        )
+        .unwrap();
+        assert_eq!(
+            document.text(document.root).unwrap(),
+            "Fish & chips, 5 < 6, café"
+        );
+        assert_eq!(
+            document
+                .canonicalize(document.root, Canon::Inclusive, &limits)
+                .unwrap(),
+            "<root>Fish &amp; chips, 5 &lt; 6, café</root>".as_bytes()
+        );
     }
 
     #[test]

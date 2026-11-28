@@ -6,6 +6,7 @@
 
 use crate::error::{Error, Result};
 use litchi_ooxml_common::mce::process_ooxml;
+use litchi_ooxml_common::xml::decode_xml_reference;
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
@@ -164,7 +165,11 @@ fn parse_xml_tree(xml: &[u8]) -> Result<XmlNode> {
                 return Err(invalid("DTD and processing instructions are rejected"));
             },
             Event::Eof => break,
-            Event::Decl(_) | Event::Comment(_) | Event::GeneralRef(_) => {},
+            Event::GeneralRef(reference) => {
+                let decoded = decode_xml_reference(&reference).map_err(xml_error)?;
+                append_text(&mut stack, &decoded)?;
+            },
+            Event::Decl(_) | Event::Comment(_) => {},
         }
         buffer.clear();
     }
@@ -1238,6 +1243,22 @@ mod tests {
                 .contains("q:payload")
         );
         assert_eq!(parse_query_table(&round_trip).unwrap(), value);
+    }
+
+    #[test]
+    fn preserves_entity_text_in_extension_nodes() {
+        let xml = br#"<queryTable xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="x" connectionId="1"><extLst><ext uri="u"><future>Fish &amp; chips &#x20; 2</future></ext></extLst></queryTable>"#;
+        let tree = parse_xml_tree(xml).expect("query-table XML");
+
+        fn find_text(node: &XmlNode) -> Option<&str> {
+            if node.text.contains("Fish") {
+                return Some(&node.text);
+            }
+            node.children.iter().find_map(find_text)
+        }
+
+        assert_eq!(find_text(&tree), Some("Fish & chips   2"));
+        parse_query_table(xml).expect("public query-table parser");
     }
 
     #[test]
