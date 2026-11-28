@@ -41,6 +41,9 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             )?;
         }
         let number = index + 1;
+        recorder.converted(Category::Cells, sheet.cells.len() as u64);
+        recorder.converted(Category::Hyperlinks, sheet.hyperlinks.len() as u64);
+        recorder.converted(Category::Comments, sheet.comments.len() as u64);
         let mut sheet_rels = Vec::new();
         let xml = sheet_xml(workbook, index, sheet, &mut strings, &mut sheet_rels);
         if !sheet.comments.is_empty() {

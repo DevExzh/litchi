@@ -98,6 +98,24 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         workbook.active_sheet = 0;
     }
     read_names(reader, &context, &mut workbook, recorder)?;
+    for (index, _) in tabs.iter().enumerate() {
+        if let Ok(features) = package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::DRAWINGS)
+            && !features.drawings.is_empty()
+        {
+            recorder.dropped(Category::Shapes, Location::Sheet { sheet: index }, Reason::NotYetSupported)?;
+        }
+    }
+    if let Ok(mut charts) = package.edit_charts()
+        && charts.charts().map(|charts| charts.len()).unwrap_or(0) > 0
+    {
+        recorder.dropped(Category::Charts, Location::Document, Reason::NotYetSupported)?;
+    }
+    if package.source_bytes().is_ok_and(|bytes| {
+        litchi_cfb::OleFile::open(std::io::Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
+            .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
+    }) {
+        recorder.dropped(Category::Macros, Location::Document, Reason::NotYetSupported)?;
+    }
     workbook.external_books = context.books.clone();
     Ok(workbook)
 }
@@ -789,6 +807,50 @@ fn read_sheet(
     }
     if let Some(view) = worksheet.worksheet_view() {
         sheet.view = read_view(view);
+    }
+    for link in worksheet.hyperlinks() {
+        let range = link.range();
+        let address = link.address().map(str::to_owned);
+        sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
+            range: Range::new(
+                u32::from(range.first_row()),
+                u32::from(range.first_column()),
+                u32::from(range.last_row()),
+                u32::from(range.last_column()),
+            ),
+            target: address.filter(|address| !address.is_empty()),
+            location: link.location().map(str::to_owned),
+            display: link.display_name().map(str::to_owned),
+            tooltip: link.tooltip().map(str::to_owned),
+        });
+    }
+    for comment in worksheet.comments() {
+        sheet.comments.push(crate::sheet::model::Comment {
+            row: u32::from(comment.row()),
+            column: u32::from(comment.column()),
+            author: comment.author().to_owned(),
+            text: comment.text().to_owned(),
+            visible: matches!(comment.visibility(), litchi_xls::comments::Visibility::Visible),
+        });
+    }
+    let location = Location::Sheet { sheet: sheet_index };
+    if !worksheet.conditional_formattings().is_empty() {
+        recorder.dropped(Category::ConditionalFormatting, location, Reason::NotYetSupported)?;
+    }
+    if !worksheet.data_validations().is_empty() {
+        recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
+    }
+    if worksheet.autofilter().is_some() {
+        recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
+    }
+    if !worksheet.pivot_tables().is_empty() {
+        recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
+    }
+    if !worksheet.list_objects().is_empty() {
+        recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
+    }
+    if worksheet.page_setup().is_some() {
+        recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
     }
     let protection = worksheet.protection();
     sheet.protection.protected = protection.is_protected();

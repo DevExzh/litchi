@@ -291,9 +291,25 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         {
             recorder.degraded(Category::SheetViews, Location::Sheet { sheet: sheet_index }, Reason::NotYetSupported)?;
         }
-        if sheet.tab_color.is_some() || sheet.protection.protected || !sheet.hyperlinks.is_empty() {
-            recorder.dropped(Category::SheetViews, Location::Sheet { sheet: sheet_index }, Reason::NotYetSupported)?;
+        let location = Location::Sheet { sheet: sheet_index };
+        if sheet.tab_color.is_some() {
+            recorder.dropped(Category::SheetViews, location, Reason::NotYetSupported)?;
         }
+        if sheet.protection.protected {
+            recorder.dropped(Category::Protection, location, Reason::NotYetSupported)?;
+        }
+        if !sheet.hyperlinks.is_empty() {
+            recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+        }
+        for comment in &sheet.comments {
+            target.add_comment(litchi_xlsb::comments::Record::new(
+                comment.row,
+                comment.column,
+                comment.author.clone(),
+                comment.text.clone(),
+            ));
+        }
+        recorder.converted(Category::Comments, sheet.comments.len() as u64);
         builder.add_worksheet(target);
         styled.push(cells_styled);
     }

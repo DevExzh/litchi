@@ -1294,6 +1294,16 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             payload.extend_from_slice(&u32::from(icv & 0x7F).to_le_bytes());
             records.push(0x0862, &payload);
         }
+        let location = Location::Sheet { sheet: index };
+        if !sheet.hyperlinks.is_empty() {
+            self.recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+        }
+        if !sheet.comments.is_empty() {
+            self.recorder.dropped(Category::Comments, location, Reason::NotYetSupported)?;
+        }
+        if sheet.autofilter.is_some() {
+            self.recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
+        }
         let merges: Vec<&Range> = sheet
             .merges
             .iter()
