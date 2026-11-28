@@ -1,5 +1,6 @@
 //! Typed writing and lossless mutation for `form:typed-value` controls.
 
+use litchi_odf_common::value::InvalidValue;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -60,18 +61,18 @@ pub struct FormDouble {
 }
 
 impl FormDouble {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = value.as_ref();
         if value.is_empty() || value.len() > 256 || !valid_xsd_double(value) {
-            return Err(format!("invalid XML Schema double lexical form {value:?}"));
+            return Err(InvalidValue::new("XML Schema double", value));
         }
         let numeric = match value {
             "INF" => f64::INFINITY,
             "-INF" => f64::NEG_INFINITY,
             "NaN" => f64::NAN,
-            _ => value.parse::<f64>().map_err(|_error| {
-                format!("double is outside the supported IEEE-754 value space: {value:?}")
-            })?,
+            _ => value
+                .parse::<f64>()
+                .map_err(|_error| InvalidValue::new("XML Schema double", value))?,
         };
         Ok(Self {
             lexical: value.into(),
@@ -130,10 +131,10 @@ fn valid_xsd_double(value: &str) -> bool {
 pub struct FormDate(String);
 
 impl FormDate {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = value.as_ref();
         if !valid_xsd_date(value) {
-            return Err(format!("invalid XML Schema date lexical form {value:?}"));
+            return Err(InvalidValue::new("XML Schema date", value));
         }
         Ok(Self(value.into()))
     }
@@ -890,13 +891,13 @@ fn parse_control(
     value.max_length = optional(&attrs, FORM, "max-length")
         .map(TypedValueNonNegativeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.printable = optional_bool(&attrs, FORM, "printable")?;
     value.readonly = optional_bool(&attrs, FORM, "readonly")?;
     value.tab_index = optional(&attrs, FORM, "tab-index")
         .map(TypedValueNonNegativeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.tab_stop = optional_bool(&attrs, FORM, "tab-stop")?;
     value.title = optional(&attrs, FORM, "title");
     value.value = optional(&attrs, FORM, "value");
@@ -905,13 +906,13 @@ fn parse_control(
     value.delay_for_repeat = optional(&attrs, FORM, "delay-for-repeat")
         .map(TypedValueDuration::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.spin_button = optional_bool(&attrs, FORM, "spin-button")?;
     value.validation = optional_bool(&attrs, FORM, "validation")?;
     value.decimal_accuracy = optional(&attrs, FORM, "decimal-accuracy")
         .map(TypedValueNonNegativeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.max_value = optional(&attrs, FORM, "max-value")
         .map(|raw| parse_bound(kind, raw))
         .transpose()?;
@@ -1008,13 +1009,13 @@ fn parse_bound(kind: TypedValueControlKind, raw: String) -> Result<TypedValueBou
         },
         TypedValueControlKind::Number => FormDouble::new(raw)
             .map(TypedValueBound::Number)
-            .map_err(Error::InvalidFormat),
+            .map_err(Error::from),
         TypedValueControlKind::Date => FormDate::new(raw)
             .map(TypedValueBound::Date)
-            .map_err(Error::InvalidFormat),
+            .map_err(Error::from),
         TypedValueControlKind::Time => TypedValueDuration::new(raw)
             .map(TypedValueBound::Time)
-            .map_err(Error::InvalidFormat),
+            .map_err(Error::from),
     }
 }
 
@@ -1284,9 +1285,9 @@ use std::str::FromStr;
 const MAX_TYPED_VALUE_INTEGER_DIGITS: usize = 4096;
 const MAX_TYPED_VALUE_DURATION_LEN: usize = 256;
 
-fn canonical_integer(value: &str) -> std::result::Result<String, String> {
+fn canonical_integer(value: &str) -> std::result::Result<String, InvalidValue> {
     if value.is_empty() || value.len() > MAX_TYPED_VALUE_INTEGER_DIGITS + 1 {
-        return Err("integer lexical form is empty or exceeds the safety limit".into());
+        return Err(InvalidValue::new("XML Schema integer", value));
     }
     let (negative, digits) = match value.as_bytes()[0] {
         b'+' => (false, &value[1..]),
@@ -1297,7 +1298,7 @@ fn canonical_integer(value: &str) -> std::result::Result<String, String> {
         || digits.len() > MAX_TYPED_VALUE_INTEGER_DIGITS
         || !digits.bytes().all(|byte| byte.is_ascii_digit())
     {
-        return Err(format!("invalid XML Schema integer lexical form {value:?}"));
+        return Err(InvalidValue::new("XML Schema integer", value));
     }
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
@@ -1314,10 +1315,10 @@ fn canonical_integer(value: &str) -> std::result::Result<String, String> {
 pub struct TypedValueNonNegativeInteger(String);
 
 impl TypedValueNonNegativeInteger {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = canonical_integer(value.as_ref())?;
         if value.starts_with('-') {
-            return Err("nonNegativeInteger cannot be negative".into());
+            return Err(InvalidValue::new("XML Schema nonNegativeInteger", &value));
         }
         Ok(Self(value))
     }
@@ -1331,7 +1332,7 @@ impl fmt::Display for TypedValueNonNegativeInteger {
     }
 }
 impl FromStr for TypedValueNonNegativeInteger {
-    type Err = String;
+    type Err = InvalidValue;
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)
     }
@@ -1341,12 +1342,10 @@ impl FromStr for TypedValueNonNegativeInteger {
 pub struct TypedValueDuration(String);
 
 impl TypedValueDuration {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = value.as_ref();
         if !valid_xsd_duration(value) {
-            return Err(format!(
-                "invalid XML Schema duration lexical form {value:?}"
-            ));
+            return Err(InvalidValue::new("XML Schema duration", value));
         }
         Ok(Self(value.into()))
     }
@@ -1363,7 +1362,7 @@ impl fmt::Display for TypedValueDuration {
 }
 
 impl FromStr for TypedValueDuration {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)

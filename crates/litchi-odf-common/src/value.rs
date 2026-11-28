@@ -719,6 +719,86 @@ odf_keyword_enum! {
     }
 }
 
+odf_keyword_enum! {
+    /// Horizontal part of a background-image `style:position`.
+    pub enum HorizontalBackgroundPosition ("horizontal background position") {
+        /// Left edge.
+        Left => "left",
+        /// Centered.
+        Center => "center",
+        /// Right edge.
+        Right => "right",
+    }
+}
+
+odf_keyword_enum! {
+    /// Vertical part of a background-image `style:position`.
+    pub enum VerticalBackgroundPosition ("vertical background position") {
+        /// Top edge.
+        Top => "top",
+        /// Centered.
+        Center => "center",
+        /// Bottom edge.
+        Bottom => "bottom",
+    }
+}
+
+/// A background-image `style:position`: one keyword or a horizontal and
+/// vertical pair, written as declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BackgroundPosition {
+    /// `left`.
+    Left,
+    /// `center`.
+    Center,
+    /// `right`.
+    Right,
+    /// `top`.
+    Top,
+    /// `bottom`.
+    Bottom,
+    /// A horizontal and a vertical keyword, in either order when read and
+    /// written horizontal first.
+    Pair(HorizontalBackgroundPosition, VerticalBackgroundPosition),
+}
+
+impl FromStr for BackgroundPosition {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        let mut words = text.split_ascii_whitespace();
+        let position = match (words.next(), words.next(), words.next()) {
+            (Some("left"), None, None) => Some(Self::Left),
+            (Some("center"), None, None) => Some(Self::Center),
+            (Some("right"), None, None) => Some(Self::Right),
+            (Some("top"), None, None) => Some(Self::Top),
+            (Some("bottom"), None, None) => Some(Self::Bottom),
+            (Some(first), Some(second), None) => HorizontalBackgroundPosition::parse(first)
+                .zip(VerticalBackgroundPosition::parse(second))
+                .or_else(|| {
+                    HorizontalBackgroundPosition::parse(second)
+                        .zip(VerticalBackgroundPosition::parse(first))
+                })
+                .map(|(horizontal, vertical)| Self::Pair(horizontal, vertical)),
+            _ => None,
+        };
+        position.ok_or_else(|| InvalidValue::new("style:position", text))
+    }
+}
+
+impl fmt::Display for BackgroundPosition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Left => formatter.write_str("left"),
+            Self::Center => formatter.write_str("center"),
+            Self::Right => formatter.write_str("right"),
+            Self::Top => formatter.write_str("top"),
+            Self::Bottom => formatter.write_str("bottom"),
+            Self::Pair(horizontal, vertical) => write!(formatter, "{horizontal} {vertical}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,6 +870,21 @@ mod tests {
             "transparent".parse::<ColorOrTransparent>().unwrap(),
             ColorOrTransparent::Transparent
         );
+    }
+
+    #[test]
+    fn background_positions_accept_either_order() {
+        let pair = "top left".parse::<BackgroundPosition>().unwrap();
+        assert_eq!(
+            pair,
+            BackgroundPosition::Pair(
+                HorizontalBackgroundPosition::Left,
+                VerticalBackgroundPosition::Top
+            )
+        );
+        assert_eq!(pair.to_string(), "left top");
+        assert_eq!("center".parse(), Ok(BackgroundPosition::Center));
+        assert!("left right".parse::<BackgroundPosition>().is_err());
     }
 
     #[test]

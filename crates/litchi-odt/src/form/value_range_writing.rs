@@ -1,5 +1,6 @@
 //! Typed writing and lossless mutation for `form:value-range` controls.
 
+use litchi_odf_common::value::InvalidValue;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -638,7 +639,7 @@ fn parse_control(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<V
     value.tab_index = optional(&attrs, FORM, "tab-index")
         .map(ValueRangeNonNegativeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.tab_stop = optional_bool(&attrs, FORM, "tab-stop")?;
     value.title = optional(&attrs, FORM, "title");
     value.value = optional(&attrs, FORM, "value");
@@ -647,27 +648,27 @@ fn parse_control(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<V
     value.delay_for_repeat = optional(&attrs, FORM, "delay-for-repeat")
         .map(ValueRangeDuration::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.max_value = optional(&attrs, FORM, "max-value")
         .map(ValueRangeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.min_value = optional(&attrs, FORM, "min-value")
         .map(ValueRangeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.step_size = optional(&attrs, FORM, "step-size")
         .map(ValueRangePositiveInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.page_step_size = optional(&attrs, FORM, "page-step-size")
         .map(ValueRangePositiveInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.orientation = optional(&attrs, FORM, "orientation")
         .map(|value| value.parse())
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     validate_control(&value)?;
     Ok(value)
 }
@@ -1074,20 +1075,20 @@ impl fmt::Display for ValueRangeOrientation {
 }
 
 impl FromStr for ValueRangeOrientation {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         match value {
             "horizontal" => Ok(Self::Horizontal),
             "vertical" => Ok(Self::Vertical),
-            _ => Err(format!("invalid form:orientation value {value:?}")),
+            _ => Err(InvalidValue::new("form:orientation", value)),
         }
     }
 }
 
-fn canonical_integer(value: &str) -> std::result::Result<String, String> {
+fn canonical_integer(value: &str) -> std::result::Result<String, InvalidValue> {
     if value.is_empty() || value.len() > MAX_VALUE_RANGE_INTEGER_DIGITS + 1 {
-        return Err("integer lexical form is empty or exceeds the safety limit".into());
+        return Err(InvalidValue::new("XML Schema integer", value));
     }
     let (negative, digits) = match value.as_bytes()[0] {
         b'+' => (false, &value[1..]),
@@ -1095,10 +1096,10 @@ fn canonical_integer(value: &str) -> std::result::Result<String, String> {
         _ => (false, value),
     };
     if digits.is_empty() || digits.len() > MAX_VALUE_RANGE_INTEGER_DIGITS {
-        return Err("integer lexical form is empty or exceeds the safety limit".into());
+        return Err(InvalidValue::new("XML Schema integer", value));
     }
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(format!("invalid XML Schema integer lexical form {value:?}"));
+        return Err(InvalidValue::new("XML Schema integer", value));
     }
     let digits = digits.trim_start_matches('0');
     if digits.is_empty() {
@@ -1116,7 +1117,7 @@ fn canonical_integer(value: &str) -> std::result::Result<String, String> {
 pub struct ValueRangeInteger(String);
 
 impl ValueRangeInteger {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         canonical_integer(value.as_ref()).map(Self)
     }
 
@@ -1132,7 +1133,7 @@ impl fmt::Display for ValueRangeInteger {
 }
 
 impl FromStr for ValueRangeInteger {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)
@@ -1171,10 +1172,10 @@ impl PartialOrd for ValueRangeInteger {
 pub struct ValueRangeNonNegativeInteger(String);
 
 impl ValueRangeNonNegativeInteger {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = canonical_integer(value.as_ref())?;
         if value.starts_with('-') {
-            return Err("nonNegativeInteger cannot be negative".into());
+            return Err(InvalidValue::new("XML Schema nonNegativeInteger", &value));
         }
         Ok(Self(value))
     }
@@ -1191,7 +1192,7 @@ impl fmt::Display for ValueRangeNonNegativeInteger {
 }
 
 impl FromStr for ValueRangeNonNegativeInteger {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)
@@ -1203,10 +1204,10 @@ impl FromStr for ValueRangeNonNegativeInteger {
 pub struct ValueRangePositiveInteger(String);
 
 impl ValueRangePositiveInteger {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = canonical_integer(value.as_ref())?;
         if value == "0" || value.starts_with('-') {
-            return Err("positiveInteger must be greater than zero".into());
+            return Err(InvalidValue::new("XML Schema positiveInteger", &value));
         }
         Ok(Self(value))
     }
@@ -1223,7 +1224,7 @@ impl fmt::Display for ValueRangePositiveInteger {
 }
 
 impl FromStr for ValueRangePositiveInteger {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)
@@ -1238,12 +1239,10 @@ impl FromStr for ValueRangePositiveInteger {
 pub struct ValueRangeDuration(String);
 
 impl ValueRangeDuration {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         let value = value.as_ref();
         if !valid_xsd_duration(value) {
-            return Err(format!(
-                "invalid XML Schema duration lexical form {value:?}"
-            ));
+            return Err(InvalidValue::new("XML Schema duration", value));
         }
         Ok(Self(value.into()))
     }
@@ -1260,7 +1259,7 @@ impl fmt::Display for ValueRangeDuration {
 }
 
 impl FromStr for ValueRangeDuration {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)

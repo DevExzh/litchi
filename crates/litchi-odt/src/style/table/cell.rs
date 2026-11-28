@@ -8,7 +8,7 @@
 
 use super::row::{
     BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource,
-    HorizontalBackgroundPosition, Opacity, Repeat, VerticalBackgroundPosition,
+    Opacity, Repeat,
 };
 use super::table::{Shadow, WritingMode};
 use crate::{FlatDocument, GenericPackage as Package};
@@ -819,32 +819,7 @@ fn cell_properties(
     Ok(value)
 }
 fn position(x: &str) -> Result<BackgroundPosition> {
-    let words: Vec<_> = x.split_ascii_whitespace().collect();
-    let horizontal = |x| match x {
-        "left" => Some(HorizontalBackgroundPosition::Left),
-        "center" => Some(HorizontalBackgroundPosition::Center),
-        "right" => Some(HorizontalBackgroundPosition::Right),
-        _ => None,
-    };
-    let vertical = |x| match x {
-        "top" => Some(VerticalBackgroundPosition::Top),
-        "center" => Some(VerticalBackgroundPosition::Center),
-        "bottom" => Some(VerticalBackgroundPosition::Bottom),
-        _ => None,
-    };
-    match words.as_slice() {
-        ["left"] => Ok(BackgroundPosition::Left),
-        ["center"] => Ok(BackgroundPosition::Center),
-        ["right"] => Ok(BackgroundPosition::Right),
-        ["top"] => Ok(BackgroundPosition::Top),
-        ["bottom"] => Ok(BackgroundPosition::Bottom),
-        [a, b] => horizontal(a)
-            .zip(vertical(b))
-            .or_else(|| horizontal(b).zip(vertical(a)))
-            .map(|(h, v)| BackgroundPosition::Pair(h, v))
-            .ok_or_else(|| bad("invalid background position")),
-        _ => Err(bad("invalid background position")),
-    }
+    x.parse().map_err(|_| bad("invalid background position"))
 }
 struct ParsedImage {
     image: BackgroundImage,

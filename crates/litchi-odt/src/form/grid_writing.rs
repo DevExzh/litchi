@@ -1,5 +1,6 @@
 //! Typed writing and lossless mutation for `form:grid` controls.
 
+use litchi_odf_common::value::InvalidValue;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -686,7 +687,7 @@ fn parse_control(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<G
     value.tab_index = optional(&attrs, FORM, "tab-index")
         .map(GridNonNegativeInteger::new)
         .transpose()
-        .map_err(Error::InvalidFormat)?;
+        .map_err(Error::from)?;
     value.tab_stop = optional_bool(&attrs, FORM, "tab-stop")?;
     value.title = optional(&attrs, FORM, "title");
     validate_control(&value)?;
@@ -1143,9 +1144,9 @@ use std::str::FromStr;
 
 const MAX_GRID_INTEGER_DIGITS: usize = 4096;
 
-fn canonical_nonnegative(value: &str) -> std::result::Result<String, String> {
+fn canonical_nonnegative(value: &str) -> std::result::Result<String, InvalidValue> {
     if value.is_empty() || value.len() > MAX_GRID_INTEGER_DIGITS + 1 {
-        return Err("nonNegativeInteger lexical form is empty or exceeds the safety limit".into());
+        return Err(InvalidValue::new("XML Schema nonNegativeInteger", value));
     }
     let digits = match value.as_bytes()[0] {
         b'+' => &value[1..],
@@ -1153,7 +1154,7 @@ fn canonical_nonnegative(value: &str) -> std::result::Result<String, String> {
             if value[1..].bytes().all(|byte| byte == b'0') {
                 return Ok("0".into());
             }
-            return Err("nonNegativeInteger cannot be negative".into());
+            return Err(InvalidValue::new("XML Schema nonNegativeInteger", value));
         },
         _ => value,
     };
@@ -1161,7 +1162,7 @@ fn canonical_nonnegative(value: &str) -> std::result::Result<String, String> {
         || digits.len() > MAX_GRID_INTEGER_DIGITS
         || !digits.bytes().all(|byte| byte.is_ascii_digit())
     {
-        return Err(format!("invalid nonNegativeInteger lexical form {value:?}"));
+        return Err(InvalidValue::new("XML Schema nonNegativeInteger", value));
     }
     let digits = digits.trim_start_matches('0');
     Ok(if digits.is_empty() {
@@ -1174,7 +1175,7 @@ fn canonical_nonnegative(value: &str) -> std::result::Result<String, String> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GridNonNegativeInteger(String);
 impl GridNonNegativeInteger {
-    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, String> {
+    pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
         canonical_nonnegative(value.as_ref()).map(Self)
     }
     pub fn as_str(&self) -> &str {
@@ -1187,7 +1188,7 @@ impl fmt::Display for GridNonNegativeInteger {
     }
 }
 impl FromStr for GridNonNegativeInteger {
-    type Err = String;
+    type Err = InvalidValue;
     fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         Self::new(value)
     }

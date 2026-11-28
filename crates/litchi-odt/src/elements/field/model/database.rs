@@ -112,7 +112,7 @@ pub struct DatabaseField {
     pub row_number: Option<NonNegativeInteger>,
     pub value: Option<NonNegativeInteger>,
     pub data_style_name: Option<String>,
-    pub number_format: Option<String>,
+    pub number_format: Option<crate::line_numbering::Format>,
     pub number_letter_sync: Option<bool>,
     pub display_text: String,
 }

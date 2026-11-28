@@ -89,7 +89,10 @@ pub(super) fn validate_database_field(field: DatabaseField) -> Result<DatabaseFi
         _ => {},
     }
     if field.number_letter_sync.is_some()
-        && !matches!(field.number_format.as_deref(), Some("a" | "A"))
+        && !matches!(
+            field.number_format,
+            Some(crate::line_numbering::Format::LowerAlpha | crate::line_numbering::Format::UpperAlpha)
+        )
     {
         return Err(Error::InvalidFormat(
             "style:num-letter-sync requires style:num-format a or A".to_string(),
@@ -106,7 +109,10 @@ pub(super) fn validate_constructed_database_field(field: &DatabaseField) -> Resu
         field.column_name.as_deref(),
         field.condition.as_deref(),
         field.data_style_name.as_deref(),
-        field.number_format.as_deref(),
+        field
+            .number_format
+            .as_ref()
+            .map(crate::line_numbering::Format::as_str),
         Some(field.display_text.as_str()),
         field
             .source

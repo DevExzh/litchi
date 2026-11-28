@@ -3,6 +3,7 @@
 //! This module provides comprehensive support for ODF style definitions,
 //! including parsing, inheritance, and property resolution.
 
+use litchi_odf_common::value::InvalidValue;
 use super::element::{Element, ElementBase, try_owned_string};
 use litchi_core::{Error, Result};
 use std::borrow::Cow;
@@ -32,7 +33,7 @@ pub enum StyleFamily {
 }
 
 impl std::str::FromStr for StyleFamily {
-    type Err = String;
+    type Err = InvalidValue;
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         match s {
             "paragraph" => Ok(Self::Paragraph),
@@ -44,7 +45,7 @@ impl std::str::FromStr for StyleFamily {
             "page-layout" => Ok(Self::PageLayout),
             "master-page" => Ok(Self::MasterPage),
             "graphic" => Ok(Self::Graphic),
-            _ => Err(format!("Invalid style family: {s}")),
+            _ => Err(InvalidValue::new("style:family", s)),
         }
     }
 }

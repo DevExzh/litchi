@@ -2,7 +2,7 @@
 
 use super::row::{
     BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource, Break,
-    HorizontalBackgroundPosition, KeepTogether, Opacity, Repeat, VerticalBackgroundPosition,
+    KeepTogether, Opacity, Repeat,
 };
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -626,32 +626,7 @@ fn properties(r: &NsReader<&[u8]>, v: XmlVersion, e: &BytesStart<'_>) -> Result<
     Ok(p)
 }
 fn position(x: &str) -> Result<BackgroundPosition> {
-    let w: Vec<_> = x.split_ascii_whitespace().collect();
-    let h = |x| match x {
-        "left" => Some(HorizontalBackgroundPosition::Left),
-        "center" => Some(HorizontalBackgroundPosition::Center),
-        "right" => Some(HorizontalBackgroundPosition::Right),
-        _ => None,
-    };
-    let v = |x| match x {
-        "top" => Some(VerticalBackgroundPosition::Top),
-        "center" => Some(VerticalBackgroundPosition::Center),
-        "bottom" => Some(VerticalBackgroundPosition::Bottom),
-        _ => None,
-    };
-    match w.as_slice() {
-        ["left"] => Ok(BackgroundPosition::Left),
-        ["center"] => Ok(BackgroundPosition::Center),
-        ["right"] => Ok(BackgroundPosition::Right),
-        ["top"] => Ok(BackgroundPosition::Top),
-        ["bottom"] => Ok(BackgroundPosition::Bottom),
-        [a, b] => h(a)
-            .zip(v(b))
-            .or_else(|| h(b).zip(v(a)))
-            .map(|(h, v)| BackgroundPosition::Pair(h, v))
-            .ok_or_else(|| bad("invalid background position")),
-        _ => Err(bad("invalid background position")),
-    }
+    x.parse().map_err(|_| bad("invalid background position"))
 }
 struct Image {
     value: BackgroundImage,

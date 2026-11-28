@@ -174,81 +174,9 @@ impl Repeat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HorizontalBackgroundPosition {
-    Left,
-    Center,
-    Right,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VerticalBackgroundPosition {
-    Top,
-    Center,
-    Bottom,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackgroundPosition {
-    Left,
-    Center,
-    Right,
-    Top,
-    Bottom,
-    Pair(HorizontalBackgroundPosition, VerticalBackgroundPosition),
-}
-impl BackgroundPosition {
-    fn horizontal(value: &str) -> Option<HorizontalBackgroundPosition> {
-        match value {
-            "left" => Some(HorizontalBackgroundPosition::Left),
-            "center" => Some(HorizontalBackgroundPosition::Center),
-            "right" => Some(HorizontalBackgroundPosition::Right),
-            _ => None,
-        }
-    }
-    fn vertical(value: &str) -> Option<VerticalBackgroundPosition> {
-        match value {
-            "top" => Some(VerticalBackgroundPosition::Top),
-            "center" => Some(VerticalBackgroundPosition::Center),
-            "bottom" => Some(VerticalBackgroundPosition::Bottom),
-            _ => None,
-        }
-    }
-    fn parse(value: &str) -> Result<Self> {
-        let words: Vec<_> = value.split_ascii_whitespace().collect();
-        match words.as_slice() {
-            ["left"] => Ok(Self::Left),
-            ["center"] => Ok(Self::Center),
-            ["right"] => Ok(Self::Right),
-            ["top"] => Ok(Self::Top),
-            ["bottom"] => Ok(Self::Bottom),
-            [a, b] => Self::horizontal(a)
-                .zip(Self::vertical(b))
-                .or_else(|| Self::horizontal(b).zip(Self::vertical(a)))
-                .map(|(h, v)| Self::Pair(h, v))
-                .ok_or_else(|| bad("invalid style:position")),
-            _ => Err(bad("invalid style:position")),
-        }
-    }
-    fn xml(self) -> String {
-        let h = |value| match value {
-            HorizontalBackgroundPosition::Left => "left",
-            HorizontalBackgroundPosition::Center => "center",
-            HorizontalBackgroundPosition::Right => "right",
-        };
-        let v = |value| match value {
-            VerticalBackgroundPosition::Top => "top",
-            VerticalBackgroundPosition::Center => "center",
-            VerticalBackgroundPosition::Bottom => "bottom",
-        };
-        match self {
-            Self::Left => "left".into(),
-            Self::Center => "center".into(),
-            Self::Right => "right".into(),
-            Self::Top => "top".into(),
-            Self::Bottom => "bottom".into(),
-            Self::Pair(x, y) => format!("{} {}", h(x), v(y)),
-        }
-    }
-}
+pub use litchi_odf_common::value::{
+    BackgroundPosition, HorizontalBackgroundPosition, VerticalBackgroundPosition,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opacity(String);
@@ -331,7 +259,7 @@ impl BackgroundImage {
             xml.push_str(&format!(r#" style:repeat="{}""#, value.xml()));
         }
         if let Some(value) = self.position {
-            xml.push_str(&format!(r#" style:position="{}""#, value.xml()));
+            xml.push_str(&format!(r#" style:position="{}""#, value));
         }
         if let Some(value) = &self.filter_name {
             xml.push_str(&format!(r#" style:filter-name="{}""#, escape_xml(value)));
@@ -645,7 +573,7 @@ fn image_attributes(
         .map(|x| Repeat::parse(&x))
         .transpose()?;
     let position = take(&mut attrs, Ns::Style, b"position")
-        .map(|x| BackgroundPosition::parse(&x))
+        .map(|x| x.parse::<BackgroundPosition>().map_err(|_| bad("invalid style:position")))
         .transpose()?;
     let filter_name = take(&mut attrs, Ns::Style, b"filter-name");
     if let Some(x) = &filter_name {
