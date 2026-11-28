@@ -40,6 +40,7 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
+        links_dropped: 0,
     };
     writer.write()?;
     let Writer { mut builder, .. } = writer;
@@ -54,6 +55,8 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
+    /// Text hyperlinks of the shape being written that were not kept.
+    links_dropped: usize,
 }
 
 /// A transform from a group's child space to slide space.
@@ -733,6 +736,9 @@ impl Writer<'_, '_, '_> {
         if lossy {
             self.recorder.degraded(Category::ParagraphFormatting, location, Reason::Approximated)?;
         }
+        if std::mem::take(&mut self.links_dropped) > 0 {
+            self.recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+        }
         Ok(paragraphs)
     }
 
@@ -782,7 +788,7 @@ impl Writer<'_, '_, '_> {
         }
         if props.link.is_some() {
             // Text-range hyperlinks are not written by the builder.
-            *lossy = true;
+            self.links_dropped += 1;
         }
         converted
     }

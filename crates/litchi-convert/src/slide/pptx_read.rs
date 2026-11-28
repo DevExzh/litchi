@@ -303,6 +303,10 @@ impl Reader<'_, '_, '_> {
                 self.recorder.dropped(Category::Animations, Location::Slide { slide: index }, Reason::NotYetSupported)?;
             }
             let comments = self.comments(name, &authors, index)?;
+            if self.opc.get_part(name).is_ok_and(|part| contains(part.blob(), b"<a14:m")) {
+                // Office Math keeps only its fallback picture.
+                self.recorder.degraded(Category::Equations, Location::Slide { slide: index }, Reason::ReplacedByPicture)?;
+            }
             deck.slides.push(Slide {
                 hidden: slide.root.attr_bool("show") == Some(false),
                 master,
@@ -330,6 +334,9 @@ impl Reader<'_, '_, '_> {
                 deck.custom_shows.push(CustomShow { name: show.attr("name").unwrap_or_default().to_owned(), slides });
                 self.recorder.converted(Category::SlideShows, 1);
             }
+        }
+        if !self.related(&main_name, "/handoutMaster").is_empty() {
+            self.recorder.dropped(Category::Handouts, Location::Document, Reason::NotRepresentable)?;
         }
         if root.child("embeddedFontLst").is_some() {
             self.recorder.dropped(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
@@ -1208,6 +1215,10 @@ fn complete(layout: &mut Inherited, master: &Inherited) {
             entry.4 = base.4;
         }
     }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
 }
 
 fn coordinate(value: Option<&str>) -> i64 {

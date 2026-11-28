@@ -328,6 +328,10 @@ impl Reader<'_, '_, '_> {
             title_masters.push((title.identity().master_id(), master, shapes, background));
         }
 
+        if inventory.handout().is_some() {
+            self.recorder
+                .dropped(Category::Handouts, Location::Document, Reason::NotYetSupported)?;
+        }
         let custom_shows = presentation.custom_shows().unwrap_or_default();
         let header_footers = presentation.header_footers().ok();
 
