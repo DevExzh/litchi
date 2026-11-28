@@ -78,6 +78,7 @@ pub use source::{FileSource, FileVersionPolicy};
 pub use source::{OwnedSource, ReadAt, SliceSource, SourceVersion};
 pub use style::{Length, RGBColor, VerticalPosition};
 pub use text_output::{
+    DEFAULT_MAX_TEXT_OUTPUT_BYTES, DEFAULT_MAX_TEXT_OUTPUT_CELLS, DEFAULT_MAX_TEXT_OUTPUT_OBJECTS,
     SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputLimit, TextOutputLimitKind,
     TextOutputOptions, TextOutputReport,
 };

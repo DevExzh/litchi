@@ -3,8 +3,8 @@ use super::cp_range::CpRange;
 use super::package::Result;
 use super::paragraph::Paragraph;
 use super::parts::tap::{
-    CellProperties, TableJustification, TableProperties, TableStyleBorder, TableStyleDefaults,
-    TableStyleShading, matching_table_style_conditions,
+    CellProperties, StyleRows, TableJustification, TableProperties, TableStyleBorder,
+    TableStyleDefaults, TableStyleShading, matching_table_style_conditions,
 };
 use super::revision::RevisionMark;
 use std::sync::Arc;
@@ -426,6 +426,7 @@ pub(crate) fn apply_table_cell_styles(rows: &mut [Row]) {
         else {
             return;
         };
+        let style_rows = StyleRows::new(properties.clone());
         properties
             .iter()
             .enumerate()
@@ -459,7 +460,7 @@ pub(crate) fn apply_table_cell_styles(rows: &mut [Row]) {
                             row.style_defaults.border_inside_vertical
                         };
                         let conditions =
-                            matching_table_style_conditions(&properties, row_index, cell_index);
+                            matching_table_style_conditions(&style_rows, row_index, cell_index);
                         for condition in conditions {
                             for conditional in row
                                 .conditional_formats
