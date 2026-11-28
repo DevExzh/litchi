@@ -170,7 +170,7 @@ mod keynote {
 mod numbers {
     use litchi_core::FileFormat;
     use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait, Worksheet as _};
-    use litchi_ops::{Family, NewNode, create};
+    use litchi_ops::{ElementKind, Family, NewNode, create, keys, props};
 
     use super::*;
 
@@ -312,7 +312,7 @@ mod numbers {
     /// worksheet name: both worksheets stay reachable by a unique name.
     #[test]
     fn colliding_worksheet_names_are_made_unique() {
-        use litchi_ops::{Placement, props};
+        use litchi_ops::{Placement, keys, props};
 
         let file = read("numbers/table-relocation-native.numbers")
             .move_to(
@@ -325,7 +325,10 @@ mod numbers {
         let sheet = prop(&file, "/sheet[2]", "name").unwrap();
         let collision = format!("{sheet}: {first_table}");
         let file = file
-            .set("/sheet[1]", props! { "name" => collision.as_str() })
+            .set(
+                "/sheet[1]",
+                props! { keys::sheet::NAME => collision.as_str() },
+            )
             .unwrap();
         let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
         let workbook = file.workbook().unwrap();
@@ -355,23 +358,23 @@ mod numbers {
         let file = file
             .set(
                 "/sheet[1]/table[1]/A1",
-                litchi_ops::props! { "value" => "first" },
+                props! { keys::cell::VALUE => "first" },
             )
             .unwrap();
         let file = file
             .add(
                 "/sheet[1]",
-                NewNode::new("table")
-                    .prop("name", "Data")
-                    .prop("rowCount", 3_i64)
-                    .prop("columnCount", 2_i64),
+                NewNode::new(ElementKind::Table)
+                    .prop(keys::table::NAME, "Data")
+                    .prop(keys::table::ROW_COUNT, 3_i64)
+                    .prop(keys::table::COLUMN_COUNT, 2_i64),
             )
             .unwrap()
             .into_file();
         let file = file
             .set(
                 "/sheet[1]/table[2]/B3",
-                litchi_ops::props! { "value" => 7_i64 },
+                props! { keys::cell::VALUE => 7_i64 },
             )
             .unwrap();
         let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();

@@ -12,6 +12,27 @@ cargo-fuzz = true
 [workspace]
 
 [[bin]]
+name = "open_bytes"
+path = "fuzz_targets/open_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_ole"
+path = "fuzz_targets/roundtrip_ole.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "roundtrip_ooxml"
+path = "fuzz_targets/roundtrip_ooxml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "parse_iwork"
 path = "fuzz_targets/parse_iwork.rs"
 test = false
@@ -420,7 +441,7 @@ bench = false
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
-litchi = { path = "..", default-features = false, features = ["iwork"] }
+litchi = { path = "..", default-features = false, features = ["office", "markdown"] }
 litchi-iwa-archive = { path = "../../litchi-iwa-archive" }
 litchi-iwa-common = { path = "../../litchi-iwa-common" }
 litchi-iwa-core = { path = "../../litchi-iwa-core" }

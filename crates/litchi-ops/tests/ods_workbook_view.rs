@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait, Worksheet as _};
-use litchi_ops::{Code, File};
+use litchi_ops::{Code, ElementKind, File, NewNode, keys};
 
 const FIXTURES: [&str; 5] = [
     "odf/corpus/calc-two-sheets.ods",
@@ -210,15 +210,13 @@ fn padding_runs_are_not_cells_and_coordinates_are_checked() {
 /// cell text, on either open route.
 #[test]
 fn annotations_do_not_leak_into_cell_text() {
-    use litchi_ops::NewNode;
-
     let [file, _] = routes("odf/corpus/calc-two-sheets.ods");
     let noted = file
         .add(
             "/sheet1/C3",
-            NewNode::new("comment")
-                .prop("text", "NOTE")
-                .prop("author", "me"),
+            NewNode::new(ElementKind::Comment)
+                .prop(keys::comment::TEXT, "NOTE")
+                .prop(keys::comment::AUTHOR, "me"),
         )
         .unwrap()
         .into_file();

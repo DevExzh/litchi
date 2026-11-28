@@ -99,11 +99,11 @@ fn native_rtf_comments_have_stable_public_paths_and_reversible_batched_text_edit
             .edit(|edit| {
                 edit.set(
                     "/comments/comment[1]",
-                    props! {"text" => "PUBLIC_ROOT_EDITED"},
+                    props! {litchi::Key::wire("text") => "PUBLIC_ROOT_EDITED"},
                 )?;
                 edit.set(
                     "/comments/comment[2]",
-                    props! {"text" => "PUBLIC_REPLY_EDITED"},
+                    props! {litchi::Key::wire("text") => "PUBLIC_REPLY_EDITED"},
                 )
             })
             .unwrap();

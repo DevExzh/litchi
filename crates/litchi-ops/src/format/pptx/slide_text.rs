@@ -81,14 +81,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = PLACEHOLDER_ADD_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u8 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a placeholder property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
@@ -116,7 +116,7 @@ impl Pptx {
                 Code::MissingProperty,
                 "placeholder insertion requires its type",
             )
-            .with_property("phType")
+            .with_property_wire("phType")
             .with_suggestion("pass phType=title, body, subtitle, date, footer, slidenum, ...")
         })?;
         let scene = self
@@ -146,7 +146,7 @@ impl Pptx {
                 Code::InvalidArgument,
                 "the slide already has a title placeholder",
             )
-            .with_property("phType")
+            .with_property_wire("phType")
             .with_suggestion("set the existing title placeholder's text instead"));
         }
         let source = self.editable_owner()?;

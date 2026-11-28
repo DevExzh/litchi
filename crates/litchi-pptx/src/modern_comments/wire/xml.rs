@@ -4,6 +4,7 @@ use crate::error::{CodecLimitKind, LimitKind};
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::decode_xml_reference;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -156,7 +157,13 @@ pub(super) fn scan(xml: &[u8], label: &str) -> Result<Scan> {
                     return Err(invalid(format!("unexpected {label} CDATA")));
                 }
             },
-            Event::DocType(_) | Event::PI(_) | Event::GeneralRef(_) => {
+            Event::GeneralRef(reference) => {
+                let value = decode_xml_reference(&reference).map_err(xml_error)?;
+                if !value.trim().is_empty() && stack.is_empty() {
+                    return Err(invalid(format!("unexpected {label} entity text")));
+                }
+            },
+            Event::DocType(_) | Event::PI(_) => {
                 return Err(invalid(format!("DTD or processing instruction in {label}")));
             },
             Event::Decl(_) | Event::Comment(_) => {},
@@ -459,5 +466,14 @@ mod tests {
                 maximum: MAX_DEPTH,
             } if observed == MAX_DEPTH + 1
         ));
+    }
+
+    #[test]
+    fn scan_accepts_entity_references_inside_comment_content() {
+        let result = scan(
+            br#"<root>Fish &amp; chips, 5 &lt; 6, caf&#233;</root>"#,
+            "modern comment",
+        );
+        assert!(result.is_ok(), "entity text must be valid comment content");
     }
 }

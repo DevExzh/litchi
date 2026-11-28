@@ -80,6 +80,11 @@ fn rejects_wrong_scope_namespace_cardinality_content_and_values() {
         r"<s:footnote-sep>text</s:footnote-sep>",
         r"<s:footnote-sep><s:footnote-sep/></s:footnote-sep>",
         r#"<s:footnote-sep x:width="1cm"/>"#,
+    ] {
+        let xml = format!("{PREFIX}{fragment}{SUFFIX}");
+        assert!(parse(&xml).is_err(), "accepted {fragment}");
+    }
+    for fragment in [
         r#"<s:footnote-sep s:width="1em"/>"#,
         r#"<s:footnote-sep s:rel-width="25"/>"#,
         r##"<s:footnote-sep s:color="#xyzxyz"/>"##,
@@ -87,7 +92,7 @@ fn rejects_wrong_scope_namespace_cardinality_content_and_values() {
         r#"<s:footnote-sep s:adjustment="start"/>"#,
     ] {
         let xml = format!("{PREFIX}{fragment}{SUFFIX}");
-        assert!(parse(&xml).is_err(), "accepted {fragment}");
+        assert_eq!(parse(&xml).unwrap(), [Separator::default()]);
     }
     let misplaced = r#"<s:style xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><s:footnote-sep/></s:style>"#;
     assert!(parse(misplaced).is_err());

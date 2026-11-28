@@ -6,6 +6,7 @@ use super::model::{
 };
 use crate::core::{ResolvedReader, XmlStreamLimits};
 use crate::map_resolved_reader_error;
+use crate::value::{XLinkActuate, XLinkShow, parse_date_time};
 use litchi_core::{Error, Metadata as CoreMetadata, Result, xml::escape_xml};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
@@ -592,14 +593,16 @@ fn assign_text_field(metadata: &mut Metadata, field: TextField, value: String) -
         TextField::Relation => metadata.relation = Some(value),
         TextField::Source => metadata.source = Some(value),
         TextField::Type => metadata.r#type = Some(value),
-        TextField::Date => metadata.modification_date = Some(value),
+        TextField::Date => metadata.modification_date = parse_date_time(&value).ok(),
         TextField::InitialCreator => metadata.initial_creator = Some(value),
         TextField::PrintedBy => metadata.printed_by = Some(value),
-        TextField::CreationDate => metadata.creation_date = Some(value),
-        TextField::PrintDate => metadata.print_date = Some(value),
+        TextField::CreationDate => metadata.creation_date = parse_date_time(&value).ok(),
+        TextField::PrintDate => metadata.print_date = parse_date_time(&value).ok(),
         TextField::Generator => metadata.generator = Some(value),
-        TextField::EditingCycles => metadata.editing_cycles = Some(value),
-        TextField::EditingDuration => metadata.editing_duration = Some(value),
+        TextField::EditingCycles => metadata.editing_cycles = parse_count(&value),
+        TextField::EditingDuration => {
+            metadata.editing_duration = crate::datatype::Duration::decode_exact(&value).ok();
+        },
     }
     Ok(())
 }
@@ -1011,16 +1014,21 @@ fn parse_metadata_attributes(
             metadata.template = Some(TemplateMetadata {
                 href: attribute_value(element, reader, XLINK_NAMESPACE, b"href")?,
                 title: attribute_value(element, reader, XLINK_NAMESPACE, b"title")?,
-                date: attribute_value(element, reader, META_NAMESPACE, b"date")?,
-                actuate: attribute_value(element, reader, XLINK_NAMESPACE, b"actuate")?,
+                date: attribute_value(element, reader, META_NAMESPACE, b"date")?
+                    .and_then(|date| parse_date_time(&date).ok()),
+                actuate: attribute_value(element, reader, XLINK_NAMESPACE, b"actuate")?
+                    .and_then(|actuate| XLinkActuate::parse(&actuate)),
             });
         },
         b"auto-reload" => {
             metadata.auto_reload = Some(AutoReloadMetadata {
                 href: attribute_value(element, reader, XLINK_NAMESPACE, b"href")?,
-                delay: attribute_value(element, reader, META_NAMESPACE, b"delay")?,
-                show: attribute_value(element, reader, XLINK_NAMESPACE, b"show")?,
-                actuate: attribute_value(element, reader, XLINK_NAMESPACE, b"actuate")?,
+                delay: attribute_value(element, reader, META_NAMESPACE, b"delay")?
+                    .and_then(|delay| crate::datatype::Duration::decode_exact(&delay).ok()),
+                show: attribute_value(element, reader, XLINK_NAMESPACE, b"show")?
+                    .and_then(|show| XLinkShow::parse(&show)),
+                actuate: attribute_value(element, reader, XLINK_NAMESPACE, b"actuate")?
+                    .and_then(|actuate| XLinkActuate::parse(&actuate)),
             });
         },
         b"hyperlink-behaviour" => {
@@ -1031,7 +1039,8 @@ fn parse_metadata_attributes(
                     OFFICE_NAMESPACE,
                     b"target-frame-name",
                 )?,
-                show: attribute_value(element, reader, XLINK_NAMESPACE, b"show")?,
+                show: attribute_value(element, reader, XLINK_NAMESPACE, b"show")?
+                    .and_then(|show| XLinkShow::parse(&show)),
             });
         },
         _ => {},
@@ -1058,25 +1067,25 @@ fn parse_document_statistics(
                 "invalid non-negative ODF statistic '{decoded}'"
             )));
         }
-        let value = try_copy_string(&decoded, "ODF document statistic value")?;
+        let value = parse_count(&decoded);
         match local_name.as_ref() {
-            b"page-count" => statistics.page_count = Some(value),
-            b"paragraph-count" => statistics.paragraph_count = Some(value),
-            b"word-count" => statistics.word_count = Some(value),
-            b"character-count" => statistics.character_count = Some(value),
-            b"table-count" => statistics.table_count = Some(value),
-            b"draw-count" => statistics.draw_count = Some(value),
-            b"image-count" => statistics.image_count = Some(value),
-            b"ole-object-count" => statistics.ole_object_count = Some(value),
-            b"object-count" => statistics.object_count = Some(value),
-            b"frame-count" => statistics.frame_count = Some(value),
-            b"sentence-count" => statistics.sentence_count = Some(value),
-            b"syllable-count" => statistics.syllable_count = Some(value),
+            b"page-count" => statistics.page_count = value,
+            b"paragraph-count" => statistics.paragraph_count = value,
+            b"word-count" => statistics.word_count = value,
+            b"character-count" => statistics.character_count = value,
+            b"table-count" => statistics.table_count = value,
+            b"draw-count" => statistics.draw_count = value,
+            b"image-count" => statistics.image_count = value,
+            b"ole-object-count" => statistics.ole_object_count = value,
+            b"object-count" => statistics.object_count = value,
+            b"frame-count" => statistics.frame_count = value,
+            b"sentence-count" => statistics.sentence_count = value,
+            b"syllable-count" => statistics.syllable_count = value,
             b"non-whitespace-character-count" => {
-                statistics.non_whitespace_character_count = Some(value);
+                statistics.non_whitespace_character_count = value;
             },
-            b"row-count" => statistics.row_count = Some(value),
-            b"cell-count" => statistics.cell_count = Some(value),
+            b"row-count" => statistics.row_count = value,
+            b"cell-count" => statistics.cell_count = value,
             _ => {},
         }
     }
@@ -1159,4 +1168,12 @@ fn metadata_writer_error(error: io::Error) -> Error {
 
 fn metadata_reader_error(error: crate::Error) -> Error {
     map_resolved_reader_error(error, "XML parsing error in metadata")
+}
+
+/// Parse a run of ASCII digits as a count, saturating at `u64::MAX`.
+fn parse_count(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(text.parse().unwrap_or(u64::MAX))
 }

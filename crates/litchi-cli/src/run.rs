@@ -111,7 +111,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
-    Props::from_props(assignments)
+    Props::from_props(litchi_ops::props::wire_entries(assignments))
 }
 
 /// The command-channel options a `--unsupported` policy selects.

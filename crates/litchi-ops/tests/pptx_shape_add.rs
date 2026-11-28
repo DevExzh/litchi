@@ -6,14 +6,17 @@ use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, NewNode, OpenOptions, Placement, SourceMode, props};
 
 fn shape() -> NewNode<'static> {
-    NewNode::new("shape")
-        .prop("width", "2in")
-        .prop("height", "1in")
+    NewNode::wire("shape")
+        .prop(litchi_ops::Key::wire("width"), "2in")
+        .prop(litchi_ops::Key::wire("height"), "1in")
 }
 fn slide() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
 }
@@ -45,21 +48,27 @@ fn create_populate_edit_save_and_reopen_without_native_escape_hatches() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            let slide = edit.add("/", NewNode::new("slide").prop("layout", "Blank"))?;
+            let slide = edit.add(
+                "/",
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+            )?;
             let first = edit.add(
                 &slide,
                 shape()
-                    .prop("text", "<&> first")
-                    .prop("x", "-1in")
-                    .prop("y", "36pt"),
+                    .prop(litchi_ops::Key::wire("text"), "<&> first")
+                    .prop(litchi_ops::Key::wire("x"), "-1in")
+                    .prop(litchi_ops::Key::wire("y"), "36pt"),
             )?;
             assert_eq!(first.to_string(), "/slide[1]/shape[1]");
-            edit.set(&first, props! { "text" => "edited & <escaped>" })?;
+            edit.set(
+                &first,
+                props! { litchi_ops::Key::wire("text") => "edited & <escaped>" },
+            )?;
             let second = edit.add(
                 &slide,
-                NewNode::new("textbox")
-                    .prop("width", "2in")
-                    .prop("height", "1in"),
+                NewNode::wire("textbox")
+                    .prop(litchi_ops::Key::wire("width"), "2in")
+                    .prop(litchi_ops::Key::wire("height"), "1in"),
             )?;
             assert_eq!(second.to_string(), "/slide[1]/shape[2]");
             Ok(())
@@ -124,7 +133,7 @@ fn shape_paths_count_only_direct_shape_siblings() {
     let added = source
         .add(
             "/slide[1]",
-            shape().prop("text", "after table and rectangle"),
+            shape().prop(litchi_ops::Key::wire("text"), "after table and rectangle"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/slide[1]/shape[2]");
@@ -135,7 +144,10 @@ fn shape_paths_count_only_direct_shape_siblings() {
     assert!(added.file.get("/slide[1]/table[1]").is_ok());
     let changed = added
         .file
-        .set(&added.path, props! { "text" => "selected new shape" })
+        .set(
+            &added.path,
+            props! { litchi_ops::Key::wire("text") => "selected new shape" },
+        )
         .unwrap();
     assert_eq!(text(&changed, "/slide[1]/shape[2]"), "selected new shape");
     assert_eq!(source.to_bytes().unwrap(), before);
@@ -145,21 +157,37 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
     let source = slide();
     let before = source.to_bytes().unwrap();
     for (node, code) in [
-        (NewNode::new("shape"), Code::MissingProperty),
+        (NewNode::wire("shape"), Code::MissingProperty),
         (
-            NewNode::new("shape").prop("width", 0).prop("height", "1in"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("width"), 0)
+                .prop(litchi_ops::Key::wire("height"), "1in"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("shape")
-                .prop("width", "-1in")
-                .prop("height", "1in"),
+            NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("width"), "-1in")
+                .prop(litchi_ops::Key::wire("height"), "1in"),
             Code::InvalidValue,
         ),
-        (shape().prop("text", "bad\u{0}"), Code::InvalidValue),
-        (shape().prop("name", "ignored?"), Code::UnsupportedProperty),
-        (shape().prop("opacity", "0.5"), Code::UnsupportedProperty),
-        (shape().prop("x", 1).prop("x", 2), Code::InvalidArgument),
+        (
+            shape().prop(litchi_ops::Key::wire("text"), "bad\u{0}"),
+            Code::InvalidValue,
+        ),
+        (
+            shape().prop(litchi_ops::Key::wire("name"), "ignored?"),
+            Code::UnsupportedProperty,
+        ),
+        (
+            shape().prop(litchi_ops::Key::wire("opacity"), "0.5"),
+            Code::UnsupportedProperty,
+        ),
+        (
+            shape()
+                .prop(litchi_ops::Key::wire("x"), 1)
+                .prop(litchi_ops::Key::wire("x"), 2),
+            Code::InvalidArgument,
+        ),
         (shape().at(Placement::Start), Code::UnsupportedCapability),
     ] {
         assert_eq!(source.add("/slide[1]", node).unwrap_err().code(), code);
@@ -178,14 +206,22 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
         source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.add("/slide[1]", shape().prop("text", "abc"))
+                |edit| edit.add(
+                    "/slide[1]",
+                    shape().prop(litchi_ops::Key::wire("text"), "abc")
+                )
             )
             .is_ok()
     );
     let error = source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.add("/slide[1]", shape().prop("text", "abcd")),
+            |edit| {
+                edit.add(
+                    "/slide[1]",
+                    shape().prop(litchi_ops::Key::wire("text"), "abcd"),
+                )
+            },
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::LimitExceeded);
@@ -199,7 +235,10 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
     let added = source.add("/slide[1]", shape()).unwrap();
     let resized = added
         .file
-        .set(&added.path, props! { "width" => "3in" })
+        .set(
+            &added.path,
+            props! { litchi_ops::Key::wire("width") => "3in" },
+        )
         .unwrap();
     assert_eq!(length(&resized, "/slide[1]/shape[1]", "width"), 2_743_200);
 }
@@ -214,7 +253,10 @@ fn source_shape_add_is_reversible_and_keeps_source_adoption() {
     .unwrap();
     let before = source.to_bytes().unwrap();
     let added = source
-        .add("/slide[1]", shape().prop("text", "source & <text>"))
+        .add(
+            "/slide[1]",
+            shape().prop(litchi_ops::Key::wire("text"), "source & <text>"),
+        )
         .expect("source-backed text-box insertion");
     assert_eq!(added.path.to_string(), "/slide[1]/shape[1]");
     assert_eq!(
@@ -223,7 +265,12 @@ fn source_shape_add_is_reversible_and_keeps_source_adoption() {
     );
     assert_eq!(source.to_bytes().unwrap(), before);
     let commit = source
-        .edit(|edit| edit.add("/slide[1]", shape().prop("text", "transaction shape")))
+        .edit(|edit| {
+            edit.add(
+                "/slide[1]",
+                shape().prop(litchi_ops::Key::wire("text"), "transaction shape"),
+            )
+        })
         .expect("source-backed managed shape insertion");
     assert_eq!(
         commit.patch().apply(&source).unwrap().to_bytes().unwrap(),
@@ -241,7 +288,10 @@ fn source_shape_add_is_reversible_and_keeps_source_adoption() {
     );
     let updated = added
         .file
-        .set(&added.path, props! { "text" => "edited source shape" })
+        .set(
+            &added.path,
+            props! { litchi_ops::Key::wire("text") => "edited source shape" },
+        )
         .unwrap();
     assert_eq!(text(&updated, "/slide[1]/shape[1]"), "edited source shape");
     let reopened = litchi_ops::open_bytes(updated.to_bytes().unwrap()).unwrap();
@@ -259,11 +309,11 @@ fn shape_batches_preserve_atomic_and_best_effort_boundaries() {
             item.parent = Some("/slide[1]".into());
             item.kind = Some("shape".into());
             let props = Props::new()
-                .with("text", "batch text")
-                .with("width", "1in")
-                .with("height", "1in");
+                .with(litchi_ops::Key::wire("text"), "batch text")
+                .with(litchi_ops::Key::wire("width"), "1in")
+                .with(litchi_ops::Key::wire("height"), "1in");
             item.props = Some(if invalid {
-                props.with("opacity", "0.5")
+                props.with(litchi_ops::Key::wire("opacity"), "0.5")
             } else {
                 props
             });
@@ -294,7 +344,10 @@ fn authored_text_preserves_escaping_whitespace_and_unicode() {
         "你好 🙂",
     ] {
         let added = source
-            .add("/slide[1]", shape().prop("text", value))
+            .add(
+                "/slide[1]",
+                shape().prop(litchi_ops::Key::wire("text"), value),
+            )
             .unwrap();
         assert_eq!(text(&added.file, "/slide[1]/shape[1]"), value);
         let reopened = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
@@ -310,7 +363,7 @@ fn authored_text_preserves_escaping_whitespace_and_unicode() {
                 .edit(|edit| {
                     edit.set(
                         "/slide[1]/shape[1]",
-                        props! { "text" => replacement.as_str() },
+                        props! { litchi_ops::Key::wire("text") => replacement.as_str() },
                     )
                 })
                 .unwrap();

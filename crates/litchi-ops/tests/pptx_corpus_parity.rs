@@ -58,13 +58,13 @@ fn text_box_add_takes_formatting_fill_geometry_and_officecli_aliases() {
     let bytes = fixture();
     for eager in [false, true] {
         let file = open(&bytes, eager);
-        let node = NewNode::new("shape")
+        let node = NewNode::wire("shape")
             .with_props(props! {
-                "text" => "Hello",
-                "x" => "1cm", "y" => "1cm", "w" => "10cm", "h" => "2cm",
-                "fontSize" => 24, "bold" => true, "color" => "FF0000",
-                "font" => "Georgia", "align" => "center",
-                "fill" => "1E3A5F", "preset" => "ellipse",
+                litchi_ops::Key::wire("text") => "Hello",
+                litchi_ops::Key::wire("x") => "1cm", litchi_ops::Key::wire("y") => "1cm", litchi_ops::Key::wire("w") => "10cm", litchi_ops::Key::wire("h") => "2cm",
+                litchi_ops::Key::wire("fontSize") => 24, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("color") => "FF0000",
+                litchi_ops::Key::wire("font") => "Georgia", litchi_ops::Key::wire("align") => "center",
+                litchi_ops::Key::wire("fill") => "1E3A5F", litchi_ops::Key::wire("preset") => "ellipse",
             })
             .unwrap();
         let added = file.add("/slide[1]", node).unwrap();
@@ -86,12 +86,12 @@ fn text_box_add_takes_formatting_fill_geometry_and_officecli_aliases() {
         }
         // The input is unchanged; a refused value adds nothing.
         assert_eq!(file.to_bytes().unwrap(), bytes);
-        let bad = NewNode::new("shape")
-            .with_props(props! { "w" => "1cm", "h" => "1cm", "geometry" => "blob" })
+        let bad = NewNode::wire("shape")
+            .with_props(props! { litchi_ops::Key::wire("w") => "1cm", litchi_ops::Key::wire("h") => "1cm", litchi_ops::Key::wire("geometry") => "blob" })
             .unwrap();
         let error = file.add("/slide[1]", bad).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("geometry"));
+        assert_eq!(error.property_wire(), Some("geometry"));
     }
 }
 
@@ -103,7 +103,7 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
         let filled = file
             .set(
                 SHAPE,
-                props! { "fill" => "none", "geometry" => "roundRect" },
+                props! { litchi_ops::Key::wire("fill") => "none", litchi_ops::Key::wire("geometry") => "roundRect" },
             )
             .unwrap();
         let xml = slide_xml(&filled);
@@ -113,7 +113,7 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
         assert_eq!(slide_xml(&reopened), xml);
         // The same assignments again change nothing.
         let commit = filled
-            .edit(|edit| edit.set(SHAPE, props! { "fill" => "none", "shape" => "roundRect" }))
+            .edit(|edit| edit.set(SHAPE, props! { litchi_ops::Key::wire("fill") => "none", litchi_ops::Key::wire("shape") => "roundRect" }))
             .unwrap();
         assert!(!commit.diagnostics().changed());
         assert_eq!(
@@ -122,19 +122,25 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
         );
         // Null removes the local fill choice; geometry cannot be cleared.
         let cleared = filled
-            .set(SHAPE, props! { "fill" => PropValue::Null })
+            .set(
+                SHAPE,
+                props! { litchi_ops::Key::wire("fill") => PropValue::Null },
+            )
             .unwrap();
         assert!(!slide_xml(&cleared).contains("<a:noFill/></p:spPr>"));
         assert_eq!(
             filled
-                .set(SHAPE, props! { "geometry" => PropValue::Null })
+                .set(
+                    SHAPE,
+                    props! { litchi_ops::Key::wire("geometry") => PropValue::Null }
+                )
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
         );
         // A scheme colour is not writable natively; the input is unchanged.
         assert_eq!(
-            file.set(SHAPE, props! { "fill" => "accent1" })
+            file.set(SHAPE, props! { litchi_ops::Key::wire("fill") => "accent1" })
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
@@ -149,19 +155,30 @@ fn slide_transitions_set_and_clear() {
     for eager in [false, true] {
         let file = open(&bytes, eager);
         let pushed = file
-            .set("/slide[1]", props! { "transition" => "push-right-slow" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "push-right-slow" },
+            )
             .unwrap();
         let xml = slide_xml(&pushed);
         assert!(xml.contains("<p:transition spd=\"slow\"><p:push dir=\"r\"/></p:transition>"));
         let reopened = open(&pushed.to_bytes().unwrap(), eager);
         assert_eq!(slide_xml(&reopened), xml);
         let again = pushed
-            .edit(|edit| edit.set("/slide[1]", props! { "transition" => "push-right-slow" }))
+            .edit(|edit| {
+                edit.set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => "push-right-slow" },
+                )
+            })
             .unwrap();
         assert!(!again.diagnostics().changed());
 
         let morphed = pushed
-            .set("/slide[1]", props! { "transition" => "morph-byword" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "morph-byword" },
+            )
             .unwrap();
         let xml = slide_xml(&morphed);
         assert!(xml.contains("option=\"byWord\""));
@@ -170,7 +187,10 @@ fn slide_transitions_set_and_clear() {
         for clear in [PropValue::from("none"), PropValue::Null] {
             let clear: PropValue<'static> = clear;
             let cleared = morphed
-                .set("/slide[1]", props! { "transition" => clear.clone() })
+                .set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => clear.clone() },
+                )
                 .unwrap();
             // The leaf clears the active branch of a markup-compatibility
             // owner and keeps its fallback for older readers.
@@ -182,20 +202,26 @@ fn slide_transitions_set_and_clear() {
             );
             // A plain transition clears completely.
             let plain = pushed
-                .set("/slide[1]", props! { "transition" => clear.clone() })
+                .set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("transition") => clear.clone() },
+                )
                 .unwrap();
             assert!(!slide_xml(&plain).contains("<p:transition"));
         }
         let error = file
-            .set("/slide[1]", props! { "transition" => "sparkle" })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("transition") => "sparkle" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("transition"));
+        assert_eq!(error.property_wire(), Some("transition"));
         assert_eq!(file.to_bytes().unwrap(), bytes);
 
         // A transition is set after the slide is added, not on `add`.
-        let node = NewNode::new("slide")
-            .with_props(props! { "layout" => "Blank", "transition" => "fade" })
+        let node = NewNode::wire("slide")
+            .with_props(props! { litchi_ops::Key::wire("layout") => "Blank", litchi_ops::Key::wire("transition") => "fade" })
             .unwrap();
         assert_eq!(
             file.add("/", node).unwrap_err().code(),
@@ -211,17 +237,23 @@ fn signed_sources_refuse_the_new_writes() {
     let signed = open(&bytes, false);
     assert!(signed.is_signed());
     for (path, props) in [
-        (SHAPE, props! { "fill" => "FF0000" }),
-        (SHAPE, props! { "geometry" => "ellipse" }),
-        ("/slide[1]", props! { "transition" => "fade" }),
+        (SHAPE, props! { litchi_ops::Key::wire("fill") => "FF0000" }),
+        (
+            SHAPE,
+            props! { litchi_ops::Key::wire("geometry") => "ellipse" },
+        ),
+        (
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("transition") => "fade" },
+        ),
     ] {
         assert_eq!(
             signed.set(path, props).unwrap_err().code(),
             Code::DocumentProtected
         );
     }
-    let node = NewNode::new("shape")
-        .with_props(props! { "w" => "1cm", "h" => "1cm", "size" => 12 })
+    let node = NewNode::wire("shape")
+        .with_props(props! { litchi_ops::Key::wire("w") => "1cm", litchi_ops::Key::wire("h") => "1cm", litchi_ops::Key::wire("size") => 12 })
         .unwrap();
     assert_eq!(
         signed.add("/slide[1]", node).unwrap_err().code(),
@@ -247,8 +279,11 @@ fn encrypted_sources_refuse_the_new_writes_until_reencrypted() {
     };
     let source = locked.unlock(Password::new("secret".to_owned())).unwrap();
     for (path, props) in [
-        (SHAPE, props! { "fill" => "FF0000" }),
-        ("/slide[1]", props! { "transition" => "fade" }),
+        (SHAPE, props! { litchi_ops::Key::wire("fill") => "FF0000" }),
+        (
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("transition") => "fade" },
+        ),
     ] {
         assert_eq!(
             source.set(path, props).unwrap_err().code(),

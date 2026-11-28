@@ -2587,8 +2587,8 @@ fn rebuild_sheet(
         },
         (None, None) if unindexed => {
             if top_holds_cells() {
-                return Err(Error::Internal(
-                    "empty worksheet row-table metadata is inconsistent",
+                return Err(Error::InvalidData(
+                    "empty worksheet row-table metadata is inconsistent".into(),
                 ));
             }
             (
@@ -2613,8 +2613,8 @@ fn rebuild_sheet(
                 || def_col >= dimensions
                 || top_holds_cells()
             {
-                return Err(Error::Internal(
-                    "empty worksheet row-table metadata is inconsistent",
+                return Err(Error::InvalidData(
+                    "empty worksheet row-table metadata is inconsistent".into(),
                 ));
             }
             (

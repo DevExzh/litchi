@@ -15,6 +15,6 @@ pub use data::{CachedCell, CachedRow, CachedTable, CachedValue};
 pub use extensions::{ExtensionAttribute, ExtensionElement, Extensions};
 pub use model::{
     AxisSpec, DataLabelSpec, DataPointSpec, Definition, DomainSpec, EquationSpec, GridSpec,
-    LegendSpec, PlotAreaSpec, RegressionSpec, SeriesSpec, StyleElement, Text,
+    LegendExpansion, LegendSpec, PlotAreaSpec, RegressionSpec, SeriesSpec, StyleElement, Text,
 };
 pub use writer::{serialize_axis_fragment, serialize_content, serialize_series_fragment};

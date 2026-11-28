@@ -20,12 +20,13 @@ size limits; bytes outside the edited elements are kept as they were.
 
 ```rust
 use litchi::FileFormat;
-use litchi::raw::{Action, NewPart};
+use litchi::raw::{Action, NewPart, PartSelector, PartType};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?;
     assert!(file.parts()?.iter().any(|part| part.name() == "/word/document.xml"));
-    assert!(file.raw("/document")?.text()?.contains("<w:body"));
+    let document = PartSelector::parse("/document")?;
+    assert!(file.raw(&document)?.text()?.contains("<w:body"));
 
     let edited = file.raw_set(
         "/document",
@@ -36,7 +37,7 @@ fn main() -> litchi::Result<()> {
     assert_eq!(edited.matched, 1);
     assert!(edited.file.validate()?.is_valid());
 
-    let added = edited.file.add_part("/document", NewPart::of_type("header")?)?;
+    let added = edited.file.add_part(&document, NewPart::of_type(PartType::Header))?;
     assert_eq!(added.part, "/word/header1.xml");
     Ok(())
 }

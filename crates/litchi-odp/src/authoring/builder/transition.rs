@@ -38,9 +38,7 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
     push_optional_attribute(
         &mut output,
         "presentation:transition-type",
-        transition
-            .transition_type
-            .map(crate::model::transition::Type::as_str),
+        transition.transition_type_lexical(),
     );
     push_optional_attribute(
         &mut output,
@@ -53,9 +51,7 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
     push_optional_attribute(
         &mut output,
         "presentation:transition-speed",
-        transition
-            .speed
-            .map(crate::model::transition::Speed::as_str),
+        transition.speed_lexical(),
     );
     push_optional_attribute(&mut output, "smil:type", transition.smil_type.as_deref());
     push_optional_attribute(
@@ -66,19 +62,25 @@ pub(crate) fn push_transition_style(target: &mut String, slide: &Slide, index: u
     push_optional_attribute(
         &mut output,
         "smil:direction",
-        transition
-            .direction
-            .map(crate::model::transition::Direction::as_str),
+        transition.direction_lexical(),
     );
     push_optional_attribute(
         &mut output,
         "smil:fadeColor",
-        transition.fade_color.as_deref(),
+        transition
+            .fade_color
+            .as_ref()
+            .map(crate::model::transition::FadeColor::as_str)
+            .or(transition.fade_color_unknown.as_deref()),
     );
     push_optional_attribute(
         &mut output,
         "presentation:duration",
-        transition.duration.as_deref(),
+        transition
+            .duration
+            .as_ref()
+            .map(litchi_odf_common::datatype::DurationValue::as_str)
+            .or(transition.duration_unknown.as_deref()),
     );
     if let Some(sound) = transition.sound.as_ref() {
         output.push('>');

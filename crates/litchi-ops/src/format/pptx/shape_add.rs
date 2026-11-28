@@ -54,7 +54,7 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (_, entry) = SHAPE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ShapeSetter::Text => {
@@ -63,7 +63,7 @@ impl Pptx {
                                 Code::InvalidArgument,
                                 "text was assigned more than once",
                             )
-                            .with_property("text"));
+                            .with_property_wire("text"));
                         }
                         let value = match scalar {
                             Some(Scalar::Text(value)) => value,
@@ -89,7 +89,7 @@ impl Pptx {
                                 Code::InvalidArgument,
                                 "a text property was assigned more than once",
                             )
-                            .with_property(key.as_str().to_owned()));
+                            .with_property_wire(key.as_str().to_owned()));
                         }
                         format.stage(setter, scalar, limits)?;
                     },
@@ -109,7 +109,7 @@ impl Pptx {
                                 Code::InvalidArgument,
                                 "geometry was assigned more than once",
                             )
-                            .with_property(name));
+                            .with_property_wire(name));
                         }
                         let Some(Scalar::Length(value)) = scalar else {
                             unreachable!("geometry coercion")
@@ -126,7 +126,7 @@ impl Pptx {
                     Code::MissingProperty,
                     "text boxes require explicit positive width and height",
                 )
-                .with_property(name)
+                .with_property_wire(name)
             })
         };
         let bounds = (

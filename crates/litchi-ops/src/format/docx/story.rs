@@ -66,7 +66,7 @@ impl Docx {
         parent: &Node<'_>,
         node: &NewNode<'_>,
     ) -> Result<std::result::Result<(Commit, Path<'static>), DocxEditor>> {
-        let kind = node.kind();
+        let kind = node.kind_name();
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
         if paragraph && is_story(parent.element_kind()) {

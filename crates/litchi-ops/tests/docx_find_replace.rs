@@ -92,7 +92,9 @@ fn a_cross_run_match_takes_the_formatting_of_its_first_run() {
         let (after, matched) = find(
             &file,
             "/body/p[1]",
-            Props::new().with("find", "llo w").with("replace", "LLO-W"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "llo w")
+                .with(litchi_ops::Key::wire("replace"), "LLO-W"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -122,7 +124,9 @@ fn the_root_searches_every_paragraph_cell_control_and_hyperlink() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with("find", "draft").with("replace", "final"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "final"),
         );
         assert_eq!(matched, Some(4));
         let xml = document_xml(&after);
@@ -140,9 +144,9 @@ fn the_root_searches_every_paragraph_cell_control_and_hyperlink() {
             &file,
             "/body",
             Props::new()
-                .with("find", "DRAFT")
-                .with("replace", "x")
-                .with("matchCase", false),
+                .with(litchi_ops::Key::wire("find"), "DRAFT")
+                .with(litchi_ops::Key::wire("replace"), "x")
+                .with(litchi_ops::Key::wire("matchCase"), false),
         );
         assert_eq!(matched, Some(5));
         // Whole words skip the hyperlink's "draft link"? No: it is a word.
@@ -150,9 +154,9 @@ fn the_root_searches_every_paragraph_cell_control_and_hyperlink() {
             &file,
             "/",
             Props::new()
-                .with("find", "raft")
-                .with("replace", "x")
-                .with("wholeWord", true),
+                .with(litchi_ops::Key::wire("find"), "raft")
+                .with(litchi_ops::Key::wire("replace"), "x")
+                .with(litchi_ops::Key::wire("wholeWord"), true),
         );
         assert_eq!(matched, Some(0));
     }
@@ -166,17 +170,19 @@ fn zero_matches_are_an_exact_no_op() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with("find", "absent").with("replace", "x"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "absent")
+                .with(litchi_ops::Key::wire("replace"), "x"),
         );
         assert_eq!(matched, Some(0));
         assert_eq!(after.to_bytes().unwrap(), before);
         let commit = file
-            .edit(|tx| tx.set("/", props! { "find" => "absent", "replace" => "x" }))
+            .edit(|tx| tx.set("/", props! { litchi_ops::Key::wire("find") => "absent", litchi_ops::Key::wire("replace") => "x" }))
             .unwrap();
         assert!(!commit.diagnostics().changed());
         // `File::set` takes the same path and drops the count.
         let set = file
-            .set("/", props! { "find" => "absent", "replace" => "x" })
+            .set("/", props! { litchi_ops::Key::wire("find") => "absent", litchi_ops::Key::wire("replace") => "x" })
             .unwrap();
         assert_eq!(set.to_bytes().unwrap(), before);
     }
@@ -190,9 +196,9 @@ fn format_properties_apply_to_the_replacement_only() {
             &file,
             "/body/p[1]",
             Props::new()
-                .with("find", "lo wor")
-                .with("replace", "LO WOR")
-                .with("underline", "single"),
+                .with(litchi_ops::Key::wire("find"), "lo wor")
+                .with(litchi_ops::Key::wire("replace"), "LO WOR")
+                .with(litchi_ops::Key::wire("underline"), "single"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -205,7 +211,9 @@ fn format_properties_apply_to_the_replacement_only() {
         let (after, matched) = find(
             &file,
             "/body/p[1]",
-            Props::new().with("find", "llo w").with("color", "FF0000"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "llo w")
+                .with(litchi_ops::Key::wire("color"), "FF0000"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -225,7 +233,9 @@ fn a_run_or_hyperlink_scope_matches_only_its_own_text() {
         let (after, matched) = find(
             &file,
             "/body/p[2]/r[1]",
-            Props::new().with("find", "draft").with("replace", "X"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "X"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -234,7 +244,9 @@ fn a_run_or_hyperlink_scope_matches_only_its_own_text() {
         let (after, matched) = find(
             &file,
             "/body/p[2]/hyperlink[1]",
-            Props::new().with("find", "draft").with("replace", "X"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "draft")
+                .with(litchi_ops::Key::wire("replace"), "X"),
         );
         assert_eq!(matched, Some(1));
         let xml = document_xml(&after);
@@ -251,15 +263,17 @@ fn tabs_and_hyperlink_edges_separate_text() {
     let (_, matched) = find(
         &file,
         "/",
-        Props::new().with("find", "linkDraft").with("replace", "x"),
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "linkDraft")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     );
     assert_eq!(matched, Some(0));
     let (_, matched) = find(
         &file,
         "/",
         Props::new()
-            .with("find", "draft draft")
-            .with("replace", "x"),
+            .with(litchi_ops::Key::wire("find"), "draft draft")
+            .with(litchi_ops::Key::wire("replace"), "x"),
     );
     assert_eq!(matched, Some(0));
 }
@@ -295,30 +309,36 @@ fn refusals_name_the_property() {
     let file = open(true, fixture());
     let cases = [
         (
-            Props::new().with("find", "x"),
+            Props::new().with(litchi_ops::Key::wire("find"), "x"),
             Code::MissingProperty,
             "replace",
         ),
         (
             Props::new()
-                .with("find", "x")
-                .with("replace", "y")
-                .with("regex", true),
+                .with(litchi_ops::Key::wire("find"), "x")
+                .with(litchi_ops::Key::wire("replace"), "y")
+                .with(litchi_ops::Key::wire("regex"), true),
             Code::UnsupportedCapability,
             "regex",
         ),
         (
-            Props::new().with("find", "").with("replace", "y"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "")
+                .with(litchi_ops::Key::wire("replace"), "y"),
             Code::InvalidValue,
             "find",
         ),
         (
-            Props::new().with("find", "x").with("sparkle", true),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "x")
+                .with(litchi_ops::Key::wire("sparkle"), true),
             Code::UnsupportedProperty,
             "sparkle",
         ),
         (
-            Props::new().with("find", "x").with("text", "y"),
+            Props::new()
+                .with(litchi_ops::Key::wire("find"), "x")
+                .with(litchi_ops::Key::wire("text"), "y"),
             Code::InvalidArgument,
             "text",
         ),
@@ -326,10 +346,10 @@ fn refusals_name_the_property() {
     for (props, code, property) in cases {
         let error = file.set("/", props).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
-        assert_eq!(error.property(), Some(property), "{error}");
+        assert_eq!(error.property_wire(), Some(property), "{error}");
     }
     let error = file
-        .set("/body/p[1]", props! { "find" => "x", "replace" => "y\n" })
+        .set("/body/p[1]", props! { litchi_ops::Key::wire("find") => "x", litchi_ops::Key::wire("replace") => "y\n" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }

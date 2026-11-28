@@ -53,7 +53,7 @@ fn error(code: Code, message: impl Into<String>) -> Error {
 }
 
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
-    error(Code::InvalidValue, message).with_property(key)
+    error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
@@ -422,7 +422,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     for (key, value) in props.iter() {
         let (_, entry) = table
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry.prepare(operation, value, |setter, scalar| {
             Ok((setter, Arg::of(scalar)))
@@ -432,7 +432,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
                 Code::InvalidArgument,
                 "a property was assigned more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -752,7 +752,9 @@ impl Xlsb {
             (Some(cell), _) => cell,
             (None, Some(cell)) => check_cell("ref", cell)?,
             (None, None) => {
-                return Err(error(Code::MissingProperty, "a note needs a ref").with_property("ref"));
+                return Err(
+                    error(Code::MissingProperty, "a note needs a ref").with_property_wire("ref")
+                );
             },
         };
         let editor = self.editor_for_write()?;
@@ -771,7 +773,7 @@ impl Xlsb {
         // Notes are numbered row-major, as `features::list` numbers them.
         let Some(index) = index else {
             return Err(error(Code::InvalidArgument, "the cell already has a note")
-                .with_property("ref")
+                .with_property_wire("ref")
                 .with_suggestion("set the existing comment instead"));
         };
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
@@ -815,7 +817,7 @@ impl Xlsb {
             {
                 return Err(
                     error(Code::InvalidArgument, "the target cell already has a note")
-                        .with_property("ref"),
+                        .with_property_wire("ref"),
                 );
             }
             edit.remove(sheet, note.row, note.col).map_err(native)?;
@@ -868,7 +870,7 @@ fn hyperlink(
             Code::MissingProperty,
             "a hyperlink needs a url or a location",
         )
-        .with_property("url"));
+        .with_property_wire("url"));
     }
     let mut link =
         xlsb::hyperlinks::Hyperlink::new(row_first, row_last, col_first, col_last, String::new());
@@ -907,7 +909,7 @@ impl Xlsb {
             }
         }
         let reference = reference.ok_or_else(|| {
-            error(Code::MissingProperty, "a hyperlink needs a ref").with_property("ref")
+            error(Code::MissingProperty, "a hyperlink needs a ref").with_property_wire("ref")
         })?;
         let link = hyperlink(&reference, location, url, display, tooltip)?;
         let editor = self.editor_for_write()?;
@@ -996,7 +998,7 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         if payload.len() / 4 * 3 > MAXIMUM {
             return Err(invalid("src", "the image is too large"));
@@ -1007,12 +1009,12 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property("src"))?
+        .map_err(|source| Error::from(source).with_property_wire("src"))?
         .len();
     if length > MAXIMUM as u64 {
         return Err(invalid("src", "the image is too large"));
     }
-    std::fs::read(src).map_err(|source| Error::from(source).with_property("src"))
+    std::fs::read(src).map_err(|source| Error::from(source).with_property_wire("src"))
 }
 
 /// The image content type and file extension of `data`, by signature.
@@ -1331,7 +1333,7 @@ impl Xlsb {
             }
         }
         let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "a picture needs a src").with_property("src")
+            error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
         let image = read_source(&src)?;
         let (content_type, extension) = classify(&image).ok_or_else(|| {
@@ -1339,7 +1341,7 @@ impl Xlsb {
                 Code::UnsupportedCapability,
                 "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
             geometry.mode = Some("twocell".to_owned());
@@ -1577,7 +1579,7 @@ impl Xlsb {
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property(name),
+                            .with_property_wire(name),
                     );
                 },
             };
@@ -2026,7 +2028,7 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
 }
 
 fn missing(key: &'static str, message: &'static str) -> Error {
-    error(Code::MissingProperty, message).with_property(key)
+    error(Code::MissingProperty, message).with_property_wire(key)
 }
 
 /// A fresh rule of `kind` with its kind's template.
@@ -2689,7 +2691,7 @@ impl Xlsb {
                 Code::InvalidArgument,
                 "the range overlaps an existing data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         let index = edit.add(parent.sheet, validation).map_err(authored)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
@@ -2731,7 +2733,7 @@ impl Xlsb {
                 Code::InvalidArgument,
                 "the range overlaps another data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         edit.set(sheet, feature.index as usize, validation)
             .map_err(authored)?;

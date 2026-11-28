@@ -416,26 +416,35 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         );
     }
 
-    let cell = capabilities.element("cell").unwrap();
+    let cell = capabilities
+        .element(crate::vocab::ElementKind::Cell)
+        .unwrap();
     assert!(cell.operations().set);
     assert!(cell.operations().remove);
-    assert!(cell.property("value").unwrap().set());
-    assert!(cell.property("clear").unwrap().set());
-    assert!(!cell.property("value").unwrap().get());
-    assert!(!cell.property("clear").unwrap().get());
-    let sheet = capabilities.element("sheet").unwrap();
+    assert!(cell.property(crate::Key::wire("value")).unwrap().set());
+    assert!(cell.property(crate::Key::wire("clear")).unwrap().set());
+    assert!(!cell.property(crate::Key::wire("value")).unwrap().get());
+    assert!(!cell.property(crate::Key::wire("clear")).unwrap().get());
+    let sheet = capabilities
+        .element(crate::vocab::ElementKind::Sheet)
+        .unwrap();
     assert!(sheet.operations().set);
     assert!(sheet.operations().add);
     assert!(sheet.operations().remove);
-    assert!(sheet.property("name").unwrap().set());
-    assert!(sheet.property("name").unwrap().add());
+    assert!(sheet.property(crate::Key::wire("name")).unwrap().set());
+    assert!(sheet.property(crate::Key::wire("name")).unwrap().add());
     for axis in ["row", "col"] {
-        let element = capabilities.element(axis).unwrap();
+        let element = capabilities.element_named(axis).unwrap();
         assert!(element.operations().add, "{axis}");
         assert!(element.operations().remove, "{axis}");
     }
-    assert!(!sheet.property("hidden").unwrap().set());
-    assert!(!sheet.property("visibility").unwrap().set());
+    assert!(!sheet.property(crate::Key::wire("hidden")).unwrap().set());
+    assert!(
+        !sheet
+            .property(crate::Key::wire("visibility"))
+            .unwrap()
+            .set()
+    );
 
     for mode in [
         Mode::Text,
@@ -473,7 +482,7 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         .filter(|gap| {
             matches!(
                 gap.subject(),
-                crate::node::spec::Subject::Operation {
+                crate::node::spec::Subject::OperationWire {
                     verb: "create",
                     element: "workbook",
                     ..
@@ -495,7 +504,7 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         assert!(
             capabilities.gaps().any(|gap| {
                 gap.subject()
-                    == crate::node::spec::Subject::Operation {
+                    == crate::node::spec::Subject::OperationWire {
                         verb,
                         element,
                         context,
@@ -529,22 +538,33 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(capabilities.verb(Verb::Swap).is_supported());
 
     // The body takes added paragraphs; it is not itself added.
-    let body = capabilities.element("body").expect("RTF body");
+    let body = capabilities
+        .element(crate::vocab::ElementKind::Body)
+        .expect("RTF body");
     assert!(!body.operations().add);
 
-    let paragraph = capabilities.element("paragraph").expect("RTF paragraph");
+    let paragraph = capabilities
+        .element(crate::vocab::ElementKind::Paragraph)
+        .expect("RTF paragraph");
     assert!(paragraph.operations().set);
     assert!(paragraph.operations().remove);
     assert!(paragraph.operations().add);
-    assert!(paragraph.property("text").expect("paragraph text").add());
-    let align = paragraph.property("align").expect("paragraph alignment");
+    assert!(
+        paragraph
+            .property(crate::Key::wire("text"))
+            .expect("paragraph text")
+            .add()
+    );
+    let align = paragraph
+        .property(crate::Key::wire("align"))
+        .expect("paragraph alignment");
     assert!(align.get());
     assert!(align.set());
     assert!(!align.add());
 
     let add_gap = capabilities.gaps().find(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "add",
                 element: "paragraph",
                 context: "native-source-closure",
@@ -553,7 +573,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(add_gap.is_some(), "missing RTF paragraph add closure gap");
     let swap_gap = capabilities.gaps().find(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "swap",
                 element: "body",
                 context: "native-source-closure",
@@ -562,7 +582,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(swap_gap.is_some(), "missing RTF paragraph swap closure gap");
     assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "swap",
                 element: "body",
                 context: "paragraph-text-only",
@@ -570,7 +590,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     }));
     assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "add",
                 element: "body",
                 context: "paragraph-text-only",
@@ -601,7 +621,7 @@ fn spec_tables_agree_with_their_vocabularies() {
         for element in spec.elements {
             let rule = K::VOCABULARY
                 .rule(element.kind.name())
-                .unwrap_or_else(|| panic!("{format:?}: no rule for {}", element.name));
+                .unwrap_or_else(|| panic!("{format:?}: no rule for {}", element.name()));
             // A gap element resolves to its gap whatever identity it is
             // given, so only readable elements must agree.
             if element.gap.is_none() {
@@ -611,9 +631,10 @@ fn spec_tables_agree_with_their_vocabularies() {
                     .map(|identity| identity.key)
                     .collect();
                 assert_eq!(
-                    element.identities, keys,
+                    element.identities,
+                    keys,
                     "{format:?} {}: the report's identities are the resolver's",
-                    element.name
+                    element.name()
                 );
             }
             for alias in element.aliases {
@@ -627,9 +648,9 @@ fn spec_tables_agree_with_their_vocabularies() {
                 );
             }
             let found = capabilities
-                .element(element.name)
-                .unwrap_or_else(|| panic!("{format:?}: {} is reported", element.name));
-            assert_eq!(found.name(), element.name);
+                .element_named(element.name())
+                .unwrap_or_else(|| panic!("{format:?}: {} is reported", element.name()));
+            assert_eq!(found.name(), element.name());
         }
         assert_eq!(capabilities.elements().count(), spec.elements.len());
     }
@@ -737,7 +758,7 @@ fn doc_enumerates_its_unprojected_element_gaps() {
         assert!(
             capabilities
                 .gaps()
-                .any(|gap| gap.subject() == crate::node::spec::Subject::Element(element)),
+                .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire(element)),
             "missing DOC element gap {element}"
         );
     }

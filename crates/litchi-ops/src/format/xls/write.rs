@@ -230,7 +230,7 @@ fn set_sheet_with_limits(
             "an XLS worksheet rename requires exactly one sheet target",
         )
         .with_format(FileFormat::Xls)
-        .with_property("name"));
+        .with_property_wire("name"));
     }
     let Some(position) = positions.into_iter().next() else {
         return no_op(file, limits);
@@ -316,7 +316,7 @@ fn set_cells_with_limits(
             "formula cells require formula-cache or formula-token editing",
         )
         .with_format(FileFormat::Xls)
-        .with_property(property));
+        .with_property_wire(property));
     }
 
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
@@ -379,7 +379,7 @@ fn admit_sheet_property(
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Xls)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -394,7 +394,7 @@ fn admit_sheet_property(
                             "an XLS worksheet name requires text",
                         )
                         .with_format(FileFormat::Xls)
-                        .with_property("name"));
+                        .with_property_wire("name"));
                     };
                     staged_bytes = staged_bytes
                         .checked_add(value.len())
@@ -422,7 +422,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
         let (_, entry) = CELL_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Xls)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         // The shared Scalar registry preserves an exact integer only through
@@ -461,12 +461,12 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                             "cell properties value and clear cannot be supplied together",
                         )
                         .with_format(FileFormat::Xls)
-                        .with_property("clear"));
+                        .with_property_wire("clear"));
                     }
                     let Some(Scalar::Bool(true)) = value else {
                         return Err(Error::new(Code::InvalidValue, "clear must be true")
                             .with_format(FileFormat::Xls)
-                            .with_property("clear"));
+                            .with_property_wire("clear"));
                     };
                     staged_bytes = staged_bytes
                         .checked_add(1)
@@ -519,7 +519,7 @@ fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<Cel
                             "cell properties value, clear and formula are mutually exclusive",
                         )
                         .with_format(FileFormat::Xls)
-                        .with_property("formula"));
+                        .with_property_wire("formula"));
                     }
                     let Some(Scalar::Text(expression)) = value else {
                         return Err(invalid_formula());
@@ -560,7 +560,7 @@ fn stage_format(
             "the XLS cell format value is not supported",
         )
         .with_format(FileFormat::Xls)
-        .with_property(property)
+        .with_property_wire(property)
     };
     let duplicate = |property: &'static str| {
         Error::new(
@@ -568,7 +568,7 @@ fn stage_format(
             "the same XLS cell property was supplied more than once",
         )
         .with_format(FileFormat::Xls)
-        .with_property(property)
+        .with_property_wire(property)
     };
     let token = |value: &Option<Scalar<'_>>| match value {
         Some(Scalar::Token(token)) => Some(*token),
@@ -1054,7 +1054,7 @@ fn duplicate_cell_property(property: &'static str) -> Error {
         "the same XLS cell property was supplied more than once",
     )
     .with_format(FileFormat::Xls)
-    .with_property(property)
+    .with_property_wire(property)
 }
 
 fn duplicate_sheet_property() -> Error {
@@ -1063,7 +1063,7 @@ fn duplicate_sheet_property() -> Error {
         "the same XLS sheet property was supplied more than once",
     )
     .with_format(FileFormat::Xls)
-    .with_property("name")
+    .with_property_wire("name")
 }
 
 /// Excel's formula-text bound (8,192 characters); the BIFF8 token bound is
@@ -1076,7 +1076,7 @@ fn invalid_formula() -> Error {
         "an XLS formula requires nonempty expression text without a leading '='",
     )
     .with_format(FileFormat::Xls)
-    .with_property("formula")
+    .with_property_wire("formula")
 }
 
 /// Map a native format refusal: a color outside the workbook palette is an
@@ -1089,7 +1089,7 @@ fn format_error(error: litchi_xls::package::edit::Error) -> Error {
             "the XLS fill color is not an entry of the workbook palette",
         )
         .with_format(FileFormat::Xls)
-        .with_property("fill")
+        .with_property_wire("fill")
         .with_suggestion("use one of the workbook's 56 palette colors"),
         _ => native_edit_error(error),
     }
@@ -1109,7 +1109,7 @@ fn formula_error(error: litchi_xls::package::edit::Error) -> Error {
             "the XLS formula expression cannot be encoded as BIFF8 tokens",
         )
         .with_format(FileFormat::Xls)
-        .with_property("formula")
+        .with_property_wire("formula")
         .with_suggestion(
             "use same-sheet references, numbers, text, operators and built-in functions",
         ),
@@ -1123,7 +1123,7 @@ fn invalid_scalar() -> Error {
         "XLS cell values support text, bool, and finite BIFF8 numbers",
     )
     .with_format(FileFormat::Xls)
-    .with_property("value")
+    .with_property_wire("value")
 }
 
 fn empty_target() -> Error {

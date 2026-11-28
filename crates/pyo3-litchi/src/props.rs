@@ -150,7 +150,7 @@ fn props(value: &Bound<'_, PyAny>) -> PyResult<Props<'static>> {
                  list of str",
             )
         })?;
-        props.push(key.to_string(), value.into_prop());
+        props.push(litchi::Key::wire(key.to_string()), value.into_prop());
     }
     Ok(props)
 }

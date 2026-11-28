@@ -90,9 +90,9 @@ fn legacy_comments_are_removed_and_authors_kept() {
         let added = empty
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
-                    .prop("author", "Ada Lovelace")
-                    .prop("text", "again"),
+                NewNode::wire("comment")
+                    .prop(litchi_ops::Key::wire("author"), "Ada Lovelace")
+                    .prop(litchi_ops::Key::wire("text"), "again"),
             )
             .unwrap();
         assert_eq!(text(&added.file, "/slide[1]/comment[1]"), "again");

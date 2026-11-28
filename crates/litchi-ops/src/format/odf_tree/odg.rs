@@ -68,7 +68,7 @@ const LAYER_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "shape",
             context: "a shape other than a text rectangle",
@@ -78,7 +78,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "the adapter adds text rectangles; other geometries need typed shape values",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "shape",
             context: "a group member, or a shape whose identity a connector or link on its page names, into another page",
@@ -88,7 +88,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "a shape moves to another page with its bytes unchanged; group members move with their group, and an identity dependency that would cross pages is refused rather than left dangling",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "swap",
             element: "shape",
             context: "two groups on different pages",
@@ -98,7 +98,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "a cross-page swap is two transfers addressed by position; two group subtrees shift each other's positions, so move them one at a time",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "page",
             context: "a page another page's `draw:page-name` names",
@@ -389,7 +389,7 @@ pub(crate) fn add(
         props.insert(key.as_str().to_owned(), value);
     }
     let mut edit = package.edit();
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     let parent_path = parent_node.item().path().to_vec();
     match (kind.as_str(), parent_node.item().type_name()) {
         ("page", "drawing") => {
@@ -424,7 +424,7 @@ pub(crate) fn add(
             ] {
                 let value = props.remove(key).ok_or_else(|| {
                     refusal(Code::InvalidArgument, format!("an ODG shape needs `{key}`"))
-                        .with_property(key.to_owned())
+                        .with_property_wire(key.to_owned())
                 })?;
                 geometry.push(odf_length(required(
                     super::write::length(value, key, spec)?,
@@ -464,7 +464,7 @@ pub(crate) fn add(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` under `{}` is not supported for ODG drawings",
-                node.kind(),
+                node.kind_name(),
                 parent_node.item().type_name()
             ),
         )
@@ -481,7 +481,7 @@ fn reject_rest(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODG {element}"),
         )
-        .with_property(key.clone()));
+        .with_property_wire(key.clone()));
     }
     Ok(())
 }

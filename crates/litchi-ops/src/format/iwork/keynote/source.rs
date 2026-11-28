@@ -8,7 +8,7 @@ use crate::transaction::LimitKind;
 use super::super::write::{bound, refusal};
 
 fn invalid(message: &'static str) -> Error {
-    refusal(Code::InvalidValue, message).with_property("src".to_owned())
+    refusal(Code::InvalidValue, message).with_property_wire("src".to_owned())
 }
 
 /// Read a picture source: a base64 `data:` URI or a local file path, at
@@ -23,7 +23,7 @@ pub(super) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src".to_owned()));
+            .with_property_wire("src".to_owned()));
         }
         // Base64 expands by 4/3; refuse before decoding.
         bound(LimitKind::StagedBytes, payload.len() / 4 * 3, maximum)?;
@@ -33,7 +33,7 @@ pub(super) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .map_err(|_| invalid("the data URI payload is not base64"));
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property("src"))?
+        .map_err(|source| Error::from(source).with_property_wire("src"))?
         .len();
     bound(
         LimitKind::StagedBytes,
@@ -44,7 +44,7 @@ pub(super) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     std::fs::File::open(src)
         .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| Error::from(source).with_property("src"))?;
+        .map_err(|source| Error::from(source).with_property_wire("src"))?;
     bound(LimitKind::StagedBytes, data.len(), maximum)?;
     Ok(data)
 }

@@ -39,13 +39,13 @@ fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
     for (key, value) in props.iter() {
         let (_, entry) = NAMED_RANGE_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let entry = *entry;
         entry
             .prepare(operation, value, |setter, value| {
                 let Some(Scalar::Text(text)) = value else {
                     return Err(Error::new(Code::InvalidValue, "the property must be text")
-                        .with_property(entry.spec.name));
+                        .with_property_wire(entry.spec.name));
                 };
                 let slot = match setter {
                     NamedRangeSetter::Name => &mut assignments.name,
@@ -57,7 +57,7 @@ fn admit(operation: Operation, props: &Props<'_>) -> Result<NameAssignments> {
                         Code::InvalidArgument,
                         "the same XLSB defined-name property was supplied more than once",
                     )
-                    .with_property(entry.spec.name));
+                    .with_property_wire(entry.spec.name));
                 }
                 *slot = Some(text.to_owned());
                 Ok(())
@@ -75,7 +75,7 @@ fn parse_reference(file: &Xlsb, text: &str) -> Result<(usize, Range)> {
             "a defined-name reference is a sheet-qualified range such as Sheet1!$A$1:$B$2",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("ref")
+        .with_property_wire("ref")
     };
     let text = text.strip_prefix('=').unwrap_or(text).trim();
     let (sheet, area) = text.rsplit_once('!').ok_or_else(invalid)?;
@@ -105,13 +105,13 @@ fn sheet_position(file: &Xlsb, name: &str, property: &'static str) -> Result<usi
     let tab = catalog.select(name)?.ok_or_else(|| {
         Error::new(Code::InvalidValue, "the defined name names a missing sheet")
             .with_format(FileFormat::Xlsb)
-            .with_property(property)
+            .with_property_wire(property)
     })?;
     if !tab.kind().is_worksheet() {
         return Err(
             Error::new(Code::InvalidValue, "a defined name refers to a worksheet")
                 .with_format(FileFormat::Xlsb)
-                .with_property(property),
+                .with_property_wire(property),
         );
     }
     Ok(tab.position().get())
@@ -137,7 +137,7 @@ fn name_error(error: litchi_xlsb::package::PackageError) -> Error {
             "the XLSB defined name is not a valid name",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("name"),
+        .with_property_wire("name"),
         litchi_xlsb::package::PackageError::UnsupportedFeature(_) => Error::new(
             Code::UnsupportedCapability,
             "only the workbook's last defined name can be removed",
@@ -175,7 +175,7 @@ pub(super) fn add_named_range(
             "a defined name needs `name` and `ref`",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property(property)
+        .with_property_wire(property)
     };
     let name = assignments.name.ok_or_else(|| missing("name"))?;
     let reference = assignments.reference.ok_or_else(|| missing("ref"))?;
@@ -247,7 +247,7 @@ pub(super) fn try_set_named_range(
         return Err(
             Error::new(Code::InvalidArgument, "a defined-name set needs `ref`")
                 .with_format(FileFormat::Xlsb)
-                .with_property("ref"),
+                .with_property_wire("ref"),
         );
     };
     let (sheet, range) = parse_reference(file, &reference)?;

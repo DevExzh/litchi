@@ -77,7 +77,10 @@ mod bench {
         // A handle already committed from the default owner:
         // its next edit reads the effective revision, not the physical one.
         let committed = auto
-            .set("/body/p[2]", props! {"text" => "Committed earlier"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "Committed earlier"},
+            )
             .unwrap();
         let mut legs: Vec<(&str, Box<dyn FnMut()>)> = vec![
             (
@@ -92,13 +95,26 @@ mod bench {
             (
                 "auto_set",
                 Box::new(|| {
-                    black_box(auto.set(path, props! {"text" => "Replaced text"}).unwrap());
+                    black_box(
+                        auto.set(
+                            path,
+                            props! {litchi_ops::Key::wire("text") => "Replaced text"},
+                        )
+                        .unwrap(),
+                    );
                 }),
             ),
             (
                 "eager_set",
                 Box::new(|| {
-                    black_box(eager.set(path, props! {"text" => "Replaced text"}).unwrap());
+                    black_box(
+                        eager
+                            .set(
+                                path,
+                                props! {litchi_ops::Key::wire("text") => "Replaced text"},
+                            )
+                            .unwrap(),
+                    );
                 }),
             ),
             (
@@ -106,7 +122,10 @@ mod bench {
                 Box::new(|| {
                     black_box(
                         committed
-                            .set(path, props! {"text" => "Replaced text"})
+                            .set(
+                                path,
+                                props! {litchi_ops::Key::wire("text") => "Replaced text"},
+                            )
                             .unwrap(),
                     );
                 }),
@@ -125,8 +144,8 @@ mod bench {
                     black_box(
                         auto.add(
                             "/body",
-                            NewNode::new("paragraph")
-                                .prop("text", "Inserted")
+                            NewNode::wire("paragraph")
+                                .prop(litchi_ops::Key::wire("text"), "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )
                         .unwrap(),
@@ -140,8 +159,8 @@ mod bench {
                         eager
                             .add(
                                 "/body",
-                                NewNode::new("paragraph")
-                                    .prop("text", "Inserted")
+                                NewNode::wire("paragraph")
+                                    .prop(litchi_ops::Key::wire("text"), "Inserted")
                                     .at(Placement::Position(Position::new(500))),
                             )
                             .unwrap(),
@@ -155,8 +174,8 @@ mod bench {
                         committed
                             .add(
                                 "/body",
-                                NewNode::new("paragraph")
-                                    .prop("text", "Inserted")
+                                NewNode::wire("paragraph")
+                                    .prop(litchi_ops::Key::wire("text"), "Inserted")
                                     .at(Placement::Position(Position::new(500))),
                             )
                             .unwrap(),
@@ -170,8 +189,8 @@ mod bench {
                     black_box(
                         file.add(
                             "/body",
-                            NewNode::new("paragraph")
-                                .prop("text", "Inserted")
+                            NewNode::wire("paragraph")
+                                .prop(litchi_ops::Key::wire("text"), "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )
                         .unwrap(),
@@ -189,8 +208,8 @@ mod bench {
                     black_box(
                         file.add(
                             "/body",
-                            NewNode::new("paragraph")
-                                .prop("text", "Inserted")
+                            NewNode::wire("paragraph")
+                                .prop(litchi_ops::Key::wire("text"), "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )
                         .unwrap(),

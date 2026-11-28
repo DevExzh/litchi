@@ -203,7 +203,7 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
         let (index, entry) = SHAPE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Pptx)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let Some(bit) = 1_u64.checked_shl(index as u32) else {
             return Err(error(
@@ -216,7 +216,7 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
                 Code::InvalidArgument,
                 "a shape property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
         entry.prepare(Operation::Set, value, |setter, value| {
@@ -455,7 +455,7 @@ impl Pptx {
                         Code::MissingProperty,
                         "shape geometry requires a complete local transform",
                     )
-                    .with_property("geometry")
+                    .with_property_wire("geometry")
                 })?;
                 let bounds = (
                     geometry[0].unwrap_or(current.x()),
@@ -465,11 +465,11 @@ impl Pptx {
                 );
                 if bounds.2 <= 0 {
                     return Err(error(Code::InvalidValue, "shape width must be positive")
-                        .with_property("width"));
+                        .with_property_wire("width"));
                 }
                 if bounds.3 <= 0 {
                     return Err(error(Code::InvalidValue, "shape height must be positive")
-                        .with_property("height"));
+                        .with_property_wire("height"));
                 }
                 Some(bounds)
             } else {
@@ -854,7 +854,7 @@ pub(super) fn native_error(error: litchi_pptx::Error) -> Error {
 
 pub(super) fn validate_text(value: &str) -> Result<()> {
     if !value.chars().all(|ch| matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(error(Code::InvalidValue, "text contains a character that XML cannot represent").with_property("text"));
+        return Err(error(Code::InvalidValue, "text contains a character that XML cannot represent").with_property_wire("text"));
     }
     Ok(())
 }

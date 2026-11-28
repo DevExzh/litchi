@@ -1,6 +1,7 @@
 //! Typed, inert ODF paragraph-style tab stops.
 
 use litchi_core::{Error, Result};
+use litchi_odf_common::value::{LengthUnit, parse_length};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
@@ -17,23 +18,59 @@ const MAX_VALUE_BYTES: usize = 4_096;
 const MAX_AGGREGATE_BYTES: usize = 16 * 1_048_576;
 pub const MAX_STOPS: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Position(String);
+#[derive(Clone, Debug)]
+pub struct Position {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Position {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Position {}
+
+impl std::hash::Hash for Position {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.lexical.hash(state);
+    }
+}
 
 impl Position {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_length(&value, false, "style:position")?;
-        Ok(Self(value))
+        let parsed = parse_length(&value)
+            .map_err(|_| Error::InvalidFormat("invalid style:position".to_owned()))?;
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
+    }
+    #[must_use]
+    pub fn is_negative(&self) -> bool {
+        self.value < 0.0
     }
 }
 
 impl fmt::Display for Position {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.lexical)
     }
 }
 
@@ -97,29 +134,110 @@ impl LeaderStyle {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LeaderWidth(String);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeaderWidth {
+    Auto,
+    Normal,
+    Bold,
+    Thin,
+    Medium,
+    Thick,
+    Integer {
+        value: u64,
+        lexical: Box<str>,
+    },
+    Percent {
+        value_bits: u64,
+        lexical: Box<str>,
+    },
+    Physical {
+        value_bits: u64,
+        unit: LengthUnit,
+        lexical: Box<str>,
+    },
+}
+
+impl std::hash::Hash for LeaderWidth {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
 
 impl LeaderWidth {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let keyword = matches!(
-            value.as_str(),
-            "auto" | "normal" | "bold" | "thin" | "medium" | "thick"
-        );
-        let integer = value.parse::<u64>().is_ok_and(|number| number > 0);
-        let percent = value.strip_suffix('%').is_some_and(valid_positive_decimal);
-        if !keyword
-            && !integer
-            && !percent
-            && validate_length(&value, true, "style:leader-width").is_err()
-        {
-            return invalid(format!("invalid style:leader-width '{value}'"));
+        let named = match value.as_str() {
+            "auto" => Some(Self::Auto),
+            "normal" => Some(Self::Normal),
+            "bold" => Some(Self::Bold),
+            "thin" => Some(Self::Thin),
+            "medium" => Some(Self::Medium),
+            "thick" => Some(Self::Thick),
+            _ => None,
+        };
+        if let Some(value) = named {
+            return Ok(value);
         }
-        Ok(Self(value))
+        if let Ok(number) = value.parse::<u64>() {
+            if number > 0 {
+                return Ok(Self::Integer {
+                    value: number,
+                    lexical: value.into(),
+                });
+            }
+        }
+        if let Some(number) = value.strip_suffix('%') {
+            if valid_positive_decimal(number) {
+                let parsed = number
+                    .parse::<f64>()
+                    .map_err(|_| Error::InvalidFormat("invalid style:leader-width".into()))?;
+                return Ok(Self::Percent {
+                    value_bits: parsed.to_bits(),
+                    lexical: value.into(),
+                });
+            }
+        }
+        if validate_length(&value, true, "style:leader-width").is_ok() {
+            let parsed = parse_length(&value)
+                .map_err(|_| Error::InvalidFormat("invalid style:leader-width".into()))?;
+            return Ok(Self::Physical {
+                value_bits: parsed.value().to_bits(),
+                unit: parsed.unit(),
+                lexical: value.into(),
+            });
+        }
+        invalid(format!("invalid style:leader-width '{value}'"))
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Auto => "auto",
+            Self::Normal => "normal",
+            Self::Bold => "bold",
+            Self::Thin => "thin",
+            Self::Medium => "medium",
+            Self::Thick => "thick",
+            Self::Integer { lexical, .. } => lexical,
+            Self::Percent { lexical, .. } | Self::Physical { lexical, .. } => lexical,
+        }
+    }
+    /// The parsed numeric magnitude for numeric leader widths.
+    #[must_use]
+    pub fn value(&self) -> Option<f64> {
+        match self {
+            Self::Integer { value, .. } => Some(*value as f64),
+            Self::Percent { value_bits, .. } | Self::Physical { value_bits, .. } => {
+                Some(f64::from_bits(*value_bits))
+            },
+            _ => None,
+        }
+    }
+    /// The physical unit for a physical leader width.
+    #[must_use]
+    pub fn unit(&self) -> Option<LengthUnit> {
+        match self {
+            Self::Physical { unit, .. } => Some(*unit),
+            _ => None,
+        }
     }
 }
 

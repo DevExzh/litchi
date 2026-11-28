@@ -93,7 +93,7 @@ fn error(code: Code, message: impl Into<String>) -> Error {
 }
 
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
-    error(Code::InvalidValue, message).with_property(key)
+    error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
@@ -184,7 +184,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     for (key, value) in props.iter() {
         let (_, entry) = table
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry.prepare(operation, value, |setter, scalar| {
             Ok((setter, Arg::of(scalar)))
@@ -194,7 +194,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
                 Code::InvalidArgument,
                 "a property was assigned more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -699,7 +699,9 @@ impl Xlsx {
             (Some(reference), _) => reference,
             (None, Some(cell)) => check_cell("ref", cell)?,
             (None, None) => {
-                return Err(error(Code::MissingProperty, "a note needs a ref").with_property("ref"));
+                return Err(
+                    error(Code::MissingProperty, "a note needs a ref").with_property_wire("ref")
+                );
             },
         };
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -724,7 +726,7 @@ impl Xlsx {
         // Notes are numbered row-major, as `features::list` numbers them.
         let Some(index) = index else {
             return Err(error(Code::InvalidArgument, "the cell already has a note")
-                .with_property("ref")
+                .with_property_wire("ref")
                 .with_suggestion("set the existing comment instead"));
         };
         let (target, changed, native_patch_bytes) = split(edit.commit()?);
@@ -786,7 +788,7 @@ impl Xlsx {
             {
                 return Err(
                     error(Code::InvalidArgument, "the target cell already has a note")
-                        .with_property("ref"),
+                        .with_property_wire("ref"),
                 );
             }
             edit.remove(sheet, &note.reference)?;
@@ -883,7 +885,7 @@ pub(super) fn split_cell_link<'a>(props: &'a Props<'a>) -> Result<(Option<CellLi
                 Code::InvalidArgument,
                 "a property was assigned more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         *field = Some(text);
     }
@@ -927,13 +929,13 @@ impl Xlsx {
             }
         }
         let reference = reference.ok_or_else(|| {
-            error(Code::MissingProperty, "a hyperlink needs a ref").with_property("ref")
+            error(Code::MissingProperty, "a hyperlink needs a ref").with_property_wire("ref")
         })?;
         let reference = xlsx::hyperlinks::HyperlinkReference::new(&reference)
-            .map_err(|error| authored(error).with_property("ref"))?;
+            .map_err(|error| authored(error).with_property_wire("ref"))?;
         let link =
             xlsx::hyperlinks::Hyperlink::new(reference.clone(), location, url, display, tooltip)
-                .map_err(|error| authored(error).with_property("url"))?;
+                .map_err(|error| authored(error).with_property_wire("url"))?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         edit.put_hyperlink(parent.sheet, link).map_err(authored)?;
@@ -981,10 +983,10 @@ impl Xlsx {
             }
         }
         let new_reference = xlsx::hyperlinks::HyperlinkReference::new(&reference)
-            .map_err(|error| authored(error).with_property("ref"))?;
+            .map_err(|error| authored(error).with_property_wire("ref"))?;
         let replacement =
             xlsx::hyperlinks::Hyperlink::new(new_reference, location, url, display, tooltip)
-                .map_err(|error| authored(error).with_property("url"))?;
+                .map_err(|error| authored(error).with_property_wire("url"))?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         if replacement.reference() != link.reference() {
@@ -1039,7 +1041,7 @@ impl Xlsx {
                 Code::UnsupportedProperty,
                 "a tooltip or display text needs a link on the cell",
             )
-            .with_property(if change.tooltip.is_some() {
+            .with_property_wire(if change.tooltip.is_some() {
                 "tooltip"
             } else {
                 "display"
@@ -1054,7 +1056,7 @@ impl Xlsx {
         }
         let link =
             xlsx::hyperlinks::Hyperlink::new(link_reference, location, url, display, tooltip)
-                .map_err(|error| authored(error).with_property("link"))?;
+                .map_err(|error| authored(error).with_property_wire("link"))?;
         edit.put_hyperlink(sheet, link)?;
         Ok(())
     }
@@ -1076,7 +1078,7 @@ fn read_source(src: &str, staged_limit: usize) -> Result<Vec<u8>> {
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         let significant = payload
             .bytes()
@@ -1123,14 +1125,14 @@ fn read_source(src: &str, staged_limit: usize) -> Result<Vec<u8>> {
         return Ok(output);
     }
     let file =
-        std::fs::File::open(src).map_err(|source| Error::from(source).with_property("src"))?;
+        std::fs::File::open(src).map_err(|source| Error::from(source).with_property_wire("src"))?;
     let mut reader = file.take(u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1));
     let mut output = Vec::with_capacity(maximum.min(8192));
     let mut chunk = [0_u8; 8192];
     loop {
         let count = reader
             .read(&mut chunk)
-            .map_err(|source| Error::from(source).with_property("src"))?;
+            .map_err(|source| Error::from(source).with_property_wire("src"))?;
         if count == 0 {
             break;
         }
@@ -1486,7 +1488,7 @@ impl Xlsx {
             }
         }
         let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "a picture needs a src").with_property("src")
+            error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
         })?;
         let image = read_source(&src, limits.max_staged_bytes())?;
         let (content_type, extension) = classify(&image).ok_or_else(|| {
@@ -1494,7 +1496,7 @@ impl Xlsx {
                 Code::UnsupportedCapability,
                 "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
             geometry.mode = Some("twocell".to_owned());
@@ -1751,7 +1753,7 @@ impl Xlsx {
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property(name),
+                            .with_property_wire(name),
                     );
                 },
             };
@@ -1772,7 +1774,7 @@ impl Xlsx {
                 "src" => {
                     let src = arg.text().ok_or_else(|| {
                         error(Code::InvalidValue, "src names an image file or a data URI")
-                            .with_property("src")
+                            .with_property_wire("src")
                     })?;
                     let bytes = read_source(&src, limits.max_staged_bytes())?;
                     let (content_type, extension) = classify(&bytes).ok_or_else(|| {
@@ -1780,7 +1782,7 @@ impl Xlsx {
                             Code::UnsupportedCapability,
                             "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
                         )
-                        .with_property("src")
+                        .with_property_wire("src")
                     })?;
                     image = Some((bytes, content_type, extension));
                 },
@@ -1820,7 +1822,7 @@ impl Xlsx {
                 content_type,
                 extension,
             )
-            .map_err(|failure| authored(failure).with_property("src"))?;
+            .map_err(|failure| authored(failure).with_property_wire("src"))?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
@@ -1951,7 +1953,7 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<CfRange>> {
         .split_whitespace()
         .map(|range| CfRange::new(range.replace('$', "")))
         .collect::<std::result::Result<_, _>>()
-        .map_err(|error| authored(error).with_property(key))?;
+        .map_err(|error| authored(error).with_property_wire(key))?;
     if ranges.is_empty() {
         return Err(invalid(key, "the range is empty"));
     }
@@ -2171,7 +2173,7 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
 }
 
 fn missing(key: &'static str, message: &'static str) -> Error {
-    error(Code::MissingProperty, message).with_property(key)
+    error(Code::MissingProperty, message).with_property_wire(key)
 }
 
 /// Apply a request to `rule`: a fresh rule of the request's kind (an add)
@@ -2676,9 +2678,9 @@ fn validation_formula(
     } else {
         value.to_owned()
     };
-    Ok(ListSource::Formula(
-        Formula::new(formula).map_err(|error| authored(error).with_property(key))?,
-    ))
+    Ok(ListSource::Formula(Formula::new(formula).map_err(
+        |error| authored(error).with_property_wire(key),
+    )?))
 }
 
 fn apply_validation(
@@ -2701,20 +2703,21 @@ fn apply_validation(
             };
             validation.set_validation_type(
                 ValidationType::parse(&value)
-                    .map_err(|error| authored(error).with_property(*name))?,
+                    .map_err(|error| authored(error).with_property_wire(*name))?,
             );
         }
     }
     let list = validation.validation_type() == ValidationType::List;
     for (key, name, arg) in admitted {
         let text = || arg.text().unwrap_or_default();
-        let wrap =
-            |result: xlsx::Result<()>| result.map_err(|error| authored(error).with_property(name));
+        let wrap = |result: xlsx::Result<()>| {
+            result.map_err(|error| authored(error).with_property_wire(name))
+        };
         match key {
             ValidationKey::Type => {},
             ValidationKey::Ref => validation.set_sqref(
                 Sqref::parse(text().replace('$', ""))
-                    .map_err(|error| authored(error).with_property(name))?,
+                    .map_err(|error| authored(error).with_property_wire(name))?,
             ),
             ValidationKey::Operator => {
                 let value = text();
@@ -2770,7 +2773,7 @@ fn apply_validation(
                 };
                 validation.set_error_style(
                     ValidationErrorStyle::parse(value)
-                        .map_err(|error| authored(error).with_property(name))?,
+                        .map_err(|error| authored(error).with_property_wire(name))?,
                 );
             },
             ValidationKey::InCellDropdown => validation.set_show_drop_down(!arg.flag()),
@@ -2805,7 +2808,7 @@ impl Xlsx {
         let mut validation = Validation::new(
             Source::Core,
             ValidationType::None,
-            Sqref::parse(&fallback).map_err(|error| authored(error).with_property("ref"))?,
+            Sqref::parse(&fallback).map_err(|error| authored(error).with_property_wire("ref"))?,
         );
         validation.set_allow_blank(true);
         validation.set_show_error_message(true);
@@ -2827,7 +2830,7 @@ impl Xlsx {
                 Code::InvalidArgument,
                 "the range overlaps an existing data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         let index = collections
             .iter()
@@ -2893,7 +2896,7 @@ impl Xlsx {
                 Code::InvalidArgument,
                 "the range overlaps another data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         collections[collection]
             .set_validations(validations)
@@ -2917,7 +2920,7 @@ impl Xlsx {
 
 fn filter_range(key: &'static str, value: &str) -> Result<xlsx::auto_filter::Definition> {
     let range = xlsx::auto_filter::Range::new(value.trim().replace('$', ""))
-        .map_err(|error| authored(error).with_property(key))?;
+        .map_err(|error| authored(error).with_property_wire(key))?;
     Ok(xlsx::auto_filter::Definition::new(Some(range)))
 }
 
@@ -3005,7 +3008,7 @@ fn filter_columns(criteria: Vec<(u32, String, String)>) -> Result<Vec<xlsx::auto
     for (column_id, entries) in grouped {
         let key = "criteria0";
         let mut column =
-            Column::new(column_id).map_err(|error| authored(error).with_property(key))?;
+            Column::new(column_id).map_err(|error| authored(error).with_property_wire(key))?;
         let mut customs: Vec<(Operator, String)> = Vec::new();
         let mut and = false;
         let mut dedicated: Option<Payload> = None;
@@ -3072,7 +3075,7 @@ fn filter_columns(criteria: Vec<(u32, String, String)>) -> Result<Vec<xlsx::auto
                     let percent = operator.ends_with("percent");
                     dedicated = Some(Payload::Top10(
                         Top10::new(top, percent, value, None)
-                            .map_err(|error| authored(error).with_property(key))?,
+                            .map_err(|error| authored(error).with_property_wire(key))?,
                     ));
                 },
                 "blanks" => {
@@ -3100,7 +3103,7 @@ fn filter_columns(criteria: Vec<(u32, String, String)>) -> Result<Vec<xlsx::auto
                     })?;
                     dedicated = Some(Payload::Dynamic(
                         Dynamic::new(filter_type, None, None)
-                            .map_err(|error| authored(error).with_property(key))?,
+                            .map_err(|error| authored(error).with_property_wire(key))?,
                     ));
                 },
                 _ => {
@@ -3115,17 +3118,17 @@ fn filter_columns(criteria: Vec<(u32, String, String)>) -> Result<Vec<xlsx::auto
             (Some(payload), _) => Some(payload),
             (None, Some((blank, items))) => Some(Payload::Values(
                 Values::new(blank, Calendar::None, items)
-                    .map_err(|error| authored(error).with_property(key))?,
+                    .map_err(|error| authored(error).with_property_wire(key))?,
             )),
             (None, None) if !customs.is_empty() => {
                 let filters = customs
                     .into_iter()
                     .map(|(operator, value)| Custom::new(operator, value))
                     .collect::<xlsx::Result<Vec<_>>>()
-                    .map_err(|error| authored(error).with_property(key))?;
+                    .map_err(|error| authored(error).with_property_wire(key))?;
                 Some(Payload::Custom(
                     Customs::new(and, filters)
-                        .map_err(|error| authored(error).with_property(key))?,
+                        .map_err(|error| authored(error).with_property_wire(key))?,
                 ))
             },
             (None, None) => None,
@@ -3351,7 +3354,7 @@ impl Xlsx {
         let key = if kind == Kind::RowBreak { "row" } else { "col" };
         let id = id.ok_or_else(|| missing(key, "a page break needs its row or column"))?;
         Ok(xlsx::page_breaks::Break::new(id, minimum, maximum)
-            .map_err(|error| authored(error).with_property(key))?
+            .map_err(|error| authored(error).with_property_wire(key))?
             .with_manual(manual))
     }
 

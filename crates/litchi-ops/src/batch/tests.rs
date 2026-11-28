@@ -30,18 +30,18 @@ fn unescaped_values_borrow_and_escaped_values_detach() {
         r#"{"command":"set","path":"/body/p[1]","text":"a\nb","props":{"bold":true,"text":"borrow me"}}"#,
     );
     let item: BatchItem<'_> = serde_json::from_str(&input).unwrap();
-    assert!(matches!(item.command, Cow::Borrowed("set")));
+    assert_eq!(item.command, Command::Set);
     assert!(matches!(item.path, Some(Cow::Borrowed("/body/p[1]"))));
     assert!(matches!(item.text, Some(Cow::Owned(_))));
     assert!(matches!(
-        item.props.as_ref().unwrap().get("text"),
+        item.props.as_ref().unwrap().get(crate::Key::wire("text")),
         Some(PropValue::Text(Cow::Borrowed("borrow me")))
     ));
     let owned = item.into_owned();
     drop(input);
     assert_eq!(owned.text.as_deref(), Some("a\nb"));
     assert_eq!(
-        owned.props.unwrap().get("bold"),
+        owned.props.unwrap().get(crate::Key::wire("bold")),
         Some(&PropValue::Bool(true))
     );
 }
@@ -53,16 +53,34 @@ fn property_inputs_keep_types_order_and_first_equals_split() {
             .unwrap();
     let props = item.props.unwrap();
     assert_eq!(props.len(), 3);
-    assert_eq!(props.get("text"), Some(&PropValue::from("a=b")));
-    assert_eq!(props.get("bold"), Some(&PropValue::from("false")));
+    assert_eq!(
+        props.get(crate::Key::wire("text")),
+        Some(&PropValue::from("a=b"))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("bold")),
+        Some(&PropValue::from("false"))
+    );
     let item: BatchItem<'_> = serde_json::from_str(r#"{"command":"set","props":{"a":null,"b":true,"c":-2,"d":18446744073709551615,"e":1.5,"f":"2"}}"#).unwrap();
     let props = item.props.unwrap();
-    assert_eq!(props.get("a"), Some(&PropValue::Null));
-    assert_eq!(props.get("b"), Some(&PropValue::Bool(true)));
-    assert_eq!(props.get("c"), Some(&PropValue::Int(-2)));
-    assert_eq!(props.get("d"), Some(&PropValue::Unsigned(u64::MAX)));
-    assert_eq!(props.get("e"), Some(&PropValue::Number(1.5)));
-    assert_eq!(props.get("f"), Some(&PropValue::from("2")));
+    assert_eq!(props.get(crate::Key::wire("a")), Some(&PropValue::Null));
+    assert_eq!(
+        props.get(crate::Key::wire("b")),
+        Some(&PropValue::Bool(true))
+    );
+    assert_eq!(props.get(crate::Key::wire("c")), Some(&PropValue::Int(-2)));
+    assert_eq!(
+        props.get(crate::Key::wire("d")),
+        Some(&PropValue::Unsigned(u64::MAX))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("e")),
+        Some(&PropValue::Number(1.5))
+    );
+    assert_eq!(
+        props.get(crate::Key::wire("f")),
+        Some(&PropValue::from("2"))
+    );
 }
 
 /// JSON numbers decode correctly rounded and the canonical wire form is a
@@ -81,7 +99,9 @@ fn numbers_decode_correctly_rounded_and_round_trip_exactly() {
     for (text, expected) in cases {
         let json = format!(r#"[{{"command":"set","props":{{"n":{text}}}}}]"#);
         let items = from_bytes(json.as_bytes(), &SourceLimits::default()).unwrap();
-        let Some(PropValue::Number(number)) = items[0].props.as_ref().unwrap().get("n") else {
+        let Some(PropValue::Number(number)) =
+            items[0].props.as_ref().unwrap().get(crate::Key::wire("n"))
+        else {
             panic!("{text}: not a number");
         };
         assert_eq!(number.to_bits(), expected.to_bits(), "{text}");
@@ -106,7 +126,7 @@ fn keys_are_ascii_caseless_and_serialization_is_canonical() {
         serde_json::from_str(r#"{"OP":"SeT","PaTh":"/body","TYPE":"p","DUMPVERSION":2}"#).unwrap();
     assert_eq!(
         serde_json::to_string(&item).unwrap(),
-        r#"{"command":"SeT","path":"/body","type":"p","dumpVersion":2}"#
+        r#"{"command":"set","path":"/body","type":"p","dumpVersion":2}"#
     );
 }
 
@@ -119,7 +139,10 @@ fn optional_nulls_are_absent_but_property_nulls_are_not() {
     );
     let item: BatchItem<'_> =
         serde_json::from_str(r#"{"command":"set","props":{"bold":null}}"#).unwrap();
-    assert_eq!(item.props.unwrap().get("bold"), Some(&PropValue::Null));
+    assert_eq!(
+        item.props.unwrap().get(crate::Key::wire("bold")),
+        Some(&PropValue::Null)
+    );
 }
 
 #[test]
@@ -204,11 +227,11 @@ fn an_array_of_strings_is_a_list_value() {
     .expect("decode");
     let props = item.props.expect("props");
     assert_eq!(
-        props.get("keywords"),
+        props.get(crate::Key::wire("keywords")),
         Some(&PropValue::from(vec!["a", "b"]))
     );
     assert_eq!(
-        props.get("none"),
+        props.get(crate::Key::wire("none")),
         Some(&PropValue::from(Vec::<String>::new()))
     );
 }
@@ -251,7 +274,7 @@ fn heterogeneous_batch_array_decodes_items_in_order() {
     assert_eq!(
         items
             .iter()
-            .map(|item| item.command.as_ref())
+            .map(|item| item.command.as_str())
             .collect::<Vec<_>>(),
         ["meta", "add", "set"]
     );

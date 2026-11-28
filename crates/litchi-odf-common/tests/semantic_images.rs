@@ -37,7 +37,10 @@ fn libreoffice_flat_links_are_typed_and_inert_across_families() {
         let images = scan_flat(xml).unwrap();
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].part, Part::FlatDocument);
-        assert_eq!(images[0].actuate.as_deref(), Some("onLoad"));
+        assert_eq!(
+            images[0].actuate,
+            Some(litchi_odf_common::value::XLinkActuate::OnLoad)
+        );
         assert!(matches!(
             &images[0].source,
             Source::Linked { href } if href == "http://192.0.2.1:12345/tracking-pixel.png"

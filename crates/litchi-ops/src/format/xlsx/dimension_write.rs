@@ -438,7 +438,7 @@ fn assign_once<T>(slot: &mut Option<T>, key: &'static str) -> Result<()> {
             "the same XLSX dimension property was supplied more than once",
         )
         .with_format(FileFormat::Xlsx)
-        .with_property(key))
+        .with_property_wire(key))
     } else {
         Ok(())
     }
@@ -570,19 +570,19 @@ fn invalid_property(key: &'static str) -> Error {
         "the XLSX dimension property has the wrong type",
     )
     .with_format(FileFormat::Xlsx)
-    .with_property(key)
+    .with_property_wire(key)
 }
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {
     error
         .with_format(FileFormat::Xlsx)
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
 }
 
 fn native_property_error(error: xlsx::Error, key: &'static str) -> Error {
     native_error(error)
         .caused_by_argument(Code::InvalidValue)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 fn native_error(error: xlsx::Error) -> Error {

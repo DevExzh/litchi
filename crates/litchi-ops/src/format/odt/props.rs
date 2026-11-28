@@ -10,6 +10,7 @@ use super::spec::Kind;
 use crate::error::Result;
 use crate::node::Value;
 use crate::value::{Color, Length, LengthContext};
+use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
 /// Where a node's `format` values come from.
 #[derive(Debug)]
@@ -122,14 +123,31 @@ pub(crate) fn color(raw: Option<&str>) -> Option<Value<'static>> {
     )))
 }
 
-fn align(raw: Option<&str>) -> Option<Value<'static>> {
+fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
     Some(Value::Token(match raw? {
-        "left" => "left",
-        "right" => "right",
-        "center" => "center",
-        "justify" => "justify",
+        TextAlign::Left => "left",
+        TextAlign::Right => "right",
+        TextAlign::Center => "center",
+        TextAlign::Justify => "justify",
         _ => return None,
     }))
+}
+
+/// The ODF lexical form of a typed leaf value.
+fn lexical<T: std::fmt::Display>(value: Option<T>) -> Option<String> {
+    value.map(|value| value.to_string())
+}
+
+/// A typed ODF colour; `transparent` has no unified colour.
+fn rgb(value: Option<impl Into<ColorOrTransparent>>) -> Option<Value<'static>> {
+    match value?.into() {
+        ColorOrTransparent::Rgb(color) => Some(Value::Color(Color::rgb(
+            color.red(),
+            color.green(),
+            color.blue(),
+        ))),
+        ColorOrTransparent::Transparent => None,
+    }
 }
 
 fn int(raw: Option<Cow<'_, str>>) -> Option<Value<'static>> {
@@ -148,12 +166,12 @@ fn character<'a>(leaf: LeafNode<'a>, index: usize) -> Option<Value<'a>> {
         1 => properties.italic().map(Value::Bool),
         2 => properties.underline().map(Value::Bool),
         3 => properties.strike().map(Value::Bool),
-        4 => font_size(properties.size()),
-        5 => color(properties.color()),
+        4 => font_size(lexical(properties.size()).as_deref()),
+        5 => rgb(properties.color()),
         6 => properties
             .font()
             .map(|font| Value::Text(Cow::Owned(font.to_owned()))),
-        7 => color(properties.highlight()),
+        7 => rgb(properties.highlight()),
         _ => None,
     }
 }
@@ -207,11 +225,11 @@ fn body_value(kind: Kind, leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>>
             2 => int(leaf.attribute(Attribute::RowsSpanned)),
             3 => Some(Value::Bool(leaf.kind() == LeafKind::CoveredCell)),
             4 => text(leaf.attribute(Attribute::ValueType)),
-            5 => color(leaf.cell_properties().shading()),
+            5 => rgb(leaf.cell_properties().shading()),
             6 => leaf
                 .cell_properties()
                 .vertical_align()
-                .map(|value| Value::Text(Cow::Owned(value.to_owned()))),
+                .map(|value| Value::Text(Cow::Borrowed(value.as_str()))),
             _ => None,
         },
         Kind::Section => match index {
@@ -276,17 +294,17 @@ fn paragraph_value(leaf: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
         0 => leaf.text().ok().map(Value::Text),
         1 => text(leaf.common_style_name()),
         2 => align(paragraph().align()),
-        3 => length(paragraph().space_before()),
-        4 => length(paragraph().space_after()),
-        5 => length(paragraph().indent()),
-        6 => length(paragraph().right_indent()),
-        7 => length(paragraph().first_line_indent()),
+        3 => length(lexical(paragraph().space_before()).as_deref()),
+        4 => length(lexical(paragraph().space_after()).as_deref()),
+        5 => length(lexical(paragraph().indent()).as_deref()),
+        6 => length(lexical(paragraph().right_indent()).as_deref()),
+        7 => length(lexical(paragraph().first_line_indent()).as_deref()),
         8 => paragraph()
             .line_height()
-            .map(|value| Value::Text(Cow::Owned(value.to_owned()))),
+            .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph().keep_next().map(Value::Bool),
         10 => paragraph().page_break_before().map(Value::Bool),
-        11 => color(paragraph().shading()),
+        11 => rgb(paragraph().shading()),
         12..=19 => character(leaf, index - 12),
         20 => int(leaf.attribute(Attribute::OutlineLevel)),
         _ => None,
@@ -302,8 +320,8 @@ fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
         4 => align(style.paragraph_properties().align()),
         5 => style.text_properties().bold().map(Value::Bool),
         6 => style.text_properties().italic().map(Value::Bool),
-        7 => font_size(style.text_properties().size()),
-        8 => color(style.text_properties().color()),
+        7 => font_size(lexical(style.text_properties().size()).as_deref()),
+        8 => rgb(style.text_properties().color()),
         9 => style
             .text_properties()
             .font()
