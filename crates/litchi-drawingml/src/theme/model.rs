@@ -8,6 +8,35 @@ pub(crate) const MAX_SCRIPT_COUNT: usize = 64;
 const MAX_SCRIPT_CHARS: usize = 16;
 const MAX_UNKNOWN_SYSTEM_TOKEN_CHARS: usize = 256;
 
+/// A validated DrawingML script code used by a theme font face.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ScriptCode(String);
+
+impl ScriptCode {
+    /// Construct a bounded alphanumeric script code.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the code is empty, too long, or contains a
+    /// non-alphanumeric byte.
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if value.is_empty()
+            || value.chars().count() > MAX_SCRIPT_CHARS
+            || !value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return Err(invalid("theme script code is invalid"));
+        }
+        Ok(Self(value))
+    }
+
+    /// Return the original script code.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// One of the twelve `DrawingML` color slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -340,7 +369,7 @@ impl Palette {
 /// One script-specific typeface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
-    pub code: String,
+    pub code: ScriptCode,
     pub typeface: String,
 }
 
@@ -373,12 +402,12 @@ impl Face {
         self
     }
 
-    pub fn script(mut self, code: impl Into<String>, typeface: impl Into<String>) -> Self {
+    pub fn script(mut self, code: impl Into<String>, typeface: impl Into<String>) -> Result<Self> {
         self.scripts.push(Script {
-            code: code.into(),
+            code: ScriptCode::new(code)?,
             typeface: typeface.into(),
         });
-        self
+        Ok(self)
     }
 }
 
@@ -529,12 +558,8 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
             return Err(invalid(format!("{kind} font has too many script entries")));
         }
         for script in &face.scripts {
-            if script.code.is_empty()
-                || script.code.chars().count() > MAX_SCRIPT_CHARS
-                || !script.code.bytes().all(|b| b.is_ascii_alphanumeric())
-            {
-                return Err(invalid(format!("invalid {kind} script code")));
-            }
+            ScriptCode::new(script.code.as_str())
+                .map_err(|_| invalid(format!("invalid {kind} script code")))?;
             validate_name("script typeface", &script.typeface)?;
         }
     }

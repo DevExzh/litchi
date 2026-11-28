@@ -16,5 +16,6 @@ pub mod family;
 pub mod model;
 
 pub use model::{
-    Color, Face, FontSet, Override, Palette, Script, Slot, System, Theme, UnknownSystemColor,
+    Color, Face, FontSet, Override, Palette, Script, ScriptCode, Slot, System, Theme,
+    UnknownSystemColor,
 };

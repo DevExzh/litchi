@@ -11,8 +11,8 @@ use quick_xml::reader::{NsReader, Reader};
 use crate::{Error, LimitKind, Result};
 
 use super::model::{
-    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, Slot, Theme, validate_fonts,
-    validate_name, validate_palette, validate_xml_text,
+    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, ScriptCode, Slot, Theme,
+    validate_fonts, validate_name, validate_palette, validate_xml_text,
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
@@ -416,7 +416,7 @@ fn push_face<T: XmlSink>(xml: &mut T, name: &str, face: &Face) {
     xml.push_str("\"/>");
     for script in &face.scripts {
         xml.push_str("<a:font script=\"");
-        escape(xml, &script.code);
+        escape(xml, script.code.as_str());
         xml.push_str("\" typeface=\"");
         escape(xml, &script.typeface);
         xml.push_str("\"/>");
@@ -631,7 +631,7 @@ fn preflight_face(face: &Face, depth: usize, budget: &mut OutputBudget) -> Resul
     budget.attribute(&face.complex_script)?;
     for script in &face.scripts {
         budget.element(depth + 1, 2)?;
-        budget.attribute(&script.code)?;
+        budget.attribute(script.code.as_str())?;
         budget.attribute(&script.typeface)?;
     }
     Ok(())
@@ -1098,7 +1098,9 @@ fn open(
                         attr(element, b"typeface", decoder, limits)?.unwrap_or_default();
                 },
                 b"font" => face.scripts.push(super::model::Script {
-                    code: attr(element, b"script", decoder, limits)?.unwrap_or_default(),
+                    code: ScriptCode::new(
+                        attr(element, b"script", decoder, limits)?.unwrap_or_default(),
+                    )?,
                     typeface: attr(element, b"typeface", decoder, limits)?
                         .ok_or_else(|| invalid("script face lacks typeface"))?,
                 }),
@@ -1524,12 +1526,7 @@ fn replacement_semantic_open(
                 }
                 let code = attr(element, b"script", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks script"))?;
-                if code.is_empty()
-                    || code.chars().count() > 16
-                    || !code.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                {
-                    return Err(invalid("replacement script code is invalid"));
-                }
+                ScriptCode::new(code).map_err(|_| invalid("replacement script code is invalid"))?;
                 let typeface = attr(element, b"typeface", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks typeface"))?;
                 validate_name("replacement script typeface", &typeface)?;
@@ -3462,7 +3459,7 @@ mod tests {
             Face::new("Aptos\r")
                 .east_asian("Noto\n")
                 .complex_script("Arabic\t"),
-            Face::new("Aptos").script("Latn", "Noto Sans"),
+            Face::new("Aptos").script("Latn", "Noto Sans").unwrap(),
         );
         let xml = encode_part("Theme\n", &colors, &fonts).unwrap();
         assert!(
@@ -3505,7 +3502,7 @@ mod tests {
                 &palette(),
                 &FontSet::new(
                     "Office",
-                    Face::new("Aptos").script("Latn", "Noto\u{1}"),
+                    Face::new("Aptos").script("Latn", "Noto\u{1}").unwrap(),
                     Face::new("Aptos")
                 )
             )
