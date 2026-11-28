@@ -140,6 +140,26 @@ fn tracked_change_regions_remain_excluded_when_they_nest() {
 }
 
 #[test]
+fn flat_document_text_excludes_master_page_header_and_footer_stories() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">"#,
+        r#"<office:master-styles><style:master-page style:name="Default">"#,
+        r#"<style:header><text:p>header</text:p></style:header>"#,
+        r#"<style:footer><text:p>footer</text:p></style:footer>"#,
+        r#"</style:master-page></office:master-styles>"#,
+        r#"<office:body><office:text><text:p>body</text:p></office:text></office:body>"#,
+        r#"</office:document>"#,
+    );
+
+    assert_eq!(TextElements::extract_text(xml).unwrap(), "body");
+    let paragraphs = TextElements::parse_paragraphs(xml).unwrap();
+    assert_eq!(paragraphs.len(), 1);
+    assert_eq!(paragraphs[0].text().unwrap(), "body");
+}
+
+#[test]
 fn deeply_nested_frames_keep_every_level() {
     let xml = content(concat!(
         "<text:p>l0",
