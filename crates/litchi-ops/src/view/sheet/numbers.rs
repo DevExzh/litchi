@@ -9,6 +9,13 @@
 //!   sheet's table order, named `"{sheet}: {table}"`;
 //! - a sheet holding no table is one empty worksheet, named after the sheet.
 //!
+//! Worksheet names are unique, so a name looks up exactly one worksheet:
+//! when a name is already taken by an earlier worksheet (a sheet named
+//! `"Sheet 2: Data"` beside a sheet `"Sheet 2"` holding several tables, one
+//! of them `"Data"`), the later worksheet takes the name followed by
+//! `" (2)"`, `" (3)"` and so on: the first suffix no worksheet name, built
+//! or suffixed, already uses.
+//!
 //! Worksheets keep workbook order: the worksheets of the first sheet, then
 //! those of the second. A worksheet's grid is its table's declared extent,
 //! header rows and columns included, with `A1` at the table's top-left
@@ -83,7 +90,7 @@ impl Catalog {
             }
         }
         Self {
-            names: names.into_boxed_slice(),
+            names: unique(names).into_boxed_slice(),
             targets: targets.into_boxed_slice(),
         }
     }
@@ -133,6 +140,31 @@ impl Catalog {
             .ok_or_else(|| not_found("no Numbers worksheet has that name"))?;
         self.sheet(package, index)
     }
+}
+
+/// `names`, each name an earlier one already took given the first free
+/// `" (N)"` suffix, `N` counting from 2.
+fn unique(names: Vec<String>) -> Vec<String> {
+    let mut taken: std::collections::HashSet<String> = names.iter().cloned().collect();
+    let mut assigned = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            if assigned.insert(name.clone()) {
+                return name;
+            }
+            let mut suffix = 2_u32;
+            loop {
+                let candidate = format!("{name} ({suffix})");
+                if !taken.contains(&candidate) {
+                    taken.insert(candidate.clone());
+                    assigned.insert(candidate.clone());
+                    return candidate;
+                }
+                suffix += 1;
+            }
+        })
+        .collect()
 }
 
 fn not_found(message: &'static str) -> Error {
@@ -291,6 +323,12 @@ impl<'a> Iterator for Rows<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colliding_names_take_the_first_free_suffix() {
+        let names = ["a", "b", "a", "a (2)", "a"].map(str::to_owned).to_vec();
+        assert_eq!(unique(names), ["a", "b", "a (3)", "a (2)", "a (4)"]);
+    }
 
     #[test]
     fn dates_and_durations_convert_to_day_serials() {

@@ -93,6 +93,18 @@ impl Mode {
 
     /// The `unsupported_capability` error of a mode the format does not
     /// render.
+    #[cfg(any(
+        feature = "docx",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "xls",
+        feature = "pptx",
+        feature = "ppt",
+        feature = "ods",
+        feature = "odp",
+        iwork_adapter,
+        test
+    ))]
     pub(crate) fn unsupported(self) -> Error {
         let reason = match self {
             Self::Issues => "needs a structural validator this format does not have",
@@ -208,6 +220,13 @@ impl Options {
     }
 
     /// Whether a workbook view shows the zero-based `column`.
+    #[cfg(any(
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "xls",
+        feature = "ods",
+        test
+    ))]
     pub(crate) fn shows_column(&self, column: u32) -> bool {
         self.columns
             .as_ref()

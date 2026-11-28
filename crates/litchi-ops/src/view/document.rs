@@ -103,14 +103,22 @@ fn pages_paragraphs(package: &litchi_pages::Package) -> Vec<String> {
     paragraphs
 }
 
-/// Every Pages body table with its values, in catalog order.
+/// Every Pages body table with its values, in catalog order: the tables
+/// `/body/tbl[N]` addresses.
 #[cfg(feature = "pages")]
 fn pages_tables(package: &litchi_pages::Package) -> Result<Vec<Table>> {
     use crate::format::iwork::LeafError;
 
-    let catalog = package
-        .body_tables()
-        .map_err(|error| pages_error(LeafError::PagesTableCatalog(error)))?;
+    // A body without a table source the catalog can read holds no tables,
+    // as the node view treats it; only resource ceilings are refused.
+    let catalog = match package.body_tables() {
+        Ok(catalog) => catalog,
+        Err(
+            error @ (litchi_pages::table::catalog::Error::Limit { .. }
+            | litchi_pages::table::catalog::Error::Allocation { .. }),
+        ) => return Err(pages_error(LeafError::PagesTableCatalog(error))),
+        Err(_) => return Ok(Vec::new()),
+    };
     (0..catalog.len())
         .map(|index| {
             package

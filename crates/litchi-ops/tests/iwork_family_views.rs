@@ -263,6 +263,43 @@ mod numbers {
         assert_eq!(package.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 
+    /// A sheet whose name equals another sheet's `"{sheet}: {table}"`
+    /// worksheet name: both worksheets stay reachable by a unique name.
+    #[test]
+    fn colliding_worksheet_names_are_made_unique() {
+        use litchi_ops::{Placement, props};
+
+        let file = read("numbers/table-relocation-native.numbers")
+            .move_to(
+                "/sheet[1]/table[1]",
+                Placement::inside("/sheet[2]").unwrap(),
+            )
+            .unwrap();
+        let first_table = prop(&file, "/sheet[2]/table[1]", "name").unwrap();
+        let second_table = prop(&file, "/sheet[2]/table[2]", "name").unwrap();
+        let sheet = prop(&file, "/sheet[2]", "name").unwrap();
+        let collision = format!("{sheet}: {first_table}");
+        let file = file
+            .set("/sheet[1]", props! { "name" => collision.as_str() })
+            .unwrap();
+        let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        let workbook = file.workbook().unwrap();
+        assert_eq!(
+            workbook.worksheet_names().unwrap(),
+            [
+                collision.clone(),
+                format!("{collision} (2)"),
+                format!("{sheet}: {second_table}"),
+            ]
+        );
+        // The empty sheet keeps the name; the table's grid takes the suffix.
+        let empty = WorkbookTrait::worksheet_by_name(&workbook, &collision).unwrap();
+        assert_eq!(empty.row_count(), 0);
+        let table = WorkbookTrait::worksheet_by_name(&workbook, &format!("{collision} (2)")).unwrap();
+        let rows: usize = prop(&file, "/sheet[2]/table[1]", "rowCount").unwrap().parse().unwrap();
+        assert_eq!(table.row_count(), rows);
+    }
+
     #[test]
     fn a_sheet_with_several_tables_lends_one_worksheet_per_table() {
         let file = create(FileFormat::Numbers).unwrap();
@@ -306,5 +343,98 @@ mod numbers {
             first.cell_by_coordinate("A1").unwrap().value(),
             &CellValue::String("first".to_owned())
         );
+    }
+}
+
+/// Every fixture of `format` under `test-data/iwork/{dir}` that opens.
+fn every(dir: &str, extension: &str) -> Vec<(String, File)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/iwork")
+        .join(dir);
+    let mut files: Vec<_> = std::fs::read_dir(&root)
+        .expect("fixture directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| {
+            path.is_file() && path.extension().is_some_and(|ext| ext == extension)
+        })
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            litchi_ops::open_bytes(std::fs::read(&path).unwrap())
+                .ok()
+                .map(|file| (name, file))
+        })
+        .collect()
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn every_pages_fixture_has_a_document_view_that_agrees_with_the_node_view() {
+    let fixtures = every("pages", "pages");
+    assert!(fixtures.len() > 20, "{}", fixtures.len());
+    for (name, file) in fixtures {
+        let document = file.document().unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let tables = document
+            .tables()
+            .unwrap_or_else(|error| panic!("{name}: tables: {error:?}"));
+        let expected = file.query("tbl").unwrap().count();
+        assert_eq!(tables.len(), expected, "{name}");
+        let paragraphs = file.query("p").unwrap().count();
+        assert_eq!(document.paragraph_count().unwrap(), paragraphs, "{name}");
+        let elements = document
+            .elements()
+            .unwrap_or_else(|error| panic!("{name}: elements: {error:?}"));
+        assert_eq!(elements.len(), paragraphs + expected, "{name}");
+    }
+}
+
+#[cfg(feature = "keynote")]
+#[test]
+fn every_keynote_fixture_has_a_presentation_view() {
+    let fixtures = every("keynote", "key");
+    assert!(fixtures.len() > 20, "{}", fixtures.len());
+    for (name, file) in fixtures {
+        let presentation = file
+            .presentation()
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let slides = presentation
+            .slides()
+            .unwrap_or_else(|error| panic!("{name}: slides: {error:?}"));
+        assert_eq!(slides.len(), file.query("slide").unwrap().count(), "{name}");
+        for slide in &slides {
+            slide.text().unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "numbers")]
+#[test]
+fn every_numbers_fixture_has_a_workbook_view() {
+    use litchi_core::sheet::{WorkbookTrait, Worksheet as _};
+
+    let fixtures = every("numbers", "numbers");
+    assert!(fixtures.len() > 20, "{}", fixtures.len());
+    for (name, file) in fixtures {
+        let workbook = file
+            .workbook()
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let names = workbook.worksheet_names().unwrap();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "{name}: {names:?}");
+        for (index, sheet_name) in names.iter().enumerate() {
+            let sheet = WorkbookTrait::worksheet_by_index(&workbook, index)
+                .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            assert_eq!(sheet.name(), sheet_name);
+            for cell in sheet.cells() {
+                cell.unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            }
+            let by_name = WorkbookTrait::worksheet_by_name(&workbook, sheet_name).unwrap();
+            assert_eq!(by_name.name(), sheet_name, "{name}");
+        }
     }
 }
