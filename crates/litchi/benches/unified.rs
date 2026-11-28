@@ -77,7 +77,7 @@ mod bench {
     }
 
     fn set_props(spec: &Spec, i: usize, generation: usize) -> Props<'static> {
-        Props::new().with(spec.set_key, support::value(spec, i, generation))
+        Props::from_wire([(spec.set_key, support::value(spec, i, generation))])
     }
 
     pub(crate) fn run(c: &mut Criterion) {

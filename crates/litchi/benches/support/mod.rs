@@ -14,7 +14,7 @@
 
 use litchi::common::FileFormat;
 use litchi::transaction::SemanticLimits;
-use litchi::{BatchItem, EditOptions, File, NewNode, Props};
+use litchi::{BatchItem, EditOptions, File, Key, NewNode, Props};
 
 /// How a format's documents grow: one `add` per element under `parent`.
 #[derive(Clone, Copy)]
@@ -220,8 +220,8 @@ fn node(spec: &Spec, i: usize) -> Option<(&'static str, NewNode<'static>)> {
     match spec.grow {
         Grow::Text { parent, kind } => Some((
             parent,
-            NewNode::new(kind).prop(
-                "text",
+            NewNode::wire(kind).prop(
+                Key::wire("text"),
                 format!("Paragraph {i} holds a few ordinary words of body text."),
             ),
         )),
@@ -230,17 +230,20 @@ fn node(spec: &Spec, i: usize) -> Option<(&'static str, NewNode<'static>)> {
             kind,
             props,
         } => {
-            let mut node = NewNode::new(kind);
+            let mut node = NewNode::wire(kind);
             for (key, value) in props {
-                node = node.prop(*key, *value);
+                node = node.prop(Key::wire(*key), (*value).to_owned());
             }
-            Some((parent, node.prop("text", format!("Shape {i} text"))))
+            Some((
+                parent,
+                node.prop(Key::wire("text"), format!("Shape {i} text")),
+            ))
         },
         Grow::Named { parent, kind, keys } => Some((
             parent,
-            NewNode::new(kind)
+            NewNode::wire(kind)
                 .prop(
-                    keys[0].0,
+                    Key::wire(keys[0].0),
                     format!(
                         "{}{}",
                         keys[0].1,
@@ -251,7 +254,7 @@ fn node(spec: &Spec, i: usize) -> Option<(&'static str, NewNode<'static>)> {
                         }
                     ),
                 )
-                .prop(keys[1].0, format!("{}{}", keys[1].1, i)),
+                .prop(Key::wire(keys[1].0), format!("{}{}", keys[1].1, i)),
         )),
         Grow::Cells { .. } => None,
     }
@@ -261,7 +264,7 @@ fn node(spec: &Spec, i: usize) -> Option<(&'static str, NewNode<'static>)> {
 pub fn empty(spec: &Spec) -> File {
     let file = litchi::create(spec.format).expect("create");
     match spec.prelude {
-        Some((parent, kind)) => file.add(parent, NewNode::new(kind)).expect("prelude").file,
+        Some((parent, kind)) => file.add(parent, NewNode::wire(kind)).expect("prelude").file,
         None => file,
     }
 }
@@ -297,7 +300,7 @@ pub fn try_grow(spec: &Spec, file: &File, from: usize, count: usize) -> litchi::
                 None => {
                     tx.set(
                         (spec.set_path)(i).as_str(),
-                        Props::new().with(spec.set_key, value(spec, i, 0)),
+                        Props::from_wire([(spec.set_key, value(spec, i, 0))]),
                     )?;
                 },
             }
@@ -327,7 +330,10 @@ pub fn set_items(
             let i = k % n + 1;
             let mut item = BatchItem::new("set");
             item.path = Some((spec.set_path)(i).into());
-            item.props = Some(Props::new().with(spec.set_key, value(spec, i, generation + k / n)));
+            item.props = Some(Props::from_wire([(
+                spec.set_key,
+                value(spec, i, generation + k / n),
+            )]));
             item
         })
         .collect()
@@ -343,14 +349,14 @@ pub fn add_items(spec: &Spec, n: usize, count: usize) -> Vec<BatchItem<'static>>
                 Some((parent, node)) => {
                     let mut item = BatchItem::new("add");
                     item.parent = Some(parent.into());
-                    item.kind = Some(node.kind().to_owned().into());
+                    item.kind = Some(node.kind_name().to_owned().into());
                     item.props = Some(node.props().clone());
                     item
                 },
                 None => {
                     let mut item = BatchItem::new("set");
                     item.path = Some((spec.set_path)(i).into());
-                    item.props = Some(Props::new().with(spec.set_key, value(spec, i, 0)));
+                    item.props = Some(Props::from_wire([(spec.set_key, value(spec, i, 0))]));
                     item
                 },
             }

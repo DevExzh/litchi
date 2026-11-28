@@ -375,22 +375,10 @@ impl File {
                             continue;
                         },
                     };
-                    let Command::Add {
-                        parent,
-                        kind,
-                        props,
-                        at,
-                    } = command
-                    else {
+                    let BatchOp::Add { parent, node } = command else {
                         unreachable!("add admission returned a different command")
                     };
-                    let staged = match props {
-                        Some(props) => match NewNode::new(kind).with_props(props.as_ref()) {
-                            Ok(node) => edit.coalesce_add(parent, node.at(at)),
-                            Err(error) => Err(error),
-                        },
-                        None => edit.coalesce_add(parent, NewNode::new(kind).at(at)),
-                    };
+                    let staged = edit.coalesce_add(parent, node);
                     match staged {
                         Ok(Some(path)) => {
                             results.push(ItemResult::Applied(Applied {
