@@ -104,6 +104,22 @@ pub mod anchor {
 /// Builder for the master slide `PPDrawing` record
 pub struct MasterPPDrawingBuilder {
     data: Vec<u8>,
+    extra_text: Vec<MasterTextBox>,
+}
+
+/// A typed visible text decoration authored on one legacy master.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterTextBox {
+    /// Left edge in PPT master units.
+    pub left: u16,
+    /// Top edge in PPT master units.
+    pub top: u16,
+    /// Right edge in PPT master units.
+    pub right: u16,
+    /// Bottom edge in PPT master units.
+    pub bottom: u16,
+    /// Visible text.
+    pub text: String,
 }
 
 impl MasterPPDrawingBuilder {
@@ -111,7 +127,13 @@ impl MasterPPDrawingBuilder {
     pub fn new() -> Self {
         Self {
             data: Vec::with_capacity(1300),
+            extra_text: Vec::new(),
         }
+    }
+
+    /// Add a visible text decoration to this master.
+    pub fn add_text_box(&mut self, value: MasterTextBox) {
+        self.extra_text.push(value);
     }
 
     /// Write an Escher header
@@ -421,6 +443,26 @@ impl MasterPPDrawingBuilder {
             None,
             &simple_props,
         );
+
+        let custom_props = [
+            (escher_prop::FILL_COLOR, 0x0800_0004),
+            (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
+            (escher_prop::NO_FILL_HIT_TEST, 0x0011_0001),
+            (escher_prop::LINE_COLOR, 0x0800_0001),
+            (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
+        ];
+        let extra_text = std::mem::take(&mut self.extra_text);
+        for (index, text) in extra_text.iter().enumerate() {
+            let id = 0x0410u32.saturating_add(index as u32);
+            self.build_placeholder_container(
+                id,
+                (text.left, text.top, text.right, text.bottom),
+                PlaceholderKind::MasterFooter,
+                index as u32,
+                Some(text.text.as_bytes()),
+                &custom_props,
+            );
+        }
         self.build_placeholder_container(
             0x0405,
             anchor::FOOTER,
@@ -470,6 +512,16 @@ impl Default for MasterPPDrawingBuilder {
 #[must_use]
 pub fn build_master_ppdrawing() -> Vec<u8> {
     MasterPPDrawingBuilder::new().build()
+}
+
+/// Build a master drawing with typed visible text decorations.
+#[must_use]
+pub fn build_master_ppdrawing_with_text(text: &[MasterTextBox]) -> Vec<u8> {
+    let mut builder = MasterPPDrawingBuilder::new();
+    for value in text {
+        builder.add_text_box(value.clone());
+    }
+    builder.build()
 }
 
 #[cfg(test)]

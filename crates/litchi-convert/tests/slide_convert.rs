@@ -114,6 +114,21 @@ fn compare(
 
 #[test]
 fn authored_multiple_masters_keep_legacy_identity_links() {
+    let mut master_a_shape = litchi_pptx::authoring::Shape::new(
+        10,
+        litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
+    );
+    master_a_shape.xfrm = Some(litchi_pptx::authoring::Xfrm {
+        x: 100_000,
+        y: 100_000,
+        cx: 1_500_000,
+        cy: 300_000,
+        ..litchi_pptx::authoring::Xfrm::default()
+    });
+    master_a_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER A"));
+    let mut master_b_shape = master_a_shape.clone();
+    master_b_shape.id = 20;
+    master_b_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER B"));
     let mut first = litchi_pptx::authoring::Slide::default();
     first.master = 0;
     let mut second = litchi_pptx::authoring::Slide::default();
@@ -122,8 +137,14 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
         width: 9_144_000,
         height: 6_858_000,
         masters: vec![
-            litchi_pptx::authoring::Master::default(),
-            litchi_pptx::authoring::Master::default(),
+            litchi_pptx::authoring::Master {
+                shapes: vec![master_a_shape],
+                ..litchi_pptx::authoring::Master::default()
+            },
+            litchi_pptx::authoring::Master {
+                shapes: vec![master_b_shape],
+                ..litchi_pptx::authoring::Master::default()
+            },
         ],
         slides: vec![first, second],
         ..litchi_pptx::authoring::Deck::default()
@@ -146,6 +167,24 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
             .collect::<Vec<_>>(),
         vec![0x8000_0000, 0x8000_0001]
     );
+    let round_trip =
+        convert(&converted.output, FileFormat::Pptx, &Options::new()).expect("PPTX round trip");
+    let round_trip_package =
+        litchi_pptx::Package::from_bytes(&round_trip.output).expect("open round-trip PPTX");
+    let round_trip_deck =
+        litchi_pptx::authoring::read(&round_trip_package).expect("read round-trip authoring deck");
+    assert!(round_trip_deck.slides[0].shapes.iter().any(|shape| {
+        shape
+            .text
+            .as_ref()
+            .is_some_and(|text| text.text().contains("MASTER A"))
+    }));
+    assert!(round_trip_deck.slides[1].shapes.iter().any(|shape| {
+        shape
+            .text
+            .as_ref()
+            .is_some_and(|text| text.text().contains("MASTER B"))
+    }));
 }
 
 fn compare_slide(

@@ -57,6 +57,27 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     for _ in 1..deck.masters.len() {
         writer.builder.add_master().map_err(write_error)?;
     }
+    for (master_index, master) in deck.masters.iter().enumerate() {
+        for shape in &master.shapes {
+            let Some(text) = shape.text.as_ref().map(TextBody::text) else {
+                continue;
+            };
+            let Some(xfrm) = shape.xfrm else {
+                continue;
+            };
+            writer
+                .builder
+                .add_master_text_box(
+                    master_index,
+                    emu_to_points(xfrm.x),
+                    emu_to_points(xfrm.y),
+                    emu_to_points(xfrm.cx).max(1),
+                    emu_to_points(xfrm.cy).max(1),
+                    text,
+                )
+                .map_err(write_error)?;
+        }
+    }
     writer.write()?;
     let Writer { mut builder, .. } = writer;
     let package = builder

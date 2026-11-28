@@ -3,7 +3,7 @@
 use super::super::escher::{
     ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
 };
-use super::super::master_drawing::build_master_ppdrawing;
+use super::super::master_drawing::build_master_ppdrawing_with_text;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
 use super::super::persist::{PersistPtrBuilder, UserEditAtom};
 use super::super::records::{
@@ -509,7 +509,12 @@ impl Builder {
 
         // Then write MainMaster records and slides as top-level records.
         for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
-            let master_ppdrawing = build_master_ppdrawing();
+            let master_ppdrawing = build_master_ppdrawing_with_text(
+                self.master_text_boxes
+                    .get(master_index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+            );
             let mut master_container = create_main_master_container(&master_ppdrawing)?;
             if master_index == 0 {
                 if let Some(value) = &header_footers.main_master {

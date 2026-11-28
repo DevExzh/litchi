@@ -63,6 +63,7 @@ impl Builder {
             slides: Vec::new(),
             master_count: 1,
             master_header_footers: vec![None],
+            master_text_boxes: vec![Vec::new()],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -336,6 +337,7 @@ impl Builder {
             .checked_add(1)
             .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
         self.master_header_footers.push(None);
+        self.master_text_boxes.push(Vec::new());
         Ok(index)
     }
 
@@ -350,6 +352,39 @@ impl Builder {
             .get_mut(master)
             .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
         *slot = Some(value);
+        Ok(())
+    }
+
+    /// Add a visible text decoration to one main master. Coordinates are in
+    /// points and are encoded in the native master coordinate space.
+    pub fn add_master_text_box(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        text: impl Into<String>,
+    ) -> Result<(), WriteError> {
+        let boxes = self
+            .master_text_boxes
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        let left = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(x));
+        let top = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(y));
+        let right = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
+            x.saturating_add(width),
+        ));
+        let bottom = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
+            y.saturating_add(height),
+        ));
+        boxes.push(crate::writer::master_drawing::MasterTextBox {
+            left: left.max(0) as u16,
+            top: top.max(0) as u16,
+            right: right.max(0) as u16,
+            bottom: bottom.max(0) as u16,
+            text: text.into(),
+        });
         Ok(())
     }
 

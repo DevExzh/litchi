@@ -376,6 +376,7 @@ pub struct Builder {
     /// default master for compatibility with existing callers.
     pub(super) master_count: usize,
     pub(super) master_header_footers: Vec<Option<HeaderFooter>>,
+    pub(super) master_text_boxes: Vec<Vec<crate::writer::master_drawing::MasterTextBox>>,
     /// Presentation properties for the `\x05SummaryInformation` and
     /// `\x05DocumentSummaryInformation` streams; the fixed blank streams are
     /// written while empty.
