@@ -186,7 +186,16 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             external: false,
         },
     ];
-    opc::build(parts, &package_rels)
+    let audit_limits = xml_minifier::audit::Limits::builder()
+        .attributes(recorder.options().limits.max_xml_attributes)
+        .map_err(|error| {
+            Error::write(
+                FileFormat::Xlsx,
+                litchi_core::Error::from(std::io::Error::other(error.to_string())),
+            )
+        })?
+        .build();
+    opc::build(parts, &package_rels, audit_limits)
         .map_err(|error| Error::write(FileFormat::Xlsx, litchi_core::Error::from(error)))
 }
 

@@ -14,7 +14,6 @@ default = []
 word = ["dep:litchi-doc", "dep:litchi-docx"]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = [
-    "dep:flate2",
     "dep:litchi-ole-common",
     "dep:litchi-sheet",
     "dep:litchi-xls",
@@ -25,7 +24,6 @@ sheet = [
 slide = ["dep:litchi-ppt", "dep:litchi-pptx"]
 
 [dependencies]
-flate2          = { workspace = true, optional = true }
 image           = { workspace = true }
 litchi-cfb      = { workspace = true }
 litchi-core     = { workspace = true }
@@ -42,6 +40,7 @@ litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
 thiserror       = { workspace = true }
+xml-minifier    = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

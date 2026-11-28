@@ -250,3 +250,14 @@ fn fail_policy_refuses_the_first_loss() {
         converted.report.findings()
     );
 }
+
+#[test]
+fn xml_attribute_budget_is_applied_to_generated_xlsx() {
+    let fixture = fixtures(FileFormat::Xls)
+        .into_iter()
+        .next()
+        .expect("an XLS fixture");
+    let options = Options::new().limits(litchi_convert::Limits::new().max_xml_attributes(1));
+    let error = convert(&fixture.source_bytes(), FileFormat::Xlsx, &options).unwrap_err();
+    assert!(matches!(error, Error::Write { .. }), "{error}");
+}
