@@ -81,7 +81,16 @@ RECORD_PATTERNS = (
     ("design document", re.compile(r"UNIFIED_OPS_API_DESIGN")),
     ("record number", re.compile(r"\brecord[ -]0\d{3}\b")),
     ("change number", re.compile(r"\bchange-\d{4}\b")),
-    ("wave number", re.compile(r"\bwave \d+\b", re.I)),
+    # A milestone wave starts a clause or follows a preposition or article
+    # ("in wave 3", "Wave 2:"); a "sine wave 2" is not one.
+    (
+        "wave number",
+        re.compile(
+            r"(?:^\s*|[^\w\s]\s*|\b(?:in|of|from|during|for|by|until|after|before|the|next|later)\s+)"
+            r"wave\s+\d+\b",
+            re.I,
+        ),
+    ),
     ("owner decision", re.compile(r"\bowner(?:'s)?[ -](?:decision|approved|approval)\b", re.I)),
     ("milestone id", re.compile(r"\bM\d+ R\d+[a-z]?\b")),
     ("milestone label", re.compile(r"\bphase[- ]?\d+\s*\(P\d\)|\bP[0-3] (?:set|scope|milestone)\b", re.I)),

@@ -19,19 +19,25 @@ effects:
   `.xltx`, `.xltm`, `.xlsb`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`,
   `.potm`):
   - the input must be a ZIP package or a compound file holding an encrypted
-    OOXML package; anything else fails with `corrupt_file`. An RTF file
-    renamed `notes.docx` fails with `open`, while `open_bytes` of the same
-    bytes opens it as RTF;
-  - the OOXML input-size limit (`OpenOptions::ooxml_limits`) applies, also to
-    an OpenDocument package under such a name;
-  - a ZIP that is neither OpenDocument nor a readable OOXML package fails
-    with the OOXML error instead of being tried as another format;
+    OOXML package. Anything else is first held to the OOXML input-size limit
+    (`OpenOptions::ooxml_limits`) and then fails with `corrupt_file`. An RTF
+    file renamed `notes.docx` fails with `open`, while `open_bytes` of the
+    same bytes opens it as RTF;
+  - a compound file that does not hold an encrypted OOXML package fails with
+    `corrupt_file` too;
   - an encrypted OOXML package cannot be identified before it is decrypted,
     so `Locked::format()` reports the format the extension names. From
     `open_bytes`, or under another name, it is `None` until the file is
-    unlocked.
-- **`.doc`, `.dot` and `.wbk`**: the file is read into memory at once instead
-  of on demand. The result is the same.
+    unlocked;
+  - with the default `SourceMode::Auto`, an OpenDocument text package under
+    such a name is held to the OOXML input-size limit, and a ZIP whose OOXML
+    probe fails (for example on a missing or malformed `[Content_Types].xml`)
+    fails with that error, where under another name Litchi would go on to try
+    the other ZIP-based formats, such as OpenDocument. With
+    `SourceMode::Eager` these two effects do not apply.
+- **`.doc`, `.dot` and `.wbk`**: with the default `SourceMode::Auto`, a
+  compound file under such a name is read into memory at once instead of on
+  demand. The result is the same.
 
 `litchi::open_with` and `litchi::open_bytes_with` take `OpenOptions` for
 limits and policy; the common case needs none (see

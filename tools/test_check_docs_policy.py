@@ -203,6 +203,14 @@ class RecordTests(unittest.TestCase):
              "records:d.rs:1", "records:d.rs:2", "records:e.json:1"],
         )
 
+    def test_milestone_waves_fail_but_other_waves_pass(self) -> None:
+        files = {
+            "a.md": "Done in wave 3.\n",
+            "b.rs": "// Wave 2: the next batch\n",
+            "c.rs": "// Samples of a sine wave 2 periods long; a square wave 4 times.\n",
+        }
+        self.assertEqual(sorted(self.check(files)), ["records:a.md:1", "records:b.rs:1"])
+
     def test_priority_tier_data_values_and_spec_sections_pass(self) -> None:
         files = {
             "a.json": '{"tier": "P0", "disposition": "deferred-P1", "basis": "priority P2: pivots"}\n',
