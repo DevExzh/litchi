@@ -2,7 +2,7 @@
 //!
 //! Main and title masters are listed by `MasterPersistAtom` records, while
 //! notes and handout masters are named by `DocumentAtom`.  This owner accepts
-//! the existing parsed [`Record`](crate::Record) tree and an explicit persist
+//! the existing parsed [`Record`] tree and an explicit persist
 //! catalog, so it stays independent of a particular `Presentation` parser.
 
 mod codec;

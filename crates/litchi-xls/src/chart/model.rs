@@ -503,7 +503,7 @@ impl Series {
     ///
     /// Parsed charts can retain incomplete or duplicated links for
     /// compatibility; callers that require the MS-XLS four-link invariant
-    /// should use [`Chart::validate_semantics`](Chart::validate_semantics)
+    /// should use [`Chart::validate_semantics`]
     /// before relying on this lookup as a complete view.
     #[must_use]
     pub fn link(&self, role: Role) -> Option<&DataLink> {
