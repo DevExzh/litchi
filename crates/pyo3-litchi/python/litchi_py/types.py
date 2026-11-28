@@ -9,6 +9,9 @@ results of every format against them. Small fixed records (``ItemResult``,
 ``Evaluated``, the commit summaries, ...) are classes of the extension
 instead.
 
+Every ``TypedDict`` is ``@final``: its keys are exactly the declared ones, so
+a type checker narrows a union of them by key (``"slides" in view``).
+
 Closed vocabularies inside JSON documents are ``Literal`` aliases whose
 members are the wire spellings; the matching ``enum.Enum`` classes
 (``ErrorCode``, ``ViewMode``, ...) have the same spellings as values.
@@ -17,7 +20,7 @@ members are the wire spellings; the matching ``enum.Enum`` classes
 from __future__ import annotations
 
 import os
-from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union
+from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union, final
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
@@ -272,6 +275,7 @@ GapSubject: TypeAlias = Literal["element", "operation", "property", "view"]
 # ---------------------------------------------------------------------------
 
 
+@final
 class NodeView(TypedDict):
     """A node view: OfficeCLI's ``DocumentNode`` shape (``File.get``,
     ``File.find``, ``File.query``).
@@ -310,6 +314,7 @@ class NodeView(TypedDict):
 # ---------------------------------------------------------------------------
 
 
+@final
 class Support(TypedDict):
     """Whether a verb or view mode is available."""
 
@@ -322,6 +327,7 @@ class Support(TypedDict):
     reason: NotRequired[str]
 
 
+@final
 class Operations(TypedDict):
     """Which verbs an element answers."""
 
@@ -332,6 +338,7 @@ class Operations(TypedDict):
     set: bool
 
 
+@final
 class ElementPaths(TypedDict):
     """The path forms that address an element."""
 
@@ -339,6 +346,7 @@ class ElementPaths(TypedDict):
     stable: NotRequired[List[str]]
 
 
+@final
 class ChildElement(TypedDict):
     """A child element kind and the path segment that reaches it."""
 
@@ -346,6 +354,7 @@ class ChildElement(TypedDict):
     pathSegment: NotRequired[str]
 
 
+@final
 class ElementGap(TypedDict):
     """An element, property or keyword Litchi cannot handle yet."""
 
@@ -354,6 +363,7 @@ class ElementGap(TypedDict):
     reason: str
 
 
+@final
 class Predicates(TypedDict):
     """The predicate keys a selector may filter an element by."""
 
@@ -363,6 +373,7 @@ class Predicates(TypedDict):
     """Whether a row also takes its table's header names as keys."""
 
 
+@final
 class CapabilityProperty(TypedDict):
     """One property of ``Capabilities`` elements."""
 
@@ -374,6 +385,7 @@ class CapabilityProperty(TypedDict):
     """The enumeration values of an ``enum`` property."""
 
 
+@final
 class CapabilityElement(TypedDict):
     """One element kind in ``File.capabilities()``."""
 
@@ -389,6 +401,7 @@ class CapabilityElement(TypedDict):
     gap: NotRequired[ElementGap]
 
 
+@final
 class Gap(TypedDict):
     """An axis, operation, view, element or property Litchi cannot handle
     yet, with its code and follow-up."""
@@ -406,6 +419,7 @@ class Gap(TypedDict):
     verb: NotRequired[VerbName]
 
 
+@final
 class Capabilities(TypedDict):
     """``File.capabilities()``: OfficeCLI's help schema for the file's format,
     with the file's state."""
@@ -422,6 +436,7 @@ class Capabilities(TypedDict):
     gaps: List[Gap]
 
 
+@final
 class Constraint(TypedDict):
     """The bounds a property value must satisfy."""
 
@@ -432,6 +447,7 @@ class Constraint(TypedDict):
     notEmpty: NotRequired[bool]
 
 
+@final
 class SchemaProperty(TypedDict):
     """One property of ``Schema`` elements."""
 
@@ -449,6 +465,7 @@ class SchemaProperty(TypedDict):
     writeGap: NotRequired[ElementGap]
 
 
+@final
 class SchemaElement(TypedDict):
     """One element kind in ``schema(format)``."""
 
@@ -465,12 +482,14 @@ class SchemaElement(TypedDict):
     gap: NotRequired[ElementGap]
 
 
+@final
 class KeywordConstraint(TypedDict):
     """The bound of a ``set`` keyword."""
 
     notEmpty: bool
 
 
+@final
 class SetKeyword(TypedDict):
     """One find/replace keyword of ``set``."""
 
@@ -481,6 +500,7 @@ class SetKeyword(TypedDict):
     writeGap: NotRequired[ElementGap]
 
 
+@final
 class SetKeywords(TypedDict):
     """The find/replace keywords of ``set`` and the support of ``replace``."""
 
@@ -489,6 +509,7 @@ class SetKeywords(TypedDict):
     keywords: Dict[Literal["find", "replace", "matchCase", "wholeWord", "regex"], SetKeyword]
 
 
+@final
 class Schema(TypedDict):
     """``schema(format)``: the format's property registry."""
 
@@ -507,6 +528,7 @@ class Schema(TypedDict):
 # ---------------------------------------------------------------------------
 
 
+@final
 class Metadata(TypedDict, total=False):
     """``File.metadata()``: the document properties that are set. Dates are
     ISO 8601 text: with a UTC offset when the file stores an instant,
@@ -557,12 +579,14 @@ CompatibilityImpact: TypeAlias = Literal[
 """What a validation finding means for other applications."""
 
 
+@final
 class CompleteStatus(TypedDict):
     """A check that ran to completion, or does not apply."""
 
     status: Literal["complete", "not_applicable"]
 
 
+@final
 class BlockedStatus(TypedDict):
     """A check that could not start or finish."""
 
@@ -570,6 +594,7 @@ class BlockedStatus(TypedDict):
     reason: str
 
 
+@final
 class StoppedStatus(TypedDict):
     """A check that stopped because another check did not complete."""
 
@@ -581,6 +606,7 @@ CheckStatus: TypeAlias = Union[CompleteStatus, BlockedStatus, StoppedStatus]
 """Why a declared check did or did not run to completion."""
 
 
+@final
 class ValidationCheck(TypedDict):
     """One declared check and its outcome."""
 
@@ -588,6 +614,7 @@ class ValidationCheck(TypedDict):
     status: CheckStatus
 
 
+@final
 class IssueLocation(TypedDict):
     """Where a finding is; never document content. At least one member is
     present."""
@@ -599,6 +626,7 @@ class IssueLocation(TypedDict):
     object_index: NotRequired[int]
 
 
+@final
 class CountEvidence(TypedDict):
     """A count, offset or size observed."""
 
@@ -606,6 +634,7 @@ class CountEvidence(TypedDict):
     value: int
 
 
+@final
 class BooleanEvidence(TypedDict):
     """A flag observed."""
 
@@ -613,6 +642,7 @@ class BooleanEvidence(TypedDict):
     value: bool
 
 
+@final
 class DigestEvidence(TypedDict):
     """A SHA-256 digest, as lower-case hex."""
 
@@ -624,6 +654,7 @@ EvidenceValue: TypeAlias = Union[CountEvidence, BooleanEvidence, DigestEvidence]
 """A content-free observation."""
 
 
+@final
 class IssueEvidence(TypedDict):
     """One named observation of a finding."""
 
@@ -631,6 +662,7 @@ class IssueEvidence(TypedDict):
     value: EvidenceValue
 
 
+@final
 class SpecCitation(TypedDict):
     """The specification clause a finding cites."""
 
@@ -638,12 +670,14 @@ class SpecCitation(TypedDict):
     clause: str
 
 
+@final
 class RepairUnavailable(TypedDict):
     """No repair is known."""
 
     availability: Literal["unavailable"]
 
 
+@final
 class RepairAvailable(TypedDict):
     """A repair is known."""
 
@@ -655,6 +689,7 @@ Repair: TypeAlias = Union[RepairUnavailable, RepairAvailable]
 """Whether a finding can be repaired."""
 
 
+@final
 class ValidationIssue(TypedDict):
     """One finding in ``File.validate()["issues"]``."""
 
@@ -671,6 +706,7 @@ class ValidationIssue(TypedDict):
     repair: Repair
 
 
+@final
 class Validation(TypedDict):
     """``File.validate()``'s report."""
 
@@ -688,6 +724,7 @@ class Validation(TypedDict):
 # ---------------------------------------------------------------------------
 
 
+@final
 class TextElement(TypedDict):
     """One element line of a text view."""
 
@@ -699,6 +736,7 @@ class TextElement(TypedDict):
     """DOCX: the content control the element is in: its name, or True."""
 
 
+@final
 class DocumentTextView(TypedDict):
     """The text view of a document or an object tree."""
 
@@ -706,6 +744,7 @@ class DocumentTextView(TypedDict):
     totalElements: int
 
 
+@final
 class SlideText(TypedDict):
     """One slide of a presentation's text view."""
 
@@ -714,6 +753,7 @@ class SlideText(TypedDict):
     texts: List[str]
 
 
+@final
 class SlidesTextView(TypedDict):
     """The text view of a presentation."""
 
@@ -721,6 +761,7 @@ class SlidesTextView(TypedDict):
     totalSlides: int
 
 
+@final
 class RowText(TypedDict):
     """One row of a workbook's text view: cell reference to text."""
 
@@ -728,6 +769,7 @@ class RowText(TypedDict):
     cells: Dict[str, str]
 
 
+@final
 class SheetText(TypedDict):
     """One worksheet of a workbook's text view."""
 
@@ -735,6 +777,7 @@ class SheetText(TypedDict):
     rows: List[RowText]
 
 
+@final
 class SheetsTextView(TypedDict):
     """The text view of a workbook."""
 
@@ -745,6 +788,7 @@ TextView: TypeAlias = Union[DocumentTextView, SlidesTextView, SheetsTextView]
 """``File.view(ViewMode.Text, json=True)``."""
 
 
+@final
 class AnnotatedView(TypedDict):
     """``File.view(ViewMode.Annotated, json=True)``: the annotated text."""
 
@@ -752,6 +796,7 @@ class AnnotatedView(TypedDict):
     content: str
 
 
+@final
 class OutlineHeading(TypedDict):
     """One heading of a DOCX outline."""
 
@@ -761,6 +806,7 @@ class OutlineHeading(TypedDict):
     text: str
 
 
+@final
 class WordOutlineView(TypedDict):
     """The outline of a DOCX document."""
 
@@ -772,6 +818,7 @@ class WordOutlineView(TypedDict):
     headings: List[OutlineHeading]
 
 
+@final
 class TextOutlineEntry(TypedDict):
     """One heading of an ODF text outline."""
 
@@ -780,6 +827,7 @@ class TextOutlineEntry(TypedDict):
     text: str
 
 
+@final
 class TextOutlineView(TypedDict):
     """The outline of an ODT, ODM or OTH document."""
 
@@ -789,6 +837,7 @@ class TextOutlineView(TypedDict):
     elements: List[TextOutlineEntry]
 
 
+@final
 class PlainOutlineEntry(TypedDict):
     """One numbered paragraph of a DOC or RTF outline."""
 
@@ -796,6 +845,7 @@ class PlainOutlineEntry(TypedDict):
     text: str
 
 
+@final
 class PlainOutlineView(TypedDict):
     """The outline of a DOC or RTF document."""
 
@@ -803,6 +853,7 @@ class PlainOutlineView(TypedDict):
     elements: List[PlainOutlineEntry]
 
 
+@final
 class ObjectOutlineEntry(TypedDict):
     """One node of an object-tree outline."""
 
@@ -813,6 +864,7 @@ class ObjectOutlineEntry(TypedDict):
     childCount: int
 
 
+@final
 class ObjectOutlineView(TypedDict):
     """The outline of an object tree (ODF drawing, chart, formula, image and
     database formats; Pages, Keynote and Numbers)."""
@@ -820,6 +872,7 @@ class ObjectOutlineView(TypedDict):
     elements: List[ObjectOutlineEntry]
 
 
+@final
 class SlideOutline(TypedDict):
     """One slide of a presentation outline."""
 
@@ -830,6 +883,7 @@ class SlideOutline(TypedDict):
     oleObjects: int
 
 
+@final
 class SlidesOutlineView(TypedDict):
     """The outline of a presentation."""
 
@@ -837,6 +891,7 @@ class SlidesOutlineView(TypedDict):
     slides: List[SlideOutline]
 
 
+@final
 class SheetOutline(TypedDict):
     """One worksheet of a workbook outline."""
 
@@ -849,6 +904,7 @@ class SheetOutline(TypedDict):
     tables: NotRequired[int]
 
 
+@final
 class SheetsOutlineView(TypedDict):
     """The outline of a workbook."""
 
@@ -869,6 +925,7 @@ OutlineView: TypeAlias = Union[
 """``File.view(ViewMode.Outline, json=True)``."""
 
 
+@final
 class DocumentStatsView(TypedDict):
     """The stats of a DOCX, DOC or RTF document; the distributions are DOCX
     only."""
@@ -883,6 +940,7 @@ class DocumentStatsView(TypedDict):
     fontSizeUsage: NotRequired[Dict[str, int]]
 
 
+@final
 class TextStatsView(TypedDict):
     """The stats of an ODT, ODM or OTH document."""
 
@@ -895,6 +953,7 @@ class TextStatsView(TypedDict):
     emptyParagraphs: int
 
 
+@final
 class ObjectStatsView(TypedDict):
     """The stats of an object tree."""
 
@@ -904,6 +963,7 @@ class ObjectStatsView(TypedDict):
     totalCharacters: int
 
 
+@final
 class SlidesStatsView(TypedDict):
     """The stats of a presentation."""
 
@@ -920,6 +980,7 @@ class SlidesStatsView(TypedDict):
     fontUsage: NotRequired[Dict[str, int]]
 
 
+@final
 class SheetsStatsView(TypedDict):
     """The stats of a workbook."""
 
@@ -950,6 +1011,7 @@ BatchProps: TypeAlias = Dict[PropertyKey, BatchPropValue]
 """A batch item's ``props``."""
 
 
+@final
 class MetaItem(TypedDict):
     """Declares the batch's dump version (``dump`` writes it first)."""
 
@@ -957,6 +1019,7 @@ class MetaItem(TypedDict):
     dumpVersion: int
 
 
+@final
 class SetItem(TypedDict):
     """Sets ``props`` on the element(s) ``path`` names."""
 
@@ -965,6 +1028,7 @@ class SetItem(TypedDict):
     props: BatchProps
 
 
+@final
 class AddItem(TypedDict):
     """Adds an element of ``type`` under ``parent``."""
 
@@ -977,6 +1041,7 @@ class AddItem(TypedDict):
     before: NotRequired[str]
 
 
+@final
 class RemoveItem(TypedDict):
     """Removes the element(s) ``path`` names."""
 
@@ -984,6 +1049,7 @@ class RemoveItem(TypedDict):
     path: str
 
 
+@final
 class MoveItem(TypedDict):
     """Moves the element at ``path``."""
 
@@ -995,6 +1061,7 @@ class MoveItem(TypedDict):
     before: NotRequired[str]
 
 
+@final
 class SwapItem(TypedDict):
     """Swaps the elements at ``path`` and ``path2``."""
 

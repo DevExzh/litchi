@@ -34,7 +34,8 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Kind {
 
     fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         static CLASS: pyo3::sync::PyOnceLock<Py<PyType>> = pyo3::sync::PyOnceLock::new();
-        let class = crate::enums::class(object.py(), &CLASS, "litchi_py.vocabulary", "ElementKind")?;
+        let class =
+            crate::enums::class(object.py(), &CLASS, "litchi_py.vocabulary", "ElementKind")?;
         if !object.is_instance(class)? {
             return Err(Failure::argument("expected a litchi_py.ElementKind member")
                 .with_suggestion(
@@ -181,8 +182,11 @@ impl Path {
         &self.text
     }
 
-    fn __repr__(&self) -> String {
-        format!("Path({:?})", self.text)
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "Path({})",
+            pyo3::types::PyString::new(py, &self.text).repr()?
+        ))
     }
 }
 
@@ -318,8 +322,11 @@ impl Selector {
         &self.text
     }
 
-    fn __repr__(&self) -> String {
-        format!("Selector({:?})", self.text)
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "Selector({})",
+            pyo3::types::PyString::new(py, &self.text).repr()?
+        ))
     }
 }
 

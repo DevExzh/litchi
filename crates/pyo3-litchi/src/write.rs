@@ -717,8 +717,8 @@ impl Edit {
         };
         new_node(&add.kind, &add.props, &add.place)?;
         let path = self.with(py, move |state| state.run(Some(&add)))?;
-        let path = path
-            .ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path"))?;
+        let path =
+            path.ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path"))?;
         Ok(Path::from_text(&path)?)
     }
 

@@ -497,7 +497,11 @@ impl MergeSummary {
             fields: summary.fields(),
             skipped_fields: summary.skipped_fields(),
             keys: summary.keys().iter().map(ToString::to_string).collect(),
-            unresolved: summary.unresolved().iter().map(ToString::to_string).collect(),
+            unresolved: summary
+                .unresolved()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 }

@@ -28,7 +28,10 @@ pub struct RGBColor {
 impl RGBColor {
     /// The text a property takes for this colour: `#RRGGBB`.
     pub(crate) fn prop_text(&self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.inner.r, self.inner.g, self.inner.b)
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            self.inner.r, self.inner.g, self.inner.b
+        )
     }
 }
 
@@ -108,7 +111,11 @@ impl Length {
         if emus % EMU_PER_CENTIPOINT == 0 {
             let centipoints = emus / EMU_PER_CENTIPOINT;
             let (whole, fraction) = (centipoints / 100, (centipoints % 100).abs());
-            let sign = if centipoints < 0 && whole == 0 { "-" } else { "" };
+            let sign = if centipoints < 0 && whole == 0 {
+                "-"
+            } else {
+                ""
+            };
             match fraction {
                 0 => format!("{sign}{whole}pt"),
                 f if f % 10 == 0 => format!("{sign}{whole}.{}pt", f / 10),

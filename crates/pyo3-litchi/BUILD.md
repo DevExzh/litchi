@@ -9,7 +9,7 @@ This document provides detailed instructions for building and developing litchi-
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
-2. **Python** (3.8 or later)
+2. **Python** (3.10 or later)
    ```bash
    # On macOS with Homebrew
    brew install python@3.11
@@ -77,8 +77,8 @@ Maturin can build wheels for multiple platforms using Docker:
 # Build for Linux (manylinux)
 maturin build --release --manylinux 2014
 
-# Build for multiple Python versions
-maturin build --release --interpreter python3.8 python3.9 python3.10 python3.11 python3.12
+# One abi3 wheel serves Python 3.10 and later
+maturin build --release
 ```
 
 ### Manual Cross-Compilation
@@ -124,16 +124,20 @@ python examples/format_detection.py
 
 ### Running Tests
 
-If you have pytest installed:
+From the repository root, without maturin (builds with cargo and stages the
+package in a temporary directory):
 
 ```bash
-pip install pytest
+crates/pyo3-litchi/tests/run_tests.sh
+```
 
-# Create a tests directory with your test files
-mkdir -p tests
-# ... add test files ...
+Against an installed wheel, with the type checks CI runs:
 
-pytest tests/
+```bash
+pip install dist/*.whl pytest mypy pyright
+pytest crates/pyo3-litchi/tests
+cd crates/pyo3-litchi && mypy && pyright
+python -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml
 ```
 
 ## Performance Profiling

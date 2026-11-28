@@ -49,7 +49,8 @@ impl Data<'_> {
 
 /// The one record of `source`, under `limits`.
 pub(crate) fn record(source: &[u8], limits: &SemanticLimits) -> Result<Record, Failure> {
-    let data = litchi::merge::Data::from_json(source, limits).map_err(|error| Failure::read(&error))?;
+    let data =
+        litchi::merge::Data::from_json(source, limits).map_err(|error| Failure::read(&error))?;
     let mut records = data.into_records();
     if records.len() != 1 {
         return Err(

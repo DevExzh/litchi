@@ -37,7 +37,8 @@ pub(crate) fn member<'py>(cls: &Bound<'py, PyType>, value: &str) -> PyResult<Bou
         PyRuntimeError::new_err(format!(
             "litchi_py: {} has no member with the value {value:?}; the bindings and the \
              Python package are out of step",
-            cls.name().map_or_else(|_| "an enum".to_owned(), |name| name.to_string())
+            cls.name()
+                .map_or_else(|_| "an enum".to_owned(), |name| name.to_string())
         ))
     })
 }
@@ -116,8 +117,6 @@ macro_rules! py_enum {
         }
     };
 }
-
-
 
 py_enum! {
     /// `litchi_py.FileFormat`.
@@ -443,20 +442,39 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         "FileFormat",
         values(FileFormat::ALL.iter().map(|format| format.value())),
     )?;
-    tables.set_item("BatchMode", values(BatchMode::ALL.iter().map(|v| v.value())))?;
-    tables.set_item("Comparison", values(Comparison::ALL.iter().map(|v| v.value())))?;
-    tables.set_item("CsvEncoding", values(CsvEncoding::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "BatchMode",
+        values(BatchMode::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item(
+        "Comparison",
+        values(Comparison::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item(
+        "CsvEncoding",
+        values(CsvEncoding::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item(
         "MissingPolicy",
         values(MissingPolicy::ALL.iter().map(|v| v.value())),
     )?;
-    tables.set_item("PageNumbers", values(PageNumbers::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "PageNumbers",
+        values(PageNumbers::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item("PartType", values(PartType::ALL.iter().map(|v| v.value())))?;
     tables.set_item(
         "RawAction",
-        values(RawAction::ALL.iter().map(|action| action.to_core().as_str())),
+        values(
+            RawAction::ALL
+                .iter()
+                .map(|action| action.to_core().as_str()),
+        ),
     )?;
-    tables.set_item("ValueOrigin", values(ValueOrigin::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "ValueOrigin",
+        values(ValueOrigin::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item(
         "FormulaStatus",
         values(FormulaStatus::ALL.iter().map(|v| v.value())),
@@ -484,7 +502,10 @@ mod tests {
     #[test]
     fn view_modes_are_rust_modes() {
         for mode in ViewMode::ALL {
-            assert_eq!(mode.to_core().ok().map(litchi::view::Mode::name), Some(mode.value()));
+            assert_eq!(
+                mode.to_core().ok().map(litchi::view::Mode::name),
+                Some(mode.value())
+            );
         }
         assert_eq!(ViewMode::ALL.len(), litchi::view::Mode::ALL.len());
     }

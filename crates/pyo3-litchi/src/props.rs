@@ -78,7 +78,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for TextList {
 
     fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if !(object.is_instance_of::<PyList>() || object.is_instance_of::<PyTuple>()) {
-            return Err(pyo3::exceptions::PyTypeError::new_err("not a list or tuple"));
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "not a list or tuple",
+            ));
         }
         Ok(Self(object.extract()?))
     }

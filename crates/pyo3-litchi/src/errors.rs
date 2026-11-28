@@ -21,7 +21,11 @@ fn error_class(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     static FUNCTION: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     FUNCTION
         .get_or_try_init(py, || {
-            Ok::<_, PyErr>(py.import("litchi_py._errors")?.getattr("error_class")?.unbind())
+            Ok::<_, PyErr>(
+                py.import("litchi_py._errors")?
+                    .getattr("error_class")?
+                    .unbind(),
+            )
         })
         .map(|function| function.bind(py))
 }
