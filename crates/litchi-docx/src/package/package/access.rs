@@ -235,7 +235,7 @@ impl Package {
         let source = match source_part {
             None => self.opc.main_document_part()?,
             Some(name) => {
-                let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(Error::Invalid)?;
+                let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(Error::Uri)?;
                 match self.opc.get_part(&uri) {
                     Ok(part) => part,
                     Err(_) => return Ok(None),

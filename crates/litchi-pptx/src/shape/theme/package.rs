@@ -437,7 +437,8 @@ fn require_type(package: &OpcPackage, uri: &PackURI, expected: &str) -> Result<(
 }
 
 fn uri(value: &str, label: &str) -> Result<PackURI> {
-    PackURI::new(value).map_err(|error| Error::Uri(format!("{label}: {error}")))
+    let _ = label;
+    PackURI::new(value).map_err(Error::Uri)
 }
 fn is_theme_rel(value: &str) -> bool {
     matches!(value, rt::THEME | STRICT_THEME_REL)

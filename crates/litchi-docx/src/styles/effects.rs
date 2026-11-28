@@ -189,8 +189,7 @@ impl StyleDefinitions {
         // Reuse the established style reader for the typed projection. The
         // temporary part adopts the same Arc allocation; it is not a second
         // source copy and is dropped after the projection is materialized.
-        let part_name = PackURI::new("/word/stylesWithEffects.xml")
-            .map_err(|error| Error::InvalidUri(error.to_string()))?;
+        let part_name = PackURI::new("/word/stylesWithEffects.xml").map_err(Error::InvalidUri)?;
         let part = BlobPart::new_shared(part_name, CONTENT_TYPE.to_owned(), Arc::clone(xml));
         let mut styles = Styles::from_part(&part);
         let values = styles.iter()?.cloned().collect::<Vec<_>>();
@@ -2815,8 +2814,7 @@ fn validate_xml_with_limits(
         xml.len() as u64,
         limits.max_part_bytes(),
     )?;
-    let part_name = PackURI::new("/word/stylesWithEffects.xml")
-        .map_err(|error| Error::InvalidUri(error.to_string()))?;
+    let part_name = PackURI::new("/word/stylesWithEffects.xml").map_err(Error::InvalidUri)?;
     validate_source_xml_bytes(&part_name, xml, limits)?;
     let mut reader = Reader::from_reader(xml);
     let mut root_conformance = None;

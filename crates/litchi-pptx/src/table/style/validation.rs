@@ -551,7 +551,7 @@ fn available_part_name(package: &OpcPackage) -> Result<PackURI> {
         } else {
             format!("/ppt/tableStyles{number}.xml")
         };
-        let candidate = PackURI::new(&path).map_err(Error::Invalid)?;
+        let candidate = PackURI::new(&path).map_err(Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => {

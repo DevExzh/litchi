@@ -855,7 +855,7 @@ pub enum Error {
 
     /// A package URI supplied to the `PresentationML` graph is invalid.
     #[error("invalid PresentationML URI: {0}")]
-    Uri(String),
+    Uri(#[from] litchi_opc::PackUriError),
 
     /// A well-formed request this route refuses: the kind classifies it, the
     /// operation and reason are static text.

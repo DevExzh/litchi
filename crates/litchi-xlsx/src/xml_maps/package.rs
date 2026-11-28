@@ -298,7 +298,7 @@ fn next_xml_maps_part_name(package: &OpcPackage) -> Result<PackURI> {
         } else {
             format!("/xl/xmlMaps{suffix}.xml")
         };
-        let candidate = PackURI::new(&name).map_err(invalid)?;
+        let candidate = PackURI::new(&name).map_err(crate::Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

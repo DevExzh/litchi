@@ -118,7 +118,7 @@ mod comments {
         relationships
             .into_iter()
             .map(|(slide_part_name, relationship_id, part_name)| {
-                let uri = PackURI::new(&part_name).map_err(invalid)?;
+                let uri = PackURI::new(&part_name).map_err(Error::Uri)?;
                 let comments = List::parse(package.get_part(&uri)?.blob())?;
                 Ok(Part {
                     slide_part_name,
@@ -139,7 +139,7 @@ mod comments {
     pub(crate) fn store_modern_comment(package: &mut OpcPackage, value: &Part) -> Result<()> {
         load_modern_comments(package)?;
         validate_relationship_id(&value.relationship_id)?;
-        let slide_name = PackURI::new(&value.slide_part_name).map_err(invalid)?;
+        let slide_name = PackURI::new(&value.slide_part_name).map_err(Error::Uri)?;
         let slide = package.get_part(&slide_name)?;
         if slide.content_type() != SLIDE_CONTENT_TYPE {
             return Err(invalid(format!(
@@ -150,7 +150,7 @@ mod comments {
         if slide.rels().get(&value.relationship_id).is_some() {
             return Err(invalid("modern Comment relationship ID already exists"));
         }
-        let part_name = PackURI::new(&value.part_name).map_err(invalid)?;
+        let part_name = PackURI::new(&value.part_name).map_err(Error::Uri)?;
         if package
             .iter_parts()
             .any(|part| part.partname() == &part_name)
@@ -393,7 +393,7 @@ mod comments {
 
         let removed = parts.remove(part_index);
         validate_modern_comment_graph_for_mutation(package, &parts)?;
-        let part_name = PackURI::new(&removed.part_name).map_err(invalid)?;
+        let part_name = PackURI::new(&removed.part_name).map_err(Error::Uri)?;
         refuse_signed_change(package)?;
         package
             .get_part_mut(slide_part_name)?
@@ -754,7 +754,7 @@ mod comments {
         validate_modern_comment_graph_for_mutation(package, all_parts)?;
         let xml = staged.comments.to_xml()?;
         List::parse(&xml)?;
-        let part_name = PackURI::new(&staged.part_name).map_err(invalid)?;
+        let part_name = PackURI::new(&staged.part_name).map_err(Error::Uri)?;
         // A list that serializes to the stored bytes publishes nothing, so an
         // exact no-op keeps a signed package byte for byte.
         if package.get_part(&part_name)?.blob() == xml.as_slice() {
@@ -835,7 +835,7 @@ mod comments {
     fn next_modern_comment_part_name(package: &OpcPackage) -> Result<PackURI> {
         for suffix in 1..=65_537u32 {
             let candidate = PackURI::new(format!("/ppt/comments/modernComment{suffix}.xml"))
-                .map_err(invalid)?;
+                .map_err(Error::Uri)?;
             match package.get_part(&candidate) {
                 Ok(_) => {},
                 Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),
@@ -1117,7 +1117,7 @@ mod authors {
             ));
         }
         let presentation_name = presentation.partname().clone();
-        let part_name = PackURI::new(&value.part_name).map_err(Error::Invalid)?;
+        let part_name = PackURI::new(&value.part_name).map_err(Error::Uri)?;
         if package
             .iter_parts()
             .any(|part| part.partname() == &part_name)
@@ -1329,7 +1329,7 @@ mod authors {
         }
 
         let presentation_name = package.main_document_part()?.partname().clone();
-        let part_name = PackURI::new(&part.part_name).map_err(invalid)?;
+        let part_name = PackURI::new(&part.part_name).map_err(Error::Uri)?;
         refuse_signed_change(package)?;
         package
             .get_part_mut(&presentation_name)?
@@ -1399,7 +1399,7 @@ mod authors {
         validate_modern_comment_author_references(Some(part), comments)?;
         let xml = part.authors.to_xml()?;
         Authors::parse(&xml)?;
-        let part_name = PackURI::new(&part.part_name).map_err(invalid)?;
+        let part_name = PackURI::new(&part.part_name).map_err(Error::Uri)?;
         // Authors that serialize to the stored bytes publish nothing, so an
         // exact no-op keeps a signed package byte for byte.
         if package.get_part(&part_name)?.blob() == xml.as_slice() {
@@ -1430,7 +1430,7 @@ mod authors {
     fn next_modern_author_part_name(package: &OpcPackage) -> Result<PackURI> {
         for suffix in 1..=65_537u32 {
             let candidate =
-                PackURI::new(format!("/ppt/authors/author{suffix}.xml")).map_err(invalid)?;
+                PackURI::new(format!("/ppt/authors/author{suffix}.xml")).map_err(Error::Uri)?;
             match package.get_part(&candidate) {
                 Ok(_) => {},
                 Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

@@ -3237,7 +3237,7 @@ fn put_u64(output: &mut Vec<u8>, value: u64) -> Result<()> {
 }
 
 fn parse_part_name_text(value: String) -> Result<PackURI> {
-    PackURI::new(value).map_err(Error::Invalid)
+    PackURI::new(value).map_err(Error::Uri)
 }
 
 fn refusal<T>(kind: SlideCopyRefusal, _detail: impl Into<String>) -> Result<T> {

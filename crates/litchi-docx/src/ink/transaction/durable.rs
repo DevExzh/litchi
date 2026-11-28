@@ -2779,7 +2779,7 @@ fn find_new_part_owner(
 fn resolve_relationship_target(
     owner: &PackURI,
     target: &str,
-) -> std::result::Result<PackURI, String> {
+) -> std::result::Result<PackURI, litchi_opc::PackUriError> {
     if target.starts_with('/') {
         PackURI::new(target.to_owned())
     } else {

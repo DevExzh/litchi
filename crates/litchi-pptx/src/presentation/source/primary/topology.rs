@@ -2947,7 +2947,7 @@ fn parse_relationship_edges(slide: &PackURI, xml: &[u8]) -> Result<Vec<(String, 
                 let id = id.ok_or(Error::PatchConflict)?;
                 let target = match (target, external) {
                     (Some(target), false) => {
-                        Some(PackURI::from_rel_ref(base, &target).map_err(Error::Invalid)?)
+                        Some(PackURI::from_rel_ref(base, &target).map_err(Error::Uri)?)
                     },
                     _ => None,
                 };

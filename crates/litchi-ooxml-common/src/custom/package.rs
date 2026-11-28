@@ -234,5 +234,5 @@ fn host_name(host: Host) -> &'static str {
 }
 
 pub(super) fn custom_part_name() -> Result<PackURI> {
-    PackURI::new(PART_NAME).map_err(|error| Error::Uri(error.clone()))
+    PackURI::new(PART_NAME).map_err(Error::Uri)
 }

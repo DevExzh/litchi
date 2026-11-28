@@ -107,7 +107,7 @@ fn load_comments_with_limits(
     let mut slide_lists = Vec::new();
     let mut comment_targets = HashSet::new();
     for slide_name in &slide_names {
-        let slide_uri = PackURI::new(slide_name).map_err(invalid)?;
+        let slide_uri = PackURI::new(slide_name).map_err(Error::Uri)?;
         let slide = package.get_part(&slide_uri)?;
         let relationships: Vec<_> = slide
             .rels()
@@ -246,7 +246,7 @@ pub(crate) fn store_presentation_comments_with_limits(
     }
     let slide_names = collect_slides(package, presentation, limits.max_nodes)?;
     let slide_set: HashSet<_> = slide_names.iter().cloned().collect();
-    let author_uri = PackURI::new(&value.author_part_name).map_err(invalid)?;
+    let author_uri = PackURI::new(&value.author_part_name).map_err(Error::Uri)?;
     let mut part_names = HashSet::new();
     part_names.insert(author_uri.to_string());
     let author_xml = write_comment_authors(&value.authors, conformance, limits)?;
@@ -267,7 +267,7 @@ pub(crate) fn store_presentation_comments_with_limits(
         if slide_list.relationship_id.is_empty() {
             return Err(invalid("slide comments relationship ID cannot be empty"));
         }
-        let slide_uri = PackURI::new(&slide_list.slide_part_name).map_err(invalid)?;
+        let slide_uri = PackURI::new(&slide_list.slide_part_name).map_err(Error::Uri)?;
         let slide = package.get_part(&slide_uri)?;
         if slide.rels().get(&slide_list.relationship_id).is_some() {
             return Err(invalid(format!(
@@ -275,7 +275,7 @@ pub(crate) fn store_presentation_comments_with_limits(
                 slide_list.relationship_id
             )));
         }
-        let comment_uri = PackURI::new(&slide_list.part_name).map_err(invalid)?;
+        let comment_uri = PackURI::new(&slide_list.part_name).map_err(Error::Uri)?;
         if !part_names.insert(comment_uri.to_string()) {
             return Err(invalid(format!(
                 "duplicate comment package part '{comment_uri}'"
@@ -289,7 +289,7 @@ pub(crate) fn store_presentation_comments_with_limits(
         ));
     }
     for name in &part_names {
-        let uri = PackURI::new(name).map_err(invalid)?;
+        let uri = PackURI::new(name).map_err(Error::Uri)?;
         if package.iter_parts().any(|part| part.partname() == &uri) {
             return Err(invalid(format!(
                 "comment package part '{uri}' already exists"
@@ -574,11 +574,11 @@ pub(crate) fn add_presentation_comment_with_limits(
         slide.comments.push(comment);
         let xml = write_slide_comments(&slide.comments, conformance, limits)?;
         parse_slide_comments_strict(&xml, limits)?;
-        let uri = PackURI::new(&slide.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&slide.part_name).map_err(Error::Uri)?;
         refuse_signed_change(package)?;
         package.get_part_mut(&uri)?.set_blob(xml);
     } else {
-        let slide_uri = PackURI::new(slide_part_name).map_err(invalid)?;
+        let slide_uri = PackURI::new(slide_part_name).map_err(Error::Uri)?;
         let slide = package.get_part(&slide_uri)?;
         require_content_type(slide, SLIDE_CONTENT_TYPE)?;
         let relationship_id = next_relationship_id(slide, "rIdComments")?;
@@ -680,8 +680,8 @@ pub(crate) fn remove_presentation_comment_with_limits(
     };
     comments.remove(offset);
     if comments.is_empty() {
-        let slide_uri = PackURI::new(slide_part_name).map_err(invalid)?;
-        let part_uri = PackURI::new(&slide.part_name).map_err(invalid)?;
+        let slide_uri = PackURI::new(slide_part_name).map_err(Error::Uri)?;
+        let part_uri = PackURI::new(&slide.part_name).map_err(Error::Uri)?;
         refuse_signed_change(package)?;
         package
             .get_part_mut(&slide_uri)?
@@ -850,7 +850,7 @@ fn commit_legacy_authors_with_limits(
     validate_package_value_with(graph, None, limits)?;
     let xml = write_comment_authors(&graph.authors, conformance, limits)?;
     parse_comment_authors(&xml, limits)?;
-    let uri = PackURI::new(&graph.author_part_name).map_err(invalid)?;
+    let uri = PackURI::new(&graph.author_part_name).map_err(Error::Uri)?;
     // Authors that serialize to the stored bytes publish nothing, so an exact
     // no-op keeps a signed package byte for byte.
     if package.get_part(&uri)?.blob() == xml.as_slice() {
@@ -871,7 +871,7 @@ fn commit_legacy_slide_comments_with_limits(
 ) -> Result<()> {
     let xml = write_slide_comments(&comments, conformance, limits)?;
     parse_slide_comments_strict(&xml, limits)?;
-    let uri = PackURI::new(&slide.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&slide.part_name).map_err(Error::Uri)?;
     // Comments that serialize to the stored bytes publish nothing, so an
     // exact no-op keeps a signed package byte for byte.
     if package.get_part(&uri)?.blob() == xml.as_slice() {
@@ -895,7 +895,7 @@ fn next_relationship_id(part: &dyn Part, prefix: &str) -> Result<String> {
 
 fn next_legacy_comment_part_name(package: &OpcPackage) -> Result<PackURI> {
     for suffix in 1..=100_001u32 {
-        let uri = PackURI::new(format!("/ppt/comments/comment{suffix}.xml")).map_err(invalid)?;
+        let uri = PackURI::new(format!("/ppt/comments/comment{suffix}.xml")).map_err(Error::Uri)?;
         match package.get_part(&uri) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(uri),
@@ -906,7 +906,7 @@ fn next_legacy_comment_part_name(package: &OpcPackage) -> Result<PackURI> {
 }
 
 fn next_legacy_author_part_name(package: &OpcPackage) -> Result<PackURI> {
-    let canonical = PackURI::new("/ppt/commentAuthors.xml").map_err(invalid)?;
+    let canonical = PackURI::new("/ppt/commentAuthors.xml").map_err(Error::Uri)?;
     match package.get_part(&canonical) {
         Ok(_) => {},
         Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(canonical),
@@ -914,7 +914,7 @@ fn next_legacy_author_part_name(package: &OpcPackage) -> Result<PackURI> {
     }
     for suffix in 1..=65_537u32 {
         let candidate =
-            PackURI::new(format!("/ppt/commentAuthors{suffix}.xml")).map_err(invalid)?;
+            PackURI::new(format!("/ppt/commentAuthors{suffix}.xml")).map_err(Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

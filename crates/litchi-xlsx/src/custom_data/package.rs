@@ -1669,7 +1669,7 @@ fn source_relationships_bounded(
 /// passthrough archive members that the host does not model as parts.
 fn package_size(package: &OpcPackage, limits: Limits) -> Result<usize> {
     let read_limits = bounded_read_limits(package, limits)?;
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let mut total = package.source_content_types(read_limits)?.bytes().len();
     total = total
         .checked_add(
@@ -1739,7 +1739,7 @@ fn validate_package_limits(package: &OpcPackage, limits: Limits) -> Result<()> {
 fn validate_relationship_xml_limits(package: &OpcPackage, limits: Limits) -> Result<()> {
     let maximum = limits.max_relationship_xml_bytes();
     let read_limits = bounded_read_limits(package, limits)?;
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let owners = std::iter::once(&root).chain(package.iter_parts().map(|part| part.partname()));
     for owner in owners {
         let relationships = package.source_relationships(owner, read_limits)?;
@@ -1797,7 +1797,7 @@ fn incoming_relationships(
                 .min(package_relationship_count(package)?),
         )
         .map_err(|source| allocation("Custom Data incoming relationships", source))?;
-    let package_source = PackURI::new("/").map_err(invalid)?;
+    let package_source = PackURI::new("/").map_err(Error::Uri)?;
     for relationship in package.rels().iter() {
         if relationship.is_external() {
             continue;
@@ -1875,9 +1875,9 @@ fn allocate_part_name(package: &OpcPackage, entries: &[Part], kind: &str) -> Res
     let mut index = 1u32;
     loop {
         let candidate =
-            PackURI::new(format!("/xl/customData/{kind}{index}.xml")).map_err(invalid)?;
+            PackURI::new(format!("/xl/customData/{kind}{index}.xml")).map_err(Error::Uri)?;
         let candidate = if kind == "data" {
-            PackURI::new(format!("/xl/customData/data{index}.bin")).map_err(invalid)?
+            PackURI::new(format!("/xl/customData/data{index}.bin")).map_err(Error::Uri)?
         } else {
             candidate
         };
@@ -2186,7 +2186,7 @@ fn existing_content_type_removals(
             let value = attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .map_err(|error| invalid(error.to_string()))?;
-            part_name = Some(PackURI::new(value.into_owned()).map_err(invalid)?);
+            part_name = Some(PackURI::new(value.into_owned()).map_err(Error::Uri)?);
             break;
         }
         let Some(part_name) = part_name else {
@@ -2224,7 +2224,7 @@ fn preflight_snapshot_output_budget(
 ) -> Result<()> {
     let workbook = package.main_document_part()?;
     let workbook_name = workbook.partname();
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let read_limits = bounded_read_limits(package, limits)?;
     let mut custom_names = HashSet::new();
     custom_names
@@ -2312,7 +2312,7 @@ fn preflight_staged_output_budget(
 ) -> Result<()> {
     let workbook = package.main_document_part()?;
     let workbook_name = workbook.partname();
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let read_limits = bounded_read_limits(package, limits)?;
     let mut custom_names = HashSet::new();
     custom_names

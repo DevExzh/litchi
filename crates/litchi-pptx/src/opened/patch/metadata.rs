@@ -414,7 +414,7 @@ impl Metadata {
             .any(|left| other.members.iter().any(|right| left.conflicts(right)))
     }
     pub(super) fn partition_root(&self, limits: Limits) -> Result<(Self, Self)> {
-        self.partition_relationships(&PackURI::new("/").map_err(Error::Invalid)?, limits)
+        self.partition_relationships(&PackURI::new("/").map_err(Error::Uri)?, limits)
     }
     pub(super) fn partition_relationships(
         &self,
@@ -453,7 +453,7 @@ impl Metadata {
         root: Option<&(Vec<super::RelationshipState>, Vec<super::RelationshipState>)>,
         limits: Limits,
     ) -> Result<()> {
-        if root.is_some() && !self.has_relationships(&PackURI::new("/").map_err(Error::Invalid)?) {
+        if root.is_some() && !self.has_relationships(&PackURI::new("/").map_err(Error::Uri)?) {
             return Err(invalid("root relationship delta lacks metadata provenance"));
         }
         for delta in deltas {
@@ -743,7 +743,7 @@ impl Metadata {
         if types_changed {
             push_owner(Owner::ContentTypes)?;
         }
-        let root = PackURI::new("/").map_err(Error::Invalid)?;
+        let root = PackURI::new("/").map_err(Error::Uri)?;
         if !super::relationships_equal(source.rels(), target.rels())
             || !source.same_retained_relationships(target, &root)?
         {

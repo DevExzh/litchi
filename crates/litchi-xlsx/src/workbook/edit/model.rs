@@ -2577,7 +2577,7 @@ pub(super) fn validate_svg_final_removals(
     let mut relationship_xml_events = 0usize;
     let mut relationship_count = 0usize;
     let mut graph_nodes = HashSet::new();
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let mut visit = |owner: &PackURI, relationships: &Relationships| -> Result<()> {
         let source = package.source_relationships(owner, limits)?;
         if source.member_present() {

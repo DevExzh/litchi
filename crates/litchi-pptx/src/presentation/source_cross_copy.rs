@@ -2267,10 +2267,7 @@ fn verify_candidate(
     }
     for image in &prepared.images {
         check_execution(execution_context)?;
-        let relationship_uri = image
-            .target_uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let relationship_uri = image.target_uri.rels_uri().map_err(Error::Uri)?;
         let image_part_collision = part_exists(&editor.package, &image.target_uri)?;
         let relationship_part_collision = if image_part_collision {
             true
@@ -2305,10 +2302,7 @@ fn verify_candidate(
     }
     for chart in &prepared.charts {
         check_execution(execution_context)?;
-        let relationship_uri = chart
-            .target_uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let relationship_uri = chart.target_uri.rels_uri().map_err(Error::Uri)?;
         let chart_part_collision = part_exists(&editor.package, &chart.target_uri)?;
         let relationship_part_collision = if chart_part_collision {
             true
@@ -4476,9 +4470,7 @@ fn allocate_slide_uri(
             ".xml",
             "source-backed candidate slide URI",
         )?;
-        let relationship_uri = uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let relationship_uri = uri.rels_uri().map_err(Error::Uri)?;
         let member_key = folded_ascii_name(
             uri.membername(),
             "source-backed candidate slide member name",
@@ -4574,10 +4566,8 @@ fn allocate_media_uri(
             uri_value.push('.');
             uri_value.push_str(extension);
         }
-        let uri = PackURI::new(uri_value).map_err(|error| Error::Uri(error.to_string()))?;
-        let relationship_uri = uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let uri = PackURI::new(uri_value).map_err(Error::Uri)?;
+        let relationship_uri = uri.rels_uri().map_err(Error::Uri)?;
         let member_key = folded_ascii_name(
             uri.membername(),
             "source-backed candidate image member name",
@@ -4615,9 +4605,7 @@ fn allocate_chart_uri(
             ".xml",
             "source-backed candidate chart URI",
         )?;
-        let relationship_uri = uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let relationship_uri = uri.rels_uri().map_err(Error::Uri)?;
         let member_key = folded_ascii_name(
             uri.membername(),
             "source-backed candidate chart member name",
@@ -6134,8 +6122,7 @@ fn generated_pack_uri(
     suffix: &str,
     resource: &'static str,
 ) -> Result<PackURI> {
-    PackURI::new(generated_string(prefix, index, suffix, resource)?)
-        .map_err(|error| Error::Uri(error.to_string()))
+    PackURI::new(generated_string(prefix, index, suffix, resource)?).map_err(Error::Uri)
 }
 
 fn clone_string(value: &str, resource: &'static str) -> Result<String> {
@@ -6149,7 +6136,7 @@ fn clone_string(value: &str, resource: &'static str) -> Result<String> {
 
 fn clone_pack_uri(uri: &PackURI, resource: &'static str) -> Result<PackURI> {
     let value = clone_string(uri.as_str(), resource)?;
-    PackURI::new(value).map_err(|error| Error::Uri(error.to_string()))
+    PackURI::new(value).map_err(Error::Uri)
 }
 
 fn clone_bytes_checked(

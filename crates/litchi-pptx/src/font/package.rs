@@ -188,7 +188,7 @@ pub(super) fn put_raw(
                 .resource
                 .as_ref()
                 .ok_or_else(|| invalid("embedded-font resource is required for package storage"))?;
-            let uri = PackURI::new(&resource.part_name).map_err(Error::Invalid)?;
+            let uri = PackURI::new(&resource.part_name).map_err(Error::Uri)?;
             if let Some(existing) = relationship_ids.get(&face.relationship_id) {
                 if existing != &uri {
                     return Err(invalid(format!(
@@ -227,7 +227,7 @@ pub(super) fn put_raw(
     }
 
     for (part_name, (content_type, data)) in &resources {
-        let uri = PackURI::new(part_name).map_err(Error::Invalid)?;
+        let uri = PackURI::new(part_name).map_err(Error::Uri)?;
         match package.get_part(&uri) {
             Ok(part) => {
                 if part.content_type() != content_type {
@@ -289,7 +289,7 @@ pub(super) fn put_raw(
             );
     }
     for (part_name, (content_type, data)) in resources {
-        let uri = PackURI::new(&part_name).map_err(Error::Invalid)?;
+        let uri = PackURI::new(&part_name).map_err(Error::Uri)?;
         match candidate.get_part_mut(&uri) {
             Ok(part) => part.set_blob_shared(data),
             Err(OpcError::PartNotFound(_)) => {
@@ -307,7 +307,7 @@ pub(super) fn put_raw(
         .collect::<HashSet<_>>();
     for old_part in old_part_names {
         if !retained.contains(&old_part) {
-            let uri = PackURI::new(&old_part).map_err(Error::Invalid)?;
+            let uri = PackURI::new(&old_part).map_err(Error::Uri)?;
             if !part_is_referenced(&candidate, &uri)? {
                 candidate.remove_part(&uri);
             }

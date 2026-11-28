@@ -155,7 +155,7 @@ where
         return Err(invalid("modern comment command locations are incomplete"));
     }
     let xml = part.changes_information.to_xml(limits)?;
-    let uri = PackURI::new(&part.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&part.part_name).map_err(Error::Uri)?;
     let stored = package.get_part(&uri)?;
     if stored.content_type() != CHANGES_CONTENT_TYPE {
         return Err(invalid(

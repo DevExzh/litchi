@@ -53,7 +53,7 @@ pub(crate) fn preflight_add_slide_layout(
     allocate_id(references.iter().filter_map(LayoutReference::layout_id))?;
     let layout_index = next_part_index(package, "/ppt/slideLayouts/slideLayout", ".xml")?;
     let layout_uri = PackURI::new(format!("/ppt/slideLayouts/slideLayout{layout_index}.xml"))
-        .map_err(|error| Error::Uri(format!("slide layout partname: {error}")))?;
+        .map_err(Error::Uri)?;
     let layout_xml = layout_xml(kind, name, placeholders)?;
     check_size(layout_xml.as_bytes())?;
 
@@ -117,7 +117,7 @@ fn add_slide_master_inner(package: &mut OpcPackage) -> Result<AuthoredSlideMaste
 
     let master_index = next_part_index(package, "/ppt/slideMasters/slideMaster", ".xml")?;
     let master_uri = PackURI::new(format!("/ppt/slideMasters/slideMaster{master_index}.xml"))
-        .map_err(|error| Error::Uri(format!("slide master partname: {error}")))?;
+        .map_err(Error::Uri)?;
     let master_dir = "/ppt/slideMasters/";
 
     let (theme_target, new_theme) = theme_target_for_new_master(package, master_dir)?;
@@ -226,7 +226,7 @@ fn add_slide_layout_inner(
 
     let layout_index = next_part_index(package, "/ppt/slideLayouts/slideLayout", ".xml")?;
     let layout_uri = PackURI::new(format!("/ppt/slideLayouts/slideLayout{layout_index}.xml"))
-        .map_err(|error| Error::Uri(format!("slide layout partname: {error}")))?;
+        .map_err(Error::Uri)?;
     let layout_xml = layout_xml(kind, name, placeholders)?;
 
     refuse_signed_change(package)?;
@@ -946,8 +946,7 @@ fn allocate_id(used: impl Iterator<Item = u32>) -> Result<u32> {
 fn next_part_index(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<u32> {
     let mut index = 1u32;
     loop {
-        let candidate = PackURI::new(format!("{prefix}{index}{suffix}"))
-            .map_err(|error| Error::Uri(format!("partname allocation: {error}")))?;
+        let candidate = PackURI::new(format!("{prefix}{index}{suffix}")).map_err(Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(index),
@@ -1026,8 +1025,7 @@ fn theme_target_for_new_master(
     }
     // Otherwise author a fresh theme part from the default template.
     let index = next_part_index(package, "/ppt/theme/theme", ".xml")?;
-    let uri = PackURI::new(format!("/ppt/theme/theme{index}.xml"))
-        .map_err(|error| Error::Uri(format!("theme partname: {error}")))?;
+    let uri = PackURI::new(format!("/ppt/theme/theme{index}.xml")).map_err(Error::Uri)?;
     Ok((
         format!("../theme/theme{index}.xml"),
         Some((uri, crate::resources::THEME.to_string())),
@@ -1049,7 +1047,7 @@ fn relative_target(source_dir: &str, target: &str) -> Result<String> {
         .take_while(|(left, right)| left == right)
         .count();
     if common == 0 && !source_segments.is_empty() {
-        return Err(Error::Uri(format!(
+        return Err(Error::Invalid(format!(
             "cannot relativize '{target}' against '/{source}/'"
         )));
     }

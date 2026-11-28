@@ -132,8 +132,8 @@ fn publish_and_reopen(xml: &str, expected: &Master) -> Result<(), Box<dyn std::e
 }
 
 fn store_handout(opc: &mut OpcPackage, xml: &str) -> litchi_pptx::Result<()> {
-    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
-    let handout_name = PackURI::new(HANDOUT_PART).map_err(Error::Invalid)?;
+    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
+    let handout_name = PackURI::new(HANDOUT_PART).map_err(Error::Uri)?;
     let original = String::from_utf8(opc.get_part(&presentation_name)?.blob().to_vec())
         .map_err(|error| Error::Xml(error.to_string()))?;
     let marker = "</p:sldMasterIdLst>";
@@ -181,7 +181,7 @@ fn load_handout(opc: &OpcPackage) -> litchi_pptx::Result<Master> {
         ));
     }
 
-    let handout_name = PackURI::new(HANDOUT_PART).map_err(Error::Invalid)?;
+    let handout_name = PackURI::new(HANDOUT_PART).map_err(Error::Uri)?;
     let part = opc.get_part(&handout_name)?;
     if part.content_type() != ct::PML_HANDOUT_MASTER {
         return Err(Error::ContentType {

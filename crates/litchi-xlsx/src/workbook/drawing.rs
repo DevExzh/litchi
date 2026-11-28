@@ -1101,5 +1101,5 @@ fn clone_pack_uri(uri: &PackURI, resource: &'static str) -> Result<PackURI> {
     copy.try_reserve_exact(uri.as_str().len())
         .map_err(|source| allocation(resource, source))?;
     copy.push_str(uri.as_str());
-    PackURI::new(copy).map_err(invalid)
+    PackURI::new(copy).map_err(Error::Uri)
 }

@@ -1091,7 +1091,7 @@ impl Package {
     ///
     /// Returns an error when the source changed or the name is invalid.
     pub fn part_xml(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>> {
-        let uri = PackURI::new(name.to_owned()).map_err(Error::Invalid)?;
+        let uri = PackURI::new(name.to_owned()).map_err(Error::Uri)?;
         self.effective_part_xml(&uri)
     }
 
@@ -1234,7 +1234,7 @@ impl Package {
         relationship_id: &str,
     ) -> Result<Option<Arc<Vec<u8>>>> {
         let source = match source_part {
-            Some(name) => PackURI::new(name.to_owned()).map_err(Error::Invalid)?,
+            Some(name) => PackURI::new(name.to_owned()).map_err(Error::Uri)?,
             None => self.main_part_name()?,
         };
         let target = {

@@ -178,7 +178,7 @@ fn rewrite_slide_xml(
     rewrite: impl FnOnce(String) -> String,
 ) -> Result<()> {
     let part_name =
-        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Invalid)?;
+        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Uri)?;
     let xml = std::str::from_utf8(package.opc.get_part(&part_name)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .to_owned();
@@ -230,7 +230,7 @@ fn add_malformed_slide_tail(package: &mut Package, index: usize) -> Result<()> {
 }
 
 fn replace_notes_slide_root(package: &mut Package) -> Result<()> {
-    let notes = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Invalid)?;
+    let notes = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc)
         .get_part_mut(&notes)?
         .set_blob(
@@ -254,7 +254,7 @@ fn rewrite_presentation_xml(
     package: &mut Package,
     rewrite: impl FnOnce(String) -> String,
 ) -> Result<()> {
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let xml = std::str::from_utf8(package.opc.get_part(&presentation)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .to_owned();
@@ -438,9 +438,9 @@ fn notes_capture_matrix_accepts_strict_mce_and_rejects_mixed_slide_conformance()
 #[test]
 fn notes_snapshot_proofs_fall_back_for_reordered_equal_length_sources() -> Result<()> {
     let mut package = opened_two_slide_package()?;
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
-    let first_slide = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Invalid)?;
-    let second_slide = PackURI::new("/ppt/slides/slide2.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
+    let first_slide = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
+    let second_slide = PackURI::new("/ppt/slides/slide2.xml").map_err(Error::Uri)?;
     let equal_length = package
         .opc
         .get_part(&first_slide)?
@@ -545,7 +545,7 @@ fn notes_capture_matrix_falls_back_when_notes_inventory_has_a_foreign_sld_id() -
 #[test]
 fn notes_capture_matrix_keeps_the_16m_notes_root_limit_distinct_from_the_64m_part_limit()
 -> Result<()> {
-    let slide = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Invalid)?;
+    let slide = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
 
     // Root classification preserves the typed byte-limit refusal across
     // dialect retries. The raw payload is still below the broader
@@ -621,7 +621,7 @@ fn capture_projection_preserves_relationship_and_part_identity_error_order() -> 
     // The catalog permits a missing edge until contextual resolution. The
     // well-formed relationship failure remains observable at that boundary.
     let mut missing = opened_plain_slides_package(2)?;
-    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let relationship_id = crate::parts::PresentationPart::from_package(&missing.opc)?
         .slide_references()?[1]
         .relationship_id()
@@ -1023,7 +1023,7 @@ fn cross_slide_copy_preserves_noncanonical_destination_members_and_live_inverse(
     let copied_relationships = plan.parts()[0]
         .target()
         .rels_uri()
-        .map_err(Error::Invalid)?
+        .map_err(Error::Uri)?
         .membername()
         .to_owned();
     let appended = [copied_part.clone(), copied_relationships.clone()];
@@ -1280,7 +1280,7 @@ fn cross_slide_copy_refuses_mixed_strict_and_transitional_packages_both_directio
 
     let mut mixed_strict_source =
         Package::from_reader(std::io::Cursor::new(strict_source.to_bytes()?))?;
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let mixed_xml = std::str::from_utf8(mixed_strict_source.opc.get_part(&presentation)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .replace(
@@ -1459,7 +1459,7 @@ fn make_package_strict(package: &mut Package) -> Result<()> {
     const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
     const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
 
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let notes_relationship = package
         .opc
         .get_part(&presentation)?
@@ -1489,7 +1489,7 @@ fn make_package_strict(package: &mut Package) -> Result<()> {
         "/ppt/theme/theme2.xml",
     ] {
         std::sync::Arc::make_mut(&mut package.opc)
-            .remove_part(&PackURI::new(name).map_err(Error::Invalid)?);
+            .remove_part(&PackURI::new(name).map_err(Error::Uri)?);
     }
 
     let root: Vec<_> = package
@@ -1799,7 +1799,7 @@ fn attach_copy_ole(package: &mut Package) -> Result<()> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let ole = PackURI::new("/ppt/embeddings/copy-source.bin").map_err(Error::Invalid)?;
+    let ole = PackURI::new("/ppt/embeddings/copy-source.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         ole.clone(),
         litchi_opc::constants::content_type::OFC_OLE_OBJECT.into(),
@@ -1901,7 +1901,7 @@ fn attach_copy_chart(package: &mut Package, xml: &[u8]) -> Result<PackURI> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let chart = PackURI::new("/ppt/charts/copy-proof.xml").map_err(Error::Invalid)?;
+    let chart = PackURI::new("/ppt/charts/copy-proof.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         chart.clone(),
         litchi_opc::constants::content_type::DML_CHART.into(),
@@ -1923,7 +1923,7 @@ fn add_group_connector_transfer_fixture(package: &mut Package) -> Result<()> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let image_name = PackURI::new("/ppt/media/group-transfer.png").map_err(Error::Invalid)?;
+    let image_name = PackURI::new("/ppt/media/group-transfer.png").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         image_name.clone(),
         "image/png".into(),
@@ -1957,13 +1957,12 @@ fn add_group_connector_transfer_fixture(package: &mut Package) -> Result<()> {
     ];
     for (part_name, content_type, _, _) in diagram_parts {
         std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
-            PackURI::new(part_name).map_err(Error::Invalid)?,
+            PackURI::new(part_name).map_err(Error::Uri)?,
             content_type.into(),
             format!(r#"<dgm:test xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" name="{part_name}"/>"#).into_bytes(),
         )))?;
     }
-    let ole_name =
-        PackURI::new("/ppt/embeddings/oleObject-transfer.bin").map_err(Error::Invalid)?;
+    let ole_name = PackURI::new("/ppt/embeddings/oleObject-transfer.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         ole_name.clone(),
         litchi_opc::constants::content_type::OFC_OLE_OBJECT.into(),
@@ -1974,7 +1973,7 @@ fn add_group_connector_transfer_fixture(package: &mut Package) -> Result<()> {
         .get_part_mut(&slide)?
         .relate_to(&target, litchi_opc::constants::relationship_type::IMAGE);
     for (part_name, _, relationship_type, relationship_id) in diagram_parts {
-        let part_name = PackURI::new(part_name).map_err(Error::Invalid)?;
+        let part_name = PackURI::new(part_name).map_err(Error::Uri)?;
         std::sync::Arc::make_mut(&mut package.opc)
             .get_part_mut(&slide)?
             .rels_mut()
@@ -2028,11 +2027,11 @@ fn slide_copy_plan_is_bounded_deterministic_and_non_publishing() -> Result<()> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let image = PackURI::new("/ppt/media/copy-source.png").map_err(Error::Invalid)?;
-    let chart1 = PackURI::new("/ppt/charts/chart1.xml").map_err(Error::Invalid)?;
-    let chart2 = PackURI::new("/ppt/charts/chart2.xml").map_err(Error::Invalid)?;
-    let chart_collision = PackURI::new("/ppt/charts/chart1-copy1.xml").map_err(Error::Invalid)?;
-    let workbook = PackURI::new("/ppt/embeddings/data1.xlsx").map_err(Error::Invalid)?;
+    let image = PackURI::new("/ppt/media/copy-source.png").map_err(Error::Uri)?;
+    let chart1 = PackURI::new("/ppt/charts/chart1.xml").map_err(Error::Uri)?;
+    let chart2 = PackURI::new("/ppt/charts/chart2.xml").map_err(Error::Uri)?;
+    let chart_collision = PackURI::new("/ppt/charts/chart1-copy1.xml").map_err(Error::Uri)?;
+    let workbook = PackURI::new("/ppt/embeddings/data1.xlsx").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         image.clone(),
         "image/png".into(),
@@ -2092,13 +2091,13 @@ fn slide_copy_plan_is_bounded_deterministic_and_non_publishing() -> Result<()> {
             "rIdExternal".into(),
             TargetMode::External,
         )?;
-    let vba = PackURI::new("/ppt/vbaProject.bin").map_err(Error::Invalid)?;
+    let vba = PackURI::new("/ppt/vbaProject.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         vba.clone(),
         litchi_opc::constants::content_type::OFC_VBA_PROJECT.into(),
         vec![0xD0, 0xCF, 0x11, 0xE0],
     )))?;
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc)
         .get_part_mut(&presentation)?
         .set_content_type(litchi_opc::constants::content_type::PML_PRES_MACRO_MAIN.into())?;
@@ -2158,8 +2157,8 @@ fn slide_copy_plan_refuses_cycles_and_unknown_internal_relationships() -> Result
     let slide = cyclic.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let first = PackURI::new("/ppt/charts/cycle1.xml").map_err(Error::Invalid)?;
-    let second = PackURI::new("/ppt/charts/cycle2.xml").map_err(Error::Invalid)?;
+    let first = PackURI::new("/ppt/charts/cycle1.xml").map_err(Error::Uri)?;
+    let second = PackURI::new("/ppt/charts/cycle2.xml").map_err(Error::Uri)?;
     for name in [&first, &second] {
         std::sync::Arc::make_mut(&mut cyclic.opc).try_add_part(Box::new(BlobPart::new(
             name.clone(),
@@ -2204,7 +2203,7 @@ fn slide_copy_plan_refuses_cycles_and_unknown_internal_relationships() -> Result
     let slide = unknown.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let payload = PackURI::new("/ppt/unknown/payload.bin").map_err(Error::Invalid)?;
+    let payload = PackURI::new("/ppt/unknown/payload.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut unknown.opc).try_add_part(Box::new(BlobPart::new(
         payload.clone(),
         "application/octet-stream".into(),
@@ -2328,7 +2327,7 @@ fn slide_copy_plan_refuses_global_tables_and_enforces_closure_limits() -> Result
     let slide = limited.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let image = PackURI::new("/ppt/media/limited.png").map_err(Error::Invalid)?;
+    let image = PackURI::new("/ppt/media/limited.png").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut limited.opc).try_add_part(Box::new(BlobPart::new(
         image.clone(),
         "image/png".into(),
@@ -2395,7 +2394,7 @@ fn slide_copy_plan_validates_owned_xml_and_external_topology() -> Result<()> {
     let slide = opaque_xml_media.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let svg = PackURI::new("/ppt/media/unmodeled.svg").map_err(Error::Invalid)?;
+    let svg = PackURI::new("/ppt/media/unmodeled.svg").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut opaque_xml_media.opc).try_add_part(Box::new(BlobPart::new(
         svg.clone(),
         "image/svg+XmL; charset=utf-8".into(),
@@ -2421,7 +2420,7 @@ fn slide_copy_plan_validates_owned_xml_and_external_topology() -> Result<()> {
     let slide = opaque_xml_package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let payload = PackURI::new("/ppt/embeddings/unmodeled.xml").map_err(Error::Invalid)?;
+    let payload = PackURI::new("/ppt/embeddings/unmodeled.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut opaque_xml_package.opc).try_add_part(Box::new(BlobPart::new(
         payload.clone(),
         "Application/XML; Charset=UTF-8".into(),
@@ -2491,7 +2490,7 @@ fn slide_copy_plan_reuses_only_a_registered_layout() -> Result<()> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let orphan = PackURI::new("/ppt/slideLayouts/orphan.xml").map_err(Error::Invalid)?;
+    let orphan = PackURI::new("/ppt/slideLayouts/orphan.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         orphan.clone(),
         litchi_opc::constants::content_type::PML_SLIDE_LAYOUT.into(),
@@ -2548,7 +2547,7 @@ fn slide_copy_plan_applies_atomically_rewrites_ownership_and_reopens() -> Result
         &mut authored,
         br#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#,
     )?;
-    let image = PackURI::new("/ppt/media/copy-proof.png").map_err(Error::Invalid)?;
+    let image = PackURI::new("/ppt/media/copy-proof.png").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut authored.opc).try_add_part(Box::new(BlobPart::new(
         image.clone(),
         "image/png".into(),
@@ -2572,7 +2571,7 @@ fn slide_copy_plan_applies_atomically_rewrites_ownership_and_reopens() -> Result
             "rIdExternal".into(),
             TargetMode::External,
         )?;
-    let unrelated = PackURI::new("/ppt/media/unrelated.bin").map_err(Error::Invalid)?;
+    let unrelated = PackURI::new("/ppt/media/unrelated.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut authored.opc).try_add_part(Box::new(BlobPart::new(
         unrelated.clone(),
         "application/octet-stream".into(),
@@ -2647,7 +2646,7 @@ fn slide_copy_plan_applies_atomically_rewrites_ownership_and_reopens() -> Result
 #[test]
 fn slide_copy_application_refuses_stale_complete_graph() -> Result<()> {
     let mut package = opened_plain_slide_package()?;
-    let unrelated = PackURI::new("/ppt/media/stale-proof.bin").map_err(Error::Invalid)?;
+    let unrelated = PackURI::new("/ppt/media/stale-proof.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         unrelated.clone(),
         "application/octet-stream".into(),
@@ -2690,7 +2689,7 @@ fn slide_copy_application_refuses_result_limit_and_nonempty_slide_id() -> Result
     ));
 
     let mut malformed = opened_plain_slide_package()?;
-    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let xml = std::str::from_utf8(malformed.opc.get_part(&presentation)?.blob())
         .map_err(|error| Error::Invalid(error.to_string()))?;
     let xml = xml
@@ -2838,7 +2837,7 @@ fn slide_removal_plan_removes_owned_parts_and_refuses_shared_owners() -> Result<
         let selected = package.opened_presentation()?.slides()[0]
             .part_name()
             .clone();
-        let target = PackURI::new(target_name).map_err(Error::Invalid)?;
+        let target = PackURI::new(target_name).map_err(Error::Uri)?;
         std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
             target.clone(),
             content_type.into(),
@@ -2918,7 +2917,7 @@ fn slide_removal_plan_removes_owned_parts_and_refuses_shared_owners() -> Result<
     let selected = arbitrary_owner.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let owner = PackURI::new("/ppt/customXml/removal-owner.bin").map_err(Error::Invalid)?;
+    let owner = PackURI::new("/ppt/customXml/removal-owner.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut arbitrary_owner.opc).try_add_part(Box::new(BlobPart::new(
         owner.clone(),
         "application/octet-stream".into(),
@@ -3001,8 +3000,7 @@ fn slide_removal_plan_removes_owned_parts_and_refuses_shared_owners() -> Result<
         .ok_or_else(|| Error::Invalid("test slide has no layout relationship".into()))?
         .r_id()
         .to_owned();
-    let hostile_layout =
-        PackURI::new("/ppt/media/not-a-layout-owner.xml").map_err(Error::Invalid)?;
+    let hostile_layout = PackURI::new("/ppt/media/not-a-layout-owner.xml").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut hostile.opc).try_add_part(Box::new(BlobPart::new(
         hostile_layout.clone(),
         litchi_opc::constants::content_type::PML_SLIDE_LAYOUT.into(),
@@ -3206,7 +3204,7 @@ fn slide_removal_plan_refuses_policy_surfaces_bounds_and_stale_graphs() -> Resul
     ));
 
     let mut stale = opened_plain_slides_package(2)?;
-    let unrelated = PackURI::new("/ppt/media/removal-stale.bin").map_err(Error::Invalid)?;
+    let unrelated = PackURI::new("/ppt/media/removal-stale.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut stale.opc).try_add_part(Box::new(BlobPart::new(
         unrelated.clone(),
         "application/octet-stream".into(),
@@ -3230,7 +3228,7 @@ fn slide_removal_plan_refuses_policy_surfaces_bounds_and_stale_graphs() -> Resul
         &snapshot.plan_slide_removal(0_usize)?.patch().to_bytes()?,
         Limits::default(),
     )?;
-    let new_owner = PackURI::new("/ppt/customXml/late-owner.bin").map_err(Error::Invalid)?;
+    let new_owner = PackURI::new("/ppt/customXml/late-owner.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut inbound_stale.opc).try_add_part(Box::new(BlobPart::new(
         new_owner.clone(),
         "application/octet-stream".into(),
@@ -3259,7 +3257,7 @@ fn slide_removal_plan_refuses_policy_surfaces_bounds_and_stale_graphs() -> Resul
     let legitimate = template_snapshot.plan_slide_removal(0_usize)?;
     let encoded = legitimate.patch().to_bytes()?;
     let inner = Patch::from_bytes(&encoded[80..], Limits::default())?;
-    let owner = PackURI::new("/ppt/customXml/forged-owner.bin").map_err(Error::Invalid)?;
+    let owner = PackURI::new("/ppt/customXml/forged-owner.bin").map_err(Error::Uri)?;
     let mut forged_target = opened_plain_slides_package(2)?;
     add_inbound_slide_owner(&mut forged_target, &selected, &owner)?;
     // The general patch now rejects surviving incoming owners too. Build the
@@ -3467,7 +3465,7 @@ fn stale_and_unsupported_raw_xml_fail_before_publication() -> Result<()> {
     assert_eq!(package.opc.get_part(&slide_name)?.blob(), changed);
 
     let mut package = opened_two_slide_package()?;
-    let main = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let main = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let xml = std::str::from_utf8(package.opc.get_part(&main)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .replacen("</p:sldIdLst>", "<p:ext/></p:sldIdLst>", 1)
@@ -4559,7 +4557,7 @@ fn disjoint_new_shape_and_modern_comment_changes_merge_automatically() -> Result
 }
 
 fn attach_signature_graph(package: &mut Package) -> Result<PackURI> {
-    let origin = PackURI::new("/_xmlsignatures/origin.sigs").map_err(Error::Invalid)?;
+    let origin = PackURI::new("/_xmlsignatures/origin.sigs").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         origin.clone(),
         litchi_opc::constants::content_type::OPC_DIGITAL_SIGNATURE_ORIGIN.into(),
@@ -4708,7 +4706,7 @@ fn committed_package_is_independent_of_later_source_drift() -> Result<()> {
     let committed = commit.snapshot().revision();
 
     // A resource the patch never names moves between commit and publication.
-    let drifted = PackURI::new("/docProps/drift.bin").map_err(Error::Invalid)?;
+    let drifted = PackURI::new("/docProps/drift.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new(
         drifted.clone(),
         "application/octet-stream".into(),
@@ -4768,8 +4766,8 @@ fn packages_equal_tracks_every_fingerprint_input() -> Result<()> {
     let slide = package.opened_presentation()?.slides()[0]
         .part_name()
         .clone();
-    let main = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
-    let added = PackURI::new("/docProps/extra.bin").map_err(Error::Invalid)?;
+    let main = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
+    let added = PackURI::new("/docProps/extra.bin").map_err(Error::Uri)?;
 
     let mutations: Vec<(
         &str,
@@ -4890,7 +4888,7 @@ fn mutation_corpus(base: &litchi_opc::OpcPackage) -> Result<Vec<(String, litchi_
         return Ok(vec![("base".to_owned(), base.clone())]);
     };
     let second = names.get(1).cloned().unwrap_or_else(|| first.clone());
-    let added = PackURI::new("/docProps/litchi-probe-extra.bin").map_err(Error::Invalid)?;
+    let added = PackURI::new("/docProps/litchi-probe-extra.bin").map_err(Error::Uri)?;
 
     let mut corpus = Vec::new();
     corpus.push(("base".to_owned(), base.clone()));
@@ -5196,8 +5194,8 @@ fn part_digest_memo_resident_bytes() -> Result<()> {
 #[test]
 fn a_mismatched_blob_arc_part_is_never_memoized() -> Result<()> {
     let package = opened_plain_slides_package(2)?;
-    let honest = PackURI::new("/docProps/litchi-probe-honest.bin").map_err(Error::Invalid)?;
-    let liar = PackURI::new("/docProps/litchi-probe-liar.bin").map_err(Error::Invalid)?;
+    let honest = PackURI::new("/docProps/litchi-probe-honest.bin").map_err(Error::Uri)?;
+    let liar = PackURI::new("/docProps/litchi-probe-liar.bin").map_err(Error::Uri)?;
 
     let mut with_honest = (*package.opc).clone();
     with_honest.try_add_part(Box::new(BlobPart::new(
@@ -5258,7 +5256,7 @@ fn a_mismatched_blob_arc_part_is_never_memoized() -> Result<()> {
 #[test]
 fn the_memo_retains_every_allocation_it_keys() -> Result<()> {
     let package = opened_plain_slides_package(4)?;
-    let probe = PackURI::new("/docProps/litchi-probe-aba.bin").map_err(Error::Invalid)?;
+    let probe = PackURI::new("/docProps/litchi-probe-aba.bin").map_err(Error::Uri)?;
     let mut opc = (*package.opc).clone();
     opc.try_add_part(Box::new(BlobPart::new(
         probe.clone(),
@@ -5688,7 +5686,7 @@ impl litchi_opc::Part for CopyingPart {
 
 /// Add a 64 KiB [`CopyingPart`] to `package`; returns its part name.
 fn with_copying_part(package: &mut Package) -> Result<PackURI> {
-    let name = PackURI::new("/custom/copying.bin").map_err(Error::Invalid)?;
+    let name = PackURI::new("/custom/copying.bin").map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(CopyingPart::new(
         name.clone(),
         vec![0x5a; 64 * 1024],

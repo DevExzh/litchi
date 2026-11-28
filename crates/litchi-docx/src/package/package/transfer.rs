@@ -321,7 +321,7 @@ fn available_transfer_name(
         .map_or((value, ""), |position| value.split_at(position));
     for index in 1..=u32::MAX {
         let candidate = PackURI::new(format!("{stem}-transfer{index}{extension}"))
-            .map_err(crate::Error::Invalid)?;
+            .map_err(crate::Error::Uri)?;
         if !reserved.contains(&candidate) {
             return Ok(candidate);
         }
@@ -453,7 +453,7 @@ pub(super) fn apply_transfer_graph(
         .clone();
     if insert {
         for planned in graph.parts.iter() {
-            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Invalid)?;
+            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Uri)?;
             let mut part = BlobPart::new_shared(
                 name,
                 planned.content_type.clone(),
@@ -486,7 +486,7 @@ pub(super) fn apply_transfer_graph(
             }
         }
         for planned in graph.parts.iter().rev() {
-            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Invalid)?;
+            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Uri)?;
             let part = package.get_part(&name).map_err(crate::Error::from)?;
             if part.content_type() != planned.content_type
                 || part.blob() != planned.blob.as_slice()
@@ -517,17 +517,17 @@ pub(super) fn apply_graph_change(
     let names = change
         .parts
         .iter()
-        .map(|part| PackURI::new(part.name.clone()).map_err(crate::Error::Invalid))
+        .map(|part| PackURI::new(part.name.clone()).map_err(crate::Error::Uri))
         .collect::<Result<Vec<_>, _>>()?;
     let replaced = change
         .replaced
         .iter()
-        .map(|part| PackURI::new(part.name.clone()).map_err(crate::Error::Invalid))
+        .map(|part| PackURI::new(part.name.clone()).map_err(crate::Error::Uri))
         .collect::<Result<Vec<_>, _>>()?;
     let owners = change
         .part_relationships
         .iter()
-        .map(|owned| PackURI::new(owned.part.clone()).map_err(crate::Error::Invalid))
+        .map(|owned| PackURI::new(owned.part.clone()).map_err(crate::Error::Uri))
         .collect::<Result<Vec<_>, _>>()?;
     // Preconditions, before any mutation.
     {

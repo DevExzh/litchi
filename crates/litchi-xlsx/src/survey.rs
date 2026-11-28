@@ -2054,7 +2054,7 @@ fn incoming_relationships(
         .map(|entry| entry.part_name.clone())
         .collect::<Vec<_>>();
     let mut values = Vec::new();
-    let package_source = PackURI::new("/").map_err(invalid)?;
+    let package_source = PackURI::new("/").map_err(Error::Uri)?;
     for relationship in package.rels().iter() {
         if relationship.is_external() {
             continue;
