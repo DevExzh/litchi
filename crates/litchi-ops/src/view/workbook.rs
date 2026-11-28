@@ -193,11 +193,15 @@ impl<'a> WorkbookView<'a> {
             return xls.write_text_to(output, options);
         }
         let mut writer = SequentialTextWriter::new(output, options);
+        let mut cells_seen = 0_u64;
         let worksheets = self.worksheets_iter();
         for worksheet in worksheets {
             let worksheet = worksheet.map_err(|error| writer.document_error(error))?;
             for row in litchi_core::sheet::Worksheet::rows(&worksheet) {
                 let row = row.map_err(|error| writer.document_error(error))?;
+                let row_cells = u64::try_from(row.len()).unwrap_or(u64::MAX);
+                cells_seen = cells_seen.saturating_add(row_cells);
+                writer.check_cells::<crate::Error>(cells_seen, options.max_cells())?;
                 let mut text = String::new();
                 for (index, value) in row.iter().enumerate() {
                     if index != 0 {

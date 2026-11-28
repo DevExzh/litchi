@@ -9,6 +9,10 @@ use litchi_core::FileFormat;
 use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
 use std::io::Write;
 
+#[allow(
+    dead_code,
+    reason = "some feature sets have no eager fallback after native sinks are enabled"
+)]
 fn write_text_value<W: Write + ?Sized>(
     output: &mut W,
     options: TextOutputOptions<'_>,
@@ -110,6 +114,15 @@ impl File {
         }
 
         if self.family() == Some(Family::Other) {
+            #[cfg(odf_objects)]
+            if let Self::Odg(handle)
+            | Self::Odc(handle)
+            | Self::Odi(handle)
+            | Self::Odb(handle)
+            | Self::Odf(handle) = self
+            {
+                return handle.write_text_to(output, options);
+            }
             let mut writer = SequentialTextWriter::new(output, options);
             let text = self.text().map_err(|error| writer.document_error(error))?;
             writer.write_object(litchi_core::TextObjectKind::Paragraph, &text)?;

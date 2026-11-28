@@ -501,6 +501,16 @@ impl<'a, 'output, W: Write + ?Sized> SequentialTextWriter<'a, 'output, W> {
         }
     }
 
+    /// Check a caller-owned worksheet-cell work counter before traversing
+    /// another cell. Format adapters use this to keep a workbook-wide budget
+    /// when their native row iterators do not expose the XLS-specific sink.
+    pub fn check_cells<E>(&self, observed: u64, limit: u64) -> Result<(), TextOutputError<E>> {
+        if observed > limit {
+            return Err(self.limit_error(TextOutputLimitKind::Cells, observed, limit));
+        }
+        Ok(())
+    }
+
     /// Finish the conversion and return exact progress.
     #[must_use]
     pub const fn finish(self) -> TextOutputReport {
