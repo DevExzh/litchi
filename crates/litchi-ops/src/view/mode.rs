@@ -1,13 +1,7 @@
 //! View modes and their options.
 //!
-//! File rendering methods take a [`Mode`]. Internal [`Options`] retain the
-//! adapter controls pending typed public option integration.
-
-// Internal option parsing is used by adapter tests until public options land.
-#![cfg_attr(
-    not(test),
-    allow(dead_code, reason = "typed public view options remain pending")
-)]
+//! File rendering methods take a [`Mode`] and, through their `_with`
+//! forms, bounded [`Options`].
 
 use litchi_core::selector::{CellRange, column_number};
 
@@ -111,11 +105,48 @@ impl Mode {
     }
 }
 
-/// Options of a view (OfficeCLI's `--start`, `--end`, `--max-lines`,
-/// `--cols`, `--range`).
+/// The bounds of a rendered view: which lines it shows, how many, and for
+/// a workbook which columns or which rectangle of one sheet (OfficeCLI's
+/// `--start`, `--end`, `--max-lines`, `--cols` and `--range`).
+///
+/// [`Options::default`] shows everything. Build bounded options with
+/// [`Options::builder`], which validates them; [`File::view_with`],
+/// [`File::view_json_with`] and [`File::view_to_with`] take them.
+///
+/// Lines count as each format's text view counts them: paragraphs and
+/// blocks for documents, slides for presentations (the annotated and
+/// outline views count their own records), and row records per sheet for
+/// workbooks. Columns and ranges select worksheet cells, so a document or
+/// presentation view refuses them with
+/// [`Code::InvalidArgument`]. A format whose renderer takes no options
+/// refuses any bounded options with [`Code::UnsupportedCapability`]
+/// rather than ignoring them.
+///
+/// ```
+/// use litchi_ops::view::{Column, Options, SheetRange};
+///
+/// # fn main() -> litchi_ops::Result<()> {
+/// let page = Options::builder().start(11).end(20).build()?;
+/// assert_eq!((page.start(), page.end()), (Some(11), Some(20)));
+///
+/// let cells = Options::builder()
+///     .columns([Column::from_letters("A")?, Column::from_letters("C")?])
+///     .range(SheetRange::parse("Sheet1!A1:C10")?)
+///     .max_lines(5)
+///     .build()?;
+/// assert_eq!(cells.columns().map(<[Column]>::len), Some(2));
+///
+/// // An empty page is refused.
+/// assert!(Options::builder().start(5).end(4).build().is_err());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// [`File::view_with`]: crate::File::view_with
+/// [`File::view_json_with`]: crate::File::view_json_with
+/// [`File::view_to_with`]: crate::File::view_to_with
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub(crate) struct Options {
+pub struct Options {
     /// The first line (1-based) a text or annotated view shows; for a
     /// workbook, counted in row records per sheet.
     pub(crate) start: Option<u32>,
@@ -123,18 +154,73 @@ pub(crate) struct Options {
     pub(crate) end: Option<u32>,
     /// The most lines (workbook rows) the view shows in all.
     pub(crate) max_lines: Option<u32>,
-    /// Workbooks: only these zero-based columns, ascending.
-    pub(crate) columns: Option<Vec<u32>>,
+    /// Workbooks: only these columns, ascending.
+    pub(crate) columns: Option<Vec<Column>>,
     /// Workbooks: only this rectangle of one sheet (text view).
     pub(crate) range: Option<SheetRange>,
 }
 
 impl Options {
+    /// A builder of bounded options.
+    #[must_use]
+    pub fn builder() -> OptionsBuilder {
+        OptionsBuilder::default()
+    }
+
+    /// The first line shown (1-based), if bounded.
+    #[must_use]
+    pub const fn start(&self) -> Option<u32> {
+        self.start
+    }
+
+    /// The last line shown (1-based, inclusive), if bounded.
+    #[must_use]
+    pub const fn end(&self) -> Option<u32> {
+        self.end
+    }
+
+    /// The most lines shown in all, if bounded.
+    #[must_use]
+    pub const fn max_lines(&self) -> Option<u32> {
+        self.max_lines
+    }
+
+    /// The worksheet columns shown, ascending, if selected.
+    #[must_use]
+    pub fn columns(&self) -> Option<&[Column]> {
+        self.columns.as_deref()
+    }
+
+    /// The worksheet rectangle shown, if selected.
+    #[must_use]
+    pub const fn range(&self) -> Option<&SheetRange> {
+        self.range.as_ref()
+    }
+
+    /// Whether the options bound nothing.
+    #[must_use]
+    pub fn is_unbounded(&self) -> bool {
+        *self == Self::default()
+    }
+
     /// Whether a workbook view shows the zero-based `column`.
     pub(crate) fn shows_column(&self, column: u32) -> bool {
         self.columns
             .as_ref()
-            .is_none_or(|columns| columns.binary_search(&column).is_ok())
+            .is_none_or(|columns| columns.binary_search(&Column(column)).is_ok())
+    }
+
+    /// Refuse bounded options for a renderer that takes none.
+    pub(crate) fn require_unbounded(&self, format: litchi_core::FileFormat) -> Result<()> {
+        if self.is_unbounded() {
+            return Ok(());
+        }
+        Err(Error::new(
+            Code::UnsupportedCapability,
+            "this format's views do not take view options",
+        )
+        .with_format(format)
+        .with_suggestion("render the view with `Options::default()`"))
     }
 
     /// Workbooks: the columns of OfficeCLI's `--cols A,C`, as letters.
@@ -142,30 +228,159 @@ impl Options {
     /// # Errors
     ///
     /// `invalid_argument` for anything but column letters.
-    pub(crate) fn with_columns(mut self, letters: &str) -> Result<Self> {
+    #[cfg(test)]
+    pub(crate) fn with_columns(self, letters: &str) -> Result<Self> {
         let mut columns = Vec::new();
         for token in letters
             .split(',')
             .map(str::trim)
             .filter(|token| !token.is_empty())
         {
-            let number = column_number(token).ok_or_else(|| {
-                Error::new(Code::InvalidArgument, "invalid worksheet column")
-                    .with_suggestion("list column letters, e.g. A,C,AB")
-            })?;
-            columns.push(number - 1);
+            columns.push(Column::from_letters(token)?);
         }
-        columns.sort_unstable();
-        columns.dedup();
-        self.columns = Some(columns);
-        Ok(self)
+        let mut builder = OptionsBuilder::default().columns(columns);
+        builder.start = self.start;
+        builder.end = self.end;
+        builder.max_lines = self.max_lines;
+        builder.range = self.range;
+        builder.build()
+    }
+}
+
+/// The builder [`Options::builder`] returns; [`Self::build`] validates the
+/// bounds together.
+#[derive(Debug, Clone, Default)]
+#[must_use]
+pub struct OptionsBuilder {
+    start: Option<u32>,
+    end: Option<u32>,
+    max_lines: Option<u32>,
+    columns: Option<Vec<Column>>,
+    range: Option<SheetRange>,
+}
+
+impl OptionsBuilder {
+    /// Show lines from `start` on (1-based).
+    pub const fn start(mut self, start: u32) -> Self {
+        self.start = Some(start);
+        self
+    }
+
+    /// Show lines through `end` (1-based, inclusive).
+    pub const fn end(mut self, end: u32) -> Self {
+        self.end = Some(end);
+        self
+    }
+
+    /// Show at most `max_lines` lines in all.
+    pub const fn max_lines(mut self, max_lines: u32) -> Self {
+        self.max_lines = Some(max_lines);
+        self
+    }
+
+    /// Workbooks: show only these columns.
+    pub fn columns(mut self, columns: impl IntoIterator<Item = Column>) -> Self {
+        self.columns = Some(columns.into_iter().collect());
+        self
+    }
+
+    /// Workbooks: show only this rectangle of one sheet.
+    pub fn range(mut self, range: SheetRange) -> Self {
+        self.range = Some(range);
+        self
+    }
+
+    /// The validated options.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArgument`] when `start`, `end` or `max_lines` is zero,
+    /// when `end` comes before `start`, or when the column selection is
+    /// empty.
+    pub fn build(self) -> Result<Options> {
+        let invalid = |message: &'static str| Err(Error::new(Code::InvalidArgument, message));
+        if self.start == Some(0) || self.end == Some(0) {
+            return invalid("view lines are counted from 1");
+        }
+        if self.max_lines == Some(0) {
+            return invalid("a view must show at least one line");
+        }
+        if let (Some(start), Some(end)) = (self.start, self.end)
+            && end < start
+        {
+            return invalid("the last view line comes before the first");
+        }
+        let columns = match self.columns {
+            Some(mut columns) => {
+                if columns.is_empty() {
+                    return invalid("a column selection must name at least one column");
+                }
+                columns.sort_unstable();
+                columns.dedup();
+                Some(columns)
+            },
+            None => None,
+        };
+        Ok(Options {
+            start: self.start,
+            end: self.end,
+            max_lines: self.max_lines,
+            columns,
+            range: self.range,
+        })
+    }
+}
+
+/// One worksheet column, zero-based (`A` is index 0), within the largest
+/// grid the supported formats address (`XFD`, index 16383).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Column(u32);
+
+impl Column {
+    /// The last column index of the grid (`XFD`).
+    pub const MAX_INDEX: u32 = 16_383;
+
+    /// The column at zero-based `index`.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::OutOfRange`] past [`Self::MAX_INDEX`].
+    pub fn from_index(index: u32) -> Result<Self> {
+        if index > Self::MAX_INDEX {
+            return Err(Error::new(
+                Code::OutOfRange,
+                "the worksheet column is past the last column, XFD",
+            ));
+        }
+        Ok(Self(index))
+    }
+
+    /// The column named by `letters` (`A`, `ab`), ASCII case-insensitively.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArgument`] for anything but column letters within
+    /// `XFD`.
+    pub fn from_letters(letters: &str) -> Result<Self> {
+        column_number(letters.trim())
+            .map(|number| Self(number - 1))
+            .ok_or_else(|| {
+                Error::new(Code::InvalidArgument, "invalid worksheet column")
+                    .with_suggestion("name a column with letters, e.g. A, C or AB")
+            })
+    }
+
+    /// The zero-based index.
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        self.0
     }
 }
 
 /// A rectangle of one sheet (`Sheet1!A1:C10`, `/Sheet1/A1:C10`,
 /// `Sheet1!B5`), with zero-based inclusive corners in normal order.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct SheetRange {
+pub struct SheetRange {
     /// The sheet, matched without regard to case.
     pub(crate) sheet: String,
     /// The first `(column, row)`.
@@ -181,12 +396,35 @@ impl std::fmt::Debug for SheetRange {
 }
 
 impl SheetRange {
-    /// Parses OfficeCLI's `--range` forms.
+    /// The rectangle `cells` of the sheet named `sheet`, its corners put
+    /// in normal order.
     ///
     /// # Errors
     ///
-    /// `invalid_argument` for any other text.
-    pub(crate) fn parse(text: &str) -> Result<Self> {
+    /// [`Code::InvalidArgument`] for an empty sheet name.
+    pub fn new(sheet: impl Into<String>, cells: CellRange) -> Result<Self> {
+        let sheet = sheet.into();
+        if sheet.is_empty() {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "a worksheet range names its sheet",
+            ));
+        }
+        let (start, end) = (cells.start(), cells.end());
+        Ok(Self {
+            sheet,
+            first: (start.column().min(end.column()), start.row().min(end.row())),
+            last: (start.column().max(end.column()), start.row().max(end.row())),
+        })
+    }
+
+    /// Parses OfficeCLI's `--range` forms: `Sheet1!A1:C10`,
+    /// `'My Data'!B5` and `/Sheet1/A1:C10`.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArgument`] for any other text.
+    pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
         let parts = match text.strip_prefix('/') {
             Some(rest) => rest.split_once('/'),
@@ -194,20 +432,30 @@ impl SheetRange {
         };
         let parsed = parts.and_then(|(sheet, cells)| {
             let sheet = sheet.trim_matches('\'');
-            let range = CellRange::parse(cells)?;
-            (!sheet.is_empty()).then(|| {
-                let (start, end) = (range.start(), range.end());
-                Self {
-                    sheet: sheet.to_owned(),
-                    first: (start.column().min(end.column()), start.row().min(end.row())),
-                    last: (start.column().max(end.column()), start.row().max(end.row())),
-                }
-            })
+            Self::new(sheet, CellRange::parse(cells)?).ok()
         });
         parsed.ok_or_else(|| {
             Error::new(Code::InvalidArgument, "invalid worksheet range")
                 .with_suggestion("write Sheet1!A1:C10, /Sheet1/A1:C10 or one cell, Sheet1!B5")
         })
+    }
+
+    /// The sheet the rectangle belongs to.
+    #[must_use]
+    pub fn sheet(&self) -> &str {
+        &self.sheet
+    }
+
+    /// The top-left corner, zero-based `(column, row)`.
+    #[must_use]
+    pub const fn first(&self) -> (u32, u32) {
+        self.first
+    }
+
+    /// The bottom-right corner, zero-based `(column, row)`, inclusive.
+    #[must_use]
+    pub const fn last(&self) -> (u32, u32) {
+        self.last
     }
 }
 
@@ -241,8 +489,47 @@ mod tests {
             Code::InvalidArgument
         );
         let options = Options::default().with_columns("c, A,C").expect("letters");
-        assert_eq!(options.columns, Some(vec![0, 2]));
+        assert_eq!(
+            options
+                .columns()
+                .map(|columns| columns.iter().map(|c| c.index()).collect()),
+            Some(vec![0, 2])
+        );
         assert!(options.shows_column(2) && !options.shows_column(1));
         assert!(Options::default().with_columns("A,1").is_err());
+    }
+
+    #[test]
+    fn the_builder_validates_its_bounds() {
+        let invalid = |builder: super::OptionsBuilder| builder.build().unwrap_err().code();
+        assert_eq!(invalid(Options::builder().start(0)), Code::InvalidArgument);
+        assert_eq!(invalid(Options::builder().end(0)), Code::InvalidArgument);
+        assert_eq!(
+            invalid(Options::builder().max_lines(0)),
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            invalid(Options::builder().start(3).end(2)),
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            invalid(Options::builder().columns(Vec::new())),
+            Code::InvalidArgument
+        );
+        let single = Options::builder().start(2).end(2).build().unwrap();
+        assert_eq!((single.start(), single.end()), (Some(2), Some(2)));
+        assert!(!single.is_unbounded());
+        assert!(Options::builder().build().unwrap().is_unbounded());
+        assert_eq!(
+            super::Column::from_index(16_384).unwrap_err().code(),
+            Code::OutOfRange
+        );
+        assert_eq!(super::Column::from_letters("ab").unwrap().index(), 27);
+        assert_eq!(
+            SheetRange::new("", litchi_core::selector::CellRange::parse("A1").unwrap())
+                .unwrap_err()
+                .code(),
+            Code::InvalidArgument
+        );
     }
 }

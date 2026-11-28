@@ -33,8 +33,8 @@ pub use presentation::PresentationView;
 #[cfg(workbook_view)]
 pub use workbook::WorkbookView;
 
-/// Unified document rendering mode.
-pub use mode::Mode;
+/// Unified document rendering mode and the bounds of a rendered view.
+pub use mode::{Column, Mode, Options, OptionsBuilder, SheetRange};
 
 mod json;
 pub use json::Json;
