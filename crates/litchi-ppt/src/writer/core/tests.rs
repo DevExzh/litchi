@@ -313,6 +313,28 @@ fn native_group_children_round_trip_with_distinct_ids() {
 }
 
 #[test]
+fn independent_main_masters_are_persisted_and_reopened() {
+    let mut writer = Builder::new();
+    let second = writer.add_master().unwrap();
+    let first_slide = writer.add_slide().unwrap();
+    let second_slide = writer.add_slide().unwrap();
+    writer.set_slide_master(first_slide, 0).unwrap();
+    writer.set_slide_master(second_slide, second).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    assert_eq!(presentation.masters().unwrap().masters().count(), 2);
+    let structure = presentation.document_structure().unwrap();
+    let master_ids: Vec<_> = structure
+        .masters()
+        .iter()
+        .map(|master| master.master_id())
+        .collect();
+    assert_eq!(master_ids, vec![0x8000_0000, 0x8000_0001]);
+}
+
+#[test]
 fn test_add_arrow_line() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

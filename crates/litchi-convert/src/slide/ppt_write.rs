@@ -54,6 +54,9 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         fonts: HashMap::new(),
         pictures: HashMap::new(),
     };
+    for _ in 1..deck.masters.len() {
+        writer.builder.add_master().map_err(write_error)?;
+    }
     writer.write()?;
     let Writer { mut builder, .. } = writer;
     let package = builder
@@ -175,6 +178,9 @@ impl Writer<'_, '_, '_> {
         let mut flattened_masters = false;
         for (index, slide) in deck.slides.iter().enumerate() {
             let number = self.builder.add_slide().map_err(write_error)?;
+            self.builder
+                .set_slide_master(index, slide.master)
+                .map_err(write_error)?;
             let location = Location::Slide { slide: index };
             let mut output_shape_index = 0usize;
             // The background, then the layout and master decorations.

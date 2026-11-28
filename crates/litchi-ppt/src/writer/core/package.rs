@@ -2,7 +2,6 @@
 
 use super::super::escher::{
     ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
-    create_dgg_container,
 };
 use super::super::master_drawing::build_master_ppdrawing;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
@@ -367,8 +366,10 @@ impl Builder {
 
         let doc_persist_id = persist_builder.allocate_id();
         persist_builder.set_offset(doc_persist_id, 0);
-        // Allocate persist ID for MainMaster
-        let master_persist_id = persist_builder.allocate_id();
+        let master_count = self.master_count.max(1);
+        let master_persist_ids: Vec<u32> = (0..master_count)
+            .map(|_| persist_builder.allocate_id())
+            .collect();
         let vba_persist_id = self
             .vba_project
             .as_ref()
@@ -399,10 +400,15 @@ impl Builder {
             .collect();
         // Build DggContainer with BStore if pictures are present
         let dgg = if self.blip_store.is_empty() {
-            create_dgg_container(master_shapes, &slide_shape_counts)?
+            super::super::escher::create_dgg_container_with_masters(
+                master_count,
+                master_shapes,
+                &slide_shape_counts,
+            )?
         } else {
             let bstore = self.blip_store.store().map_err(WriteError::Io)?;
-            super::super::escher::create_dgg_container_with_blips(
+            super::super::escher::create_dgg_container_with_masters_and_blips(
+                master_count,
                 master_shapes,
                 &slide_shape_counts,
                 &bstore,
@@ -412,7 +418,11 @@ impl Builder {
         doc_container.write_child(&pp_dgg);
 
         // 2.3.1) SlideListWithText for masters (instance=1)
-        let master_entries = vec![(master_persist_id, 0x8000_0000u32)];
+        let master_entries: Vec<_> = master_persist_ids
+            .iter()
+            .enumerate()
+            .map(|(index, persist_id)| (*persist_id, 0x8000_0000u32.saturating_add(index as u32)))
+            .collect();
         let slwt_master = create_slide_list_with_text_master(&master_entries)?;
         doc_container.write_child(&slwt_master);
 
@@ -497,20 +507,23 @@ impl Builder {
         let doc_bytes = doc_container.build()?;
         ppt_stream.extend_from_slice(&doc_bytes);
 
-        // Then write MainMaster and slides as top-level records
-        // MainMaster using dynamically built PPDrawing (includes all placeholders)
-        let master_ppdrawing = build_master_ppdrawing();
-        let mut master_container = create_main_master_container(&master_ppdrawing)?;
-        if let Some(value) = &header_footers.main_master {
-            append_child_to_built_container(&mut master_container, value)?;
+        // Then write MainMaster records and slides as top-level records.
+        for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
+            let master_ppdrawing = build_master_ppdrawing();
+            let mut master_container = create_main_master_container(&master_ppdrawing)?;
+            if master_index == 0 {
+                if let Some(value) = &header_footers.main_master {
+                    append_child_to_built_container(&mut master_container, value)?;
+                }
+            }
+            let master_offset = stream_offset(&ppt_stream)?;
+            persist_builder.set_offset(*persist_id, master_offset);
+            ppt_stream.extend_from_slice(&master_container);
         }
-        let master_offset = stream_offset(&ppt_stream)?;
-        persist_builder.set_offset(master_persist_id, master_offset);
-        ppt_stream.extend_from_slice(&master_container);
 
         // Slides
         for (i, slide) in self.slides.iter().enumerate() {
-            let drawing_id = wire_index(i + 2)?; // 1 reserved for master
+            let drawing_id = wire_index(master_count + i + 1)?;
             let slide_identifier = wire_index(256 + i)?;
 
             // Build the Slide container in place: its children are appended
@@ -522,7 +535,8 @@ impl Builder {
                 let mut atom_data = Vec::with_capacity(24);
                 atom_data.extend_from_slice(&(SlideLayoutType::Blank as u32).to_le_bytes());
                 atom_data.extend_from_slice(&[0u8; 8]); // rgPlaceholderTypes
-                atom_data.extend_from_slice(&0x8000_0000u32.to_le_bytes()); // masterIdRef
+                let master_id = 0x8000_0000u32.saturating_add(slide.master_index as u32);
+                atom_data.extend_from_slice(&master_id.to_le_bytes());
                 let notes_id_ref = if notes_persist_ids[i].is_some() {
                     slide_identifier
                 } else {
@@ -632,7 +646,7 @@ impl Builder {
                 } else {
                     continue;
                 };
-                let notes_drawing_id = wire_index(self.slides.len() + 2 + i)?;
+                let notes_drawing_id = wire_index(master_count + self.slides.len() + 1 + i)?;
                 let notes_builder = NotesContainerBuilder::new(notes_page, notes_drawing_id);
                 let notes_bytes = notes_builder.build().map_err(std::io::Error::other)?;
                 ppt_stream.extend_from_slice(&notes_bytes);

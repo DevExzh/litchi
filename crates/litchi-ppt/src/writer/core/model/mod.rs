@@ -304,6 +304,8 @@ impl Default for ShapeProperties {
 /// Represents a slide
 #[derive(Debug, Clone)]
 pub(super) struct WritableSlide {
+    /// Index of the main master this slide follows.
+    pub(super) master_index: usize,
     /// Shapes on this slide
     pub(super) shapes: Vec<WritableShape>,
     /// Native nested OfficeArt groups.
@@ -370,6 +372,9 @@ fn group_shape_count(group: &WritableGroup) -> u32 {
 pub struct Builder {
     /// Slides in the presentation
     pub(super) slides: Vec<WritableSlide>,
+    /// Number of typed main-master drafts. The writer always keeps one
+    /// default master for compatibility with existing callers.
+    pub(super) master_count: usize,
     /// Presentation properties for the `\x05SummaryInformation` and
     /// `\x05DocumentSummaryInformation` streams; the fixed blank streams are
     /// written while empty.

@@ -61,6 +61,7 @@ impl Builder {
     pub fn with_dimensions(width: i32, height: i32) -> Self {
         Self {
             slides: Vec::new(),
+            master_count: 1,
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -311,6 +312,7 @@ impl Builder {
     pub fn add_slide(&mut self) -> Result<usize, WriteError> {
         let index = self.slides.len();
         self.slides.push(WritableSlide {
+            master_index: 0,
             shapes: Vec::new(),
             groups: Vec::new(),
             tables: Vec::new(),
@@ -323,6 +325,31 @@ impl Builder {
             header_footer: None,
         });
         Ok(index)
+    }
+
+    /// Add an independent main-master draft and return its zero-based handle.
+    pub fn add_master(&mut self) -> Result<usize, WriteError> {
+        let index = self.master_count;
+        self.master_count = self
+            .master_count
+            .checked_add(1)
+            .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
+        Ok(index)
+    }
+
+    /// Attach a slide to one of the typed main-master drafts.
+    pub fn set_slide_master(&mut self, slide: usize, master: usize) -> Result<(), WriteError> {
+        if master >= self.master_count {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.master_index = master;
+        Ok(())
     }
 
     /// Delete a slide

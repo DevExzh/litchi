@@ -14,23 +14,39 @@ use super::wire::EscherBuilder;
 use crate::writer::records::InPlaceRecord;
 
 /// Creates the file-level `DggContainer` without a BLIP store.
+#[cfg(test)]
 pub(crate) fn create_dgg_container(
     master_shapes: u32,
     slide_shape_counts: &[u32],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shapes, slide_shape_counts, None)
+    create_dgg_container_with_masters(1, master_shapes, slide_shape_counts)
+}
+
+pub(crate) fn create_dgg_container_with_masters(
+    master_count: usize,
+    master_shapes: u32,
+    slide_shape_counts: &[u32],
+) -> Result<Vec<u8>, Error> {
+    build_dgg_container(master_count, master_shapes, slide_shape_counts, None)
 }
 
 /// Creates the file-level `DggContainer` with an already-encoded BLIP store.
-pub(crate) fn create_dgg_container_with_blips(
+pub(crate) fn create_dgg_container_with_masters_and_blips(
+    master_count: usize,
     master_shapes: u32,
     slide_shape_counts: &[u32],
     bstore_blob: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shapes, slide_shape_counts, Some(bstore_blob))
+    build_dgg_container(
+        master_count,
+        master_shapes,
+        slide_shape_counts,
+        Some(bstore_blob),
+    )
 }
 
 fn build_dgg_container(
+    master_count: usize,
     master_shapes: u32,
     slide_shape_counts: &[u32],
     bstore_blob: Option<&[u8]>,
@@ -43,14 +59,22 @@ fn build_dgg_container(
             "slide count exceeds the Escher drawing-group limit",
         )
     })?;
-    let drawing_count = slide_count + 1;
+    let master_count = u32::try_from(master_count).map_err(|_err| {
+        Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "master count exceeds the Escher limit",
+        )
+    })?;
+    let drawing_count = slide_count + master_count;
     let total_slide_shapes: u32 = slide_shape_counts.iter().sum();
-    let csp_saved = master_shapes + total_slide_shapes;
+    let csp_saved = master_shapes.saturating_mul(master_count) + total_slide_shapes;
 
     let num_clusters = std::cmp::max(3, drawing_count);
     let cidcl = num_clusters + 1;
     let max_slide_shapes = slide_shape_counts.iter().max().copied().unwrap_or(2);
-    let spid_max = if drawing_count == 1 && master_shapes == ppt_prop_value::POI_MASTER_SHAPE_COUNT
+    let spid_max = if drawing_count == 1
+        && master_count == 1
+        && master_shapes == ppt_prop_value::POI_MASTER_SHAPE_COUNT
     {
         ppt_prop_value::POI_SPID_MAX
     } else {
@@ -69,10 +93,10 @@ fn build_dgg_container(
         .as_bytes(),
     );
     for dg_id in 1..=drawing_count {
-        let cspid_cur = if dg_id == 1 {
+        let cspid_cur = if dg_id <= master_count {
             master_shapes + 1
         } else {
-            let slide_idx = (dg_id - 2) as usize;
+            let slide_idx = (dg_id - master_count - 1) as usize;
             slide_shape_counts.get(slide_idx).copied().unwrap_or(2) + 1
         };
         dgg_data.extend_from_slice(FileIdCluster::new(dg_id, cspid_cur).as_bytes());
