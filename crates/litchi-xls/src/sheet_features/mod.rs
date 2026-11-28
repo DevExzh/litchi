@@ -6,7 +6,7 @@
 //! without decoding its cells: the records after the cell table, the
 //! page-break records before it, the drawing group for pictures, and the
 //! globals' `_FilterDatabase` name for the auto-filter range.
-//! [`edit`](crate::sheet_features::edit) changes them at the record level: every record it does not edit
+//! [`edit`] changes them at the record level: every record it does not edit
 //! keeps its bytes.
 //!
 //! ```

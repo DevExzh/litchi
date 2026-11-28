@@ -6,8 +6,8 @@
 //! [`crate::raw::encode`] explicitly.
 //!
 //! Drafts reached from the builder live here without a prefix:
-//! [`Chart`](crate::builder::Chart) is a standalone Graph chart draft that
-//! [`Builder::add_chart`](crate::builder::Builder::add_chart) places on a
+//! [`Chart`] is a standalone Graph chart draft that
+//! [`Builder::add_chart`] places on a
 //! slide.
 
 pub use crate::writer::Builder;

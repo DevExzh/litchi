@@ -25,11 +25,11 @@
 //! [`crate::Package::edit`] verbs (`set_shape_text`, `set_shape_texts`,
 //! `set_notes_text`, `set_run_format`, …), which drive this module. It keeps
 //! public the vocabulary those verbs take
-//! ([`Target`](crate::text_edit::Target),
-//! [`RunFormat`](crate::text_edit::RunFormat)), the read views
-//! ([`TextRuns`](crate::text_edit::TextRuns) and the source-backed
-//! [`SourceSnapshot`](crate::text_edit::SourceSnapshot) reader) and the typed
-//! [`Error`](crate::text_edit::Error)/[`Refusal`](crate::text_edit::Refusal).
+//! ([`Target`],
+//! [`RunFormat`]), the read views
+//! ([`TextRuns`] and the source-backed
+//! [`SourceSnapshot`] reader) and the typed
+//! [`Error`]/[`Refusal`].
 //!
 //! The source-backed same-length splice is a scoped family:
 //! [`Package::edit_text`](crate::Package::edit_text) returns a
