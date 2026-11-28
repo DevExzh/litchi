@@ -78,7 +78,7 @@ impl StageLedger {
     fn ensure(&self, additional: usize, property: &'static str) -> Result<()> {
         let observed = self.observed.saturating_add(additional);
         if observed > self.maximum {
-            return Err(staged_limit(observed, self.maximum).with_property(property));
+            return Err(staged_limit(observed, self.maximum).with_property_wire(property));
         }
         Ok(())
     }
@@ -107,7 +107,7 @@ impl ExpansionLedger {
     fn add(&mut self, additional: usize, property: &'static str) -> Result<()> {
         let observed = self.observed.saturating_add(additional);
         if observed > self.maximum {
-            return Err(expanded_limit(observed, self.maximum).with_property(property));
+            return Err(expanded_limit(observed, self.maximum).with_property_wire(property));
         }
         self.observed = observed;
         Ok(())
@@ -687,13 +687,13 @@ impl Xlsx {
         for (key, value) in node.props().iter() {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if !assigned.insert(index) {
                 return Err(error(
                     Code::InvalidArgument,
                     "a chart property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
@@ -742,7 +742,7 @@ impl Xlsx {
                         staged.add(value.len(), entry.spec.name)?;
                         if value.contains('\0') {
                             return Err(error(Code::InvalidValue, "the name contains NUL")
-                                .with_property("name"));
+                                .with_property_wire("name"));
                         }
                         name = Some(value);
                     },
@@ -782,7 +782,7 @@ impl Xlsx {
                 Code::InvalidArgument,
                 "a chart takes data or dataRange, not both",
             )
-            .with_property("dataRange"));
+            .with_property_wire("dataRange"));
         }
         // Admit the range shape and its minimum logical payload before
         // promotion or any worksheet cell is materialized.  The exact text
@@ -839,7 +839,7 @@ impl Xlsx {
                     Code::UnsupportedCapability,
                     "a series bound to a cell range is authored for category charts without dataRange",
                 )
-                .with_property(references[0].2)
+                .with_property_wire(references[0].2)
                 .with_suggestion("give the values inline (1,2,3), or bind a worksheet range with dataRange"));
             }
         }
@@ -853,18 +853,18 @@ impl Xlsx {
         if let Some(binding) = binding {
             spec = spec.with_binding(binding);
             spec.validate().map_err(|error| {
-                Error::new(Code::InvalidValue, error.to_string()).with_property("dataRange")
+                Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
             })?;
         }
         let xml = spec.to_xml(None).map_err(|error| {
-            Error::new(Code::InvalidValue, error.to_string()).with_property("data")
+            Error::new(Code::InvalidValue, error.to_string()).with_property_wire("data")
         })?;
         let to_col = origin[0].saturating_add(span[0]);
         let to_row = origin[1].saturating_add(span[1]);
         if to_col >= 16_384 || to_row >= 1_048_576 {
             return Err(
                 error(Code::OutOfRange, "the chart extends past the worksheet")
-                    .with_property("width"),
+                    .with_property_wire("width"),
             );
         }
         let anchor = xlsx::builder::chart::Anchor::new(origin[0], origin[1], to_col, to_row);
@@ -926,7 +926,7 @@ impl Xlsx {
             .parse::<xlsx::Rect>()
             .map_err(|_| {
                 Error::new(Code::InvalidValue, "the series range is not an A1 range")
-                    .with_property(key)
+                    .with_property_wire(key)
                     .with_format(FileFormat::Xlsx)
             })?;
         let (rows, columns, cells) = Self::range_cell_count(&rect)
@@ -936,7 +936,7 @@ impl Xlsx {
                 Code::InvalidValue,
                 "the series range is one row or one column",
             )
-            .with_property(key)
+            .with_property_wire(key)
             .with_format(FileFormat::Xlsx));
         }
         // Every selected cell contributes at least one byte to the rendered
@@ -960,7 +960,7 @@ impl Xlsx {
             .parse::<xlsx::Rect>()
             .map_err(|_| {
                 Error::new(Code::InvalidValue, "dataRange is not an A1 range")
-                    .with_property("dataRange")
+                    .with_property_wire("dataRange")
                     .with_format(FileFormat::Xlsx)
             })?;
         let (rows, columns, cells) = Self::range_cell_count(&rect)
@@ -970,7 +970,7 @@ impl Xlsx {
                 Code::InvalidValue,
                 "dataRange needs a header row, a category column and at least one value",
             )
-            .with_property("dataRange")
+            .with_property_wire("dataRange")
             .with_format(FileFormat::Xlsx));
         }
         expanded.add(cells, "dataRange")?;
@@ -999,7 +999,7 @@ impl Xlsx {
     ) -> Result<(String, String)> {
         let invalid = |message: &'static str| {
             Error::new(Code::InvalidValue, message)
-                .with_property(key)
+                .with_property_wire(key)
                 .with_format(FileFormat::Xlsx)
         };
         let range = range.trim();
@@ -1089,7 +1089,7 @@ impl Xlsx {
     ) -> Result<Binding> {
         let invalid = |message: &'static str| {
             Error::new(Code::InvalidValue, message)
-                .with_property("dataRange")
+                .with_property_wire("dataRange")
                 .with_format(FileFormat::Xlsx)
         };
         let range = range.trim();
@@ -1221,7 +1221,7 @@ impl Xlsx {
                 Item::Chart(_) => {
                     let (_, entry) = CHART_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
@@ -1246,7 +1246,7 @@ impl Xlsx {
                                 let summary = summary()?;
                                 let axis = summary.axis(role).ok_or_else(|| {
                                     error(Code::UnsupportedCapability, "the chart has no such axis")
-                                        .with_property(name)
+                                        .with_property_wire(name)
                                 })?;
                                 edit.axis_titles.push((axis.id, text(scalar)));
                             },
@@ -1287,7 +1287,7 @@ impl Xlsx {
                         .ok_or_else(|| error(Code::PathNotFound, "the series is missing"))?;
                     let (_, entry) = SERIES_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
@@ -1315,7 +1315,7 @@ impl Xlsx {
                         .ok_or_else(|| error(Code::PathNotFound, "the axis is missing"))?;
                     let (_, entry) = AXIS_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
@@ -1345,7 +1345,7 @@ impl Xlsx {
                         Code::UnsupportedCapability,
                         "only a chart placed by a two-cell anchor can be moved",
                     )
-                    .with_property("x")
+                    .with_property_wire("x")
                 })?;
             let [x, y, width, height] =
                 [0, 1, 2, 3].map(|slot| geometry[slot].unwrap_or(current[slot]));
@@ -1353,7 +1353,7 @@ impl Xlsx {
             if to_col >= 16_384 || to_row >= 1_048_576 {
                 return Err(
                     error(Code::OutOfRange, "the chart extends past the worksheet")
-                        .with_property("width"),
+                        .with_property_wire("width"),
                 );
             }
             native.set_anchor(

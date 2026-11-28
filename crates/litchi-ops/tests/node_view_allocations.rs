@@ -135,7 +135,7 @@ fn document() -> Document {
         body = body.child(element);
     }
     let shape = Element::new(Kind::Shape, "/slide[1]/shape[@id=3]")
-        .kind_name("textbox")
+        .kind_name(litchi_ops::ElementKind::TextBox)
         .text("Revenue grew 25%")
         .preview(Preview::Text(Cow::Borrowed("TextBox 2")))
         .prop("name", "TextBox 2")

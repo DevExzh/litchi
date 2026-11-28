@@ -43,14 +43,14 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (index, entry) = SLIDE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+                .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u8 << index;
             if properties & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a slide property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             properties |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
@@ -66,7 +66,7 @@ impl Pptx {
                             value.len(),
                             limits.max_staged_bytes(),
                         )?;
-                        validate_text(value).map_err(|error| error.with_property("name"))?;
+                        validate_text(value).map_err(|error| error.with_property_wire("name"))?;
                         let mut owned = String::new();
                         owned.try_reserve_exact(value.len()).map_err(allocation)?;
                         owned.push_str(value);

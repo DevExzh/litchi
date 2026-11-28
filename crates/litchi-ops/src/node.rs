@@ -30,6 +30,7 @@
 //! their adapters land. These nodes are available through File navigation and
 //! lazy queries.
 
+use crate::vocab::{ElementKind, PropKey, PropType};
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
@@ -251,11 +252,38 @@ pub enum Node<'f> {
 }
 
 impl<'f> Node<'f> {
-    /// The OfficeCLI `type` of the node (`paragraph`, `cell`, `slide`,
-    /// `textbox`).
+    /// The OfficeCLI `type` of the node ([`ElementKind::Paragraph`],
+    /// [`ElementKind::Cell`], [`ElementKind::Slide`]).
     #[must_use]
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> ElementKind {
         Project::kind(self)
+    }
+
+    /// The typed value of property `key` in the node's `format` member, or
+    /// `None` when the node does not hold the property (or holds it with a
+    /// value of another type).
+    ///
+    /// ```
+    /// use litchi_ops::node::Node;
+    /// use litchi_ops::vocab::{keys, tokens::Align};
+    ///
+    /// fn is_bold_centered(node: &Node<'_>) -> litchi_ops::Result<bool> {
+    ///     Ok(node.get(keys::BOLD)? == Some(true)
+    ///         && node.get(keys::paragraph::ALIGN)? == Some(Align::Center))
+    /// }
+    /// # let _ = is_bold_centered;
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The leaf's error when parsing the node's property set fails.
+    pub fn get<V: PropType + ?Sized>(&self, key: PropKey<V>) -> Result<Option<V::Value>> {
+        for prop in Project::format(self)? {
+            if prop.key() == key.name() {
+                return Ok(V::from_view(prop.value()));
+            }
+        }
+        Ok(None)
     }
 
     /// The format of the document the node belongs to.
@@ -450,8 +478,8 @@ impl<'f> Node<'f> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        dispatch!(self, node => node.kind())
+    fn kind(&self) -> ElementKind {
+        dispatch!(self, node => Project::kind(node))
     }
 
     fn file_format(&self) -> FileFormat {
@@ -506,7 +534,7 @@ impl<H> fmt::Debug for Pending<'_, H> {
 }
 
 impl<'f, H> Project<'f> for Pending<'f, H> {
-    fn kind(&self) -> &'static str {
+    fn kind(&self) -> ElementKind {
         match self.never {}
     }
 

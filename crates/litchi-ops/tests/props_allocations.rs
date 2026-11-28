@@ -64,7 +64,7 @@ fn borrowed_macro_and_string_inputs_do_not_allocate() {
     let text = String::from("caller-owned text");
     assert_eq!(
         allocations(|| {
-            let input = props! { "text" => text.as_str(), "bold" => true, "size" => Length::from_points(12), "count" => 42 };
+            let input = props! { litchi_ops::Key::wire("text") => text.as_str(), litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("size") => Length::from_points(12), litchi_ops::Key::wire("count") => 42 };
             for pair in input.into_props().unwrap() {
                 std::hint::black_box(pair);
             }
@@ -73,7 +73,10 @@ fn borrowed_macro_and_string_inputs_do_not_allocate() {
     );
     assert_eq!(
         allocations(|| {
-            for pair in ["text=some=a=b", "bold=true"].into_props().unwrap() {
+            for pair in props::wire_entries(["text=some=a=b", "bold=true"])
+                .into_props()
+                .unwrap()
+            {
                 std::hint::black_box(pair);
             }
         }),

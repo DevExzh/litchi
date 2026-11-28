@@ -56,6 +56,7 @@
 )]
 
 pub(crate) mod arg;
+mod build;
 #[cfg(any(test, feature = "test-support"))]
 mod fake;
 pub(crate) mod fence;
@@ -67,6 +68,7 @@ mod tests;
 pub(crate) mod vocabulary;
 
 pub use arg::{IntoPath, PathArg};
+pub use build::PathBuilder;
 pub use litchi_core::selector::{
     Axis, CellRange, CellRef, Combinator, CompareOp, Complex, Compound, Condition, Element,
     ErrorCode, ErrorKind, Expected, Expr, Found, Grammar, Key, Limit, ParseError, Path, Position,

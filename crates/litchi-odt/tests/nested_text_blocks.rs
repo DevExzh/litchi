@@ -140,6 +140,45 @@ fn tracked_change_regions_remain_excluded_when_they_nest() {
 }
 
 #[test]
+fn flat_document_text_excludes_master_page_header_and_footer_stories() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0">"#,
+        r#"<office:master-styles><style:master-page style:name="Default">"#,
+        r#"<style:header><text:p>header</text:p></style:header>"#,
+        r#"<style:footer><text:p>footer</text:p></style:footer>"#,
+        r#"</style:master-page></office:master-styles>"#,
+        r#"<office:body><office:text><text:p>body</text:p></office:text></office:body>"#,
+        r#"</office:document>"#,
+    );
+
+    assert_eq!(TextElements::extract_text(xml).unwrap(), "body");
+    let paragraphs = TextElements::parse_paragraphs(xml).unwrap();
+    assert_eq!(paragraphs.len(), 1);
+    assert_eq!(paragraphs[0].text().unwrap(), "body");
+}
+
+#[test]
+fn layout_whitespace_between_blocks_is_not_authored_text() {
+    let compact = content("<text:p>Alpha</text:p><text:p>Beta</text:p>");
+    let pretty = content("\n  <text:p>Alpha</text:p>\n  <text:p>Beta</text:p>\n");
+    assert_eq!(TextElements::extract_text(&compact).unwrap(), "Alpha\nBeta");
+    assert_eq!(
+        TextElements::extract_text(&pretty).unwrap(),
+        TextElements::extract_text(&compact).unwrap()
+    );
+
+    let authored = content(
+        "<text:p>Alpha <text:s text:c=\"2\"/> Beta<text:tab/>Gamma<text:line-break/>Delta</text:p>",
+    );
+    assert_eq!(
+        TextElements::extract_text(&authored).unwrap(),
+        "Alpha    Beta\tGamma\nDelta"
+    );
+}
+
+#[test]
 fn deeply_nested_frames_keep_every_level() {
     let xml = content(concat!(
         "<text:p>l0",

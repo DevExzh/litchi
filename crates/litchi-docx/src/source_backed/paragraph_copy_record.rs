@@ -25,6 +25,7 @@ use crate::settings::DocumentSettings;
 
 use super::Package;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_ooxml_common::xml::decode_xml_reference;
 
 const MAGIC: &[u8; 8] = b"LDXPCPY\0";
 const REMOVAL_MAGIC: &[u8; 8] = b"LDXPREM\0";
@@ -1699,12 +1700,10 @@ fn scan_document(xml: &[u8], limits: Limits) -> Result<Layout> {
             },
             Event::Decl(_) if stack.is_empty() && !saw_document => {},
             Event::Eof => break,
-            Event::GeneralRef(reference)
-                if stack.last() == Some(&Scope::Text)
-                    && matches!(
-                        reference.as_ref(),
-                        b"amp" | b"lt" | b"gt" | b"apos" | b"quot"
-                    ) => {},
+            Event::GeneralRef(reference) if stack.last() == Some(&Scope::Text) => {
+                decode_xml_reference(&reference)
+                    .map_err(|_| Error::Refused(Refusal::ComplexDocument))?;
+            },
             Event::Comment(_)
             | Event::CData(_)
             | Event::PI(_)

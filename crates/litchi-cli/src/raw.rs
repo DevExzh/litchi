@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use litchi_ops::raw::{Action, NewPart};
+use litchi_ops::raw::{Action, NewPart, PartType};
 use litchi_ops::{Code, Error, File, Overwrite, Result, SaveOptions, SaveTo};
 
 use crate::{cli, exit, render};
@@ -65,7 +65,7 @@ pub(crate) fn raw(args: &cli::Raw, json: bool, out: &mut impl Write) -> Result<u
         }
         return Ok(exit::OK);
     };
-    let part = file.raw(part)?;
+    let part = file.raw_wire(part)?;
     if let Some(path) = &args.out {
         std::fs::write(path, part.bytes()).map_err(|error| render::io(&error))?;
         if json {
@@ -166,14 +166,14 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
                 .ok_or_else(|| missing("a custom part needs --name"))?,
         )
     } else {
-        let part = NewPart::of_type(&args.kind)?;
+        let part = NewPart::of_type(args.kind.parse::<PartType>()?);
         match &args.name {
             Some(name) => part.named(name.clone()),
             None => part,
         }
     };
     let file = litchi_ops::open(&args.file)?;
-    let added = file.add_part(&args.parent, part)?;
+    let added = file.add_part_wire(&args.parent, part)?;
     let saved = save(&added.file, &args.file, &args.output)?;
     if json {
         render::json(

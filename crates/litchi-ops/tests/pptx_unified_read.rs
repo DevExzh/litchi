@@ -93,7 +93,10 @@ fn public_file_source_and_eager_owners_have_the_same_projection() {
 
     for file in files(bytes) {
         assert_eq!(file.format(), Some(litchi_core::FileFormat::Pptx));
-        assert_eq!(file.root().expect("root").kind(), "presentation");
+        assert_eq!(
+            file.root().expect("root").kind(),
+            litchi_ops::ElementKind::Presentation
+        );
         assert!(
             file.text()
                 .expect("presentation text")
@@ -141,7 +144,10 @@ fn shape_kinds_have_independent_ordinals_and_keep_z_order() {
             .collect::<litchi_ops::Result<Vec<_>>>()
             .expect("direct shape-tree children");
         assert_eq!(
-            direct.iter().map(Node::kind).collect::<Vec<_>>(),
+            direct
+                .iter()
+                .map(|node| node.kind().as_str())
+                .collect::<Vec<_>>(),
             [
                 "title",
                 "placeholder",
@@ -376,7 +382,7 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
         let master = file
             .get("/slideMaster[1]")
             .expect("canonical slide-master path");
-        assert_eq!(master.kind(), "slideMaster");
+        assert_eq!(master.kind(), litchi_ops::ElementKind::SlideMaster);
         assert_eq!(
             property(&master, "name"),
             Some("Corporate Master".to_owned())
@@ -394,7 +400,7 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
         assert_eq!(
             root_children
                 .iter()
-                .filter(|child| child.kind() == "slideMaster")
+                .filter(|child| child.kind() == litchi_ops::ElementKind::SlideMaster)
                 .count(),
             1
         );
@@ -402,7 +408,7 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
         let layout = file
             .get("/slideMaster[1]/slideLayout[1]")
             .expect("nested slide-layout path");
-        assert_eq!(layout.kind(), "slideLayout");
+        assert_eq!(layout.kind(), litchi_ops::ElementKind::SlideLayout);
         assert_eq!(property(&layout, "name"), Some("Title Slide".to_owned()));
         assert_eq!(property(&layout, "type"), Some("title".to_owned()));
         let master_children = master
@@ -410,7 +416,10 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
             .collect::<litchi_ops::Result<Vec<_>>>()
             .expect("master children");
         assert_eq!(
-            master_children.iter().map(Node::kind).collect::<Vec<_>>(),
+            master_children
+                .iter()
+                .map(|node| node.kind().as_str())
+                .collect::<Vec<_>>(),
             ["slideLayout"]
         );
 
@@ -430,7 +439,7 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
         let modern_alias = file
             .get("/slide[1]/moderncomment[1]")
             .expect("lowercase modern-comment alias");
-        assert_eq!(modern.kind(), "modernComment");
+        assert_eq!(modern.kind(), litchi_ops::ElementKind::ModernComment);
         assert_eq!(modern_alias.positional_path(), modern.positional_path());
         assert_eq!(text(&modern), Some("Please review the forecast".to_owned()));
         assert_eq!(property(&modern, "author"), Some("Ada Lovelace".to_owned()));
@@ -449,7 +458,7 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
         let reply = file
             .get("/slide[1]/modernComment[1]/reply[1]")
             .expect("modern reply path");
-        assert_eq!(reply.kind(), "reply");
+        assert_eq!(reply.kind(), litchi_ops::ElementKind::Reply);
         assert_eq!(text(&reply), Some("Updated the model".to_owned()));
         assert_eq!(property(&reply, "author"), Some("Grace Hopper".to_owned()));
         assert_eq!(
@@ -525,7 +534,10 @@ fn eager_set_still_admits_the_native_graph_for_empty_and_equal_properties() {
     assert!(eager.set(path, litchi_ops::Props::new()).is_err());
     assert!(
         eager
-            .set(path, litchi_ops::props! { "text" => text.as_str() })
+            .set(
+                path,
+                litchi_ops::props! { litchi_ops::Key::wire("text") => text.as_str() }
+            )
             .is_err()
     );
     assert_eq!(eager.to_bytes().unwrap(), before);

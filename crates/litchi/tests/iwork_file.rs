@@ -128,7 +128,10 @@ fn a_loose_index_directory_reads_like_the_packaged_document() {
     assert_eq!(outline(&loose), outline(&packaged));
     // It edits, and `save()` writes the `Index.zip` bundle layout back.
     let edited = loose
-        .set("/body/p[1]", litchi::props! { "text" => "Loose edit" })
+        .set(
+            "/body/p[1]",
+            litchi::props! { litchi::Key::wire("text") => "Loose edit" },
+        )
         .unwrap();
     edited.save().unwrap();
     assert!(package.join("Index.zip").is_file());

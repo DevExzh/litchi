@@ -30,7 +30,7 @@ use crate::value::Scalar;
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message)
         .with_format(FileFormat::Docx)
-        .with_property("src")
+        .with_property_wire("src")
 }
 
 fn bound(observed: usize, maximum: usize) -> Result<()> {
@@ -68,14 +68,14 @@ fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
             .map_err(|_| error(Code::InvalidValue, "the data URI payload is not base64"));
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property("src"))?
+        .map_err(|source| Error::from(source).with_property_wire("src"))?
         .len();
     bound(usize::try_from(length).unwrap_or(usize::MAX), maximum)?;
     use std::io::Read as _;
     let mut data = Vec::new();
     std::fs::File::open(src)
         .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| Error::from(source).with_property("src"))?;
+        .map_err(|source| Error::from(source).with_property_wire("src"))?;
     bound(data.len(), maximum)?;
     Ok(data)
 }
@@ -90,7 +90,7 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::PICTURE_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 let text = |value: Option<Scalar<'_>>| match value {
@@ -122,7 +122,7 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -131,7 +131,7 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
             Code::MissingProperty,
             "a new DOCX picture needs its image source",
         )
-        .with_property("src")
+        .with_property_wire("src")
         .with_format(FileFormat::Docx));
     };
     let data = read_source(&src, SemanticLimits::default().max_staged_bytes())?;
@@ -158,7 +158,7 @@ fn picture_change(props: &Props<'_>) -> Result<(PictureChange, (Option<i64>, Opt
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::PICTURE_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut source = None;
         entry
             .prepare(Operation::Set, value, |setter, value| {
@@ -195,7 +195,7 @@ fn picture_change(props: &Props<'_>) -> Result<(PictureChange, (Option<i64>, Opt
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
         if let Some(source) = source {

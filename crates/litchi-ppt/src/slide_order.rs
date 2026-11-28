@@ -11,8 +11,8 @@
 //! The editing owner (its transaction, commit and patch) is crate-private:
 //! [`crate::Package::edit`] is the one public edit route. This module keeps
 //! public the vocabulary those verbs take, the typed
-//! [`Error`](crate::slide_order::Error)/[`Refusal`](crate::slide_order::Refusal)
-//! they return, and [`Snapshot`](crate::slide_order::Snapshot), an immutable
+//! [`Error`]/[`Refusal`]
+//! they return, and [`Snapshot`], an immutable
 //! whole-artifact read view of the slide list and its slide-level state. Its
 //! durable patches, patch joins and three-way planning are reached through
 //! `package::edit::Patch::{to_durable, join}` and `Package::{apply_durable,

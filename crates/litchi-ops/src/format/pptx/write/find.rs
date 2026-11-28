@@ -135,7 +135,7 @@ impl Pptx {
                     Code::InvalidArgument,
                     "`text` replaces a whole run; with `find`, use `replace`",
                 )
-                .with_property("text"));
+                .with_property_wire("text"));
             }
             Some(values)
         } else {
@@ -401,7 +401,7 @@ impl Pptx {
                 Code::UnsupportedCapability,
                 "find searches the presentation, slides, notes, shapes, groups, tables, rows, cells, paragraphs and runs",
             )
-            .with_property(crate::find::FIND)
+            .with_property_wire(crate::find::FIND)
             .with_suggestion("comments, masters and layouts are not searched yet")),
         }
     }
@@ -480,7 +480,7 @@ fn slide_of(tree: &TreeItem) -> Result<usize> {
                 Code::UnsupportedCapability,
                 "find does not search slide masters and layouts yet",
             )
-            .with_property(crate::find::FIND)
+            .with_property_wire(crate::find::FIND)
         })
 }
 

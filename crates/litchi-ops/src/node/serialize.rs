@@ -209,7 +209,7 @@ impl Serialize for NodeOut<'_, '_, '_> {
 
         let mut out = serializer.serialize_struct("DocumentNode", members)?;
         out.serialize_field("path", &Collect(node.path()))?;
-        out.serialize_field("type", node.kind())?;
+        out.serialize_field("type", node.kind().as_str())?;
         match &text {
             Some(text) => out.serialize_field("text", text.as_ref())?,
             None => out.skip_field("text")?,
