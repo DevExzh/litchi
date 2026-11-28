@@ -321,7 +321,20 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     }
 
     fn report_unsupported(&mut self, package: &litchi_doc::Package) -> Result<()> {
-        let _ = package;
+        let has_macros = package
+            .to_bytes()
+            .ok()
+            .and_then(|bytes| litchi_doc::raw::Reader::from_bytes(&bytes).ok())
+            .is_some_and(|reader| reader.vba_project_storage().is_some());
+        if has_macros {
+            // A macro-free DOCX cannot hold a VBA project.
+            self.recorder
+                .dropped(Category::Macros, Location::Document, Reason::NotRepresentable)?;
+        }
+        if !self.document.text_boxes().is_empty() {
+            self.recorder
+                .dropped(Category::Shapes, Location::Document, Reason::NotYetSupported)?;
+        }
         Ok(())
     }
 }

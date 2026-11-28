@@ -124,3 +124,14 @@ fn plain_text_converts_losslessly_both_ways() {
     let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
     assert!(converted.report.is_lossless(), "{:?}", converted.report.findings());
 }
+
+#[test]
+fn doc_macros_are_reported_for_docx() {
+    let path = common::corpus_root().join("word/word-recorded-macro.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        converted.report.findings_in(Category::Macros).next().is_some(),
+        "{:?}",
+        converted.report.findings()
+    );
+}
