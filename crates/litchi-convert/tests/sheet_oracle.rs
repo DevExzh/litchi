@@ -1,0 +1,84 @@
+//! Oracle tests of the sheet converters: each native fixture is converted
+//! and the result's [`Book`](common::sheet::Book) is compared with the twin
+//! Microsoft Excel saved natively in the target format.
+
+#![cfg(feature = "sheet")]
+
+mod common;
+
+use common::sheet::{Book, book};
+use litchi_convert::{FileFormat, Options, convert};
+
+/// Differences between a converted workbook and its native twin that are
+/// expected, per fixture stem and direction, as substrings of the
+/// difference lines.
+fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static str] {
+    let _ = (stem, from, to);
+    &[]
+}
+
+/// Dumps the differences of every native pair without failing; run with
+/// `--ignored --nocapture` to survey them.
+#[test]
+#[ignore = "survey helper"]
+fn survey_native_twins() {
+    for (from, to) in [(FileFormat::Xls, FileFormat::Xlsx), (FileFormat::Xlsx, FileFormat::Xlsb)] {
+        for pair in common::pairs(from, to) {
+            let left = book(&pair.source_bytes(), from);
+            let right = book(&pair.twin_bytes(), to);
+            let differences = left.differences(&right);
+            println!("== {} {from:?} vs {to:?}: {}", pair.stem, differences.len());
+            for line in differences.iter().take(20) {
+                println!("  {line}");
+            }
+        }
+    }
+}
+
+fn check_direction(from: FileFormat, to: FileFormat) {
+    let pairs = common::pairs(from, to);
+    assert!(!pairs.is_empty(), "{from:?} -> {to:?} has native twins");
+    let mut failures = Vec::new();
+    for pair in pairs {
+        let converted = match convert(&pair.source_bytes(), to, &Options::new()) {
+            Ok(converted) => converted,
+            Err(error) => {
+                failures.push(format!("{}: conversion failed: {error}", pair.stem));
+                continue;
+            },
+        };
+        let source = book(&pair.source_bytes(), from);
+        let output = book(&converted.output, to);
+        let twin = book(&pair.twin_bytes(), to);
+        // What the native twins themselves disagree on is no converter
+        // defect: compare only where source and twin agree.
+        let native: Vec<String> = source.differences(&twin);
+        let lines: Vec<String> = output
+            .differences(&twin)
+            .into_iter()
+            .filter(|line| !native.contains(line))
+            .filter(|line| {
+                !expected(&pair.stem, from, to)
+                    .iter()
+                    .any(|pattern| line.contains(pattern))
+            })
+            .collect();
+        if !lines.is_empty() {
+            failures.push(format!(
+                "{} {from:?}->{to:?}: {} difference(s)\n  {}",
+                pair.stem,
+                lines.len(),
+                lines.iter().take(15).cloned().collect::<Vec<_>>().join("\n  ")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn xls_to_xlsx_matches_native_twins() {
+    check_direction(FileFormat::Xls, FileFormat::Xlsx);
+}
+
+#[allow(dead_code, reason = "used as directions land")]
+fn unused(_: Book) {}

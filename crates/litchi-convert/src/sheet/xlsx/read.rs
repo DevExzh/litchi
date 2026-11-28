@@ -1,0 +1,685 @@
+//! Reads a `litchi_xlsx::Package` into the neutral model.
+
+use std::collections::HashMap;
+
+use litchi_core::{FileFormat, RGBColor};
+use litchi_xlsx::style::cell_format as cf;
+use litchi_xlsx::{Cell as XCell, Package, Value as XValue};
+
+use crate::error::{Error, Result};
+use crate::report::{Category, Location, Reason, Recorder};
+use crate::sheet::formula::{ErrorValue, text};
+use crate::sheet::model::{
+    Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
+    FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText, RowInfo,
+    Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility,
+    Workbook, Xf,
+};
+
+/// Reads `package` into a workbook.
+pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
+    let source = package.workbook();
+    let mut workbook = Workbook {
+        date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
+        ..Workbook::default()
+    };
+    workbook.properties = package.metadata().unwrap_or_default();
+    if let Ok(app) = package.app_props()
+        && let Some(app) = app
+    {
+        let _ = app;
+    }
+    if let Some(active) = source.active_sheet() {
+        workbook.active_sheet = active.position();
+    }
+    if let Ok(Some(protection)) = source.workbook_protection_metadata() {
+        workbook.protection.structure = protection.structure_locked();
+        workbook.protection.windows = protection.windows_locked();
+    }
+    let mut styles = StyleReader::default();
+    let positions = styles.read(&source, &mut workbook.styles);
+    let xf_index: HashMap<litchi_xlsx::Style, u32> = source
+        .styles()
+        .map(|table| {
+            table
+                .iter()
+                .enumerate()
+                .filter_map(|(position, style)| {
+                    let position = u32::try_from(position).ok()?;
+                    Some((style, positions.get(&position).copied().unwrap_or(0)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for worksheet in source.sheets() {
+        let index = worksheet.position();
+        let mut sheet = Sheet::new(worksheet.name());
+        sheet.visibility = match worksheet.visibility() {
+            litchi_xlsx::Visibility::Hidden => Visibility::Hidden,
+            litchi_xlsx::Visibility::VeryHidden => Visibility::VeryHidden,
+            _ => Visibility::Visible,
+        };
+        sheet.kind = match worksheet.kind() {
+            litchi_xlsx::WorksheetKind::Worksheet => SheetKind::Worksheet,
+            litchi_xlsx::WorksheetKind::Chart => SheetKind::Chart,
+            litchi_xlsx::WorksheetKind::Dialog => SheetKind::Dialog,
+            litchi_xlsx::WorksheetKind::Macro => SheetKind::Macro,
+            _ => SheetKind::Worksheet,
+        };
+        if sheet.kind == SheetKind::Worksheet {
+            read_sheet(
+                &worksheet,
+                index,
+                &mut sheet,
+                &mut workbook.strings,
+                &xf_index,
+                &mut styles,
+                &mut workbook.styles,
+                recorder,
+            )
+            .map_err(|error| match error {
+                ReadError::Leaf(error) => Error::read(FileFormat::Xlsx, error),
+                ReadError::Convert(error) => error,
+            })?;
+        } else {
+            recorder.dropped(
+                Category::SheetKinds,
+                Location::Sheet { sheet: index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        workbook.sheets.push(sheet);
+    }
+    read_names(&source, &mut workbook, recorder)?;
+    Ok(workbook)
+}
+
+enum ReadError {
+    Leaf(litchi_xlsx::Error),
+    Convert(Error),
+}
+
+impl From<litchi_xlsx::Error> for ReadError {
+    fn from(error: litchi_xlsx::Error) -> Self {
+        Self::Leaf(error)
+    }
+}
+
+impl From<Error> for ReadError {
+    fn from(error: Error) -> Self {
+        Self::Convert(error)
+    }
+}
+
+pub(crate) fn color(color: &cf::Color) -> Color {
+    let tint = |tint: &Option<cf::Tint>| {
+        tint.map_or(0, |tint| (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16)
+    };
+    match color {
+        cf::Color::Default { .. } => Color::Auto,
+        cf::Color::Auto { .. } => Color::Auto,
+        cf::Color::Rgb { value, tint: t } => {
+            let rgb = RGBColor::new(value.red(), value.green(), value.blue());
+            let t = tint(t);
+            if t == 0 {
+                Color::Rgb(rgb)
+            } else {
+                Color::Rgb(crate::sheet::numfmt::apply_tint(rgb, t))
+            }
+        },
+        cf::Color::Theme { index, tint: t } => Color::Theme {
+            slot: u8::try_from(*index).unwrap_or(0),
+            tint: tint(t),
+        },
+        cf::Color::Indexed { index, .. } => Color::Indexed(u16::try_from(*index).unwrap_or(64)),
+    }
+}
+
+fn font_color(color: &litchi_xlsx::style::stylesheet::font::FontColor) -> Color {
+    use litchi_xlsx::style::stylesheet::font::FontColorKind as K;
+    let tint = color
+        .tint()
+        .map_or(0, |tint| (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16);
+    match color.kind() {
+        K::Default | K::Auto(_) => Color::Auto,
+        K::Rgb(rgb) => {
+            let value = RGBColor::new(rgb.red(), rgb.green(), rgb.blue());
+            Color::Rgb(crate::sheet::numfmt::apply_tint(value, tint))
+        },
+        K::Theme(index) => Color::Theme {
+            slot: u8::try_from(index).unwrap_or(0),
+            tint,
+        },
+        K::Indexed(index) => Color::Indexed(u16::try_from(index).unwrap_or(64)),
+    }
+}
+
+fn underline(value: Option<cf::Underline>) -> Underline {
+    match value {
+        None | Some(cf::Underline::None) => Underline::None,
+        Some(cf::Underline::Single) => Underline::Single,
+        Some(cf::Underline::Double) => Underline::Double,
+        Some(cf::Underline::SingleAccounting) => Underline::SingleAccounting,
+        Some(cf::Underline::DoubleAccounting) => Underline::DoubleAccounting,
+    }
+}
+
+fn script(value: Option<cf::Script>) -> Script {
+    match value {
+        Some(cf::Script::Superscript) => Script::Superscript,
+        Some(cf::Script::Subscript) => Script::Subscript,
+        _ => Script::Baseline,
+    }
+}
+
+fn height(size: Option<f64>) -> u16 {
+    size.map_or(220, |size| (size * 20.0).round().clamp(20.0, 8191.0) as u16)
+}
+
+fn cell_font(font: &cf::Font) -> Font {
+    Font {
+        name: font.name().unwrap_or("Calibri").to_owned(),
+        height: height(font.size()),
+        bold: font.bold().unwrap_or(false),
+        italic: font.italic().unwrap_or(false),
+        strike: font.strike().unwrap_or(false),
+        outline: font.outline().unwrap_or(false),
+        shadow: font.shadow().unwrap_or(false),
+        underline: underline(font.underline()),
+        script: script(font.script()),
+        color: font.color().map_or(Color::Auto, |value| color(&value)),
+        family: font.family().and_then(|family| u8::try_from(family).ok()).unwrap_or(0),
+        charset: font.charset().and_then(|charset| u8::try_from(charset).ok()).unwrap_or(0),
+    }
+}
+
+fn run_font(font: &litchi_xlsx::style::stylesheet::font::Font) -> Font {
+    Font {
+        name: font.name.clone().unwrap_or_else(|| "Calibri".to_owned()),
+        height: height(font.size),
+        bold: font.bold,
+        italic: font.italic,
+        strike: font.strike,
+        outline: false,
+        shadow: false,
+        underline: underline(font.underline),
+        script: script(font.script),
+        color: font.color.as_ref().map_or(Color::Auto, font_color),
+        family: font.family.and_then(|family| u8::try_from(family).ok()).unwrap_or(0),
+        charset: font.charset.and_then(|charset| u8::try_from(charset).ok()).unwrap_or(0),
+    }
+}
+
+fn line(side: Option<&cf::Side>) -> Line {
+    let Some(side) = side else {
+        return Line::default();
+    };
+    Line {
+        style: LineStyle::from_xml(side.line.as_str()),
+        color: side.color.as_ref().map_or(Color::Auto, color),
+    }
+}
+
+fn border(border: &cf::Border) -> Border {
+    let diagonal = border.diagonal.as_ref();
+    let direction = diagonal.and_then(cf::Diagonal::dir);
+    Border {
+        left: line(border.left.as_ref().or(border.start.as_ref())),
+        right: line(border.right.as_ref().or(border.end.as_ref())),
+        top: line(border.top.as_ref()),
+        bottom: line(border.bottom.as_ref()),
+        diagonal: line(diagonal.and_then(cf::Diagonal::side)),
+        diagonal_up: matches!(direction, Some(cf::Dir::Up | cf::Dir::Both)),
+        diagonal_down: matches!(direction, Some(cf::Dir::Down | cf::Dir::Both)),
+    }
+}
+
+fn pattern(value: Option<cf::Pattern>) -> Pattern {
+    value
+        .and_then(|value| cf::Pattern::ALL.iter().position(|held| *held == value))
+        .and_then(|index| Pattern::ALL.get(index).copied())
+        .unwrap_or(Pattern::None)
+}
+
+fn fill(fill: &cf::Fill) -> Fill {
+    match fill {
+        cf::Fill::Pattern(pattern_fill) => {
+            let pattern = pattern(pattern_fill.pattern());
+            Fill {
+                pattern,
+                foreground: pattern_fill.foreground().map_or(Color::Auto, |value| color(&value)),
+                background: pattern_fill.background().map_or(Color::Auto, |value| color(&value)),
+                gradient: false,
+            }
+        },
+        cf::Fill::Gradient(gradient) => Fill {
+            pattern: Pattern::Solid,
+            foreground: gradient
+                .stops()
+                .first()
+                .map_or(Color::Auto, |stop| color(&stop.color())),
+            background: Color::Auto,
+            gradient: true,
+        },
+        #[allow(unreachable_patterns, reason = "the fill enum may grow")]
+        _ => Fill::default(),
+    }
+}
+
+fn alignment(alignment: Option<&cf::Alignment>) -> Alignment {
+    let Some(alignment) = alignment else {
+        return Alignment::default();
+    };
+    Alignment {
+        horizontal: alignment
+            .horizontal
+            .map_or(HAlign::General, |value| HAlign::from_xml(value.as_str())),
+        vertical: alignment
+            .vertical
+            .map_or(VAlign::Bottom, |value| VAlign::from_xml(value.as_str())),
+        wrap: alignment.wrap_text,
+        shrink: alignment.shrink_to_fit,
+        rotation: alignment.text_rotation.map_or(0, cf::Rotation::get),
+        indent: alignment.indent.map_or(0, cf::Indent::get),
+        reading_order: alignment.reading_order.map_or(0, cf::Reading::get),
+    }
+}
+
+fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
+    let index = table.iter().position(|held| *held == value).unwrap_or_else(|| {
+        table.push(value);
+        table.len() - 1
+    });
+    u32::try_from(index).unwrap_or(0)
+}
+
+/// Converts the shared cell formats.
+#[derive(Default)]
+struct StyleReader;
+
+impl StyleReader {
+    /// Fills `styles` and returns the model XF of each source XF index.
+    fn read(&mut self, workbook: &litchi_xlsx::Workbook, styles: &mut Styles) -> HashMap<u32, u32> {
+        let mut map = HashMap::new();
+        let Ok(source) = workbook.styles() else {
+            return map;
+        };
+        styles.fonts.clear();
+        styles.cell_xfs.clear();
+        for (index, style) in source.iter().enumerate() {
+            let Ok(format) = style.format() else {
+                styles.cell_xfs.push(Xf::default());
+                continue;
+            };
+            let font = format.font().map(cell_font).unwrap_or_default();
+            let number_format = format.number_format();
+            let id = cf::raw::number_format_id(&number_format);
+            let id = u16::try_from(id).unwrap_or(0);
+            if !crate::sheet::numfmt::is_builtin_id(id)
+                && let Some(code) = number_format.code()
+                && !styles.number_formats.iter().any(|(held, _)| *held == id)
+            {
+                styles.number_formats.push((id, code.to_owned()));
+            }
+            let protection = format.protection();
+            let xf = Xf {
+                font: intern(&mut styles.fonts, font),
+                number_format: id,
+                fill: format.fill().map_or(0, |value| intern(&mut styles.fills, fill(value))),
+                border: format
+                    .border()
+                    .map_or(0, |value| intern(&mut styles.borders, border(value))),
+                alignment: alignment(format.alignment()),
+                locked: protection.and_then(|value| value.locked()).unwrap_or(true),
+                hidden: protection.and_then(|value| value.hidden()).unwrap_or(false),
+                quote_prefix: format.quote_prefix(),
+                parent: Some(0),
+            };
+            map.insert(u32::try_from(index).unwrap_or(0), u32::try_from(styles.cell_xfs.len()).unwrap_or(0));
+            styles.cell_xfs.push(xf);
+        }
+        if styles.fonts.is_empty() {
+            styles.fonts.push(Font::default());
+        }
+        if styles.cell_xfs.is_empty() {
+            styles.cell_xfs.push(Xf::default());
+        }
+        map
+    }
+
+    fn style_index(
+        &self,
+        worksheet: &litchi_xlsx::Worksheet,
+        styles: &HashMap<litchi_xlsx::Style, u32>,
+        at: litchi_xlsx::Address,
+    ) -> u32 {
+        worksheet
+            .style(at)
+            .ok()
+            .flatten()
+            .and_then(|style| styles.get(&style).copied())
+            .unwrap_or(0)
+    }
+}
+
+fn value(value: &XValue, strings: &mut Vec<RichText>) -> Value {
+    match value {
+        XValue::Bool(flag) => Value::Bool(*flag),
+        XValue::Number(number) => number.as_f64().map_or(Value::Blank, Value::Number),
+        XValue::Text(text) => {
+            strings.push(RichText::plain(text.as_str()));
+            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+        },
+        XValue::Date(date) => {
+            strings.push(RichText::plain(date.as_str()));
+            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+        },
+        XValue::Error(error) => error_value(error).map_or(Value::Blank, Value::Error),
+        #[allow(unreachable_patterns, reason = "the value enum may grow")]
+        _ => Value::Blank,
+    }
+}
+
+fn error_value(error: &litchi_xlsx::ErrorValue) -> Option<ErrorValue> {
+    use litchi_xlsx::ErrorValue as E;
+    Some(match error {
+        E::Null => ErrorValue::Null,
+        E::DivZero => ErrorValue::Div0,
+        E::Value => ErrorValue::Value,
+        E::Ref => ErrorValue::Ref,
+        E::Name => ErrorValue::Name,
+        E::Num => ErrorValue::Num,
+        E::NotAvailable => ErrorValue::NA,
+        E::GettingData => ErrorValue::GettingData,
+        E::Spill => ErrorValue::Spill,
+        E::Calc => ErrorValue::Calc,
+        _ => ErrorValue::Value,
+    })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sheet reader threads the workbook-wide tables it fills"
+)]
+fn read_sheet(
+    worksheet: &litchi_xlsx::Worksheet,
+    index: usize,
+    sheet: &mut Sheet,
+    strings: &mut Vec<RichText>,
+    xf_index: &HashMap<litchi_xlsx::Style, u32>,
+    reader: &mut StyleReader,
+    styles: &mut Styles,
+    recorder: &mut Recorder<'_>,
+) -> std::result::Result<(), ReadError> {
+    let style_handles = xf_index;
+    if let Some(extent) = worksheet.stored_extent()? {
+        for (at, cell) in worksheet.cells(extent)? {
+            let row = at.row().get();
+            let column = at.column().get();
+            let xf = reader.style_index(worksheet, &style_handles, at);
+            let (cell_value, formula) = match cell {
+                XCell::Empty => (Value::Blank, None),
+                XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
+                    let rich = worksheet
+                        .rich_text(at)?
+                        .map(|rich| rich_text(&rich, styles))
+                        .unwrap_or_else(|| RichText::plain(text.as_str()));
+                    strings.push(rich);
+                    (Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0)), None)
+                },
+                XCell::Value(source) => (value(source, strings), None),
+                XCell::Formula(source) => {
+                    let cached = source
+                        .cached()
+                        .map_or(Value::Blank, |cache| value(cache.value(), strings));
+                    let kind = match source.kind() {
+                        litchi_xlsx::formula::Kind::Array { range } => Some(FormulaKind::Array(
+                            range
+                                .as_ref()
+                                .and_then(|range| Range::parse(range.as_str()))
+                                .unwrap_or(Range::cell(row, column)),
+                        )),
+                        litchi_xlsx::formula::Kind::Scalar => Some(FormulaKind::Normal),
+                        _ => None,
+                    };
+                    let parsed = kind.and_then(|kind| {
+                        let text = source.text();
+                        if text.is_empty() {
+                            return None;
+                        }
+                        text::parse(text).ok().map(|expr| Formula { expr, kind })
+                    });
+                    if parsed.is_none() && !source.text().is_empty() {
+                        recorder.degraded(
+                            Category::Formulas,
+                            Location::Cell {
+                                sheet: index,
+                                row,
+                                column,
+                            },
+                            Reason::CachedValueOnly,
+                        )?;
+                    }
+                    (cached, parsed.map(Box::new))
+                },
+                _ => (Value::Blank, None),
+            };
+            sheet.cells.push(Cell {
+                row,
+                column,
+                xf,
+                value: cell_value,
+                formula,
+            });
+        }
+    }
+    sheet.normalize();
+    for merge in worksheet.merges()? {
+        let start = merge.start();
+        let (last_row, last_column) = merge.end();
+        sheet.merges.push(Range::new(
+            start.row().get(),
+            start.column().get(),
+            last_row,
+            last_column,
+        ));
+    }
+    if let Some(defaults) = worksheet.defaults()? {
+        sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
+        sheet.default_column_width = Some(f64::from(defaults.base_width()));
+    }
+    for row in worksheet.rows()? {
+        if !row.stored() {
+            continue;
+        }
+        let style = worksheet
+            .row_style(row.index())
+            .ok()
+            .flatten()
+            .and_then(|local| match local {
+                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
+                _ => None,
+            });
+        let info = RowInfo {
+            height: row
+                .custom_height()
+                .then(|| row.height().map(|height| (height.get() * 20.0).round() as u16))
+                .flatten(),
+            hidden: row.hidden(),
+            outline: row.outline().get(),
+            collapsed: row.collapsed(),
+            xf: style,
+        };
+        if info != RowInfo::default() {
+            sheet.rows.insert(row.index().get(), info);
+        }
+    }
+    for column in worksheet.columns()? {
+        if !column.stored() {
+            continue;
+        }
+        let position = column.index().get();
+        let style = worksheet
+            .column_style(column.index())
+            .ok()
+            .flatten()
+            .and_then(|local| match local {
+                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
+                _ => None,
+            });
+        let info = ColumnInfo {
+            first: position,
+            last: position,
+            width: column.width().map(|width| width.get()),
+            hidden: column.hidden(),
+            outline: column.outline().get(),
+            collapsed: column.collapsed(),
+            xf: style,
+        };
+        match sheet.columns.last_mut() {
+            Some(last)
+                if last.last + 1 == position
+                    && ColumnInfo {
+                        first: position,
+                        last: position,
+                        ..*last
+                    } == info =>
+            {
+                last.last = position;
+            },
+            _ => sheet.columns.push(info),
+        }
+    }
+    if let Some(views) = worksheet.views()?
+        && let Some(entry) = views.entries().first()
+    {
+        sheet.view = read_view(entry.view());
+    }
+    let protection = worksheet.protection()?;
+    if let Some(protection) = protection.sheet_protection() {
+        sheet.protection.protected = protection.sheet_locked();
+        sheet.protection.objects = protection.objects_locked();
+        sheet.protection.scenarios = protection.scenarios_locked();
+    }
+    Ok(())
+}
+
+fn rich_text(rich: &litchi_xlsx::RichText, styles: &mut Styles) -> RichText {
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    let mut position = 0u32;
+    for run in rich.runs() {
+        if run.is_formatted()
+            && let Ok(font) = run.font()
+        {
+            runs.push(Run {
+                start: position,
+                font: intern(&mut styles.fonts, run_font(&font)),
+            });
+        } else if !runs.is_empty() || position > 0 {
+            runs.push(Run {
+                start: position,
+                font: 0,
+            });
+        }
+        text.push_str(run.text());
+        position += u32::try_from(run.text().encode_utf16().count()).unwrap_or(0);
+    }
+    RichText {
+        text,
+        runs,
+        phonetic: None,
+    }
+}
+
+fn cell_at(cell: litchi_xlsx::Address) -> (u32, u32) {
+    (cell.row().get(), cell.column().get())
+}
+
+fn read_view(view: &litchi_sheet::view::View) -> SheetView {
+    let (top_row, left_column) = cell_at(view.origin);
+    let mut model = SheetView {
+        selected: view.tab_selected,
+        gridlines: view.display.grid_lines,
+        headers: view.display.row_column_headers,
+        zeros: view.display.zero_values,
+        right_to_left: view.display.right_to_left,
+        formulas: view.display.show_formulas,
+        page_layout_break: matches!(view.mode, litchi_sheet::view::Mode::PageBreakPreview),
+        zoom: Some(view.zoom.current.get()).filter(|zoom| *zoom != 100),
+        top_row,
+        left_column,
+        pane: None,
+        active_cell: None,
+        selection: Vec::new(),
+    };
+    if let Some(pane) = &view.pane {
+        let (top_row, left_column) = cell_at(pane.top_left);
+        let x = pane.vertical.map_or(0.0, |split| split.get());
+        let y = pane.horizontal.map_or(0.0, |split| split.get());
+        model.pane = Some(match pane.state {
+            litchi_sheet::view::State::Frozen => Pane::Frozen {
+                rows: y as u32,
+                columns: x as u32,
+                top_row,
+                left_column,
+            },
+            _ => Pane::Split {
+                x,
+                y,
+                top_row,
+                left_column,
+            },
+        });
+    }
+    if let Some(selection) = view.selections.last() {
+        model.active_cell = Some(cell_at(selection.active_cell()));
+        model.selection = selection
+            .ranges()
+            .iter()
+            .map(|range| {
+                let start = range.start();
+                let (last_row, last_column) = range.end();
+                Range::new(start.row().get(), start.column().get(), last_row, last_column)
+            })
+            .collect();
+    }
+    model
+}
+
+fn read_names(
+    source: &litchi_xlsx::Workbook,
+    workbook: &mut Workbook,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    for (index, name) in source.defined_names().iter().enumerate() {
+        if name.name.starts_with("_xlfn.") || name.name.starts_with("_xlpm.") {
+            continue;
+        }
+        let builtin = name
+            .name
+            .strip_prefix("_xlnm.")
+            .and_then(BuiltinName::from_name);
+        let formula = text::parse(&name.reference).ok();
+        if formula.is_none() {
+            recorder.dropped(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        }
+        workbook.names.push(DefinedName {
+            name: builtin.map_or_else(|| name.name.clone(), |builtin| builtin.name().to_owned()),
+            builtin,
+            scope: name
+                .local_sheet_id
+                .map_or(NameScope::Workbook, |sheet| NameScope::Sheet(sheet as usize)),
+            hidden: name.hidden,
+            function: name.function,
+            comment: name.comment.clone(),
+            formula,
+        });
+    }
+    Ok(())
+}

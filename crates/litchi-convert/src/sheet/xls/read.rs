@@ -975,7 +975,7 @@ fn read_names(
         };
         let display = display_name(name);
         // Future-function names are an encoding detail of BIFF8 formulas.
-        if display.starts_with("_xlfn.") {
+        if display.starts_with("_xlfn.") || display.starts_with("_xlpm.") {
             continue;
         }
         let formula = if name.formula_tokens.is_empty() {
