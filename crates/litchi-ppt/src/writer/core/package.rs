@@ -1,6 +1,9 @@
 //! PPT OLE2 package and stream assembly.
 
-use super::super::escher::{UserShapeData, append_dg_container_with_charts, create_dgg_container};
+use super::super::escher::{
+    ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
+    create_dgg_container,
+};
 use super::super::master_drawing::build_master_ppdrawing;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
 use super::super::persist::{PersistPtrBuilder, UserEditAtom};
@@ -15,15 +18,48 @@ use super::codec::{
     append_child_to_built_container, build_writer_sound_collection,
     convert_shape_to_escher_with_sound_mapping,
 };
-use super::model::{Builder, WritableSlide, WriteError};
+use super::model::{Builder, WritableGroup, WritableGroupChild, WritableSlide, WriteError};
 #[cfg(feature = "encryption")]
 use crate::encryption::{encrypt_pictures_for_write, encrypt_powerpoint_document_for_write};
 use litchi_cfb::writer::OleWriter;
+use litchi_core::unit::emu_i32_to_ppt_master_i16_round;
 
 pub(in crate::writer::core) struct FontPublicationPlan {
     pub(in crate::writer::core) environment: Vec<u8>,
     pub(in crate::writer::core) powerpoint10_records: Vec<Vec<u8>>,
     pub(in crate::writer::core) save_with_fonts: bool,
+}
+
+fn group_shape(
+    group: &WritableGroup,
+    hyperlinks: &super::super::hyperlink::HyperlinkCollection,
+    sound_ids: &std::collections::HashMap<u32, u32>,
+) -> GroupShape {
+    let anchor = ChildAnchor {
+        left: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.left)),
+        top: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.top)),
+        right: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.right)),
+        bottom: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.bottom)),
+    };
+    let mut result = GroupShape::nested(0, anchor, group.coordinate_space);
+    for child in &group.children {
+        match child {
+            WritableGroupChild::Shape(shape) => {
+                let data = convert_shape_to_escher_with_sound_mapping(shape, hyperlinks, sound_ids);
+                let anchor = ChildAnchor {
+                    left: shape.properties.x,
+                    top: shape.properties.y,
+                    right: shape.properties.x.saturating_add(shape.properties.width),
+                    bottom: shape.properties.y.saturating_add(shape.properties.height),
+                };
+                result.push_shape(0, anchor, data);
+            },
+            WritableGroupChild::Group(nested) => {
+                result.push_group(group_shape(nested, hyperlinks, sound_ids));
+            },
+        }
+    }
+    result
 }
 
 impl Builder {
@@ -510,6 +546,11 @@ impl Builder {
                         )
                     })
                     .collect();
+                let escher_groups: Vec<GroupShape> = slide
+                    .groups
+                    .iter()
+                    .map(|group| group_shape(group, &self.hyperlinks, &sound_id_mapping))
+                    .collect();
                 // Chart frames referencing this slide's embedded chart objects
                 let chart_frames: Vec<super::super::chart::ChartFrame> = chart_plans
                     .iter()
@@ -526,12 +567,13 @@ impl Builder {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
-                    append_dg_container_with_charts(
+                    append_dg_container_with_charts_and_groups(
                         ppt_stream,
                         drawing_id,
                         &escher_shapes,
                         &slide.tables,
                         &chart_frames,
+                        &escher_groups,
                     )
                 })?;
 

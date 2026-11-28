@@ -280,6 +280,39 @@ fn connector_reads_back_as_a_connector() {
 }
 
 #[test]
+fn native_group_children_round_trip_with_distinct_ids() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .begin_group(slide, 100, 100, 400, 300, 0, 0, 400, 300)
+        .unwrap();
+    writer.add_textbox(slide, 20, 30, 120, 50, "first").unwrap();
+    writer
+        .begin_group(slide, 150, 100, 200, 150, 0, 0, 200, 150)
+        .unwrap();
+    writer.add_textbox(slide, 10, 20, 80, 40, "nested").unwrap();
+    writer.end_group(slide).unwrap();
+    writer.end_group(slide).unwrap();
+
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let shapes = slides[0].shapes().unwrap();
+    assert_eq!(shapes.len(), 1);
+    let crate::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+        panic!("expected a native group");
+    };
+    assert_eq!(group.children().len(), 2);
+    assert_ne!(group.children()[0].id(), group.children()[1].id());
+    assert!(matches!(
+        group.children()[1],
+        crate::shapes::ShapeEnum::Group(_)
+    ));
+}
+
+#[test]
 fn test_add_arrow_line() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

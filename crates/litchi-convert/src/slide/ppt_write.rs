@@ -574,34 +574,27 @@ impl Writer<'_, '_, '_> {
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
-                let scale = |outer: i64, inner: i64| {
-                    if inner > 0 {
-                        outer as f64 / inner as f64
-                    } else {
-                        1.0
-                    }
-                };
-                let inner = Space {
-                    offset: (group.x as f64, group.y as f64),
-                    scale: (scale(group.cx, child.2), scale(group.cy, child.3)),
-                    child: (child.0 as f64, child.1 as f64),
-                };
-                let composed = Space {
-                    offset: inner.offset,
-                    scale: (inner.scale.0, inner.scale.1),
-                    child: inner.child,
-                };
+                self.builder
+                    .begin_group(
+                        slide,
+                        i32::try_from(group.x).unwrap_or(0),
+                        i32::try_from(group.y).unwrap_or(0),
+                        i32::try_from(group.cx.max(0)).unwrap_or(i32::MAX),
+                        i32::try_from(group.cy.max(0)).unwrap_or(i32::MAX),
+                        i32::try_from(child.0).unwrap_or(0),
+                        i32::try_from(child.1).unwrap_or(0),
+                        i32::try_from(child.2.max(1)).unwrap_or(i32::MAX),
+                        i32::try_from(child.3.max(1)).unwrap_or(i32::MAX),
+                    )
+                    .map_err(write_error)?;
                 for child_shape in children {
-                    self.shape(slide, child_shape, composed, location)?;
+                    self.shape(slide, child_shape, Space::IDENTITY, location)?;
                 }
+                self.builder.end_group(slide).map_err(write_error)?;
                 if group.rotation != 0 || group.flip_h || group.flip_v {
                     self.recorder
                         .degraded(Category::Shapes, location, Reason::Approximated)?;
                 }
-                // The builder writes no groups: the children are placed on
-                // the slide individually.
-                self.recorder
-                    .degraded(Category::Shapes, location, Reason::Approximated)?;
                 return Ok(());
             },
             ShapeKind::Table(table) => {

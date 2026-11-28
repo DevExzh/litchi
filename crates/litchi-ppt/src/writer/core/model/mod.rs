@@ -306,6 +306,8 @@ impl Default for ShapeProperties {
 pub(super) struct WritableSlide {
     /// Shapes on this slide
     pub(super) shapes: Vec<WritableShape>,
+    /// Native nested OfficeArt groups.
+    pub(super) groups: Vec<WritableGroup>,
     /// Tables on this slide
     pub(super) tables: Vec<PositionedTable>,
     /// Native charts on this slide
@@ -324,6 +326,20 @@ pub(super) struct WritableSlide {
     pub(super) header_footer: Option<HeaderFooter>,
 }
 
+/// A native OfficeArt group retained until the slide drawing is encoded.
+#[derive(Debug, Clone)]
+pub(super) struct WritableGroup {
+    pub(super) anchor: crate::writer::escher::ChildAnchor,
+    pub(super) coordinate_space: crate::writer::escher::EscherSpgrData,
+    pub(super) children: Vec<WritableGroupChild>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum WritableGroupChild {
+    Shape(Box<WritableShape>),
+    Group(WritableGroup),
+}
+
 pub(super) struct SerializedHeaderFooters {
     pub(super) presentation_slides: Option<Vec<u8>>,
     pub(super) notes_and_handouts: Option<Vec<u8>>,
@@ -336,8 +352,20 @@ impl WritableSlide {
     /// group patriarch, the background shape, and every table group/cell.
     pub(super) fn escher_shape_count(&self) -> u32 {
         let table_shapes: u32 = self.tables.iter().map(|t| t.table.shape_count()).sum();
-        2 + self.shapes.len() as u32 + table_shapes + self.charts.len() as u32
+        let group_shapes: u32 = self.groups.iter().map(group_shape_count).sum();
+        2 + self.shapes.len() as u32 + table_shapes + self.charts.len() as u32 + group_shapes
     }
+}
+
+fn group_shape_count(group: &WritableGroup) -> u32 {
+    1 + group
+        .children
+        .iter()
+        .map(|child| match child {
+            WritableGroupChild::Shape(_) => 1,
+            WritableGroupChild::Group(nested) => group_shape_count(nested),
+        })
+        .sum::<u32>()
 }
 pub struct Builder {
     /// Slides in the presentation
@@ -384,6 +412,9 @@ pub struct Builder {
     modify_password: Option<WriterModifyPassword>,
     /// Standalone CFB project wrapped for a persisted `VbaProjectStg`.
     pub(super) vba_project: Option<crate::embedded::storage::Storage>,
+    /// Active nested group path while a caller is authoring one slide.
+    pub(super) active_group_slide: Option<usize>,
+    pub(super) active_group_path: Vec<usize>,
 }
 
 #[cfg(feature = "encryption")]
