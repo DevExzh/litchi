@@ -12,27 +12,7 @@ use crate::sheet::model;
 /// leaf crate.
 pub(crate) fn write(workbook: &model::Workbook, recorder: &mut Recorder<'_>) -> Result<Vec<u8>> {
     let book = translate_book(workbook, recorder)?;
-    let written = match leaf::write(&book) {
-        Ok(written) => written,
-        Err(_error @ leaf::WriteError::Reopen(_))
-            if book
-                .sheets
-                .iter()
-                .any(|sheet| sheet.page_setup != leaf::PageSetup::default()) =>
-        {
-            recorder.dropped(
-                Category::PrintSettings,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            let mut fallback = book.clone();
-            for sheet in &mut fallback.sheets {
-                sheet.page_setup = leaf::PageSetup::default();
-            }
-            leaf::write(&fallback).map_err(map_write_error)?
-        },
-        Err(error) => return Err(map_write_error(error)),
-    };
+    let written = leaf::write(&book).map_err(map_write_error)?;
     for finding in written.findings {
         map_finding(finding, recorder)?;
     }
@@ -767,5 +747,24 @@ fn map_script(value: model::Script) -> leaf::Script {
         model::Script::Baseline => leaf::Script::Baseline,
         model::Script::Superscript => leaf::Script::Superscript,
         model::Script::Subscript => leaf::Script::Subscript,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaf_reopen_errors_are_propagated_as_xls_write_errors() {
+        let error = map_write_error(leaf::WriteError::Reopen(
+            litchi_xls::package::Error::InvalidData("reopen regression"),
+        ));
+        assert!(matches!(
+            error,
+            Error::Write {
+                format: FileFormat::Xls,
+                source: LeafError::Xls(_),
+            }
+        ));
     }
 }
