@@ -106,6 +106,29 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Family views also expose fallible lazy iterators. A paragraph, slide or
+worksheet is decoded when its iterator item is requested, and `text_to` uses
+the same bounded sink contract for the whole family.
+
+```rust
+use std::io::Cursor;
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let document = file.document()?;
+    if let Some(paragraph) = document.paragraphs_iter()?.next() {
+        println!("{}", paragraph?.text()?);
+    }
+
+    let mut output = Cursor::new(Vec::new());
+    file.text_to(
+        &mut output,
+        litchi::common::TextOutputOptions::new("\n", "\n", 1_048_576, 10_000),
+    )?;
+    Ok(())
+}
+```
+
 [Spreadsheets](spreadsheets.md), [Presentations](presentations.md) and
 [Word-processing documents](word-documents.md) cover each view.
 

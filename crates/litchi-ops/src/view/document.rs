@@ -100,28 +100,57 @@ impl ExactSizeIterator for ParagraphIter<'_> {}
 /// A lazy, fallible sequence of tables for document formats with indexed
 /// native table access.
 pub struct TableIter<'a> {
-    view: DocumentView<'a>,
-    next: usize,
-    end: usize,
+    inner: TableIterInner<'a>,
+    marker: std::marker::PhantomData<&'a ()>,
+}
+
+enum TableIterInner<'a> {
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    Indexed {
+        view: DocumentView<'a>,
+        next: usize,
+        end: usize,
+    },
+    #[allow(dead_code)]
+    Owned { tables: Vec<Table>, next: usize },
+    #[allow(dead_code)]
+    Marker(std::marker::PhantomData<&'a ()>),
 }
 
 impl Iterator for TableIter<'_> {
     type Item = Result<Table>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
+        match &mut self.inner {
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            TableIterInner::Indexed { view, next, end } => {
+                if *next >= *end {
+                    return None;
+                }
+                let index = *next;
+                *next += 1;
+                Some(view.table(index).and_then(|table| {
+                    table.ok_or_else(|| {
+                        Error::new(Code::PathNotFound, "table index is no longer available")
+                    })
+                }))
+            },
+            TableIterInner::Owned { tables, next } => {
+                let table = tables.get(*next)?.clone();
+                *next += 1;
+                Some(Ok(table))
+            },
+            TableIterInner::Marker(_) => None,
         }
-        let index = self.next;
-        self.next += 1;
-        Some(self.view.table(index).and_then(|table| {
-            table
-                .ok_or_else(|| Error::new(Code::PathNotFound, "table index is no longer available"))
-        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.end.saturating_sub(self.next);
+        let remaining = match &self.inner {
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            TableIterInner::Indexed { next, end, .. } => end.saturating_sub(*next),
+            TableIterInner::Owned { tables, next } => tables.len().saturating_sub(*next),
+            TableIterInner::Marker(_) => 0,
+        };
         (remaining, Some(remaining))
     }
 }
@@ -516,11 +545,32 @@ impl<'a> DocumentView<'a> {
     }
 
     /// Stream paragraph text to a caller-owned sink with bounded output.
+    #[allow(unreachable_code)]
     pub fn write_text_to<W: Write + ?Sized>(
         &self,
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        match self.0 {
+            #[cfg(feature = "docx")]
+            Inner::Docx(docx) => return docx.write_text_to(output, options),
+            #[cfg(feature = "odt")]
+            Inner::Odt(odt) => return odt.write_text_to(output, options),
+            #[cfg(feature = "rtf")]
+            Inner::Rtf(rtf) => return rtf.write_text_to(output, options),
+            #[cfg(feature = "doc")]
+            Inner::Doc(_) => {},
+            #[cfg(feature = "pages")]
+            Inner::Pages { handle, .. } => {
+                let mut writer = SequentialTextWriter::new(output, options);
+                let text = handle
+                    .text()
+                    .map_err(|error| writer.document_error(error))?;
+                writer.write_object(TextObjectKind::Paragraph, &text)?;
+                return Ok(writer.finish());
+            },
+        }
+        #[allow(unreachable_code)]
         let mut writer = SequentialTextWriter::new(output, options);
         let paragraphs = self
             .paragraphs_iter()
@@ -535,6 +585,7 @@ impl<'a> DocumentView<'a> {
         Ok(writer.finish())
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
     fn table_count(&self) -> Result<usize> {
         match self.0 {
             #[cfg(feature = "docx")]
@@ -561,6 +612,7 @@ impl<'a> DocumentView<'a> {
         }
     }
 
+    #[cfg(any(feature = "doc", feature = "docx"))]
     fn table(&self, index: usize) -> Result<Option<Table>> {
         match self.0 {
             #[cfg(feature = "docx")]
@@ -594,14 +646,44 @@ impl<'a> DocumentView<'a> {
         }
     }
 
-    /// Lazily read indexed native tables in document order.
+    /// Lazily read tables in document order. Indexed DOC and DOCX readers
+    /// decode one table per item. ODT, RTF and Pages retain one detached table
+    /// catalog because those leaves do not expose an indexed table cursor.
     pub fn tables_iter(&self) -> Result<TableIter<'a>> {
-        let end = self.table_count()?;
-        Ok(TableIter {
-            view: *self,
-            next: 0,
-            end,
-        })
+        match self.0 {
+            #[cfg(feature = "doc")]
+            Inner::Doc(_) => {
+                let end = self.table_count()?;
+                Ok(TableIter {
+                    inner: TableIterInner::Indexed {
+                        view: *self,
+                        next: 0,
+                        end,
+                    },
+                    marker: std::marker::PhantomData,
+                })
+            },
+            #[cfg(feature = "docx")]
+            Inner::Docx(_) => {
+                let end = self.table_count()?;
+                Ok(TableIter {
+                    inner: TableIterInner::Indexed {
+                        view: *self,
+                        next: 0,
+                        end,
+                    },
+                    marker: std::marker::PhantomData,
+                })
+            },
+            #[cfg(any(feature = "rtf", feature = "odt", feature = "pages"))]
+            _ => Ok(TableIter {
+                inner: TableIterInner::Owned {
+                    tables: self.tables()?,
+                    next: 0,
+                },
+                marker: std::marker::PhantomData,
+            }),
+        }
     }
 
     /// Every paragraph, in document order.

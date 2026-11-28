@@ -1,6 +1,8 @@
 //! Lazy family-view and bounded text-sink coverage.
 
 use litchi_ops::open_bytes;
+#[cfg(feature = "docx")]
+use std::io::{self, Write};
 
 #[cfg(feature = "docx")]
 #[test]
@@ -58,4 +60,130 @@ fn workbook_rows_stream_to_a_bounded_sink() {
     assert_eq!(report.bytes_written() as usize, output.len());
     assert!(report.objects_written() > 0);
     assert!(!output.is_empty());
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_tables_iterate_in_catalog_order() {
+    let file =
+        open_bytes(include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf").to_vec())
+            .expect("open RTF");
+    let view = file.document().expect("document view");
+    let expected = view.tables().expect("RTF tables").len();
+    assert_eq!(
+        view.tables_iter().expect("RTF table iterator").count(),
+        expected
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_tables_iterate_without_repeated_leaf_reads() {
+    let file = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/xmloff/qa/unit/data/floattable-wrap-all-pages2.fodt"
+        )
+        .to_vec(),
+    )
+    .expect("open flat ODT");
+    let view = file.document().expect("document view");
+    let expected = view.tables().expect("ODT tables").len();
+    assert_eq!(
+        view.tables_iter().expect("ODT table iterator").count(),
+        expected
+    );
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream ODT text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output"),
+        file.text().expect("plain text")
+    );
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn pages_tables_iterate_in_body_catalog_order() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/iwork/pages/body-table-catalog-native.pages").to_vec(),
+    )
+    .expect("open Pages");
+    let view = file.document().expect("document view");
+    let expected = view.tables().expect("Pages tables").len();
+    assert_eq!(
+        view.tables_iter().expect("Pages table iterator").count(),
+        expected
+    );
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream Pages text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output"),
+        file.text().expect("plain text")
+    );
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn docx_text_sink_matches_plain_text_and_reports_sink_errors() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.docx").to_vec(),
+    )
+    .expect("open DOCX");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream DOCX text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output"),
+        file.text().expect("plain text")
+    );
+
+    struct FailingSink;
+    impl Write for FailingSink {
+        fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "test sink"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let error = file
+        .text_to(
+            &mut FailingSink,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+        )
+        .expect_err("sink failure");
+    assert!(matches!(error, litchi_core::TextOutputError::Sink { .. }));
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_text_sink_matches_plain_text() {
+    let file =
+        open_bytes(include_bytes!("../../../test-data/rtf/table-cell-vertical-merge.rtf").to_vec())
+            .expect("open RTF");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream RTF text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output"),
+        file.text().expect("plain text")
+    );
 }

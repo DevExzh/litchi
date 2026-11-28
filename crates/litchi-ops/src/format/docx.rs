@@ -70,6 +70,38 @@ use crate::error::{Code, Error, Result, Source};
 use crate::options::{OpenOptions, SourceMode};
 use crate::transaction::{Error as TransactionError, LimitKind};
 
+fn map_text_output_error<E: Into<Error>>(
+    error: litchi_core::TextOutputError<E>,
+) -> litchi_core::TextOutputError<Error> {
+    use litchi_core::TextOutputError;
+    let progress = error.progress();
+    match error {
+        TextOutputError::Document { source, progress } => TextOutputError::Document {
+            source: source.into(),
+            progress,
+        },
+        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
+        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
+        TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        } => TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        },
+        _ => TextOutputError::Document {
+            source: Error::new(Code::CorruptFile, "the text sink reported an unknown error"),
+            progress,
+        },
+    }
+}
+
 // The unified read adapter: element kinds and spec table,
 // typed nodes, path resolution and query access, the node view's members,
 // and the view modes.
@@ -265,6 +297,31 @@ fn normalize_transaction_limit<T>(result: Result<T>) -> Result<T> {
 }
 
 impl Docx {
+    /// Stream native document text, including table-cell paragraphs.
+    pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: litchi_core::TextOutputOptions<'_>,
+    ) -> std::result::Result<litchi_core::TextOutputReport, litchi_core::TextOutputError<Error>>
+    {
+        match &self.0.owner {
+            DocxOwner::Eager(package) => {
+                let document = package.document().map_err(|source| {
+                    litchi_core::TextOutputError::Document {
+                        source: Error::from(source),
+                        progress: litchi_core::TextOutputReport::default(),
+                    }
+                })?;
+                document
+                    .write_text_to(output, options)
+                    .map_err(map_text_output_error)
+            },
+            DocxOwner::Source(package) => package
+                .write_text_to(output, options)
+                .map_err(map_text_output_error),
+        }
+    }
+
     /// Identity includes signature disposition, origin and other sidecars.
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

@@ -32,6 +32,41 @@ use litchi_rtf::raw::Tree;
 use crate::transaction::SemanticLimits;
 use crate::{IntoProps, OpenOptions, Result, TargetArg};
 
+fn map_text_output_error<E: Into<crate::Error>>(
+    error: litchi_core::TextOutputError<E>,
+) -> litchi_core::TextOutputError<crate::Error> {
+    use litchi_core::TextOutputError;
+    let progress = error.progress();
+    match error {
+        TextOutputError::Document { source, progress } => TextOutputError::Document {
+            source: source.into(),
+            progress,
+        },
+        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
+        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
+        TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        } => TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        },
+        _ => TextOutputError::Document {
+            source: crate::Error::new(
+                crate::Code::CorruptFile,
+                "the text sink reported an unknown error",
+            ),
+            progress,
+        },
+    }
+}
+
 /// An opened RTF document. Cheap to clone (one `Arc` bump); `Send + Sync`.
 #[derive(Clone)]
 pub struct Rtf(Arc<RtfState>);
@@ -50,6 +85,21 @@ const _: () = {
 };
 
 impl Rtf {
+    /// Stream native RTF text through the leaf's bounded writer.
+    pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: litchi_core::TextOutputOptions<'_>,
+    ) -> std::result::Result<
+        litchi_core::TextOutputReport,
+        litchi_core::TextOutputError<crate::Error>,
+    > {
+        self.0
+            .package
+            .write_text_to(output, options)
+            .map_err(map_text_output_error)
+    }
+
     pub(crate) fn with_origin(mut self, origin: Option<Arc<Path>>) -> Self {
         Arc::make_mut(&mut self.0).origin = origin;
         self
