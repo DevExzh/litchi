@@ -54,7 +54,9 @@ pub struct LineSpacingLength {
 }
 
 impl PartialEq for LineSpacingLength {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for LineSpacingLength {}
@@ -67,15 +69,23 @@ impl LineSpacingLength {
         if value.len() > MAX_VALUE || !physical_length(&value) {
             return Err(bad("style:line-spacing must be an ODF physical length"));
         }
-        Ok(Self { value: parsed.value(), unit: parsed.unit(), lexical: value.into() })
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
     }
     #[must_use]
-    pub fn value(&self) -> f64 { self.value }
+    pub fn value(&self) -> f64 {
+        self.value
+    }
     #[must_use]
-    pub fn unit(&self) -> LengthUnit { self.unit }
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
+    }
 }
 fn physical_length(value: &str) -> bool {
     let Some(number) = ["cm", "mm", "in", "pt", "pc", "px"]
@@ -129,7 +139,9 @@ pub struct LineHeightPercent {
 }
 
 impl PartialEq for LineHeightPercent {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for LineHeightPercent {}
@@ -137,18 +149,24 @@ impl Eq for LineHeightPercent {}
 impl LineHeightPercent {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let parsed = value.parse::<Percent>()
+        let parsed = value
+            .parse::<Percent>()
             .map_err(|_| bad("fo:line-height percent must be an ODF percent"))?;
         if !percent(&value) {
             return Err(bad("fo:line-height percent must be an ODF percent"));
         }
-        Ok(Self { value: parsed, lexical: value.into() })
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
     }
     #[must_use]
-    pub fn value(&self) -> f64 { self.value.value() }
+    pub fn value(&self) -> f64 {
+        self.value.value()
+    }
 }
 
 /// The `fo:line-height` value: `normal`, a length, or a percentage.

@@ -62,7 +62,9 @@ pub struct Length {
 }
 
 impl PartialEq for Length {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for Length {}
@@ -78,8 +80,8 @@ impl Length {
         if x.len() > MAX_VALUE {
             return Err(bad("table-cell length is too large"));
         }
-        let parsed = parse_length(&x)
-            .map_err(|_| bad("table-cell length must use an ODF physical unit"))?;
+        let parsed =
+            parse_length(&x).map_err(|_| bad("table-cell length must use an ODF physical unit"))?;
         if parsed.value() < 0.0 || (!zero && parsed.value() <= 0.0) {
             return Err(bad("table-cell length must be positive"));
         }
@@ -94,10 +96,14 @@ impl Length {
     }
     /// The numeric magnitude of this cell length.
     #[must_use]
-    pub fn value(&self) -> f64 { self.value }
+    pub fn value(&self) -> f64 {
+        self.value
+    }
     /// The physical unit used by this cell length.
     #[must_use]
-    pub fn unit(&self) -> LengthUnit { self.unit }
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
+    }
 }
 
 /// An `fo:border*` or `style:diagonal-*` border description.

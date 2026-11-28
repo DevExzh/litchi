@@ -88,8 +88,13 @@ impl Eq for Percent {}
 impl Percent {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
-        let value = x.parse::<CommonPercent>().map_err(|_| bad("invalid table percentage"))?;
-        Ok(Self { value, lexical: x.into() })
+        let value = x
+            .parse::<CommonPercent>()
+            .map_err(|_| bad("invalid table percentage"))?;
+        Ok(Self {
+            value,
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
@@ -120,13 +125,23 @@ impl Eq for Length {}
 impl Length {
     fn new(x: String) -> Result<Self> {
         let parsed = parse_length(&x).map_err(|_| bad("invalid table physical length"))?;
-        Ok(Self { value: parsed.value(), unit: parsed.unit(), lexical: x.into() })
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: x.into(),
+        })
     }
-    pub fn as_str(&self) -> &str { &self.lexical }
+    pub fn as_str(&self) -> &str {
+        &self.lexical
+    }
     #[must_use]
-    pub fn value(&self) -> f64 { self.value }
+    pub fn value(&self) -> f64 {
+        self.value
+    }
     #[must_use]
-    pub fn unit(&self) -> LengthUnit { self.unit }
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
+    }
 }
 
 /// An ODF physical length or percentage used by table margins.
@@ -163,7 +178,9 @@ pub struct Width {
 }
 
 impl PartialEq for Width {
-    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
 }
 
 impl Eq for Width {}

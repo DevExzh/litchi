@@ -27,9 +27,9 @@ fn complete_linked_round_trip_and_mutation() {
     );
     assert_eq!(
         props.background_color.as_ref().unwrap().color(),
-        litchi_odf_common::value::ColorOrTransparent::Rgb(
-            litchi_core::RGBColor::new(0xa0, 0xb1, 0xc2)
-        )
+        litchi_odf_common::value::ColorOrTransparent::Rgb(litchi_core::RGBColor::new(
+            0xa0, 0xb1, 0xc2
+        ))
     );
     assert_eq!(props.use_optimal_row_height, Some(true));
     assert_eq!(props.break_before, Some(row::Break::Column));
@@ -40,7 +40,19 @@ fn complete_linked_round_trip_and_mutation() {
             row::VerticalBackgroundPosition::Top
         ))
     );
-    assert!((props.background_image.as_ref().unwrap().opacity.as_ref().unwrap().value() - 42.5).abs() < f64::EPSILON);
+    assert!(
+        (props
+            .background_image
+            .as_ref()
+            .unwrap()
+            .opacity
+            .as_ref()
+            .unwrap()
+            .value()
+            - 42.5)
+            .abs()
+            < f64::EPSILON
+    );
     let fragment = style.to_xml_fragment().unwrap();
     assert_eq!(
         row::parse(&wrap(&fragment)).unwrap().get("Row"),

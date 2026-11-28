@@ -62,7 +62,6 @@ fn parses_all_border_attributes() {
     );
 }
 
-
 #[test]
 fn round_trip_serialize_reparse() {
     let set = parse(&wrap(full_properties())).unwrap();

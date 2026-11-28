@@ -104,7 +104,9 @@ pub struct Horizontal {
 }
 
 impl PartialEq for Horizontal {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for Horizontal {}
@@ -112,19 +114,25 @@ impl Eq for Horizontal {}
 impl Horizontal {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let parsed = value.parse::<LengthOrPercent>()
+        let parsed = value
+            .parse::<LengthOrPercent>()
             .map_err(|_| bad("horizontal margin must be a length or a percent"))?;
         if value.len() > MAX_VALUE || !(length(&value, true) || percent(&value)) {
             return Err(bad("horizontal margin must be a length or a percent"));
         }
-        Ok(Self { value: parsed, lexical: value.into() })
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
     }
     /// The parsed margin value.
     #[must_use]
-    pub fn value(&self) -> &LengthOrPercent { &self.value }
+    pub fn value(&self) -> &LengthOrPercent {
+        &self.value
+    }
     /// The physical unit when this margin is an absolute length.
     #[must_use]
     pub fn unit(&self) -> Option<LengthUnit> {
@@ -144,7 +152,9 @@ pub struct Vertical {
 }
 
 impl PartialEq for Vertical {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for Vertical {}
@@ -152,20 +162,26 @@ impl Eq for Vertical {}
 impl Vertical {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let parsed = value.parse::<LengthOrPercent>()
+        let parsed = value
+            .parse::<LengthOrPercent>()
             .map_err(|_| bad("vertical margin must be a non-negative length or a percent"))?;
         if value.len() > MAX_VALUE || !(length(&value, false) || percent(&value)) {
             return Err(bad(
                 "vertical margin must be a non-negative length or a percent",
             ));
         }
-        Ok(Self { value: parsed, lexical: value.into() })
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
     }
     #[must_use]
-    pub fn value(&self) -> &LengthOrPercent { &self.value }
+    pub fn value(&self) -> &LengthOrPercent {
+        &self.value
+    }
     #[must_use]
     pub fn unit(&self) -> Option<LengthUnit> {
         match self.value {
@@ -183,7 +199,9 @@ pub struct TextIndent {
 }
 
 impl PartialEq for TextIndent {
-    fn eq(&self, other: &Self) -> bool { self.lexical == other.lexical }
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
 }
 
 impl Eq for TextIndent {}
@@ -196,15 +214,22 @@ impl TextIndent {
         if value.len() > MAX_VALUE || !length(&value, true) {
             return Err(bad("fo:text-indent must be an ODF physical length"));
         }
-        Ok(Self { value: parsed, lexical: value.into() })
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
     }
     #[must_use]
-    pub fn value(&self) -> f64 { self.value.value() }
+    pub fn value(&self) -> f64 {
+        self.value.value()
+    }
     #[must_use]
-    pub fn unit(&self) -> LengthUnit { self.value.unit() }
+    pub fn unit(&self) -> LengthUnit {
+        self.value.unit()
+    }
 }
 
 /// The margin and indentation attribute group of one `style:paragraph-properties`

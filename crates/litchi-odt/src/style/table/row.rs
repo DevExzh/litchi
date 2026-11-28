@@ -157,10 +157,13 @@ impl Eq for BackgroundColor {}
 impl BackgroundColor {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let color = value.parse::<ColorOrTransparent>().map_err(|_| {
-            bad("fo:background-color must be transparent or #RRGGBB")
-        })?;
-        Ok(Self { color, lexical: value.into() })
+        let color = value
+            .parse::<ColorOrTransparent>()
+            .map_err(|_| bad("fo:background-color must be transparent or #RRGGBB"))?;
+        Ok(Self {
+            color,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical
@@ -217,11 +220,16 @@ impl Eq for Opacity {}
 impl Opacity {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let parsed = value.parse::<Percent>().map_err(|_| bad("invalid draw:opacity"))?;
+        let parsed = value
+            .parse::<Percent>()
+            .map_err(|_| bad("invalid draw:opacity"))?;
         if !(0.0..=100.0).contains(&parsed.value()) {
             return Err(bad("draw:opacity is out of range"));
         }
-        Ok(Self { value: parsed, lexical: value.into() })
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
         &self.lexical

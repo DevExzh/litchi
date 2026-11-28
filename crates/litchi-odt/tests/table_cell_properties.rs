@@ -35,9 +35,9 @@ fn complete_round_trip_and_mutation() {
     assert_eq!(props.background_color.as_ref().unwrap().as_str(), "#FFCC00");
     assert_eq!(
         props.background_color.as_ref().unwrap().color(),
-        litchi_odf_common::value::ColorOrTransparent::Rgb(
-            litchi_core::RGBColor::new(0xff, 0xcc, 0x00)
-        )
+        litchi_odf_common::value::ColorOrTransparent::Rgb(litchi_core::RGBColor::new(
+            0xff, 0xcc, 0x00
+        ))
     );
     assert_eq!(
         props.border.as_ref().unwrap().as_str(),
