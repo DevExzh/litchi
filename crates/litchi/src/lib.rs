@@ -344,42 +344,113 @@ pub mod ods {
 
 /// OpenDocument Drawing (`.odg`) object-tree APIs.
 ///
-/// The object formats share the bounded typed tree owned by `litchi-ops`.
-/// The facade keeps a format-named module so callers can select an object
-/// format without reaching into the unified adapter's internal namespace.
+/// This module re-exports the typed `litchi-odg` leaf surface.
+///
+/// ```no_run
+/// let package = litchi::odg::Package::open("drawing.odg")?;
+/// let _drawing = package.drawing();
+/// # Ok::<(), litchi::odg::Error>(())
+/// ```
 #[cfg(feature = "odg")]
 pub mod odg {
-    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+    pub use litchi_odg::{
+        Builder, Contour, ContourKind, Drawing, DrawingAttribute, DrawingAttributeNamespace,
+        EnhancedGeometry, EnhancedGeometryChild, EnhancedGeometryChildKind, Error, FormControl,
+        GluePoint, ImageMap, ImageMapArea, ImageMapAreaShape, LimitKind, OpenOptions, Package,
+        SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SourceLimitKind, SourceLimits,
+        SourceLimitsBuilder, Transition, TransitionSound,
+    };
+    pub use litchi_odg::{
+        auxiliary, edit, enhanced, flat, form, group, layer, metadata, page, resource, shape,
+        style, style_resource, transition,
+    };
 }
 
-/// OpenDocument Chart (`.odc`) object-tree APIs.
+/// OpenDocument Chart (`.odc`) package and semantic APIs.
 #[cfg(feature = "odc")]
 pub mod odc {
-    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+    pub use litchi_odc::{
+        AxisChange, AxisSpec, AxisUpdate, Builder, CachedCell, CachedRow, CachedTable, CachedValue,
+        Chart, ChartClass, ChartClassKind, ChartErrorCategory, ChartPackageKind,
+        ChartRegressionMovingType, ChartRegressionType, ChartStyleProperty,
+        ChartStylePropertyChange, ChartStyleValue, ChartSymbolName, ChartSymbolType, Commit,
+        Conflict, DataLabelSpec, DataPointSpec, Definition, Diagnostics, DomainSpec, Edit,
+        EquationSpec, Error, ExactAttribute, ExactChange, ExactTarget, ExtensionAttribute,
+        ExtensionElement, Extensions, GridSpec, History, LegendSpec, Package, PackageMerge, Patch,
+        PlotAreaSpec, RegressionSpec, Resource, ResourceChange, SeriesSpec, StyleElement,
+        StylesChange, Text,
+    };
+    pub use litchi_odc::{
+        authoring, definition, flat, metadata, serialize_axis_fragment, serialize_content,
+        serialize_series_fragment,
+    };
 }
 
-/// OpenDocument Image (`.odi`) object-tree APIs.
+/// OpenDocument Image (`.odi`) package and semantic APIs.
 #[cfg(feature = "odi")]
 pub mod odi {
-    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+    pub use litchi_odi::{
+        ArtifactKind, Builder, CapabilityState, Commit, Conflict, ConflictKind, Diagnostics, Edit,
+        Error, FrameEditor, FrameProperty, History, HistoryArtifact, Image, MetadataChange,
+        MetadataEditor, MetadataFields, MetadataProperty, OperationKey, Package, Patch,
+        ProtectionDisposition, ProtectionInventory, PublicationState, ResourceChange,
+        ResourceValue, RewriteBlocker, RewriteCapability, SecurityCapabilities, SecurityPolicy,
+        SemanticOperation, SemanticPatch, SemanticPlan, SemanticValue, StyleChange,
+        StyleDependencyState, Surface, SurfaceDisposition, SurfaceKind, SurfaceLocation,
+    };
+    pub use litchi_odi::{active, flat, frame, map, metadata, resource, security, source, surface};
 }
 
-/// OpenDocument Database (`.odb`) object-tree APIs.
+/// OpenDocument Database (`.odb`) package and semantic APIs.
 #[cfg(feature = "odb")]
 pub mod odb {
-    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+    pub use litchi_odb::{
+        ActiveContentDisposition, ActiveContentEntry, ActiveContentInventory, ActiveContentKind,
+        ApplicationConnectionSettings, AutoIncrementSettings, BooleanComparisonMode, Builder,
+        Catalog, Change, ChangeAction, ChangeKind, CharacterSetSettings, Column, Commit, Component,
+        ComponentDependency, ComponentDependencyInventory, ComponentDependencyKind, ComponentKind,
+        ComponentLinkKind, ComponentTransferRefusal, ComponentTransferSupport, CompositionLimits,
+        Connection, DataSourceSetting, DataSourceSettingType, DataType, Database, DatabaseSettings,
+        DelimiterSettings, DependencyDisposition, Diagnostics, Edit, EditPolicy,
+        EncryptionCapability, EncryptionPolicy, Error, FileDatabaseTarget, History, HistoryLimits,
+        Index, IndexColumn, JoinError, JoinedEdits, Key, KeyColumn, KeyKind, Limits, Lineage,
+        LoginSettings, MergeChoice, MergePlan, MergePlanError, OwnedCatalog, Package, Patch,
+        PreparedPackage, ProtectionCapabilities, ProtectionDecision, ProtectionOperation,
+        ProtectionRefusal, ProtectionStatus, ProtectionSupport, ProtectionTransition, Query,
+        QueryChange, QueryCommandInventory, QueryCommandSemantics, QueryDependencyReason,
+        QueryDependencySupport, QueryJoin, QueryJoinKind, QueryParameter, QueryParameterKind,
+        QueryRelation, QueryRelationRole, QueryStatementKind, QueryUpdateTarget, ReferentialAction,
+        Relation, RelationResolution, SealedPatch, ServerDatabaseAddress, ServerDatabaseTarget,
+        Settings, SignatureCapability, SignaturePolicy, SourceLimitKind, SourceLimits, SubEdit,
+        Table, TableFilter, TableKind, TableSetting, TableTypeFilter,
+    };
+    pub use litchi_odb::{connection, query};
 }
 
 /// OpenDocument Master (`.odm`) package and semantic APIs.
 #[cfg(feature = "odm")]
 pub mod odm {
-    pub use litchi_odt::*;
+    pub use litchi_odm::{Builder, Document, Error, LimitKind, OpenOptions, Package};
+    pub use litchi_odm::{link, metadata, title, transaction};
 }
 
 /// OpenDocument HTML template (`.oth`) package and semantic APIs.
 #[cfg(feature = "oth")]
 pub mod oth {
-    pub use litchi_odt::*;
+    pub use litchi_oth::{
+        Block, Builder, CapabilityState, Commit, ContentBlock, Diagnostics, Document, Edit, Error,
+        FormsChange, HeadingChange, History, InlineBlock, InlineChange, JoinError, JoinFailure,
+        LimitKind, ListChange, MergeConflict, MergePlan, OpenOptions, Package, ParagraphChange,
+        Patch, ResourceChange, ResourceMember, ResourcePayloadChange, SecurityCapabilities,
+        SecurityPolicy, SecurityReport, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder,
+        SourceLimitKind, SourceLimits, SourceLimitsBuilder, StructureChange, StructureKind,
+        StructureLifecycleChange, StructureSelector, TextBody, TransferPlan, TransferPolicy,
+        TransferSelector, ValidationCapabilities,
+    };
+    pub use litchi_oth::{
+        annotation, block, bookmark, change, field, form, formatting, frame, heading, index,
+        inline, link, list, metadata, note, paragraph, resource, ruby, section, style, table,
+    };
 }
 
 /// OpenDocument Text (`.odt`) package and semantic APIs.
@@ -557,12 +628,28 @@ mod standalone_odf_facade_tests {
 mod standalone_odf_object_facade_tests {
     #[test]
     fn exposes_the_format_named_object_and_template_modules() {
-        let _: Option<super::odg::OdfTree> = None;
-        let _: Option<super::odc::OdfTree> = None;
-        let _: Option<super::odi::OdfTree> = None;
-        let _: Option<super::odb::OdfTree> = None;
+        let _: Option<super::odg::Package> = None;
+        let _: Option<super::odg::Drawing> = None;
+        let _: Option<super::odc::Package> = None;
+        let _: Option<super::odc::Chart> = None;
+        let _: Option<super::odi::Package> = None;
+        let _: Option<super::odi::Image> = None;
+        let _: Option<super::odb::Package> = None;
+        let _: Option<super::odb::Database> = None;
         let _: Option<super::odm::Package> = None;
+        let _: Option<super::odm::Document> = None;
         let _: Option<super::oth::Package> = None;
+        let _: Option<super::oth::Document> = None;
+    }
+
+    #[allow(dead_code)]
+    fn format_specific_openers(path: &std::path::Path) {
+        let _ = super::odg::Package::open(path);
+        let _ = super::odc::Package::open(path);
+        let _ = super::odi::Package::open(path);
+        let _ = super::odb::Package::open(path);
+        let _ = super::odm::Package::open(path);
+        let _ = super::oth::Package::open(path);
     }
 }
 
