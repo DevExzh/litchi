@@ -203,7 +203,10 @@ fn body_paths_resolve_on_the_visible_view() {
     let file = report();
     let docx = docx(&file);
     let root = get(docx, "/").unwrap();
-    assert_eq!((root.kind(), path(&root)), ("document", "/".to_owned()));
+    assert_eq!(
+        (root.kind().as_str(), path(&root)),
+        ("document", "/".to_owned())
+    );
     assert_eq!(
         get(docx, "/body").unwrap().kind(),
         crate::vocab::ElementKind::Body
@@ -309,7 +312,8 @@ fn table_paths_reach_cells_and_their_own_blocks() {
     assert_eq!(
         get(docx, "/body/tbl[1]/tr[last()]/tc[last()]")
             .unwrap()
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 }
@@ -1234,7 +1238,7 @@ fn capabilities_match_live_paths_queries_and_views() {
             let node = owner
                 .get(path.as_str())
                 .unwrap_or_else(|error| panic!("{path}: {error}"));
-            assert_eq!(node.kind(), element.name());
+            assert_eq!(node.kind().as_str(), element.name());
             for entry in node.view().format().unwrap() {
                 assert!(
                     element.property(entry.key()).is_some(),

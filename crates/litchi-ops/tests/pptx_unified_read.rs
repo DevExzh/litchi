@@ -144,7 +144,10 @@ fn shape_kinds_have_independent_ordinals_and_keep_z_order() {
             .collect::<litchi_ops::Result<Vec<_>>>()
             .expect("direct shape-tree children");
         assert_eq!(
-            direct.iter().map(Node::kind).collect::<Vec<_>>(),
+            direct
+                .iter()
+                .map(|node| node.kind().as_str())
+                .collect::<Vec<_>>(),
             [
                 "title",
                 "placeholder",
@@ -413,7 +416,10 @@ fn modern_comments_replies_and_master_layout_paths_match_source_and_eager() {
             .collect::<litchi_ops::Result<Vec<_>>>()
             .expect("master children");
         assert_eq!(
-            master_children.iter().map(Node::kind).collect::<Vec<_>>(),
+            master_children
+                .iter()
+                .map(|node| node.kind().as_str())
+                .collect::<Vec<_>>(),
             ["slideLayout"]
         );
 

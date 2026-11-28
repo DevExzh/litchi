@@ -411,7 +411,7 @@ fn collect(view: View<'_, '_>) -> OfficeNode {
         .collect();
     OfficeNode {
         path: view.path().to_string(),
-        kind: view.kind(),
+        kind: view.kind().as_str(),
         text: view.text().expect("readable text").map(Cow::into_owned),
         preview: view
             .preview()
@@ -1257,7 +1257,7 @@ fn the_fake_spec_table_is_consistent() {
         assert!(
             !element.paths.is_empty(),
             "{} lists a path template",
-            element.name
+            element.name()
         );
         for path in element.paths {
             assert!(path.starts_with('/'), "{path}");
@@ -1270,7 +1270,7 @@ fn the_fake_spec_table_is_consistent() {
                     .any(|path| path.contains(&format!("@{identity}=")))
                     || *identity == "name",
                 "{} identity {identity}",
-                element.name
+                element.name()
             );
         }
         for parent in element.parents {

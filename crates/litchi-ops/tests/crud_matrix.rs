@@ -1446,12 +1446,12 @@ fn walk_one(file: &File, budget: usize) -> Vec<(&'static str, String)> {
         let Ok(root) = file.root() else {
             return local;
         };
-        local.push((root.kind(), root.path().to_string()));
+        local.push((root.kind().as_str(), root.path().to_string()));
         let mut queue = std::collections::VecDeque::from([root]);
         while let Some(node) = queue.pop_front() {
             for child in node.children() {
                 let Ok(child) = child else { break };
-                local.push((child.kind(), child.path().to_string()));
+                local.push((child.kind().as_str(), child.path().to_string()));
                 if local.len() >= budget {
                     return local;
                 }
@@ -1504,8 +1504,13 @@ fn instances(
             .map(|(_, path)| path.trim_start_matches('/').to_owned());
         for (template, _) in element.paths() {
             if let Some(path) = instantiate(template, sheet.as_deref())
-                && guarded(|| fixture.file.get(path.as_str()).map(|node| node.kind()))
-                    .is_ok_and(|kind| kinds.contains(&kind))
+                && guarded(|| {
+                    fixture
+                        .file
+                        .get(path.as_str())
+                        .map(|node| node.kind().as_str())
+                })
+                .is_ok_and(|kind| kinds.contains(&kind))
             {
                 list.push(path);
             }
@@ -2005,16 +2010,16 @@ fn run_format(spec: &Spec) -> Report {
                 let fixture = &fixtures[instance.fixture];
                 let path = instance.path.as_str();
                 let result = guarded(|| match verb {
-                    "get" => fixture.file.get(path).map(|node| node.kind()),
+                    "get" => fixture.file.get(path).map(|node| node.kind().as_str()),
                     "find" => fixture
                         .file
                         .find(path)
-                        .map(|node| node.map_or("<none>", |node| node.kind())),
+                        .map(|node| node.map_or("<none>", |node| node.kind().as_str())),
                     _ => fixture.file.get(path).and_then(|node| {
                         let view = node.view();
                         view.text()?;
                         view.format()?;
-                        Ok(node.kind())
+                        Ok(node.kind().as_str())
                     }),
                 });
                 match result {

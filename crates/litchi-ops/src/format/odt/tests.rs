@@ -207,7 +207,14 @@ mod unified {
             .children()
             .map(|child| child.expect("child").kind())
             .collect();
-        assert_eq!(kinds, ["body", "styles", "metadata"]);
+        assert_eq!(
+            kinds,
+            [
+                crate::vocab::ElementKind::Body,
+                crate::vocab::ElementKind::Styles,
+                crate::vocab::ElementKind::Metadata
+            ]
+        );
         let paragraph = file.get("/body/p[1]").expect("first paragraph");
         assert_eq!(paragraph.kind(), crate::vocab::ElementKind::Paragraph);
         assert_eq!(paragraph.path().to_string(), "/body/p[1]");

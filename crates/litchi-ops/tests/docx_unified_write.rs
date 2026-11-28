@@ -277,7 +277,7 @@ fn every_advertised_paragraph_and_run_setter_is_live_after_reopen() {
     for (mode, open) in openers {
         for (kind, path) in [("paragraph", "/body/p[1]"), ("run", "/body/p[1]/r[1]")] {
             let element = capabilities
-                .element(kind)
+                .element_named(kind)
                 .unwrap_or_else(|| panic!("missing DOCX {kind} capability"));
             let writable: Vec<_> = element
                 .properties()

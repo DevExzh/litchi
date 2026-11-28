@@ -263,7 +263,7 @@ fn file_navigation_query_and_views_match_source_and_eager() {
                 .get(input)
                 .unwrap_or_else(|error| panic!("{input}: {error}"));
             assert_eq!(node.path().to_string(), canonical, "{input}");
-            assert_eq!(node.kind(), kind, "{input}");
+            assert_eq!(node.kind().as_str(), kind, "{input}");
         }
 
         assert!(file.find("/missing").expect("find missing").is_none());
@@ -417,7 +417,8 @@ fn malformed_deferred_sheet_is_not_read_by_root_or_limited_walk() {
     assert_eq!(
         file.get("/sheet[1]/A1")
             .expect("first worksheet is still readable")
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 
@@ -588,7 +589,8 @@ fn indexed_cached_fallback_preserves_stale_source_errors() {
     assert_eq!(
         file.get("/sheet[1]/B10")
             .expect("initial cached fallback")
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 

@@ -408,12 +408,13 @@ pub use litchi_ops::PresentationView;
 pub use litchi_ops::WorkbookView;
 #[cfg(litchi_unified)]
 pub use litchi_ops::{
-    Added, Applied, BatchCommit, BatchItem, BatchMode, Code, Conformance, CreateOptions,
-    EditOptions, EncryptionKind, Error, Family, File, Flavor, IntoNode, IntoPlacement, IntoProps,
-    IntoTarget, ItemResult, Key, Locked, NewNode, OpenOptions, Overwrite, Placement, PropValue,
-    Props, Result, SaveOptions, SaveTo, Saved, SignatureOrigin, Signed, SourceMode, TargetArg,
-    batch, capabilities, compat, create, create_with, error, format, import, merge, new_node, node,
-    path, placement, props, query, raw, refresh, schema, target, transaction, view,
+    Added, Applied, Assign, BatchCommit, BatchItem, BatchMode, Code, Conformance, CreateOptions,
+    EditOptions, ElementKind, EncryptionKind, Error, Family, File, Flavor, IntoNode, IntoPlacement,
+    IntoProps, IntoTarget, ItemResult, Key, Locked, NewNode, OpenOptions, Overwrite, Placement,
+    PropKey, PropValue, Props, Result, SaveOptions, SaveTo, Saved, SignatureOrigin, Signed,
+    SourceMode, TargetArg, batch, capabilities, compat, create, create_with, error, format, import,
+    keys, merge, new_node, node, path, placement, props, query, raw, refresh, schema, target,
+    tokens, transaction, view, vocab,
 };
 #[cfg(all(
     any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"),

@@ -15,7 +15,7 @@ fn facade_file_resolves_nodes_and_streams_queries() {
             .is_supported()
     );
     let path = litchi::path::Path::parse("/body").unwrap();
-    assert_eq!(file.get(&path).unwrap().kind(), "body");
+    assert_eq!(file.get(&path).unwrap().kind(), litchi::ElementKind::Body);
     let query = litchi::query::Query::parse("p").unwrap();
     let node: litchi::node::Node<'_> = file.query(&query).unwrap().first().unwrap().unwrap();
     assert_eq!(file.get(node.path().to_path()).unwrap().kind(), node.kind());
@@ -30,7 +30,7 @@ fn facade_xlsx_reads_use_the_same_positional_node_and_query_api() {
         "/../../test-data/ooxml/xlsx/SimpleNormal.xlsx"
     ))
     .unwrap();
-    assert_eq!(file.root().unwrap().kind(), "workbook");
+    assert_eq!(file.root().unwrap().kind(), litchi::ElementKind::Workbook);
     assert!(
         file.capabilities()
             .verb(litchi::capabilities::Verb::Query)

@@ -225,7 +225,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
         .expect("DOCX paragraph capability");
     for key in INITIAL_RUN_KEYS {
         let property = paragraph
-            .property(key)
+            .property(*key)
             .unwrap_or_else(|| panic!("missing paragraph add-only property {key}"));
         assert!(property.add(), "paragraph {key} is not add-capable");
         assert!(!property.get(), "paragraph {key} leaked into get");

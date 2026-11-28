@@ -88,7 +88,7 @@ fn create_read_set_save_and_reopen_use_one_doc_owner() {
         .collect::<litchi_ops::Result<Vec<_>>>()
         .expect("collect DOC paragraphs");
     assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0].kind(), "paragraph");
+    assert_eq!(nodes[0].kind(), litchi_ops::ElementKind::Paragraph);
     assert_eq!(nodes[0].positional_path().to_string(), "/body/p[1]");
     assert_eq!(file.view(litchi_ops::view::Mode::Text).unwrap(), "\n");
     let json = serde_json::to_value(
@@ -392,7 +392,9 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
     for element in [
         "table", "row", "cell", "header", "footer", "footnote", "endnote", "comment",
     ] {
-        let element = capabilities.element(element).expect("DOC read element");
+        let element = capabilities
+            .element_named(element)
+            .expect("DOC read element");
         assert!(element.operations().get && !element.operations().set);
     }
     assert!(capabilities.gaps().any(|gap| {

@@ -155,19 +155,12 @@ fn reads_reach_runs_tables_headers_notes_and_comments() {
     let kinds = body
         .view()
         .children()
-        .map(|child| child.unwrap().view().kind().to_owned())
+        .map(|child| child.unwrap().view().kind())
         .collect::<Vec<_>>();
-    assert_eq!(
-        kinds,
-        [
-            "paragraph",
-            "paragraph",
-            "paragraph",
-            "paragraph",
-            "table",
-            "paragraph"
-        ]
-    );
+    assert_eq!(kinds, {
+        use litchi_ops::ElementKind::{Paragraph, Table};
+        [Paragraph, Paragraph, Paragraph, Paragraph, Table, Paragraph]
+    });
     // `/body/p[N]` counts paragraphs outside tables.
     assert_eq!(text(&file, "/body/p[3]"), "after");
 

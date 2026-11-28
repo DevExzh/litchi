@@ -249,7 +249,7 @@ fn views_list_only_the_structural_children() {
         .unwrap()
         .view()
         .children()
-        .map(|child| child.unwrap().kind().to_owned())
+        .map(|child| child.unwrap().kind().as_str().to_owned())
         .collect();
     assert_eq!(root, ["body", "styles", "metadata"]);
     let body: Vec<String> = file
@@ -257,7 +257,7 @@ fn views_list_only_the_structural_children() {
         .unwrap()
         .view()
         .children()
-        .map(|child| child.unwrap().kind().to_owned())
+        .map(|child| child.unwrap().kind().as_str().to_owned())
         .collect();
     assert!(
         !body

@@ -160,7 +160,7 @@ fn views_and_wildcards_list_what_they_listed() {
         .unwrap()
         .view()
         .children()
-        .map(|child| child.unwrap().kind().to_owned())
+        .map(|child| child.unwrap().kind().as_str().to_owned())
         .collect();
     assert!(
         !slide
