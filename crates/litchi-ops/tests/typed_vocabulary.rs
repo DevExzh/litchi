@@ -3,6 +3,8 @@
 #![cfg(feature = "docx")]
 
 use litchi_core::FileFormat;
+use litchi_ops::path::PathBuilder;
+use litchi_ops::query::Selector;
 use litchi_ops::vocab::{OrText, tokens::Align};
 use litchi_ops::{Code, ElementKind, NewNode, Props, keys, props};
 
@@ -67,4 +69,71 @@ fn a_kind_a_format_lacks_is_refused() {
         .add("/body", NewNode::new(ElementKind::Slide))
         .unwrap_err();
     assert_ne!(error.code(), Code::InternalError);
+}
+
+#[test]
+fn typed_paths_and_selectors_resolve() {
+    let file = litchi_ops::create(FileFormat::Docx).unwrap();
+    let file = file
+        .add(
+            PathBuilder::root().child(ElementKind::Body),
+            NewNode::new(ElementKind::Paragraph).prop(keys::TEXT, "First"),
+        )
+        .unwrap()
+        .into_file();
+    let first = PathBuilder::root()
+        .child(ElementKind::Body)
+        .nth(ElementKind::Paragraph, 1);
+    let paragraph = file.get(&first).unwrap();
+    assert_eq!(paragraph.kind(), ElementKind::Paragraph);
+    let run = file.get(first.clone().nth(ElementKind::Run, 1)).unwrap();
+    assert_eq!(run.kind(), ElementKind::Run);
+    let file = file
+        .set(&first, props! { keys::ALIGN => Align::Center })
+        .unwrap();
+
+    let matches: Vec<_> = file
+        .query(Selector::of(ElementKind::Paragraph).eq(keys::ALIGN, Align::Center))
+        .unwrap()
+        .collect::<litchi_ops::Result<_>>()
+        .unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(
+        PathBuilder::root()
+            .child(ElementKind::Body)
+            .nth(ElementKind::Paragraph, 0)
+            .build()
+            .unwrap_err()
+            .code(),
+        Code::InvalidPath
+    );
+}
+
+#[cfg(all(feature = "xlsx", feature = "pptx"))]
+#[test]
+fn typed_paths_resolve_in_workbooks_and_presentations() {
+    use litchi_ops::path::CellRef;
+
+    let book = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    let sheet = book.root().unwrap().children().next().unwrap().unwrap();
+    assert_eq!(sheet.kind(), ElementKind::Sheet);
+    let name = sheet.get(keys::NAME).unwrap().expect("sheet name");
+    let b2 = PathBuilder::root()
+        .sheet(name)
+        .cell(CellRef::parse("B2").unwrap());
+    let book = book.set(&b2, props! { keys::VALUE => 42 }).unwrap();
+    let cell = book.get(&b2).unwrap();
+    assert_eq!(cell.kind(), ElementKind::Cell);
+
+    let deck = litchi_ops::create(FileFormat::Pptx).unwrap();
+    let slides = deck
+        .query(Selector::of(ElementKind::Slide))
+        .unwrap()
+        .count();
+    if slides > 0 {
+        let slide = deck
+            .get(PathBuilder::root().nth(ElementKind::Slide, 1))
+            .unwrap();
+        assert_eq!(slide.kind(), ElementKind::Slide);
+    }
 }
