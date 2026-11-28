@@ -33,24 +33,45 @@ use crate::compose::vocab;
 /// Never fails for a readable package: unreadable parts and constructs the
 /// model cannot hold are listed as notices.
 pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
-    read_with_limits(package, &litchi_equation::Limits::DEFAULT)
+    let mut recorder = Recorder::default();
+    let document = read_document(package, &mut recorder, default_equation_limits())?;
+    Ok((document, recorder.notices))
 }
 
 /// Reads a DOCX package with explicit equation conversion bounds.
+#[cfg(feature = "equation")]
 pub fn read_with_limits(
     package: &crate::Package,
     equation_limits: &litchi_equation::Limits,
 ) -> Result<(Document, Vec<Notice>)> {
     let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder, equation_limits)?;
+    let document = read_document(package, &mut recorder, *equation_limits)?;
     Ok((document, recorder.notices))
+}
+
+#[cfg(feature = "equation")]
+type EquationLimits = litchi_equation::Limits;
+
+#[cfg(not(feature = "equation"))]
+type EquationLimits = ();
+
+#[cfg(feature = "equation")]
+fn default_equation_limits() -> EquationLimits {
+    litchi_equation::Limits::DEFAULT
+}
+
+#[cfg(not(feature = "equation"))]
+const fn default_equation_limits() -> EquationLimits {
+    ()
 }
 
 fn read_document(
     package: &crate::Package,
     recorder: &mut Recorder,
-    equation_limits: &litchi_equation::Limits,
+    equation_limits: EquationLimits,
 ) -> Result<Document> {
+    #[cfg(not(feature = "equation"))]
+    let _ = equation_limits;
     let opc = package.opc_package();
     let main = opc
         .main_document_part()
@@ -70,7 +91,8 @@ fn read_document(
         comments: HashMap::new(),
         paragraphs: HashMap::new(),
         reported: Vec::new(),
-        equation_limits: *equation_limits,
+        #[cfg(feature = "equation")]
+        equation_limits,
     };
     if let Some(metadata) = package.metadata() {
         reader.model.metadata = metadata.clone();
@@ -123,7 +145,8 @@ struct Reader<'p, 'r> {
     endnotes: HashMap<i64, usize>,
     comments: HashMap<i64, usize>,
     paragraphs: HashMap<StoryKind, usize>,
-    equation_limits: litchi_equation::Limits,
+    #[cfg(feature = "equation")]
+    equation_limits: EquationLimits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
 }

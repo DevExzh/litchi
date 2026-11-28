@@ -90,6 +90,7 @@ impl Node {
     /// The document walker intentionally keeps only local names. Math
     /// elements are therefore given the canonical `m:` prefix when this
     /// method is used to hand a subtree to the equation codec.
+    #[cfg(feature = "equation")]
     pub(super) fn xml_fragment(&self) -> String {
         let mut output = String::new();
         write_xml(self, &mut output, true);
@@ -97,6 +98,7 @@ impl Node {
     }
 }
 
+#[cfg(feature = "equation")]
 fn write_xml(node: &Node, output: &mut String, root: bool) {
     let name = if node.name.contains(':') {
         node.name.clone()
@@ -145,6 +147,7 @@ fn write_xml(node: &Node, output: &mut String, root: bool) {
     output.push('>');
 }
 
+#[cfg(feature = "equation")]
 fn escape_xml(output: &mut String, value: &str, attribute: bool) {
     for character in value.chars() {
         match character {
