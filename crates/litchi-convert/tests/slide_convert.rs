@@ -112,6 +112,42 @@ fn compare(
     problems
 }
 
+#[test]
+fn authored_multiple_masters_keep_legacy_identity_links() {
+    let mut first = litchi_pptx::authoring::Slide::default();
+    first.master = 0;
+    let mut second = litchi_pptx::authoring::Slide::default();
+    second.master = 1;
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        masters: vec![
+            litchi_pptx::authoring::Master::default(),
+            litchi_pptx::authoring::Master::default(),
+        ],
+        slides: vec![first, second],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
+    let presentation = package.presentation().expect("PPT presentation");
+    let structure = presentation.document_structure().expect("PPT structure");
+    assert_eq!(structure.masters().len(), 2);
+    assert_eq!(structure.slides().len(), 2);
+    assert_eq!(
+        structure
+            .masters()
+            .iter()
+            .map(|master| master.master_id())
+            .collect::<Vec<_>>(),
+        vec![0x8000_0000, 0x8000_0001]
+    );
+}
+
 fn compare_slide(
     index: usize,
     left: &SlideSummary,
