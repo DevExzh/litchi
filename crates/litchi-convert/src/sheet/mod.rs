@@ -183,11 +183,10 @@ fn finish_xls(
     workbook: model::Workbook,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
-    let (bytes, features) = xls::write::write(&workbook, &mut recorder)?;
+    let bytes = xls::write::write(&workbook, &mut recorder)?;
     let package =
         litchi_xls::Package::from_bytes_with_options(&bytes, xls_open_options(recorder.options())?)
             .map_err(|error| Error::write(FileFormat::Xls, error))?;
-    let package = xls::write::apply_features(package, &workbook, features, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 

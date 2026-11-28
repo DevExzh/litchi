@@ -36,13 +36,6 @@ impl Range {
         Self::new(row, column, row, column)
     }
 
-    pub(crate) const fn contains(&self, row: u32, column: u32) -> bool {
-        row >= self.first_row
-            && row <= self.last_row
-            && column >= self.first_column
-            && column <= self.last_column
-    }
-
     /// The range text, such as `A1:B2` (`A1` for one cell).
     pub(crate) fn text(&self) -> String {
         super::formula::text::range_text(
@@ -179,15 +172,6 @@ impl Pattern {
         Self::Gray125,
         Self::Gray0625,
     ];
-
-    /// The BIFF `fls` code.
-    pub(crate) fn code(self) -> u8 {
-        Self::ALL
-            .iter()
-            .position(|pattern| *pattern == self)
-            .and_then(|index| u8::try_from(index).ok())
-            .unwrap_or(0)
-    }
 
     pub(crate) fn from_code(code: u32) -> Self {
         usize::try_from(code)
@@ -820,14 +804,6 @@ impl CompareOp {
     ];
 
     /// The BIFF8 data-validation code (conditional formats add one).
-    pub(crate) fn code(self) -> u8 {
-        Self::ALL
-            .iter()
-            .position(|op| *op == self)
-            .and_then(|index| u8::try_from(index).ok())
-            .unwrap_or(0)
-    }
-
     pub(crate) fn from_code(code: u8) -> Self {
         Self::ALL
             .get(usize::from(code))
@@ -879,14 +855,6 @@ impl DvKind {
         Self::TextLength,
         Self::Custom,
     ];
-
-    pub(crate) fn code(self) -> u8 {
-        Self::ALL
-            .iter()
-            .position(|kind| *kind == self)
-            .and_then(|index| u8::try_from(index).ok())
-            .unwrap_or(0)
-    }
 
     pub(crate) fn from_code(code: u8) -> Self {
         Self::ALL
@@ -1088,15 +1056,6 @@ impl BuiltinName {
         Self::FilterDatabase,
     ];
 
-    /// The BIFF built-in name code.
-    pub(crate) fn code(self) -> u8 {
-        Self::ALL
-            .iter()
-            .position(|name| *name == self)
-            .and_then(|index| u8::try_from(index).ok())
-            .unwrap_or(0)
-    }
-
     /// The bare name, as BIFF8 shows it and SpreadsheetML prefixes with
     /// `_xlnm.`.
     pub(crate) const fn name(self) -> &'static str {
@@ -1165,11 +1124,4 @@ pub(crate) struct Workbook {
     pub(crate) theme_colors: Option<Vec<RGBColor>>,
 }
 
-impl Workbook {
-    /// The index of the sheet named `name`, compared case-insensitively.
-    pub(crate) fn sheet_index(&self, name: &str) -> Option<usize> {
-        self.sheets
-            .iter()
-            .position(|sheet| sheet.name.eq_ignore_ascii_case(name))
-    }
-}
+impl Workbook {}
