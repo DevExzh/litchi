@@ -295,9 +295,11 @@ impl EffectDirection {
 pub struct EventListener {
     pub event_name: String,
     pub action: Action,
+    pub(crate) action_unknown: Option<Box<str>>,
     pub effect: Option<Effect>,
     pub direction: Option<EffectDirection>,
     pub speed: Option<Speed>,
+    pub(crate) speed_unknown: Option<Box<str>>,
     pub start_scale: Option<String>,
     /// Optional action target. Its serialized `XLink` type is always `simple`.
     pub href: Option<String>,
@@ -318,9 +320,11 @@ impl EventListener {
         Ok(Self {
             event_name: name,
             action,
+            action_unknown: None,
             effect: None,
             direction: None,
             speed: None,
+            speed_unknown: None,
             start_scale: None,
             href: None,
             show_embed: false,
@@ -682,15 +686,26 @@ pub(crate) fn write_event_listeners(
             ShapeEventListener::Action(action) => {
                 output.push_str("<presentation:event-listener");
                 push_attribute(output, "script:event-name", &action.event_name);
-                push_attribute(output, "presentation:action", action.action.as_str());
+                push_attribute(
+                    output,
+                    "presentation:action",
+                    action
+                        .action_unknown
+                        .as_deref()
+                        .unwrap_or_else(|| action.action.as_str()),
+                );
                 if let Some(value) = &action.effect {
                     push_attribute(output, "presentation:effect", value.as_str());
                 }
                 if let Some(value) = &action.direction {
                     push_attribute(output, "presentation:direction", value.as_str());
                 }
-                if let Some(value) = action.speed {
-                    push_attribute(output, "presentation:speed", value.as_str());
+                if let Some(value) = action
+                    .speed_unknown
+                    .as_deref()
+                    .or_else(|| action.speed.map(Speed::as_str))
+                {
+                    push_attribute(output, "presentation:speed", value);
                 }
                 if let Some(value) = &action.start_scale {
                     push_attribute(output, "presentation:start-scale", value);

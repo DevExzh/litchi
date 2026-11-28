@@ -1,6 +1,9 @@
 //! ODF presentation slide transition properties.
 
+use litchi_core::RGBColor;
 use litchi_core::{Error, Result};
+use litchi_odf_common::datatype::{Duration, DurationValue};
+use litchi_odf_common::value::parse_color;
 
 const TRANSITION_STYLES: &[&str] = &[
     "none",
@@ -283,6 +286,33 @@ pub struct Sound {
     pub xml_id: Option<String>,
 }
 
+/// A validated SMIL fade color with its exact XML spelling retained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FadeColor {
+    color: RGBColor,
+    lexical: Box<str>,
+}
+
+impl FadeColor {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let lexical = value.into();
+        let color = parse_color(&lexical).map_err(|_| invalid("smil:fadeColor", &lexical))?;
+        Ok(Self {
+            color,
+            lexical: lexical.into(),
+        })
+    }
+
+    #[must_use]
+    pub fn color(&self) -> RGBColor {
+        self.color
+    }
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.lexical
+    }
+}
+
 impl Sound {
     /// Create a transition sound link.
     pub fn new(href: impl Into<String>) -> Self {
@@ -300,13 +330,16 @@ impl Sound {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Transition {
     pub(crate) transition_type: Option<Type>,
+    pub(crate) transition_type_unknown: Option<Box<str>>,
     pub(crate) style: Option<Style>,
     pub(crate) speed: Option<Speed>,
+    pub(crate) speed_unknown: Option<Box<str>>,
     pub(crate) smil_type: Option<String>,
     pub(crate) smil_subtype: Option<String>,
     pub(crate) direction: Option<Direction>,
-    pub(crate) fade_color: Option<String>,
-    pub(crate) duration: Option<String>,
+    pub(crate) direction_unknown: Option<Box<str>>,
+    pub(crate) fade_color: Option<FadeColor>,
+    pub(crate) duration: Option<DurationValue>,
     pub(crate) sound: Option<Sound>,
 }
 
@@ -323,9 +356,16 @@ impl Transition {
         self.transition_type
     }
 
+    pub(crate) fn transition_type_lexical(&self) -> Option<&str> {
+        self.transition_type_unknown
+            .as_deref()
+            .or_else(|| self.transition_type.map(Type::as_str))
+    }
+
     /// Set the legacy transition trigger behavior.
     pub fn set_transition_type(&mut self, value: Option<Type>) -> &mut Self {
         self.transition_type = value;
+        self.transition_type_unknown = None;
         self
     }
 
@@ -347,9 +387,16 @@ impl Transition {
         self.speed
     }
 
+    pub(crate) fn speed_lexical(&self) -> Option<&str> {
+        self.speed_unknown
+            .as_deref()
+            .or_else(|| self.speed.map(Speed::as_str))
+    }
+
     /// Set the transition speed.
     pub fn set_speed(&mut self, value: Option<Speed>) -> &mut Self {
         self.speed = value;
+        self.speed_unknown = None;
         self
     }
 
@@ -383,52 +430,63 @@ impl Transition {
         self.direction
     }
 
+    pub(crate) fn direction_lexical(&self) -> Option<&str> {
+        self.direction_unknown
+            .as_deref()
+            .or_else(|| self.direction.map(Direction::as_str))
+    }
+
     /// Set the SMIL transition direction.
     pub fn set_direction(&mut self, value: Option<Direction>) -> &mut Self {
         self.direction = value;
+        self.direction_unknown = None;
         self
     }
 
     /// SMIL fade color as `#RRGGBB`.
     #[must_use]
-    pub fn fade_color(&self) -> Option<&str> {
-        self.fade_color.as_deref()
+    pub fn fade_color(&self) -> Option<&FadeColor> {
+        self.fade_color.as_ref()
     }
 
     /// Set the SMIL fade color, validating the ODF color grammar.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
-    pub fn set_fade_color(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
-        let fade_color = value.map(Into::into);
-        if let Some(color) = fade_color.as_deref()
-            && !is_color(color)
-        {
-            return Err(invalid("smil:fadeColor", color));
-        }
-        self.fade_color = fade_color;
+    pub fn set_fade_color(&mut self, value: Option<FadeColor>) -> Result<&mut Self> {
+        self.fade_color = value;
         Ok(self)
+    }
+
+    /// Parse a wire fade-color spelling at the XML boundary.
+    pub fn set_fade_color_wire(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
+        self.set_fade_color(value.map(FadeColor::new).transpose()?)
     }
 
     /// Automatic slide duration as an XML Schema duration.
     #[must_use]
-    pub fn duration(&self) -> Option<&str> {
-        self.duration.as_deref()
+    pub fn duration(&self) -> Option<&DurationValue> {
+        self.duration.as_ref()
     }
 
     /// Set the automatic slide duration, validating its complete lexical form.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
-    pub fn set_duration(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
-        let duration = value.map(Into::into);
-        if let Some(text) = duration.as_deref()
-            && !is_xsd_duration(text)
-        {
-            return Err(invalid("presentation:duration", text));
-        }
-        self.duration = duration;
+    pub fn set_duration(&mut self, value: Option<DurationValue>) -> Result<&mut Self> {
+        self.duration = value;
         Ok(self)
+    }
+
+    /// Parse a wire XML Schema duration at the XML boundary.
+    pub fn set_duration_wire(&mut self, value: Option<impl Into<String>>) -> Result<&mut Self> {
+        let duration = value
+            .map(Into::into)
+            .map(|text| {
+                Duration::decode_exact(&text).map_err(|_| invalid("presentation:duration", &text))
+            })
+            .transpose()?;
+        self.set_duration(duration)
     }
 
     /// Transition sound.
@@ -448,14 +506,17 @@ impl Transition {
     }
 
     pub(crate) fn inherit_from(&mut self, parent: &Self) {
-        if self.transition_type.is_none() {
+        if self.transition_type.is_none() && self.transition_type_unknown.is_none() {
             self.transition_type = parent.transition_type;
+            self.transition_type_unknown
+                .clone_from(&parent.transition_type_unknown);
         }
         if self.style.is_none() {
             self.style.clone_from(&parent.style);
         }
-        if self.speed.is_none() {
+        if self.speed.is_none() && self.speed_unknown.is_none() {
             self.speed = parent.speed;
+            self.speed_unknown.clone_from(&parent.speed_unknown);
         }
         if self.smil_type.is_none() {
             self.smil_type.clone_from(&parent.smil_type);
@@ -463,8 +524,9 @@ impl Transition {
         if self.smil_subtype.is_none() {
             self.smil_subtype.clone_from(&parent.smil_subtype);
         }
-        if self.direction.is_none() {
+        if self.direction.is_none() && self.direction_unknown.is_none() {
             self.direction = parent.direction;
+            self.direction_unknown.clone_from(&parent.direction_unknown);
         }
         if self.fade_color.is_none() {
             self.fade_color.clone_from(&parent.fade_color);
@@ -475,76 +537,6 @@ impl Transition {
         if self.sound.is_none() {
             self.sound.clone_from(&parent.sound);
         }
-    }
-}
-
-pub(crate) fn is_color(value: &str) -> bool {
-    value.len() == 7
-        && value.starts_with('#')
-        && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
-}
-
-pub(crate) fn is_xsd_duration(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let mut index = usize::from(bytes.first() == Some(&b'-'));
-    if bytes.get(index) != Some(&b'P') {
-        return false;
-    }
-    index += 1;
-    let mut any = false;
-    any |= consume_integer_component(bytes, &mut index, b'Y');
-    any |= consume_integer_component(bytes, &mut index, b'M');
-    any |= consume_integer_component(bytes, &mut index, b'D');
-    if bytes.get(index) == Some(&b'T') {
-        index += 1;
-        let mut any_time = false;
-        any_time |= consume_integer_component(bytes, &mut index, b'H');
-        any_time |= consume_integer_component(bytes, &mut index, b'M');
-        any_time |= consume_seconds(bytes, &mut index);
-        if !any_time {
-            return false;
-        }
-        any = true;
-    }
-    any && index == bytes.len()
-}
-
-fn consume_integer_component(bytes: &[u8], index: &mut usize, suffix: u8) -> bool {
-    let mut end = *index;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if end > *index && bytes.get(end) == Some(&suffix) {
-        *index = end + 1;
-        true
-    } else {
-        false
-    }
-}
-
-fn consume_seconds(bytes: &[u8], index: &mut usize) -> bool {
-    let mut end = *index;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if end == *index {
-        return false;
-    }
-    if bytes.get(end) == Some(&b'.') {
-        end += 1;
-        let start = end;
-        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
-        }
-        if end == start {
-            return false;
-        }
-    }
-    if bytes.get(end) == Some(&b'S') {
-        *index = end + 1;
-        true
-    } else {
-        false
     }
 }
 
@@ -573,12 +565,22 @@ mod tests {
     #[test]
     fn validates_color_and_duration_without_partial_parses() {
         let mut transition = Transition::new();
-        transition.set_fade_color(Some("#aB09fF")).unwrap();
-        transition.set_duration(Some("P1Y2M3DT4H5M6.25S")).unwrap();
-        assert!(transition.set_fade_color(Some("red")).is_err());
-        assert!(transition.set_duration(Some("PT1.S")).is_err());
-        assert_eq!(transition.fade_color(), Some("#aB09fF"));
-        assert_eq!(transition.duration(), Some("P1Y2M3DT4H5M6.25S"));
+        transition
+            .set_fade_color(Some(FadeColor::new("#aB09fF").unwrap()))
+            .unwrap();
+        transition
+            .set_duration(Some(Duration::decode_exact("P1Y2M3DT4H5M6.25S").unwrap()))
+            .unwrap();
+        assert!(FadeColor::new("red").is_err());
+        assert!(Duration::decode_exact("PT1.S").is_err());
+        assert_eq!(
+            transition.fade_color().map(FadeColor::as_str),
+            Some("#aB09fF")
+        );
+        assert_eq!(
+            transition.duration().map(DurationValue::as_str),
+            Some("P1Y2M3DT4H5M6.25S")
+        );
     }
 
     #[test]
@@ -587,13 +589,15 @@ mod tests {
         parent
             .set_transition_type(Some(Type::Automatic))
             .set_speed(Some(Speed::Slow));
-        parent.set_duration(Some("PT5S")).unwrap();
+        parent
+            .set_duration(Some(Duration::decode_exact("PT5S").unwrap()))
+            .unwrap();
 
         let mut child = Transition::new();
         child.set_speed(Some(Speed::Fast));
         child.inherit_from(&parent);
         assert_eq!(child.transition_type(), Some(Type::Automatic));
         assert_eq!(child.speed(), Some(Speed::Fast));
-        assert_eq!(child.duration(), Some("PT5S"));
+        assert_eq!(child.duration().map(DurationValue::as_str), Some("PT5S"));
     }
 }
