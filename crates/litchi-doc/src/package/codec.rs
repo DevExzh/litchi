@@ -29,12 +29,12 @@ impl Reader<File> {
     /// let pkg = Reader::open("document.doc")?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, OpenOptions::default())
     }
 
     /// Open a `.doc` package under the options' finite read limits.
-    pub fn open_with_options<P: AsRef<Path>>(path: P, options: OpenOptions) -> Result<Self> {
+    pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
         let source_limits = options.source_limits_value();
         let path = path.as_ref();
         let file = File::open(path)?;
