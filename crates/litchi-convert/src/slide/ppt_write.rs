@@ -16,6 +16,7 @@ use litchi_ppt::odraw::Native;
 use litchi_ppt::writer::shape_style::{
     ArrowSize as PptArrowSize, ArrowStyle, FillType, LineDashStyle,
 };
+use litchi_ppt::writer::table::{CellBorder as PptCellBorder, CellBorderSide as PptCellBorderSide};
 use litchi_ppt::writer::{
     Builder, CommentDateTime, CustomShow as PptCustomShow, FillStyle, FontEntity, FreeformGeometry,
     GeometryRect, Hyperlink, HyperlinkTarget, LineStyleConfig, Paragraph as PptParagraph,
@@ -633,11 +634,45 @@ impl Writer<'_, '_, '_> {
                         if !text.is_empty() {
                             let _ = converted.set_cell_text(row, column, &text);
                         }
-                        if cell.grid_span != 1
-                            || cell.row_span != 1
-                            || cell.fill.is_some()
-                            || cell.borders.iter().any(Option::is_some)
-                        {
+                        if let Some(Fill::Solid { color, alpha }) = cell.fill.as_ref() {
+                            if *alpha > 0 {
+                                let _ = converted.set_cell_fill_rgb(
+                                    row,
+                                    column,
+                                    shape_color(*color).to_rgbx(),
+                                );
+                            }
+                            if *alpha != 100_000 {
+                                lossy = true;
+                            }
+                        } else if cell.fill.is_some() {
+                            lossy = true;
+                        }
+                        let mut border_style = None;
+                        for (index, border) in cell.borders.iter().enumerate() {
+                            let Some(Line::Solid { color, width, .. }) = border else {
+                                if border.is_some() {
+                                    lossy = true;
+                                }
+                                continue;
+                            };
+                            let candidate = PptCellBorder {
+                                color: shape_color(*color).to_rgbx(),
+                                width_pt: emu_to_points(width.unwrap_or(9_525)).max(1),
+                            };
+                            if border_style.is_some_and(|known| known != candidate) {
+                                lossy = true;
+                            }
+                            border_style = Some(candidate);
+                            let side = match index {
+                                0 => PptCellBorderSide::Left,
+                                1 => PptCellBorderSide::Top,
+                                2 => PptCellBorderSide::Right,
+                                _ => PptCellBorderSide::Bottom,
+                            };
+                            let _ = converted.set_cell_border(row, column, side, candidate);
+                        }
+                        if cell.grid_span != 1 || cell.row_span != 1 {
                             lossy = true;
                         }
                     }
