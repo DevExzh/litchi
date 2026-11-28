@@ -714,6 +714,30 @@ impl Writer<'_, '_, '_> {
                 return Ok(());
             },
             ShapeKind::Opaque { fallback, .. } => {
+                if let ShapeKind::Opaque {
+                    what: super::model::Opaque::OleObject,
+                    payload: Some(payload),
+                    ..
+                } = &shape.kind
+                {
+                    if let Some(frame) = xfrm {
+                        self.builder
+                            .add_ole_object(
+                                slide,
+                                emu_to_points(frame.x),
+                                emu_to_points(frame.y),
+                                emu_to_points(frame.cx).max(1),
+                                emu_to_points(frame.cy).max(1),
+                                payload.bytes.clone(),
+                                litchi_ppt::embedded::object::ObjectSubtype::Default,
+                                "Package",
+                                payload.content_type.clone(),
+                            )
+                            .map_err(write_error)?;
+                        self.recorder.converted(Category::EmbeddedObjects, 1);
+                        return Ok(());
+                    }
+                }
                 if let Some(image) = fallback {
                     let mut picture = shape.clone();
                     picture.kind = ShapeKind::Picture {

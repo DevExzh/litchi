@@ -12,7 +12,7 @@ mod semantic;
 mod validation;
 
 use super::super::blip::{Id as PictureId, Pictures};
-use super::super::chart::PositionedChart;
+use super::super::chart::{PositionedChart, PositionedOle};
 use super::super::comments::SlideComment;
 use super::super::custom_shows::CustomShow;
 use super::super::escher::FreeformGeometry;
@@ -314,6 +314,7 @@ pub(super) struct WritableSlide {
     pub(super) tables: Vec<PositionedTable>,
     /// Native charts on this slide
     pub(super) charts: Vec<PositionedChart>,
+    pub(super) ole_objects: Vec<PositionedOle>,
     /// Slide notes text (simple)
     pub(super) notes: Option<String>,
     /// Rich notes page
@@ -355,7 +356,11 @@ impl WritableSlide {
     pub(super) fn escher_shape_count(&self) -> u32 {
         let table_shapes: u32 = self.tables.iter().map(|t| t.table.shape_count()).sum();
         let group_shapes: u32 = self.groups.iter().map(group_shape_count).sum();
-        2 + self.shapes.len() as u32 + table_shapes + self.charts.len() as u32 + group_shapes
+        2 + self.shapes.len() as u32
+            + table_shapes
+            + self.charts.len() as u32
+            + self.ole_objects.len() as u32
+            + group_shapes
     }
 }
 

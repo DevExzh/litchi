@@ -365,6 +365,35 @@ fn independent_main_masters_are_persisted_and_reopened() {
 }
 
 #[test]
+fn inert_ole_frame_and_payload_round_trip() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_ole_object(
+            slide,
+            50,
+            50,
+            160,
+            100,
+            b"opaque OLE payload".to_vec(),
+            crate::embedded::object::ObjectSubtype::Default,
+            "Package",
+            "application/octet-stream",
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let objects = package
+        .presentation()
+        .unwrap()
+        .ole_objects()
+        .unwrap()
+        .expect("OLE object list");
+    assert_eq!(objects.objects.len(), 1);
+}
+
+#[test]
 fn test_add_arrow_line() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

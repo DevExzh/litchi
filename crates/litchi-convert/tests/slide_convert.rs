@@ -129,10 +129,14 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
     let mut master_b_shape = master_a_shape.clone();
     master_b_shape.id = 20;
     master_b_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER B"));
-    let mut first = litchi_pptx::authoring::Slide::default();
-    first.master = 0;
-    let mut second = litchi_pptx::authoring::Slide::default();
-    second.master = 1;
+    let first = litchi_pptx::authoring::Slide {
+        master: 0,
+        ..litchi_pptx::authoring::Slide::default()
+    };
+    let second = litchi_pptx::authoring::Slide {
+        master: 1,
+        ..litchi_pptx::authoring::Slide::default()
+    };
     let deck = litchi_pptx::authoring::Deck {
         width: 9_144_000,
         height: 6_858_000,

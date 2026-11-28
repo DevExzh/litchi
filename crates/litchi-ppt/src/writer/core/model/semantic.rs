@@ -8,6 +8,7 @@ use super::{
     WriterModifyPassword,
 };
 use crate::animation::AnimationInfo;
+use crate::embedded::object::ObjectSubtype;
 #[cfg(feature = "encryption")]
 use crate::encryption::{EncryptionEntropy, EncryptionProfile, validate_writer_password};
 use crate::font::{
@@ -20,7 +21,7 @@ use crate::header_footer::{
 use crate::modify_password::{ModifyPassword, validate_value as validate_modify_password};
 use crate::transition::TransitionInfo;
 use crate::writer::blip::{Id as PictureId, Kind as PictureKind};
-use crate::writer::chart::{Chart, PositionedChart};
+use crate::writer::chart::{Chart, PositionedChart, PositionedOle};
 use crate::writer::comments::SlideComment;
 use crate::writer::core::codec::sound_collection_error;
 use crate::writer::custom_shows::CustomShow;
@@ -319,6 +320,7 @@ impl Builder {
             groups: Vec::new(),
             tables: Vec::new(),
             charts: Vec::new(),
+            ole_objects: Vec::new(),
             notes: None,
             notes_page: None,
             comments: Vec::new(),
@@ -1235,6 +1237,41 @@ impl Builder {
 }
 
 impl Builder {
+    /// Add an inert embedded OLE object and its visible frame to a slide.
+    pub fn add_ole_object(
+        &mut self,
+        slide: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        payload: Vec<u8>,
+        subtype: ObjectSubtype,
+        prog_id: impl Into<String>,
+        clipboard_name: impl Into<String>,
+    ) -> Result<(), WriteError> {
+        if width <= 0 || height <= 0 {
+            return Err(WriteError::InvalidData(
+                "OLE frame dimensions must be positive".into(),
+            ));
+        }
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.ole_objects.push(PositionedOle {
+            x: pt_to_emu_i32(x),
+            y: pt_to_emu_i32(y),
+            width: pt_to_emu_i32(width),
+            height: pt_to_emu_i32(height),
+            payload: payload.into(),
+            subtype,
+            prog_id: prog_id.into(),
+            clipboard_name: clipboard_name.into(),
+        });
+        Ok(())
+    }
+
     /// Add a picture to a slide
     ///
     /// # Arguments

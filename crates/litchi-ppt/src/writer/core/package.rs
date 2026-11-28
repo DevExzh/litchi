@@ -480,7 +480,19 @@ impl Builder {
 
         // ExObjList for hyperlinks and embedded chart objects (if any)
         let chart_plans = self.plan_charts(&mut persist_builder)?;
-        let ex_obj_list = super::super::chart::build_ex_obj_list(&self.hyperlinks, &chart_plans)?;
+        let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
+        let ole_records: Vec<Vec<u8>> = ole_plans
+            .iter()
+            .map(|plan| {
+                plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
+            &self.hyperlinks,
+            &chart_plans,
+            &ole_records,
+            ole_plans.last().map(|plan| plan.ex_obj_id),
+        )?;
         if !ex_obj_list.is_empty() {
             doc_container.write_child(&ex_obj_list);
         }
@@ -601,13 +613,26 @@ impl Builder {
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                let mut ole_frames = Vec::new();
+                for plan in ole_plans.iter().filter(|plan| plan.slide == i) {
+                    let object = &slide.ole_objects[plan.object];
+                    ole_frames.push(super::super::chart::ChartFrame::new(
+                        object.x,
+                        object.y,
+                        object.width,
+                        object.height,
+                        plan.ex_obj_id,
+                    )?);
+                }
+                let mut object_frames = chart_frames;
+                object_frames.extend(ole_frames);
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
                     append_dg_container_with_charts_and_groups(
                         ppt_stream,
                         drawing_id,
                         &escher_shapes,
                         &slide.tables,
-                        &chart_frames,
+                        &object_frames,
                         &escher_groups,
                     )
                 })?;
@@ -682,6 +707,16 @@ impl Builder {
             persist_builder.set_offset(plan.persist_id, offset);
             let storage = super::super::chart::chart_storage_record(
                 &self.slides[plan.slide].charts[plan.chart].workbook,
+            )?;
+            ppt_stream.extend_from_slice(&storage);
+        }
+        for plan in &ole_plans {
+            let offset = u32::try_from(ppt_stream.len()).map_err(|_err| {
+                WriteError::InvalidData("PPT document stream exceeds 4 GiB".to_string())
+            })?;
+            persist_builder.set_offset(plan.persist_id, offset);
+            let storage = super::super::chart::ole_storage_record(
+                &self.slides[plan.slide].ole_objects[plan.object],
             )?;
             ppt_stream.extend_from_slice(&storage);
         }
