@@ -12,4 +12,4 @@ litchi_py\.(types|vocabulary)\.\w+\.__(closed|extra_items|readonly_keys|mutable_
 # typing.Union objects. The members themselves are checked by
 # tests/test_conformance.py and tests/test_vocabulary_sync.py.
 litchi_py\.types\.(ColorContext|CompatibilityImpact|ErrorCodeName|FileStateName|FormatName|GapSubject|IssueSeverity|PropertyTypeName|Unit|VerbName|ViewModeName)
-litchi_py\.vocabulary\.(ElementKindName|PropertyKey)
+litchi_py\.vocabulary\.(ElementKindName|NodeKindName|PropertyKey)

@@ -22,7 +22,7 @@ from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
 from ._native import Length, Path, RGBColor, Selector
-from .vocabulary import ElementKindName, PropertyKey
+from .vocabulary import ElementKindName, NodeKindName, PropertyKey
 
 __all__ = [
     "AnnotatedView",
@@ -283,8 +283,10 @@ class NodeView(TypedDict):
 
     path: str
     """The canonical path; ``File.get(path)`` returns the same node."""
-    type: ElementKindName
-    """The element kind (``ElementKind(view["type"])`` is its member)."""
+    type: NodeKindName
+    """The element kind (``ElementKind(view["type"])`` is its member), or an
+    alias kind a reader reports for a special case of one (a slide's title
+    shape is a "title")."""
     text: NotRequired[str]
     """The element's text."""
     preview: NotRequired[str]
@@ -396,7 +398,9 @@ class Gap(TypedDict):
     reason: str
     subject: GapSubject
     context: NotRequired[str]
-    element: NotRequired[ElementKindName]
+    element: NotRequired[str]
+    """The element as the gap names it: an element kind, or a markup name
+    Litchi has no element for ("bookmarkEnd", "p")."""
     key: NotRequired[str]
     mode: NotRequired[ViewModeName]
     verb: NotRequired[VerbName]
@@ -505,8 +509,8 @@ class Schema(TypedDict):
 
 class Metadata(TypedDict, total=False):
     """``File.metadata()``: the document properties that are set. Dates are
-    ISO 8601 text; ``*_local`` dates carry no time zone because the file
-    stores none."""
+    ISO 8601 text: with a UTC offset when the file stores an instant,
+    without one when it stores a wall-clock time only."""
 
     title: str
     subject: str
@@ -520,9 +524,7 @@ class Metadata(TypedDict, total=False):
     last_modified_by: str
     revision: str
     created: str
-    created_local: str
     modified: str
-    modified_local: str
     page_count: int
     word_count: int
     character_count: int
@@ -535,9 +537,8 @@ class Metadata(TypedDict, total=False):
     content_status: str
     content_type: str
     version: str
-    last_printed_time: str
-    last_printed_local: str
-    last_backup_local: str
+    last_printed: str
+    last_backup: str
     hyperlink_base: str
     security: int
     codepage: int

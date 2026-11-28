@@ -32,9 +32,12 @@ import keyword
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Set, Tuple
+from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Set, Tuple
 
-from litchi_py.types import Schema, SchemaProperty
+if TYPE_CHECKING:
+    # Only for the type checkers: at run time the package's own types module
+    # may not import while the vocabulary it reads is being regenerated.
+    from litchi_py.types import Schema, SchemaProperty
 
 CRATE_DIR = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = CRATE_DIR / "python" / "litchi_py"
@@ -94,6 +97,7 @@ class Registry:
     """What the generator reads from every format's schema."""
 
     kinds: Set[str] = field(default_factory=set[str])
+    aliases: Set[str] = field(default_factory=set[str])
     keys: Set[str] = field(default_factory=set[str])
     addable: Dict[str, Dict[str, PropertyType]] = field(default_factory=dict[str, Dict[str, PropertyType]])
     add_kinds: Set[str] = field(default_factory=set[str])
@@ -108,6 +112,8 @@ def collect(schemas: Iterable[Schema]) -> Registry:
         for element in schema["elements"]:
             kind = element["element"]
             registry.kinds.add(kind)
+            if "elementAliases" in element:
+                registry.aliases.update(element["elementAliases"])
             for child in element["children"] if "children" in element else []:
                 registry.kinds.add(child["element"])
             if "parent" in element:
@@ -189,9 +195,16 @@ def render_vocabulary(registry: Registry) -> str:
         "ElementKindName", registry.kinds, "An element kind's name: ``ElementKind``'s values."
     )
     lines += literal_block(
+        "NodeKindName",
+        registry.kinds | registry.aliases,
+        "The ``type`` of a node view: an element kind's name, or one of the\n"
+        "element aliases some readers report as a node's kind.",
+    )
+    lines += literal_block(
         "PropertyKey", registry.keys, "A property key or alias any element of any format has."
     )
-    lines += ["__all__ = [", '    "ElementKind",', '    "ElementKindName",', '    "PropertyKey",']
+    lines += ["__all__ = [", '    "ElementKind",', '    "ElementKindName",', '    "NodeKindName",']
+    lines += ['    "PropertyKey",']
     lines += [f'    "{props_name(kind)}",' for kind in sorted(registry.kinds, key=member_name)]
     lines += ["]", ""]
     for kind in sorted(registry.kinds, key=member_name):
