@@ -797,12 +797,12 @@ fn add_link_attrs_size(size: &mut usize, link: &Link) -> Result<()> {
     Ok(())
 }
 
-fn add_attr_size(size: &mut usize, name: &str, value: Option<&str>) -> Result<()> {
+fn add_attr_size<S: AsRef<str>>(size: &mut usize, name: &str, value: Option<S>) -> Result<()> {
     let Some(value) = value else { return Ok(()) };
     add_size(size, 1)?;
     add_size(size, name.len())?;
     add_size(size, 2)?;
-    add_size(size, escaped_attribute_len(value)?)?;
+    add_size(size, escaped_attribute_len(value.as_ref())?)?;
     add_size(size, 1)
 }
 
@@ -835,12 +835,12 @@ fn ensure_output_size(size: usize, limits: &XmlStreamLimits) -> Result<()> {
     Ok(())
 }
 
-fn write_attr(output: &mut String, name: &str, value: Option<&str>) {
+fn write_attr<S: AsRef<str>>(output: &mut String, name: &str, value: Option<S>) {
     let Some(value) = value else { return };
     output.push(' ');
     output.push_str(name);
     output.push_str("=\"");
-    escape_attribute(output, value);
+    escape_attribute(output, value.as_ref());
     output.push('"');
 }
 

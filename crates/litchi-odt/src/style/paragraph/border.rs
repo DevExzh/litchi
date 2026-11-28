@@ -249,7 +249,7 @@ impl Properties {
             ("fo:border-right", &self.border_right),
         ] {
             if let Some(value) = value {
-                xml.push_str(&format!(r#" {name}="{}""#, escape_xml(value.as_str())));
+                xml.push_str(&format!(r#" {name}="{}""#, escape_xml(&value.as_str())));
             }
         }
         for (name, value) in [
@@ -277,7 +277,7 @@ impl Properties {
             ("fo:padding-right", &self.padding_right),
         ] {
             if let Some(value) = value {
-                xml.push_str(&format!(r#" {name}="{}""#, escape_xml(value.as_str())));
+                xml.push_str(&format!(r#" {name}="{}""#, escape_xml(&value.as_str())));
             }
         }
         if let Some(value) = &self.shadow {

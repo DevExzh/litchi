@@ -136,11 +136,11 @@ impl LineHeight {
         }
         Ok(Self::Length(NonNegativeLength::new(value)?))
     }
-    fn xml(&self) -> &str {
+    fn xml(&self) -> String {
         match self {
-            Self::Normal => "normal",
+            Self::Normal => "normal".to_owned(),
             Self::Length(value) => value.as_str(),
-            Self::Percent(value) => value.as_str(),
+            Self::Percent(value) => value.as_str().to_owned(),
         }
     }
 }
@@ -222,18 +222,21 @@ impl LineSpacing {
         let mut xml =
             format!(r#"<style:paragraph-properties xmlns:style="{STYLE_STR}" xmlns:fo="{FO_STR}""#);
         if let Some(value) = &self.line_height {
-            xml.push_str(&format!(r#" fo:line-height="{}""#, escape_xml(value.xml())));
+            xml.push_str(&format!(
+                r#" fo:line-height="{}""#,
+                escape_xml(&value.xml())
+            ));
         }
         if let Some(value) = &self.line_spacing {
             xml.push_str(&format!(
                 r#" style:line-spacing="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = &self.line_height_at_least {
             xml.push_str(&format!(
                 r#" style:line-height-at-least="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = self.font_independent_line_spacing {
@@ -256,7 +259,7 @@ impl LineSpacing {
         if let Some(value) = &self.tab_stop_distance {
             xml.push_str(&format!(
                 r#" style:tab-stop-distance="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = self.text_align_last {
