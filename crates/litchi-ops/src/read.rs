@@ -4,8 +4,10 @@ use crate::node::Node;
 use crate::path::IntoPath;
 use crate::query::{IntoQuery, Matches};
 use crate::view::{Mode, Options};
-use crate::{Error, Family, File, Result};
+use crate::{Code, Error, Family, File, Result};
 use litchi_core::FileFormat;
+use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
+use std::io::Write;
 
 #[cfg_attr(
     not(any(
@@ -29,6 +31,57 @@ use litchi_core::FileFormat;
     )
 )]
 impl File {
+    /// Stream plain text to a caller-owned sink under explicit output limits.
+    ///
+    /// Document paragraphs, presentation slides and worksheet rows are
+    /// visited lazily. The sink receives partial output together with a typed
+    /// error when decoding, limits or the sink itself fail.
+    pub fn text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        #[cfg(document_view)]
+        if self.family() == Some(Family::Document) {
+            let document = match self.document() {
+                Ok(document) => document,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return document.write_text_to(output, options);
+        }
+        #[cfg(presentation_view)]
+        if self.family() == Some(Family::Presentation) {
+            let presentation = match self.presentation() {
+                Ok(presentation) => presentation,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return presentation.write_text_to(output, options);
+        }
+        #[cfg(workbook_view)]
+        if self.family() == Some(Family::Workbook) {
+            let workbook = match self.workbook() {
+                Ok(workbook) => workbook,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return workbook.write_text_to(output, options);
+        }
+
+        let writer = SequentialTextWriter::new(output, options);
+        Err(writer.document_error(Error::new(
+            Code::UnsupportedCapability,
+            "streaming text is unavailable for this file family",
+        )))
+    }
+
     /// Report available unified operations without reading document payloads.
     ///
     /// ```no_run
@@ -539,7 +592,7 @@ impl File {
             return match self.format() {
                 Some(format @ (FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)) => {
                     Err(Error::new(
-                        crate::Code::UnsupportedCapability,
+                        Code::UnsupportedCapability,
                         "the `issues` view needs a structural validator this format does not have",
                     )
                     .with_format(format)
@@ -550,7 +603,7 @@ impl File {
         }
         if matches!(mode, Mode::Outline | Mode::Stats) && !options.is_unbounded() {
             return Err(Error::new(
-                crate::Code::InvalidArgument,
+                Code::InvalidArgument,
                 "the outline and stats views summarize the whole file and take no view options",
             )
             .with_suggestion("bound the text or annotated view instead"));
@@ -583,7 +636,7 @@ impl File {
                 .any(|name| name.eq_ignore_ascii_case(range.sheet()))
             {
                 let error = Error::new(
-                    crate::Code::NotFound,
+                    Code::NotFound,
                     "the view range names a sheet the workbook does not have",
                 );
                 return Err(match self.format() {
