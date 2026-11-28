@@ -17,7 +17,10 @@ use crate::{
 };
 use litchi_cfb::{OleError, OleFile, SharedOleFile, SharedOleFileLimits};
 use litchi_core::sheet::{Cell as CellTrait, CellValue, Worksheet as WorksheetTrait};
-use litchi_core::{Durability, Metadata, ReadAt};
+use litchi_core::{
+    Durability, Metadata, ReadAt, SequentialTextWriter, TextObjectKind, TextOutputError,
+    TextOutputLimit, TextOutputLimitKind, TextOutputOptions, TextOutputReport,
+};
 use litchi_ole_common::property_set::{PropertySetReader, SharedPropertySetReader};
 use std::fmt;
 use std::io::{self, Cursor, Read, Write};
@@ -84,6 +87,8 @@ pub enum Error {
     EncryptionPolicy,
     /// A requested canonical projection is unavailable for this owner state.
     InvalidData(&'static str),
+    /// A semantic text projection exceeded its caller-selected resource limit.
+    TextOutput(TextOutputLimit),
 }
 
 /// Result type for canonical XLS package operations.
@@ -136,6 +141,7 @@ impl fmt::Debug for Error {
             Self::Allocation { .. } => "Allocation",
             Self::EncryptionPolicy => "EncryptionPolicy",
             Self::InvalidData(_) => "InvalidData",
+            Self::TextOutput(_) => "TextOutput",
         };
         formatter.debug_tuple(kind).finish()
     }
@@ -157,6 +163,13 @@ impl fmt::Display for Error {
                 "ordinary XLS publication is refused for a password-to-open encrypted source",
             ),
             Self::InvalidData(message) => formatter.write_str(message),
+            Self::TextOutput(limit) => write!(
+                formatter,
+                "XLS text output exceeded {:?} limit: observed {}, maximum {}",
+                limit.kind(),
+                limit.observed(),
+                limit.limit()
+            ),
         }
     }
 }
@@ -171,7 +184,7 @@ impl std::error::Error for Error {
             Self::Object(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Allocation { source, .. } => Some(source),
-            Self::EncryptionPolicy | Self::InvalidData(_) => None,
+            Self::EncryptionPolicy | Self::InvalidData(_) | Self::TextOutput(_) => None,
         }
     }
 }
@@ -1184,9 +1197,21 @@ impl Workbook {
 
     /// Extract ordinary worksheet text using the owner route.
     pub fn text(&self) -> Result<String> {
+        self.text_with_options(TextOutputOptions::default())
+            .map_err(map_text_output_error)
+    }
+
+    /// Extract ordinary worksheet text with caller-selected output and cell
+    /// work ceilings.
+    pub fn text_with_options(
+        &self,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<String, TextOutputError<Error>> {
         match &self.package.state {
-            PackageState::Source { workbook, .. } => workbook.text().map_err(Error::Source),
-            PackageState::Eager { reader, .. } => eager_text(reader.as_ref()),
+            PackageState::Source { workbook, .. } => workbook
+                .text_with_options(options)
+                .map_err(map_source_text_output_error),
+            PackageState::Eager { reader, .. } => eager_text(reader.as_ref(), options),
         }
     }
 
@@ -1584,26 +1609,129 @@ fn metadata_error_is_soft(error: &litchi_ole_common::Error) -> bool {
     )
 }
 
-fn eager_text(reader: &RawReader) -> Result<String> {
-    let mut output = String::new();
+fn map_text_output_error(error: TextOutputError<Error>) -> Error {
+    match error {
+        TextOutputError::Document { source, .. } => source,
+        TextOutputError::Limit { limit, .. } => Error::TextOutput(limit),
+        TextOutputError::Sink { source, .. } => Error::Io(source),
+        TextOutputError::NonDeterministicFragments { .. } => {
+            Error::InvalidData("XLS text fragments were not deterministic")
+        },
+        _ => Error::InvalidData("unsupported XLS text output error"),
+    }
+}
+
+fn map_source_text_output_error(
+    error: TextOutputError<SourceBackedError>,
+) -> TextOutputError<Error> {
+    match error {
+        TextOutputError::Document { source, progress } => TextOutputError::Document {
+            source: Error::Source(source),
+            progress,
+        },
+        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
+        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
+        TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        } => TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        },
+        _ => TextOutputError::Document {
+            source: Error::InvalidData("unsupported XLS text output error"),
+            progress: TextOutputReport::default(),
+        },
+    }
+}
+
+fn check_eager_text_extent(
+    rows: usize,
+    columns: usize,
+    options: TextOutputOptions<'_>,
+) -> std::result::Result<(), TextOutputError<Error>> {
+    let cells = u64::try_from(rows)
+        .ok()
+        .and_then(|rows| {
+            u64::try_from(columns)
+                .ok()
+                .and_then(|columns| rows.checked_mul(columns))
+        })
+        .unwrap_or(u64::MAX);
+    if cells > options.max_cells() {
+        return Err(TextOutputError::Limit {
+            limit: TextOutputLimit::new(TextOutputLimitKind::Cells, cells, options.max_cells()),
+            progress: TextOutputReport::default(),
+        });
+    }
+    Ok(())
+}
+
+fn eager_text(
+    reader: &RawReader,
+    options: TextOutputOptions<'_>,
+) -> std::result::Result<String, TextOutputError<Error>> {
+    let mut bytes = Vec::new();
+    let mut writer = SequentialTextWriter::new(&mut bytes, options);
     for index in 0..litchi_core::sheet::WorkbookTrait::worksheet_count(reader) {
-        let worksheet = reader.xls_worksheet(index)?;
+        let worksheet =
+            reader
+                .xls_worksheet(index)
+                .map_err(|source| TextOutputError::Document {
+                    source: Error::Reader(source),
+                    progress: writer.progress(),
+                })?;
+        check_eager_text_extent(worksheet.row_count(), worksheet.column_count(), options)?;
         for row in 0..worksheet.row_count() {
+            let mut value = String::new();
             for column in 0..worksheet.column_count() {
                 if column > 0 {
-                    output.push('\t');
+                    value.push('\t');
                 }
                 if let Some(cell) = worksheet.get_cell(
                     u32::try_from(row).unwrap_or(u32::MAX),
                     u32::try_from(column).unwrap_or(u32::MAX),
                 ) {
-                    append_cell_text(&mut output, cell.value());
+                    append_cell_text(&mut value, cell.value());
                 }
             }
-            output.push('\n');
+            writer.write_object(TextObjectKind::Paragraph, &value)?;
         }
     }
-    Ok(output)
+    let progress = writer.finish();
+    if progress.objects_written() != 0 {
+        let required = progress.bytes_written().checked_add(1).unwrap_or(u64::MAX);
+        if required > options.max_output_bytes() {
+            return Err(TextOutputError::Limit {
+                limit: TextOutputLimit::new(
+                    TextOutputLimitKind::OutputBytes,
+                    required,
+                    options.max_output_bytes(),
+                ),
+                progress,
+            });
+        }
+        bytes
+            .try_reserve(1)
+            .map_err(|source| TextOutputError::Document {
+                source: Error::Allocation {
+                    resource: "XLS text output",
+                    source,
+                },
+                progress,
+            })?;
+        bytes.push(b'\n');
+    }
+    String::from_utf8(bytes).map_err(|_error| TextOutputError::Document {
+        source: Error::InvalidData("XLS text output was not UTF-8"),
+        progress,
+    })
 }
 
 fn append_cell_text(output: &mut String, cell: &CellValue) {

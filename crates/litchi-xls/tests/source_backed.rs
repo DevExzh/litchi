@@ -2,7 +2,8 @@ use litchi_cfb::{OleWriter, SharedOleFile};
 use litchi_core::sheet::{Cell as CellTrait, CellValue, WorkbookTrait, Worksheet as _};
 use litchi_core::{
     Budget, CancellationSource, ExecutionContext, ExecutionError, ExecutionLimits, Limits,
-    OwnedSource, Position, ReadAt, SourceVersion, TextOutputError, TextOutputOptions,
+    OwnedSource, Position, ReadAt, SourceVersion, TextOutputError, TextOutputLimitKind,
+    TextOutputOptions,
 };
 use litchi_xls::{
     CellFormatDefect, Defect, FormattingDefect, Leniency, SourceBackedCell, SourceBackedError,
@@ -3664,6 +3665,58 @@ fn invalid_dimensions_do_not_expand_eager_or_source_projection() {
     let source_text = owner.text().unwrap();
     assert_eq!(source_text, eager_text);
     assert!(source_text.len() < 64 * 1024);
+}
+
+#[test]
+fn dense_extent_and_tiny_output_limits_refuse_before_text_projection() {
+    let original = workbook_stream(fixture("Simple.xls"), "Workbook");
+    let mut dimensions = vec![0_u8; 14];
+    dimensions[4..8].copy_from_slice(&65_536_u32.to_le_bytes());
+    dimensions[10..12].copy_from_slice(&256_u16.to_le_bytes());
+    let bytes = cfb_with_streams(&[("Workbook", &replace_dimensions(&original, &dimensions))]);
+
+    let eager = Package::from_bytes(&bytes).unwrap();
+    assert!(matches!(
+        eager.workbook().text(),
+        Err(PackageError::TextOutput(limit))
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        eager.workbook().text_with_options(TextOutputOptions::default().with_max_cells(1)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert!(matches!(
+        owner.text(),
+        Err(SourceBackedError::ResourceLimit {
+            resource: "text cells",
+            ..
+        })
+    ));
+
+    let ordinary = cfb_with_streams(&[("Workbook", &original)]);
+    let eager = Package::from_bytes(&ordinary).unwrap();
+    let eager_text = eager.workbook().text().unwrap();
+    let ordinary_owner =
+        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(ordinary.clone())))
+            .unwrap();
+    assert_eq!(ordinary_owner.text().unwrap(), eager_text);
+    assert!(matches!(
+        eager
+            .workbook()
+            .text_with_options(TextOutputOptions::new("\n", "\n\n", 1, 8)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::OutputBytes
+    ));
+    let owner =
+        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(ordinary))).unwrap();
+    assert!(matches!(
+        owner.text_with_options(TextOutputOptions::new("\n", "\n\n", 1, 8)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::OutputBytes
+    ));
 }
 
 #[test]

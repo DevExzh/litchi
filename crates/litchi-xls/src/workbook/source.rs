@@ -1022,35 +1022,77 @@ impl SourceBackedWorkbook {
     }
 
     fn text_impl(&self, execution: Option<&ExecutionContext>) -> Result<String> {
-        let result = self.text_impl_inner(execution);
+        let result = self
+            .text_output_with_options(TextOutputOptions::default(), execution)
+            .map_err(|error| {
+                let allocation = None;
+                map_text_output_error(error, allocation)
+            });
         self.finish_deferred(result)
     }
 
-    fn text_impl_inner(&self, execution: Option<&ExecutionContext>) -> Result<String> {
+    /// Extract ordinary worksheet text with caller-selected output and cell
+    /// work ceilings.
+    pub fn text_with_options(
+        &self,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<String, TextOutputError<SourceBackedError>> {
+        self.text_output_with_options(options, None)
+    }
+
+    fn text_output_with_options(
+        &self,
+        options: TextOutputOptions<'_>,
+        execution: Option<&ExecutionContext>,
+    ) -> std::result::Result<String, TextOutputError<SourceBackedError>> {
         let mut collector = FallibleTextCollector::default();
-        let report = match self.write_text_to_impl(
-            &mut collector,
-            TextOutputOptions::default(),
-            execution,
-        ) {
+        let report = match self.write_text_to_impl(&mut collector, options, execution) {
             Ok(report) => report,
             Err(error) => {
-                let allocation = collector.allocation.take();
-                return Err(map_text_output_error(error, allocation));
+                if let TextOutputError::Sink { source, progress } = error {
+                    if let Some(allocation) = collector.allocation.take() {
+                        return Err(TextOutputError::Document {
+                            source: allocation,
+                            progress,
+                        });
+                    }
+                    return Err(TextOutputError::Sink { source, progress });
+                }
+                return Err(error);
             },
         };
         if report.objects_written() != 0 {
-            let owner = self.effective_inner()?;
-            check_text_state(&owner, execution)?;
-            collector.push_terminal_newline(
-                report.bytes_written(),
-                TextOutputOptions::default().max_output_bytes(),
-            )?;
-            check_text_state(&owner, execution)?;
+            let owner = self
+                .effective_inner()
+                .map_err(|source| TextOutputError::Document {
+                    source,
+                    progress: report,
+                })?;
+            check_text_state(&owner, execution).map_err(|source| TextOutputError::Document {
+                source,
+                progress: report,
+            })?;
+            collector
+                .push_terminal_newline(report.bytes_written(), options.max_output_bytes())
+                .map_err(|source| TextOutputError::Document {
+                    source,
+                    progress: report,
+                })?;
+            check_text_state(&owner, execution).map_err(|source| TextOutputError::Document {
+                source,
+                progress: report,
+            })?;
         }
-        self.effective_inner()?.ensure_current()?;
-        String::from_utf8(collector.take_bytes())
-            .map_err(|_error| SourceBackedError::InvalidData("text output was not UTF-8".into()))
+        self.effective_inner()
+            .and_then(|owner| owner.ensure_current())
+            .map_err(|source| TextOutputError::Document {
+                source,
+                progress: report,
+            })?;
+        String::from_utf8(collector.take_bytes()).map_err(|_error| TextOutputError::Document {
+            source: SourceBackedError::InvalidData("text output was not UTF-8".into()),
+            progress: report,
+        })
     }
 
     fn write_text_to_impl<W: Write + ?Sized>(
@@ -1105,8 +1147,15 @@ impl SourceBackedWorkbook {
                     sheet,
                     &refs,
                     execution,
+                    options,
                     &mut strings,
                     &mut sheet_chain,
+                )
+                .map_err(|source| writer.document_error(source))?;
+                check_text_extent(
+                    u64::from(collected.max_row).saturating_add(1),
+                    u64::from(collected.max_col).saturating_add(1),
+                    options,
                 )
                 .map_err(|source| writer.document_error(source))?;
                 check_text_state(&owner, execution)
@@ -3505,6 +3554,7 @@ fn scan_text_sheet(
     sheet: &SheetEntry,
     refs: &[&str],
     execution: Option<&ExecutionContext>,
+    options: TextOutputOptions<'_>,
     strings: &mut SharedStringResolver<'_>,
     sheet_chain: &mut StreamChainHint<'_>,
 ) -> Result<SourceTextSheet> {
@@ -3607,6 +3657,11 @@ fn scan_text_sheet(
             0x0200 => {
                 let payload = scan.read_payload(&frame)?;
                 if let Ok(dimensions) = DimensionsRecord::parse(payload) {
+                    check_text_extent(
+                        u64::from(dimensions.last_row),
+                        u64::from(dimensions.last_col),
+                        options,
+                    )?;
                     let max_row = dimensions.last_row.saturating_sub(1);
                     let max_column = dimensions.last_col.saturating_sub(1);
                     collected.max_row = collected
@@ -3667,6 +3722,24 @@ fn scan_text_sheet(
             _ => scan.skip_payload(&frame)?,
         }
     }
+}
+
+fn check_text_extent(rows: u64, columns: u64, options: TextOutputOptions<'_>) -> Result<()> {
+    let cells = rows
+        .checked_mul(columns)
+        .ok_or_else(|| SourceBackedError::ResourceLimit {
+            resource: "text cells",
+            observed: u64::MAX,
+            maximum: options.max_cells(),
+        })?;
+    if cells > options.max_cells() {
+        return Err(SourceBackedError::ResourceLimit {
+            resource: "text cells",
+            observed: cells,
+            maximum: options.max_cells(),
+        });
+    }
+    Ok(())
 }
 
 fn write_text_sheet<'options, 'output, W: Write + ?Sized>(
