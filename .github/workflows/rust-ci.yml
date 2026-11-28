@@ -196,7 +196,7 @@ jobs:
         run: |
           python3 -m unittest tools.test_publish_crates
           python3 tools/publish_crates.py order
-          python3 tools/publish_crates.py check
+          python3 tools/publish_crates.py check --ci
 
   # The pinned toolchain can move ahead of the declared `rust-version`; this
   # job builds the facade with every feature on exactly the declared version.

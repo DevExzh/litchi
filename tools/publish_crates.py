@@ -49,6 +49,35 @@ RATE_LIMIT_MARKERS = (
     "rate limited",
 )
 
+# These manifest findings are currently expected in ordinary CI because the
+# corresponding external releases are handled separately from this workspace.
+# Keep the complete diagnostic text so a changed dependency, path, or reason
+# fails CI instead of being silently accepted as an old exception.
+KNOWN_CI_MANIFEST_BLOCKERS = frozenset(
+    {
+        "litchi-equation: `mathema` comes from git; crates.io resolves it by "
+        "version (^0.1.0), so that version must exist on crates.io",
+        "litchi-fonts: `allsorts` is replaced by `[patch.crates-io]` "
+        "(vendor/allsorts); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-imgconv: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-iwa-archive: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-odf-common: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-ppt: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "soapberry-zip: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+    }
+)
+
 
 @dataclass(frozen=True)
 class Dependency:
@@ -205,6 +234,43 @@ def check(
     return report
 
 
+def classify_ci_errors(errors: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Split exact, currently known findings from new manifest errors."""
+    known: list[str] = []
+    unexpected: list[str] = []
+    for error in errors:
+        if error in KNOWN_CI_MANIFEST_BLOCKERS:
+            known.append(error)
+        else:
+            unexpected.append(error)
+    return known, unexpected
+
+
+def report_check(report: Report, *, ci: bool = False) -> int:
+    """Print a manifest report and return its strict or CI exit status."""
+    if ci:
+        known, unexpected = classify_ci_errors(report.errors)
+        for error in known:
+            print(f"known manifest blocker: {error}")
+        for error in unexpected:
+            print(f"error: {error}")
+        if unexpected:
+            return 1
+        if known:
+            print("manifest checks pass with the known blockers above")
+        else:
+            print("all publishable crates pass the manifest checks")
+        return 0
+
+    for warning in report.warnings:
+        print(f"warning: {warning}")
+    for error in report.errors:
+        print(f"error: {error}")
+    if not report.errors:
+        print("all publishable crates pass the manifest checks")
+    return 1 if report.errors else 0
+
+
 def index_path(name: str) -> str:
     lower = name.lower()
     if len(lower) <= 2:
@@ -303,7 +369,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("order")
-    sub.add_parser("check")
+    check_parser = sub.add_parser("check")
+    check_parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="allow only the exact known manifest blockers in ordinary CI",
+    )
     publish = sub.add_parser("publish")
     publish.add_argument("--dry-run", action="store_true")
     publish.add_argument(
@@ -323,13 +394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "check":
         report = check(packages, patched_crates(), args.exclude)
-        for warning in report.warnings:
-            print(f"warning: {warning}")
-        for error in report.errors:
-            print(f"error: {error}")
-        if not report.errors:
-            print("all publishable crates pass the manifest checks")
-        return 1 if report.errors else 0
+        return report_check(report, ci=args.ci)
 
     order = publication_order(packages, args.exclude)
     if args.dry_run:

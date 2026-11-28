@@ -57,6 +57,23 @@ class PublicationOrder(unittest.TestCase):
 
 
 class ManifestCheck(unittest.TestCase):
+    def test_ci_known_blockers_are_allowed_exactly(self) -> None:
+        known, unexpected = pc.classify_ci_errors(pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(set(known), pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(unexpected, [])
+        self.assertEqual(pc.report_check(pc.Report(errors=known), ci=True), 0)
+
+    def test_ci_injected_error_fails(self) -> None:
+        errors = list(pc.KNOWN_CI_MANIFEST_BLOCKERS) + ["new manifest error"]
+        known, unexpected = pc.classify_ci_errors(errors)
+        self.assertEqual(set(known), pc.KNOWN_CI_MANIFEST_BLOCKERS)
+        self.assertEqual(unexpected, ["new manifest error"])
+        self.assertEqual(pc.report_check(pc.Report(errors=errors), ci=True), 1)
+
+    def test_strict_check_still_fails_for_known_blocker(self) -> None:
+        report = pc.Report(errors=list(pc.KNOWN_CI_MANIFEST_BLOCKERS))
+        self.assertEqual(pc.report_check(report), 1)
+
     def test_reports_blockers(self) -> None:
         packages = pc.parse_packages(metadata(
             package("a", [
