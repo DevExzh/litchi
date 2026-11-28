@@ -1,10 +1,12 @@
 //! Contextual theme values.
 
+use crate::color::Rgb;
 use crate::{Error, Result};
 
 const MAX_NAME_CHARS: usize = 256;
 pub(crate) const MAX_SCRIPT_COUNT: usize = 64;
 const MAX_SCRIPT_CHARS: usize = 16;
+const MAX_UNKNOWN_SYSTEM_TOKEN_CHARS: usize = 256;
 
 /// One of the twelve `DrawingML` color slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -207,11 +209,51 @@ impl System {
     }
 }
 
+/// A bounded system-color token that this version of DrawingML does not know.
+///
+/// The wire vocabulary is extensible in practice. Keeping an unknown token in
+/// this wrapper lets a package be read and written without turning it into an
+/// untyped string in the public color model.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnknownSystemColor(String);
+
+impl UnknownSystemColor {
+    /// Construct an unknown system-color token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the token is empty, too long, or contains a
+    /// character that XML 1.0 cannot carry.
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if value.is_empty() || value.chars().count() > MAX_UNKNOWN_SYSTEM_TOKEN_CHARS {
+            return Err(invalid("unknown system color token is empty or too long"));
+        }
+        validate_xml_text("unknown system color token", &value)?;
+        Ok(Self(value))
+    }
+
+    /// Return the original wire token.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A color value stored in a palette slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Color {
-    Rgb(String),
-    System { kind: System, last: Option<String> },
+    /// An sRGB color.
+    Rgb(Rgb),
+    /// A known DrawingML system color.
+    System { kind: System, last: Option<Rgb> },
+    /// A system color token introduced by a newer producer.
+    UnknownSystem {
+        /// The preserved unknown token.
+        kind: UnknownSystemColor,
+        /// Optional fallback sRGB color.
+        last: Option<Rgb>,
+    },
 }
 
 impl Color {
@@ -220,7 +262,7 @@ impl Color {
     /// Returns an error when input violates DrawingML constraints, exceeds a configured
     /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
     pub fn rgb(value: &str) -> Result<Self> {
-        Ok(Self::Rgb(hex(value)?))
+        Ok(Self::Rgb(Rgb::parse(value)?))
     }
 
     /// # Errors
@@ -230,8 +272,23 @@ impl Color {
     pub fn system(kind: System, last: Option<&str>) -> Result<Self> {
         Ok(Self::System {
             kind,
-            last: last.map(hex).transpose()?,
+            last: last.map(Rgb::parse).transpose()?,
         })
+    }
+
+    /// Construct a known or unknown system color from its wire token.
+    ///
+    /// Unknown tokens are retained in a bounded typed wrapper so callers can
+    /// safely round-trip files produced by newer applications.
+    pub fn system_token(value: &str, last: Option<&str>) -> Result<Self> {
+        let last = last.map(Rgb::parse).transpose()?;
+        match System::from_token(value) {
+            Some(kind) => Ok(Self::System { kind, last }),
+            None => Ok(Self::UnknownSystem {
+                kind: UnknownSystemColor::new(value)?,
+                last,
+            }),
+        }
     }
 }
 
@@ -437,9 +494,16 @@ pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
             | Color::System {
                 last: Some(value), ..
             } => {
-                let _ = hex(value)?;
+                let _ = value;
             },
             Color::System { last: None, .. } => {},
+            Color::UnknownSystem {
+                kind,
+                last: Some(value),
+            } => {
+                let _ = (kind, value);
+            },
+            Color::UnknownSystem { last: None, .. } => {},
         }
     }
     Ok(())
@@ -475,14 +539,6 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn hex(value: &str) -> Result<String> {
-    if value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Ok(value.to_ascii_uppercase())
-    } else {
-        Err(invalid("sRGB colors must contain six hexadecimal digits"))
-    }
 }
 
 fn invalid(message: impl Into<String>) -> Error {

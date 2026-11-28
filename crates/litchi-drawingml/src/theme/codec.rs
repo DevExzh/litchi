@@ -11,7 +11,7 @@ use quick_xml::reader::{NsReader, Reader};
 use crate::{Error, LimitKind, Result};
 
 use super::model::{
-    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, Slot, System, Theme, validate_fonts,
+    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, Slot, Theme, validate_fonts,
     validate_name, validate_palette, validate_xml_text,
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -360,7 +360,7 @@ fn push_palette<T: XmlSink>(xml: &mut T, value: &Palette, declare_namespace: boo
         match color {
             Color::Rgb(value) => {
                 xml.push_str("<a:srgbClr val=\"");
-                xml.push_str(value);
+                xml.push_str(&value.to_hex());
                 xml.push_str("\"/>");
             },
             Color::System { kind, last } => {
@@ -368,7 +368,16 @@ fn push_palette<T: XmlSink>(xml: &mut T, value: &Palette, declare_namespace: boo
                 xml.push_str(kind.token());
                 if let Some(last) = last {
                     xml.push_str("\" lastClr=\"");
-                    xml.push_str(last);
+                    xml.push_str(&last.to_hex());
+                }
+                xml.push_str("\"/>");
+            },
+            Color::UnknownSystem { kind, last } => {
+                xml.push_str("<a:sysClr val=\"");
+                xml.push_str(kind.token());
+                if let Some(last) = last {
+                    xml.push_str("\" lastClr=\"");
+                    xml.push_str(&last.to_hex());
                 }
                 xml.push_str("\"/>");
             },
@@ -570,13 +579,20 @@ fn preflight_palette_with_depth(
         match color {
             Color::Rgb(value) => {
                 budget.element(depth + 2, 1)?;
-                budget.attribute(value)?;
+                budget.attribute(&value.to_hex())?;
             },
             Color::System { kind, last } => {
                 budget.element(depth + 2, usize::from(last.is_some()) + 1)?;
                 budget.attribute(kind.token())?;
                 if let Some(last) = last {
-                    budget.attribute(last)?;
+                    budget.attribute(&last.to_hex())?;
+                }
+            },
+            Color::UnknownSystem { kind, last } => {
+                budget.element(depth + 2, usize::from(last.is_some()) + 1)?;
+                budget.attribute(kind.token())?;
+                if let Some(last) = last {
+                    budget.attribute(&last.to_hex())?;
                 }
             },
         }
@@ -1028,10 +1044,12 @@ fn open(
                     .ok_or_else(|| invalid("srgbClr lacks val"))?,
             )?,
             b"sysClr" => {
-                let kind = attr(element, b"val", decoder, limits)?
-                    .and_then(|value| System::from_token(&value))
-                    .ok_or_else(|| invalid("sysClr has an unknown system color"))?;
-                Color::system(kind, attr(element, b"lastClr", decoder, limits)?.as_deref())?
+                let value = attr(element, b"val", decoder, limits)?
+                    .ok_or_else(|| invalid("sysClr lacks val"))?;
+                Color::system_token(
+                    &value,
+                    attr(element, b"lastClr", decoder, limits)?.as_deref(),
+                )?
             },
             _ => return Ok(()),
         };
@@ -1465,14 +1483,13 @@ fn replacement_semantic_open(
                 validate_replacement_hex(&value)?;
             },
             b"sysClr" => {
-                let kind = attr(element, b"val", decoder, limits)?
-                    .and_then(|value| System::from_token(&value))
-                    .ok_or_else(|| invalid("replacement sysClr has an unknown val"))?;
+                let value = attr(element, b"val", decoder, limits)?
+                    .ok_or_else(|| invalid("replacement sysClr lacks val"))?;
                 let last = attr(element, b"lastClr", decoder, limits)?;
-                if let Some(last) = last {
+                if let Some(ref last) = last {
                     validate_replacement_hex(&last)?;
                 }
-                let _ = kind;
+                let _ = Color::system_token(&value, last.as_deref())?;
             },
             _ => return Ok(()),
         }
@@ -3162,7 +3179,16 @@ mod tests {
                 "<a:sysClr val=\"futureColor\" lastClr=\"000000\"/>",
                 1,
             );
-        assert!(read(invalid.as_bytes()).is_err());
+        let parsed = read(invalid.as_bytes()).unwrap();
+        let Color::UnknownSystem { kind, last } = parsed.colors.color(Slot::Light1).unwrap() else {
+            panic!("unknown system colors must stay typed and opaque");
+        };
+        assert_eq!(kind.token(), "futureColor");
+        assert_eq!(last.map(|value| value.to_hex()).as_deref(), Some("000000"));
+        assert_eq!(
+            encode_part("Office", &parsed.colors, &fonts).unwrap(),
+            invalid.into_bytes()
+        );
     }
 
     #[test]
