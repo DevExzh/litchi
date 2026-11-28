@@ -24,7 +24,7 @@ fn write_color(xml: &mut String, color: &BackgroundColor) {
         xml.push_str(&(u32::from(alpha) * 100_000 / 255).to_string());
         xml.push_str("\"/></a:");
         xml.push_str(color.element());
-        xml.push_str(">");
+        xml.push('>');
     } else {
         xml.push_str("/>");
     }

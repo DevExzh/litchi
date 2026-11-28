@@ -1489,7 +1489,7 @@ fn replacement_semantic_open(
                     .ok_or_else(|| invalid("replacement sysClr lacks val"))?;
                 let last = attr(element, b"lastClr", decoder, limits)?;
                 if let Some(ref last) = last {
-                    validate_replacement_hex(&last)?;
+                    validate_replacement_hex(last)?;
                 }
                 let _ = Color::system_token(&value, last.as_deref())?;
             },

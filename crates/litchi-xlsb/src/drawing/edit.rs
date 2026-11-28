@@ -91,7 +91,7 @@ impl Rgb {
     pub fn parse(value: &str) -> Result<Self> {
         litchi_drawingml::color::Rgb::parse(value)
             .map(Self)
-            .map_err(|_| PackageError::InvalidFormat("invalid DrawingML RGB color"))
+            .map_err(|_error| PackageError::InvalidFormat("invalid DrawingML RGB color"))
     }
 
     /// Return red, green, and blue channels.

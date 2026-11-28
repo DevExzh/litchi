@@ -1234,7 +1234,7 @@ impl Spec {
                         .color
                         .as_ref()
                         .or_else(|| appearance.colors.get(index))
-                        .map(|color| srgb(color));
+                        .map(srgb);
                     let width = appearance
                         .line_width
                         .map_or(28_575, |points| (points * 12_700.0).round() as i64);
