@@ -108,5 +108,5 @@ jobs:
           cp crates/pyo3-litchi/tests/typing/client.py "$RUNNER_TEMP/client/"
           cd "$RUNNER_TEMP/client"
           mypy --strict --python-version 3.10 client.py
-          pyright --pythonversion 3.10 client.py
+          pyright --pythonpath "$(command -v python)" --pythonversion 3.10 client.py
           python client.py

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import site
 import subprocess
 import sys
 import unittest
@@ -30,9 +31,13 @@ class StubtestTests(unittest.TestCase):
     @unittest.skipIf(importlib.util.find_spec("mypy") is None, "mypy is not installed")
     def test_stubtest_passes(self) -> None:
         env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(
-            part for part in (module_dir(), env.get("PYTHONPATH", "")) if part
-        )
+        # A staged package (run_tests.sh) is found through PYTHONPATH; an
+        # installed wheel is in site-packages already, which must not be put
+        # on PYTHONPATH (mypy would read its other modules as user code).
+        if module_dir() not in site.getsitepackages():
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (module_dir(), env.get("PYTHONPATH", "")) if part
+            )
         result = subprocess.run(
             [
                 sys.executable,
@@ -47,7 +52,7 @@ class StubtestTests(unittest.TestCase):
             capture_output=True,
             text=True,
             env=env,
-            cwd=module_dir(),
+            cwd=CRATE_DIR,
             timeout=600,
         )
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-2000:])
