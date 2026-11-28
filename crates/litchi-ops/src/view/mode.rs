@@ -19,9 +19,13 @@ pub enum Mode {
     Outline,
     /// Counts (`stats`, `s`).
     Stats,
-    /// Validation findings (`issues`, `i`): refused with `unsupported_capability`.
+    /// Validation findings (`issues`, `i`): the report of
+    /// [`File::validate`](crate::File::validate), for every format with a
+    /// structural validator; refused with `unsupported_capability` for
+    /// iWork.
     Issues,
-    /// Form fields (`forms`, `f`): refused with `unsupported_capability`.
+    /// Form fields (`forms`, `f`): refused with `unsupported_capability`;
+    /// no adapter projects form fields into a view.
     Forms,
     /// HTML (`html`, `h`): `unsupported_capability`.
     Html,
@@ -91,7 +95,8 @@ impl Mode {
     /// render.
     pub(crate) fn unsupported(self) -> Error {
         let reason = match self {
-            Self::Issues | Self::Forms => "needs validators that `validate` adds",
+            Self::Issues => "needs a structural validator this format does not have",
+            Self::Forms => "needs a form-field projection no adapter provides",
             Self::Html | Self::Svg | Self::Screenshot | Self::Pdf => {
                 "rendering is outside the unified layer"
             },

@@ -341,11 +341,19 @@ impl File {
         }
     }
 
-    /// Render text, annotated text, outline or statistics, unbounded.
+    /// Render a view, unbounded: text, annotated text, outline or
+    /// statistics, or the `issues` view of [`Self::validate`]'s findings.
+    ///
+    /// Every format renders the text, annotated, outline and stats views.
+    /// The `issues` view renders for every format with a structural
+    /// validator (OOXML, the legacy binary formats, RTF and OpenDocument)
+    /// and is refused for iWork. The `forms`, `html`, `svg`, `screenshot`
+    /// and `pdf` views are refused for every format; [`Self::capabilities`]
+    /// reports each refusal as a view gap.
     ///
     /// # Errors
-    /// Returns typed read/protection errors or `unsupported_capability` for a
-    /// format or mode whose renderer is not yet integrated.
+    /// Returns typed read/protection errors, and `unsupported_capability`
+    /// for a mode the format does not render.
     pub fn view(&self, mode: Mode) -> Result<String> {
         self.view_with(mode, &Options::default())
     }
@@ -390,6 +398,9 @@ impl File {
     /// As [`Self::view_with`].
     pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
         self.check_view_options(options)?;
+        if mode == Mode::Issues && crate::view::issues::renders(self) {
+            return crate::view::issues::view_json(self, options).map(crate::view::Json::issues);
+        }
         match self {
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
@@ -471,6 +482,9 @@ impl File {
         output: &mut W,
     ) -> Result<()> {
         self.check_view_options(options)?;
+        if mode == Mode::Issues && crate::view::issues::renders(self) {
+            return crate::view::issues::view_to(self, options, output);
+        }
         match self {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {

@@ -36,5 +36,6 @@ pub use workbook::WorkbookView;
 /// Unified document rendering mode and the bounds of a rendered view.
 pub use mode::{Column, Mode, Options, OptionsBuilder, SheetRange};
 
+pub(crate) mod issues;
 mod json;
 pub use json::Json;

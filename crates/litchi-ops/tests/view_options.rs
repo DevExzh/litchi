@@ -181,3 +181,68 @@ fn a_renderer_without_options_refuses_bounded_ones() {
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(error.format(), Some(FileFormat::Rtf));
 }
+
+#[test]
+fn the_issues_view_renders_the_validation_report() {
+    use litchi_ops::capabilities::Capabilities;
+
+    let file = docx(3);
+    let validation = file.validate().unwrap();
+    let text = file.view(Mode::Issues).unwrap();
+    let summary = text.lines().next().unwrap();
+    assert!(summary.starts_with("Validation: "), "{text}");
+    assert!(
+        summary.contains(&format!("{} issues", validation.report().issues().len())),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines().count(),
+        1 + validation.report().issues().len(),
+        "{text}"
+    );
+    let json = serde_json::to_value(file.view_json(Mode::Issues).unwrap()).unwrap();
+    assert_eq!(json, serde_json::to_value(&validation).unwrap());
+    let page = Options::builder().max_lines(1).build().unwrap();
+    assert_eq!(
+        file.view_json_with(Mode::Issues, &page).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    assert!(file.view_with(Mode::Issues, &page).is_ok());
+    assert!(
+        Capabilities::of(FileFormat::Docx)
+            .view(Mode::Issues)
+            .is_supported()
+    );
+    for mode in [
+        Mode::Forms,
+        Mode::Html,
+        Mode::Svg,
+        Mode::Screenshot,
+        Mode::Pdf,
+    ] {
+        assert_eq!(
+            file.view(mode).unwrap_err().code(),
+            Code::UnsupportedCapability,
+            "{mode:?}"
+        );
+        assert!(!Capabilities::of(FileFormat::Docx).view(mode).is_supported());
+    }
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn the_issues_view_is_a_gap_for_iwork() {
+    use litchi_ops::capabilities::Capabilities;
+
+    let file = create(FileFormat::Pages).unwrap();
+    assert_eq!(
+        file.view(Mode::Issues).unwrap_err().code(),
+        Code::UnsupportedCapability
+    );
+    assert_eq!(
+        Capabilities::of(FileFormat::Pages)
+            .view(Mode::Issues)
+            .code(),
+        Some(Code::UnsupportedCapability)
+    );
+}
