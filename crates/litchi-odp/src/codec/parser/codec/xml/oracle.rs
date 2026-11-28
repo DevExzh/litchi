@@ -1381,12 +1381,15 @@ fn collection_error_beats_slide_scan_error() {
     // collection error first, so the fused pass must as well.
     let content = doc("<draw:page><anim:seq>\
          <style:style style:name=\"x\" style:family=\"drawing-page\">\
-         <style:drawing-page-properties presentation:duration=\"bogus\"/>\
+         <style:drawing-page-properties presentation:transition-style=\"\"/>\
          </style:style></anim:seq></draw:page>");
     assert_equivalent(&content, None, "collection error precedence");
     let error = Parser::parse_slides_with_styles(&content, None).unwrap_err();
     let message = format!("{error}");
-    assert!(message.contains("presentation:duration"), "{message}");
+    assert!(
+        message.contains("presentation:transition-style"),
+        "{message}"
+    );
     assert!(!message.contains("non-animation"), "{message}");
 }
 
