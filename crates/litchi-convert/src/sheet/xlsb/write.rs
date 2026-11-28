@@ -369,8 +369,16 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             )?;
         }
         let location = Location::Sheet { sheet: sheet_index };
-        if sheet.tab_color.is_some() {
-            recorder.dropped(Category::SheetViews, location, Reason::NotYetSupported)?;
+        if let Some(color) = &sheet.tab_color {
+            match argb(workbook, color) {
+                Some(value) => {
+                    let [blue, green, red, _] = value.to_le_bytes();
+                    target.set_tab_color(Some([red, green, blue]));
+                },
+                None => {
+                    recorder.dropped(Category::SheetViews, location, Reason::NotRepresentable)?
+                },
+            }
         }
         if sheet.protection.protected {
             let mut protection = litchi_xlsb::builder::SheetProtection::default();
@@ -448,6 +456,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             Reason::NotYetSupported,
         )?;
     }
+    builder.set_active_tab(workbook.active_sheet);
     let mut package = builder.build().map_err(write_error)?;
     // Cell formats. The package edit applies one cell at a time; past a
     // ceiling the formats are reported instead of applied.

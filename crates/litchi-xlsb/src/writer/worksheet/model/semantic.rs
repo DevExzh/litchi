@@ -65,6 +65,8 @@ pub struct SheetProtection {
 #[derive(Debug, Clone)]
 pub struct Worksheet {
     pub(crate) name: String,
+    /// The sheet tab colour as RGB, when set.
+    pub(crate) tab_color: Option<[u8; 3]>,
     pub(crate) cells: BTreeMap<(u32, u32), CellData>,
     pub(crate) max_row: u32,
     pub(crate) max_col: u32,
@@ -139,6 +141,7 @@ impl Worksheet {
     pub fn new<S: Into<String>>(name: S) -> Self {
         Worksheet {
             name: name.into(),
+            tab_color: None,
             cells: BTreeMap::new(),
             max_row: 0,
             max_col: 0,
