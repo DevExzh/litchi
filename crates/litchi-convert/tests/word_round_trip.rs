@@ -319,3 +319,26 @@ fn doc_builder_preserves_a_nested_table_in_a_cell() {
         2,
     );
 }
+
+#[test]
+fn doc_builder_preserves_formatted_note_runs() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("body").unwrap();
+    let mut bold = litchi_doc::writer::CharacterFormatting::default();
+    bold.bold = Some(true);
+    builder.add_footnote(
+        litchi_doc::writer::FootnoteEntry::new(1, "plain", 1).with_runs(vec![
+            ("bold".to_owned(), bold),
+            (" plain".to_owned(), Default::default()),
+        ]),
+    );
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let note = &document.footnotes().unwrap()[0];
+    assert_eq!(note.text(), "\u{2}bold plain\r");
+    let runs = note.paragraphs().unwrap()[0].runs().unwrap();
+    assert!(
+        runs.iter()
+            .any(|run| run.text().unwrap() == "bold" && run.bold() == Some(true))
+    );
+}
