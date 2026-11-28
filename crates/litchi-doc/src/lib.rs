@@ -1,3 +1,4 @@
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // This crate exposes a large, established binary-DOC API. The following lints
 // recommend signature, naming, or documentation changes that should be made as

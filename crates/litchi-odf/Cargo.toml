@@ -8,6 +8,10 @@ license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["odt", "ods", "odp"]
 all = ["odb", "odc", "formula", "odg", "odi", "odm", "odp", "ods", "odt", "oth"]
@@ -37,7 +41,7 @@ litchi-oth = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [[example]]
 name = "read_odp"
