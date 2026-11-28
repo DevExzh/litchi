@@ -52,9 +52,11 @@
       "litchi-docx",
       "litchi-equation",
       "litchi-imgconv",
+      "litchi-ole-common",
       "litchi-opc",
       "litchi-ppt",
       "litchi-pptx",
+      "litchi-sheet",
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx"
