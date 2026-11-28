@@ -1,4 +1,4 @@
-"""Python mirror of the CRUD checklist (design §14 layer 3).
+"""Python mirror of the CRUD checklist.
 
 ``crates/litchi-ops/tests/crud_matrix.rs`` exercises every claimed
 (format, element, verb) cell of the 21 claimed formats through the Rust
@@ -40,8 +40,8 @@ get cell's evidence) and must fail with a ``LitchiError``.
 A second test checks that the Python capability report claims exactly the
 cells the TSV calls ``supported``.
 
-A third test replays the per-format ADR 0008 rows
-(``crud-adr0008.tsv``: atomic failure, patch inverse, composition). The
+A third test replays the per-format transaction rows
+(``crud-transactions.tsv``: atomic failure, patch inverse, composition). The
 atomic-failure row runs the same two-item batch on a file opened from a
 copy of the fixture and requires the refusal to carry the recorded code
 with ``item == 1``, the File, its file on disk and two refused save
@@ -598,13 +598,13 @@ class CrudMirrorTest(unittest.TestCase):
 
 
 def load_adr_rows() -> List[Row]:
-    lines = rust_checklists("crud_matrix")["crud-adr0008.tsv"].splitlines()
+    lines = rust_checklists("crud_matrix")["crud-transactions.tsv"].splitlines()
     header = lines[0].split("\t")
     return [dict(zip(header, line.split("\t"))) for line in lines[1:] if line]
 
 
-class Adr0008MirrorTest(unittest.TestCase):
-    """The ADR 0008 rows of ``crud-adr0008.tsv`` replay through litchi_py."""
+class TransactionRowMirrorTest(unittest.TestCase):
+    """The transaction rows of ``crud-transactions.tsv`` replay through litchi_py."""
 
     def test_replay_adr_rows(self) -> None:
         cl = checklist()
@@ -613,7 +613,7 @@ class Adr0008MirrorTest(unittest.TestCase):
         counts: collections.Counter[str] = collections.Counter()
         self.assertEqual(
             sorted({row["format"] for row in rows}), sorted(cl.formats),
-            "every checklist format has its ADR 0008 rows")
+            "every checklist format has its transaction rows")
         for row in rows:
             fmt, kind = row["format"], row["row"]
             if row["status"] != "ok":
@@ -633,9 +633,9 @@ class Adr0008MirrorTest(unittest.TestCase):
             else:
                 counts[kind] += 1
         if os.environ.get("LITCHI_MIRROR_VERBOSE"):
-            print(f"\nADR 0008 mirror: {dict(counts)}", file=sys.stderr)
+            print(f"\ntransaction-row mirror: {dict(counts)}", file=sys.stderr)
         if failures:
-            self.fail(f"{len(failures)} ADR 0008 mismatches:\n" + "\n".join(failures))
+            self.fail(f"{len(failures)} transaction-row mismatches:\n" + "\n".join(failures))
 
     @staticmethod
     def _atomic(cl: Checklist, row: Row) -> None:

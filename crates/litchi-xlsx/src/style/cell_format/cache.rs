@@ -1,6 +1,6 @@
 //! Bounded, evictable cache of parsed format tables.
 //!
-//! This is an ADR 0005 weighted clean-value cache, not an ADR 0032 memo: the
+//! This is a weighted clean-value cache, not a snapshot-derived memo: the
 //! table's size grows with the styles payload. It follows the shape of the
 //! DOCX paragraph-index cache:
 //!

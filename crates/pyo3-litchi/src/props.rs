@@ -1,5 +1,5 @@
-//! Python property arguments as `litchi::Props` (design §8: "props passed
-//! as plain dicts; dotted keys are legal in dicts").
+//! Python property arguments as `litchi::Props`: properties are passed
+//! as plain dicts, and dotted keys are legal in dicts.
 //!
 //! `File.set`, `File.add` and the `Edit` verbs take their properties as a
 //! mapping of property keys to values. Each value is converted by its Python

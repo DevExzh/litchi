@@ -1,7 +1,7 @@
 //! Arithmetic formula evaluator example.
 //!
-//! This example focuses on the Phase 2 capabilities of the shared
-//! formula evaluator: basic arithmetic over literals and simple
+//! This example focuses on the shared formula evaluator's
+//! basic arithmetic over literals and simple
 //! cell references.
 //!
 //! Run with:

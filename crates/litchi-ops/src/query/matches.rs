@@ -84,7 +84,7 @@ pub struct Matches<'f, 'q> {
     fast: bool,
 }
 
-/// One variant per format adapter (static dispatch, ADR 0004).
+/// One variant per format adapter (static dispatch).
 #[allow(
     clippy::large_enum_variant,
     reason = "a walk is built once per query and iterated in place; boxing it would add an \

@@ -260,8 +260,8 @@ pub mod numbers {
     // Keep the format facade explicit: a leaf-package glob would silently
     // publish any future package, generated, or physical helper module.
     // The package owner, its read-only `Workbook` projection, the ingress
-    // profiles and the focused transaction modules keep their ADR 0034
-    // names.
+    // profiles and the focused transaction modules keep their canonical
+    // short names.
     pub use litchi_numbers::{
         AddressError, Area, At, Builder, Cell, ColumnDeletion, CoordinateError, Dimension,
         Dimensions, Error, Grid, GridBudget, Identity, InsertError, InsertResult, LimitKind,
@@ -391,7 +391,7 @@ pub mod eval {
 ))]
 pub use litchi_ops::calc;
 
-// The unified operations API (ADR 0033, `litchi-ops`): `open` and `File`
+// The unified operations API (`litchi-ops`): `open` and `File`
 // are the entry point. The openers wrap the `litchi-ops` ones with the
 // facade's iWork classifier.
 #[cfg(litchi_unified)]
@@ -486,6 +486,36 @@ mod standalone_odf_facade_tests {
         let _: Option<super::odt::Document> = None;
         let _: Option<super::odf_common::detect::Format> = None;
     }
+}
+
+/// The user guide under `docs/`: `cargo test --doc --all-features` compiles
+/// (and, where they need no input file, runs) every Rust example in it.
+#[cfg(all(doctest, feature = "all"))]
+mod user_guide {
+    #[doc = include_str!("../../../docs/getting-started.md")]
+    mod getting_started {}
+    #[doc = include_str!("../../../docs/guide/reading.md")]
+    mod reading {}
+    #[doc = include_str!("../../../docs/guide/editing.md")]
+    mod editing {}
+    #[doc = include_str!("../../../docs/guide/saving.md")]
+    mod saving {}
+    #[doc = include_str!("../../../docs/guide/raw-parts.md")]
+    mod raw_parts {}
+    #[doc = include_str!("../../../docs/guide/spreadsheets.md")]
+    mod spreadsheets {}
+    #[doc = include_str!("../../../docs/guide/presentations.md")]
+    mod presentations {}
+    #[doc = include_str!("../../../docs/guide/word-documents.md")]
+    mod word_documents {}
+    #[doc = include_str!("../../../docs/guide/iwork.md")]
+    mod iwork {}
+    #[doc = include_str!("../../../docs/guide/odf.md")]
+    mod odf {}
+    #[doc = include_str!("../../../docs/guide/errors-and-limits.md")]
+    mod errors_and_limits {}
+    #[doc = include_str!("../../../docs/guide/security.md")]
+    mod security {}
 }
 
 #[cfg(test)]

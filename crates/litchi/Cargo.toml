@@ -2,7 +2,7 @@
 name = "litchi"
 version = "0.0.1"
 edition = "2024"
-description = "High-performance parser for Microsoft Office, OpenDocument, and Apple iWork file formats with unified API"
+description = "Read and write Microsoft Office, OpenDocument, RTF and Apple iWork files through one API"
 authors = ["Ryker Zhu <ryker.zhu@outlook.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/DevExzh/litchi"

@@ -268,7 +268,7 @@ fn identical_put_is_a_signature_and_allocation_preserving_noop() {
     assert!(Arc::ptr_eq(&before, &after));
 
     // A changed Ribbon refuses the signed package and leaves it untouched
-    // until the signature is removed explicitly (ADR 0006).
+    // until the signature is removed explicitly.
     let changed = || {
         br#"<customUI xmlns="http://schemas.microsoft.com/office/2006/01/customui"><ribbon/></customUI>"#
             .to_vec()
@@ -626,7 +626,7 @@ fn remove_collects_unreferenced_ribbon_and_image_parts() {
     sign_marker(&mut package);
 
     // Removing a present family refuses the signed package before any part
-    // is removed, until the signature is removed explicitly (ADR 0006).
+    // is removed, until the signature is removed explicitly.
     assert!(matches!(
         remove(&mut package, Family::Legacy),
         Err(Error::Signed)

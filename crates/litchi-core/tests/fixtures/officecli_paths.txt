@@ -951,7 +951,7 @@
 /Sheet1/cell[value>5000 or value<300]
 /body/p[1]/r[bold=true]
 /slide[1]/placeholder[@type=body][@idx=1]
-# Story-axis forms named in docs/UNIFIED_OPS_API_DESIGN.md section 2.
+# Story-axis forms: headers, footnotes, comments and slide notes.
 /header[1]/p[1]
 /footnote[2]
 /comments/comment[3]

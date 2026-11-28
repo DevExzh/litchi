@@ -34,7 +34,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for an invalid table and the signed-package refusal
-    /// for a change to a signed package (ADR 0006).
+    /// for a change to a signed package.
     pub fn put(&mut self, table: Table, conformance: Conformance) -> Result<bool> {
         self.stage(|package| package.put_fonts(table, conformance))
     }

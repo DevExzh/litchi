@@ -236,7 +236,7 @@ pub(super) fn prepare(
         )
     }) {
         // Only a modeled consumer's payload is read, so only consumers are
-        // decoded (ADR 0030).
+        // decoded.
         let part = package.get_part(part.partname())?;
         bytes = bytes.checked_add(part.blob().len()).ok_or_else(|| {
             limit_lower_bound(LimitKind::DependencyBytes, limits.max_dependency_bytes())

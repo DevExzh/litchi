@@ -1146,7 +1146,7 @@ impl File {
     }
 
     /// The package parts: a list of ``{"name", "contentType"}`` dicts in
-    /// name order (design §12).
+    /// name order.
     ///
     /// Raises:
     ///     UnsupportedError: (a ValueError) If the format has no package

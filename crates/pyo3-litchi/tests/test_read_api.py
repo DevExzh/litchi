@@ -2,7 +2,7 @@
 
 Every assertion here is a stable fact of a real fixture under test-data/
 (counts, exact short strings, sheet names, run formatting). They must stay
-green: the Python read API stays source-compatible (design §7) while the
+green: the Python read API stays source-compatible while the
 bindings move onto ``litchi::File``. ``ReprSnapshotTests`` is the one snapshot
 class: its strings may change, but only deliberately and on the record.
 

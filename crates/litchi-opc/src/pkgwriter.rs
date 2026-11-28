@@ -98,7 +98,7 @@ struct PlannedPart<'package> {
     /// `None` is a proof, not an absence: a deferred payload that nothing has
     /// decoded cannot have been replaced, because no caller has ever held its
     /// bytes. Publication uses that to copy the source member without
-    /// decoding it (ADR 0030).
+    /// decoding it.
     ///
     /// This allocation is the one handle to the part's bytes: the audit, the
     /// proof check, the copy-or-regenerate decision, the sizes and every
@@ -110,7 +110,7 @@ struct PlannedPart<'package> {
     blob: Option<Arc<Vec<u8>>>,
     /// Audit every authored/replaced XML allocation, including replacements
     /// equal to source bytes. Unchanged source allocations and deferred source
-    /// members retain their publication provenance (ADR 0030).
+    /// members retain their publication provenance.
     audit_payload: bool,
     rels: &'package Relationships,
     relationships_member_present: bool,
@@ -1370,8 +1370,8 @@ impl PackageWriter {
     /// contract in debug builds only.
     ///
     /// The manifest and the relationship members are serialized here, so their
-    /// spelling is this repository's own and `docs/CRUD_Scenario_Checklist.md`'s
-    /// "every generated XML part is byte-minimal" applies to them. Publication
+    /// spelling is this repository's own and the rule that every generated XML
+    /// part is byte-minimal applies to them. Publication
     /// no longer refuses a member for breaking it; the debug assertion keeps
     /// every test run and every debug build checking it, so a serializer that
     /// regresses is caught where it is written rather than where a caller's

@@ -1,4 +1,4 @@
-"""Python mirror of the corpus fidelity report (design §14 layer 3).
+"""Python mirror of the corpus fidelity checks.
 
 ``crates/litchi-ops/tests/corpus_fidelity.rs`` opens every claimed-format
 file under ``test-data/``, runs an empty edit, saves it and requires the

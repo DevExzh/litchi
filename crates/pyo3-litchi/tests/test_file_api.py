@@ -890,7 +890,7 @@ class ErrorTests(ErrorAssertions):
         file = open_fixture(DRAWING)
         error = raised(lambda: file.get("/body/paragrph[1]"))
         self.assertError(error, L.PathError, C.InvalidPath, 'did you mean "paragraph"?')
-        # Messages are content-free (ADR 0034 §5): no path text in them.
+        # Messages are content-free: no path text in them.
         self.assertEqual(error.message, "unknown element at byte 6")
         self.assertIsInstance(error, LookupError)
         error = raised(lambda: file.get("/body/p[9999]"))

@@ -1,4 +1,4 @@
-//! A changed opened-presentation commit refuses a signed package (ADR 0006).
+//! A changed opened-presentation commit refuses a signed package.
 //! Removing the signature is explicit (`Package::unsign`), and an exact no-op
 //! keeps the source bytes, signature included.
 

@@ -3,7 +3,7 @@
 //! This adapter owns physical package ingress, IWA-object lookup, and
 //! protobuf-to-semantic conversion. [`Package`] is the immutable owner of
 //! every state verb; [`crate::Workbook`] is its read-only semantic
-//! projection (ADR 0034 §2).
+//! projection.
 
 pub(crate) mod builder_synthesis;
 mod chart_arrangement;
@@ -159,7 +159,7 @@ pub(crate) use litchi_iwa_archive::Limits;
 pub use save::SaveError;
 
 /// The focused transaction families whose owners stay private to the
-/// package adapter; their public modules re-export these (ADR 0034 §3).
+/// package adapter; their public modules re-export these.
 pub(crate) mod families {
     pub(crate) mod chart_arrangement {
         pub use super::super::chart_arrangement::{
@@ -1052,7 +1052,7 @@ impl Package {
         self.state.document.shared_sheets()
     }
 
-    /// The read-only semantic workbook projection (ADR 0034 §2): an owned,
+    /// The read-only semantic workbook projection: an owned,
     /// cheap handle (one reference-count bump) to the decoded sheets.
     #[must_use]
     pub fn workbook(&self) -> Workbook {

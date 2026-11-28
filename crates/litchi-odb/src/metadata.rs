@@ -1,4 +1,4 @@
-//! Document properties of `meta.xml` as a scoped transaction (ADR 0034 §7).
+//! Document properties of `meta.xml` as a scoped transaction.
 //!
 //! [`Package::edit_metadata`](crate::Package::edit_metadata) stages an
 //! [`Edit`]; [`Edit::commit`] publishes a new [`Package`](crate::Package)
@@ -59,7 +59,7 @@ impl litchi_odf_common::metadata::Owner for crate::Package {
 }
 
 impl crate::Package {
-    /// Start a metadata transaction of this package (ADR 0034 §7).
+    /// Start a metadata transaction of this package.
     #[must_use]
     pub fn edit_metadata(&self) -> Edit {
         Edit::new(self)

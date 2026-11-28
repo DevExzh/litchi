@@ -1,23 +1,27 @@
 # ODG Feature Matrix
 
-Feature checklist for packaged ODG and flat FODG. yes Supported · partial Partial · no
-Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-| Feature | Status | Read | Write | Notes |
-|---|---|---|---|---|
-| ODG package snapshot | yes | yes | N/A | |
-| Package semantic model | partial | yes | partial | |
-| Unified package transaction | yes | yes | yes | |
-| Durable patches and collaboration | yes | N/A | yes | |
-| History and transfer bounds | yes | N/A | yes | |
-| Rewrite refusal | yes | N/A | yes | |
-| Compact XML | yes | N/A | yes | |
-| Flat FODG snapshots and patches | partial | yes | partial | Text patches only |
-| Geometry, paths, styles, resources, forms | yes | yes | yes | |
-| Page transitions and SMIL metadata | partial | yes | partial | No playback |
-| 3D and enhanced geometry owners | partial | yes | N/A | No rendering or geometry evaluation |
-| Image maps, contours, and glue points | partial | yes | N/A | No link activation or rendering |
-| Cross-drawing transfer | yes | N/A | yes | |
-| Active content | yes | yes | partial | Inert; never executed |
-| Templates, encryption, signatures | partial | yes | partial | No re-encryption or re-signing of existing packages |
-| Limits and evidence | yes | yes | yes | |
+| Feature | Status | Read | Write |
+|---|---|---|---|
+| ODG package snapshot | ✅ | ✅ | N/A |
+| Package semantic model | 🟡 | ✅ | 🟡 |
+| Unified package transaction | ✅ | ✅ | ✅ |
+| Durable patches and collaboration | ✅ | N/A | ✅ |
+| History and transfer bounds | ✅ | N/A | ✅ |
+| Rewrite refusal | ✅ | N/A | ✅ |
+| Compact XML | ✅ | N/A | ✅ |
+| Flat FODG snapshots | ✅ | ✅ | N/A |
+| Flat FODG text patches | ✅ | N/A | ✅ |
+| Flat FODG structural patches | ❌ | N/A | ❌ |
+| Geometry, paths, styles, resources, forms | ✅ | ✅ | ✅ |
+| Page transitions and SMIL metadata | 🟡 | ✅ | 🟡 |
+| 3D and enhanced geometry | 🟡 | ✅ | N/A |
+| Image maps, contours, and glue points | 🟡 | ✅ | N/A |
+| Rendering, playback, geometry evaluation, and link activation | ❌ | N/A | N/A |
+| Cross-drawing transfer | ✅ | N/A | ✅ |
+| Active content (inert) | 🟡 | ✅ | 🟡 |
+| Macro and script execution | ❌ | N/A | N/A |
+| Templates, encryption, signatures | 🟡 | ✅ | 🟡 |
+| Re-encryption and re-signing of existing packages | ❌ | N/A | ❌ |
+| Resource limits | ✅ | ✅ | ✅ |

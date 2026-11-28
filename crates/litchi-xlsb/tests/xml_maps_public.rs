@@ -820,7 +820,7 @@ fn patch_is_stale_checked_retryable_apply_once_and_exactly_invertible() {
 }
 
 /// A real change to a signed workbook is refused until the signature is
-/// removed explicitly (ADR 0006); the change then preserves every untouched
+/// removed explicitly; the change then preserves every untouched
 /// binary part.
 #[test]
 fn a_real_change_needs_an_explicit_unsign_and_preserves_untouched_binary_parts() {
@@ -3068,7 +3068,7 @@ fn assert_base_open_error(label: &str, package: OpcPackage, context: &str) {
     assert_error_contains(error, context, label);
 }
 
-/// A changed publication over a signed workbook is refused (ADR 0006).
+/// A changed publication over a signed workbook is refused.
 #[track_caller]
 fn assert_signature_refusal(error: PackageError) {
     assert!(

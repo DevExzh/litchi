@@ -180,8 +180,8 @@ pub(crate) fn read_with_limits(
 /// An equal table (or an empty one where no table exists) publishes nothing,
 /// so a signed package keeps its signature byte for byte. Any other table
 /// changes the package, so a signed package is refused with
-/// [`OpcError::SignedSourceRequiresExplicitPolicy`] before the mutation phase
-/// (ADR 0006): remove the signature explicitly first
+/// [`OpcError::SignedSourceRequiresExplicitPolicy`] before the mutation phase:
+/// remove the signature explicitly first
 /// ([`OpcPackage::unsign`]).
 ///
 /// # Errors
@@ -437,7 +437,7 @@ pub(crate) fn put_checked(
 /// are mutated. Resources shared by another source are retained. A package
 /// without a font table is left untouched and returns `false`, signed or not;
 /// removing one from a signed package is refused with
-/// [`OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006): remove the
+/// [`OpcError::SignedSourceRequiresExplicitPolicy`]: remove the
 /// signature explicitly first ([`OpcPackage::unsign`]).
 ///
 /// # Errors
@@ -898,8 +898,7 @@ fn directly_used_font_names(package: &OpcPackage) -> Result<HashSet<String>> {
             && part.content_type().ends_with("+xml")
             && part.content_type() != FT_CT
     }) {
-        // Only the WordprocessingML parts this pass parses are decoded
-        // (ADR 0030).
+        // Only the WordprocessingML parts this pass parses are decoded.
         let blob = package.get_part(part.partname())?.blob();
         if blob.len() > MAX_XML {
             return Err(invalid(format!(
