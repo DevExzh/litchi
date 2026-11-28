@@ -185,9 +185,12 @@ fn main() -> litchi::Result<()> {
     println!("{}", file.view_with(Mode::Text, &page)?);
 
     let book = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
+    let first = book.workbook()?.worksheet_names()?.remove(0);
+    // A quoted sheet name doubles its quotes, as in a spreadsheet formula.
+    let range = format!("'{}'!A1:C10", first.replace('\'', "''"));
     let cells = Options::builder()
         .columns([Column::from_letters("A")?, Column::from_letters("C")?])
-        .range(SheetRange::parse("data!A1:C10")?)
+        .range(SheetRange::parse(&range)?)
         .build()?;
     println!("{}", book.view_with(Mode::Text, &cells)?);
     Ok(())
