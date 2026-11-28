@@ -28,7 +28,7 @@ use xlsb::conditional_formatting::edit::{DifferentialStyle, Underline};
 use xlsb::conditional_formatting::{Formatting, Rule, RuleType};
 use xlsb::drawing::edit::{
     Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureSpec, Placement,
-    ROW_EMU, ShapeSpec, VerticalAlign,
+    ROW_EMU, Rgb, ShapeSpec, VerticalAlign,
 };
 
 use super::features::{
@@ -1250,32 +1250,33 @@ fn flip_value(key: &'static str, value: &str) -> Result<(bool, bool)> {
 }
 
 /// A plain RGB color as `0xRRGGBB`.
-fn plain_rgb(key: &'static str, color: &Color) -> Result<u32> {
+fn plain_rgb(key: &'static str, color: &Color) -> Result<Rgb> {
     match color.base() {
         crate::value::Base::Rgb(value) if color.transforms().is_empty() => {
-            Ok(u32::from_be_bytes([
-                0,
-                value.red(),
-                value.green(),
-                value.blue(),
-            ]))
+            Ok(Rgb::new(value.red(), value.green(), value.blue()))
         },
         _ => Err(invalid(key, "the color must be an RGB color")),
     }
 }
 
-fn parse_color(key: &'static str, value: &str, context: ColorContext) -> Result<u32> {
+fn parse_color(key: &'static str, value: &str, context: ColorContext) -> Result<Rgb> {
     let color = Color::parse(value.trim(), context)
         .map_err(|_| invalid(key, "the value is not a color"))?;
     plain_rgb(key, &color)
 }
 
-fn arg_color(key: &'static str, arg: &Arg, context: ColorContext) -> Result<u32> {
+fn arg_color(key: &'static str, arg: &Arg, context: ColorContext) -> Result<Rgb> {
     match arg {
         Arg::Color(color) => plain_rgb(key, color),
         Arg::Text(value) => parse_color(key, value, context),
         _ => Err(invalid(key, "the value is not a color")),
     }
+}
+
+fn arg_color_u32(key: &'static str, arg: &Arg, context: ColorContext) -> Result<u32> {
+    let color = arg_color(key, arg, context)?;
+    let [red, green, blue] = color.channels();
+    Ok(u32::from_be_bytes([0, red, green, blue]))
 }
 
 impl Xlsb {
@@ -1925,7 +1926,7 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
         let text = || arg.text().unwrap_or_default();
-        let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
+        let color = || arg_color_u32(name, &arg, ColorContext::Spreadsheet);
         match key {
             CfKey::Type => {
                 request.kind = Some(cf_type(&text()).ok_or_else(|| {
