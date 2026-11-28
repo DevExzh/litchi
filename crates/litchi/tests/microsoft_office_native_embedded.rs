@@ -116,7 +116,7 @@ fn edited_native_word_child_republishes_into_xlsb_without_refreshing_parent_cach
     let changed = child
         .set(
             "/body/p[1]",
-            litchi::props! {"text"=>"EMBEDDED_FORM_REVIEWED"},
+            litchi::props! {litchi::Key::wire("text")=>"EMBEDDED_FORM_REVIEWED"},
         )
         .unwrap();
     assert_form(&changed, "EMBEDDED_FORM_REVIEWED");

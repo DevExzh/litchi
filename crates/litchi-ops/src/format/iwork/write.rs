@@ -230,7 +230,7 @@ pub(crate) fn text(value: &PropValue<'_>, key: &'static str) -> Result<Option<St
                 other => other.to_string(),
             }))
         })
-        .map_err(|error| error.with_property(key))
+        .map_err(|error| error.with_property_wire(key))
 }
 
 /// The character properties of a `font.*` write.
@@ -249,7 +249,7 @@ pub(crate) fn font_property(
 ) -> Result<bool> {
     let cleared = |key: &str| {
         refusal(Code::InvalidValue, "a font property cannot be cleared")
-            .with_property(key.to_owned())
+            .with_property_wire(key.to_owned())
     };
     let lower = key.to_ascii_lowercase();
     match lower.as_str() {
@@ -277,12 +277,12 @@ pub(crate) fn font_property(
                         }))
                     },
                 )
-                .map_err(|error| error.with_property("font.size"))?
+                .map_err(|error| error.with_property_wire("font.size"))?
                 .ok_or_else(|| cleared(key))?;
             let points = points as f32;
             if !points.is_finite() || points <= 0.0 {
                 return Err(refusal(Code::InvalidValue, "a font size must be positive")
-                    .with_property("font.size".to_owned()));
+                    .with_property_wire("font.size".to_owned()));
             }
             properties.size = Some(points);
         },
@@ -301,10 +301,10 @@ pub(crate) fn font_property(
                         _ => None,
                     }))
                 })
-                .map_err(|error| error.with_property("font.color"))?
+                .map_err(|error| error.with_property_wire("font.color"))?
                 .ok_or_else(|| {
                     refusal(Code::InvalidValue, "a font color must be an RGB color")
-                        .with_property("font.color".to_owned())
+                        .with_property_wire("font.color".to_owned())
                 })?;
             properties.color = Some(color);
         },
@@ -344,7 +344,7 @@ pub(crate) fn cell_scalar(key: &str, value: &PropValue<'_>) -> Result<CellScalar
                 },
             })
         })
-        .map_err(|error| error.with_property("value"))
+        .map_err(|error| error.with_property_wire("value"))
 }
 
 /// The size, name and seeded text of a new Keynote or Pages table, from the
@@ -372,11 +372,11 @@ impl TableRequest {
                         _ => None,
                     }))
                 })
-                .map_err(|error| error.with_property(key))?
+                .map_err(|error| error.with_property_wire(key))?
                 .filter(|count| *count >= 1)
                 .ok_or_else(|| {
                     refusal(Code::OutOfRange, "table dimensions are positive")
-                        .with_property(key.to_owned())
+                        .with_property_wire(key.to_owned())
                 })
         };
         match key {
@@ -402,7 +402,7 @@ impl TableRequest {
                 Code::MissingProperty,
                 "a new table needs `rows` and `cols`, or `data`",
             )
-            .with_property(key.to_owned())
+            .with_property_wire(key.to_owned())
         };
         let data_rows = u32::try_from(self.data.len()).ok().filter(|rows| *rows > 0);
         let data_columns = self
@@ -428,7 +428,7 @@ impl TableRequest {
                 };
                 if row >= rows || column >= columns {
                     return Err(refusal(Code::OutOfRange, "table data is outside the table")
-                        .with_property("data".to_owned()));
+                        .with_property_wire("data".to_owned()));
                 }
                 cells.push((row, column, value.clone()));
             }
@@ -447,10 +447,10 @@ pub(crate) fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> 
                 _ => None,
             }))
         })
-        .map_err(|error| error.with_property(key))?
+        .map_err(|error| error.with_property_wire(key))?
         .ok_or_else(|| {
             refusal(Code::InvalidValue, "the property cannot be cleared")
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
         })
 }
 
@@ -474,10 +474,10 @@ pub(crate) fn chart_font_points(value: &PropValue<'_>) -> Result<f32> {
                 }))
             },
         )
-        .map_err(|error| error.with_property("font.size"))?
+        .map_err(|error| error.with_property_wire("font.size"))?
         .ok_or_else(|| {
             refusal(Code::InvalidValue, "a chart font size must be positive")
-                .with_property("font.size".to_owned())
+                .with_property_wire("font.size".to_owned())
         })?;
     let points = points as f32;
     if !points.is_finite() || points <= 0.0 {
@@ -485,7 +485,7 @@ pub(crate) fn chart_font_points(value: &PropValue<'_>) -> Result<f32> {
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned()));
+        .with_property_wire("font.size".to_owned()));
     }
     super::node::chart_length(points)?;
     Ok(points)
@@ -497,7 +497,7 @@ pub(crate) fn unwritable(element: &'static str, key: &str) -> Error {
         Code::UnsupportedProperty,
         format!("`{key}` is not a writable property of `{element}`"),
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_suggestion("list the writable properties with capabilities()")
 }
 
@@ -513,7 +513,7 @@ pub(crate) fn key_refusal(node: &Node<'_>, key: &str) -> Error {
             Code::UnsupportedCapability,
             format!("`{key}` of `{}` is read-only", item.type_name()),
         )
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
     } else {
         unwritable(item.type_name(), key)
     }

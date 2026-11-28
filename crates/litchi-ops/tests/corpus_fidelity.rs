@@ -376,17 +376,21 @@ fn revert(file: &File, input: &[u8]) -> (&'static str, String) {
     }
     let mut refusals = Vec::new();
     for (path, key, original) in candidates {
-        let changed =
-            match guarded(|| file.set(path.as_str(), Props::new().with(key.as_str(), "Litchi"))) {
-                Ok(changed) => changed,
-                Err(error) => {
-                    if untyped(&error) {
-                        return ("mismatch", format!("{path} {key}: {error}"));
-                    }
-                    refusals.push(format!("{path} {key}: {error}"));
-                    continue;
-                },
-            };
+        let changed = match guarded(|| {
+            file.set(
+                path.as_str(),
+                Props::new().with(litchi_ops::Key::wire(key.as_str()), "Litchi"),
+            )
+        }) {
+            Ok(changed) => changed,
+            Err(error) => {
+                if untyped(&error) {
+                    return ("mismatch", format!("{path} {key}: {error}"));
+                }
+                refusals.push(format!("{path} {key}: {error}"));
+                continue;
+            },
+        };
         // Native RTF controls can split one logical text replacement into
         // several runs without changing its character formatting. Run ordinals
         // are source-relative; compare the containing paragraph after reopening.
@@ -400,7 +404,7 @@ fn revert(file: &File, input: &[u8]) -> (&'static str, String) {
         let result = guarded(|| {
             let reverted = changed.set(
                 path.as_str(),
-                Props::new().with(key.as_str(), original.as_str()),
+                Props::new().with(litchi_ops::Key::wire(key.as_str()), original.as_str()),
             )?;
             let bytes = reverted.to_bytes()?;
             let reopened = litchi_ops::open_bytes(bytes.clone())?;
@@ -482,7 +486,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
         file.get(parent).map_or(0, |node| {
             node.children()
                 .filter_map(Result::ok)
-                .filter(|child| child.kind() == kind)
+                .filter(|child| child.kind().as_str() == kind)
                 .count()
         })
     };
@@ -497,7 +501,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "row add+remove",
                 &["/sheet[1]/row[1]"],
                 Box::new(|file: &File| {
-                    file.add("/sheet[1]", NewNode::new("row").at(Placement::Start))
+                    file.add("/sheet[1]", NewNode::wire("row").at(Placement::Start))
                         .map(|added| added.file)
                 }),
                 Box::new(|file: &File| file.remove("/sheet[1]/row[1]")),
@@ -541,15 +545,16 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                     let marked = file
                         .add(
                             "/body/p[1]",
-                            NewNode::new("bookmark").prop("name", "LitchiProbe"),
+                            NewNode::wire("bookmark")
+                                .prop(litchi_ops::Key::wire("name"), "LitchiProbe"),
                         )?
                         .file;
                     marked
                         .add(
                             "/body/p[1]",
-                            NewNode::new("hyperlink")
-                                .prop("url", "http://example.com/")
-                                .prop("text", "probe"),
+                            NewNode::wire("hyperlink")
+                                .prop(litchi_ops::Key::wire("url"), "http://example.com/")
+                                .prop(litchi_ops::Key::wire("text"), "probe"),
                         )
                         .map(|added| added.file)
                 }),
@@ -570,25 +575,27 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "picture+comment add+set+remove",
                 &["/body/p[1]"],
                 Box::new(|file: &File| {
-                    let pictured =
-                        file.add("/body/p[1]", NewNode::new("picture").prop("src", PROBE_PNG))?;
+                    let pictured = file.add(
+                        "/body/p[1]",
+                        NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), PROBE_PNG),
+                    )?;
                     let sized = pictured.file.set(
                         pictured.path.to_string().as_str(),
-                        Props::new().with("width", "1in"),
+                        Props::new().with(litchi_ops::Key::wire("width"), "1in"),
                     )?;
                     let commented = sized.add(
                         "/body/p[1]",
-                        NewNode::new("comment")
-                            .prop("author", "Litchi")
-                            .prop("text", "Structural probe"),
+                        NewNode::wire("comment")
+                            .prop(litchi_ops::Key::wire("author"), "Litchi")
+                            .prop(litchi_ops::Key::wire("text"), "Structural probe"),
                     )?;
                     // Resolving the comment writes its
                     // `commentsExtended` entry, which the removal strips.
                     commented.file.set(
                         commented.path.to_string().as_str(),
                         Props::new()
-                            .with("text", "Structural probe, set")
-                            .with("done", true),
+                            .with(litchi_ops::Key::wire("text"), "Structural probe, set")
+                            .with(litchi_ops::Key::wire("done"), true),
                     )
                 }),
                 Box::new(|file: &File| {
@@ -609,8 +616,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "tab add+remove",
                 &["/body/p[1]"],
                 Box::new(|file: &File| {
-                    file.add("/body/p[1]", NewNode::new("tab").prop("pos", 7777))
-                        .map(|added| added.file)
+                    file.add(
+                        "/body/p[1]",
+                        NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 7777),
+                    )
+                    .map(|added| added.file)
                 }),
                 Box::new(|file: &File| {
                     let tabs = file.query("/body/p[1]/tab")?.count();
@@ -634,8 +644,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "linebreak add+remove",
                 &["/slide[1]/shape[1]/paragraph[1]", "/slide[1]/shape[1]"],
                 Box::new(|file: &File| {
-                    file.add("/slide[1]/shape[1]/paragraph[1]", NewNode::new("linebreak"))
-                        .map(|added| added.file)
+                    file.add(
+                        "/slide[1]/shape[1]/paragraph[1]",
+                        NewNode::wire("linebreak"),
+                    )
+                    .map(|added| added.file)
                 }),
                 Box::new(|file: &File| {
                     let breaks = file
@@ -655,8 +668,8 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
             Box::new(|file: &File| {
                 file.add(
                     "/body",
-                    NewNode::new("p")
-                        .prop("text", "Structural probe")
+                    NewNode::wire("p")
+                        .prop(litchi_ops::Key::wire("text"), "Structural probe")
                         .at(Placement::Start),
                 )
                 .map(|added| added.file)
@@ -673,13 +686,13 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 let copied = file
                     .add(
                         "/",
-                        NewNode::new("slide")
-                            .prop("from", "/slide[1]")
+                        NewNode::wire("slide")
+                            .prop(litchi_ops::Key::wire("from"), "/slide[1]")
                             .at(Placement::after("/slide[1]")?),
                     )?
                     .file;
                 copied
-                    .add("/", NewNode::new("slide"))
+                    .add("/", NewNode::wire("slide"))
                     .map(|added| added.file)
             }),
             Box::new(|file: &File| {
@@ -701,11 +714,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 &["/sheet[1]/table[1]/A1", "/sheet[1]/table[1]/B2"],
                 Box::new(|file: &File| {
                     let added = file
-                        .add("/sheet[1]", NewNode::new("table").at(Placement::Start))?
+                        .add("/sheet[1]", NewNode::wire("table").at(Placement::Start))?
                         .file;
                     match added.add(
                         "/sheet[1]/table[2]",
-                        NewNode::new("row").at(Placement::Start),
+                        NewNode::wire("row").at(Placement::Start),
                     ) {
                         Ok(row) => Ok(row.file),
                         Err(error) if !untyped(&error.to_string()) => Ok(added),
@@ -735,9 +748,9 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 Box::new(|file: &File| {
                     file.add(
                         "/sheet[1]",
-                        NewNode::new("comment")
-                            .prop("ref", "XFD1048576")
-                            .prop("text", "Structural probe"),
+                        NewNode::wire("comment")
+                            .prop(litchi_ops::Key::wire("ref"), "XFD1048576")
+                            .prop(litchi_ops::Key::wire("text"), "Structural probe"),
                     )
                     .map(|added| added.file)
                 }),

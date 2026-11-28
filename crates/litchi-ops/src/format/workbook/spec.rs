@@ -474,7 +474,7 @@ props! {
 /// An element gap whose leaf model is planned.
 const fn leaf_gap(element: &'static str, follow_up: &'static str, reason: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -489,7 +489,7 @@ const fn prop_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -605,7 +605,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -628,7 +628,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,

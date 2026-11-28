@@ -153,7 +153,7 @@ pub(crate) fn apply(
                 Code::UnsupportedProperty,
                 "the metadata key is not supported by OLE property sets",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(format)
             .with_suggestion("use a root-metadata key such as `title`, or `custom.<name>`"));
         };
@@ -198,7 +198,7 @@ fn apply_keywords(
                 Code::InvalidValue,
                 "a keyword holds ';' or ',' or surrounding whitespace, which the OLE keyword string cannot keep",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(format)
         })?;
         properties.set("keywords", &text)
@@ -260,7 +260,7 @@ fn scalar_text(value: &PropValue<'_>) -> Option<String> {
 
 fn wrong_kind(key: &str, format: FileFormat) -> Error {
     Error::new(Code::InvalidValue, "the metadata property requires text")
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
         .with_format(format)
 }
 
@@ -269,7 +269,7 @@ fn invalid(key: &str, format: FileFormat) -> Error {
         Code::InvalidValue,
         "the metadata value is not representable in OLE property sets",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format)
 }
 
@@ -280,14 +280,14 @@ pub(crate) fn metadata_error(error: &MetadataError, format: FileFormat) -> Error
             Code::UnsupportedCapability,
             "the metadata field cannot be stored in OLE property sets",
         )
-        .with_property(*field)
+        .with_property_wire(*field)
         .with_format(format)
         .with_suggestion("leave the field unset for legacy binary formats"),
         _ => Error::new(
             Code::InvalidValue,
             "the metadata value is not representable in OLE property sets",
         )
-        .with_property(error.field())
+        .with_property_wire(error.field())
         .with_format(format),
     }
 }
@@ -384,34 +384,37 @@ mod tests {
     fn apply_sets_removes_and_refuses() {
         let mut properties = SummaryProperties::new();
         let props = Props::new()
-            .with("title", "Report")
-            .with("revisionNumber", 7)
-            .with("custom.Reviewed", true)
-            .with("created", "2026-10-05T09:30:00Z");
+            .with(crate::Key::wire("title"), "Report")
+            .with(crate::Key::wire("revisionNumber"), 7)
+            .with(crate::Key::wire("custom.Reviewed"), true)
+            .with(crate::Key::wire("created"), "2026-10-05T09:30:00Z");
         assert_eq!(apply(&mut properties, &props, FileFormat::Doc).unwrap(), 4);
         let summary = properties.summary_information();
         assert_eq!(summary.title(), Some("Report"));
         assert_eq!(summary.revision_number(), Some("7"));
 
         let clear = Props::new()
-            .with("title", PropValue::Null)
-            .with("custom.Reviewed", PropValue::Null);
+            .with(crate::Key::wire("title"), PropValue::Null)
+            .with(crate::Key::wire("custom.Reviewed"), PropValue::Null);
         apply(&mut properties, &clear, FileFormat::Doc).unwrap();
         assert!(properties.summary_information().title().is_none());
         assert!(properties.user_defined_properties().is_none());
 
         for (props, code) in [
             (
-                Props::new().with("identifier", "x"),
+                Props::new().with(crate::Key::wire("identifier"), "x"),
                 Code::UnsupportedProperty,
             ),
             (
-                Props::new().with("created", "yesterday"),
+                Props::new().with(crate::Key::wire("created"), "yesterday"),
                 Code::InvalidValue,
             ),
-            (Props::new().with("title", true), Code::InvalidValue),
             (
-                Props::new().with("custom._PID_LINKBASE", "x"),
+                Props::new().with(crate::Key::wire("title"), true),
+                Code::InvalidValue,
+            ),
+            (
+                Props::new().with(crate::Key::wire("custom._PID_LINKBASE"), "x"),
                 Code::InvalidValue,
             ),
             (Props::new(), Code::InvalidArgument),

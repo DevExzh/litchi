@@ -522,7 +522,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
     ) -> fmt::Result {
         match node.last_step() {
             Some(step) => fmt::Display::fmt(&step, out),
-            None => fmt::Display::fmt(&crate::node::PathStep::at(kind.spec().name, ordinal), out),
+            None => fmt::Display::fmt(&crate::node::PathStep::at(kind.spec().name(), ordinal), out),
         }
     }
 

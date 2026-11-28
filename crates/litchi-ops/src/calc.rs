@@ -16,8 +16,8 @@
 //! use litchi_ops::props;
 //!
 //! let file = litchi_ops::create(FileFormat::Xlsx)?
-//!     .set("/Sheet1/A1", props! { "value" => 20 })?
-//!     .set("/Sheet1/A2", props! { "formula" => "SUM(A1,22)" })?;
+//!     .set("/Sheet1/A1", props! { litchi_ops::keys::cell::VALUE => 20 })?
+//!     .set("/Sheet1/A2", props! { litchi_ops::Key::wire("formula") => "SUM(A1,22)" })?;
 //! let evaluated = file.evaluate("/Sheet1/A2", &Options::new())?;
 //! assert_eq!(evaluated.value(), &Value::Number(42.0));
 //! assert_eq!(evaluated.origin(), Origin::Computed);

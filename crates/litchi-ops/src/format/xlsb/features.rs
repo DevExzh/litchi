@@ -534,7 +534,7 @@ const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 // warn` skips them as OfficeCLI skips what it cannot apply.
 const fn x14_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedProperty,
         follow_up: "XLSB Office 2010 conditional-format extensions",
         reason: "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet",
@@ -546,7 +546,7 @@ static AXIS_COLOR_GAP: GapSpec = x14_gap("conditionalFormatting", "axisColor");
 static AXIS_POSITION_GAP: GapSpec = x14_gap("conditionalFormatting", "axisPosition");
 static DIRECTION_GAP: GapSpec = x14_gap("conditionalFormatting", "direction");
 static CRITERIA_GAP: GapSpec = GapSpec {
-    subject: Subject::Property {
+    subject: Subject::PropertyWire {
         element: "autofilter",
         key: "criteria0",
     },
@@ -557,7 +557,7 @@ static CRITERIA_GAP: GapSpec = GapSpec {
 
 const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedProperty,
         follow_up: "drawing effects, crops and gradient fills",
         reason: "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet",

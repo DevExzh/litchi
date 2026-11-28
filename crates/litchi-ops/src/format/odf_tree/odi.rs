@@ -57,7 +57,7 @@ pub(crate) const METADATA_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "frame",
             context: "an ODI image holds exactly one frame",
@@ -67,7 +67,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "the ODI leaf admits exactly one image frame",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "frame",
             context: "an ODI image holds exactly one frame",
@@ -77,7 +77,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "an image package without its frame is not an ODI image",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "frame",
             context: "a position other than the frame's own",
@@ -87,7 +87,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "the frame and the metadata are singletons, so a move or swap names only their own position (an exact no-op)",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "frame",
             context: "the `source` property (the image payload)",
@@ -259,7 +259,7 @@ pub(crate) fn set(
                             Code::InvalidValue,
                             "the keywords take a list, or text separated by ';' or ','",
                         )
-                        .with_property("keywords")
+                        .with_property_wire("keywords")
                         .with_format(FileFormat::Odi)
                     })?;
                     edit.set_keywords(keywords).map_err(staging)?;
@@ -340,7 +340,7 @@ fn stage_frame(
                 .map(|value| {
                     u32::try_from(value).map_err(|_| {
                         refusal(Code::OutOfRange, "zIndex must be between 0 and 4294967295")
-                            .with_property("zIndex".to_owned())
+                            .with_property_wire("zIndex".to_owned())
                     })
                 })
                 .transpose()?;
@@ -371,7 +371,7 @@ pub(crate) fn add(
 ) -> Result<(Commit, Path<'static>)> {
     let _ = (package, limits);
     super::write::parent::<Odi>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     Err(match kind.as_str() {
         "frame" | "picture" => refusal(
             Code::UnsupportedCapability,
@@ -384,7 +384,7 @@ pub(crate) fn add(
         ),
         _ => refusal(
             Code::UnsupportedType,
-            format!("an ODI image has no `{}` elements", node.kind()),
+            format!("an ODI image has no `{}` elements", node.kind_name()),
         ),
     })
 }

@@ -69,7 +69,7 @@ pub(crate) fn find_replace(
                         Code::UnsupportedCapability,
                         "find searches the workbook, sheets, cells, ranges, rows and columns",
                     )
-                    .with_property(crate::find::FIND));
+                    .with_property_wire(crate::find::FIND));
                 },
             };
             scopes.push((sheet, area));

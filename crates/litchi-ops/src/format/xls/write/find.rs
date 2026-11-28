@@ -77,7 +77,7 @@ pub(crate) fn find_replace(
                         Code::UnsupportedCapability,
                         "find searches the workbook, sheets, cells, ranges, rows and columns",
                     )
-                    .with_property(crate::find::FIND));
+                    .with_property_wire(crate::find::FIND));
                 },
             };
             scopes.push((sheet, area));
@@ -210,7 +210,7 @@ fn commit(
         if change.text.encode_utf16().count() > 65_535 {
             return Err(
                 Error::new(Code::InvalidValue, "the XLS cell text is too long")
-                    .with_property("value"),
+                    .with_property_wire("value"),
             );
         }
         assignments.push((

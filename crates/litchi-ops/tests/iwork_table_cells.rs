@@ -36,7 +36,7 @@ fn fixtures(extension: &str) -> Vec<std::path::PathBuf> {
 
 /// The published bytes, or the refusal code.
 fn outcome(file: &File, path: &str, entry: &Entry) -> Result<Vec<u8>, String> {
-    file.set(path, [entry.clone()])
+    file.set(path, litchi_ops::Props::from_wire([entry.clone()]))
         .map(|file| file.to_bytes().expect("publish"))
         .map_err(|error| format!("{:?}", error.code()))
 }

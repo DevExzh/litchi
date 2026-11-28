@@ -303,23 +303,23 @@ pub(crate) fn add_with_limits(
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
-    if node.kind().eq_ignore_ascii_case("comment") {
+    if node.kind_name().eq_ignore_ascii_case("comment") {
         return elements::add_comment(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Hyperlink)
     ) {
         return elements::add_hyperlink(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Equation)
     ) {
         return equations::add_equation(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Row | Kind::Col | Kind::Cell)
     ) {
         return Err(elements::table_layout_refusal("add"));
@@ -331,7 +331,7 @@ pub(crate) fn add_with_limits(
         )
         .with_format(FileFormat::Ppt));
     }
-    if !node.kind().eq_ignore_ascii_case("slide") {
+    if !node.kind_name().eq_ignore_ascii_case("slide") {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the PPT add verb supports slide nodes only",
@@ -346,7 +346,7 @@ pub(crate) fn add_with_limits(
                 "a new PPT slide accepts only the `layout` property",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(key.as_str().to_owned()));
+            .with_property_wire(key.as_str().to_owned()));
         }
         if !value
             .as_text()
@@ -357,7 +357,7 @@ pub(crate) fn add_with_limits(
                 "PPT slide insertion creates blank-layout slides only",
             )
             .with_format(FileFormat::Ppt)
-            .with_property("layout")
+            .with_property_wire("layout")
             .with_suggestion("use layout \"blank\" and add content with later edits"));
         }
     }
@@ -937,7 +937,7 @@ pub(super) fn admit_text_prop<const N: usize, const A: usize>(
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         if text.is_some() {
             return Err(Error::new(
@@ -945,7 +945,7 @@ pub(super) fn admit_text_prop<const N: usize, const A: usize>(
                 "a PPT text property was assigned more than once",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
@@ -1106,7 +1106,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         let (index, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
@@ -1121,7 +1121,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                 "a PPT shape property was assigned more than once",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
         entry
@@ -1179,7 +1179,7 @@ fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<Slid
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u128.checked_shl(index as u32).ok_or_else(|| {
             Error::new(
@@ -1194,7 +1194,7 @@ fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<Slid
                 "a PPT slide property was assigned more than once",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
         entry
@@ -1245,11 +1245,11 @@ fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<A
         .unwrap_or(i64::from(current_height));
     let right = left.checked_add(width).ok_or_else(|| {
         invalid_geometry("PPT shape width overflows the native anchor coordinate")
-            .with_property("width")
+            .with_property_wire("width")
     })?;
     let bottom = top.checked_add(height).ok_or_else(|| {
         invalid_geometry("PPT shape height overflows the native anchor coordinate")
-            .with_property("height")
+            .with_property_wire("height")
     })?;
     if left == i64::from(current_left)
         && top == i64::from(current_top)
@@ -1262,14 +1262,14 @@ fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<A
         return Ok(None);
     }
     let left = i32::try_from(left)
-        .map_err(|_| invalid_geometry("PPT x is outside native range").with_property("x"))?;
+        .map_err(|_| invalid_geometry("PPT x is outside native range").with_property_wire("x"))?;
     let top = i32::try_from(top)
-        .map_err(|_| invalid_geometry("PPT y is outside native range").with_property("y"))?;
+        .map_err(|_| invalid_geometry("PPT y is outside native range").with_property_wire("y"))?;
     let right = i32::try_from(right).map_err(|_| {
-        invalid_geometry("PPT width is outside native range").with_property("width")
+        invalid_geometry("PPT width is outside native range").with_property_wire("width")
     })?;
     let bottom = i32::try_from(bottom).map_err(|_| {
-        invalid_geometry("PPT height is outside native range").with_property("height")
+        invalid_geometry("PPT height is outside native range").with_property_wire("height")
     })?;
 
     if let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (
@@ -1300,8 +1300,9 @@ pub(super) fn master_from_emu(value: i64, property: &'static str) -> Result<i64>
     } else {
         -((-numerator + denominator / 2) / denominator)
     };
-    i64::try_from(rounded)
-        .map_err(|_| invalid_geometry("PPT length conversion overflow").with_property(property))
+    i64::try_from(rounded).map_err(|_| {
+        invalid_geometry("PPT length conversion overflow").with_property_wire(property)
+    })
 }
 
 fn stage_structural<F>(

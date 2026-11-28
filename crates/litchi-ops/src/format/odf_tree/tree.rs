@@ -17,7 +17,7 @@ pub(crate) struct Item {
     /// The kind's ordinal in its flavor's spec table.
     kind: u8,
     /// The OfficeCLI type name (the spec element's name).
-    type_name: &'static str,
+    element: crate::vocab::ElementKind,
     /// The kind's readable properties.
     props: &'static [PropSpec],
     /// Values aligned with `props`.
@@ -46,7 +46,12 @@ impl Item {
     }
 
     pub(crate) const fn type_name(&self) -> &'static str {
-        self.type_name
+        self.element.as_str()
+    }
+
+    /// The unified element kind: the OfficeCLI type.
+    pub(crate) const fn element_kind(&self) -> crate::vocab::ElementKind {
+        self.element
     }
 
     pub(crate) const fn props(&self) -> &'static [PropSpec] {
@@ -107,7 +112,8 @@ impl Tree {
         Self {
             items: vec![Item {
                 kind: 0,
-                type_name: "",
+                // A stand-in root carries no spec; reads report the build error.
+                element: crate::vocab::ElementKind::Document,
                 props: &[],
                 values: Box::new([]),
                 text: None,
@@ -158,7 +164,7 @@ impl<K: ElementKind> TreeBuilder<K> {
         let root = &elements[usize::from(K::ROOT.ordinal())];
         let item = Item {
             kind: K::ROOT.ordinal(),
-            type_name: root.name,
+            element: root.element,
             props: root.props,
             values: vec![None; root.props.len()].into_boxed_slice(),
             text: None,
@@ -204,7 +210,7 @@ impl<K: ElementKind> TreeBuilder<K> {
         let index = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
         self.items.push(Item {
             kind: kind.ordinal(),
-            type_name: spec.name,
+            element: spec.element,
             props: spec.props,
             values: vec![None; spec.props.len()].into_boxed_slice(),
             text: None,
@@ -247,7 +253,7 @@ impl<K> Draft<'_, K> {
                 .props
                 .iter()
                 .position(|prop| prop.name == key)
-                .unwrap_or_else(|| panic!("`{}` declares no `{key}` property", item.type_name));
+                .unwrap_or_else(|| panic!("`{}` declares no `{key}` property", item.type_name()));
             item.values[index] = Some(value);
         }
         self

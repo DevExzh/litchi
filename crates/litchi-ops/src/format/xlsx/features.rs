@@ -625,7 +625,7 @@ const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 // warn` skips them as OfficeCLI skips what it cannot apply.
 const fn x14_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedProperty,
         follow_up: "Office 2010 conditional-format extensions",
         reason: "the core conditional-format writer refuses x14 extension rules, so data-bar negative and axis styling cannot be authored yet",
@@ -639,7 +639,7 @@ static DIRECTION_GAP: GapSpec = x14_gap("conditionalFormatting", "direction");
 
 const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedProperty,
         follow_up: "drawing effects, crops and gradient fills",
         reason: "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet",

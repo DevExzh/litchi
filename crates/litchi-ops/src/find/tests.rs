@@ -235,20 +235,28 @@ fn spec(props: Props<'_>) -> crate::Result<Spec<'_>> {
 
 #[test]
 fn admission_follows_officecli() {
-    assert!(requested(&Props::new().with("FIND", "x")));
-    assert!(!requested(&Props::new().with("replace", "x")));
-    let props = Props::new().with("find", "a").with("replace", "b");
+    assert!(requested(&Props::new().with(crate::Key::wire("FIND"), "x")));
+    assert!(!requested(
+        &Props::new().with(crate::Key::wire("replace"), "x")
+    ));
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("replace"), "b");
     let admitted = spec(props.clone()).unwrap();
     assert_eq!(admitted.replacement(), Some("b"));
     assert!(!admitted.formats());
-    let props = Props::new().with("find", "a").with("bold", true);
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("bold"), true);
     assert!(spec(props.clone()).unwrap().formats());
     // A bare find does nothing: OfficeCLI refuses it.
-    let error = spec(Props::new().with("find", "a")).unwrap_err();
+    let error = spec(Props::new().with(crate::Key::wire("find"), "a")).unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
-    assert_eq!(error.property(), Some("replace"));
+    assert_eq!(error.property_wire(), Some("replace"));
     // An empty replacement deletes.
-    let props = Props::new().with("find", "a").with("replace", "");
+    let props = Props::new()
+        .with(crate::Key::wire("find"), "a")
+        .with(crate::Key::wire("replace"), "");
     assert_eq!(spec(props.clone()).unwrap().replacement(), Some(""));
 }
 
@@ -256,50 +264,63 @@ fn admission_follows_officecli() {
 fn admission_refusals() {
     let codes = [
         (
-            Props::new().with("find", "").with("replace", "b"),
-            Code::InvalidValue,
-        ),
-        (
-            Props::new().with("find", "a\tb").with("replace", "b"),
-            Code::InvalidValue,
-        ),
-        (
-            Props::new().with("find", "a").with("replace", "b\nc"),
+            Props::new()
+                .with(crate::Key::wire("find"), "")
+                .with(crate::Key::wire("replace"), "b"),
             Code::InvalidValue,
         ),
         (
             Props::new()
-                .with("find", "a")
-                .with("find", "b")
-                .with("replace", "c"),
+                .with(crate::Key::wire("find"), "a\tb")
+                .with(crate::Key::wire("replace"), "b"),
+            Code::InvalidValue,
+        ),
+        (
+            Props::new()
+                .with(crate::Key::wire("find"), "a")
+                .with(crate::Key::wire("replace"), "b\nc"),
+            Code::InvalidValue,
+        ),
+        (
+            Props::new()
+                .with(crate::Key::wire("find"), "a")
+                .with(crate::Key::wire("find"), "b")
+                .with(crate::Key::wire("replace"), "c"),
             Code::InvalidArgument,
         ),
         (
             Props::new()
-                .with("find", "a")
-                .with("replace", "b")
-                .with("regex", true),
-            Code::UnsupportedCapability,
-        ),
-        (
-            Props::new().with("find", r#"r"\d+""#).with("replace", "b"),
+                .with(crate::Key::wire("find"), "a")
+                .with(crate::Key::wire("replace"), "b")
+                .with(crate::Key::wire("regex"), true),
             Code::UnsupportedCapability,
         ),
         (
             Props::new()
-                .with("find", "a")
-                .with("replace", "b")
-                .with("matchCase", "perhaps"),
-            Code::InvalidValue,
+                .with(crate::Key::wire("find"), r#"r"\d+""#)
+                .with(crate::Key::wire("replace"), "b"),
+            Code::UnsupportedCapability,
         ),
         (
-            Props::new().with("find", true).with("replace", "b"),
+            Props::new()
+                .with(crate::Key::wire("find"), "a")
+                .with(crate::Key::wire("replace"), "b")
+                .with(crate::Key::wire("matchCase"), "perhaps"),
             Code::InvalidValue,
         ),
         (
             Props::new()
-                .with("find", "a".repeat(super::MAX_TEXT_BYTES + 1))
-                .with("replace", "b"),
+                .with(crate::Key::wire("find"), true)
+                .with(crate::Key::wire("replace"), "b"),
+            Code::InvalidValue,
+        ),
+        (
+            Props::new()
+                .with(
+                    crate::Key::wire("find"),
+                    "a".repeat(super::MAX_TEXT_BYTES + 1),
+                )
+                .with(crate::Key::wire("replace"), "b"),
             Code::LimitExceeded,
         ),
     ];
@@ -308,8 +329,8 @@ fn admission_refusals() {
     }
     // `regex=false` is accepted, and integers are literal text.
     let props = Props::new()
-        .with("find", 2024)
-        .with("replace", "x")
-        .with("regex", "false");
+        .with(crate::Key::wire("find"), 2024)
+        .with(crate::Key::wire("replace"), "x")
+        .with(crate::Key::wire("regex"), "false");
     assert!(spec(props).is_ok());
 }

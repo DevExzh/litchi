@@ -765,11 +765,24 @@ impl Error {
         self
     }
 
-    /// Sets the property key that failed, as the caller wrote it.
+    /// Sets a typed property key that failed.
     #[must_use]
-    pub fn with_property(mut self, property: impl Into<Cow<'static, str>>) -> Self {
-        self.0.property = Some(property.into());
+    pub fn with_property(mut self, property: crate::props::Key<'static>) -> Self {
+        self.0.property = Some(Cow::Owned(property.as_str().to_owned()));
         self
+    }
+
+    /// Sets a property key received from an external command or document.
+    #[must_use]
+    pub fn with_property_wire<'a>(mut self, property: impl Into<Cow<'a, str>>) -> Self {
+        self.0.property = Some(Cow::Owned(property.into().into_owned()));
+        self
+    }
+
+    /// Sets a typed vocabulary property key that failed.
+    #[must_use]
+    pub fn with_property_key<V: ?Sized>(self, property: crate::vocab::PropKey<V>) -> Self {
+        self.with_property(property.key())
     }
 
     /// The zero-based index of the batch item that failed, when this error was
@@ -779,10 +792,20 @@ impl Error {
         self.0.item
     }
 
-    /// The property key that failed, as the caller wrote it, when one was
-    /// responsible for the error.
+    /// The typed property key that failed, when one was responsible for the
+    /// error. Unknown or externally authored names are represented as wire
+    /// keys.
     #[must_use]
-    pub fn property(&self) -> Option<&str> {
+    pub fn property(&self) -> Option<crate::props::Key<'static>> {
+        self.0
+            .property
+            .as_ref()
+            .map(|property| crate::props::Key::wire(property.clone().into_owned()))
+    }
+
+    /// The property spelling from the wire or leaf error, when present.
+    #[must_use]
+    pub fn property_wire(&self) -> Option<&str> {
         self.0.property.as_deref()
     }
 
@@ -810,13 +833,13 @@ impl Error {
     /// let file = create(FileFormat::Xlsx)?;
     /// let mut item = BatchItem::new("set");
     /// item.path = Some("/Sheet1/A1".into());
-    /// item.props = Some(Props::new().with("sparkle", true).with("font.size", -3));
+    /// item.props = Some(Props::new().with(litchi_ops::Key::wire("sparkle"), true).with(litchi_ops::Key::wire("font.size"), -3));
     /// let options = Options::new().unsupported(Unsupported::Warn);
     /// let error = file.apply_with(&item, &options).unwrap_err();
     /// // The rest of the command failed on its own value ...
     /// assert_eq!(error.code(), Code::InvalidValue);
     /// // ... after `sparkle` was skipped.
-    /// assert_eq!(error.warnings()[0].property(), Some("sparkle"));
+    /// assert_eq!(error.warnings()[0].property_wire(), Some("sparkle"));
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
@@ -901,7 +924,7 @@ impl fmt::Display for Error {
                 if index > 0 {
                     formatter.write_str(", ")?;
                 }
-                formatter.write_str(warning.property().unwrap_or("?"))?;
+                formatter.write_str(warning.property_wire().unwrap_or("?"))?;
             }
             formatter.write_str(")")?;
         }

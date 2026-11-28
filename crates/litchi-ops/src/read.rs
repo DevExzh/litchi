@@ -65,8 +65,12 @@ impl File {
     /// # #[cfg(feature = "docx")]
     /// # {
     /// let file = litchi_ops::open("report.docx")?;
-    /// let paragraph = file.get("/body/p[1]")?;
-    /// assert_eq!(paragraph.kind(), "paragraph");
+    /// use litchi_ops::{ElementKind, path::PathBuilder};
+    /// let first = PathBuilder::root().child(ElementKind::Body).nth(ElementKind::Paragraph, 1);
+    /// let paragraph = file.get(first)?;
+    /// assert_eq!(paragraph.kind(), ElementKind::Paragraph);
+    /// // The wire layer: path text.
+    /// let same = file.get("/body/p[1]")?;
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```

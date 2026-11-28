@@ -88,7 +88,7 @@ fn create_read_set_save_and_reopen_use_one_doc_owner() {
         .collect::<litchi_ops::Result<Vec<_>>>()
         .expect("collect DOC paragraphs");
     assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0].kind(), "paragraph");
+    assert_eq!(nodes[0].kind(), litchi_ops::ElementKind::Paragraph);
     assert_eq!(nodes[0].positional_path().to_string(), "/body/p[1]");
     assert_eq!(file.view(litchi_ops::view::Mode::Text).unwrap(), "\n");
     let json = serde_json::to_value(
@@ -101,7 +101,7 @@ fn create_read_set_save_and_reopen_use_one_doc_owner() {
     let edited = file
         .set(
             "/body/p[1]",
-            props! { "text" => "Created through unified DOC" },
+            props! { litchi_ops::Key::wire("text") => "Created through unified DOC" },
         )
         .expect("set DOC paragraph text");
     assert_eq!(paragraph_text(&file, "/body/p[1]"), "");
@@ -135,8 +135,14 @@ fn doc_transaction_coalesces_sets_and_rolls_back_atomically() {
 
     let commit = file
         .edit(|edit| {
-            edit.set("/body/p[1]", props! { "text" => "first" })?;
-            edit.set("/body/p[1]", props! { "text" => "second" })?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "first" },
+            )?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "second" },
+            )?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("coalesced DOC edit");
@@ -160,8 +166,14 @@ fn doc_transaction_coalesces_sets_and_rolls_back_atomically() {
 
     let error = file
         .edit(|edit| {
-            edit.set("/body/p[1]", props! { "text" => "discard me" })?;
-            edit.set("/body/p[2]", props! { "text" => "must fail" })?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "discard me" },
+            )?;
+            edit.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("text") => "must fail" },
+            )?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect_err("a missing paragraph aborts the complete edit");
@@ -176,12 +188,12 @@ fn doc_batch_noop_and_limits_keep_exact_source() {
     let original = file.to_bytes().expect("read original DOC bytes");
 
     let noop = file
-        .set("/body/p[1]", props! { "text" => "" })
+        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "" })
         .expect("DOC exact no-op");
     assert_eq!(noop.to_bytes().unwrap(), original);
     let noop_commit = file
         .edit(|edit| {
-            edit.set("/body/p[1]", props! { "text" => "" })?;
+            edit.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "" })?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("DOC transaction no-op");
@@ -191,10 +203,11 @@ fn doc_batch_noop_and_limits_keep_exact_source() {
 
     let mut first = BatchItem::new("set");
     first.path = Some("/body/p[1]".into());
-    first.props = Some(litchi_ops::Props::new().with("text", "batch first"));
+    first.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "batch first"));
     let mut second = BatchItem::new("set");
     second.path = Some("/body/p[1]".into());
-    second.props = Some(litchi_ops::Props::new().with("text", "batch second"));
+    second.props =
+        Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "batch second"));
     let batch = file
         .batch([first, second], BatchMode::Atomic)
         .expect("atomic DOC text batch");
@@ -211,8 +224,14 @@ fn doc_batch_noop_and_limits_keep_exact_source() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |edit| {
-                edit.set("/body/p[1]", props! { "text" => "one" })?;
-                edit.set("/body/p[1]", props! { "text" => "two" })?;
+                edit.set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "one" },
+                )?;
+                edit.set(
+                    "/body/p[1]",
+                    props! { litchi_ops::Key::wire("text") => "two" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             },
         )
@@ -236,7 +255,10 @@ fn doc_query_expansion_uses_the_unified_target_budget() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |edit| {
-                edit.set(query, props! { "text" => "must not stage" })?;
+                edit.set(
+                    query,
+                    props! { litchi_ops::Key::wire("text") => "must not stage" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             },
         )
@@ -334,7 +356,10 @@ fn doc_changed_candidate_retains_stream_limits_and_original_bytes() {
         .expect("exact source limits admit original");
         let replacement = "x".repeat(100_000);
         let error = file
-            .set("/body/p[1]", props! { "text" => replacement })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => replacement },
+            )
             .expect_err("changed candidate exceeds retained source limits");
         assert_eq!(error.code(), Code::LimitExceeded);
         assert!(matches!(error.leaf(),
@@ -370,34 +395,42 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         assert!(capabilities.verb(verb).is_supported(), "{verb:?}");
     }
     let paragraph = capabilities
-        .element("paragraph")
+        .element(litchi_ops::ElementKind::Paragraph)
         .expect("DOC paragraph capability");
     assert!(paragraph.operations().get);
     assert!(paragraph.operations().set);
     assert!(paragraph.operations().add);
     assert!(paragraph.operations().remove);
-    let text = paragraph.property("text").expect("DOC text property");
+    let text = paragraph
+        .property(litchi_ops::Key::wire("text"))
+        .expect("DOC text property");
     assert!(text.get());
     assert!(text.set());
     assert!(text.add());
-    let run = capabilities.element("run").expect("DOC run capability");
+    let run = capabilities
+        .element(litchi_ops::ElementKind::Run)
+        .expect("DOC run capability");
     assert!(run.operations().get && run.operations().set && run.operations().remove);
     assert!(!run.operations().add);
     for key in ["bold", "italic", "underline", "size", "color", "font"] {
-        let property = run.property(key).expect("DOC run property");
+        let property = run
+            .property(litchi_ops::Key::wire(key))
+            .expect("DOC run property");
         assert!(property.get() && property.set(), "{key}");
     }
     for element in [
         "table", "row", "cell", "header", "footer", "footnote", "endnote", "comment",
     ] {
-        let element = capabilities.element(element).expect("DOC read element");
+        let element = capabilities
+            .element_named(element)
+            .expect("DOC read element");
         assert!(element.operations().get && !element.operations().set);
     }
     assert!(capabilities.gaps().any(|gap| {
         gap.subject()
             == Subject::Operation {
-                verb: "create",
-                element: "document",
+                verb: Verb::Create,
+                element: litchi_ops::ElementKind::Document,
                 context: "template",
             }
     }));
@@ -412,7 +445,10 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
     assert_eq!(paragraph_text(&released, "/body/p[1]"), "");
     assert_eq!(
         released
-            .set("/body/p[1]", props! { "text" => "refused" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "refused" }
+            )
             .unwrap_err()
             .code(),
         Code::UnsupportedCapability
@@ -437,7 +473,10 @@ fn signed_doc_requires_explicit_unsign_before_text_write() {
     };
     assert_eq!(wrapper.origin(), SignatureOrigin::Cfb);
     let error = signed
-        .set("/body/p[1]", props! { "text" => "blocked" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "blocked" },
+        )
         .expect_err("signed DOC edit");
     assert_eq!(error.code(), Code::DocumentProtected);
     assert!(error.suggestion().unwrap().contains("Signed::unsign"));
@@ -448,7 +487,10 @@ fn signed_doc_requires_explicit_unsign_before_text_write() {
         other => panic!("expected signed DOC, got {other:?}"),
     };
     let edited = unsigned
-        .set("/body/p[1]", props! { "text" => "authorized" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "authorized" },
+        )
         .expect("write after explicit unsign");
     let output = edited.to_bytes().expect("publish unsigned DOC");
     let ole = litchi_cfb::OleFile::open(
@@ -515,7 +557,7 @@ fn doc_coalescing_exceeds_leaf_default_and_preserves_path_origin() {
             for index in 0..300 {
                 edit.set(
                     "/body/p[1]",
-                    props! { "text" => format!("paragraph {index}") },
+                    props! { litchi_ops::Key::wire("text") => format!("paragraph {index}") },
                 )?;
             }
             Ok::<_, litchi_ops::Error>(())
@@ -544,13 +586,19 @@ fn doc_owned_ingress_is_detached_from_later_path_changes() {
         _ => panic!("expected DOC paragraph"),
     };
     // DOC ingress currently detaches the source into an owned CFB buffer.
-    file.set("/body/p[1]", props! { "text" => "warm snapshot" })
-        .unwrap();
+    file.set(
+        "/body/p[1]",
+        props! { litchi_ops::Key::wire("text") => "warm snapshot" },
+    )
+    .unwrap();
     std::fs::write(&path, b"changed source").unwrap();
     assert!(file.metadata().unwrap().is_some());
     assert_eq!(native.paragraph_text().unwrap().as_deref(), Some(""));
     let edited = file
-        .set("/body/p[1]", props! { "text" => "owned" })
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "owned" },
+        )
         .unwrap();
     assert_eq!(paragraph_text(&edited, "/body/p[1]"), "owned");
 }
@@ -602,12 +650,18 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
             for index in 1..=40 {
                 edit.set(
                     format!("/body/p[{index}]").as_str(),
-                    props! { "bold" => true },
+                    props! { litchi_ops::Key::wire("bold") => true },
                 )?;
             }
-            edit.set("/body/p[3]", props! { "italic" => true })?;
+            edit.set(
+                "/body/p[3]",
+                props! { litchi_ops::Key::wire("italic") => true },
+            )?;
             // A repeat of a staged value is a no-op inside the run.
-            edit.set("/body/p[5]", props! { "bold" => true })?;
+            edit.set(
+                "/body/p[5]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("coalesced toggles");
@@ -632,12 +686,15 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
         isolated = isolated
             .set(
                 format!("/body/p[{index}]").as_str(),
-                props! { "bold" => true },
+                props! { litchi_ops::Key::wire("bold") => true },
             )
             .unwrap();
     }
     isolated = isolated
-        .set("/body/p[3]", props! { "italic" => true })
+        .set(
+            "/body/p[3]",
+            props! { litchi_ops::Key::wire("italic") => true },
+        )
         .unwrap();
     for index in 1..=40 {
         let path = format!("/body/p[{index}]/r[1]");
@@ -656,8 +713,14 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
     // Text then a toggle of the same paragraph: two runs.
     let mixed = file
         .edit(|edit| {
-            edit.set("/body/p[1]", props! { "text" => "Replaced text." })?;
-            edit.set("/body/p[1]", props! { "bold" => true })?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Replaced text." },
+            )?;
+            edit.set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
             Ok::<_, litchi_ops::Error>(())
         })
         .expect("text then toggle");
@@ -671,7 +734,12 @@ fn doc_paragraph_toggles_coalesce_into_one_commit() {
     // A toggle the base already holds changes nothing.
     let bold = commit.file().clone();
     let noop = bold
-        .edit(|edit| edit.set("/body/p[2]", props! { "bold" => true }))
+        .edit(|edit| {
+            edit.set(
+                "/body/p[2]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )
+        })
         .expect("held toggle");
     assert!(!noop.diagnostics().changed());
     assert_eq!(noop.file().to_bytes().unwrap(), bold.to_bytes().unwrap());

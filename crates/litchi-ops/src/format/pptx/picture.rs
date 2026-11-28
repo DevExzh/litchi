@@ -53,14 +53,14 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
                 Code::InvalidValue,
                 "a data URI needs a comma before its payload",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         if !header.ends_with(";base64") {
             return Err(error(
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         // Base64 expands by 4/3; refuse before decoding.
         bound(LimitKind::StagedBytes, payload.len() / 4 * 3, maximum)?;
@@ -68,11 +68,12 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
         return base64::engine::general_purpose::STANDARD
             .decode(payload.trim())
             .map_err(|_| {
-                error(Code::InvalidValue, "the data URI payload is not base64").with_property("src")
+                error(Code::InvalidValue, "the data URI payload is not base64")
+                    .with_property_wire("src")
             });
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| crate::Error::from(source).with_property("src"))?
+        .map_err(|source| crate::Error::from(source).with_property_wire("src"))?
         .len();
     bound(
         LimitKind::StagedBytes,
@@ -85,7 +86,7 @@ pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
         .map_err(allocation)?;
     std::fs::File::open(src)
         .and_then(|file| file.take(maximum as u64 + 1).read_to_end(&mut data))
-        .map_err(|source| crate::Error::from(source).with_property("src"))?;
+        .map_err(|source| crate::Error::from(source).with_property_wire("src"))?;
     bound(LimitKind::StagedBytes, data.len(), maximum)?;
     Ok(data)
 }
@@ -121,14 +122,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = PICTURE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a picture property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
@@ -142,7 +143,7 @@ impl Pptx {
                         name = Some(value.to_owned());
                     },
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property("alt"))?;
+                        validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(value.to_owned());
                     },
                     (setter, Some(Scalar::Length(value))) => {
@@ -166,7 +167,7 @@ impl Pptx {
             })?;
         }
         let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "pictures require a src").with_property("src")
+            error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
         })?;
         let data = read_source(&src, limits.max_staged_bytes())?;
         let (content_type, extension) = classify(&data).ok_or_else(|| {
@@ -174,7 +175,7 @@ impl Pptx {
                 Code::UnsupportedCapability,
                 "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         let bounds = (
             geometry[0].unwrap_or(0),
@@ -280,21 +281,21 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (index, entry) = PICTURE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a picture property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property("alt"))?;
+                        validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(Some(value.to_owned()));
                     },
                     (PictureSetter::Alt, None) => alt = Some(None),
@@ -324,7 +325,7 @@ impl Pptx {
                     Code::MissingProperty,
                     "picture geometry requires a complete local transform",
                 )
-                .with_property("x")
+                .with_property_wire("x")
             })?;
             Some((
                 geometry[0].unwrap_or(current.x()),
@@ -343,7 +344,7 @@ impl Pptx {
                         Code::UnsupportedCapability,
                         "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
                     )
-                    .with_property("src")
+                    .with_property_wire("src")
                 })?;
                 Some(litchi_pptx::media_parts::Resource::new(
                     format!("/ppt/media/image1.{extension}"),

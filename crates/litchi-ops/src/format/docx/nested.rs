@@ -219,7 +219,7 @@ impl Docx {
                         Code::InvalidValue,
                         "parentId names no comment to reply to",
                     )
-                    .with_property("parentId")
+                    .with_property_wire("parentId")
                     .with_format(FileFormat::Docx));
                 }
                 self.owner().check_source()?;
@@ -721,7 +721,7 @@ fn new_table(
     for (key, value) in props.iter() {
         let (_, entry) = TABLE_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 let text = match value {
@@ -775,7 +775,7 @@ fn new_table(
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -824,7 +824,7 @@ fn new_hyperlink(
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::HYPERLINK_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 let as_text = |value: Option<crate::value::Scalar<'_>>| match value {
@@ -853,7 +853,7 @@ fn new_hyperlink(
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -865,7 +865,7 @@ fn new_hyperlink(
                 Code::MissingProperty,
                 "a new DOCX hyperlink needs exactly one of url and anchor",
             )
-            .with_property("url")
+            .with_property_wire("url")
             .with_format(FileFormat::Docx));
         },
     };
@@ -934,7 +934,7 @@ fn new_comment(props: &Props<'_>) -> Result<litchi_docx::document::NewComment> {
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::COMMENT_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 match (setter, value) {
@@ -979,14 +979,14 @@ fn new_comment(props: &Props<'_>) -> Result<litchi_docx::document::NewComment> {
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
     let Some(author) = author else {
         return Err(
             Error::new(Code::MissingProperty, "a new DOCX comment needs its author")
-                .with_property("author")
+                .with_property_wire("author")
                 .with_format(FileFormat::Docx),
         );
     };
@@ -1034,7 +1034,7 @@ impl Docx {
         for (key, value) in props.iter() {
             let (_, entry) = super::spec::COMMENT_REGISTRY
                 .resolve(key.as_str())
-                .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+                .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             entry
                 .prepare(Operation::Set, value, |setter, value| {
                     if let (Setter::CommentDone, Some(crate::value::Scalar::Bool(done))) =
@@ -1067,7 +1067,7 @@ impl Docx {
                 })
                 .map_err(|error| {
                     error
-                        .with_property(key.as_str().to_owned())
+                        .with_property_wire(key.as_str().to_owned())
                         .with_format(FileFormat::Docx)
                 })?;
         }
@@ -1103,7 +1103,7 @@ fn new_cell(props: &Props<'_>) -> Result<litchi_docx::document::NewCell> {
     for (key, value) in props.iter() {
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |setter, value| {
                 let text = match value {
@@ -1128,7 +1128,7 @@ fn new_cell(props: &Props<'_>) -> Result<litchi_docx::document::NewCell> {
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -1187,7 +1187,7 @@ fn row_cells(props: &Props<'_>) -> Result<Option<usize>> {
     for (key, value) in props.iter() {
         let (_, entry) = ROW_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(Operation::Add, value, |_, value| {
                 if let Some(crate::value::Scalar::Int(count)) = value {
@@ -1197,7 +1197,7 @@ fn row_cells(props: &Props<'_>) -> Result<Option<usize>> {
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -1222,6 +1222,6 @@ fn missing(property: &'static str) -> Error {
         Code::MissingProperty,
         "a new DOCX table needs its dimension",
     )
-    .with_property(property)
+    .with_property_wire(property)
     .with_format(FileFormat::Docx)
 }
