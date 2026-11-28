@@ -204,7 +204,22 @@ pub mod equation {
 /// Apple Pages package and semantic APIs.
 #[cfg(feature = "pages")]
 pub mod pages {
-    pub use litchi_pages::*;
+    pub use litchi_pages::{
+        Body, BodyChartSelector, BodyDrawableHandle, BodyDrawableSelector, BodyTableSelector,
+        ChartArrangement, ChartData, ChartMetadata, DEFAULT_MAX_TEXT_BYTES, Document,
+        DocumentStats, DrawableLayerMove, DrawableSelector, Error, HeaderFooter,
+        HeaderFooterSelector, ImageAdjustment, ImageAdjustments, ImageEnhancement, Kind, LimitKind,
+        MAX_BODY_STORAGES, MAX_DOCUMENT_PROPERTIES_BYTES, MAX_OBJECTS, MAX_SECTIONS, MergeReader,
+        OpenOptions, Package, PackageError, PackageResult, Position, Region, Result, Root,
+        SaveError, Section, SectionSelector, SectionType, SelectorError, SelectorResult,
+        SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SourceLimitKind, SourceLimits,
+        SourceLimitsBuilder, Stats, Template, TextPosition, TextSpan, WriteError,
+    };
+    pub use litchi_pages::{
+        audio, body, bookmark, builder, chart, date_time, document_options, document_settings,
+        drawable, footnote, header_footer, image, metadata, movie, number_attachment, page_layout,
+        section, selector, table,
+    };
 
     /// Immutable Pages values: the read-only `Document` projection and its
     /// sections, with the ingress limit profiles.
@@ -229,7 +244,22 @@ pub mod pages {
 /// Apple Keynote package and semantic APIs.
 #[cfg(feature = "keynote")]
 pub mod keynote {
-    pub use litchi_keynote::*;
+    pub use litchi_keynote::{
+        Angle, AnimationType, At, AtError, Background, Build, Builder, ChartArrangement,
+        ChartCatalog, ChartData, ChartDescriptor, ChartSelector, ChartSelectorError, Comment,
+        CommentAuthor, CommentTimestamp, DecimalPlaces, DrawableKind, DrawableSelector, Error,
+        FixedDecimalPlaces, Gradient, Identity, ImageSelector, KEYNOTE_PHYSICAL_SORT_OWNER_ACTIVE,
+        Kind, LimitKind, MediaProperties, MovieInfo, MovieKind, MovieSelector, NegativeStyle,
+        Number, NumberError, OpenOptions, Package, PayloadLimitKind, Position, ReadError, Region,
+        Reply, ReplySelector, Result, SaveError, Seconds, SemanticLimitKind, SemanticLimits,
+        SemanticLimitsBuilder, SemanticPath, Slide, SlideSelector, SlideSelectorError,
+        SlideSelectorResult, SourceLimitKind, SourceLimits, SourceLimitsBuilder, Stats, Stop,
+        TableSelector, TextPosition, TextSpan, ThousandsSeparator, Transition, WriteError,
+    };
+    pub use litchi_keynote::{
+        background, build, builder, chart, edit, identity, limits, presentation, show, slide,
+        soundtrack, transition,
+    };
 
     /// Archive-free, immutable Keynote values.
     ///
@@ -333,13 +363,40 @@ pub mod numbers {
 /// OpenDocument Presentation (`.odp`) package and semantic APIs.
 #[cfg(feature = "odp")]
 pub mod odp {
-    pub use litchi_odp::*;
+    pub use litchi_odp::{
+        Builder, Error, LimitKind, MasterPage, OpenOptions, Package, PlainSlide, Presentation,
+        PublicationError, PublicationFailureKind, SemanticLimitKind, SemanticLimits,
+        SemanticLimitsBuilder, Shape, Slide, SlideCatalogEntry, SlideStreamReport,
+        SourceBackedPresentation, SourceBackedPresentationCatalog, SourceLimitKind, SourceLimits,
+        SourceLimitsBuilder, StreamingError, StreamingLimits, XmlAuditLimits,
+    };
+    pub use litchi_odp::{
+        annotation, authoring, charts, codec, content, core, drawing, facade, flat, handout_master,
+        image, layout, master, metadata, model, namespace, package, page, rdf, scene, show, slide,
+        streaming, tail_append,
+    };
 }
 
 /// OpenDocument Spreadsheet (`.ods`) package and semantic APIs.
 #[cfg(feature = "ods")]
 pub mod ods {
-    pub use litchi_ods::*;
+    pub use litchi_ods::{
+        Actuate, Builder, Cell, CellRange, CellSelector, CellValue, CellView, Chart, Drawing,
+        DrawingKind, EditOptions, Error, FormulaChange, Frame, HyperlinkChange, HyperlinkOperation,
+        Image, Iteration, IterationStatus, Kind, LimitKind, Link, MAX_CELL_SELECTORS, Merge,
+        Metadata, NullDate, Object, OpenOptions, Package, Parameter, Part, PublicationError,
+        PublicationFailureKind, Root, Row, ScalarStreamReport, SemanticLimitKind, SemanticLimits,
+        SemanticLimitsBuilder, Settings, Sheet, SheetCatalogEntry, Show, SourceBackedSpreadsheet,
+        SourceBackedSpreadsheetCatalog, SourceFeatureLimits, SourceFeatures, SourceHyperlink,
+        SourceLimitKind, SourceLimits, SourceLimitsBuilder, SourceReadMetrics, SourceSheet,
+        StreamingCell, StreamingError, StreamingLimits, Workbook, XmlAuditLimits,
+    };
+    pub use litchi_ods::{
+        advanced, annotations, authoring, charts, codec, content_validation, data_pilot,
+        data_style, database_range, definitions, document, drawing, embedded, facade, flat, media,
+        metadata, metadata_graphs, model, protection, settings, sheet_metadata, source_backed,
+        source_features, streaming, styles, worksheet,
+    };
 }
 
 /// OpenDocument Drawing (`.odg`) object-tree APIs.
@@ -456,7 +513,25 @@ pub mod oth {
 /// OpenDocument Text (`.odt`) package and semantic APIs.
 #[cfg(feature = "odt")]
 pub mod odt {
-    pub use litchi_odt::*;
+    pub use litchi_odt::{
+        Bind, Builder, ContentMetadata, Document, Error, Instance, Key, LimitKind,
+        MetadataAttribute, MetadataPart, OpenOptions, Package, Policy, RdfaAttributes, RdfaHost,
+        RdfaOccurrence, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SourceLimitKind,
+        SourceLimits, SourceLimitsBuilder, Submission, SubmissionMethod, SubmissionReplace,
+        TextMeta, XFormsAttribute, XFormsExtension, XFormsModel, XFormsModelChild,
+        XFormsNamespaceBinding,
+    };
+    pub use litchi_odt::{CellValue, constants, coordinates, core, datatype, namespace, rdf};
+    pub use litchi_odt::{
+        auto_mark_file, bibliography_configuration, body, chart_properties, content_metadata,
+        content_validation, dde_connection, detect, document_scripts, drawing,
+        drawing_page_properties, elements, embedded, flat, font_face, footnote_separator, form,
+        frame, generic, graphic_properties, header_footer, image_map, index, index_mark,
+        line_numbering, list_label_alignment, list_style, master_page, media, metadata, note,
+        notes_configuration, odc, outline_style, page_layout, page_sequence, parser, protection,
+        reference_mark, ruby, section, section_properties, settings, streaming, style,
+        tracked_changes, transaction, variable_declaration, xforms,
+    };
 }
 
 /// Shared OpenDocument vocabulary and detection services.
