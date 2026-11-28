@@ -1,8 +1,79 @@
 //! Lazy family-view and bounded text-sink coverage.
 
 use litchi_ops::open_bytes;
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "doc", feature = "docx", feature = "pages"))]
 use std::io::{self, Write};
+
+#[cfg(any(feature = "doc", feature = "pages"))]
+struct RejectingSink;
+
+#[cfg(any(feature = "doc", feature = "pages"))]
+impl Write for RejectingSink {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "stop after first object",
+        ))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "doc")]
+#[test]
+fn doc_file_text_to_streams_paragraphs_and_reports_sink_errors() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/office-interop/litchi-changed/noheadfoot-litchi.doc")
+            .to_vec(),
+    )
+    .expect("open DOC");
+    let expected = file.text().expect("plain DOC text");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream DOC text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        expected.trim_end()
+    );
+
+    let mut sink = RejectingSink;
+    let error = file
+        .text_to(
+            &mut sink,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+        )
+        .expect_err("sink should stop DOC traversal");
+    assert!(matches!(error, litchi_core::TextOutputError::Sink { .. }));
+}
+
+#[cfg(feature = "pages")]
+#[test]
+fn pages_file_text_to_streams_sections_and_reports_sink_errors() {
+    let file = open_bytes(include_bytes!("../../../test-data/iwork/pages/basic.pages").to_vec())
+        .expect("open Pages");
+    let expected = file.text().expect("plain Pages text");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream Pages text");
+    assert_eq!(String::from_utf8(output).expect("UTF-8 output"), expected);
+
+    let mut sink = RejectingSink;
+    let error = file
+        .text_to(
+            &mut sink,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+        )
+        .expect_err("sink should stop Pages traversal");
+    assert!(matches!(error, litchi_core::TextOutputError::Sink { .. }));
+}
 
 #[cfg(feature = "docx")]
 #[test]

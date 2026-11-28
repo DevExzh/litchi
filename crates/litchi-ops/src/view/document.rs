@@ -559,7 +559,35 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "rtf")]
             Inner::Rtf(rtf) => return rtf.write_text_to(output, options),
             #[cfg(feature = "doc")]
-            Inner::Doc(_) => {},
+            Inner::Doc(doc) => {
+                // The legacy DOC text API uses carriage returns as paragraph
+                // marks. Keep that historical wire text while decoding one
+                // paragraph at a time through the leaf reader.
+                let mut writer =
+                    SequentialTextWriter::new(output, options.with_paragraph_separator("\r"));
+                let reader = doc.reader().map_err(|error| writer.document_error(error))?;
+                let count = reader
+                    .paragraph_count()
+                    .map_err(|error| writer.document_error(Error::from(error)))?;
+                for index in 0..count {
+                    let paragraph = reader
+                        .paragraph_at(litchi_core::Position::new(index))
+                        .map_err(|error| writer.document_error(Error::from(error)))?
+                        .ok_or_else(|| {
+                            writer.document_error(Error::new(
+                                Code::PathNotFound,
+                                "paragraph index is no longer available",
+                            ))
+                        })?;
+                    let text = paragraph
+                        .text()
+                        .map_err(|error| writer.document_error(Error::from(error)))?;
+                    writer.write_object(TextObjectKind::Paragraph, text)?;
+                }
+                doc.check_source()
+                    .map_err(|error| writer.document_error(error))?;
+                return Ok(writer.finish());
+            },
             #[cfg(feature = "pages")]
             Inner::Pages { package, .. } => {
                 let mut writer = SequentialTextWriter::new(output, options);

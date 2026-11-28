@@ -9,30 +9,19 @@ use litchi_core::FileFormat;
 use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
 use std::io::Write;
 
-#[allow(
-    dead_code,
-    reason = "some feature sets have no eager fallback after native sinks are enabled"
-)]
-fn write_text_value<W: Write + ?Sized>(
-    output: &mut W,
-    options: TextOutputOptions<'_>,
-    value: Result<String>,
-) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
-    let mut writer = SequentialTextWriter::new(output, options);
-    let value = value.map_err(|error| writer.document_error(error))?;
-    writer.write_object(litchi_core::TextObjectKind::Paragraph, &value)?;
-    Ok(writer.finish())
-}
-
 #[cfg(document_view)]
 fn has_native_document_sink(format: Option<FileFormat>) -> bool {
     match format {
+        #[cfg(feature = "doc")]
+        Some(FileFormat::Doc) => true,
         #[cfg(feature = "docx")]
         Some(FileFormat::Docx) => true,
         #[cfg(feature = "odt")]
         Some(FileFormat::Odt | FileFormat::Odm | FileFormat::Oth) => true,
         #[cfg(feature = "rtf")]
         Some(FileFormat::Rtf) => true,
+        #[cfg(feature = "pages")]
+        Some(FileFormat::Pages) => true,
         _ => false,
     }
 }
@@ -78,9 +67,7 @@ impl File {
         }
         #[cfg(document_view)]
         if self.family() == Some(Family::Document) {
-            if !has_native_document_sink(self.format()) {
-                return write_text_value(output, options, self.text());
-            }
+            debug_assert!(has_native_document_sink(self.format()));
             let document = match self.document() {
                 Ok(document) => document,
                 Err(error) => {
@@ -123,10 +110,11 @@ impl File {
             {
                 return handle.write_text_to(output, options);
             }
-            let mut writer = SequentialTextWriter::new(output, options);
-            let text = self.text().map_err(|error| writer.document_error(error))?;
-            writer.write_object(litchi_core::TextObjectKind::Paragraph, &text)?;
-            return Ok(writer.finish());
+            let writer = SequentialTextWriter::new(output, options);
+            return Err(writer.document_error(Error::new(
+                Code::UnsupportedCapability,
+                "streaming text is unavailable for this file family",
+            )));
         }
 
         let writer = SequentialTextWriter::new(output, options);
