@@ -460,7 +460,18 @@ fn read_sheet(
                                 .unwrap_or(Range::cell(row, column)),
                         )),
                         litchi_xlsx::formula::Kind::Scalar => Some(FormulaKind::Normal),
-                        _ => None,
+                        _ => {
+                            recorder.degraded(
+                                Category::Formulas,
+                                Location::Cell {
+                                    sheet: index,
+                                    row,
+                                    column,
+                                },
+                                Reason::CachedValueOnly,
+                            )?;
+                            None
+                        },
                     };
                     let parsed = kind.and_then(|kind| {
                         let text = source.text();
@@ -500,8 +511,8 @@ fn read_sheet(
         sheet.merges.push(Range::new(
             start.row().get(),
             start.column().get(),
-            last_row,
-            last_column,
+            last_row.saturating_sub(1),
+            last_column.saturating_sub(1),
         ));
     }
     if let Some(defaults) = worksheet.defaults()? {
@@ -660,7 +671,12 @@ pub(crate) fn read_view(view: &litchi_sheet::view::View) -> SheetView {
             .map(|range| {
                 let start = range.start();
                 let (last_row, last_column) = range.end();
-                Range::new(start.row().get(), start.column().get(), last_row, last_column)
+                Range::new(
+                    start.row().get(),
+                    start.column().get(),
+                    last_row.saturating_sub(1),
+                    last_column.saturating_sub(1),
+                )
             })
             .collect();
     }

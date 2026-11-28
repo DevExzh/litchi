@@ -473,8 +473,8 @@ fn xlsx(bytes: &[u8]) -> Book {
                 sheet.merges.insert((
                     start.row().get(),
                     start.column().get(),
-                    end_row,
-                    end_column,
+                    end_row - 1,
+                    end_column - 1,
                 ));
             }
         }
