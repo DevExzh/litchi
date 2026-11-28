@@ -6,6 +6,7 @@ use super::row::{
 };
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{LengthUnit, Percent as CommonPercent, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -70,27 +71,68 @@ fn physical(x: &str, signed: bool, positive: bool) -> bool {
 }
 
 /// ODF percentage lexical value, including signed percentages where the RNG permits them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Percent(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Percent {
+    value: CommonPercent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Percent {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Percent {}
+
 impl Percent {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
-        let Some(n) = x.strip_suffix('%') else {
-            return Err(bad("table percentage requires %"));
-        };
-        if x.len() > MAX_VALUE || !decimal(n, true) {
-            return Err(bad("invalid table percentage"));
-        }
-        Ok(Self(x.into()))
+        let value = x.parse::<CommonPercent>().map_err(|_| bad("invalid table percentage"))?;
+        Ok(Self { value, lexical: x.into() })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The numeric percentage (`100.0` means `100%`).
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value.value()
     }
 }
+
+/// A typed physical ODF length used by table margins and widths.
+#[derive(Debug, Clone)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Length {}
+
+impl Length {
+    fn new(x: String) -> Result<Self> {
+        let parsed = parse_length(&x).map_err(|_| bad("invalid table physical length"))?;
+        Ok(Self { value: parsed.value(), unit: parsed.unit(), lexical: x.into() })
+    }
+    pub fn as_str(&self) -> &str { &self.lexical }
+    #[must_use]
+    pub fn value(&self) -> f64 { self.value }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit { self.unit }
+}
+
 /// An ODF physical length or percentage used by table margins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Measure {
-    Length(String),
+    Length(Length),
     Percent(Percent),
 }
 impl Measure {
@@ -99,34 +141,55 @@ impl Measure {
         if x.ends_with('%') {
             Ok(Self::Percent(Percent::new(x)?))
         } else if physical(&x, true, false) && x.len() <= MAX_VALUE {
-            Ok(Self::Length(x))
+            Ok(Self::Length(Length::new(x)?))
         } else {
             Err(bad("invalid table margin measure"))
         }
     }
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Length(x) => x,
+            Self::Length(x) => x.as_str(),
             Self::Percent(x) => x.as_str(),
         }
     }
     fn nonnegative_length(&self) -> bool {
-        !matches!(self,Self::Length(x)if x.starts_with('-'))
+        !matches!(self,Self::Length(x) if x.value() < 0.0)
     }
 }
 /// Positive physical table width.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Width(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Width {
+    value: Length,
+}
+
+impl PartialEq for Width {
+    fn eq(&self, other: &Self) -> bool { self.value == other.value }
+}
+
+impl Eq for Width {}
+
 impl Width {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         if x.len() > MAX_VALUE || !physical(&x, false, true) {
             return Err(bad("style:width must be a positive physical length"));
         }
-        Ok(Self(x.into()))
+        let value = Length::new(x)?;
+        if value.value() <= 0.0 {
+            return Err(bad("style:width must be a positive physical length"));
+        }
+        Ok(Self { value })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.value.as_str()
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value.value()
+    }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.value.unit()
     }
 }
 
