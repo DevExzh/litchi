@@ -342,6 +342,46 @@ pub mod ods {
     pub use litchi_ods::*;
 }
 
+/// OpenDocument Drawing (`.odg`) object-tree APIs.
+///
+/// The object formats share the bounded typed tree owned by `litchi-ops`.
+/// The facade keeps a format-named module so callers can select an object
+/// format without reaching into the unified adapter's internal namespace.
+#[cfg(feature = "odg")]
+pub mod odg {
+    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+}
+
+/// OpenDocument Chart (`.odc`) object-tree APIs.
+#[cfg(feature = "odc")]
+pub mod odc {
+    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+}
+
+/// OpenDocument Image (`.odi`) object-tree APIs.
+#[cfg(feature = "odi")]
+pub mod odi {
+    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+}
+
+/// OpenDocument Database (`.odb`) object-tree APIs.
+#[cfg(feature = "odb")]
+pub mod odb {
+    pub use litchi_ops::format::odf_tree::{Node, OdfTree};
+}
+
+/// OpenDocument Master (`.odm`) package and semantic APIs.
+#[cfg(feature = "odm")]
+pub mod odm {
+    pub use litchi_odt::*;
+}
+
+/// OpenDocument HTML template (`.oth`) package and semantic APIs.
+#[cfg(feature = "oth")]
+pub mod oth {
+    pub use litchi_odt::*;
+}
+
 /// OpenDocument Text (`.odt`) package and semantic APIs.
 #[cfg(feature = "odt")]
 pub mod odt {
@@ -502,6 +542,27 @@ mod standalone_odf_facade_tests {
         let _: Option<super::odp::Package> = None;
         let _: Option<super::odt::Document> = None;
         let _: Option<super::odf_common::detect::Format> = None;
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "odg",
+    feature = "odc",
+    feature = "odi",
+    feature = "odb",
+    feature = "odm",
+    feature = "oth"
+))]
+mod standalone_odf_object_facade_tests {
+    #[test]
+    fn exposes_the_format_named_object_and_template_modules() {
+        let _: Option<super::odg::OdfTree> = None;
+        let _: Option<super::odc::OdfTree> = None;
+        let _: Option<super::odi::OdfTree> = None;
+        let _: Option<super::odb::OdfTree> = None;
+        let _: Option<super::odm::Package> = None;
+        let _: Option<super::oth::Package> = None;
     }
 }
 
