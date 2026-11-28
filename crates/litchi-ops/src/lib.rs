@@ -91,6 +91,7 @@
 //! properties and the typed gaps of each handle. The family views of
 //! [`view`] read a whole document, presentation or workbook as typed
 //! paragraphs, tables, slides and worksheets.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 // `iwork-adapter` is the shared umbrella of the iWork features; on its own it

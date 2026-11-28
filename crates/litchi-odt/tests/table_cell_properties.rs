@@ -277,3 +277,15 @@ fn rejects_malformed_and_unsafe_forms() {
     assert_eq!(shadow.as_str(), "none");
     assert!(cell::set_xml(&wrap(""), &cell::Style::named("C", None).unwrap()).is_err());
 }
+
+#[test]
+fn embedded_binary_data_keeps_character_references() {
+    let embedded = wrap(
+        r#"<s:default-style s:family="table-cell"><s:table-cell-properties><s:background-image><o:binary-data>AQIDBA==</o:binary-data></s:background-image></s:table-cell-properties></s:default-style>"#,
+    );
+    let expected = cell::parse(&embedded).unwrap();
+    let embedded = wrap(
+        r#"<s:default-style s:family="table-cell"><s:table-cell-properties><s:background-image><o:binary-data>AQ&#73;D&#x42;A==&#10;</o:binary-data></s:background-image></s:table-cell-properties></s:default-style>"#,
+    );
+    assert_eq!(cell::parse(&embedded).unwrap(), expected);
+}

@@ -3,7 +3,8 @@
 All notable changes to Litchi are documented in this file.
 
 The format is based on [Keep a Changelog], and this project adheres to
-[Semantic Versioning].
+[Semantic Versioning]. The versioning, MSRV and deprecation rules are in
+[docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
@@ -227,6 +228,12 @@ This section covers all changes since 0.0.1, including work that reached
   and one for the iWork packages, `litchi-ops` and `litchi-cli`. The facade
   runs in both. Checkouts keep every file byte-identical on all three
   platforms.
+- Release engineering: every published crate carries docs.rs metadata that
+  documents its optional features, `tools/publish_crates.py` checks the
+  manifests and publishes the crates in dependency order (with a dry run),
+  and CI checks the declared MSRV, builds the Python binding with maturin and
+  runs its test suite, builds Python wheels for Linux, macOS and Windows on
+  tags, and runs every fuzz target on a weekly schedule.
 
 ### Deprecated
 

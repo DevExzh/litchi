@@ -87,8 +87,11 @@ impl Elements {
     /// Extract visible text from all decoded blocks, preserving block breaks.
     ///
     /// Namespace-aware parsing includes blocks nested in lists, sections, and
-    /// text boxes. Tracked-change definitions, note bodies, and ruby
-    /// pronunciation runs remain excluded by the decoder.
+    /// text boxes. Tracked-change definitions, note citations, and ruby
+    /// pronunciation runs remain excluded by the decoder. The paragraphs of a
+    /// footnote or endnote body are blocks of their own that follow the
+    /// paragraph carrying the note: `Smith`, footnote 1 with the body `A note.`,
+    /// then ` said.` reads as the line `Smith said.` followed by `A note.`.
     ///
     /// The decoder validates every block's attributes exactly like the
     /// retained-element parsers but builds no `Element` tree; only the
