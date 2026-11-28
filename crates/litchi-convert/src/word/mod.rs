@@ -76,6 +76,7 @@ pub fn doc_to_docx(
     let written = litchi_docx::compose::write(&document)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, &mut recorder)?;
+    audit_compose_shape(&document, &written.package, &mut recorder)?;
     Ok(recorder.finish(written.package))
 }
 
@@ -95,7 +96,74 @@ pub fn docx_to_doc(
     bridge::record(&notices, &mut recorder)?;
     bridge::count(&document, &mut recorder);
     let package = to_doc::write(&document, &mut recorder)?;
+    audit_doc_shape(&document, &package, &mut recorder)?;
     Ok(recorder.finish(package))
+}
+
+fn audit_compose_shape(
+    source: &model::Document,
+    package: &litchi_docx::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    let (target, notices) = litchi_docx::compose::read(package)
+        .map_err(|error| Error::read(FileFormat::Docx, error))?;
+    bridge::record(&notices, recorder)?;
+    if target.sections.len() < source.sections.len() {
+        recorder.degraded(
+            crate::report::Category::Sections,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    if target.footnotes.len() < source.footnotes.len()
+        || target.endnotes.len() < source.endnotes.len()
+    {
+        recorder.degraded(
+            crate::report::Category::FootnotesEndnotes,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    if target.comments.len() < source.comments.len() {
+        recorder.degraded(
+            crate::report::Category::Comments,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
+}
+
+fn audit_doc_shape(
+    source: &model::Document,
+    package: &litchi_doc::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    let document = package.document();
+    if document.sections().len() < source.sections.len() {
+        recorder.degraded(
+            crate::report::Category::Sections,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    if document.footnote_count() + document.endnote_count()
+        < source.footnotes.len() + source.endnotes.len()
+    {
+        recorder.degraded(
+            crate::report::Category::FootnotesEndnotes,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    if document.comment_count() < source.comments.len() {
+        recorder.degraded(
+            crate::report::Category::Comments,
+            crate::report::Location::Document,
+            crate::report::Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
 }
 
 /// Re-encodes every picture a DOCX package cannot hold, or empties it so
