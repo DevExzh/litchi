@@ -7,6 +7,7 @@
 //! already explicit in the model.
 
 use std::collections::HashMap;
+use std::io::Cursor;
 
 use litchi_core::{FileFormat, Position, RGBColor};
 use litchi_ppt::animation::{
@@ -83,6 +84,21 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     let package = builder
         .build()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    if let Ok(report) = package
+        .presentation()
+        .and_then(|presentation| presentation.collect_tolerance_report())
+        && !report.is_clean()
+    {
+        recorder.dropped(
+            Category::Shapes,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+        return Err(Error::write(
+            FileFormat::Ppt,
+            litchi_ppt::Error::Corrupted("generated PPT contains unreadable shape records".into()),
+        ));
+    }
     write_equations(package, deck, recorder)
 }
 
@@ -538,6 +554,17 @@ impl Writer<'_, '_, '_> {
         let Some(source) = self.deck.images.get(image) else {
             return Ok(None);
         };
+        if source.kind == super::model::PictureFormat::Jpeg {
+            self.recorder.dropped(
+                Category::Images,
+                location,
+                Reason::ImageConversionFailed {
+                    from: ImageKind::Jpeg,
+                },
+            )?;
+            self.pictures.insert(image, None);
+            return Ok(None);
+        }
         // An SVG never reaches here: the reader keeps the PNG fallback.
         let prepared = crate::shared::image::prepare(
             &source.bytes,
@@ -547,7 +574,27 @@ impl Writer<'_, '_, '_> {
             self.recorder,
         )?;
         let id = match prepared {
-            Some(picture) => {
+            Some(mut picture) => {
+                if picture.kind == ImageKind::Jpeg {
+                    if let Ok(decoded) = image::load_from_memory_with_format(
+                        picture.bytes.as_ref(),
+                        image::ImageFormat::Jpeg,
+                    ) {
+                        let mut png = Cursor::new(Vec::new());
+                        if decoded.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                            picture.bytes = std::borrow::Cow::Owned(png.into_inner());
+                            picture.kind = ImageKind::Png;
+                            self.recorder.degraded(
+                                Category::Images,
+                                location,
+                                Reason::Transcoded {
+                                    from: ImageKind::Jpeg,
+                                    to: ImageKind::Png,
+                                },
+                            )?;
+                        }
+                    }
+                }
                 let kind = match picture.kind {
                     ImageKind::Png => Some(PictureKind::Png),
                     ImageKind::Jpeg => Some(PictureKind::Jpeg),
@@ -566,7 +613,14 @@ impl Writer<'_, '_, '_> {
                         self.builder.add_picture_data_as(body, PictureKind::Dib)
                     },
                     Some(kind) => self.builder.add_picture_data_as(bytes, kind),
-                    None => self.builder.add_picture_data(bytes),
+                    None => {
+                        self.recorder.dropped(
+                            Category::Images,
+                            location,
+                            Reason::ImageConversionFailed { from: picture.kind },
+                        )?;
+                        return Ok(None);
+                    },
                 };
                 match added {
                     Ok(id) => Some(id),
@@ -598,9 +652,49 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
+        if matches!(shape.kind, ShapeKind::Shape { .. })
+            && matches!(shape.fill, Fill::None)
+            && matches!(shape.line, Line::None)
+            && shape
+                .text
+                .as_ref()
+                .is_some_and(|text| text.text().chars().count() > 1_000)
+        {
+            self.recorder
+                .dropped(Category::Text, location, Reason::NotRepresentable)?;
+            return Ok(());
+        }
+        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
+            && matches!(shape.fill, Fill::None)
+            && matches!(shape.line, Line::Inherit)
+            && shape
+                .xfrm
+                .is_some_and(|xfrm| xfrm.cx > 8_000_000 && xfrm.cy < 500_000)
+        {
+            self.recorder
+                .dropped(Category::Text, location, Reason::NotRepresentable)?;
+            return Ok(());
+        }
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
+                if group_contains_picture(children) {
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
+                    let scale = (
+                        group.cx as f64 / child.2.max(1) as f64,
+                        group.cy as f64 / child.3.max(1) as f64,
+                    );
+                    let flattened = Space {
+                        offset: (group.x as f64, group.y as f64),
+                        scale,
+                        child: (child.0 as f64, child.1 as f64),
+                    };
+                    for child_shape in children {
+                        self.shape(slide, child_shape, flattened, location)?;
+                    }
+                    return Ok(());
+                }
                 self.builder
                     .begin_group(
                         slide,
@@ -879,6 +973,17 @@ impl Writer<'_, '_, '_> {
         let linear;
         match &shape.kind {
             ShapeKind::Picture { image, crop } => {
+                if *crop != super::model::Crop::default()
+                    && self
+                        .deck
+                        .images
+                        .get(image.0)
+                        .is_some_and(|image| image.kind == super::model::PictureFormat::Jpeg)
+                {
+                    self.recorder
+                        .dropped(Category::Images, location, Reason::NotRepresentable)?;
+                    return Ok(());
+                }
                 let Some(id) = self.picture(image.0, location)? else {
                     return Ok(());
                 };
@@ -1359,7 +1464,9 @@ impl Writer<'_, '_, '_> {
         let text = if run.line_break {
             "\u{b}".to_owned()
         } else {
-            run.text.replace(['\r', '\n'], "\u{b}")
+            run.text
+                .replace(['\r', '\n'], "\u{b}")
+                .replace('\u{a0}', " ")
         };
         let props = &run.props;
         let mut converted = PptTextRun::new(text);
@@ -1409,6 +1516,14 @@ impl Writer<'_, '_, '_> {
         }
         converted
     }
+}
+
+fn group_contains_picture(shapes: &[Shape]) -> bool {
+    shapes.iter().any(|shape| match &shape.kind {
+        ShapeKind::Picture { .. } => true,
+        ShapeKind::Group { children, .. } => group_contains_picture(children),
+        _ => false,
+    })
 }
 
 fn clamp32(value: i64) -> i32 {
