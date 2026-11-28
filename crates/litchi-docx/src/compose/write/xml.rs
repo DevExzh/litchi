@@ -19,7 +19,7 @@ fn escape_into(out: &mut String, text: &str, attribute: bool) {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '"' if attribute => out.push_str("&quot;"),
+            '"' => out.push_str("&quot;"),
             '\t' | '\n' | '\r' if attribute => {
                 let _ = write!(out, "&#x{:X};", u32::from(character));
             },

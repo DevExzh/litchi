@@ -6,21 +6,21 @@ use super::body::StoryWriter;
 use super::props::{self, Context};
 use super::xml::{STORY_NAMESPACES, Xml};
 use super::{Rels, Writer};
-use crate::error::Result;
-use crate::report::{Category, Location, Reason, Story};
-use crate::word::model::{
+use crate::Result;
+use crate::compose::model::{
     Block, BuiltinStyle, HeaderFooterSet, LevelAlignment, LevelSuffix, LevelText,
     LineNumberRestart, ListKind, Paragraph, Protection, Section, SectionStart,
     SectionVerticalAlign, StyleKind,
 };
-use crate::word::vocab;
+use crate::compose::notice::{Aspect, Cause, Place, StoryKind};
+use crate::compose::vocab;
 
 const W_NAMESPACE: (&str, &str) = (
     "xmlns:w",
     "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
 );
 
-impl Writer<'_, '_, '_> {
+impl Writer<'_, '_> {
     pub(super) fn write_parts(&mut self) -> Result<()> {
         let mut rels = Rels::default();
         rels.add(rt::STYLES, "styles.xml", false);
@@ -92,7 +92,7 @@ impl Writer<'_, '_, '_> {
             let mut story = StoryWriter {
                 writer: &mut *self,
                 rels: &mut rels,
-                story: Story::Main,
+                story: StoryKind::Main,
                 paragraphs: 0,
             };
             for index in &empty_sections {
@@ -140,7 +140,7 @@ impl Writer<'_, '_, '_> {
         let mut context = Context {
             styles: &model.styles,
             recorder: &mut *self.recorder,
-            location: Location::Document,
+            location: Place::Document,
         };
         xml.open("w:rPrDefault", &[]);
         props::run(&mut xml, &model.defaults.run, &mut context)?;
@@ -299,9 +299,9 @@ impl Writer<'_, '_, '_> {
                 let (format, exact) = vocab::number_format(level.format);
                 if !exact {
                     self.recorder.degraded(
-                        Category::Numbering,
-                        Location::Document,
-                        Reason::Approximated,
+                        Aspect::Numbering,
+                        Place::Document,
+                        Cause::Approximated,
                     )?;
                 }
                 xml.val("w:numFmt", format);
@@ -344,7 +344,7 @@ impl Writer<'_, '_, '_> {
                 let mut context = Context {
                     styles: &model.styles,
                     recorder: &mut *self.recorder,
-                    location: Location::Document,
+                    location: Place::Document,
                 };
                 let mut paragraph = level.paragraph.clone();
                 paragraph.numbering = None;
@@ -384,7 +384,7 @@ impl Writer<'_, '_, '_> {
                 "w:footnotes",
                 "w:footnote",
                 &model.footnotes,
-                Story::Footnote,
+                StoryKind::Footnote,
                 "/word/footnotes.xml",
                 ct::WML_FOOTNOTES,
             )
@@ -393,7 +393,7 @@ impl Writer<'_, '_, '_> {
                 "w:endnotes",
                 "w:endnote",
                 &model.endnotes,
-                Story::Endnote,
+                StoryKind::Endnote,
                 "/word/endnotes.xml",
                 ct::WML_ENDNOTES,
             )
@@ -443,7 +443,7 @@ impl Writer<'_, '_, '_> {
         let mut writer = StoryWriter {
             writer: &mut *self,
             rels: &mut rels,
-            story: Story::Comment,
+            story: StoryKind::Comment,
             paragraphs: 0,
         };
         for (index, comment) in model.comments.iter().enumerate() {
@@ -479,10 +479,10 @@ impl Writer<'_, '_, '_> {
     fn header_footer_part(&mut self, header: bool, blocks: &[Block]) -> Result<String> {
         let (root, story, content_type, number) = if header {
             self.headers += 1;
-            ("w:hdr", Story::Header, ct::WML_HEADER, self.headers)
+            ("w:hdr", StoryKind::Header, ct::WML_HEADER, self.headers)
         } else {
             self.footers += 1;
-            ("w:ftr", Story::Footer, ct::WML_FOOTER, self.footers)
+            ("w:ftr", StoryKind::Footer, ct::WML_FOOTER, self.footers)
         };
         let target = format!("{}{number}.xml", if header { "header" } else { "footer" });
         let mut rels = Rels::default();
@@ -645,7 +645,7 @@ impl Writer<'_, '_, '_> {
 }
 
 /// An `xsd:dateTime` for a minute-precision date.
-pub(super) fn iso_date(date: crate::word::model::CommentDate) -> String {
+pub(super) fn iso_date(date: crate::compose::model::CommentDate) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:00Z",
         date.year,

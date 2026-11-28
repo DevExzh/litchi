@@ -99,7 +99,7 @@ fn start(element: &BytesStart<'_>) -> Node {
         name: local(element.name().as_ref()),
         ..Node::default()
     };
-    for attribute in element.attributes().flatten() {
+    for attribute in litchi_ooxml_common::xml::attributes::first_wins(element).flatten() {
         let raw = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
         let key = if raw.starts_with("r:") {
             raw

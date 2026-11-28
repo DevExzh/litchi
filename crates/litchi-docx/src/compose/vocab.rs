@@ -1,6 +1,6 @@
 //! The WordprocessingML tokens of model values, both ways.
 
-use crate::word::model::{
+use crate::compose::model::{
     Alignment, BorderStyle, Highlight, NumberFormat, ShadingPattern, TabAlignment, TabLeader,
     Underline,
 };

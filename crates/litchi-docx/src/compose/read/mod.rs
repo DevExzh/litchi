@@ -14,23 +14,31 @@ use litchi_opc::{OpcPackage, PackURI};
 
 use self::dom::Node;
 use self::props::Ids;
-use crate::error::Result;
-use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
-use crate::shared::image;
-use crate::word::model::{
+use crate::Result;
+use crate::compose::model::ImageKind;
+use crate::compose::model::{
     Block, BreakKind, BuiltinStyle, Cell, Comment, CommentDate, Defaults, Document, Floating,
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
     StyleKind, Table, VerticalFrom, Wrap,
 };
-use crate::word::vocab;
+use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
+use crate::compose::vocab;
 
-/// Reads `package` into the model, recording what the model cannot hold.
-pub(crate) fn read(
-    package: &litchi_docx::Package,
-    recorder: &mut Recorder<'_>,
-) -> Result<Document> {
+/// Reads `package` into the model.
+///
+/// # Errors
+///
+/// Never fails for a readable package: unreadable parts and constructs the
+/// model cannot hold are listed as notices.
+pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
+    let mut recorder = Recorder::default();
+    let document = read_document(package, &mut recorder)?;
+    Ok((document, recorder.notices))
+}
+
+fn read_document(package: &crate::Package, recorder: &mut Recorder) -> Result<Document> {
     let opc = package.opc_package();
     let main = opc
         .main_document_part()
@@ -75,18 +83,16 @@ pub(crate) fn read(
     }
     reader.read_body(&main)?;
     if parts.contains_key("vbaProject") {
-        reader.recorder.dropped(
-            Category::Macros,
-            Location::Document,
-            Reason::NotYetSupported,
-        )?;
+        reader
+            .recorder
+            .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
     }
     Ok(reader.model)
 }
 
-struct Reader<'p, 'r, 'o> {
+struct Reader<'p, 'r> {
     opc: &'p OpcPackage,
-    recorder: &'r mut Recorder<'o>,
+    recorder: &'r mut Recorder,
     model: Document,
     ids: Ids,
     /// Image part name to model image index (`None` when unreadable).
@@ -94,20 +100,20 @@ struct Reader<'p, 'r, 'o> {
     footnotes: HashMap<i64, usize>,
     endnotes: HashMap<i64, usize>,
     comments: HashMap<i64, usize>,
-    paragraphs: HashMap<Story, usize>,
+    paragraphs: HashMap<StoryKind, usize>,
     /// (category, reason) pairs already reported once per document.
-    reported: Vec<(Category, Reason)>,
+    reported: Vec<(Aspect, Cause)>,
 }
 
 /// The story a walk belongs to, and the relationships of its part.
 #[derive(Clone, Copy)]
 struct Context<'a> {
-    story: Story,
+    story: StoryKind,
     part: &'a str,
     revision: Option<&'a Revision>,
 }
 
-impl Reader<'_, '_, '_> {
+impl Reader<'_, '_> {
     /// The parts `part` relates to, by relationship type suffix
     /// (`styles`, `numbering`, ...).
     fn related_parts(&self, part: &str) -> HashMap<String, String> {
@@ -157,25 +163,25 @@ impl Reader<'_, '_, '_> {
         self.part_bytes(name).and_then(|bytes| dom::parse(&bytes))
     }
 
-    fn location(&mut self, story: Story) -> Location {
+    fn location(&mut self, story: StoryKind) -> Place {
         let counter = self.paragraphs.entry(story).or_insert(0);
         let index = *counter;
         *counter += 1;
-        Location::Paragraph { story, index }
+        Place::Paragraph { story, index }
     }
 
     /// Records a loss once per document.
     fn loss_once(
         &mut self,
-        category: Category,
-        location: Location,
-        reason: Reason,
+        category: Aspect,
+        location: Place,
+        reason: Cause,
         dropped: bool,
     ) -> Result<()> {
-        if self.reported.contains(&(category, reason.clone())) {
+        if self.reported.contains(&(category, reason)) {
             return Ok(());
         }
-        self.reported.push((category, reason.clone()));
+        self.reported.push((category, reason));
         if dropped {
             self.recorder.dropped(category, location, reason)
         } else {
@@ -258,7 +264,6 @@ impl Reader<'_, '_, '_> {
                 table: (kind == StyleKind::Table)
                     .then(|| props::table(style.child("tblPr"), &self.ids)),
             });
-            self.recorder.converted(Category::Styles, 1);
         }
         self.model.styles = model_styles
             .into_iter()
@@ -379,10 +384,6 @@ impl Reader<'_, '_, '_> {
                 start_overrides,
             });
         }
-        self.recorder.converted(
-            Category::Numbering,
-            self.model.numbering.definitions.len() as u64,
-        );
     }
 
     fn read_settings(&mut self, part: &str) {
@@ -416,8 +417,8 @@ impl Reader<'_, '_, '_> {
             return Ok(());
         };
         let (element, story) = match kind {
-            NoteKind::Footnote => ("footnote", Story::Footnote),
-            NoteKind::Endnote => ("endnote", Story::Endnote),
+            NoteKind::Footnote => ("footnote", StoryKind::Footnote),
+            NoteKind::Endnote => ("endnote", StoryKind::Endnote),
         };
         for note in root.children_named(element) {
             if matches!(
@@ -445,7 +446,6 @@ impl Reader<'_, '_, '_> {
                 NoteKind::Footnote => self.footnotes.insert(id, index),
                 NoteKind::Endnote => self.endnotes.insert(id, index),
             };
-            self.recorder.converted(Category::FootnotesEndnotes, 1);
         }
         Ok(())
     }
@@ -459,7 +459,7 @@ impl Reader<'_, '_, '_> {
                 continue;
             };
             let context = Context {
-                story: Story::Comment,
+                story: StoryKind::Comment,
                 part,
                 revision: None,
             };
@@ -471,7 +471,6 @@ impl Reader<'_, '_, '_> {
                 date: comment.attr("date").and_then(parse_date),
                 blocks,
             });
-            self.recorder.converted(Category::Comments, 1);
         }
         Ok(())
     }
@@ -479,7 +478,7 @@ impl Reader<'_, '_, '_> {
     fn read_body(&mut self, part: &str) -> Result<()> {
         let Some(root) = self.part_tree(part) else {
             self.recorder
-                .dropped(Category::Text, Location::Document, Reason::UnreadableSource)?;
+                .dropped(Aspect::Text, Place::Document, Cause::Unreadable)?;
             self.model.sections.push(default_section(0));
             return Ok(());
         };
@@ -488,7 +487,7 @@ impl Reader<'_, '_, '_> {
             return Ok(());
         };
         let context = Context {
-            story: Story::Main,
+            story: StoryKind::Main,
             part,
             revision: None,
         };
@@ -500,8 +499,6 @@ impl Reader<'_, '_, '_> {
             None => default_section(blocks.len()),
         };
         sections.push(final_section);
-        self.recorder
-            .converted(Category::Sections, sections.len() as u64);
         self.model.body = blocks;
         self.model.sections = sections;
         Ok(())
@@ -548,12 +545,12 @@ impl Reader<'_, '_, '_> {
     }
 
     fn content_control(&mut self, context: Context<'_>) -> Result<()> {
-        let location = Location::Paragraph {
+        let location = Place::Paragraph {
             story: context.story,
             index: self.paragraphs.get(&context.story).copied().unwrap_or(0),
         };
         self.recorder
-            .degraded(Category::ContentControls, location, Reason::FlattenedToText)
+            .degraded(Aspect::ContentControls, location, Cause::Flattened)
     }
 
     /// The blocks of a story container.
@@ -572,8 +569,8 @@ impl Reader<'_, '_, '_> {
         let mut footers = HeaderFooterSet::default();
         for reference in node.elements() {
             let (header, story) = match reference.name.as_str() {
-                "headerReference" => (true, Story::Header),
-                "footerReference" => (false, Story::Footer),
+                "headerReference" => (true, StoryKind::Header),
+                "footerReference" => (false, StoryKind::Footer),
                 _ => continue,
             };
             let Some((target, false)) = reference
@@ -591,7 +588,6 @@ impl Reader<'_, '_, '_> {
                 revision: None,
             };
             let blocks = self.blocks(&root, context)?;
-            self.recorder.converted(Category::HeadersFooters, 1);
             let set = if header { &mut headers } else { &mut footers };
             match reference.attr("type").unwrap_or("default") {
                 "first" => set.first = Some(blocks),
@@ -631,7 +627,6 @@ impl Reader<'_, '_, '_> {
                 cells,
             });
         }
-        self.recorder.converted(Category::Tables, 1);
         Ok(Table { props, grid, rows })
     }
 
@@ -642,7 +637,6 @@ impl Reader<'_, '_, '_> {
         let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
         let mut inlines = Vec::new();
         self.inlines(node, context, location, &mut inlines)?;
-        self.recorder.converted(Category::ParagraphFormatting, 1);
         Ok(Paragraph {
             props,
             mark,
@@ -655,7 +649,7 @@ impl Reader<'_, '_, '_> {
         &mut self,
         parent: &Node,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for node in parent.elements() {
@@ -675,7 +669,6 @@ impl Reader<'_, '_, '_> {
                     };
                     match code {
                         Some(code) => {
-                            self.recorder.converted(Category::Hyperlinks, 1);
                             self.field(code, node, context, location, inlines)?;
                         },
                         None => self.inlines(node, context, location, inlines)?,
@@ -698,9 +691,9 @@ impl Reader<'_, '_, '_> {
                     };
                     if node.name.starts_with("move") {
                         self.loss_once(
-                            Category::TrackedChanges,
+                            Aspect::TrackedChanges,
                             location,
-                            Reason::Approximated,
+                            Cause::Approximated,
                             false,
                         )?;
                     }
@@ -733,7 +726,6 @@ impl Reader<'_, '_, '_> {
                             id,
                             name: name.to_owned(),
                         });
-                        self.recorder.converted(Category::Bookmarks, 1);
                     }
                 },
                 "bookmarkEnd" => {
@@ -769,7 +761,7 @@ impl Reader<'_, '_, '_> {
         code: String,
         node: &Node,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         let props = RunProps {
@@ -784,16 +776,15 @@ impl Reader<'_, '_, '_> {
         inlines.push(Inline::FieldSeparator(props.clone()));
         self.inlines(node, context, location, inlines)?;
         inlines.push(Inline::FieldEnd(props));
-        self.recorder.converted(Category::Fields, 1);
         Ok(())
     }
 
     /// Office Math: the target cannot hold OMML, so its text is kept.
-    fn math(&mut self, node: &Node, location: Location, inlines: &mut Vec<Inline>) -> Result<()> {
+    fn math(&mut self, node: &Node, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
         let mut text = String::new();
         collect_math_text(node, &mut text);
         self.recorder
-            .degraded(Category::Equations, location, Reason::FlattenedToText)?;
+            .degraded(Aspect::Equations, location, Cause::Flattened)?;
         if !text.is_empty() {
             inlines.push(Inline::Text {
                 text,
@@ -807,12 +798,11 @@ impl Reader<'_, '_, '_> {
         &mut self,
         node: &Node,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         let mut props = props::run(node.child("rPr"), &self.ids);
         props.revision = context.revision.cloned();
-        self.recorder.converted(Category::CharacterFormatting, 1);
         self.run_content(node, &props, context, location, inlines)
     }
 
@@ -821,7 +811,7 @@ impl Reader<'_, '_, '_> {
         node: &Node,
         props: &RunProps,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for child in node.elements() {
@@ -933,7 +923,7 @@ impl Reader<'_, '_, '_> {
             return *index;
         }
         let index = self.part_bytes(&target).map(|bytes| {
-            let mut kind = image::sniff(&bytes);
+            let mut kind = sniff(&bytes);
             if kind == ImageKind::Other && target.to_ascii_lowercase().ends_with(".pict") {
                 kind = ImageKind::Pict;
             }
@@ -949,7 +939,7 @@ impl Reader<'_, '_, '_> {
         node: &Node,
         props: &RunProps,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         for frame in node.elements() {
@@ -969,19 +959,19 @@ impl Reader<'_, '_, '_> {
             let Some(embed) = blip.and_then(|blip| blip.attr("r:embed")) else {
                 let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();
                 let category = if uri.ends_with("/chart") {
-                    Category::Charts
+                    Aspect::Charts
                 } else if uri.ends_with("/diagram") {
-                    Category::Diagrams
+                    Aspect::Diagrams
                 } else {
-                    Category::Shapes
+                    Aspect::Shapes
                 };
                 self.recorder
-                    .dropped(category, location, Reason::NotYetSupported)?;
+                    .dropped(category, location, Cause::NotSupported)?;
                 continue;
             };
             let Some(image) = self.image(context.part, embed) else {
                 self.recorder
-                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
+                    .dropped(Aspect::Images, location, Cause::Unreadable)?;
                 continue;
             };
             let floating = anchored.then(|| anchor(frame));
@@ -1007,24 +997,21 @@ impl Reader<'_, '_, '_> {
         node: &Node,
         props: &RunProps,
         context: Context<'_>,
-        location: Location,
+        location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         if node.name == "object" {
-            self.recorder.degraded(
-                Category::EmbeddedObjects,
-                location,
-                Reason::ReplacedByPicture,
-            )?;
+            self.recorder
+                .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;
         }
         let Some(id) = node.find("imagedata").and_then(|data| data.attr("r:id")) else {
             self.recorder
-                .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
+                .dropped(Aspect::Shapes, location, Cause::NotSupported)?;
             return Ok(());
         };
         let Some(image) = self.image(context.part, id) else {
             self.recorder
-                .dropped(Category::Images, location, Reason::UnreadableSource)?;
+                .dropped(Aspect::Images, location, Cause::Unreadable)?;
             return Ok(());
         };
         let (width, height) = node
@@ -1234,5 +1221,30 @@ fn default_section(end: usize) -> Section {
         props: Default::default(),
         headers: HeaderFooterSet::default(),
         footers: HeaderFooterSet::default(),
+    }
+}
+
+/// The encoding of picture bytes, from their signature.
+fn sniff(bytes: &[u8]) -> ImageKind {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ImageKind::Png
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ImageKind::Jpeg
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        ImageKind::Gif
+    } else if bytes.starts_with(b"BM") {
+        ImageKind::Bmp
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        ImageKind::Tiff
+    } else if bytes.starts_with(&[1, 0, 0, 0]) && bytes.get(40..44) == Some(b" EMF") {
+        ImageKind::Emf
+    } else if bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A])
+        || matches!(bytes.get(..4), Some([1 | 2, 0, 9, 0]))
+    {
+        ImageKind::Wmf
+    } else if String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).contains("<svg") {
+        ImageKind::Svg
+    } else {
+        ImageKind::Other
     }
 }

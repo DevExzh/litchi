@@ -4,13 +4,14 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+mod bridge;
 mod from_doc;
-mod from_docx;
-mod lang;
-mod model;
 mod to_doc;
-mod to_docx;
-mod vocab;
+
+/// The neutral word-processing model: the leaf crate's composition model.
+mod model {
+    pub(crate) use litchi_docx::compose::*;
+}
 
 use litchi_core::FileFormat;
 
@@ -29,9 +30,14 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let document = from_doc::read(source, &mut recorder)?;
-    let package = to_docx::write(&document, &mut recorder)?;
-    Ok(recorder.finish(package))
+    let mut document = from_doc::read(source, &mut recorder)?;
+    prepare_images(&mut document, &mut recorder)?;
+    // A part too large for the package's own reader is refused here, as
+    // `litchi_docx::Error::ComposeLimit`, before any output exists.
+    let written = litchi_docx::compose::write(&document)
+        .map_err(|error| Error::write(FileFormat::Docx, error))?;
+    bridge::record(&written.notices, &mut recorder)?;
+    Ok(recorder.finish(written.package))
 }
 
 /// Converts a DOCX package into a DOC document.
@@ -45,9 +51,42 @@ pub fn docx_to_doc(
     options: &Options,
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
-    let document = from_docx::read(source, &mut recorder)?;
+    let (document, notices) =
+        litchi_docx::compose::read(source).map_err(|error| Error::read(FileFormat::Docx, error))?;
+    bridge::record(&notices, &mut recorder)?;
+    bridge::count(&document, &mut recorder);
     let package = to_doc::write(&document, &mut recorder)?;
     Ok(recorder.finish(package))
+}
+
+/// Re-encodes every picture a DOCX package cannot hold, or empties it so
+/// the writer leaves it out; each is reported.
+fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -> Result<()> {
+    for (index, image) in document.images.iter_mut().enumerate() {
+        let kind = bridge::report_kind(image.kind);
+        let location = crate::report::Location::Image { index };
+        let prepared = crate::shared::image::prepare(
+            &image.bytes,
+            kind,
+            FileFormat::Docx,
+            location,
+            recorder,
+        )?;
+        match prepared {
+            Some(picture) => {
+                let new_kind = bridge::model_kind(picture.kind);
+                if let std::borrow::Cow::Owned(bytes) = picture.bytes {
+                    image.bytes = bytes;
+                }
+                image.kind = new_kind;
+            },
+            None => {
+                image.bytes.clear();
+                image.kind = model::ImageKind::Other;
+            },
+        }
+    }
+    Ok(())
 }
 
 /// Reads `input` as `source`, converts it and serializes it as `target`.

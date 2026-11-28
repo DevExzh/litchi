@@ -4,30 +4,30 @@
 use litchi_core::RGBColor;
 
 use super::xml::Xml;
-use crate::error::Result;
-use crate::report::{Category, Location, Reason, Recorder};
-use crate::shared::color::rgb_hex;
-use crate::word::lang;
-use crate::word::model::{
+use crate::Result;
+use crate::compose::lang;
+use crate::compose::model::{
     Border, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, FontHint, LineSpacing,
     ParaProps, RowHeight, RowProps, RunProps, Shading, Style, TableAlignment, TableBorders,
     TableProps, VerticalAlign, VerticalMerge, Width,
 };
-use crate::word::vocab;
+use crate::compose::notice::{Aspect, Cause, Place, Recorder};
+use crate::compose::rgb_hex;
+use crate::compose::vocab;
 
 /// What property writers need from the document.
-pub(super) struct Context<'a, 'o> {
+pub(super) struct Context<'a> {
     pub(super) styles: &'a [Style],
-    pub(super) recorder: &'a mut Recorder<'o>,
-    pub(super) location: Location,
+    pub(super) recorder: &'a mut Recorder,
+    pub(super) location: Place,
 }
 
-impl Context<'_, '_> {
+impl Context<'_> {
     fn style_id(&self, index: usize) -> Option<&str> {
         self.styles.get(index).map(|style| style.id.as_str())
     }
 
-    fn lossy(&mut self, category: Category, reason: Reason) -> Result<()> {
+    fn lossy(&mut self, category: Aspect, reason: Cause) -> Result<()> {
         self.recorder.degraded(category, self.location, reason)
     }
 }
@@ -37,7 +37,7 @@ fn color(color: Option<RGBColor>) -> String {
 }
 
 /// `<w:rPr>` with every set property, or nothing.
-pub(super) fn run(xml: &mut Xml, props: &RunProps, context: &mut Context<'_, '_>) -> Result<()> {
+pub(super) fn run(xml: &mut Xml, props: &RunProps, context: &mut Context<'_>) -> Result<()> {
     let mut inner = Xml::fragment();
     run_values(&mut inner, props, context)?;
     if !inner.is_empty() {
@@ -49,11 +49,7 @@ pub(super) fn run(xml: &mut Xml, props: &RunProps, context: &mut Context<'_, '_>
 }
 
 /// The children of a `w:rPr`.
-pub(super) fn run_values(
-    xml: &mut Xml,
-    props: &RunProps,
-    context: &mut Context<'_, '_>,
-) -> Result<()> {
+pub(super) fn run_values(xml: &mut Xml, props: &RunProps, context: &mut Context<'_>) -> Result<()> {
     if let Some(id) = props.style.and_then(|index| context.style_id(index)) {
         xml.val("w:rStyle", id);
     }
@@ -148,7 +144,7 @@ pub(super) fn run_values(
     xml.toggle("w:rtl", props.right_to_left);
     xml.toggle("w:cs", props.complex_script);
     if let Some(emphasis) = props.emphasis {
-        use crate::word::model::Emphasis;
+        use crate::compose::model::Emphasis;
         xml.val(
             "w:em",
             match emphasis {
@@ -169,14 +165,14 @@ pub(super) fn run_values(
             ("w:bidi", props.language.bidi),
         ] {
             if let Some(id) = id {
-                match lang::tag(id) {
+                match lang::language_tag(id) {
                     Some(tag) => attributes.push((name, tag)),
                     None => unknown |= id != 0x0400 && id != 0,
                 }
             }
         }
         if unknown {
-            context.lossy(Category::CharacterFormatting, Reason::Approximated)?;
+            context.lossy(Aspect::CharacterFormatting, Cause::Approximated)?;
         }
         if !attributes.is_empty() {
             xml.empty("w:lang", &attributes);
@@ -207,11 +203,11 @@ pub(super) fn border_element(xml: &mut Xml, name: &str, border: &Border) {
 pub(super) fn shading_element(
     xml: &mut Xml,
     shading: &Shading,
-    context: &mut Context<'_, '_>,
+    context: &mut Context<'_>,
 ) -> Result<()> {
     let (pattern, exact) = vocab::shading(shading.pattern);
     if !exact {
-        context.lossy(Category::ParagraphFormatting, Reason::Approximated)?;
+        context.lossy(Aspect::ParagraphFormatting, Cause::Approximated)?;
     }
     xml.empty(
         "w:shd",
@@ -231,7 +227,7 @@ pub(super) fn paragraph(
     props: &ParaProps,
     mark: &RunProps,
     section: Option<&str>,
-    context: &mut Context<'_, '_>,
+    context: &mut Context<'_>,
 ) -> Result<()> {
     let mut inner = Xml::fragment();
     paragraph_values(&mut inner, props, context)?;
@@ -257,7 +253,7 @@ pub(super) fn paragraph(
 pub(super) fn paragraph_values(
     xml: &mut Xml,
     props: &ParaProps,
-    context: &mut Context<'_, '_>,
+    context: &mut Context<'_>,
 ) -> Result<()> {
     if let Some(id) = props.style.and_then(|index| context.style_id(index)) {
         xml.val("w:pStyle", id);
@@ -301,7 +297,7 @@ pub(super) fn paragraph_values(
                 ("w:val", vocab::tab_alignment(tab.alignment)),
                 ("w:pos", position.as_str()),
             ];
-            if tab.leader != crate::word::model::TabLeader::None {
+            if tab.leader != crate::compose::model::TabLeader::None {
                 attributes.insert(1, ("w:leader", vocab::tab_leader(tab.leader)));
             }
             xml.empty("w:tab", &attributes);
@@ -464,7 +460,7 @@ fn margins_element(xml: &mut Xml, name: &str, margins: &CellMargins) {
 pub(super) fn table_values(
     xml: &mut Xml,
     props: &TableProps,
-    context: &mut Context<'_, '_>,
+    context: &mut Context<'_>,
 ) -> Result<()> {
     if let Some(id) = props.style.and_then(|index| context.style_id(index)) {
         xml.val("w:tblStyle", id);
@@ -472,7 +468,9 @@ pub(super) fn table_values(
     if props.bidi_visual {
         xml.empty("w:bidiVisual", &[]);
     }
-    width_element(xml, "w:tblW", props.width.unwrap_or(Width::Auto));
+    if let Some(width) = props.width {
+        width_element(xml, "w:tblW", width);
+    }
     if let Some(alignment) = props.alignment {
         xml.val(
             "w:jc",
@@ -527,7 +525,7 @@ pub(super) fn row(xml: &mut Xml, props: &RowProps) {
 }
 
 /// `<w:tcPr>`.
-pub(super) fn cell(xml: &mut Xml, props: &CellProps, context: &mut Context<'_, '_>) -> Result<()> {
+pub(super) fn cell(xml: &mut Xml, props: &CellProps, context: &mut Context<'_>) -> Result<()> {
     xml.open("w:tcPr", &[]);
     if let Some(width) = props.width {
         width_element(xml, "w:tcW", Width::Twips(width.max(0)));

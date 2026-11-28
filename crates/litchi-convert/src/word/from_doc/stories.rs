@@ -7,8 +7,9 @@ use litchi_doc::{Element, Paragraph as DocParagraph, Run as DocRun};
 
 use super::{Mark, NoteStory, Reader, position, read_error};
 use crate::error::Result;
-use crate::report::{Category, ImageKind, Location, Reason, Story};
+use crate::report::{Category, Location, Reason, Story};
 use crate::shared::image;
+use crate::word::model::ImageKind;
 use crate::word::model::{
     Block, BreakKind, Floating, HeaderFooterSet, HorizontalFrom, ImageData, Inline, NoteKind,
     Paragraph, Picture, RunProps, VerticalFrom, Wrap,
@@ -526,7 +527,7 @@ impl Reader<'_, '_, '_> {
             return Ok(None);
         };
         let mut bytes = data.to_vec();
-        let mut kind = image::sniff(&bytes);
+        let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
             bytes = bitmap_file(&bytes);
             kind = ImageKind::Bmp;

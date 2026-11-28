@@ -5,16 +5,16 @@ use std::collections::HashMap;
 use litchi_core::RGBColor;
 
 use super::dom::Node;
-use crate::shared::color::parse_hex;
-use crate::word::lang;
-use crate::word::model::{
+use crate::compose::lang;
+use crate::compose::model::{
     Border, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, Columns, FontHint,
     LineNumberRestart, LineNumbering, LineSpacing, NumberingRef, ParaProps, ParagraphBorders,
     RowHeight, RowProps, RunProps, SectionProps, SectionStart, SectionVerticalAlign, Shading,
     TabAlignment, TabLeader, TabStop, TableAlignment, TableBorders, TableProps, VerticalAlign,
     VerticalMerge, Width,
 };
-use crate::word::vocab;
+use crate::compose::parse_hex;
+use crate::compose::vocab;
 
 /// Style and list identifiers to model indices.
 pub(super) struct Ids {
@@ -43,7 +43,7 @@ fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
 pub(super) fn border(node: Option<&Node>) -> Option<Border> {
     let node = node?;
     let style = vocab::parse_border(node.attr("val")?)?;
-    if style == crate::word::model::BorderStyle::None {
+    if style == crate::compose::model::BorderStyle::None {
         return None;
     }
     Some(Border {
@@ -64,7 +64,7 @@ pub(super) fn shading(node: Option<&Node>) -> Option<Shading> {
         pattern: node
             .attr("val")
             .and_then(vocab::parse_shading)
-            .unwrap_or(crate::word::model::ShadingPattern(0)),
+            .unwrap_or(crate::compose::model::ShadingPattern(0)),
     })
 }
 
@@ -111,11 +111,11 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
         props.underline_color = color(underline.attr("color")).flatten();
     }
     props.emphasis = node.child_val("em").map(|value| match value {
-        "dot" => crate::word::model::Emphasis::Dot,
-        "comma" => crate::word::model::Emphasis::Comma,
-        "circle" => crate::word::model::Emphasis::Circle,
-        "underDot" => crate::word::model::Emphasis::UnderDot,
-        _ => crate::word::model::Emphasis::None,
+        "dot" => crate::compose::model::Emphasis::Dot,
+        "comma" => crate::compose::model::Emphasis::Comma,
+        "circle" => crate::compose::model::Emphasis::Circle,
+        "underDot" => crate::compose::model::Emphasis::UnderDot,
+        _ => crate::compose::model::Emphasis::None,
     });
     props.vertical = node.child_val("vertAlign").map(|value| match value {
         "superscript" => VerticalAlign::Superscript,
@@ -134,9 +134,9 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
         });
     }
     if let Some(language) = node.child("lang") {
-        props.language.latin = language.attr("val").and_then(lang::lcid);
-        props.language.east_asia = language.attr("eastAsia").and_then(lang::lcid);
-        props.language.bidi = language.attr("bidi").and_then(lang::lcid);
+        props.language.latin = language.attr("val").and_then(lang::language_id);
+        props.language.east_asia = language.attr("eastAsia").and_then(lang::language_id);
+        props.language.bidi = language.attr("bidi").and_then(lang::language_id);
     }
     props
 }

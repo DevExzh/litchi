@@ -9,51 +9,49 @@
 
 use litchi_core::{Metadata, RGBColor};
 
-use crate::report::ImageKind;
-
 /// A whole document.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Document {
-    pub(crate) metadata: Metadata,
+pub struct Document {
+    pub metadata: Metadata,
     /// Document-wide run and paragraph defaults.
-    pub(crate) defaults: Defaults,
-    pub(crate) styles: Vec<Style>,
-    pub(crate) numbering: Numbering,
+    pub defaults: Defaults,
+    pub styles: Vec<Style>,
+    pub numbering: Numbering,
     /// The main story, in order.
-    pub(crate) body: Vec<Block>,
+    pub body: Vec<Block>,
     /// The sections, in order. Each ends after `Section::end` body blocks;
     /// the last one ends with the body.
-    pub(crate) sections: Vec<Section>,
-    pub(crate) footnotes: Vec<Note>,
-    pub(crate) endnotes: Vec<Note>,
-    pub(crate) comments: Vec<Comment>,
-    pub(crate) images: Vec<ImageData>,
-    pub(crate) settings: Settings,
+    pub sections: Vec<Section>,
+    pub footnotes: Vec<Note>,
+    pub endnotes: Vec<Note>,
+    pub comments: Vec<Comment>,
+    pub images: Vec<ImageData>,
+    pub settings: Settings,
 }
 
 /// Document-wide defaults.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Defaults {
-    pub(crate) run: RunProps,
-    pub(crate) paragraph: ParaProps,
+pub struct Defaults {
+    pub run: RunProps,
+    pub paragraph: ParaProps,
 }
 
 /// Document settings both formats carry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Settings {
+pub struct Settings {
     /// Distinct even and odd page headers and footers.
-    pub(crate) even_and_odd_headers: bool,
+    pub even_and_odd_headers: bool,
     /// Default tab stop interval in twips.
-    pub(crate) default_tab_stop: Option<u16>,
+    pub default_tab_stop: Option<u16>,
     /// Editing restriction.
-    pub(crate) protection: Option<Protection>,
+    pub protection: Option<Protection>,
     /// Whether revisions are being tracked.
-    pub(crate) track_revisions: bool,
+    pub track_revisions: bool,
 }
 
 /// An editing restriction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Protection {
+pub enum Protection {
     ReadOnly,
     Comments,
     TrackedChanges,
@@ -66,23 +64,23 @@ pub(crate) enum Protection {
     clippy::large_enum_variant,
     reason = "blocks are built once and moved rarely; boxing would complicate every match"
 )]
-pub(crate) enum Block {
+pub enum Block {
     Paragraph(Paragraph),
     Table(Table),
 }
 
 /// A paragraph.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Paragraph {
-    pub(crate) props: ParaProps,
+pub struct Paragraph {
+    pub props: ParaProps,
     /// The formatting of the paragraph mark.
-    pub(crate) mark: RunProps,
-    pub(crate) inlines: Vec<Inline>,
+    pub mark: RunProps,
+    pub inlines: Vec<Inline>,
 }
 
 /// One inline item of a paragraph.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Inline {
+pub enum Inline {
     /// Text without control characters.
     Text {
         text: String,
@@ -153,7 +151,7 @@ pub(crate) enum Inline {
 
 /// A break kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BreakKind {
+pub enum BreakKind {
     Line,
     Page,
     Column,
@@ -161,41 +159,41 @@ pub(crate) enum BreakKind {
 
 /// Footnote or endnote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoteKind {
+pub enum NoteKind {
     Footnote,
     Endnote,
 }
 
 /// A picture placed in a story.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Picture {
+pub struct Picture {
     /// Index into [`Document::images`].
-    pub(crate) image: usize,
+    pub image: usize,
     /// Displayed width and height in EMUs.
-    pub(crate) width: i64,
-    pub(crate) height: i64,
+    pub width: i64,
+    pub height: i64,
     /// `None` for an inline picture.
-    pub(crate) floating: Option<Floating>,
-    pub(crate) description: Option<String>,
-    pub(crate) props: RunProps,
+    pub floating: Option<Floating>,
+    pub description: Option<String>,
+    pub props: RunProps,
 }
 
 /// Placement of a floating object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Floating {
+pub struct Floating {
     /// Offset from the horizontal reference in EMUs.
-    pub(crate) x: i64,
+    pub x: i64,
     /// Offset from the vertical reference in EMUs.
-    pub(crate) y: i64,
-    pub(crate) horizontal_from: HorizontalFrom,
-    pub(crate) vertical_from: VerticalFrom,
-    pub(crate) wrap: Wrap,
-    pub(crate) behind_text: bool,
+    pub y: i64,
+    pub horizontal_from: HorizontalFrom,
+    pub vertical_from: VerticalFrom,
+    pub wrap: Wrap,
+    pub behind_text: bool,
 }
 
 /// Horizontal reference of a floating object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HorizontalFrom {
+pub enum HorizontalFrom {
     Margin,
     Page,
     Column,
@@ -204,7 +202,7 @@ pub(crate) enum HorizontalFrom {
 
 /// Vertical reference of a floating object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerticalFrom {
+pub enum VerticalFrom {
     Margin,
     Page,
     Paragraph,
@@ -213,7 +211,7 @@ pub(crate) enum VerticalFrom {
 
 /// Text wrapping around a floating object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wrap {
+pub enum Wrap {
     None,
     Square,
     Tight,
@@ -223,93 +221,93 @@ pub(crate) enum Wrap {
 
 /// Picture bytes shared by every placement.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ImageData {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) kind: ImageKind,
+pub struct ImageData {
+    pub bytes: Vec<u8>,
+    pub kind: ImageKind,
 }
 
 /// Character formatting. `None` leaves a property to the style hierarchy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RunProps {
+pub struct RunProps {
     /// Character style identifier (an index into [`Document::styles`]).
-    pub(crate) style: Option<usize>,
-    pub(crate) bold: Option<bool>,
-    pub(crate) bold_cs: Option<bool>,
-    pub(crate) italic: Option<bool>,
-    pub(crate) italic_cs: Option<bool>,
-    pub(crate) underline: Option<Underline>,
-    pub(crate) underline_color: Option<RGBColor>,
-    pub(crate) strike: Option<bool>,
-    pub(crate) double_strike: Option<bool>,
-    pub(crate) caps: Option<bool>,
-    pub(crate) small_caps: Option<bool>,
-    pub(crate) hidden: Option<bool>,
-    pub(crate) outline: Option<bool>,
-    pub(crate) shadow: Option<bool>,
-    pub(crate) emboss: Option<bool>,
-    pub(crate) imprint: Option<bool>,
-    pub(crate) no_proof: Option<bool>,
-    pub(crate) vertical: Option<VerticalAlign>,
+    pub style: Option<usize>,
+    pub bold: Option<bool>,
+    pub bold_cs: Option<bool>,
+    pub italic: Option<bool>,
+    pub italic_cs: Option<bool>,
+    pub underline: Option<Underline>,
+    pub underline_color: Option<RGBColor>,
+    pub strike: Option<bool>,
+    pub double_strike: Option<bool>,
+    pub caps: Option<bool>,
+    pub small_caps: Option<bool>,
+    pub hidden: Option<bool>,
+    pub outline: Option<bool>,
+    pub shadow: Option<bool>,
+    pub emboss: Option<bool>,
+    pub imprint: Option<bool>,
+    pub no_proof: Option<bool>,
+    pub vertical: Option<VerticalAlign>,
     /// Baseline offset in half-points.
-    pub(crate) position: Option<i16>,
+    pub position: Option<i16>,
     /// Size in half-points.
-    pub(crate) size: Option<u16>,
-    pub(crate) size_cs: Option<u16>,
-    pub(crate) fonts: Fonts,
+    pub size: Option<u16>,
+    pub size_cs: Option<u16>,
+    pub fonts: Fonts,
     /// `Some(None)` is automatic colour.
-    pub(crate) color: Option<Option<RGBColor>>,
-    pub(crate) highlight: Option<Highlight>,
-    pub(crate) shading: Option<Shading>,
-    pub(crate) border: Option<Border>,
+    pub color: Option<Option<RGBColor>>,
+    pub highlight: Option<Highlight>,
+    pub shading: Option<Shading>,
+    pub border: Option<Border>,
     /// Character spacing in twips.
-    pub(crate) spacing: Option<i16>,
+    pub spacing: Option<i16>,
     /// Minimum kerning size in half-points.
-    pub(crate) kerning: Option<u16>,
+    pub kerning: Option<u16>,
     /// Horizontal scale in percent.
-    pub(crate) scale: Option<u16>,
-    pub(crate) language: Languages,
-    pub(crate) right_to_left: Option<bool>,
-    pub(crate) complex_script: Option<bool>,
-    pub(crate) emphasis: Option<Emphasis>,
-    pub(crate) special_vanish: Option<bool>,
+    pub scale: Option<u16>,
+    pub language: Languages,
+    pub right_to_left: Option<bool>,
+    pub complex_script: Option<bool>,
+    pub emphasis: Option<Emphasis>,
+    pub special_vanish: Option<bool>,
     /// A tracked insertion or deletion of the run's content.
-    pub(crate) revision: Option<Revision>,
+    pub revision: Option<Revision>,
 }
 
 /// A tracked change of run content.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Revision {
-    pub(crate) kind: RevisionKind,
-    pub(crate) author: String,
-    pub(crate) date: Option<CommentDate>,
+pub struct Revision {
+    pub kind: RevisionKind,
+    pub author: String,
+    pub date: Option<CommentDate>,
 }
 
 /// Inserted or deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RevisionKind {
+pub enum RevisionKind {
     Inserted,
     Deleted,
 }
 
 /// Font slots of a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Fonts {
-    pub(crate) ascii: Option<String>,
-    pub(crate) high_ansi: Option<String>,
-    pub(crate) east_asia: Option<String>,
-    pub(crate) complex_script: Option<String>,
-    pub(crate) hint: Option<FontHint>,
+pub struct Fonts {
+    pub ascii: Option<String>,
+    pub high_ansi: Option<String>,
+    pub east_asia: Option<String>,
+    pub complex_script: Option<String>,
+    pub hint: Option<FontHint>,
 }
 
 impl Fonts {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 }
 
 /// Which font slot ambiguous characters use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FontHint {
+pub enum FontHint {
     Default,
     EastAsia,
     ComplexScript,
@@ -317,21 +315,21 @@ pub(crate) enum FontHint {
 
 /// Language identifiers (Windows LCIDs) of a run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Languages {
-    pub(crate) latin: Option<u16>,
-    pub(crate) east_asia: Option<u16>,
-    pub(crate) bidi: Option<u16>,
+pub struct Languages {
+    pub latin: Option<u16>,
+    pub east_asia: Option<u16>,
+    pub bidi: Option<u16>,
 }
 
 impl Languages {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self == Self::default()
     }
 }
 
 /// Underline kinds both formats share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Underline {
+pub enum Underline {
     None,
     Single,
     Words,
@@ -354,7 +352,7 @@ pub(crate) enum Underline {
 
 /// Superscript or subscript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerticalAlign {
+pub enum VerticalAlign {
     Baseline,
     Superscript,
     Subscript,
@@ -362,7 +360,7 @@ pub(crate) enum VerticalAlign {
 
 /// The sixteen highlight colours both formats share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Highlight {
+pub enum Highlight {
     None,
     Black,
     Blue,
@@ -384,7 +382,7 @@ pub(crate) enum Highlight {
 
 /// East Asian emphasis marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Emphasis {
+pub enum Emphasis {
     None,
     Dot,
     Comma,
@@ -394,54 +392,54 @@ pub(crate) enum Emphasis {
 
 /// Paragraph formatting. `None` leaves a property to the style hierarchy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct ParaProps {
+pub struct ParaProps {
     /// Paragraph style (an index into [`Document::styles`]).
-    pub(crate) style: Option<usize>,
-    pub(crate) alignment: Option<Alignment>,
+    pub style: Option<usize>,
+    pub alignment: Option<Alignment>,
     /// Indents in twips; a negative first-line indent is a hanging indent.
-    pub(crate) indent_left: Option<i32>,
-    pub(crate) indent_right: Option<i32>,
-    pub(crate) indent_first_line: Option<i32>,
+    pub indent_left: Option<i32>,
+    pub indent_right: Option<i32>,
+    pub indent_first_line: Option<i32>,
     /// Indents in hundredths of a character.
-    pub(crate) indent_left_chars: Option<i32>,
-    pub(crate) indent_right_chars: Option<i32>,
-    pub(crate) indent_first_line_chars: Option<i32>,
+    pub indent_left_chars: Option<i32>,
+    pub indent_right_chars: Option<i32>,
+    pub indent_first_line_chars: Option<i32>,
     /// Spacing in twips.
-    pub(crate) space_before: Option<u16>,
-    pub(crate) space_after: Option<u16>,
+    pub space_before: Option<u16>,
+    pub space_after: Option<u16>,
     /// Spacing in hundredths of a line.
-    pub(crate) space_before_lines: Option<i16>,
-    pub(crate) space_after_lines: Option<i16>,
-    pub(crate) space_before_auto: Option<bool>,
-    pub(crate) space_after_auto: Option<bool>,
-    pub(crate) line_spacing: Option<LineSpacing>,
-    pub(crate) keep_next: Option<bool>,
-    pub(crate) keep_lines: Option<bool>,
-    pub(crate) page_break_before: Option<bool>,
-    pub(crate) widow_control: Option<bool>,
-    pub(crate) contextual_spacing: Option<bool>,
-    pub(crate) suppress_line_numbers: Option<bool>,
-    pub(crate) suppress_auto_hyphens: Option<bool>,
-    pub(crate) mirror_indents: Option<bool>,
-    pub(crate) bidi: Option<bool>,
-    pub(crate) kinsoku: Option<bool>,
-    pub(crate) word_wrap: Option<bool>,
-    pub(crate) overflow_punctuation: Option<bool>,
-    pub(crate) top_line_punctuation: Option<bool>,
-    pub(crate) auto_space_east_asian_latin: Option<bool>,
-    pub(crate) auto_space_east_asian_numbers: Option<bool>,
+    pub space_before_lines: Option<i16>,
+    pub space_after_lines: Option<i16>,
+    pub space_before_auto: Option<bool>,
+    pub space_after_auto: Option<bool>,
+    pub line_spacing: Option<LineSpacing>,
+    pub keep_next: Option<bool>,
+    pub keep_lines: Option<bool>,
+    pub page_break_before: Option<bool>,
+    pub widow_control: Option<bool>,
+    pub contextual_spacing: Option<bool>,
+    pub suppress_line_numbers: Option<bool>,
+    pub suppress_auto_hyphens: Option<bool>,
+    pub mirror_indents: Option<bool>,
+    pub bidi: Option<bool>,
+    pub kinsoku: Option<bool>,
+    pub word_wrap: Option<bool>,
+    pub overflow_punctuation: Option<bool>,
+    pub top_line_punctuation: Option<bool>,
+    pub auto_space_east_asian_latin: Option<bool>,
+    pub auto_space_east_asian_numbers: Option<bool>,
     /// Outline level 0 through 8.
-    pub(crate) outline_level: Option<u8>,
+    pub outline_level: Option<u8>,
     /// Tab stops; `None` leaves them to the style.
-    pub(crate) tabs: Vec<TabStop>,
-    pub(crate) borders: ParagraphBorders,
-    pub(crate) shading: Option<Shading>,
-    pub(crate) numbering: Option<NumberingRef>,
+    pub tabs: Vec<TabStop>,
+    pub borders: ParagraphBorders,
+    pub shading: Option<Shading>,
+    pub numbering: Option<NumberingRef>,
 }
 
 /// Paragraph alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Alignment {
+pub enum Alignment {
     Left,
     Center,
     Right,
@@ -455,7 +453,7 @@ pub(crate) enum Alignment {
 
 /// Line spacing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LineSpacing {
+pub enum LineSpacing {
     /// A multiple of single spacing, in 240ths of a line.
     Auto(u16),
     /// At least this many twips.
@@ -466,16 +464,16 @@ pub(crate) enum LineSpacing {
 
 /// A tab stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TabStop {
+pub struct TabStop {
     /// Position in twips.
-    pub(crate) position: i32,
-    pub(crate) alignment: TabAlignment,
-    pub(crate) leader: TabLeader,
+    pub position: i32,
+    pub alignment: TabAlignment,
+    pub leader: TabLeader,
 }
 
 /// Tab alignment; `Clear` removes an inherited stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabAlignment {
+pub enum TabAlignment {
     Left,
     Center,
     Right,
@@ -486,7 +484,7 @@ pub(crate) enum TabAlignment {
 
 /// Tab leader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabLeader {
+pub enum TabLeader {
     None,
     Dot,
     Hyphen,
@@ -497,37 +495,37 @@ pub(crate) enum TabLeader {
 
 /// Paragraph borders.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ParagraphBorders {
-    pub(crate) top: Option<Border>,
-    pub(crate) left: Option<Border>,
-    pub(crate) bottom: Option<Border>,
-    pub(crate) right: Option<Border>,
-    pub(crate) between: Option<Border>,
-    pub(crate) bar: Option<Border>,
+pub struct ParagraphBorders {
+    pub top: Option<Border>,
+    pub left: Option<Border>,
+    pub bottom: Option<Border>,
+    pub right: Option<Border>,
+    pub between: Option<Border>,
+    pub bar: Option<Border>,
 }
 
 impl ParagraphBorders {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self == Self::default()
     }
 }
 
 /// A border line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Border {
-    pub(crate) style: BorderStyle,
+pub struct Border {
+    pub style: BorderStyle,
     /// Width in eighths of a point.
-    pub(crate) width: u8,
+    pub width: u8,
     /// Space from the text in points.
-    pub(crate) space: u8,
+    pub space: u8,
     /// `None` is automatic colour.
-    pub(crate) color: Option<RGBColor>,
-    pub(crate) shadow: bool,
+    pub color: Option<RGBColor>,
+    pub shadow: bool,
 }
 
 /// Border line styles both formats share; the DOC `brcType` numbering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BorderStyle {
+pub enum BorderStyle {
     None,
     Single,
     Thick,
@@ -559,58 +557,58 @@ pub(crate) enum BorderStyle {
 
 /// Background shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Shading {
+pub struct Shading {
     /// Pattern colour; `None` is automatic.
-    pub(crate) color: Option<RGBColor>,
+    pub color: Option<RGBColor>,
     /// Fill colour; `None` is automatic (no fill).
-    pub(crate) fill: Option<RGBColor>,
-    pub(crate) pattern: ShadingPattern,
+    pub fill: Option<RGBColor>,
+    pub pattern: ShadingPattern,
 }
 
 /// A shading pattern by its DOC `ipat` code (0 clear, 1 solid, 2..=13 and
 /// 35..=62 percentages, 14..=25 stripes and crosses). The OOXML `ST_Shd`
 /// vocabulary names the same codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ShadingPattern(pub(crate) u8);
+pub struct ShadingPattern(pub u8);
 
 /// A paragraph's list membership.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NumberingRef {
+pub struct NumberingRef {
     /// Index into [`Numbering::instances`]; `None` removes inherited
     /// numbering.
-    pub(crate) instance: Option<usize>,
-    pub(crate) level: u8,
+    pub instance: Option<usize>,
+    pub level: u8,
 }
 
 /// A table.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Table {
-    pub(crate) props: TableProps,
+pub struct Table {
+    pub props: TableProps,
     /// Grid column widths in twips.
-    pub(crate) grid: Vec<i32>,
-    pub(crate) rows: Vec<Row>,
+    pub grid: Vec<i32>,
+    pub rows: Vec<Row>,
 }
 
 /// Table-level formatting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct TableProps {
-    pub(crate) style: Option<usize>,
-    pub(crate) width: Option<Width>,
-    pub(crate) alignment: Option<TableAlignment>,
+pub struct TableProps {
+    pub style: Option<usize>,
+    pub width: Option<Width>,
+    pub alignment: Option<TableAlignment>,
     /// Indent from the leading margin in twips.
-    pub(crate) indent: Option<i32>,
-    pub(crate) borders: TableBorders,
+    pub indent: Option<i32>,
+    pub borders: TableBorders,
     /// Default cell margins in twips.
-    pub(crate) cell_margins: CellMargins,
-    pub(crate) cell_spacing: Option<i32>,
-    pub(crate) fixed_layout: bool,
-    pub(crate) bidi_visual: bool,
-    pub(crate) shading: Option<Shading>,
+    pub cell_margins: CellMargins,
+    pub cell_spacing: Option<i32>,
+    pub fixed_layout: bool,
+    pub bidi_visual: bool,
+    pub shading: Option<Shading>,
 }
 
 /// A preferred width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Width {
+pub enum Width {
     Auto,
     /// Twips.
     Twips(i32),
@@ -620,7 +618,7 @@ pub(crate) enum Width {
 
 /// Table alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableAlignment {
+pub enum TableAlignment {
     Left,
     Center,
     Right,
@@ -628,92 +626,92 @@ pub(crate) enum TableAlignment {
 
 /// Table or cell borders.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct TableBorders {
-    pub(crate) top: Option<Border>,
-    pub(crate) left: Option<Border>,
-    pub(crate) bottom: Option<Border>,
-    pub(crate) right: Option<Border>,
-    pub(crate) inside_horizontal: Option<Border>,
-    pub(crate) inside_vertical: Option<Border>,
+pub struct TableBorders {
+    pub top: Option<Border>,
+    pub left: Option<Border>,
+    pub bottom: Option<Border>,
+    pub right: Option<Border>,
+    pub inside_horizontal: Option<Border>,
+    pub inside_vertical: Option<Border>,
 }
 
 impl TableBorders {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self == Self::default()
     }
 }
 
 /// Cell margins in twips.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct CellMargins {
-    pub(crate) top: Option<i32>,
-    pub(crate) left: Option<i32>,
-    pub(crate) bottom: Option<i32>,
-    pub(crate) right: Option<i32>,
+pub struct CellMargins {
+    pub top: Option<i32>,
+    pub left: Option<i32>,
+    pub bottom: Option<i32>,
+    pub right: Option<i32>,
 }
 
 impl CellMargins {
-    pub(crate) fn is_empty(self) -> bool {
+    pub fn is_empty(self) -> bool {
         self == Self::default()
     }
 }
 
 /// A table row.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Row {
-    pub(crate) props: RowProps,
-    pub(crate) cells: Vec<Cell>,
+pub struct Row {
+    pub props: RowProps,
+    pub cells: Vec<Cell>,
 }
 
 /// Row-level formatting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RowProps {
-    pub(crate) height: Option<RowHeight>,
-    pub(crate) header: bool,
-    pub(crate) cant_split: bool,
+pub struct RowProps {
+    pub height: Option<RowHeight>,
+    pub header: bool,
+    pub cant_split: bool,
 }
 
 /// A row height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowHeight {
+pub enum RowHeight {
     AtLeast(u16),
     Exact(u16),
 }
 
 /// A table cell.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Cell {
-    pub(crate) props: CellProps,
-    pub(crate) blocks: Vec<Block>,
+pub struct Cell {
+    pub props: CellProps,
+    pub blocks: Vec<Block>,
 }
 
 /// Cell-level formatting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct CellProps {
+pub struct CellProps {
     /// Width in twips.
-    pub(crate) width: Option<i32>,
+    pub width: Option<i32>,
     /// Grid columns spanned (1 when unset).
-    pub(crate) grid_span: u16,
-    pub(crate) vertical_merge: Option<VerticalMerge>,
-    pub(crate) borders: TableBorders,
-    pub(crate) shading: Option<Shading>,
-    pub(crate) vertical_align: Option<CellVerticalAlign>,
-    pub(crate) margins: CellMargins,
-    pub(crate) no_wrap: bool,
-    pub(crate) fit_text: bool,
-    pub(crate) text_direction: Option<CellTextDirection>,
+    pub grid_span: u16,
+    pub vertical_merge: Option<VerticalMerge>,
+    pub borders: TableBorders,
+    pub shading: Option<Shading>,
+    pub vertical_align: Option<CellVerticalAlign>,
+    pub margins: CellMargins,
+    pub no_wrap: bool,
+    pub fit_text: bool,
+    pub text_direction: Option<CellTextDirection>,
 }
 
 /// Vertical merge state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VerticalMerge {
+pub enum VerticalMerge {
     Restart,
     Continue,
 }
 
 /// Vertical cell alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellVerticalAlign {
+pub enum CellVerticalAlign {
     Top,
     Center,
     Bottom,
@@ -721,7 +719,7 @@ pub(crate) enum CellVerticalAlign {
 
 /// Cell text flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellTextDirection {
+pub enum CellTextDirection {
     LeftToRightTopToBottom,
     TopToBottomRightToLeft,
     BottomToTopLeftToRight,
@@ -732,34 +730,34 @@ pub(crate) enum CellTextDirection {
 
 /// A named style.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Style {
+pub struct Style {
     /// The OOXML style identifier, unique in the document.
-    pub(crate) id: String,
+    pub id: String,
     /// The display name.
-    pub(crate) name: String,
-    pub(crate) kind: StyleKind,
+    pub name: String,
+    pub kind: StyleKind,
     /// Parent style (index into [`Document::styles`]).
-    pub(crate) based_on: Option<usize>,
+    pub based_on: Option<usize>,
     /// Style of the following paragraph.
-    pub(crate) next: Option<usize>,
-    pub(crate) linked: Option<usize>,
+    pub next: Option<usize>,
+    pub linked: Option<usize>,
     /// The built-in identity, when the style is one of Word's.
-    pub(crate) builtin: Option<BuiltinStyle>,
-    pub(crate) is_default: bool,
-    pub(crate) hidden: bool,
-    pub(crate) semi_hidden: bool,
-    pub(crate) unhide_when_used: bool,
-    pub(crate) quick_format: bool,
-    pub(crate) locked: bool,
-    pub(crate) priority: Option<u16>,
-    pub(crate) run: RunProps,
-    pub(crate) paragraph: ParaProps,
-    pub(crate) table: Option<TableProps>,
+    pub builtin: Option<BuiltinStyle>,
+    pub is_default: bool,
+    pub hidden: bool,
+    pub semi_hidden: bool,
+    pub unhide_when_used: bool,
+    pub quick_format: bool,
+    pub locked: bool,
+    pub priority: Option<u16>,
+    pub run: RunProps,
+    pub paragraph: ParaProps,
+    pub table: Option<TableProps>,
 }
 
 /// Style kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StyleKind {
+pub enum StyleKind {
     Paragraph,
     Character,
     Table,
@@ -768,7 +766,7 @@ pub(crate) enum StyleKind {
 
 /// Word's built-in styles that have a fixed identity in both formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuiltinStyle {
+pub enum BuiltinStyle {
     Normal,
     /// Heading 1 through 9.
     Heading(u8),
@@ -781,25 +779,25 @@ pub(crate) enum BuiltinStyle {
 
 /// Lists: definitions and the instances paragraphs refer to.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Numbering {
-    pub(crate) definitions: Vec<ListDefinition>,
-    pub(crate) instances: Vec<ListInstance>,
+pub struct Numbering {
+    pub definitions: Vec<ListDefinition>,
+    pub instances: Vec<ListInstance>,
 }
 
 /// A list definition (DOCX `abstractNum`, DOC `LSTF` with its levels).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ListDefinition {
+pub struct ListDefinition {
     /// A unique 32-bit identifier (DOC `lsid`, DOCX `nsid`).
-    pub(crate) id: u32,
-    pub(crate) template: Option<u32>,
-    pub(crate) kind: ListKind,
-    pub(crate) levels: Vec<ListLevel>,
-    pub(crate) name: Option<String>,
+    pub id: u32,
+    pub template: Option<u32>,
+    pub kind: ListKind,
+    pub levels: Vec<ListLevel>,
+    pub name: Option<String>,
 }
 
 /// How many levels a list uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ListKind {
+pub enum ListKind {
     Single,
     Multi,
     HybridMulti,
@@ -807,25 +805,25 @@ pub(crate) enum ListKind {
 
 /// One list level.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ListLevel {
-    pub(crate) start: u32,
-    pub(crate) format: NumberFormat,
+pub struct ListLevel {
+    pub start: u32,
+    pub format: NumberFormat,
     /// The level text, with level placeholders as [`LevelText::Level`].
-    pub(crate) text: Vec<LevelText>,
-    pub(crate) alignment: LevelAlignment,
-    pub(crate) suffix: LevelSuffix,
+    pub text: Vec<LevelText>,
+    pub alignment: LevelAlignment,
+    pub suffix: LevelSuffix,
     /// Restart after a higher level; `None` uses the default (restart after
     /// any higher level), `Some(0)` never restarts.
-    pub(crate) restart_after: Option<u8>,
-    pub(crate) legal: bool,
-    pub(crate) style: Option<usize>,
-    pub(crate) paragraph: ParaProps,
-    pub(crate) run: RunProps,
+    pub restart_after: Option<u8>,
+    pub legal: bool,
+    pub style: Option<usize>,
+    pub paragraph: ParaProps,
+    pub run: RunProps,
 }
 
 /// One piece of a level's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LevelText {
+pub enum LevelText {
     Literal(String),
     /// The number of level 0 through 8.
     Level(u8),
@@ -834,15 +832,15 @@ pub(crate) enum LevelText {
 /// A number format by its DOC `nfc` code; the OOXML `ST_NumberFormat`
 /// vocabulary names the same codes (23 is a bullet, 255 no number).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NumberFormat(pub(crate) u8);
+pub struct NumberFormat(pub u8);
 
 impl NumberFormat {
-    pub(crate) const DECIMAL: Self = Self(0);
+    pub const DECIMAL: Self = Self(0);
 }
 
 /// Number alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LevelAlignment {
+pub enum LevelAlignment {
     Left,
     Center,
     Right,
@@ -850,7 +848,7 @@ pub(crate) enum LevelAlignment {
 
 /// What follows the number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LevelSuffix {
+pub enum LevelSuffix {
     Tab,
     Space,
     Nothing,
@@ -858,47 +856,47 @@ pub(crate) enum LevelSuffix {
 
 /// A list instance (DOCX `num`, DOC `LFO`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ListInstance {
+pub struct ListInstance {
     /// Index into [`Numbering::definitions`].
-    pub(crate) definition: usize,
+    pub definition: usize,
     /// Start overrides per level.
-    pub(crate) start_overrides: Vec<(u8, u32)>,
+    pub start_overrides: Vec<(u8, u32)>,
 }
 
 /// A section.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Section {
+pub struct Section {
     /// The number of body blocks before the end of this section.
-    pub(crate) end: usize,
-    pub(crate) props: SectionProps,
-    pub(crate) headers: HeaderFooterSet,
-    pub(crate) footers: HeaderFooterSet,
+    pub end: usize,
+    pub props: SectionProps,
+    pub headers: HeaderFooterSet,
+    pub footers: HeaderFooterSet,
 }
 
 /// Page setup and layout of a section.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SectionProps {
-    pub(crate) start: SectionStart,
-    pub(crate) page_width: u32,
-    pub(crate) page_height: u32,
-    pub(crate) landscape: bool,
-    pub(crate) margin_top: i32,
-    pub(crate) margin_bottom: i32,
-    pub(crate) margin_left: u32,
-    pub(crate) margin_right: u32,
-    pub(crate) gutter: u32,
-    pub(crate) header_distance: u32,
-    pub(crate) footer_distance: u32,
-    pub(crate) columns: Columns,
-    pub(crate) title_page: bool,
-    pub(crate) vertical_align: SectionVerticalAlign,
-    pub(crate) right_to_left: bool,
-    pub(crate) page_number_start: Option<u32>,
-    pub(crate) page_number_format: Option<NumberFormat>,
-    pub(crate) line_numbering: Option<LineNumbering>,
-    pub(crate) text_direction: Option<CellTextDirection>,
+pub struct SectionProps {
+    pub start: SectionStart,
+    pub page_width: u32,
+    pub page_height: u32,
+    pub landscape: bool,
+    pub margin_top: i32,
+    pub margin_bottom: i32,
+    pub margin_left: u32,
+    pub margin_right: u32,
+    pub gutter: u32,
+    pub header_distance: u32,
+    pub footer_distance: u32,
+    pub columns: Columns,
+    pub title_page: bool,
+    pub vertical_align: SectionVerticalAlign,
+    pub right_to_left: bool,
+    pub page_number_start: Option<u32>,
+    pub page_number_format: Option<NumberFormat>,
+    pub line_numbering: Option<LineNumbering>,
+    pub text_direction: Option<CellTextDirection>,
     /// Document grid line pitch in twips.
-    pub(crate) line_pitch: Option<u32>,
+    pub line_pitch: Option<u32>,
 }
 
 impl Default for SectionProps {
@@ -930,7 +928,7 @@ impl Default for SectionProps {
 
 /// How a section starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SectionStart {
+pub enum SectionStart {
     Continuous,
     NewColumn,
     NewPage,
@@ -940,13 +938,13 @@ pub(crate) enum SectionStart {
 
 /// Section columns.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Columns {
-    pub(crate) count: u16,
+pub struct Columns {
+    pub count: u16,
     /// Space between even columns in twips.
-    pub(crate) space: u32,
-    pub(crate) separator: bool,
+    pub space: u32,
+    pub separator: bool,
     /// Explicit (width, space after) pairs for unequal columns, in twips.
-    pub(crate) explicit: Vec<(u32, u32)>,
+    pub explicit: Vec<(u32, u32)>,
 }
 
 impl Default for Columns {
@@ -962,7 +960,7 @@ impl Default for Columns {
 
 /// Vertical alignment of the page content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SectionVerticalAlign {
+pub enum SectionVerticalAlign {
     Top,
     Center,
     Justify,
@@ -971,16 +969,16 @@ pub(crate) enum SectionVerticalAlign {
 
 /// Line numbering of a section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LineNumbering {
-    pub(crate) count_by: u16,
-    pub(crate) start: u16,
-    pub(crate) distance: u16,
-    pub(crate) restart: LineNumberRestart,
+pub struct LineNumbering {
+    pub count_by: u16,
+    pub start: u16,
+    pub distance: u16,
+    pub restart: LineNumberRestart,
 }
 
 /// When line numbers restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LineNumberRestart {
+pub enum LineNumberRestart {
     EachPage,
     EachSection,
     Continuous,
@@ -989,41 +987,41 @@ pub(crate) enum LineNumberRestart {
 /// The headers or footers of a section. `None` inherits the previous
 /// section's story of the same kind.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct HeaderFooterSet {
-    pub(crate) default: Option<Vec<Block>>,
-    pub(crate) first: Option<Vec<Block>>,
-    pub(crate) even: Option<Vec<Block>>,
+pub struct HeaderFooterSet {
+    pub default: Option<Vec<Block>>,
+    pub first: Option<Vec<Block>>,
+    pub even: Option<Vec<Block>>,
 }
 
 impl HeaderFooterSet {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.default.is_none() && self.first.is_none() && self.even.is_none()
     }
 }
 
 /// A footnote or endnote.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Note {
-    pub(crate) blocks: Vec<Block>,
+pub struct Note {
+    pub blocks: Vec<Block>,
 }
 
 /// A comment.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Comment {
-    pub(crate) author: String,
-    pub(crate) initials: String,
-    pub(crate) date: Option<CommentDate>,
-    pub(crate) blocks: Vec<Block>,
+pub struct Comment {
+    pub author: String,
+    pub initials: String,
+    pub date: Option<CommentDate>,
+    pub blocks: Vec<Block>,
 }
 
 /// A comment timestamp to the minute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommentDate {
-    pub(crate) year: u16,
-    pub(crate) month: u8,
-    pub(crate) day: u8,
-    pub(crate) hour: u8,
-    pub(crate) minute: u8,
+pub struct CommentDate {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
 }
 
 /// Keeps each field of `$value` that differs from `$base`.
@@ -1040,7 +1038,7 @@ macro_rules! keep_differing {
 impl RunProps {
     /// The properties of `self` that differ from `base`: what a run states
     /// on top of the formatting it inherits.
-    pub(crate) fn minus(&self, base: &Self) -> Self {
+    pub fn minus(&self, base: &Self) -> Self {
         let mut out = Self {
             style: self.style,
             revision: self.revision.clone(),
@@ -1061,7 +1059,7 @@ impl RunProps {
 
 impl ParaProps {
     /// The properties of `self` that differ from `base`.
-    pub(crate) fn minus(&self, base: &Self) -> Self {
+    pub fn minus(&self, base: &Self) -> Self {
         let mut out = Self {
             style: self.style,
             ..Self::default()
@@ -1094,4 +1092,29 @@ impl ParaProps {
             top, left, bottom, right, between, bar);
         out
     }
+}
+
+/// The encoding of a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageKind {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+    /// GIF.
+    Gif,
+    /// Windows bitmap.
+    Bmp,
+    /// TIFF.
+    Tiff,
+    /// Enhanced metafile.
+    Emf,
+    /// Windows metafile.
+    Wmf,
+    /// Macintosh PICT, which a DOCX package cannot hold.
+    Pict,
+    /// SVG.
+    Svg,
+    /// Anything else.
+    Other,
 }

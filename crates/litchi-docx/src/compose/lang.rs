@@ -143,7 +143,7 @@ const TABLE: &[(u16, &str)] = &[
 ];
 
 /// The BCP 47 tag of `lcid`, if known.
-pub(crate) fn tag(lcid: u16) -> Option<&'static str> {
+pub fn language_tag(lcid: u16) -> Option<&'static str> {
     TABLE
         .iter()
         .find(|(id, _)| *id == lcid)
@@ -152,7 +152,7 @@ pub(crate) fn tag(lcid: u16) -> Option<&'static str> {
 
 /// The LCID of a BCP 47 tag, if known. A bare language (`"en"`) maps to its
 /// primary locale.
-pub(crate) fn lcid(tag: &str) -> Option<u16> {
+pub fn language_id(tag: &str) -> Option<u16> {
     if let Some((id, _)) = TABLE
         .iter()
         .find(|(_, candidate)| candidate.eq_ignore_ascii_case(tag))
@@ -177,9 +177,9 @@ mod tests {
 
     #[test]
     fn maps_both_ways() {
-        assert_eq!(tag(0x0409), Some("en-US"));
-        assert_eq!(lcid("zh-cn"), Some(0x0804));
-        assert_eq!(lcid("fr"), Some(0x040C));
-        assert_eq!(tag(0x7FFF), None);
+        assert_eq!(language_tag(0x0409), Some("en-US"));
+        assert_eq!(language_id("zh-cn"), Some(0x0804));
+        assert_eq!(language_id("fr"), Some(0x040C));
+        assert_eq!(language_tag(0x7FFF), None);
     }
 }

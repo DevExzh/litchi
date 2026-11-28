@@ -6,20 +6,56 @@ mod parts;
 mod props;
 mod xml;
 
-use litchi_core::FileFormat;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 
-use crate::error::{Error, Result};
-use crate::report::{ImageKind, Location, Recorder};
-use crate::shared::image;
-use crate::word::model::Document;
+use crate::Result;
+use crate::compose::model::{Document, ImageKind};
+use crate::compose::notice::{Notice, Place, Recorder};
 
-/// Writes `model` as a DOCX package.
-pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<litchi_docx::Package> {
+/// The most XML attributes one part may hold for the package's own reader
+/// to reopen it.
+pub const MAX_PART_ATTRIBUTES: usize = 250_000;
+
+/// A package built by [`write`], with what it could not hold.
+pub struct Written {
+    /// The package.
+    pub package: crate::Package,
+    /// Constructs written approximately or left out.
+    pub notices: Vec<Notice>,
+}
+
+/// Builds a DOCX package from `model`.
+///
+/// Pictures must already be in an encoding a DOCX package holds; any other
+/// picture is left out with a notice.
+///
+/// # Errors
+///
+/// [`crate::Error::ComposeLimit`] when a part would hold more than
+/// [`MAX_PART_ATTRIBUTES`] attributes, and the package graph's errors.
+pub fn write(model: &Document) -> Result<Written> {
+    let mut recorder = Recorder::default();
+    let package = write_package(model, &mut recorder)?;
+    Ok(Written {
+        package,
+        notices: recorder.notices,
+    })
+}
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Written")
+            .field("notices", &self.notices)
+            .finish_non_exhaustive()
+    }
+}
+
+fn write_package(model: &Document, recorder: &mut Recorder) -> Result<crate::Package> {
     let mut writer = Writer {
         model,
-        recorder,
+        recorder: &mut *recorder,
         parts: Vec::new(),
         media: vec![None; model.images.len()],
         drawing_id: 0,
@@ -28,7 +64,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     };
     writer.write_parts()?;
     let package = writer.assemble()?;
-    let package = litchi_docx::Package::from_opc_package(package).map_err(write_error)?;
+    let package = crate::Package::from_opc_package(package)?;
     let core = core_metadata(&model.metadata);
     let mut unstored = content_metadata(&model.metadata);
     unstored.template = None;
@@ -37,9 +73,9 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     unstored.hyperlink_base = None;
     if core != unstored {
         recorder.degraded(
-            crate::report::Category::Metadata,
-            Location::Document,
-            crate::report::Reason::NotYetSupported,
+            crate::compose::Aspect::Metadata,
+            Place::Document,
+            crate::compose::Cause::NotSupported,
         )?;
     }
     if content_metadata(&model.metadata) == litchi_core::Metadata::default() {
@@ -56,9 +92,9 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
         Ok(commit) => Ok(commit.into_package()),
         Err(_) => {
             recorder.degraded(
-                crate::report::Category::Metadata,
-                Location::Document,
-                crate::report::Reason::NotRepresentable,
+                crate::compose::Aspect::Metadata,
+                Place::Document,
+                crate::compose::Cause::NotRepresentable,
             )?;
             Ok(package)
         },
@@ -102,10 +138,6 @@ fn content_metadata(metadata: &litchi_core::Metadata) -> litchi_core::Metadata {
     rest
 }
 
-fn write_error(error: litchi_docx::Error) -> Error {
-    Error::write(FileFormat::Docx, error)
-}
-
 /// The relationships of one part, with identifiers assigned in order.
 #[derive(Debug, Default)]
 pub(super) struct Rels {
@@ -136,9 +168,9 @@ struct PendingPart {
     rels: Rels,
 }
 
-pub(super) struct Writer<'m, 'r, 'o> {
+pub(super) struct Writer<'m, 'r> {
     pub(super) model: &'m Document,
-    pub(super) recorder: &'r mut Recorder<'o>,
+    pub(super) recorder: &'r mut Recorder,
     parts: Vec<PendingPart>,
     /// The `word/`-relative target of each image, once written; `Some("")`
     /// marks an image that was dropped.
@@ -148,7 +180,7 @@ pub(super) struct Writer<'m, 'r, 'o> {
     footers: usize,
 }
 
-impl Writer<'_, '_, '_> {
+impl Writer<'_, '_> {
     pub(super) fn next_drawing_id(&mut self) -> u32 {
         self.drawing_id += 1;
         self.drawing_id
@@ -156,25 +188,14 @@ impl Writer<'_, '_, '_> {
 
     /// The `word/`-relative target of image `index`, writing it on first
     /// use, or `None` when it cannot be stored.
-    pub(super) fn media(&mut self, index: usize, location: Location) -> Result<Option<String>> {
+    pub(super) fn media(&mut self, index: usize, location: Place) -> Result<Option<String>> {
         if let Some(Some(target)) = self.media.get(index) {
             return Ok((!target.is_empty()).then(|| target.clone()));
         }
         let Some(data) = self.model.images.get(index) else {
             return Ok(None);
         };
-        let prepared = image::prepare(
-            &data.bytes,
-            data.kind,
-            FileFormat::Docx,
-            location,
-            self.recorder,
-        )?;
-        let Some(picture) = prepared else {
-            self.media[index] = Some(String::new());
-            return Ok(None);
-        };
-        let (extension, content_type) = match picture.kind {
+        let (extension, content_type) = match data.kind {
             ImageKind::Png => ("png", ct::PNG),
             ImageKind::Jpeg => ("jpeg", ct::JPEG),
             ImageKind::Gif => ("gif", ct::GIF),
@@ -183,13 +204,21 @@ impl Writer<'_, '_, '_> {
             ImageKind::Emf => ("emf", ct::X_EMF),
             ImageKind::Wmf => ("wmf", ct::X_WMF),
             ImageKind::Svg => ("svg", "image/svg+xml"),
-            ImageKind::Pict | ImageKind::Other => ("bin", "application/octet-stream"),
+            ImageKind::Pict | ImageKind::Other => {
+                self.recorder.dropped(
+                    crate::compose::Aspect::Images,
+                    location,
+                    crate::compose::Cause::NotRepresentable,
+                )?;
+                self.media[index] = Some(String::new());
+                return Ok(None);
+            },
         };
         let target = format!("media/image{}.{extension}", index + 1);
         self.parts.push(PendingPart {
             name: format!("/word/{target}"),
             content_type: content_type.to_owned(),
-            blob: picture.bytes.into_owned(),
+            blob: data.bytes.clone(),
             rels: Rels::default(),
         });
         self.media[index] = Some(target.clone());
@@ -205,16 +234,22 @@ impl Writer<'_, '_, '_> {
         });
     }
 
-    fn assemble(self) -> Result<OpcPackage> {
+    fn assemble(&mut self) -> Result<OpcPackage> {
         let mut opc = OpcPackage::new();
         opc.relate_to("word/document.xml", rt::OFFICE_DOCUMENT);
-        for part in self.parts {
-            let name = PackURI::new(&part.name).map_err(|error| {
-                Error::write(
-                    FileFormat::Docx,
-                    litchi_docx::Error::InvalidUri(error.to_string()),
-                )
-            })?;
+        for part in std::mem::take(&mut self.parts) {
+            if part.name.ends_with(".xml") {
+                let attributes = count_attributes(&part.blob);
+                if attributes > MAX_PART_ATTRIBUTES {
+                    return Err(crate::Error::ComposeLimit {
+                        part: part.name,
+                        actual: attributes,
+                        maximum: MAX_PART_ATTRIBUTES,
+                    });
+                }
+            }
+            let name = PackURI::new(&part.name)
+                .map_err(|error| crate::Error::InvalidUri(error.to_string()))?;
             let mut blob_part = BlobPart::new(name, part.content_type, part.blob);
             for (id, reltype, target, external) in part.rels.entries {
                 blob_part
@@ -225,4 +260,10 @@ impl Writer<'_, '_, '_> {
         }
         Ok(opc)
     }
+}
+
+/// The number of attributes in an XML part written by this module, which
+/// quotes every value with `"` and escapes `"` inside values.
+fn count_attributes(xml: &[u8]) -> usize {
+    xml.windows(2).filter(|pair| pair == b"=\"").count()
 }

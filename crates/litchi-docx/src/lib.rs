@@ -18,6 +18,7 @@ pub mod builder;
 pub mod chart;
 pub mod color;
 pub mod comment;
+pub mod compose;
 pub mod content_control;
 pub mod custom_xml;
 pub mod document;

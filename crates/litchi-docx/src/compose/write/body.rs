@@ -3,30 +3,30 @@
 use super::props::{self, Context};
 use super::xml::Xml;
 use super::{Rels, Writer};
-use crate::error::Result;
-use crate::report::{Category, Location, Story};
-use crate::word::model::{
+use crate::Result;
+use crate::compose::model::{
     Block, BreakKind, Floating, HorizontalFrom, Inline, NoteKind, Paragraph, Picture, RevisionKind,
     RunProps, Table, VerticalFrom, Wrap,
 };
+use crate::compose::notice::{Place, StoryKind};
 
 /// Writes the blocks of one story part.
-pub(super) struct StoryWriter<'w, 'm, 'r, 'o> {
-    pub(super) writer: &'w mut Writer<'m, 'r, 'o>,
+pub(super) struct StoryWriter<'w, 'm, 'r> {
+    pub(super) writer: &'w mut Writer<'m, 'r>,
     pub(super) rels: &'w mut Rels,
-    pub(super) story: Story,
+    pub(super) story: StoryKind,
     pub(super) paragraphs: usize,
 }
 
-impl<'o> StoryWriter<'_, '_, '_, 'o> {
-    fn location(&self) -> Location {
-        Location::Paragraph {
+impl StoryWriter<'_, '_, '_> {
+    fn location(&self) -> Place {
+        Place::Paragraph {
             story: self.story,
             index: self.paragraphs,
         }
     }
 
-    fn context(&mut self) -> Context<'_, 'o> {
+    fn context(&mut self) -> Context<'_> {
         let location = self.location();
         Context {
             styles: &self.writer.model.styles,
@@ -77,7 +77,7 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
     ) -> Result<()> {
         xml.open("w:p", &[]);
         let default_style = self.writer.model.styles.iter().position(|style| {
-            style.kind == crate::word::model::StyleKind::Paragraph && style.is_default
+            style.kind == crate::compose::model::StyleKind::Paragraph && style.is_default
         });
         let mut paragraph_props = std::borrow::Cow::Borrowed(&paragraph.props);
         if paragraph.props.style.is_some() && paragraph.props.style == default_style {
@@ -117,7 +117,6 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
                 attributes.push(("w:date", date.as_str()));
             }
             xml.open(element, &attributes);
-            self.writer.recorder.converted(Category::TrackedChanges, 1);
         }
         xml.open("w:r", &[]);
         let mut context = self.context();
@@ -255,7 +254,7 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
     }
 
     fn picture(&mut self, xml: &mut Xml, picture: &Picture) -> Result<()> {
-        let location = Location::Image {
+        let location = Place::Image {
             index: picture.image,
         };
         let Some(target) = self.writer.media(picture.image, location)? else {
@@ -387,7 +386,6 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
             xml.close("w:tr");
         }
         xml.close("w:tbl");
-        self.writer.recorder.converted(Category::Tables, 1);
         Ok(())
     }
 }

@@ -27,6 +27,7 @@ use litchi_doc::writer::{
 use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
 use crate::shared::image;
+use crate::word::bridge;
 use crate::word::model::{
     Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
     LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionStart,
@@ -401,7 +402,7 @@ impl Writer<'_, '_, '_> {
         };
         let prepared = image::prepare(
             &data.bytes,
-            data.kind,
+            bridge::report_kind(data.kind),
             FileFormat::Doc,
             location,
             self.recorder,
