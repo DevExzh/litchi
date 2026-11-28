@@ -108,10 +108,9 @@ impl Family {
 /// which its content hides until it is unlocked.
 ///
 /// Tier 1 and tier 2 variants (DOCX, XLSX, PPTX, XLSB, DOC, XLS, PPT) retain
-/// the leaf's editable owner. RTF retains its native package and supports
-/// paragraph text, insertion and paragraph-ordering writes. ODS retains its
-/// leaf package and supports cell, sheet, row, named-range, annotation and
-/// metadata writes; ODT and ODP remain read-only for now.
+/// the leaf's editable owner. RTF, ODS, ODT (with OTH and ODM) and ODP
+/// retain their leaf packages and write through the leaf's transactions;
+/// flat `.fods` spreadsheets and `.fodp` presentations are read-only.
 /// The Apple iWork variants (`Pages`, `Keynote`, `Numbers`)
 /// retain the leaf `Package` and write through its focused transactions;
 /// an iWork package directory opens as its single-file form and saves back

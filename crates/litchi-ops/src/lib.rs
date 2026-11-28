@@ -57,9 +57,11 @@
 //!
 //! - Documents (DOC, DOCX, RTF, ODT) convert paragraph by paragraph and
 //!   table by table, in document order; DOCX adds hyperlinks, embedded
-//!   images, footnotes and endnotes from its package.
-//! - Presentations (PPT, PPTX, ODP) convert to one `# Slide N` section per
-//!   slide, separated by thematic breaks.
+//!   images, footnotes and endnotes from its package. A Pages document
+//!   converts its body paragraphs and refuses body tables, which the
+//!   paragraph text does not place.
+//! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
+//!   section per slide, separated by thematic breaks.
 //! - Workbooks are refused with [`Code::UnsupportedCapability`].
 //! - A [`File::Locked`] is refused with [`Code::DocumentProtected`]; a
 //!   [`File::Signed`] converts the file it wraps.
@@ -113,7 +115,6 @@ pub mod error;
 mod file;
 mod find;
 pub mod format;
-mod handler;
 pub mod import;
 mod locked;
 #[cfg(feature = "markdown")]
