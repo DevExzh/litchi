@@ -76,15 +76,34 @@ impl Builder {
             );
             chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
 
-            // 2) Note body text
-            let text = &entry.text;
-            let text_chars = utf16_code_unit_len(text)?;
-            let fc_text_start = text_fc_start + text_stream.text_len() as u32;
-            text_stream.push_utf16le(text, text_chars);
-            let fc_text_end = fc_text_start + text_chars * 2;
-            let body_grpprl =
-                codec::build_chpx_grpprl(&CharacterFormatting::default(), font_builder);
-            chpx_entries.push((fc_text_start, fc_text_end, body_grpprl));
+            // 2) Note body runs. A legacy plain entry remains one default run.
+            let runs = if entry.runs.is_empty() {
+                vec![(entry.text.as_str(), CharacterFormatting::default())]
+            } else {
+                entry
+                    .runs
+                    .iter()
+                    .map(|(text, formatting)| (text.as_str(), formatting.clone()))
+                    .collect()
+            };
+            let text_chars = runs.iter().try_fold(0u32, |total, (text, _)| {
+                total
+                    .checked_add(utf16_code_unit_len(text)?)
+                    .ok_or_else(|| {
+                        WriteError::InvalidData("DOC footnote run CP range overflows".to_string())
+                    })
+            })?;
+            for (text, formatting) in runs {
+                let fc_text_start = text_fc_start + text_stream.text_len() as u32;
+                let run_chars = utf16_code_unit_len(text)?;
+                text_stream.push_utf16le(text, run_chars);
+                let fc_text_end = fc_text_start + run_chars * 2;
+                chpx_entries.push((
+                    fc_text_start,
+                    fc_text_end,
+                    codec::build_chpx_grpprl(&formatting, font_builder),
+                ));
+            }
 
             // 3) Paragraph mark (chEop 0x0D) — extends last CHPX
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());

@@ -36,6 +36,28 @@ pub enum HeaderKind {
     FirstPage,
 }
 
+/// One section-specific header or footer story kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionHeaderFooterKind {
+    OddHeader,
+    EvenHeader,
+    FirstHeader,
+    OddFooter,
+    EvenFooter,
+    FirstFooter,
+}
+
+/// Header/footer paragraphs selected for one main-story section.
+#[derive(Debug, Default)]
+pub(in crate::writer::core) struct SectionHeaderFooter {
+    pub odd_header: Option<Vec<HeaderFooterParagraph>>,
+    pub even_header: Option<Vec<HeaderFooterParagraph>>,
+    pub first_header: Option<Vec<HeaderFooterParagraph>>,
+    pub odd_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub even_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub first_footer: Option<Vec<HeaderFooterParagraph>>,
+}
+
 impl HeaderKind {
     /// The `PlcfHdd` slot holding this header kind's story.
     pub(in crate::writer::core) fn slot(self) -> usize {
@@ -225,6 +247,8 @@ impl HeaderFooterParagraph {
 pub(in crate::writer::core) struct TableCell {
     /// Paragraphs in the cell
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
+    /// Tables nested in this cell, in document order.
+    pub(in crate::writer::core) nested_tables: Vec<WritableTable>,
 }
 
 /// Represents a table row
@@ -274,4 +298,20 @@ pub(in crate::writer::core) enum FloatingAnchorKind {
     Picture(u32),
     /// Index into `Builder::shapes`.
     Shape(u32),
+}
+
+/// One item of a paragraph added with
+/// [`Builder::add_paragraph_items`](super::Builder::add_paragraph_items).
+#[derive(Debug, Clone)]
+pub enum ParagraphItem {
+    /// Text with its character formatting.
+    Text(String, CharacterFormatting),
+    /// An inline picture.
+    Picture(crate::writer::images::Picture, CharacterFormatting),
+    /// A floating picture anchored at this point.
+    FloatingPicture(
+        crate::writer::images::Picture,
+        crate::writer::images::FloatingPosition,
+        CharacterFormatting,
+    ),
 }

@@ -11,6 +11,16 @@
 use super::super::super::package::{Error as PackageError, Result};
 use super::super::tap::TableStyleCondition;
 
+/// The symbol-font character a special character stands for
+/// (`sprmCSymbol`, [MS-DOC] 2.6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CharacterSymbol {
+    /// Font table index of the symbol font.
+    pub font_index: u16,
+    /// The character code in that font.
+    pub character: u16,
+}
+
 /// Character Properties structure.
 ///
 /// Contains formatting information for a run of text.
@@ -19,6 +29,8 @@ use super::super::tap::TableStyleCondition;
 pub struct CharacterProperties {
     /// Bold text
     pub is_bold: Option<bool>,
+    /// The symbol a special character draws (`sprmCSymbol`).
+    pub symbol: Option<CharacterSymbol>,
     /// Italic text
     pub is_italic: Option<bool>,
     /// Underline style

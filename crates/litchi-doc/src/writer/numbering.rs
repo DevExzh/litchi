@@ -3,11 +3,9 @@
 //! Generates list structures (LST, LVL) and format overrides (LFO, LFOLVL).
 
 use super::core::WriteError;
-#[cfg(test)]
-use crate::parts::numbering::ListLevelOverrideMetadata;
 pub use crate::parts::numbering::NumberFormat;
 use crate::parts::numbering::{
-    ListFormatOverrideMetadata, ListLevelMetadata, ListStructureMetadata,
+    ListFormatOverrideMetadata, ListLevelMetadata, ListLevelOverrideMetadata, ListStructureMetadata,
 };
 use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable};
 use std::io::Write;
@@ -478,6 +476,30 @@ impl NumberingWriter {
         self.override_headers.push(Some(header));
         self.override_data.push(Some(body));
         Ok(())
+    }
+
+    /// Add an override containing only per-level start values.
+    pub fn add_override_start_values(
+        &mut self,
+        lfo: ListFormatOverride,
+        overrides: &[(u8, u32)],
+    ) -> Result<(), WriteError> {
+        let levels = overrides
+            .iter()
+            .map(|&(level, start_at)| ListLevelOverride {
+                level,
+                start_at: Some(start_at),
+                format: None,
+            })
+            .collect::<Vec<_>>();
+        let metadata = ListFormatOverrideMetadata {
+            levels: overrides
+                .iter()
+                .map(|_| ListLevelOverrideMetadata::default())
+                .collect(),
+            ..ListFormatOverrideMetadata::default()
+        };
+        self.add_override_with_data(lfo, ListFormatOverrideData { metadata, levels })
     }
 
     /// Set names parallel to `PlfLst.rgLstf` for `LISTNUM` fields.

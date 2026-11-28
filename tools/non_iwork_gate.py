@@ -5,7 +5,7 @@ The workspace deliberately keeps the Apple iWork packages in the same Cargo
 workspace as the Office and ODF packages.  The default ``non-iwork`` lane is
 the explicit non-iWork slice: it derives the package and facade-feature sets
 from Cargo metadata, checks every selected dependency tree, and then runs the
-requested Cargo operation with the 47 ordinary packages plus the safe facade
+requested Cargo operation with the 48 ordinary packages plus the safe facade
 feature closure.  The unified layer (``litchi-ops`` and the ``litchi-cli``
 binary on top of it) reads and writes iWork, so it is excluded from the bulk
 slice like the iWork packages themselves; the facade's safe feature closures
@@ -89,7 +89,7 @@ IWORK_LEAF_PACKAGES = frozenset(
 IWORK_PACKAGE_PREFIX = "litchi-iwa-"
 EXPECTED_IWORK_PACKAGES = 18
 EXPECTED_EXCLUDED_PACKAGES = 21
-EXPECTED_BULK_PACKAGES = 47
+EXPECTED_BULK_PACKAGES = 48
 
 # The unified operations layer depends on the iWork leaves under its
 # `pages`, `keynote` and `numbers` features,
@@ -153,6 +153,7 @@ EXPECTED_BULK_PACKAGE_NAMES = frozenset(
         "litchi-biff",
         "litchi-cfb",
         "litchi-codepage",
+        "litchi-convert",
         "litchi-core",
         "litchi-crypto",
         "litchi-doc",
@@ -206,6 +207,7 @@ EXPECTED_WORKSPACE_PACKAGE_NAMES = frozenset(
         "litchi-cfb",
         "litchi-cli",
         "litchi-codepage",
+        "litchi-convert",
         "litchi-core",
         "litchi-crypto",
         "litchi-doc",
@@ -411,6 +413,7 @@ TEST_SHARDS: Mapping[str, Mapping[str, frozenset[str]]] = {
             {
                 "litchi-cfb",
                 "litchi-codepage",
+                "litchi-convert",
                 "litchi-crypto",
                 "litchi-doc",
                 "litchi-docx",
