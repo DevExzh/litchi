@@ -488,3 +488,25 @@ fn garbage_and_truncated_inputs_fail_cleanly() {
         let _ = convert(&pptx[..cut], FileFormat::Ppt, &Options::new());
     }
 }
+
+#[test]
+fn text_hyperlinks_survive_pptx_to_ppt_and_back() {
+    fn links(bytes: &[u8]) -> usize {
+        let package = litchi_pptx::Package::from_bytes(bytes).unwrap();
+        let deck = litchi_pptx::authoring::read(&package).unwrap();
+        deck.slides
+            .iter()
+            .flat_map(|slide| &slide.shapes)
+            .filter_map(|shape| shape.text.as_ref())
+            .flat_map(|text| &text.paragraphs)
+            .flat_map(|paragraph| &paragraph.runs)
+            .filter(|run| run.props.link.is_some())
+            .count()
+    }
+    let pptx = fixture("powerpoint-navigation-review.pptx");
+    let original = links(&pptx);
+    assert!(original > 0);
+    let ppt = convert_ok(&pptx, FileFormat::Ppt, "navigation-review").output;
+    let back = convert_ok(&ppt, FileFormat::Pptx, "navigation-review back").output;
+    assert_eq!(links(&back), original);
+}

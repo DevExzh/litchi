@@ -992,6 +992,16 @@ impl Builder {
         Ok(())
     }
 
+    /// The click interaction a shape or text range carries for the
+    /// hyperlink `hyperlink_id` from [`Self::add_hyperlink`], for use in
+    /// [`ShapeProperties::interactions`] or a
+    /// [`TextInteraction`](crate::TextInteraction); `None` for an unknown
+    /// identifier.
+    #[must_use]
+    pub fn hyperlink_interaction(&self, hyperlink_id: u32) -> Option<crate::Interaction> {
+        super::super::codec::interaction_for_hyperlink(hyperlink_id, &self.hyperlinks)
+    }
+
     /// Add a table to a slide
     ///
     /// The table is emitted as an `OfficeArt` table group (group shape with

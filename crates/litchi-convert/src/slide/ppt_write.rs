@@ -48,7 +48,6 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
-        links_dropped: 0,
     };
     writer.write()?;
     let Writer { mut builder, .. } = writer;
@@ -63,8 +62,6 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
-    /// Text hyperlinks of the shape being written that were not kept.
-    links_dropped: usize,
 }
 
 /// A transform from a group's child space to slide space.
@@ -559,8 +556,12 @@ impl Writer<'_, '_, '_> {
                 properties.picture_index = Some(id);
                 properties.fill = Some(FillStyle::picture(id));
                 if *crop != super::model::Crop::default() {
-                    self.recorder
-                        .degraded(Category::Images, location, Reason::NotYetSupported)?;
+                    options = options.crop(litchi_ppt::writer::PictureCrop {
+                        left: crop.left,
+                        top: crop.top,
+                        right: crop.right,
+                        bottom: crop.bottom,
+                    });
                 }
                 linear = false;
             },
@@ -591,6 +592,7 @@ impl Writer<'_, '_, '_> {
         if let Some(body) = &shape.text {
             if !body.paragraphs.is_empty() && !body.is_empty() {
                 properties.paragraphs = Some(self.paragraphs(body, location)?);
+                properties.text_interactions = self.text_links(body, location)?;
             }
             options = options.text_layout(text_layout(body));
         }
@@ -948,11 +950,79 @@ impl Writer<'_, '_, '_> {
                 Reason::Approximated,
             )?;
         }
-        if std::mem::take(&mut self.links_dropped) > 0 {
-            self.recorder
-                .dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
-        }
         Ok(paragraphs)
+    }
+
+    /// The hyperlinks of `body` as ranges of its UTF-16 text, whose
+    /// paragraphs the builder joins with a carriage return.
+    fn text_links(
+        &mut self,
+        body: &TextBody,
+        location: Location,
+    ) -> Result<Vec<litchi_ppt::TextInteraction>> {
+        let mut interactions = Vec::new();
+        let mut offset = 0u32;
+        for (index, paragraph) in body.paragraphs.iter().enumerate() {
+            if index > 0 {
+                offset += 1;
+            }
+            for run in &paragraph.runs {
+                let length = if run.line_break {
+                    1
+                } else {
+                    u32::try_from(run.text.encode_utf16().count()).unwrap_or(u32::MAX)
+                };
+                if let Some(link) = &run.props.link {
+                    let interaction = self
+                        .hyperlink(link)
+                        .and_then(|id| self.builder.hyperlink_interaction(id));
+                    let range = litchi_ppt::TextRange::new(offset, offset.saturating_add(length));
+                    match (interaction, range) {
+                        (Some(interaction), Ok(range)) => {
+                            match litchi_ppt::TextInteraction::new(range, interaction) {
+                                Ok(value) => {
+                                    interactions.push(value);
+                                    self.recorder.converted(Category::Hyperlinks, 1);
+                                },
+                                Err(_) => self.recorder.dropped(
+                                    Category::Hyperlinks,
+                                    location,
+                                    Reason::NotRepresentable,
+                                )?,
+                            }
+                        },
+                        _ => self.recorder.dropped(
+                            Category::Hyperlinks,
+                            location,
+                            Reason::NotRepresentable,
+                        )?,
+                    }
+                }
+                offset = offset.saturating_add(length);
+            }
+        }
+        Ok(interactions)
+    }
+
+    /// Registers the hyperlink a link needs; `None` for an action the
+    /// builder's hyperlinks cannot name.
+    fn hyperlink(&mut self, link: &Link) -> Option<u32> {
+        let hyperlink = match link {
+            Link::Url(url) => Hyperlink::url(url.clone()),
+            Link::Slide(index) => Hyperlink::slide(u32::try_from(index + 1).unwrap_or(1)),
+            Link::NextSlide => Hyperlink::next_slide(),
+            Link::PreviousSlide => Hyperlink::prev_slide(),
+            Link::FirstSlide => Hyperlink {
+                target: HyperlinkTarget::FirstSlide,
+                ..Hyperlink::next_slide()
+            },
+            Link::LastSlide => Hyperlink {
+                target: HyperlinkTarget::LastSlide,
+                ..Hyperlink::next_slide()
+            },
+            Link::EndShow => return None,
+        };
+        Some(self.builder.add_hyperlink(hyperlink))
     }
 
     fn run(&mut self, run: &Run, lossy: &mut bool) -> PptTextRun {
@@ -1006,10 +1076,6 @@ impl Writer<'_, '_, '_> {
         }
         if let Some(baseline) = props.baseline {
             converted = converted.baseline_position(i16::try_from(baseline / 1000).unwrap_or(0));
-        }
-        if props.link.is_some() {
-            // Text-range hyperlinks are not written by the builder.
-            self.links_dropped += 1;
         }
         converted
     }

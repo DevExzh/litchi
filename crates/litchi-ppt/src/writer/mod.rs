@@ -108,7 +108,9 @@ pub use hyperlink::{Hyperlink, HyperlinkCollection, HyperlinkTarget};
 pub use notes::{NotesCollection, NotesPage};
 pub use persist::{PersistPtrBuilder, UserEditAtom};
 pub use records::{RecordBuilder, RecordHeader};
-pub use shape_options::{PlaceholderRole, ShapeOptions, TextAnchor, TextInsets, TextLayout};
+pub use shape_options::{
+    PictureCrop, PlaceholderRole, ShapeOptions, TextAnchor, TextInsets, TextLayout,
+};
 pub use shape_style::{FillStyle, LineStyleConfig, ShadowStyle, ShapeColor, ShapeStyle};
 pub use shapes::{Shape, ShapeCollection, ShapeKind};
 pub use slide_timing::SlideTiming;
