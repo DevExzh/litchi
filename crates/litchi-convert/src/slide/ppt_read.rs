@@ -1111,7 +1111,10 @@ impl Reader<'_, '_, '_> {
     fn fill(&mut self, shape: &odraw::Shape<'_>, _host: Host) -> Result<Fill> {
         let props = shape.props();
         let spt = shape.native_kind().raw();
-        let default_filled = !matches!(spt, presets::TEXT_BOX | 20) && shape.kind() != Kind::Line;
+        // Placeholders take the master's unfilled, unlined default.
+        let placeholder = shape.placeholder().ok().flatten().is_some();
+        let default_filled =
+            !placeholder && !matches!(spt, presets::TEXT_BOX | 20) && shape.kind() != Kind::Line;
         let filled = props.get_bool(Id::Filled).unwrap_or(default_filled);
         if !filled {
             return Ok(Fill::None);
@@ -1192,7 +1195,8 @@ impl Reader<'_, '_, '_> {
 
     fn line(&self, shape: &odraw::Shape<'_>, spt: u16) -> Line {
         let props = shape.props();
-        let default_line = spt != presets::TEXT_BOX;
+        let default_line =
+            spt != presets::TEXT_BOX && shape.placeholder().ok().flatten().is_none();
         if !props.get_bool(Id::AnyLine).unwrap_or(default_line) {
             return Line::None;
         }
