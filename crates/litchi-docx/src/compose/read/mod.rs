@@ -53,7 +53,7 @@ pub fn read_with_limits(
 type EquationLimits = litchi_equation::Limits;
 
 #[cfg(not(feature = "equation"))]
-type EquationLimits = ();
+type EquationLimits = std::marker::PhantomData<()>;
 
 #[cfg(feature = "equation")]
 fn default_equation_limits() -> EquationLimits {
@@ -62,7 +62,7 @@ fn default_equation_limits() -> EquationLimits {
 
 #[cfg(not(feature = "equation"))]
 const fn default_equation_limits() -> EquationLimits {
-    ()
+    std::marker::PhantomData
 }
 
 fn read_document(
@@ -71,7 +71,7 @@ fn read_document(
     equation_limits: EquationLimits,
 ) -> Result<Document> {
     #[cfg(not(feature = "equation"))]
-    let _ = equation_limits;
+    let _equation_limits = equation_limits;
     let opc = package.opc_package();
     let main = opc
         .main_document_part()
