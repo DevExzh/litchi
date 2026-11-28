@@ -28,7 +28,7 @@ CRATE_DIR = TESTS_DIR.parent
 REPO_ROOT = CRATE_DIR.parent.parent
 TEST_DATA = Path(os.environ.get("LITCHI_TEST_DATA", str(REPO_ROOT / "test-data")))
 STUB_PATH = CRATE_DIR / "python" / "litchi_py" / "__init__.pyi"
-README_PATH = CRATE_DIR / "README.md"
+README_PATH = REPO_ROOT / "docs" / "python.md"
 #: The Rust golden files of the unified read API (litchi-ops): node views of
 #: real fixtures and capability reports. The Python dicts must equal them.
 GOLDEN_DIR = REPO_ROOT / "crates" / "litchi-ops" / "tests" / "golden"
