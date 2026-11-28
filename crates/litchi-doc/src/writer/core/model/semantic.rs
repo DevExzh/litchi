@@ -857,6 +857,15 @@ impl Builder {
         self.numbering.add_override(lfo);
     }
 
+    /// Add per-level start overrides to one list instance.
+    pub fn add_list_override_start_values(
+        &mut self,
+        lfo: ListFormatOverride,
+        overrides: &[(u8, u32)],
+    ) -> Result<(), WriteError> {
+        self.numbering.add_override_start_values(lfo, overrides)
+    }
+
     /// Set names parallel to the document's list definitions.
     pub fn set_list_names(&mut self, table: ListNamesTable) {
         self.numbering.set_list_names(table);

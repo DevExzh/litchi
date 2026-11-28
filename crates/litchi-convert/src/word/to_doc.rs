@@ -59,7 +59,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
         comment_ranges: HashMap::new(),
     };
     writer.styles()?;
-    writer.lists();
+    writer.lists()?;
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
@@ -398,7 +398,7 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    fn lists(&mut self) {
+    fn lists(&mut self) -> Result<()> {
         for definition in &self.model.numbering.definitions {
             let mut structure = ListStructure::new(definition.id);
             structure.template_id = definition.template.unwrap_or(0);
@@ -433,13 +433,26 @@ impl Writer<'_, '_, '_> {
                 continue;
             };
             let lfo_id = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            self.builder
-                .add_list_override(ListFormatOverride::new(definition.id, lfo_id));
+            let lfo = ListFormatOverride::new(definition.id, lfo_id);
+            if instance.start_overrides.is_empty() {
+                self.builder.add_list_override(lfo);
+            } else if self
+                .builder
+                .add_list_override_start_values(lfo, &instance.start_overrides)
+                .is_err()
+            {
+                self.recorder.degraded(
+                    Category::Numbering,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
         }
         self.recorder.converted(
             Category::Numbering,
             self.model.numbering.definitions.len() as u64,
         );
+        Ok(())
     }
 
     fn settings(&mut self) -> Result<()> {
