@@ -167,7 +167,6 @@ pub struct Options {
 
 impl Options {
     /// A builder of bounded options.
-    #[must_use]
     pub fn builder() -> OptionsBuilder {
         OptionsBuilder::default()
     }
