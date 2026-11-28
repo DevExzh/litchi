@@ -236,3 +236,31 @@ fn oversized_parts_are_refused_before_reopening() {
         Err(crate::Error::ComposeLimit { .. })
     ));
 }
+
+#[test]
+fn hyperlink_fields_become_hyperlink_elements() {
+    let mut document = Document::default();
+    document.body.push(paragraph(vec![
+        Inline::FieldBegin(RunProps::default()),
+        Inline::FieldCode {
+            code: "HYPERLINK \"https://example.com/\"".to_owned(),
+            props: RunProps::default(),
+        },
+        Inline::FieldSeparator(RunProps::default()),
+        text("link"),
+        Inline::FieldEnd(RunProps::default()),
+    ]));
+    let written = write(&document).unwrap();
+    let links = written.package.document().unwrap().hyperlinks().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].url(), Some("https://example.com/"));
+    assert!(
+        written
+            .package
+            .document()
+            .unwrap()
+            .fields()
+            .unwrap()
+            .is_empty()
+    );
+}

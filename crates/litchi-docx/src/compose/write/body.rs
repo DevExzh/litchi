@@ -91,8 +91,34 @@ impl StoryWriter<'_, '_, '_> {
             section,
             &mut context,
         )?;
-        for inline in &paragraph.inlines {
-            self.inline(xml, inline)?;
+        let inlines = &paragraph.inlines;
+        let mut index = 0;
+        while index < inlines.len() {
+            if let Some((target, result, end)) = hyperlink_at(inlines, index) {
+                let attribute = match target {
+                    HyperlinkTarget::Url(url) => {
+                        let id = self.rels.add(
+                            litchi_opc::constants::relationship_type::HYPERLINK,
+                            &url,
+                            true,
+                        );
+                        ("r:id", id)
+                    },
+                    HyperlinkTarget::Anchor(anchor) => ("w:anchor", anchor),
+                };
+                xml.open(
+                    "w:hyperlink",
+                    &[(attribute.0, &attribute.1), ("w:history", "1")],
+                );
+                for inline in result {
+                    self.inline(xml, inline)?;
+                }
+                xml.close("w:hyperlink");
+                index = end;
+                continue;
+            }
+            self.inline(xml, &inlines[index])?;
+            index += 1;
         }
         xml.close("w:p");
         self.paragraphs += 1;
@@ -426,4 +452,69 @@ fn anchor_open(xml: &mut Xml, floating: &Floating, id: u32) {
     xml.open("wp:positionV", &[("relativeFrom", vertical)]);
     xml.element("wp:posOffset", &[], &floating.y.to_string());
     xml.close("wp:positionV");
+}
+
+/// Where a hyperlink field points.
+enum HyperlinkTarget {
+    Url(String),
+    Anchor(String),
+}
+
+/// A `HYPERLINK` field starting at `start` whose result is plain runs: its
+/// target, its result items and the index after its end.
+fn hyperlink_at(inlines: &[Inline], start: usize) -> Option<(HyperlinkTarget, &[Inline], usize)> {
+    if !matches!(inlines.get(start)?, Inline::FieldBegin(props) if props.revision.is_none()) {
+        return None;
+    }
+    let mut code = String::new();
+    let mut index = start + 1;
+    while let Some(Inline::FieldCode { code: part, .. }) = inlines.get(index) {
+        code.push_str(part);
+        index += 1;
+    }
+    if !matches!(inlines.get(index)?, Inline::FieldSeparator(_)) {
+        return None;
+    }
+    let result_start = index + 1;
+    let mut end = result_start;
+    loop {
+        match inlines.get(end)? {
+            Inline::FieldEnd(_) => break,
+            Inline::Text { .. }
+            | Inline::Tab(_)
+            | Inline::Break { .. }
+            | Inline::NoBreakHyphen(_)
+            | Inline::SoftHyphen(_)
+            | Inline::Symbol { .. }
+            | Inline::Picture(_) => end += 1,
+            _ => return None,
+        }
+    }
+    let target = parse_hyperlink(&code)?;
+    Some((target, &inlines[result_start..end], end + 1))
+}
+
+/// The target of a `HYPERLINK` instruction with no switch other than `\l`.
+fn parse_hyperlink(code: &str) -> Option<HyperlinkTarget> {
+    let rest = code.trim_start();
+    let keyword = rest.split_whitespace().next()?;
+    if !keyword.eq_ignore_ascii_case("HYPERLINK") {
+        return None;
+    }
+    let mut rest = rest[keyword.len()..].trim();
+    let anchor = rest.starts_with("\\l");
+    if anchor {
+        rest = rest[2..].trim_start();
+    }
+    let value = rest.strip_prefix('"')?;
+    let close = value.find('"')?;
+    let target = &value[..close];
+    if !value[close + 1..].trim().is_empty() || target.is_empty() {
+        return None;
+    }
+    Some(if anchor {
+        HyperlinkTarget::Anchor(target.to_owned())
+    } else {
+        HyperlinkTarget::Url(target.to_owned())
+    })
 }
