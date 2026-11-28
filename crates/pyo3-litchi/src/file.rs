@@ -28,8 +28,8 @@ use crate::enums::{
     BatchMode, CsvEncoding, FileFormat, MissingPolicy, PageNumbers, PartType, RawAction, ViewMode,
 };
 use crate::errors::Failure;
-use crate::ints::Int;
-use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
+use crate::ints;
+use crate::paths::{Kind, Path, PathArg, SelectorArg, TargetArg};
 use crate::props::PropsArg;
 use crate::results::{AddedPart, Evaluated, PartInfo, RawSetResult, Recalculation};
 use crate::write::{self, Commit, Edit, Items, ItemsArg, Where};
@@ -59,7 +59,7 @@ const _: () = assert!(DEFAULT_MAX_NODES == 100_000);
 /// is opened.
 ///
 /// Args:
-///     path: Path to the file (str or os.PathLike)
+///     path: Path to the file (str or os.PathArg)
 ///
 /// Returns:
 ///     A File
@@ -252,20 +252,17 @@ impl File {
     ///     PropertyError: (a ValueError) If an argument is negative
     ///     LitchiError: If the view exceeds max_nodes ("output_too_large")
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    #[pyo3(
-        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
-        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
-    )]
+    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
     fn get<'py>(
         &self,
         py: Python<'py>,
-        path: PathLike,
-        depth: Int<i64>,
-        max_nodes: Int<i64>,
-        dense: Option<Int<i64>>,
+        path: PathArg,
+        #[pyo3(from_py_with = ints::depth)] depth: i64,
+        #[pyo3(from_py_with = ints::max_nodes)] max_nodes: i64,
+        #[pyo3(from_py_with = ints::dense)] dense: Option<i64>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let file = self.handle()?;
-        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
+        let options = view_options(depth, max_nodes, dense)?;
         nodes::get(py, &file, path.as_str(), options)
     }
 
@@ -284,20 +281,17 @@ impl File {
     ///
     /// Returns:
     ///     The node view, or None
-    #[pyo3(
-        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
-        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
-    )]
+    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
     fn find<'py>(
         &self,
         py: Python<'py>,
-        path: PathLike,
-        depth: Int<i64>,
-        max_nodes: Int<i64>,
-        dense: Option<Int<i64>>,
+        path: PathArg,
+        #[pyo3(from_py_with = ints::depth)] depth: i64,
+        #[pyo3(from_py_with = ints::max_nodes)] max_nodes: i64,
+        #[pyo3(from_py_with = ints::dense)] dense: Option<i64>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let file = self.handle()?;
-        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
+        let options = view_options(depth, max_nodes, dense)?;
         nodes::find(py, &file, path.as_str(), options)
     }
 
@@ -333,22 +327,19 @@ impl File {
     ///     LitchiError: If more than max_nodes nodes match
     ///         ("output_too_large"); pass a limit
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    #[pyo3(
-        signature = (selector, limit = None, depth = Int(0), *, max_nodes = Int(100_000), dense = None),
-        text_signature = "($self, selector, limit=None, depth=0, *, max_nodes=100000, dense=None)"
-    )]
+    #[pyo3(signature = (selector, limit = None, depth = 0, *, max_nodes = 100_000, dense = None))]
     fn query<'py>(
         &self,
         py: Python<'py>,
-        selector: SelectorLike,
-        limit: Option<Int<i64>>,
-        depth: Int<i64>,
-        max_nodes: Int<i64>,
-        dense: Option<Int<i64>>,
+        selector: SelectorArg,
+        #[pyo3(from_py_with = ints::limit)] limit: Option<i64>,
+        #[pyo3(from_py_with = ints::depth)] depth: i64,
+        #[pyo3(from_py_with = ints::max_nodes)] max_nodes: i64,
+        #[pyo3(from_py_with = ints::dense)] dense: Option<i64>,
     ) -> PyResult<Bound<'py, PyList>> {
         let file = self.handle()?;
-        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
-        let limit = limit_of(Int::opt(limit))?;
+        let options = view_options(depth, max_nodes, dense)?;
+        let limit = limit_of(limit)?;
         nodes::query(py, &file, selector.as_str(), limit, options)
     }
 
@@ -477,7 +468,7 @@ impl File {
     ///     ProtectedError: (a ValueError) If the file is encrypted or signed
     ///         (call ``unsign()`` first)
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    fn set(&self, py: Python<'_>, target: TargetLike, props: PropsArg) -> PyResult<File> {
+    fn set(&self, py: Python<'_>, target: TargetArg, props: PropsArg) -> PyResult<File> {
         let file = self.handle()?;
         let props = props.0;
         let next = py.detach(|| {
@@ -512,20 +503,20 @@ impl File {
     fn add(
         &self,
         py: Python<'_>,
-        parent: PathLike,
+        parent: PathArg,
         r#type: Kind,
         props: Option<PropsArg>,
-        index: Option<Int<i64>>,
-        after: Option<PathLike>,
-        before: Option<PathLike>,
+        #[pyo3(from_py_with = ints::index)] index: Option<i64>,
+        after: Option<PathArg>,
+        before: Option<PathArg>,
     ) -> PyResult<(File, Path)> {
         let file = self.handle()?;
         let props = PropsArg::or_empty(props);
         let place = Where {
             to: None,
-            index: Int::opt(index),
-            after: after.map(PathLike::into_string),
-            before: before.map(PathLike::into_string),
+            index,
+            after: after.map(PathArg::into_string),
+            before: before.map(PathArg::into_string),
         };
         let added = py.detach(|| {
             let node = write::new_node(r#type.as_str(), &props, &place)?;
@@ -550,12 +541,12 @@ impl File {
     fn add_dynamic(
         &self,
         py: Python<'_>,
-        parent: PathLike,
+        parent: PathArg,
         r#type: Kind,
         props: Option<PropsArg>,
-        index: Option<Int<i64>>,
-        after: Option<PathLike>,
-        before: Option<PathLike>,
+        #[pyo3(from_py_with = ints::index)] index: Option<i64>,
+        after: Option<PathArg>,
+        before: Option<PathArg>,
     ) -> PyResult<(File, Path)> {
         self.add(py, parent, r#type, props, index, after, before)
     }
@@ -570,7 +561,7 @@ impl File {
     ///
     /// Raises:
     ///     As ``set``
-    fn remove(&self, py: Python<'_>, target: TargetLike) -> PyResult<File> {
+    fn remove(&self, py: Python<'_>, target: TargetArg) -> PyResult<File> {
         let file = self.handle()?;
         let next = py.detach(|| {
             file.remove(target.as_str())
@@ -602,18 +593,18 @@ impl File {
     fn move_(
         &self,
         py: Python<'_>,
-        path: PathLike,
-        to: Option<PathLike>,
-        index: Option<Int<i64>>,
-        after: Option<PathLike>,
-        before: Option<PathLike>,
+        path: PathArg,
+        to: Option<PathArg>,
+        #[pyo3(from_py_with = ints::index)] index: Option<i64>,
+        after: Option<PathArg>,
+        before: Option<PathArg>,
     ) -> PyResult<File> {
         let file = self.handle()?;
         let place = Where {
-            to: to.map(PathLike::into_string),
-            index: Int::opt(index),
-            after: after.map(PathLike::into_string),
-            before: before.map(PathLike::into_string),
+            to: to.map(PathArg::into_string),
+            index,
+            after: after.map(PathArg::into_string),
+            before: before.map(PathArg::into_string),
         };
         let next = py.detach(|| {
             let placement = place.placement()?;
@@ -627,7 +618,7 @@ impl File {
     ///
     /// Raises:
     ///     As ``set``
-    fn swap(&self, py: Python<'_>, path: PathLike, path2: PathLike) -> PyResult<File> {
+    fn swap(&self, py: Python<'_>, path: PathArg, path2: PathArg) -> PyResult<File> {
         let file = self.handle()?;
         let next = py.detach(|| {
             file.swap(path.as_str(), path2.as_str())
@@ -800,7 +791,7 @@ impl File {
     fn import_csv(
         &self,
         py: Python<'_>,
-        target: PathLike,
+        target: PathArg,
         data: import_eval::Source,
         delimiter: Option<&str>,
         quote: Option<&str>,
@@ -808,20 +799,13 @@ impl File {
         encoding: CsvEncoding,
         infer: bool,
         formulas: bool,
-        max_cells: Option<Int<usize>>,
-        max_bytes: Option<Int<usize>>,
+        #[pyo3(from_py_with = ints::max_cells)] max_cells: Option<usize>,
+        #[pyo3(from_py_with = ints::max_bytes)] max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
         let data = data.bytes();
         let (options, limits) = import_eval::options(
-            delimiter,
-            quote,
-            header,
-            encoding,
-            infer,
-            formulas,
-            Int::opt(max_cells),
-            Int::opt(max_bytes),
+            delimiter, quote, header, encoding, infer, formulas, max_cells, max_bytes,
         )?;
         let commit = py.detach(|| {
             file.import_with_options(
@@ -881,17 +865,12 @@ impl File {
         data: merge::Data<'_>,
         missing: MissingPolicy,
         fields: bool,
-        max_replacements: Option<Int<usize>>,
-        max_bytes: Option<Int<usize>>,
+        #[pyo3(from_py_with = ints::max_replacements)] max_replacements: Option<usize>,
+        #[pyo3(from_py_with = ints::max_bytes)] max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
         let source = data.json_text()?;
-        let (options, limits) = merge::options(
-            missing,
-            fields,
-            Int::opt(max_replacements),
-            Int::opt(max_bytes),
-        )?;
+        let (options, limits) = merge::options(missing, fields, max_replacements, max_bytes)?;
         let commit = py.detach(|| {
             let record = merge::record(&source, &limits)?;
             file.merge_with_options(
@@ -957,8 +936,8 @@ impl File {
         write_cache: bool,
         page_numbers: PageNumbers,
         mark_dirty: bool,
-        max_changes: Option<Int<usize>>,
-        max_bytes: Option<Int<usize>>,
+        #[pyo3(from_py_with = ints::max_changes)] max_changes: Option<usize>,
+        #[pyo3(from_py_with = ints::max_bytes)] max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
         let clock = clock.map(|clock| clock.text(py)).transpose()?;
@@ -967,8 +946,8 @@ impl File {
             write_cache,
             page_numbers,
             mark_dirty,
-            Int::opt(max_changes),
-            Int::opt(max_bytes),
+            max_changes,
+            max_bytes,
         )?;
         let commit = py.detach(|| {
             file.refresh_with_options(&options, litchi::EditOptions::new().semantic_limits(limits))
@@ -1003,7 +982,7 @@ impl File {
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
-        path: PathLike,
+        path: PathArg,
         recalculate: bool,
     ) -> PyResult<Evaluated> {
         let _ = py;
@@ -1196,7 +1175,7 @@ impl File {
     fn add_part(
         &self,
         py: Python<'_>,
-        parent: PathLike,
+        parent: PathArg,
         r#type: Option<PartType>,
         content_type: Option<String>,
         relationship: Option<String>,

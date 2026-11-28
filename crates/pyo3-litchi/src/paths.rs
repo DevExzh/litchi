@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use litchi::path::PathArg;
+use litchi::path::PathArg as CorePathArg;
 use litchi::query::QueryArg;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
@@ -18,7 +18,7 @@ use pyo3::types::PyType;
 
 use crate::enums::Comparison;
 use crate::errors::Failure;
-use crate::ints::Int;
+use crate::ints;
 
 /// Registers `Path` and `Selector`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -84,7 +84,7 @@ impl std::fmt::Display for Path {
 impl Path {
     /// The Path `text` names, canonical.
     pub(crate) fn from_text(text: &str) -> Result<Self, Failure> {
-        let arg = PathArg::parse(text).map_err(|error| Failure::read(&error))?;
+        let arg = CorePathArg::parse(text).map_err(|error| Failure::read(&error))?;
         Ok(Self {
             text: arg.path().to_string(),
         })
@@ -144,9 +144,13 @@ impl Path {
     /// Raises:
     ///     PathError: (a LookupError) If ``ordinal`` is below 1
     #[pyo3(signature = (kind, ordinal = None))]
-    fn child(&self, kind: Kind, ordinal: Option<Int<u32>>) -> PyResult<Self> {
+    fn child(
+        &self,
+        kind: Kind,
+        #[pyo3(from_py_with = ints::ordinal)] ordinal: Option<u32>,
+    ) -> PyResult<Self> {
         let mut step = kind.as_str().to_owned();
-        if let Some(Int(ordinal)) = ordinal {
+        if let Some(ordinal) = ordinal {
             // Writing into a `String` cannot fail.
             let _ = write!(step, "[{ordinal}]");
         }
@@ -333,12 +337,12 @@ impl Selector {
 
 /// A path argument: a `Path`, or path text the verb parses.
 #[derive(FromPyObject)]
-pub(crate) enum PathLike {
+pub(crate) enum PathArg {
     Path(Path),
     Text(PyBackedStr),
 }
 
-impl PathLike {
+impl PathArg {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Path(path) => path.as_str(),
@@ -356,12 +360,12 @@ impl PathLike {
 
 /// A selector argument: a `Selector`, or selector text the verb parses.
 #[derive(FromPyObject)]
-pub(crate) enum SelectorLike {
+pub(crate) enum SelectorArg {
     Selector(Selector),
     Text(PyBackedStr),
 }
 
-impl SelectorLike {
+impl SelectorArg {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Selector(selector) => selector.as_str(),
@@ -373,13 +377,13 @@ impl SelectorLike {
 /// A write verb's target: a `Path`, a `Selector` scoped to a path, or the
 /// text of either.
 #[derive(FromPyObject)]
-pub(crate) enum TargetLike {
+pub(crate) enum TargetArg {
     Path(Path),
     Selector(Selector),
     Text(PyBackedStr),
 }
 
-impl TargetLike {
+impl TargetArg {
     pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Path(path) => path.as_str(),

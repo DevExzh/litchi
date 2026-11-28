@@ -547,6 +547,8 @@ mod tests {
             assert_eq!(status.value(), status.to_core().as_str());
         }
         use litchi::path::CompareOp;
+        // Listed by hand until `CompareOp` has an `ALL` constant to derive
+        // the operators from.
         let ops = [
             CompareOp::Eq,
             CompareOp::Ne,

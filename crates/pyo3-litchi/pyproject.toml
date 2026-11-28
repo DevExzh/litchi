@@ -11,7 +11,7 @@ authors = [
     { name = "Ryker Zhu" }
 ]
 license = "Apache-2.0"
-# LICENSE is a link to the repository license.
+# A copy of the repository LICENSE (tests/test_stub_sync.py keeps it identical).
 license-files = ["LICENSE"]
 keywords = ["office", "docx", "xlsx", "pptx", "parser"]
 classifiers = [

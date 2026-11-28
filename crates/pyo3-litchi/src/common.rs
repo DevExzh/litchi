@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crate::enums::FileFormat;
-use crate::ints::Int;
+use crate::ints;
 
 /// Registers common types with the Python module
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -45,9 +45,13 @@ impl RGBColor {
     ///     g: Green component (0-255)
     ///     b: Blue component (0-255)
     #[new]
-    fn new(r: Int<u8>, g: Int<u8>, b: Int<u8>) -> Self {
+    fn new(
+        #[pyo3(from_py_with = ints::r)] r: u8,
+        #[pyo3(from_py_with = ints::g)] g: u8,
+        #[pyo3(from_py_with = ints::b)] b: u8,
+    ) -> Self {
         RGBColor {
-            inner: litchi::RGBColor::new(r.0, g.0, b.0),
+            inner: litchi::RGBColor::new(r, g, b),
         }
     }
 
@@ -135,9 +139,9 @@ impl Length {
     /// Args:
     ///     emus: Length in EMUs (914400 EMUs = 1 inch)
     #[staticmethod]
-    fn from_emus(emus: Int<i64>) -> Self {
+    fn from_emus(#[pyo3(from_py_with = ints::emus)] emus: i64) -> Self {
         Length {
-            inner: litchi::Length::from_emus(emus.0),
+            inner: litchi::Length::from_emus(emus),
         }
     }
 

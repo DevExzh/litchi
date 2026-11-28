@@ -13,6 +13,7 @@ README's API reference names only API that exists.
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import os
 import site
@@ -21,7 +22,15 @@ import sys
 import unittest
 from pathlib import Path
 
-from _support import CRATE_DIR, KNOWN_README_ONLY_API, L, module_dir, readme_api_references, runtime_has
+from _support import (
+    CRATE_DIR,
+    KNOWN_README_ONLY_API,
+    README_PATH,
+    L,
+    module_dir,
+    readme_api_references,
+    runtime_has,
+)
 
 ALLOWLIST = CRATE_DIR / "stubtest-allowlist.txt"
 PYPROJECT = CRATE_DIR / "pyproject.toml"
@@ -74,11 +83,29 @@ class PackageTests(unittest.TestCase):
                 self.assertTrue((package / name).is_file(), f"{name} is not in {package}")
 
 
+class LicenseTests(unittest.TestCase):
+    def test_the_crate_license_is_the_repository_license(self) -> None:
+        crate = (CRATE_DIR / "LICENSE").read_bytes()
+        self.assertEqual(crate, (CRATE_DIR.parent.parent / "LICENSE").read_bytes())
+
+    def test_an_installed_wheel_ships_the_license_text(self) -> None:
+        try:
+            distribution = importlib.metadata.distribution("litchi-py")
+        except importlib.metadata.PackageNotFoundError:
+            self.skipTest("litchi_py is staged, not installed from a wheel")
+        files = [file for file in distribution.files or [] if file.name == "LICENSE"]
+        self.assertTrue(files, "the wheel has no LICENSE file")
+        text = files[0].read_text(encoding="utf-8")
+        self.assertIn("Apache License", text.lstrip().splitlines()[0])
+        self.assertIn("Version 2.0", text)
+
+
 class ReadmeSyncTests(unittest.TestCase):
     def test_readme_api_reference_modulo_known_drift(self) -> None:
+        if not README_PATH.is_file():
+            self.skipTest("docs/python.md is absent")
         references = readme_api_references()
-        if not references:
-            self.skipTest("docs/python.md has no API Reference section")
+        self.assertTrue(references, "docs/python.md has no parsable API Reference section")
         missing = {ref for ref in references if not runtime_has(*ref)}
         self.assertEqual(missing - KNOWN_README_ONLY_API, set(), "README documents missing API")
 
