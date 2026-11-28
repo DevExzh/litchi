@@ -514,7 +514,23 @@ impl Builder {
             if master_index == 0 {
                 if let Some(value) = &header_footers.main_master {
                     append_child_to_built_container(&mut master_container, value)?;
+                } else if let Some(value) =
+                    self.master_header_footers.first().and_then(Option::as_ref)
+                {
+                    let bytes = value
+                        .to_record_bytes()
+                        .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+                    append_child_to_built_container(&mut master_container, &bytes)?;
                 }
+            } else if let Some(value) = self
+                .master_header_footers
+                .get(master_index)
+                .and_then(Option::as_ref)
+            {
+                let bytes = value
+                    .to_record_bytes()
+                    .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+                append_child_to_built_container(&mut master_container, &bytes)?;
             }
             let master_offset = stream_offset(&ppt_stream)?;
             persist_builder.set_offset(*persist_id, master_offset);

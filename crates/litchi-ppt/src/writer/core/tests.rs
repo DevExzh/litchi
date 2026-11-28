@@ -3,6 +3,10 @@
 use super::super::escher::FreeformGeometry;
 use super::codec::{convert_line_properties, convert_shape_to_escher, get_hyperlink_info};
 use super::*;
+use crate::header_footer::{
+    HeaderFooter, HeaderFooterOptions, HeaderFooterParent, HeaderFooterParentOrdinal,
+    HeaderFooterScope,
+};
 use crate::shapes::geometry::{GeometryRect, ShapePathType};
 use crate::writer::shape_style::{ArrowSize, ShapeColor};
 use std::io::Cursor;
@@ -320,6 +324,25 @@ fn independent_main_masters_are_persisted_and_reopened() {
     let second_slide = writer.add_slide().unwrap();
     writer.set_slide_master(first_slide, 0).unwrap();
     writer.set_slide_master(second_slide, second).unwrap();
+    writer
+        .set_master_header_footer(
+            second,
+            HeaderFooter {
+                scope: HeaderFooterScope::Local {
+                    parent: HeaderFooterParent::MainMaster,
+                    parent_ordinal: HeaderFooterParentOrdinal::new(second),
+                },
+                options: HeaderFooterOptions {
+                    show_footer: true,
+                    ..HeaderFooterOptions::default()
+                },
+                user_date: None,
+                header: None,
+                footer: Some("Second master".to_owned()),
+                placeholder_display: None,
+            },
+        )
+        .unwrap();
     let mut bytes = Cursor::new(Vec::new());
     crate::raw::encode(&mut writer, &mut bytes).unwrap();
     let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
@@ -332,6 +355,13 @@ fn independent_main_masters_are_persisted_and_reopened() {
         .map(|master| master.master_id())
         .collect();
     assert_eq!(master_ids, vec![0x8000_0000, 0x8000_0001]);
+    let footers = presentation.header_footers().unwrap();
+    assert!(
+        footers
+            .entries()
+            .iter()
+            .any(|entry| entry.footer.as_deref() == Some("Second master"))
+    );
 }
 
 #[test]

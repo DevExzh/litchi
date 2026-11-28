@@ -375,6 +375,7 @@ pub struct Builder {
     /// Number of typed main-master drafts. The writer always keeps one
     /// default master for compatibility with existing callers.
     pub(super) master_count: usize,
+    pub(super) master_header_footers: Vec<Option<HeaderFooter>>,
     /// Presentation properties for the `\x05SummaryInformation` and
     /// `\x05DocumentSummaryInformation` streams; the fixed blank streams are
     /// written while empty.

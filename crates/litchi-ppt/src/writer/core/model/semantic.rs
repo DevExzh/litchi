@@ -62,6 +62,7 @@ impl Builder {
         Self {
             slides: Vec::new(),
             master_count: 1,
+            master_header_footers: vec![None],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -334,7 +335,22 @@ impl Builder {
             .master_count
             .checked_add(1)
             .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
+        self.master_header_footers.push(None);
         Ok(index)
+    }
+
+    /// Set the typed header/footer record carried by one main master.
+    pub fn set_master_header_footer(
+        &mut self,
+        master: usize,
+        value: HeaderFooter,
+    ) -> Result<(), WriteError> {
+        let slot = self
+            .master_header_footers
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        *slot = Some(value);
+        Ok(())
     }
 
     /// Attach a slide to one of the typed main-master drafts.
