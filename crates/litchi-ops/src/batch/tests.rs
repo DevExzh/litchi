@@ -9,7 +9,7 @@ fn every_officecli_key_survives_transport_and_owned_detachment() {
         "op":"raw-set", "path":"/body/p[1]", "path2":"/body/p[2]",
         "parent":"/body", "type":"paragraph", "from":"/body/p[3]",
         "to":"/body/p[4]", "index":0, "after":"/body/p[5]",
-        "before":"/body/p[6]", "mode":"text", "depth":1,
+        "before":"/body/p[6]", "mode":"text", "depth":-1,
         "part":"word/document.xml", "xpath":"//w:p", "action":"replace",
         "xml":"<w:p/>", "props":{"text":"Hello", "bold":true},
         "selector":"/body/p:contains(Hello)", "text":"Hello", "dumpVersion":2
@@ -172,11 +172,8 @@ fn envelope_requires_a_nonblank_string_command() {
 #[test]
 fn malformed_fields_and_nested_properties_are_refused() {
     for (field, value) in [
-        ("index", "4294967296"),
-        ("index", "-1"),
-        ("depth", "-1"),
-        ("mode", r#""sideways""#),
-        ("action", r#""explode""#),
+        ("index", "2147483648"),
+        ("index", "-2147483649"),
         ("depth", "1.5"),
         ("dumpVersion", r#""2""#),
         ("path", "4"),
@@ -236,11 +233,11 @@ fn debug_and_decode_errors_never_include_authored_values() {
 
 #[test]
 fn dump_version_and_unknown_commands_are_preserved_without_execution_or_rewriting() {
-    for version in [0, 1, 2, u32::MAX] {
+    for version in [i32::MIN, 1, 2, i32::MAX] {
         let mut item = BatchItem::new("future-command");
         item.dump_version = Some(version);
         item.text = Some("paragraph\nsoft\u{000b}line".into());
-        item.depth = Some(u32::MAX);
+        item.depth = Some(-1);
         let wire = serde_json::to_string(&item).unwrap();
         let again: BatchItem<'_> = serde_json::from_str(&wire).unwrap();
         assert_eq!(again, item);

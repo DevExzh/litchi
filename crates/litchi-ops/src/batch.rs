@@ -356,6 +356,113 @@ impl Serialize for CommandName<'_> {
     }
 }
 
+/// A value of a closed wire vocabulary as a batch payload carries it: a
+/// known value, or the text of one this build does not recognise, kept so
+/// that the item carrying it is refused on its own instead of failing the
+/// decoding of the whole batch.
+///
+/// ```
+/// use litchi_ops::batch::Wire;
+/// use litchi_ops::raw::Action;
+///
+/// assert_eq!(Wire::<Action>::read("Replace".into()), Wire::Known(Action::Replace));
+/// let unknown = Wire::<Action>::read("explode".into());
+/// assert_eq!(unknown.known(), None);
+/// assert_eq!(unknown.as_str(), "explode");
+/// ```
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Wire<'a, T> {
+    /// A recognised value.
+    Known(T),
+    /// Unrecognised wire text.
+    Unrecognised(Cow<'a, str>),
+}
+
+/// A closed vocabulary a [`Wire`] value reads.
+pub trait WireVocabulary: Copy + sealed::Sealed {
+    /// The value spelled `text`, as the vocabulary matches it.
+    fn from_wire_text(text: &str) -> Option<Self>;
+    /// The canonical wire spelling.
+    fn wire_text(self) -> &'static str;
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::view::Mode {}
+    impl Sealed for crate::raw::Action {}
+}
+
+impl WireVocabulary for crate::view::Mode {
+    fn from_wire_text(text: &str) -> Option<Self> {
+        Self::parse(text)
+    }
+
+    fn wire_text(self) -> &'static str {
+        self.name()
+    }
+}
+
+impl WireVocabulary for crate::raw::Action {
+    fn from_wire_text(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+
+    fn wire_text(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl<'a, T: WireVocabulary> Wire<'a, T> {
+    /// Reads `text`: the known value it spells, or the text itself.
+    #[must_use]
+    pub fn read(text: Cow<'a, str>) -> Self {
+        T::from_wire_text(&text).map_or(Self::Unrecognised(text), Self::Known)
+    }
+
+    /// The known value, if any.
+    #[must_use]
+    pub fn known(&self) -> Option<T> {
+        match self {
+            Self::Known(value) => Some(*value),
+            Self::Unrecognised(_) => None,
+        }
+    }
+
+    /// The wire spelling: canonical for a known value, as given otherwise.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Known(value) => value.wire_text(),
+            Self::Unrecognised(text) => text,
+        }
+    }
+
+    /// The same value, owning its text.
+    #[must_use]
+    pub fn into_owned(self) -> Wire<'static, T> {
+        match self {
+            Self::Known(value) => Wire::Known(value),
+            Self::Unrecognised(text) => Wire::Unrecognised(Cow::Owned(text.into_owned())),
+        }
+    }
+}
+
+impl<T: WireVocabulary> From<T> for Wire<'_, T> {
+    fn from(value: T) -> Self {
+        Self::Known(value)
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Wire<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Known(value) => value.fmt(formatter),
+            // Unrecognised text is authored input; keep it out of logs.
+            Self::Unrecognised(_) => formatter.write_str("Unrecognised(..)"),
+        }
+    }
+}
+
 /// One OfficeCLI command payload, borrowing unescaped text when possible.
 ///
 /// All 21 wire keys (including the `op` alias for `command`) are accepted,
@@ -371,10 +478,15 @@ impl Serialize for CommandName<'_> {
 /// operation, numeric range, or format property.
 ///
 /// The closed fields are typed: `command` is a [`CommandName`], `mode` a
-/// [`view::Mode`](crate::view::Mode) and `action` a
-/// [`raw::Action`](crate::raw::Action), each read from its wire spelling;
-/// `index`, `depth` and `dumpVersion` are unsigned 32-bit integers, so a
-/// negative, fractional or out-of-range number is malformed transport. Callers
+/// [`Wire`]`<`[`view::Mode`](crate::view::Mode)`>` and `action` a
+/// [`Wire`]`<`[`raw::Action`](crate::raw::Action)`>`, each read from its wire
+/// spelling. A spelling outside the vocabulary is kept as
+/// [`Wire::Unrecognised`], so one bad item never rejects a whole batch: the
+/// command that item carries is refused on its own when it is admitted
+/// ([`BatchOp::try_from`]). The signed 32-bit numeric fields preserve
+/// OfficeCLI's wire representation; non-integers and integers outside that
+/// range are malformed transport, and negative values are refused per item
+/// when the command is admitted. Callers
 /// decoding untrusted input choose the [`SourceLimits`] that [`from_bytes`]
 /// requires, which bound the bytes and item count before retaining decoded
 /// payloads.
@@ -412,22 +524,22 @@ pub struct BatchItem<'a> {
     pub from: Option<Cow<'a, str>>,
     /// Destination of a move, or the legacy second swap path.
     pub to: Option<Cow<'a, str>>,
-    /// Zero-based position among the siblings.
-    pub index: Option<u32>,
+    /// Zero-based wire position; checked when the command is admitted.
+    pub index: Option<i32>,
     /// Insert immediately after this element.
     pub after: Option<Cow<'a, str>>,
     /// Insert immediately before this element.
     pub before: Option<Cow<'a, str>>,
     /// The view mode of a `view` command.
-    pub mode: Option<crate::view::Mode>,
+    pub mode: Option<Wire<'a, crate::view::Mode>>,
     /// Requested projection depth; command admission interprets its range.
-    pub depth: Option<u32>,
+    pub depth: Option<i32>,
     /// Part addressed by a raw command.
     pub part: Option<Cow<'a, str>>,
     /// Raw XML selector.
     pub xpath: Option<Cow<'a, str>>,
     /// Raw edit action.
-    pub action: Option<crate::raw::Action>,
+    pub action: Option<Wire<'a, crate::raw::Action>>,
     /// Raw replacement XML.
     pub xml: Option<Cow<'a, str>>,
     /// Ordered property assignments, preserving scalar types and repeated keys.
@@ -437,7 +549,7 @@ pub struct BatchItem<'a> {
     /// Command-specific text.
     pub text: Option<Cow<'a, str>>,
     /// Dump newline-semantics version; retained without implicit text rewriting.
-    pub dump_version: Option<u32>,
+    pub dump_version: Option<i32>,
 }
 
 impl<'a> BatchItem<'a> {
@@ -479,11 +591,11 @@ impl<'a> BatchItem<'a> {
             index: self.index,
             after: self.after.map(|value| Cow::Owned(value.into_owned())),
             before: self.before.map(|value| Cow::Owned(value.into_owned())),
-            mode: self.mode,
+            mode: self.mode.map(Wire::into_owned),
             depth: self.depth,
             part: self.part.map(|value| Cow::Owned(value.into_owned())),
             xpath: self.xpath.map(|value| Cow::Owned(value.into_owned())),
-            action: self.action,
+            action: self.action.map(Wire::into_owned),
             xml: self.xml.map(|value| Cow::Owned(value.into_owned())),
             props: self.props.map(Props::into_owned),
             selector: self.selector.map(|value| Cow::Owned(value.into_owned())),
@@ -539,7 +651,7 @@ impl Serialize for BatchItem<'_> {
             map.serialize_entry("before", value)?;
         }
         if let Some(value) = &self.mode {
-            map.serialize_entry("mode", value.name())?;
+            map.serialize_entry("mode", value.as_str())?;
         }
         if let Some(value) = &self.depth {
             map.serialize_entry("depth", value)?;
@@ -618,25 +730,17 @@ impl<'de> Visitor<'de> for ItemVisitor {
                 8 => item.after = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 9 => item.before = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 10 => {
-                    item.mode = match map.next_value::<Option<Text<'de>>>()? {
-                        Some(Text(text)) => Some(
-                            crate::view::Mode::parse(&text)
-                                .ok_or_else(|| de::Error::custom("unknown view mode"))?,
-                        ),
-                        None => None,
-                    };
+                    item.mode = map
+                        .next_value::<Option<Text<'de>>>()?
+                        .map(|Text(text)| Wire::read(text));
                 },
                 11 => item.depth = map.next_value()?,
                 12 => item.part = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 13 => item.xpath = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 14 => {
-                    item.action = match map.next_value::<Option<Text<'de>>>()? {
-                        Some(Text(text)) => Some(
-                            text.parse()
-                                .map_err(|_| de::Error::custom("unknown raw-set action"))?,
-                        ),
-                        None => None,
-                    };
+                    item.action = map
+                        .next_value::<Option<Text<'de>>>()?
+                        .map(|Text(text)| Wire::read(text));
                 },
                 15 => item.xml = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 16 => item.props = map.next_value()?,

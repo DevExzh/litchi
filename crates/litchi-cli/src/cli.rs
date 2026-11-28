@@ -134,7 +134,7 @@ pub(crate) struct Position {
     /// Zero-based position among the parent's children (OfficeCLI
     /// `--index`; `--at` is accepted as the same option).
     #[arg(long, visible_alias = "at", value_name = "N", conflicts_with_all = ["after", "before"])]
-    pub(crate) index: Option<u32>,
+    pub(crate) index: Option<i32>,
     /// Insert immediately after the element at this path.
     #[arg(long, value_name = "PATH", conflicts_with = "before")]
     pub(crate) after: Option<String>,

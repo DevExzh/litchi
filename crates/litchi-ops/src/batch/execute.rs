@@ -838,7 +838,7 @@ fn placement<'a>(item: &'a BatchItem<'_>, moving: bool) -> Result<Placement<'a>>
         .map(|index| {
             usize::try_from(index)
                 .map(Position::new)
-                .map_err(|_| invalid("index does not fit this platform"))
+                .map_err(|_| invalid("index must be nonnegative"))
         })
         .transpose()?;
     if moving {

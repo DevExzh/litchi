@@ -251,6 +251,7 @@ fn strict_fields_aliases_and_placement_conflicts_never_drop_data() {
         r#"[{"command":"move","path":"/body/p[1]","before":"/body/p[2]","after":"/body/p[2]"}]"#,
         r#"[{"command":"swap","path":"/body/p[1]","path2":"/body/p[2]","to":"/body/p[2]"}]"#,
         r#"[{"command":"set","path":"/body/p[1]","props":{}}]"#,
+        r#"[{"command":"move","path":"/body/p[1]","index":-1}]"#,
     ] {
         let error = file.batch(items(json), BatchMode::Atomic).unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{json}");
@@ -331,7 +332,7 @@ fn metadata_outcomes_preserve_indices_and_unsupported_versions_abort_both_modes(
     assert_eq!(commit.value().len(), 2);
     assert_eq!(commit.diagnostics().operations(), 0);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        for version in [None, Some(0), Some(1), Some(3)] {
+        for version in [None, Some(-1), Some(0), Some(1), Some(3)] {
             let mut input =
                 items(r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"text":"staged"}}]"#);
             let mut meta = BatchItem::new("meta");
@@ -1921,12 +1922,17 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "only one of index, after or before is allowed",
     ),
     (
+        r#"{"command":"add","parent":"/body","type":"paragraph","index":-1}"#,
+        Code::InvalidArgument,
+        "index must be nonnegative",
+    ),
+    (
         r#"{"command":"add","parent":"/body","type":"paragraph","to":"/body","from":"/body/p[1]"}"#,
         Code::InvalidArgument,
         "this batch command does not accept the to field",
     ),
     (
-        r#"{"command":"add","parent":"/body","type":"table","props":{"text":"a\nb"},"index":0}"#,
+        r#"{"command":"add","parent":"/body","type":"table","props":{"text":"a\nb"},"index":-1}"#,
         Code::UnsupportedCapability,
         "OfficeCLI text controls are not integrated for this command target",
     ),
@@ -1957,7 +1963,7 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "only one of index, after or before is allowed",
     ),
     (
-        r#"{"command":"move","index":0}"#,
+        r#"{"command":"move","index":-1}"#,
         Code::MissingArgument,
         "move requires path",
     ),
@@ -2091,4 +2097,36 @@ fn a_blank_command_is_a_corrupt_batch_on_every_route() {
         let commit = file.batch([&item], BatchMode::BestEffort).unwrap();
         failed(&commit.value()[0], 0, Code::CorruptBatch);
     }
+}
+
+/// One item with an out-of-vocabulary or out-of-range wire value fails on
+/// its own in a best-effort batch; the items around it still apply.
+#[test]
+fn best_effort_refuses_one_malformed_wire_value_per_item() {
+    for bad in [
+        r#"{"command":"move","path":"/body/p[1]","index":-1}"#,
+        r#"{"command":"view","mode":"sideways"}"#,
+        r#"{"command":"raw-set","part":"/word/document.xml","xpath":"//w:p","action":"explode"}"#,
+        r#"{"command":"get","path":"/body","depth":-1}"#,
+    ] {
+        let file = open(false);
+        let json = format!(
+            r#"[{{"command":"set","path":"/body/p[1]/r[1]","props":{{"text":"staged"}}}},{bad},{{"command":"set","path":"/body/p[1]/r[1]","props":{{"bold":true}}}}]"#
+        );
+        let commit = file
+            .batch(items(&json), BatchMode::BestEffort)
+            .unwrap_or_else(|error| panic!("{bad}: {error}"));
+        assert_eq!(commit.value().len(), 3, "{bad}");
+        assert!(!matches!(commit.value()[0], ItemResult::Failed(_)), "{bad}");
+        assert!(matches!(commit.value()[1], ItemResult::Failed(_)), "{bad}");
+        assert!(!matches!(commit.value()[2], ItemResult::Failed(_)), "{bad}");
+        assert_eq!(text(commit.file()), "staged", "{bad}");
+    }
+    // A dump version declaration governs the whole batch: it decodes, and
+    // the batch is refused at that item rather than at decoding.
+    let json = r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"text":"staged"}},{"command":"meta","dumpVersion":-1},{"command":"set","path":"/body/p[1]/r[1]","props":{"bold":true}}]"#;
+    let error = open(false)
+        .batch(items(json), BatchMode::BestEffort)
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
 }
