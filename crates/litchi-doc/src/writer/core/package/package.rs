@@ -1028,7 +1028,10 @@ impl Builder {
                     first_page,
                     flags,
                     section_revision,
-                    self.section_columns.as_ref(),
+                    self.section_column_layouts
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .or(self.section_columns.as_ref()),
                     self.section_right_to_left,
                     self.section_text_flow,
                     self.section_page_borders.as_ref(),

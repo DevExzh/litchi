@@ -57,6 +57,9 @@ pub struct Builder {
     pub(in crate::writer::core) section_formatting_revision: Option<FormattingRevision>,
     /// Explicit column geometry for the writer's single document section.
     pub(in crate::writer::core) section_columns: Option<crate::section::columns::Layout>,
+    /// Explicit column geometry for sections written through the initial SEPX.
+    pub(in crate::writer::core) section_column_layouts:
+        Vec<Option<crate::section::columns::Layout>>,
     /// Whether section columns are populated from right to left.
     pub(in crate::writer::core) section_right_to_left: bool,
     /// Section-wide glyph and line flow.

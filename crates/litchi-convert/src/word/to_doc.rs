@@ -62,6 +62,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     writer.styles()?;
     writer.lists()?;
     writer.custom_properties()?;
+    writer.section_columns()?;
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
@@ -183,10 +184,7 @@ fn apply_section(
                 litchi_doc::Error::InvalidFormat(error.to_string()),
             ));
         }
-        if section.props.columns.count != 1
-            || !section.props.columns.explicit.is_empty()
-            || section.props.columns.separator
-        {
+        if !section.props.columns.explicit.is_empty() {
             recorder.degraded(
                 Category::Sections,
                 Location::Section { index },
@@ -294,6 +292,47 @@ fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
 }
 
 impl Writer<'_, '_, '_> {
+    fn section_columns(&mut self) -> Result<()> {
+        for (index, section) in self.model.sections.iter().enumerate() {
+            if section.props.columns.count <= 1 {
+                continue;
+            }
+            if !section.props.columns.explicit.is_empty() {
+                self.recorder.degraded(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::Approximated,
+                )?;
+                continue;
+            }
+            if !self.model.footnotes.is_empty() || !self.model.endnotes.is_empty() {
+                self.recorder.degraded(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::Approximated,
+                )?;
+                continue;
+            }
+            let spacing = u16::try_from(section.props.columns.space).unwrap_or(u16::MAX);
+            let layout = litchi_doc::section::columns::Layout::even(
+                u8::try_from(section.props.columns.count).unwrap_or(44),
+                spacing,
+                section.props.columns.separator,
+            )
+            .map_err(|error| {
+                Error::write(
+                    FileFormat::Doc,
+                    litchi_doc::Error::InvalidFormat(error.to_string()),
+                )
+            })?;
+            self.builder
+                .set_section_columns_for_section(index, layout)
+                .map_err(write_error)?;
+            self.recorder.converted(Category::Sections, 1);
+        }
+        Ok(())
+    }
+
     fn custom_properties(&mut self) -> Result<()> {
         let Some(properties) = &self.model.custom_props else {
             return Ok(());

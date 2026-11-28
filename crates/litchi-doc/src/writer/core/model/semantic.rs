@@ -54,6 +54,7 @@ impl Builder {
             attached_glossary: None,
             section_formatting_revision: None,
             section_columns: None,
+            section_column_layouts: Vec::new(),
             section_right_to_left: false,
             section_text_flow: crate::TextFlow::default(),
             section_page_borders: None,
@@ -1240,6 +1241,22 @@ impl Builder {
     /// Remove the explicit column override and restore the single-column default.
     pub fn clear_section_columns(&mut self) {
         self.section_columns = None;
+    }
+
+    /// Set validated column geometry for one section in the initial SEPX.
+    pub fn set_section_columns_for_section(
+        &mut self,
+        section: usize,
+        columns: crate::section::columns::Layout,
+    ) -> Result<(), WriteError> {
+        columns
+            .validate()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        if self.section_column_layouts.len() <= section {
+            self.section_column_layouts.resize(section + 1, None);
+        }
+        self.section_column_layouts[section] = Some(columns);
+        Ok(())
     }
 
     /// Select left-to-right or right-to-left section column population order.
