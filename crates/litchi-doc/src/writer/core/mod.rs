@@ -80,8 +80,8 @@ mod package;
 mod tests;
 
 pub use model::{
-    Builder, CharacterFormatting, HeaderFooterParagraph, HeaderKind, LineSpacing,
-    ParagraphFormatting, WriteError,
+    Builder, CharacterFormatting, HeaderFooterParagraph, HeaderKind, LineSpacing, NestedTable,
+    ParagraphFormatting, ParagraphItem, SectionHeaderFooterKind, TablePath, WriteError,
 };
 
 pub(super) use model::pack_dttm;

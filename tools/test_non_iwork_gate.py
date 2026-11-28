@@ -72,6 +72,7 @@ FIXTURE_BULK_PACKAGES = frozenset(
         "litchi-biff",
         "litchi-cfb",
         "litchi-codepage",
+        "litchi-convert",
         "litchi-core",
         "litchi-crypto",
         "litchi-doc",
@@ -125,6 +126,7 @@ FIXTURE_WORKSPACE_PACKAGES = frozenset(
         "litchi-cfb",
         "litchi-cli",
         "litchi-codepage",
+        "litchi-convert",
         "litchi-core",
         "litchi-crypto",
         "litchi-doc",
@@ -478,7 +480,7 @@ class NonIworkGateTests(unittest.TestCase):
 
     def test_exact_package_partition_and_feature_closure(self) -> None:
         self.assertEqual(self.plan.packages.keys(), FIXTURE_WORKSPACE_PACKAGES)
-        self.assertEqual(len(self.plan.packages), 69)
+        self.assertEqual(len(self.plan.packages), 70)
         self.assertEqual(len(self.plan.iwork_packages), 18)
         self.assertEqual(self.plan.iwork_packages, FIXTURE_IWORK_PACKAGES)
         self.assertEqual(len(self.plan.unsafe_facade_dependents), 1)
@@ -492,7 +494,7 @@ class NonIworkGateTests(unittest.TestCase):
         )
         self.assertEqual(len(self.plan.excluded_packages), 21)
         self.assertEqual(self.plan.excluded_packages, FIXTURE_EXCLUDED_PACKAGES)
-        self.assertEqual(len(self.plan.bulk_packages), 47)
+        self.assertEqual(len(self.plan.bulk_packages), 48)
         self.assertEqual(self.plan.bulk_packages, FIXTURE_BULK_PACKAGES)
         self.assertEqual(self.plan.unsafe_facade_features, FIXTURE_UNSAFE_FACADE_FEATURES)
         self.assertEqual(self.plan.safe_facade_features, FIXTURE_SAFE_FACADE_FEATURES)
@@ -751,7 +753,7 @@ class NonIworkGateTests(unittest.TestCase):
 
         with mock.patch.object(gate, "_run_capped_capture", side_effect=fake_capture):
             bulk_count, facade_count = gate.verify_dependency_trees("cargo", self.plan)
-        self.assertEqual(bulk_count, 47)
+        self.assertEqual(bulk_count, 48)
         self.assertEqual(facade_count, len(self.plan.safe_facade_features))
         self.assertEqual(len(calls), 2 + len(self.plan.safe_facade_features))
         self.assertTrue(all("--locked" not in argv for argv in calls))
@@ -847,8 +849,8 @@ class NonIworkGateTests(unittest.TestCase):
         specs = gate.command_specs("cargo", self.plan, "lib-tests")
         bulk_tests = [spec for spec in specs if spec.scope.startswith("bulk-test/")]
         bulk_prunes = [spec for spec in specs if spec.scope.startswith("bulk-prune/")]
-        self.assertEqual(len(bulk_tests), 47)
-        self.assertEqual(len(bulk_prunes), 47)
+        self.assertEqual(len(bulk_tests), 48)
+        self.assertEqual(len(bulk_prunes), 48)
         self.assertTrue(all(spec.kind == "prune" for spec in bulk_prunes))
         self.assertTrue(all(spec.argv == () for spec in bulk_prunes))
         self.assertTrue(all("clean" not in spec.argv for spec in specs))

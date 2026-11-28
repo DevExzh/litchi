@@ -1,0 +1,133 @@
+//! Source format recognition for the byte-level entry points.
+//!
+//! The workspace's full detector lives in `litchi-ops`, which will itself
+//! call this crate, so this module repeats only the two classifications a
+//! conversion needs: the host stream of an OLE2 compound file and the main
+//! part content type of an OPC package. Both follow the same rules as the
+//! `litchi-ops` detector.
+
+use std::io::Cursor;
+
+use litchi_core::FileFormat;
+use litchi_core::detection::utils::ZIP_SIGNATURE;
+use litchi_opc::constants::content_type as ct;
+
+/// The OLE2 or OOXML Office format of `bytes`, if it is one.
+pub(crate) fn detect(bytes: &[u8]) -> Option<FileFormat> {
+    if litchi_cfb::is_ole_file(bytes) {
+        return detect_ole2(bytes);
+    }
+    if bytes.starts_with(ZIP_SIGNATURE) {
+        return detect_opc(bytes);
+    }
+    None
+}
+
+fn detect_ole2(bytes: &[u8]) -> Option<FileFormat> {
+    let file =
+        litchi_cfb::OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).ok()?;
+    // An encrypted OOXML package is no legacy document, even beside the stub
+    // `WordDocument` stream Word writes next to it.
+    if file.exists(&["EncryptionInfo"]) && file.exists(&["EncryptedPackage"]) {
+        return None;
+    }
+    if file.exists(&["WordDocument"]) {
+        Some(FileFormat::Doc)
+    } else if file.exists(&["PowerPoint Document"]) {
+        Some(FileFormat::Ppt)
+    } else if file.exists(&["Workbook"]) || file.exists(&["Book"]) {
+        Some(FileFormat::Xls)
+    } else {
+        None
+    }
+}
+
+fn detect_opc(bytes: &[u8]) -> Option<FileFormat> {
+    let catalog = litchi_opc::probe_package_catalog_from_reader(
+        &mut Cursor::new(bytes),
+        litchi_opc::SourceLimits::default(),
+    )
+    .ok()?;
+    let mut found = None;
+    for content_type in catalog.part_content_types() {
+        let Some(format) = format_for_main_content_type(content_type) else {
+            continue;
+        };
+        // A polyglot package declaring two main parts is ambiguous.
+        match found {
+            None => found = Some(format),
+            Some(previous) if previous == format => {},
+            Some(_) => return None,
+        }
+    }
+    found
+}
+
+fn format_for_main_content_type(content_type: &str) -> Option<FileFormat> {
+    let is = |candidates: &[&str]| {
+        candidates
+            .iter()
+            .any(|candidate| content_type.eq_ignore_ascii_case(candidate))
+    };
+    if is(&[
+        ct::WML_DOCUMENT_MAIN,
+        ct::WML_TEMPLATE_MAIN,
+        ct::WML_DOCUMENT_MACRO_MAIN,
+        ct::WML_TEMPLATE_MACRO_MAIN,
+    ]) {
+        Some(FileFormat::Docx)
+    } else if is(&[
+        ct::PML_PRESENTATION_MAIN,
+        ct::PML_SLIDESHOW_MAIN,
+        ct::PML_TEMPLATE_MAIN,
+        ct::PML_PRES_MACRO_MAIN,
+        ct::PML_SLIDESHOW_MACRO_MAIN,
+        ct::PML_TEMPLATE_MACRO_MAIN,
+    ]) {
+        Some(FileFormat::Pptx)
+    } else if is(&[ct::XLSB_BIN]) {
+        Some(FileFormat::Xlsb)
+    } else if is(&[
+        ct::SML_SHEET_MAIN,
+        ct::SML_TEMPLATE_MAIN,
+        ct::SML_SHEET_MACRO_MAIN,
+        ct::SML_TEMPLATE_MACRO_MAIN,
+    ]) {
+        Some(FileFormat::Xlsx)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(relative: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office")
+            .join(relative);
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    }
+
+    #[test]
+    fn recognizes_every_native_office_format() {
+        for (relative, format) in [
+            ("word/word-text-structure.doc", FileFormat::Doc),
+            ("word/word-text-structure.docx", FileFormat::Docx),
+            ("excel/excel-values-formulas-chart.xls", FileFormat::Xls),
+            ("excel/excel-values-formulas-chart.xlsx", FileFormat::Xlsx),
+            ("excel/excel-values-formulas-chart.xlsb", FileFormat::Xlsb),
+            ("powerpoint/powerpoint-text-table.ppt", FileFormat::Ppt),
+            ("powerpoint/powerpoint-text-table.pptx", FileFormat::Pptx),
+        ] {
+            assert_eq!(detect(&fixture(relative)), Some(format), "{relative}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_office_bytes() {
+        assert_eq!(detect(b"plain text"), None);
+        assert_eq!(detect(&[]), None);
+    }
+}

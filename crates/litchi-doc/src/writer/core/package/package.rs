@@ -306,7 +306,25 @@ impl Builder {
         let mut comment_actual_cps: Vec<(usize, u32)> = Vec::new();
         let mut reference_inject_idx: usize = 0;
 
-        for paragraph in &self.paragraphs {
+        let mut next_flow_table = 0usize;
+        for (paragraph_index, paragraph) in self.paragraphs.iter().enumerate() {
+            while let Some(&(anchor, table)) = self.flow_tables.get(next_flow_table)
+                && anchor <= paragraph_index
+            {
+                self.append_table_to_main_story(
+                    &self.tables[table],
+                    text_fc_start,
+                    &mut text_stream,
+                    &mut current_cp,
+                    &mut pieces,
+                    &mut chpx_entries,
+                    &mut papx_entries,
+                    &mut field_char_cps,
+                    &mut font_builder,
+                    revision_data.as_ref(),
+                )?;
+                next_flow_table += 1;
+            }
             let fc_para_start = text_fc_start + text_stream.text_len() as u32;
             let mut para_chars: u32 = 0;
             let mut last_run_index_for_para: Option<usize> = None;
@@ -441,6 +459,21 @@ impl Builder {
             current_cp += para_chars + 1;
         }
 
+        while let Some(&(_, table)) = self.flow_tables.get(next_flow_table) {
+            self.append_table_to_main_story(
+                &self.tables[table],
+                text_fc_start,
+                &mut text_stream,
+                &mut current_cp,
+                &mut pieces,
+                &mut chpx_entries,
+                &mut papx_entries,
+                &mut field_char_cps,
+                &mut font_builder,
+                revision_data.as_ref(),
+            )?;
+            next_flow_table += 1;
+        }
         self.append_tables_to_main_story(
             text_fc_start,
             &mut text_stream,
@@ -739,11 +772,22 @@ impl Builder {
             doc_grpf_ihdt |= 0x20;
         }
         let facing_pages = self.header_even.is_some() || self.footer_even.is_some();
-        let dop_data = crate::writer::dop::generate_dop(
+        let mut dop_data = crate::writer::dop::generate_dop(
             facing_pages,
             doc_grpf_ihdt,
             !smart_tag_tables.is_empty(),
         );
+        if let Some(protection) = self.protection {
+            let mut dop =
+                crate::parts::document_properties::DocumentProperties::parse_bytes(&dop_data)
+                    .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+            dop.base_mut()
+                .set_protection(protection)
+                .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+            dop_data = dop
+                .to_bytes()
+                .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        }
         fib.set_dop(table_offset, dop_data.len() as u32);
         table_stream.extend_from_slice(&dop_data);
         table_offset = table_stream.len() as u32;
@@ -923,28 +967,47 @@ impl Builder {
         fib.set_plcfbte_papx(table_offset, papx_bin_table.len() as u32);
         table_stream.extend_from_slice(&papx_bin_table);
 
-        // Write SEPX to WordDocument stream (after text and FKPs)
-        let sepx_offset = sepx_start as u32;
-        let mut grpf_ihdt: u8 = 0;
-        if self.header_even.is_some() {
-            grpf_ihdt |= 0x01;
-        }
-        if self.header_odd.is_some() {
-            grpf_ihdt |= 0x02;
-        }
-        if self.footer_even.is_some() {
-            grpf_ihdt |= 0x04;
-        }
-        if self.footer_odd.is_some() {
-            grpf_ihdt |= 0x08;
-        }
-        if self.header_first.is_some() {
-            grpf_ihdt |= 0x10;
-        }
-        if self.footer_first.is_some() {
-            grpf_ihdt |= 0x20;
-        }
-        let first_page = self.header_first.is_some() || self.footer_first.is_some();
+        // Write SEPX to WordDocument stream (after text and FKPs).
+        let section_count = self
+            .section_breaks
+            .len()
+            .saturating_add(1)
+            .max(self.section_header_footers.len())
+            .max(1);
+        let section_header_flags = |index: usize| {
+            let selected = self.section_header_footers.get(index);
+            let even_header = selected
+                .and_then(|value| value.even_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_even.is_some());
+            let odd_header = selected
+                .and_then(|value| value.odd_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_odd.is_some());
+            let first_header = selected
+                .and_then(|value| value.first_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_first.is_some());
+            let even_footer = selected
+                .and_then(|value| value.even_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_even.is_some());
+            let odd_footer = selected
+                .and_then(|value| value.odd_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_odd.is_some());
+            let first_footer = selected
+                .and_then(|value| value.first_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_first.is_some());
+            let flags = u8::from(even_header)
+                | u8::from(odd_header) << 1
+                | u8::from(even_footer) << 2
+                | u8::from(odd_footer) << 3
+                | u8::from(first_header) << 4
+                | u8::from(first_footer) << 5;
+            (flags, first_header || first_footer)
+        };
         let section_revision = self
             .section_formatting_revision
             .as_ref()
@@ -958,17 +1021,45 @@ impl Builder {
                 ))
             })
             .transpose()?;
-        let sepx_data = crate::writer::section::generate_sepx_with_properties(
-            first_page,
-            grpf_ihdt,
-            section_revision,
-            self.section_columns.as_ref(),
-            self.section_right_to_left,
-            self.section_text_flow,
-            self.section_page_borders.as_ref(),
-        )?;
+        let sepx_data = (0..section_count)
+            .map(|index| {
+                let (flags, first_page) = section_header_flags(index);
+                crate::writer::section::generate_sepx_with_properties(
+                    first_page,
+                    flags,
+                    section_revision,
+                    self.section_column_layouts
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .or(self.section_columns.as_ref()),
+                    self.section_right_to_left,
+                    self.section_text_flow,
+                    self.section_page_borders.as_ref(),
+                )
+                .map_err(WriteError::from)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
-        let word_document_len = sepx_start + sepx_data.len();
+        let total_cp = current_cp;
+        let mut section_ends = self
+            .section_breaks
+            .iter()
+            .copied()
+            .filter(|cp| *cp > 0 && *cp < total_cp)
+            .collect::<Vec<_>>();
+        section_ends.sort_unstable();
+        section_ends.dedup();
+        section_ends.push(total_cp);
+        let section_count = section_ends.len();
+        let mut sepx_offsets = Vec::with_capacity(section_count);
+        for index in 0..section_count {
+            let offset = sepx_start + sepx_data.iter().take(index).map(Vec::len).sum::<usize>();
+            sepx_offsets.push(u32::try_from(offset).map_err(|_| {
+                WriteError::InvalidData("DOC section properties exceed 32-bit FC space".into())
+            })?);
+        }
+        let sepx_bytes = sepx_data.iter().map(Vec::len).sum::<usize>();
+        let word_document_len = sepx_start + sepx_bytes;
         let mut word_document_stream = text_stream.into_stream();
         // Within the capacity reserved up front unless the estimate was short.
         word_document_stream.reserve_exact(
@@ -980,12 +1071,17 @@ impl Builder {
         for page in chpx_pages.pages.iter().chain(&papx_pages.pages) {
             word_document_stream.extend_from_slice(page);
         }
-        word_document_stream.extend_from_slice(&sepx_data);
+        for data in &sepx_data {
+            word_document_stream.extend_from_slice(data);
+        }
         debug_assert_eq!(word_document_stream.len(), word_document_len);
 
         // Write section table to table stream
-        let total_cp = current_cp;
-        let section_table = crate::writer::section::generate_section_table(total_cp, sepx_offset);
+        let section_table = crate::writer::section::generate_section_table_with_sepx(
+            total_cp,
+            &section_ends,
+            &sepx_offsets,
+        );
         table_offset = table_stream.len() as u32;
         fib.set_plcfsed(table_offset, section_table.len() as u32);
         table_stream.extend_from_slice(&section_table);
@@ -1201,7 +1297,12 @@ impl Builder {
                         encryption.password.as_str().to_owned(),
                     ))
                 });
-        crate::Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Package)
+        let package = if self.protection.is_some() {
+            crate::Package::from_owned_bytes_for_writer(output.into_inner(), options)
+        } else {
+            crate::Package::from_owned_bytes(output.into_inner(), options)
+        };
+        package.map_err(WriteError::Package)
     }
 
     // Helper methods for DOC writer:

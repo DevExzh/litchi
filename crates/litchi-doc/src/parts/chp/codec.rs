@@ -213,7 +213,12 @@ impl CharacterProperties {
             // Operation 0x09: sprmCSymbol - Symbol character
             0x09 => {
                 chp.is_spec = true;
-                // Symbol character - would need font and character code
+                if let [font_low, font_high, char_low, char_high, ..] = *sprm.operand_bytes() {
+                    chp.symbol = Some(super::model::CharacterSymbol {
+                        font_index: u16::from_le_bytes([font_low, font_high]),
+                        character: u16::from_le_bytes([char_low, char_high]),
+                    });
+                }
             },
             // Operation 0x0A: sprmCFOle2 - OLE2 object flag
             0x0A => {

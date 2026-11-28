@@ -4,9 +4,10 @@ use super::{
     FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderKind,
     ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable, NumberingWriter,
     ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable,
-    SmartTagEntry, SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph,
-    WritableTable, WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
-    validate_header_footer_paragraphs, validate_writer_password, writable_paragraph_from_runs,
+    SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange,
+    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriteError, WriterEncryption,
+    WriterPicture, WriterShape, Zeroizing, validate_header_footer_paragraphs,
+    validate_writer_password, writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -17,18 +18,29 @@ use super::{
 /// CP of each text box and the total story length (a ccp value).
 
 impl Builder {
+    /// Start a typed path at a top-level table.
+    #[must_use]
+    pub const fn table_path(table_idx: usize) -> TablePath {
+        TablePath {
+            root: table_idx,
+            locations: Vec::new(),
+        }
+    }
+
     /// Create a new DOC writer
     #[must_use]
     pub fn new() -> Self {
         Self {
             paragraphs: Vec::new(),
             tables: Vec::new(),
+            flow_tables: Vec::new(),
             header_even: None,
             header_odd: None,
             header_first: None,
             footer_even: None,
             footer_odd: None,
             footer_first: None,
+            section_header_footers: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
             comments: Vec::new(),
@@ -42,9 +54,11 @@ impl Builder {
             attached_glossary: None,
             section_formatting_revision: None,
             section_columns: None,
+            section_column_layouts: Vec::new(),
             section_right_to_left: false,
             section_text_flow: crate::TextFlow::default(),
             section_page_borders: None,
+            section_breaks: Vec::new(),
             numbering: NumberingWriter::new(),
             styles: Vec::new(),
             pictures: Vec::new(),
@@ -56,7 +70,24 @@ impl Builder {
             encryption: None,
             vba_project: None,
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
+            protection: None,
         }
+    }
+
+    /// Set the typed document-editing protection flags for the generated DOP.
+    pub fn set_protection(
+        &mut self,
+        protection: crate::parts::document_properties::ProtectionSettings,
+    ) -> Result<(), WriteError> {
+        let mut dop = crate::parts::document_properties::DocumentProperties::parse_bytes(
+            &crate::writer::dop::generate_minimal_dop(),
+        )
+        .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        dop.base_mut()
+            .set_protection(protection)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        self.protection = Some(protection);
+        Ok(())
     }
 
     /// Protect the generated document with a password-to-open profile.
@@ -362,6 +393,68 @@ impl Builder {
     /// points to an `OfficeArtWordDrawing` block (PICF + `OfficeArtSpContainer` +
     /// `OfficeArtFBSE` with an embedded BLIP) in the Data stream. The image
     /// bytes are stored verbatim — no re-encoding is performed.
+    /// Adds a paragraph of text runs and pictures in reading order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::InvalidData`] when the picture or shape count
+    /// leaves the 32-bit range.
+    pub fn add_paragraph_items(
+        &mut self,
+        items: Vec<super::ParagraphItem>,
+        para_fmt: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let mut runs = Vec::with_capacity(items.len());
+        for item in items {
+            let (text, formatting, picture) = match item {
+                super::ParagraphItem::Text(text, formatting) => (text, formatting, None),
+                super::ParagraphItem::Picture(picture, mut formatting) => {
+                    formatting.special = Some(true);
+                    ("\u{0001}".to_string(), formatting, Some((picture, None)))
+                },
+                super::ParagraphItem::FloatingPicture(picture, position, mut formatting) => {
+                    formatting.special = Some(true);
+                    (
+                        "\u{0008}".to_string(),
+                        formatting,
+                        Some((picture, Some(position))),
+                    )
+                },
+            };
+            let picture_index = match picture {
+                Some((picture, floating)) => {
+                    let index = u32::try_from(self.pictures.len()).map_err(|_| {
+                        WriteError::InvalidData(
+                            "DOC picture count exceeds the 32-bit range".to_string(),
+                        )
+                    })?;
+                    let shape_id = self.allocate_shape_id()?;
+                    self.pictures.push(WriterPicture {
+                        picture,
+                        shape_id,
+                        floating,
+                    });
+                    Some(index)
+                },
+                None => None,
+            };
+            runs.push(TextRun {
+                text,
+                formatting,
+                picture_index,
+                shape_index: None,
+            });
+        }
+        if runs.is_empty() {
+            return self.add_paragraph_with_format("", CharacterFormatting::default(), para_fmt);
+        }
+        self.paragraphs.push(WritableParagraph {
+            runs,
+            formatting: para_fmt,
+        });
+        Ok(())
+    }
+
     pub fn insert_picture(
         &mut self,
         picture: crate::writer::images::Picture,
@@ -747,6 +840,30 @@ impl Builder {
         Ok(())
     }
 
+    /// Set formatted header or footer paragraphs for one main-story section.
+    pub fn set_section_header_footer(
+        &mut self,
+        section: usize,
+        kind: SectionHeaderFooterKind,
+        paragraphs: Vec<HeaderFooterParagraph>,
+    ) -> Result<(), WriteError> {
+        validate_header_footer_paragraphs(&paragraphs)?;
+        if self.section_header_footers.len() <= section {
+            self.section_header_footers
+                .resize_with(section + 1, SectionHeaderFooter::default);
+        }
+        let target = &mut self.section_header_footers[section];
+        match kind {
+            SectionHeaderFooterKind::OddHeader => target.odd_header = Some(paragraphs),
+            SectionHeaderFooterKind::EvenHeader => target.even_header = Some(paragraphs),
+            SectionHeaderFooterKind::FirstHeader => target.first_header = Some(paragraphs),
+            SectionHeaderFooterKind::OddFooter => target.odd_footer = Some(paragraphs),
+            SectionHeaderFooterKind::EvenFooter => target.even_footer = Some(paragraphs),
+            SectionHeaderFooterKind::FirstFooter => target.first_footer = Some(paragraphs),
+        }
+        Ok(())
+    }
+
     /// Add a footnote to the document.
     ///
     /// The `ref_position` in `FootnoteEntry` is the character position
@@ -793,6 +910,15 @@ impl Builder {
         self.numbering.add_override(lfo);
     }
 
+    /// Add per-level start overrides to one list instance.
+    pub fn add_list_override_start_values(
+        &mut self,
+        lfo: ListFormatOverride,
+        overrides: &[(u8, u32)],
+    ) -> Result<(), WriteError> {
+        self.numbering.add_override_start_values(lfo, overrides)
+    }
+
     /// Set names parallel to the document's list definitions.
     pub fn set_list_names(&mut self, table: ListNamesTable) {
         self.numbering.set_list_names(table);
@@ -805,6 +931,217 @@ impl Builder {
 }
 
 impl Builder {
+    /// A table nested in one cell of a document table.
+    ///
+    /// DOC stores nested tables in the same text stream as their containing
+    /// cell.  The handle returned here keeps that relationship while callers
+    /// populate the nested rows and cells.
+    pub fn add_nested_table_in_cell(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<NestedTable<'_>, WriteError> {
+        if rows == 0 || cols == 0 {
+            return Err(WriteError::InvalidData(
+                "Nested table must have at least 1 row and 1 column".to_string(),
+            ));
+        }
+        if cols > 63 {
+            return Err(WriteError::InvalidData(
+                "DOC nested table rows cannot exceed 63 cells".to_string(),
+            ));
+        }
+        let mut table = WritableTable { rows: Vec::new() };
+        for _ in 0..rows {
+            let mut row_data = TableRow {
+                cells: Vec::with_capacity(cols),
+                formatting: crate::writer::tap::TableRow {
+                    cells: Vec::with_capacity(cols),
+                    ..crate::writer::tap::TableRow::default()
+                },
+            };
+            for column in 0..cols {
+                row_data.cells.push(TableCell {
+                    paragraphs: vec![WritableParagraph {
+                        runs: vec![TextRun {
+                            text: String::new(),
+                            formatting: CharacterFormatting::default(),
+                            picture_index: None,
+                            shape_index: None,
+                        }],
+                        formatting: ParagraphFormatting::default(),
+                    }],
+                    nested_tables: Vec::new(),
+                });
+                const DEFAULT_TABLE_WIDTH: u32 = 8640;
+                let left = DEFAULT_TABLE_WIDTH * column as u32 / cols as u32;
+                let right = DEFAULT_TABLE_WIDTH * (column + 1) as u32 / cols as u32;
+                row_data
+                    .formatting
+                    .cells
+                    .push(crate::writer::tap::TableCell {
+                        width: (right - left) as u16,
+                        merged: false,
+                        ..crate::writer::tap::TableCell::default()
+                    });
+            }
+            table.rows.push(row_data);
+        }
+        let cell = self.table_cell_mut(table_idx, row, col)?;
+        let nested_index = cell.nested_tables.len();
+        cell.nested_tables.push(table);
+        Ok(NestedTable {
+            builder: self,
+            table_idx,
+            row,
+            col,
+            nested_index,
+        })
+    }
+
+    fn nested_table_mut(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        nested_index: usize,
+    ) -> Result<&mut WritableTable, WriteError> {
+        let cell = self.table_cell_mut(table_idx, row, col)?;
+        cell.nested_tables
+            .get_mut(nested_index)
+            .ok_or_else(|| WriteError::InvalidData("Nested table not found".to_string()))
+    }
+
+    /// Add a nested table below a previously returned table path.
+    pub fn add_nested_table_path_in_cell(
+        &mut self,
+        parent: &TablePath,
+        row: usize,
+        col: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<TablePath, WriteError> {
+        if rows == 0 || cols == 0 || cols > 63 {
+            return Err(WriteError::InvalidData(
+                "Nested table dimensions are outside the supported range".to_string(),
+            ));
+        }
+        let mut table = WritableTable { rows: Vec::new() };
+        for _ in 0..rows {
+            let mut row_data = TableRow {
+                cells: Vec::with_capacity(cols),
+                formatting: crate::writer::tap::TableRow {
+                    cells: Vec::with_capacity(cols),
+                    ..crate::writer::tap::TableRow::default()
+                },
+            };
+            for column in 0..cols {
+                row_data.cells.push(TableCell {
+                    paragraphs: vec![WritableParagraph {
+                        runs: vec![TextRun {
+                            text: String::new(),
+                            formatting: CharacterFormatting::default(),
+                            picture_index: None,
+                            shape_index: None,
+                        }],
+                        formatting: ParagraphFormatting::default(),
+                    }],
+                    nested_tables: Vec::new(),
+                });
+                let left = 8640_u32 * column as u32 / cols as u32;
+                let right = 8640_u32 * (column + 1) as u32 / cols as u32;
+                row_data
+                    .formatting
+                    .cells
+                    .push(crate::writer::tap::TableCell {
+                        width: (right - left) as u16,
+                        merged: false,
+                        ..crate::writer::tap::TableCell::default()
+                    });
+            }
+            table.rows.push(row_data);
+        }
+        let current = self.table_path_mut(parent)?;
+        let cell = current
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        let nested_index = cell.nested_tables.len();
+        cell.nested_tables.push(table);
+        let mut path = parent.clone();
+        path.locations.push(NestedLocation {
+            row,
+            col,
+            nested_index,
+        });
+        Ok(path)
+    }
+
+    pub fn set_table_path_cell_paragraph_runs(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs = vec![writable_paragraph_from_runs(runs, formatting)];
+        Ok(())
+    }
+
+    pub fn append_table_path_cell_paragraph_runs(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs
+            .push(writable_paragraph_from_runs(runs, formatting));
+        Ok(())
+    }
+
+    pub fn set_table_path_row_formatting(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        formatting: crate::writer::tap::TableRow,
+    ) -> Result<(), WriteError> {
+        crate::writer::tap::generate_row_sprms(&formatting)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        self.table_path_mut(path)?
+            .rows
+            .get_mut(row)
+            .ok_or_else(|| WriteError::InvalidData("Nested table row not found".to_string()))?
+            .formatting = formatting;
+        Ok(())
+    }
+
+    fn table_path_mut(&mut self, path: &TablePath) -> Result<&mut WritableTable, WriteError> {
+        let table = self
+            .tables
+            .get_mut(path.root)
+            .ok_or_else(|| WriteError::InvalidData("Table path root not found".to_string()))?;
+        table_path_mut(table, &path.locations)
+    }
+
     pub fn add_table(&mut self, rows: usize, cols: usize) -> Result<usize, WriteError> {
         if rows == 0 || cols == 0 {
             return Err(WriteError::InvalidData(
@@ -838,6 +1175,7 @@ impl Builder {
                         }],
                         formatting: ParagraphFormatting::default(),
                     }],
+                    nested_tables: Vec::new(),
                 });
             }
             for index in 0..cols {
@@ -862,6 +1200,22 @@ impl Builder {
     ///
     /// The legacy writer currently emits one section spanning the document, so
     /// this revision applies to that complete section.
+    /// Adds a table with `rows` rows and `cols` columns at the current end
+    /// of the paragraph flow: after every paragraph added so far and before
+    /// every paragraph added later. Each such table is followed by an empty
+    /// paragraph that ends it.
+    ///
+    /// Returns the table index for the `set_table_*` methods.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::add_table`].
+    pub fn add_table_in_flow(&mut self, rows: usize, cols: usize) -> Result<usize, WriteError> {
+        let index = self.add_table(rows, cols)?;
+        self.flow_tables.push((self.paragraphs.len(), index));
+        Ok(index)
+    }
+
     pub fn set_section_formatting_revision(&mut self, revision: FormattingRevision) {
         self.section_formatting_revision = Some(revision);
     }
@@ -887,6 +1241,22 @@ impl Builder {
     /// Remove the explicit column override and restore the single-column default.
     pub fn clear_section_columns(&mut self) {
         self.section_columns = None;
+    }
+
+    /// Set validated column geometry for one section in the initial SEPX.
+    pub fn set_section_columns_for_section(
+        &mut self,
+        section: usize,
+        columns: crate::section::columns::Layout,
+    ) -> Result<(), WriteError> {
+        columns
+            .validate()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        if self.section_column_layouts.len() <= section {
+            self.section_column_layouts.resize(section + 1, None);
+        }
+        self.section_column_layouts[section] = Some(columns);
+        Ok(())
     }
 
     /// Select left-to-right or right-to-left section column population order.
@@ -930,6 +1300,22 @@ impl Builder {
     /// Remove all explicit page-border edges and placement controls.
     pub fn clear_section_page_borders(&mut self) {
         self.section_page_borders = None;
+    }
+
+    /// Start a new section at the main-story character position `cp`.
+    ///
+    /// The position must be after the first character and greater than every
+    /// earlier section boundary. The section initially inherits the writer's
+    /// default page setup and can be changed through the package edit API
+    /// after the package is built.
+    pub fn add_section_break_at_cp(&mut self, cp: u32) -> Result<(), WriteError> {
+        if cp == 0 || self.section_breaks.last().is_some_and(|last| *last >= cp) {
+            return Err(WriteError::InvalidData(
+                "DOC section boundaries must be increasing and non-zero".to_owned(),
+            ));
+        }
+        self.section_breaks.push(cp);
+        Ok(())
     }
 
     /// Set text in a table cell
@@ -1087,6 +1473,112 @@ impl Builder {
         &mut self,
     ) -> &mut litchi_ole_common::property_set::SummaryProperties {
         &mut self.properties
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NestedLocation {
+    row: usize,
+    col: usize,
+    nested_index: usize,
+}
+
+/// A stable typed path to a nested DOC table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TablePath {
+    root: usize,
+    locations: Vec<NestedLocation>,
+}
+
+fn table_path_mut<'a>(
+    table: &'a mut WritableTable,
+    locations: &[NestedLocation],
+) -> Result<&'a mut WritableTable, WriteError> {
+    let Some(location) = locations.first() else {
+        return Ok(table);
+    };
+    let nested = table
+        .rows
+        .get_mut(location.row)
+        .and_then(|row| row.cells.get_mut(location.col))
+        .and_then(|cell| cell.nested_tables.get_mut(location.nested_index))
+        .ok_or_else(|| WriteError::InvalidData("Nested table path not found".to_string()))?;
+    table_path_mut(nested, &locations[1..])
+}
+
+/// A handle used to populate a table nested in one document-table cell.
+pub struct NestedTable<'a> {
+    builder: &'a mut Builder,
+    table_idx: usize,
+    row: usize,
+    col: usize,
+    nested_index: usize,
+}
+
+impl NestedTable<'_> {
+    /// Replace one nested cell with one formatted paragraph.
+    pub fn set_cell_paragraph_runs(
+        &mut self,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs = vec![writable_paragraph_from_runs(runs, formatting)];
+        Ok(())
+    }
+
+    /// Append a paragraph to one nested cell.
+    pub fn append_cell_paragraph_runs(
+        &mut self,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs
+            .push(writable_paragraph_from_runs(runs, formatting));
+        Ok(())
+    }
+
+    /// Set typed formatting for one nested row.
+    pub fn set_row_formatting(
+        &mut self,
+        row: usize,
+        formatting: crate::writer::tap::TableRow,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let row_data = table
+            .rows
+            .get_mut(row)
+            .ok_or_else(|| WriteError::InvalidData("Nested table row not found".to_string()))?;
+        if formatting.cells.len() != row_data.cells.len() {
+            return Err(WriteError::InvalidData(
+                "Nested table row formatting has the wrong cell count".to_string(),
+            ));
+        }
+        crate::writer::tap::generate_row_sprms(&formatting)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        row_data.formatting = formatting;
+        Ok(())
     }
 }
 
