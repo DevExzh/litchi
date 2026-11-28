@@ -32,7 +32,7 @@ use crate::{Code, Error, OpenOptions, Result};
 mod children;
 mod feature_write;
 mod features;
-mod index;
+pub(crate) mod index;
 pub(crate) mod metadata;
 mod nav;
 mod node;
@@ -343,6 +343,19 @@ impl Ods {
             OdsOwner::Source { spreadsheet, .. } => spreadsheet.sheet_count().map_err(odf_error),
             OdsOwner::Flat(flat) => Ok(flat.sheets().len()),
         }
+    }
+
+    /// The workbook's declared null date (`table:null-date`), the day date
+    /// serials count from; `None` when it declares none, or for a flat
+    /// spreadsheet, whose settings the leaf does not project.
+    pub(crate) fn null_date(&self) -> Option<String> {
+        let settings = match self.owner() {
+            OdsOwner::Eager { workbook, .. } => workbook.settings(),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.settings().ok().flatten(),
+            OdsOwner::Flat(_) => None,
+        };
+        settings?.null_date.as_ref()?.date_value.clone()
     }
 
     /// Worksheet names the generic sheet traits borrow: read once through

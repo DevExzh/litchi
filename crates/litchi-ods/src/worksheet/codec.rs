@@ -374,6 +374,10 @@ struct OpenCell {
     hyperlinks: Vec<Link>,
     open_hyperlink: Option<OpenHyperlink>,
     ignored_anchor_depth: usize,
+    /// The elements open inside an `office:annotation` of the cell, the
+    /// annotation itself included: an annotation's creator, date and
+    /// paragraphs are the note, not the cell's text.
+    annotation_depth: usize,
 }
 
 struct OpenHyperlink {
@@ -382,6 +386,23 @@ struct OpenHyperlink {
 }
 
 impl OpenCell {
+    /// Track an element opened inside the cell.
+    fn enter(&mut self, namespace: NamespaceKind, local: &[u8]) -> Result<()> {
+        if self.annotation_depth > 0
+            || (namespace == NamespaceKind::Office && local == b"annotation")
+        {
+            self.annotation_depth = self.annotation_depth.checked_add(1).ok_or_else(|| {
+                Error::InvalidFormat("ODS cell annotation depth overflows usize".to_string())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Track an element closed inside the cell.
+    fn leave(&mut self) {
+        self.annotation_depth = self.annotation_depth.saturating_sub(1);
+    }
+
     fn start_text(
         &mut self,
         local: &[u8],
@@ -390,6 +411,9 @@ impl OpenCell {
         resolver: &NamespaceResolver,
         decoder: Decoder,
     ) -> Result<()> {
+        if self.annotation_depth > 0 {
+            return Ok(());
+        }
         if local == b"p" {
             if parent == Some(Kind::Cell) {
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
@@ -450,6 +474,9 @@ impl OpenCell {
     }
 
     fn append_characters(&mut self, value: &str) -> Result<()> {
+        if self.annotation_depth > 0 {
+            return Ok(());
+        }
         let next = self.text.len().checked_add(value.len()).ok_or_else(|| {
             Error::InvalidFormat("ODS cell text length overflows usize".to_string())
         })?;
@@ -480,6 +507,9 @@ impl OpenCell {
     }
 
     fn end_text(&mut self, local: &[u8]) -> Result<()> {
+        if self.annotation_depth > 0 {
+            return Ok(());
+        }
         if local == b"a" {
             if let Some(mut open) = self.open_hyperlink.take() {
                 let range = open.start..self.text.len();
@@ -619,6 +649,9 @@ fn parse_impl(
                         "table:cell-range-source must be an empty direct cell child".to_string(),
                     ));
                 }
+                if let Some(cell) = current_cell.as_mut() {
+                    cell.enter(namespace, local.as_ref())?;
+                }
                 let mut kind = classify(namespace, local.as_ref());
                 if dde_cache_depth.is_some() {
                     kind = Kind::Other;
@@ -712,6 +745,7 @@ fn parse_impl(
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
                             ignored_anchor_depth: 0,
+                            annotation_depth: 0,
                         });
                     },
                 }
@@ -918,6 +952,11 @@ fn parse_impl(
                     && let Some(cell) = current_cell.as_mut()
                 {
                     cell.end_text(element.local_name().as_ref())?;
+                }
+                if kind != Kind::Cell
+                    && let Some(cell) = current_cell.as_mut()
+                {
+                    cell.leave();
                 }
                 match kind {
                     Kind::Cell => {
@@ -1401,6 +1440,9 @@ impl WorksheetHandler {
                         "table:cell-range-source must be an empty direct cell child".to_string(),
                     ));
                 }
+                if let Some(cell) = self.current_cell.as_mut() {
+                    cell.enter(namespace, local.as_ref())?;
+                }
                 let mut kind = classify(namespace, local.as_ref());
                 if self.dde_cache_depth.is_some() {
                     kind = Kind::Other;
@@ -1498,6 +1540,7 @@ impl WorksheetHandler {
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
                             ignored_anchor_depth: 0,
+                            annotation_depth: 0,
                         });
                     },
                 }
@@ -1706,6 +1749,11 @@ impl WorksheetHandler {
                     && let Some(cell) = self.current_cell.as_mut()
                 {
                     cell.end_text(element.local_name().as_ref())?;
+                }
+                if kind != Kind::Cell
+                    && let Some(cell) = self.current_cell.as_mut()
+                {
+                    cell.leave();
                 }
                 match kind {
                     Kind::Cell => {
@@ -1929,6 +1977,16 @@ mod attribute_error_order_tests {
             error.to_string(),
             "Invalid format: unbound ODS attribute prefix 'undeclared'"
         );
+    }
+
+    #[test]
+    fn an_annotation_is_not_cell_text() {
+        let xml = document(
+            r#"<table:table-cell office:value-type="string"><office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>me</dc:creator><text:p>NOTE</text:p></office:annotation><text:p>visible</text:p></table:table-cell>"#,
+        );
+        let sheets = parse(&xml).expect("an annotated cell parses");
+        let cell = &sheets[0].rows[0].cells[0];
+        assert_eq!(cell.text, "visible");
     }
 
     #[test]
