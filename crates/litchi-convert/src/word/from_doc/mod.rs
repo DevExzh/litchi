@@ -411,7 +411,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 Reason::NotRepresentable,
             )?;
         }
-        if !self.document.text_boxes().is_empty() {
+        if !self.document.text_boxes().is_empty() || !self.document.header_text_boxes().is_empty() {
             self.recorder.dropped(
                 Category::Shapes,
                 Location::Document,

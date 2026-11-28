@@ -70,6 +70,7 @@ pub fn doc_to_docx(
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
     let mut document = from_doc::read(source, &mut recorder)?;
+    audit_source_doc_shape(source, &document, &mut recorder)?;
     prepare_images(&mut document, &mut recorder)?;
     // A part too large for the package's own reader is refused here, as
     // `litchi_docx::Error::ComposeLimit`, before any output exists.
@@ -78,6 +79,52 @@ pub fn doc_to_docx(
     bridge::record(&written.notices, &mut recorder)?;
     audit_compose_shape(&document, &written.package, &mut recorder)?;
     Ok(recorder.finish(written.package))
+}
+
+fn audit_source_doc_shape(
+    package: &litchi_doc::Package,
+    target: &model::Document,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    let source = package.document();
+    for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
+        let target_content = compose_story_content(target, story);
+        let source_story = match story {
+            Story::Main => litchi_doc::body_text::Story::Main,
+            Story::Footnote => litchi_doc::body_text::Story::Footnote,
+            Story::Endnote => litchi_doc::body_text::Story::Endnote,
+            Story::Comment => litchi_doc::body_text::Story::Comment,
+            _ => continue,
+        };
+        record_text_loss(
+            story,
+            doc_story_content(&source, source_story),
+            target_content,
+            recorder,
+        )?;
+    }
+    let source_header_footer = doc_story_content(&source, litchi_doc::body_text::Story::Header);
+    let mut target_header_footer = compose_header_footer_content(target, Story::Header);
+    target_header_footer.push_str(&compose_header_footer_content(target, Story::Footer));
+    record_text_loss(
+        Story::Header,
+        source_header_footer,
+        target_header_footer,
+        recorder,
+    )?;
+    record_text_loss(
+        Story::TextBox,
+        doc_main_textbox_content(&source),
+        compose_main_textbox_content(target),
+        recorder,
+    )?;
+    record_text_loss(
+        Story::TextBox,
+        doc_header_textbox_content(&source),
+        compose_header_textbox_content(target),
+        recorder,
+    )?;
+    Ok(())
 }
 
 /// Converts a DOCX package into a DOC document.
@@ -353,6 +400,33 @@ fn doc_story_content(
     story: litchi_doc::body_text::Story,
 ) -> String {
     let mut content = String::new();
+    match story {
+        litchi_doc::body_text::Story::Footnote => {
+            if let Ok(notes) = document.footnotes() {
+                for note in notes {
+                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
+                }
+                return content;
+            }
+        },
+        litchi_doc::body_text::Story::Endnote => {
+            if let Ok(notes) = document.endnotes() {
+                for note in notes {
+                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
+                }
+                return content;
+            }
+        },
+        litchi_doc::body_text::Story::Comment => {
+            if let Ok(comments) = document.comments() {
+                for comment in comments {
+                    append_doc_text(comment.text(), &mut Vec::new(), &mut content);
+                }
+                return content;
+            }
+        },
+        _ => {},
+    }
     let mut in_field_code = Vec::new();
     if let Ok(paragraphs) = document.story_paragraphs(story) {
         for paragraph in paragraphs {
@@ -427,6 +501,26 @@ fn doc_main_textbox_content(document: &litchi_doc::Document) -> String {
         .into_iter()
         .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
         .collect()
+}
+
+fn doc_header_textbox_content(document: &litchi_doc::Document) -> String {
+    document
+        .header_text_boxes()
+        .into_iter()
+        .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
+        .collect()
+}
+
+fn compose_header_textbox_content(document: &model::Document) -> String {
+    let mut content = String::new();
+    for section in &document.sections {
+        for set in [&section.headers, &section.footers] {
+            for blocks in [&set.default, &set.first, &set.even].into_iter().flatten() {
+                append_model_textboxes(blocks, &mut content);
+            }
+        }
+    }
+    content
 }
 
 /// Re-encodes every picture a DOCX package cannot hold, or empties it so
