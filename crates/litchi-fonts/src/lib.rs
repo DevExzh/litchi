@@ -6,6 +6,7 @@
 //! resolver, [`obfuscation`] implements the OOXML XOR transform, and the
 //! optional `discovery` and `subset` modules provide native backends.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "discovery")]

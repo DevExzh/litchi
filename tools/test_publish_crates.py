@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import subprocess
+import unittest
+from typing import Any
+
+from tools import publish_crates as pc
+
+
+def dep(name: str, kind: str | None = None, req: str = "^0.1.0", path: bool = True,
+        source: str | None = None) -> dict[str, Any]:
+    return {"name": name, "kind": kind, "req": req,
+            "path": f"/ws/{name}" if path else None, "source": source}
+
+
+def package(name: str, deps: list[dict[str, Any]], publish: list[str] | None = None,
+            description: str | None = "d") -> dict[str, Any]:
+    return {"id": name, "name": name, "version": "0.1.0", "manifest_path": f"/ws/{name}",
+            "publish": publish, "description": description, "license": "MIT",
+            "dependencies": deps}
+
+
+def metadata(*packages: dict[str, Any]) -> dict[str, Any]:
+    return {"workspace_members": [p["id"] for p in packages], "packages": list(packages)}
+
+
+class PublicationOrder(unittest.TestCase):
+    def test_dependencies_come_first(self) -> None:
+        packages = pc.parse_packages(metadata(
+            package("facade", [dep("leaf"), dep("mid")]),
+            package("mid", [dep("leaf", kind="build")]),
+            package("leaf", []),
+        ))
+        self.assertEqual(pc.publication_order(packages), ["leaf", "mid", "facade"])
+
+    def test_unversioned_dev_dependency_does_not_order(self) -> None:
+        packages = pc.parse_packages(metadata(
+            package("a", [dep("b", kind="dev", req="*")]),
+            package("b", [dep("a")]),
+        ))
+        self.assertEqual(pc.publication_order(packages), ["a", "b"])
+
+    def test_versioned_dev_dependency_orders_and_cycles_fail(self) -> None:
+        packages = pc.parse_packages(metadata(
+            package("a", [dep("b", kind="dev")]),
+            package("b", [dep("a")]),
+        ))
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            pc.publication_order(packages)
+
+    def test_unpublishable_crates_are_left_out(self) -> None:
+        packages = pc.parse_packages(metadata(
+            package("binding", [dep("lib", req="*")], publish=[]),
+            package("lib", []),
+        ))
+        self.assertEqual(pc.publication_order(packages), ["lib"])
+
+
+class ManifestCheck(unittest.TestCase):
+    def test_reports_blockers(self) -> None:
+        packages = pc.parse_packages(metadata(
+            package("a", [
+                dep("b", req="*"),
+                dep("private"),
+                dep("remote", path=False, source="git+https://example.invalid/r"),
+                dep("forked", path=False,
+                    source="registry+https://github.com/rust-lang/crates.io-index"),
+                dep("test-only", kind="dev", req="*"),
+            ], description=None),
+            package("b", []),
+            package("private", [], publish=[]),
+        ))
+        errors = "\n".join(pc.check(packages, {"forked": "vendor/forked"}).errors)
+        self.assertIn("a: `description` is required", errors)
+        self.assertIn("path dependency `b` has no version requirement", errors)
+        self.assertIn("depends on `private`", errors)
+        self.assertIn("`remote` comes from git", errors)
+        self.assertIn("`forked` is replaced by `[patch.crates-io]`", errors)
+        self.assertNotIn("test-only", errors)
+
+    def test_clean_workspace_passes(self) -> None:
+        packages = pc.parse_packages(metadata(package("a", [dep("b")]), package("b", [])))
+        self.assertEqual(pc.check(packages, {}).errors, [])
+
+    def test_index_path(self) -> None:
+        self.assertEqual(pc.index_path("a"), "1/a")
+        self.assertEqual(pc.index_path("ab"), "2/ab")
+        self.assertEqual(pc.index_path("abc"), "3/a/abc")
+        self.assertEqual(pc.index_path("Litchi-Core"), "li/tc/litchi-core")
+
+
+class Publish(unittest.TestCase):
+    def setUp(self) -> None:
+        self.packages = pc.parse_packages(metadata(package("a", []), package("b", [dep("a")])))
+        self.commands: list[list[str]] = []
+
+    def runner(self, outputs: list[tuple[int, str]]) -> Any:
+        def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+            self.commands.append(command)
+            code, out = outputs.pop(0)
+            return subprocess.CompletedProcess(command, code, out)
+        return run
+
+    def publish(self, outputs: list[tuple[int, str]], published: set[str],
+                skip: bool) -> int:
+        return pc.run_publish(
+            ["a", "b"], self.packages, skip_published=skip, allow_dirty=False,
+            retry_wait=1, max_retries=2,
+            versions=lambda name: {"0.1.0"} if name in published else set(),
+            runner=self.runner(outputs), sleep=lambda _: None,
+        )
+
+    def test_publishes_in_order(self) -> None:
+        self.assertEqual(self.publish([(0, ""), (0, "")], set(), skip=False), 0)
+        self.assertEqual([c[-1] for c in self.commands], ["a", "b"])
+
+    def test_existing_version_is_refused_unless_resuming(self) -> None:
+        self.assertEqual(self.publish([], {"a"}, skip=False), 1)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.publish([(0, "")], {"a"}, skip=True), 0)
+        self.assertEqual([c[-1] for c in self.commands], ["b"])
+
+    def test_rate_limit_is_retried(self) -> None:
+        outputs = [(1, "error: 429 Too Many Requests"), (0, ""), (0, "")]
+        self.assertEqual(self.publish(outputs, set(), skip=False), 0)
+        self.assertEqual([c[-1] for c in self.commands], ["a", "a", "b"])
+
+    def test_other_failures_stop(self) -> None:
+        self.assertEqual(self.publish([(1, "error: compile")], set(), skip=False), 1)
+        self.assertEqual(len(self.commands), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
