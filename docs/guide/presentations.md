@@ -22,7 +22,10 @@ fn main() -> litchi::Result<()> {
 ```
 
 `slide(position)` takes a zero-based position and returns `None` past the
-end.
+end. `Slide::notes()` returns a Keynote slide's speaker notes and
+`Slide::hidden()` whether a Keynote slide is skipped in a show; the other
+formats read notes and the hidden flag through paths, at `/slide[N]/notes`
+and the slide's `hidden` property.
 
 ## Slides and shapes by path
 

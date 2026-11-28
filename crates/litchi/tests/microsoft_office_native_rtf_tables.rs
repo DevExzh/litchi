@@ -1,7 +1,7 @@
 //! Native nested-table ownership and the bounded RTF catalog/query surface.
 #![cfg(feature = "rtf")]
 
-use litchi::{File, OpenOptions, SourceMode, capabilities::Subject, compat::word::Table, props};
+use litchi::{File, OpenOptions, SourceMode, capabilities::Subject, props, view::document::Table};
 
 fn catalog(file: &File, fruit: &str) {
     let tables = file.document().unwrap().tables().unwrap();

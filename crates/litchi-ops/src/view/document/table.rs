@@ -1,4 +1,4 @@
-//! Table, row and cell wrappers, moved from the facade's `document::table`.
+//! The tables of a word-processing document, their rows and their cells.
 
 use super::CellMerge;
 use crate::Result;
@@ -7,8 +7,6 @@ use crate::Result;
 const UNMERGED_SPAN: usize = 1;
 
 /// A table of a word-processing document.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Table {
@@ -24,12 +22,15 @@ pub enum Table {
     /// An OpenDocument Text table.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::Table>),
+    /// An Apple Pages body table: its values and comments. Pages cells
+    /// report no merge state; the view does not read body-table merged
+    /// ranges.
+    #[cfg(feature = "pages")]
+    Pages(Box<litchi_pages::table::read::TableRead>),
 }
 
 impl Table {
     /// The number of rows.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -44,6 +45,8 @@ impl Table {
             Self::Rtf(table) => Ok(table.row_count()),
             #[cfg(feature = "odt")]
             Self::Odt(table) => table.row_count().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok(table.table().row_count() as usize),
         }
     }
 
@@ -51,8 +54,6 @@ impl Table {
     ///
     /// This allocates and clones the whole row collection; prefer
     /// [`Self::row_count`] and [`Self::row_at`] to visit rows one by one.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -85,12 +86,14 @@ impl Table {
                 .into_iter()
                 .map(|row| Row::Odt(Box::new(row)))
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok((0..table.table().row_count())
+                .map(|row| Row::Pages(pages_row(table, row)))
+                .collect()),
         }
     }
 
     /// The row at zero-based `index`, or `None` past the last row.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -123,13 +126,16 @@ impl Table {
                 .get(index)
                 .cloned()
                 .map(|row| Row::Odt(Box::new(row)))),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok(u32::try_from(index)
+                .ok()
+                .filter(|row| *row < table.table().row_count())
+                .map(|row| Row::Pages(pages_row(table, row)))),
         }
     }
 }
 
 /// A row of a word-processing table.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Row {
@@ -145,12 +151,14 @@ pub enum Row {
     /// An OpenDocument Text row.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::TableRow>),
+    /// A row of an Apple Pages body table: one value per column, an absent
+    /// cell read as empty.
+    #[cfg(feature = "pages")]
+    Pages(Box<[litchi_pages::table::read::Value]>),
 }
 
 impl Row {
     /// The number of cells in the row.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -165,6 +173,8 @@ impl Row {
             Self::Rtf(row) => Ok(row.cell_count()),
             #[cfg(feature = "odt")]
             Self::Odt(row) => row.cell_count().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row.len()),
         }
     }
 
@@ -172,8 +182,6 @@ impl Row {
     ///
     /// This allocates and clones the whole cell collection; prefer
     /// [`Self::cell_count`] and [`Self::cell_at`] to visit cells one by one.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -200,12 +208,12 @@ impl Row {
                 .map(Box::new)
                 .map(Cell::Odt)
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row.iter().cloned().map(Box::new).map(Cell::Pages).collect()),
         }
     }
 
     /// The cell at zero-based `index`, or `None` past the last cell.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -227,6 +235,8 @@ impl Row {
                 .cloned()
                 .map(Box::new)
                 .map(Cell::Odt)),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row.get(index).cloned().map(Box::new).map(Cell::Pages)),
         }
     }
 
@@ -238,8 +248,6 @@ impl Row {
     /// no span of its own. DOCX and ODF read their stored span counts; DOC and
     /// RTF, which tag each covered cell with a role instead, are resolved by
     /// counting the continuation cells that follow the range's first cell.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -275,8 +283,6 @@ impl Row {
 }
 
 /// A cell of a word-processing table.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Cell {
@@ -292,12 +298,13 @@ pub enum Cell {
     /// An OpenDocument Text cell.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::TableCell>),
+    /// A cell of an Apple Pages body table: its value.
+    #[cfg(feature = "pages")]
+    Pages(Box<litchi_pages::table::read::Value>),
 }
 
 impl Cell {
     /// The text content of the cell.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -313,6 +320,8 @@ impl Cell {
             Self::Rtf(cell) => Ok(cell.text().to_owned()),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => cell.text().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(value) => Ok(pages_text(value)),
         }
     }
 
@@ -325,8 +334,6 @@ impl Cell {
     /// its range is, and this method reports 1 for them; use
     /// [`Row::grid_span_at`] for a true count in every format, or
     /// [`Self::horizontal_merge`] for the portable merge signal.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -345,6 +352,8 @@ impl Cell {
             Self::Rtf(_) => Ok(1),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(cell.colspan().max(1)),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(UNMERGED_SPAN),
         }
     }
 
@@ -354,8 +363,6 @@ impl Cell {
     /// roles (DOC, DOCX and RTF); for those, use [`Self::vertical_merge`] and
     /// walk the following rows. ODF stores `table:number-rows-spanned` and
     /// always yields `Some`.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -371,13 +378,13 @@ impl Cell {
             Self::Rtf(_) => Ok(None),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(Some(cell.rowspan().max(1))),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
     /// The horizontal merge state of the cell, resolved for every format,
     /// including the role-based DOC and RTF encodings.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -399,12 +406,12 @@ impl Cell {
             // the reader does not surface, so only owners remain.
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(span_merge(cell.colspan())),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(CellMerge::None),
         }
     }
 
     /// The vertical merge state of the cell, resolved for every format.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -426,14 +433,14 @@ impl Cell {
             Self::Rtf(cell) => Ok(rtf_merge(cell.merge().vertical)),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(span_merge(cell.rowspan())),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(CellMerge::None),
         }
     }
 
     /// The DOCX `w:vMerge` state of the cell; `None` for every other format,
     /// which has no `w:vMerge` equivalent. Prefer the format-neutral
     /// [`Self::vertical_merge`].
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -448,7 +455,35 @@ impl Cell {
             Self::Rtf(_) => Ok(None),
             #[cfg(feature = "odt")]
             Self::Odt(_) => Ok(None),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
+    }
+}
+
+/// The values of row `row` of a Pages table, one per column.
+#[cfg(feature = "pages")]
+fn pages_row(
+    table: &litchi_pages::table::read::TableRead,
+    row: u32,
+) -> Box<[litchi_pages::table::read::Value]> {
+    let table = table.table();
+    (0..table.column_count())
+        .map(|column| {
+            table
+                .get(litchi_pages::table::format::At::new(row, column))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The displayed text of a Pages cell value; an empty value has none.
+#[cfg(feature = "pages")]
+fn pages_text(value: &litchi_pages::table::read::Value) -> String {
+    match value {
+        litchi_pages::table::read::Value::Empty => String::new(),
+        value => value.to_string(),
     }
 }
 

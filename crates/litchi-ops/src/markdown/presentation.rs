@@ -78,6 +78,8 @@ fn metadata(view: &PresentationView<'_>) -> Result<Option<Metadata>> {
         Inner::Ppt(ppt) => ppt.metadata(),
         #[cfg(feature = "odp")]
         Inner::Odp(odp) => odp.metadata(),
+        #[cfg(feature = "keynote")]
+        Inner::Keynote { handle, .. } => handle.metadata(),
     }
 }
 

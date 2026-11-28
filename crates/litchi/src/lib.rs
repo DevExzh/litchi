@@ -399,13 +399,30 @@ mod unified;
 
 #[cfg(feature = "doc")]
 pub use litchi_ops::DocOptions;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "rtf",
+    feature = "odt",
+    feature = "pages"
+))]
 pub use litchi_ops::DocumentView;
 #[cfg(all(feature = "encryption", litchi_unified))]
 pub use litchi_ops::Password;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(any(
+    feature = "ppt",
+    feature = "pptx",
+    feature = "odp",
+    feature = "keynote"
+))]
 pub use litchi_ops::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(any(
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ods",
+    feature = "numbers"
+))]
 pub use litchi_ops::WorkbookView;
 #[cfg(litchi_unified)]
 pub use litchi_ops::{
@@ -413,7 +430,7 @@ pub use litchi_ops::{
     EditOptions, ElementKind, EncryptionKind, Error, Family, File, Flavor, IntoNode, IntoPlacement,
     IntoProps, IntoTarget, ItemResult, Key, Locked, NewNode, OpenOptions, Overwrite, Placement,
     PropKey, PropValue, Props, Result, SaveOptions, SaveTo, Saved, SignatureOrigin, Signed,
-    SourceMode, TargetArg, batch, capabilities, compat, create, create_with, error, format, import,
+    SourceMode, TargetArg, batch, capabilities, create, create_with, error, format, import,
     keys, merge, new_node, node, path, placement, props, query, raw, refresh, schema, target,
     tokens, transaction, view, vocab, wire_props,
 };

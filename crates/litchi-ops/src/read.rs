@@ -3,7 +3,7 @@
 use crate::node::Node;
 use crate::path::IntoPath;
 use crate::query::{IntoQuery, Matches};
-use crate::view::Mode;
+use crate::view::{Mode, Options};
 use crate::{Error, Family, File, Result};
 use litchi_core::FileFormat;
 
@@ -345,14 +345,46 @@ impl File {
         }
     }
 
-    /// Render text, annotated text, outline or statistics using default options.
+    /// Render a view, unbounded: text, annotated text, outline or
+    /// statistics, or the `issues` view of [`Self::validate`]'s findings.
+    ///
+    /// Every format renders the text, annotated, outline and stats views.
+    /// The `issues` view renders for every format with a structural
+    /// validator (OOXML, the legacy binary formats, RTF and OpenDocument)
+    /// and is refused for iWork. The `forms`, `html`, `svg`, `screenshot`
+    /// and `pdf` views are refused for every format; [`Self::capabilities`]
+    /// reports each refusal as a view gap.
     ///
     /// # Errors
-    /// Returns typed read/protection errors or `unsupported_capability` for a
-    /// format or mode whose renderer is not yet integrated.
+    /// Returns typed read/protection errors, and `unsupported_capability`
+    /// for a mode the format does not render.
     pub fn view(&self, mode: Mode) -> Result<String> {
+        self.view_with(mode, &Options::default())
+    }
+
+    /// Render a view within the bounds of `options`: a page of lines, at
+    /// most so many lines, or for a workbook some columns or one rectangle
+    /// of one sheet.
+    ///
+    /// ```no_run
+    /// use litchi_ops::view::{Mode, Options};
+    ///
+    /// # fn main() -> litchi_ops::Result<()> {
+    /// let file = litchi_ops::open("report.docx")?;
+    /// let page = Options::builder().start(11).end(20).build()?;
+    /// println!("{}", file.view_with(Mode::Text, &page)?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// As [`Self::view`]; `invalid_argument` for columns or a range on a
+    /// document or presentation, and `unsupported_capability` for bounded
+    /// options on a format whose renderer takes none (DOC, RTF, the ODT
+    /// family, the ODF object formats and iWork).
+    pub fn view_with(&self, mode: Mode, options: &Options) -> Result<String> {
         let mut output = String::new();
-        self.view_to(mode, &mut output)?;
+        self.view_to_with(mode, options, &mut output)?;
         Ok(output)
     }
 
@@ -361,42 +393,45 @@ impl File {
     /// # Errors
     /// As [`Self::view`]. Serialize the returned value with any serde serializer.
     pub fn view_json(&self, mode: Mode) -> Result<crate::view::Json<'_>> {
+        self.view_json_with(mode, &Options::default())
+    }
+
+    /// Build a typed JSON view within the bounds of `options`.
+    ///
+    /// # Errors
+    /// As [`Self::view_with`].
+    pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
+        self.check_view_options(mode, options)?;
+        if mode == Mode::Issues && crate::view::issues::renders(self) {
+            return crate::view::issues::view_json(self, options).map(crate::view::Json::issues);
+        }
         match self {
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
                 crate::format::doc::views::view_json(handle, mode).map(crate::view::Json::doc)
             },
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => crate::format::docx::views::view_json(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-            )
-            .map(crate::view::Json::docx),
+            Self::Docx(handle) => crate::format::docx::views::view_json(handle, mode, options)
+                .map(crate::view::Json::docx),
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
-                crate::format::xlsx::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::xlsx)
+                crate::format::xlsx::view_json(handle, mode, options).map(crate::view::Json::xlsx)
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => {
-                crate::format::pptx::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::pptx)
+                crate::format::pptx::view_json(handle, mode, options).map(crate::view::Json::pptx)
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => {
-                crate::format::ppt::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::ppt)
+                crate::format::ppt::view_json(handle, mode, options).map(crate::view::Json::ppt)
             },
             #[cfg(feature = "xlsb")]
             Self::Xlsb(handle) => {
-                crate::format::xlsb::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::xlsb)
+                crate::format::xlsb::view_json(handle, mode, options).map(crate::view::Json::xlsb)
             },
             #[cfg(feature = "xls")]
             Self::Xls(handle) => {
-                crate::format::xls::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::xls)
+                crate::format::xls::view_json(handle, mode, options).map(crate::view::Json::xls)
             },
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => {
@@ -404,20 +439,15 @@ impl File {
             },
             #[cfg(feature = "ods")]
             Self::Ods(handle) => {
-                crate::format::ods::view_json(handle, mode, &crate::view::mode::Options::default())
-                    .map(crate::view::Json::ods)
+                crate::format::ods::view_json(handle, mode, options).map(crate::view::Json::ods)
             },
             #[cfg(feature = "odt")]
             Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
                 crate::format::odt::views::view_json(handle, mode).map(crate::view::Json::odt)
             },
             #[cfg(feature = "odp")]
-            Self::Odp(handle) => crate::format::odp::views::view_json(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-            )
-            .map(crate::view::Json::odp),
+            Self::Odp(handle) => crate::format::odp::views::view_json(handle, mode, options)
+                .map(crate::view::Json::odp),
             #[cfg(odf_objects)]
             Self::Odg(handle)
             | Self::Odc(handle)
@@ -429,7 +459,7 @@ impl File {
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
                 crate::format::iwork::views::view_json(handle, mode).map(crate::view::Json::iwork)
             },
-            Self::Signed(signed) => signed.file().view_json(mode),
+            Self::Signed(signed) => signed.file().view_json_with(mode, options),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
@@ -441,51 +471,41 @@ impl File {
     /// # Errors
     /// As [`Self::view`], with `io_error` when the sink rejects output.
     pub fn view_to<W: std::fmt::Write>(&self, mode: Mode, output: &mut W) -> Result<()> {
+        self.view_to_with(mode, &Options::default(), output)
+    }
+
+    /// Stream a view within the bounds of `options` into a text sink. An
+    /// error may leave partial output.
+    ///
+    /// # Errors
+    /// As [`Self::view_with`], with `io_error` when the sink rejects output.
+    pub fn view_to_with<W: std::fmt::Write>(
+        &self,
+        mode: Mode,
+        options: &Options,
+        output: &mut W,
+    ) -> Result<()> {
+        self.check_view_options(mode, options)?;
+        if mode == Mode::Issues && crate::view::issues::renders(self) {
+            return crate::view::issues::view_to(self, options, output);
+        }
         match self {
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => crate::format::docx::views::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Docx(handle) => {
+                crate::format::docx::views::view_to(handle, mode, options, output)
+            },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => crate::format::doc::views::view_to(handle, mode, output),
             #[cfg(feature = "xlsx")]
-            Self::Xlsx(handle) => crate::format::xlsx::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Xlsx(handle) => crate::format::xlsx::view_to(handle, mode, options, output),
             #[cfg(feature = "pptx")]
-            Self::Pptx(handle) => crate::format::pptx::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Pptx(handle) => crate::format::pptx::view_to(handle, mode, options, output),
             #[cfg(feature = "ppt")]
-            Self::Ppt(handle) => crate::format::ppt::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Ppt(handle) => crate::format::ppt::view_to(handle, mode, options, output),
             #[cfg(feature = "xlsb")]
-            Self::Xlsb(handle) => crate::format::xlsb::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Xlsb(handle) => crate::format::xlsb::view_to(handle, mode, options, output),
             #[cfg(feature = "xls")]
-            Self::Xls(handle) => crate::format::xls::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Xls(handle) => crate::format::xls::view_to(handle, mode, options, output),
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => crate::format::rtf::views::view_to(handle, mode, output),
             #[cfg(feature = "odt")]
@@ -493,19 +513,9 @@ impl File {
                 crate::format::odt::views::view_to(handle, mode, output)
             },
             #[cfg(feature = "ods")]
-            Self::Ods(handle) => crate::format::ods::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Ods(handle) => crate::format::ods::view_to(handle, mode, options, output),
             #[cfg(feature = "odp")]
-            Self::Odp(handle) => crate::format::odp::views::view_to(
-                handle,
-                mode,
-                &crate::view::mode::Options::default(),
-                output,
-            ),
+            Self::Odp(handle) => crate::format::odp::views::view_to(handle, mode, options, output),
             #[cfg(odf_objects)]
             Self::Odg(handle)
             | Self::Odc(handle)
@@ -516,11 +526,77 @@ impl File {
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
                 crate::format::iwork::views::view_to(handle, mode, output)
             },
-            Self::Signed(signed) => signed.file().view_to(mode, output),
+            Self::Signed(signed) => signed.file().view_to_with(mode, options, output),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
         }
+    }
+}
+
+impl File {
+    /// Refuse bounded view options for a format whose renderer takes none.
+    fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
+        if mode == Mode::Issues {
+            // The issues view pages findings for every validating format;
+            // iWork has no validator.
+            return match self.format() {
+                Some(format @ (FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)) => {
+                    Err(Error::new(
+                        crate::Code::UnsupportedCapability,
+                        "the `issues` view needs a structural validator this format does not have",
+                    )
+                    .with_format(format)
+                    .with_suggestion("use the text, annotated, outline or stats view"))
+                },
+                _ => Ok(()),
+            };
+        }
+        if matches!(mode, Mode::Outline | Mode::Stats) && !options.is_unbounded() {
+            return Err(Error::new(
+                crate::Code::InvalidArgument,
+                "the outline and stats views summarize the whole file and take no view options",
+            )
+            .with_suggestion("bound the text or annotated view instead"));
+        }
+        let takes_options = match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(_) => false,
+            #[cfg(feature = "rtf")]
+            Self::Rtf(_) => false,
+            #[cfg(feature = "odt")]
+            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => false,
+            #[cfg(odf_objects)]
+            Self::Odg(_) | Self::Odc(_) | Self::Odi(_) | Self::Odb(_) | Self::Odf(_) => false,
+            #[cfg(iwork_adapter)]
+            Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => false,
+            _ => true,
+        };
+        if let Some(format) = self.format()
+            && !takes_options
+        {
+            options.require_unbounded(format)?;
+        }
+        #[cfg(workbook_view)]
+        if let Some(range) = options.range()
+            && self.family() == Some(Family::Workbook)
+        {
+            let names = self.workbook()?.worksheet_names()?;
+            if !names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(range.sheet()))
+            {
+                let error = Error::new(
+                    crate::Code::NotFound,
+                    "the view range names a sheet the workbook does not have",
+                );
+                return Err(match self.format() {
+                    Some(format) => error.with_format(format),
+                    None => error,
+                });
+            }
+        }
+        Ok(())
     }
 }
 

@@ -1,37 +1,56 @@
 //! `File.merge`: the data record from a dict or JSON text, the merge with the
-//! GIL released, and the summary as a dict.
+//! GIL released, and the summary as a `MergeSummary`.
 
-use litchi::merge::{Data, Missing, Options, Record, Summary};
+use litchi::merge::{Options, Record, Summary};
 use litchi::transaction::SemanticLimits;
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList, PyString};
+use pyo3::pybacked::{PyBackedBytes, PyBackedStr};
+use pyo3::types::{PyDict, PyMapping};
 
+use crate::enums::MissingPolicy;
 use crate::errors::Failure;
+use crate::results::MergeSummary;
 use crate::write::Commit;
 
-/// The JSON text of `data`: a mapping through the standard `json` module,
-/// `str` and `bytes` as given.
-pub(crate) fn json_text(data: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    if let Ok(bytes) = data.cast::<PyBytes>() {
-        return Ok(bytes.as_bytes().to_vec());
+/// The merge record argument: a mapping (written as JSON through the
+/// standard `json` module) or JSON text as `str` or `bytes`.
+#[derive(FromPyObject)]
+pub(crate) enum Data<'py> {
+    Bytes(PyBackedBytes),
+    Text(PyBackedStr),
+    Mapping(Bound<'py, PyMapping>),
+}
+
+impl Data<'_> {
+    /// The record's JSON text.
+    pub(crate) fn json_text(&self) -> PyResult<Vec<u8>> {
+        match self {
+            Self::Bytes(bytes) => Ok(bytes.to_vec()),
+            Self::Text(text) => Ok(text.as_bytes().to_vec()),
+            Self::Mapping(mapping) => {
+                let py = mapping.py();
+                let kwargs = PyDict::new(py);
+                kwargs.set_item("ensure_ascii", false)?;
+                let text = py
+                    .import("json")?
+                    .call_method("dumps", (mapping,), Some(&kwargs))
+                    .map_err(|_| {
+                        Failure::argument(
+                            "data must be a mapping of JSON values (None, bool, int, float, str, \
+                             lists and mappings), or JSON text",
+                        )
+                    })?;
+                let text: PyBackedStr = text.extract()?;
+                Ok(text.as_bytes().to_vec())
+            },
+        }
     }
-    if let Ok(text) = data.cast::<PyString>() {
-        let text: pyo3::pybacked::PyBackedStr = text.clone().try_into()?;
-        return Ok(text.as_bytes().to_vec());
-    }
-    let json = data.py().import("json")?;
-    let kwargs = PyDict::new(data.py());
-    kwargs.set_item("ensure_ascii", false)?;
-    let text = json
-        .call_method("dumps", (data,), Some(&kwargs))
-        .map_err(|_| Failure::argument("data must be a JSON-serializable mapping, or JSON text"))?;
-    let text: pyo3::pybacked::PyBackedStr = text.extract()?;
-    Ok(text.as_bytes().to_vec())
 }
 
 /// The one record of `source`, under `limits`.
 pub(crate) fn record(source: &[u8], limits: &SemanticLimits) -> Result<Record, Failure> {
-    let data = Data::from_json(source, limits).map_err(|error| Failure::read(&error))?;
+    let data =
+        litchi::merge::Data::from_json(source, limits).map_err(|error| Failure::read(&error))?;
     let mut records = data.into_records();
     if records.len() != 1 {
         return Err(
@@ -44,21 +63,12 @@ pub(crate) fn record(source: &[u8], limits: &SemanticLimits) -> Result<Record, F
 
 /// The options and limits from the keyword arguments.
 pub(crate) fn options(
-    missing: &str,
+    missing: MissingPolicy,
     fields: bool,
     max_replacements: Option<usize>,
     max_bytes: Option<usize>,
 ) -> Result<(Options, SemanticLimits), Failure> {
-    let missing = match missing {
-        "keep" => Missing::Keep,
-        "empty" => Missing::Empty,
-        other => {
-            return Err(
-                Failure::argument(format!("unknown missing policy {other:?}"))
-                    .with_suggestion("use \"keep\" or \"empty\""),
-            );
-        },
-    };
+    let missing = missing.to_core();
     let read = |error: litchi::Error| Failure::read(&error);
     let mut limits = SemanticLimits::builder();
     if let Some(count) = max_replacements {
@@ -80,12 +90,7 @@ pub(crate) fn commit(
 ) -> PyResult<Commit> {
     let diagnostics = *commit.diagnostics();
     let (file, patch, summary) = commit.into_parts();
-    let dict = PyDict::new(py);
-    dict.set_item("replacements", summary.replacements())?;
-    dict.set_item("fields", summary.fields())?;
-    dict.set_item("skipped_fields", summary.skipped_fields())?;
-    dict.set_item("keys", PyList::new(py, summary.keys())?)?;
-    dict.set_item("unresolved", PyList::new(py, summary.unresolved())?)?;
+    let value = Bound::new(py, MergeSummary::of(&summary))?;
     Commit::new(
         py,
         file,
@@ -93,6 +98,6 @@ pub(crate) fn commit(
         diagnostics.changed(),
         diagnostics.operations(),
         None,
-        Some(dict.into_any().unbind()),
+        Some(value.into_any().unbind()),
     )
 }
