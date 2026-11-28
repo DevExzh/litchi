@@ -1173,10 +1173,10 @@ fn canonical_nonnegative(value: &str) -> std::result::Result<String, InvalidValu
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct GridNonNegativeInteger(String);
+pub struct GridNonNegativeInteger(Box<str>);
 impl GridNonNegativeInteger {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
-        canonical_nonnegative(value.as_ref()).map(Self)
+        canonical_nonnegative(value.as_ref()).map(|value| Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

@@ -1114,11 +1114,11 @@ fn canonical_integer(value: &str) -> std::result::Result<String, InvalidValue> {
 
 /// An arbitrary-precision XML Schema `integer` used by value-range bounds.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ValueRangeInteger(String);
+pub struct ValueRangeInteger(Box<str>);
 
 impl ValueRangeInteger {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
-        canonical_integer(value.as_ref()).map(Self)
+        canonical_integer(value.as_ref()).map(|value| Self(value.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -1169,7 +1169,7 @@ impl PartialOrd for ValueRangeInteger {
 
 /// An arbitrary-precision XML Schema `nonNegativeInteger` used by `form:tab-index`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ValueRangeNonNegativeInteger(String);
+pub struct ValueRangeNonNegativeInteger(Box<str>);
 
 impl ValueRangeNonNegativeInteger {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
@@ -1177,7 +1177,7 @@ impl ValueRangeNonNegativeInteger {
         if value.starts_with('-') {
             return Err(InvalidValue::new("XML Schema nonNegativeInteger", &value));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -1201,7 +1201,7 @@ impl FromStr for ValueRangeNonNegativeInteger {
 
 /// An arbitrary-precision XML Schema `positiveInteger` used by step sizes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ValueRangePositiveInteger(String);
+pub struct ValueRangePositiveInteger(Box<str>);
 
 impl ValueRangePositiveInteger {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
@@ -1209,7 +1209,7 @@ impl ValueRangePositiveInteger {
         if value == "0" || value.starts_with('-') {
             return Err(InvalidValue::new("XML Schema positiveInteger", &value));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -1236,7 +1236,7 @@ impl FromStr for ValueRangePositiveInteger {
 /// It is deliberately not converted to a clock duration: year/month components
 /// have no context-independent length and form bindings must remain inert.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ValueRangeDuration(String);
+pub struct ValueRangeDuration(Box<str>);
 
 impl ValueRangeDuration {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {

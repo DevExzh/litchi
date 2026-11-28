@@ -128,7 +128,7 @@ fn valid_xsd_double(value: &str) -> bool {
 
 /// An exact, validated XML Schema `date` lexical form.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FormDate(String);
+pub struct FormDate(Box<str>);
 
 impl FormDate {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
@@ -1312,7 +1312,7 @@ fn canonical_integer(value: &str) -> std::result::Result<String, InvalidValue> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TypedValueNonNegativeInteger(String);
+pub struct TypedValueNonNegativeInteger(Box<str>);
 
 impl TypedValueNonNegativeInteger {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
@@ -1320,7 +1320,7 @@ impl TypedValueNonNegativeInteger {
         if value.starts_with('-') {
             return Err(InvalidValue::new("XML Schema nonNegativeInteger", &value));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -1339,7 +1339,7 @@ impl FromStr for TypedValueNonNegativeInteger {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TypedValueDuration(String);
+pub struct TypedValueDuration(Box<str>);
 
 impl TypedValueDuration {
     pub fn new(value: impl AsRef<str>) -> std::result::Result<Self, InvalidValue> {
