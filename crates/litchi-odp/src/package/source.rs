@@ -1149,7 +1149,8 @@ impl SourceBackedPresentation {
     }
 
     /// Extract all visible presentation text with the ordinary facade's
-    /// ordering and separator semantics.
+    /// ordering and separator semantics. Speaker notes are left out, as in
+    /// [`super::Presentation::text`].
     pub fn text(&self) -> Result<String> {
         if self.deferred.is_some() {
             return self.effective()?.text();

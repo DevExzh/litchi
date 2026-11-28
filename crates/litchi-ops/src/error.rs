@@ -1,9 +1,8 @@
 //! Unified typed error with the closed code list, messages, and suggestions.
 //!
 //! Every failure of the unified operations layer is one [`Error`]. An error
-//! carries exactly one [`Code`] from the closed list agreed in
-//! `docs/UNIFIED_OPS_API_DESIGN.md` (OfficeCLI's full taxonomy plus the Litchi
-//! extensions `unsupported_capability`, `limit_exceeded` and `cancelled`), a
+//! carries exactly one [`Code`] from a closed list (OfficeCLI's full taxonomy
+//! plus the Litchi extensions `unsupported_capability`, `limit_exceeded` and `cancelled`), a
 //! human-readable message, an optional suggestion, the format involved where
 //! one is known, and the typed leaf error it came from.
 //!

@@ -1366,7 +1366,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "document",
         "signed-or-encrypted-package",
-        "ADR 0034 ODF security vocabulary",
+        "editing of signed and encrypted ODF packages",
         "the leaf preserves signed and encrypted packages only as exact no-ops; changed writes are refused",
     ),
     operation_gap(

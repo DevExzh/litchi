@@ -11,9 +11,9 @@
 //! byte-for-byte between two loads of the same package, so an exact no-op was
 //! refused as "package signature topology is stale" about half the time.
 //!
-//! ADR 0006 requires serialization to be deterministic unless a `Clock`, actor
-//! identity, or cryptographic RNG is explicitly supplied; nothing supplies one
-//! here. ADR 0003 requires a source-checked patch to conflict on a real overlap.
+//! Serialization must be deterministic unless a `Clock`, actor identity, or
+//! cryptographic RNG is explicitly supplied; nothing supplies one here. A
+//! source-checked patch must conflict on a real overlap.
 //! An exact no-op on an untouched package is neither.
 //!
 //! Each `Relationships::new()` builds a fresh `HashMap`, whose `RandomState` is

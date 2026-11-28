@@ -3,7 +3,7 @@
 //! The fixtures are public OPC graphs assembled from the direct core
 //! transitional and strict SpreadsheetDrawing grammars.  The Office 2010
 //! `xdr14:contentPart` group profile remains deliberately out of this test
-//! owner until its relationship contract is closed by the design record.
+//! owner until its relationship contract is defined.
 
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::phys_pkg::{PhysPkgReader, PhysPkgWriter};

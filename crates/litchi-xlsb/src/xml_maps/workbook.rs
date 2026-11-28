@@ -48,7 +48,7 @@ impl crate::Package {
     /// Apply one reversible, source-checked Custom XML Maps patch to a new
     /// package; this one is unchanged.
     ///
-    /// A changed patch refuses a signed workbook (ADR 0006): remove the
+    /// A changed patch refuses a signed workbook: remove the
     /// signature explicitly with [`crate::Package::unsign`] first. An empty
     /// patch publishes nothing and keeps the signature.
     pub fn apply_xml_maps(&self, patch: &Patch) -> Result<Commit> {

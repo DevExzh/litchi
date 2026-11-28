@@ -535,7 +535,7 @@ pub(crate) fn apply_slot_patch(package: &mut OpcPackage, patch: &SlotChange) -> 
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -565,7 +565,7 @@ pub(crate) fn store_placeholder_shape_source_with_shape_limits(
         return Ok(());
     }
     // A changed owner invalidates every signature, so this compatibility
-    // authoring API refuses a signed package (ADR 0006). Callers remove the
+    // authoring API refuses a signed package. Callers remove the
     // signature explicitly first, or use the source checked slot transactions
     // above with the explicit Invalidate policy.
     refuse_signed_change(package)?;

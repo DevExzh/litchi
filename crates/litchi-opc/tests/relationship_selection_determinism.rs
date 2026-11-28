@@ -18,8 +18,8 @@
 //! That input shape is not hypothetical: four packages in this repository's own
 //! corpus carry it, all of them external hyperlink or mail-merge relationships.
 //!
-//! ADR 0006 requires serialization to be deterministic unless a `Clock`, actor
-//! identity, or cryptographic RNG is explicitly supplied, and none of these
+//! Serialization must be deterministic unless a `Clock`, actor identity, or
+//! cryptographic RNG is explicitly supplied, and none of these
 //! paths is supplied any of the three. Both methods now reuse the
 //! lexicographically smallest matching rId — the relationship that the sorted
 //! `.rels` member emits first — so the choice is a function of the collection.

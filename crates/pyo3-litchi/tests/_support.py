@@ -28,7 +28,7 @@ CRATE_DIR = TESTS_DIR.parent
 REPO_ROOT = CRATE_DIR.parent.parent
 TEST_DATA = Path(os.environ.get("LITCHI_TEST_DATA", str(REPO_ROOT / "test-data")))
 STUB_PATH = CRATE_DIR / "python" / "litchi_py" / "__init__.pyi"
-README_PATH = CRATE_DIR / "README.md"
+README_PATH = REPO_ROOT / "docs" / "python.md"
 #: The Rust golden files of the unified read API (litchi-ops): node views of
 #: real fixtures and capability reports. The Python dicts must equal them.
 GOLDEN_DIR = REPO_ROOT / "crates" / "litchi-ops" / "tests" / "golden"
@@ -86,7 +86,7 @@ KNOWN_README_ONLY_API: frozenset = frozenset()
 def rust_checklists(target: str) -> dict[str, str]:
     """Read the Rust mirror inputs, generating them in scratch on a fresh checkout."""
     outputs = {
-        "crud_matrix": ("crud-checklist.tsv", "crud-adr0008.tsv"),
+        "crud_matrix": ("crud-checklist.tsv", "crud-transactions.tsv"),
         "corpus_fidelity": ("fidelity.tsv",),
     }[target]
     configured = os.environ.get("LITCHI_REPORT_DIR")

@@ -1,7 +1,7 @@
 //! The resolver: walks a path step by step through a [`Navigate`] adapter.
 //!
 //! For each step it normalizes the name through the family vocabulary's
-//! static alias table (§4.2), classifies the predicates (§4.3) into a
+//! static alias table, classifies the predicates into a
 //! [`Resolved`] step, and asks the adapter for that one child. Nothing on the
 //! success path allocates: names fold into a stack buffer, tables are
 //! `static`, and the classified step borrows from the parsed path. A miss

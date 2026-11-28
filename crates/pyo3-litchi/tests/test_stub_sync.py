@@ -18,6 +18,7 @@ stub-only, and test_file_api.py checks their keys against real results.
 
 from __future__ import annotations
 
+import types
 import unittest
 
 from _support import (
@@ -37,9 +38,24 @@ from _support import (
 STUB = parse_stub()
 
 
+def _is_native_submodule(name: str) -> bool:
+    """Whether ``name`` is the extension module inside maturin's wrapper.
+
+    A wheel that ships the stub installs ``litchi_py`` as a package whose
+    ``__init__`` re-exports the extension module ``litchi_py.litchi_py``, so
+    that submodule shows up in ``dir()``. The staged single-file module of
+    ``run_tests.sh`` has no such attribute.
+    """
+    return name == L.__name__ and isinstance(getattr(L, name), types.ModuleType)
+
+
 class StubSyncTests(unittest.TestCase):
     def test_module_level_names(self):
-        runtime = {name for name in dir(L) if not name.startswith("_")}
+        runtime = {
+            name
+            for name in dir(L)
+            if not name.startswith("_") and not _is_native_submodule(name)
+        }
         declared = set(STUB.classes) | set(STUB.functions)
         self.assertEqual(runtime - declared, set(), "runtime names missing from the stub")
         self.assertEqual(declared - runtime, set(), "stub names missing from the runtime")

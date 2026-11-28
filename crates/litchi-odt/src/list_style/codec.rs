@@ -776,6 +776,19 @@ pub fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Styles> {
                     }
                 }
             },
+            Event::GeneralRef(reference) => {
+                if let Some(state) = active.as_mut()
+                    && let Some(image) = state.image.as_mut()
+                    && image.binary_seen
+                {
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)
+                        .map_err(|error| bad(format!("invalid binary data: {error}")))?;
+                    if image.binary.len() + character.len_utf8() > MAX_BINARY {
+                        return Err(bad("office:binary-data is too large"));
+                    }
+                    image.binary.push(character);
+                }
+            },
             Event::End(_) => {
                 let depth = stack.len();
                 if let Some(state) = active.as_mut() {

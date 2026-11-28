@@ -93,7 +93,7 @@ fn semantic_noop_keeps_preserved_and_opaque_whitespace_distinct() {
     assert!(package.is_signed());
 
     // Distinct opaque whitespace is a change, so it refuses the signed
-    // package (ADR 0006) until the signature is removed explicitly.
+    // package until the signature is removed explicitly.
     let candidate = List::parse(changed_opaque.as_bytes().to_vec()).unwrap();
     assert!(matches!(
         put(&mut package, candidate),
@@ -262,7 +262,7 @@ fn package_crud_round_trips_all_main_profiles_and_both_conformances() {
                     .unwrap();
                 changed
             };
-            // A changed catalog refuses the signed package (ADR 0006) until
+            // A changed catalog refuses the signed package until
             // the signature is removed explicitly.
             let changed = renamed(&package);
             assert!(matches!(

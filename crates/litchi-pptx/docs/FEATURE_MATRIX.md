@@ -1,6 +1,6 @@
 # PresentationML Feature Matrix (PPTX)
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Package, relationships, and presentation graph
 
@@ -76,9 +76,9 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 | VBA projects and PPTM/PPSM/POTM macros | 🟡 | 🟡 | 🟡 |
 | Selected 2010/2012 extension metadata | ✅ | ✅ | ✅ |
 
-## Important unsupported or incomplete specification families
+## Extensions and explicit gaps
 
-| Feature family exposed by the specifications | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | PowerPoint math extension (a14:m) | 🟡 | ✅ | ✅ |
 | Section, slide, and summary zoom objects | 🟡 | 🟡 | 🟡 |

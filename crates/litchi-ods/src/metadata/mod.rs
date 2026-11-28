@@ -1,4 +1,4 @@
-//! Contextual ODS document metadata, and the ADR 0034 §7 metadata
+//! Contextual ODS document metadata, and the metadata
 //! transaction of an opened [`Package`](crate::Package).
 //!
 //! The Dublin Core/ODF value model and retained-source patcher stay owned by
@@ -75,7 +75,7 @@ impl litchi_odf_common::metadata::Owner for crate::Package {
 }
 
 impl crate::Package {
-    /// Start a metadata transaction of this package (ADR 0034 §7).
+    /// Start a metadata transaction of this package.
     #[must_use]
     pub fn edit_metadata(&self) -> Edit {
         Edit::new(self)

@@ -2,6 +2,6 @@
 
 /// The outcome of a scoped edit or commit.
 ///
-/// `changed()` is the canonical no-op introspection (ADR 0034 §3); patches
+/// `changed()` is the canonical no-op introspection; patches
 /// answer the same question through `is_noop()`.
 pub use litchi_core::edit::Diagnostics;

@@ -46,7 +46,7 @@ pub fn load(package: &OpcPackage, limits: Limits) -> Result<Graph> {
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -206,7 +206,7 @@ pub fn find_custom_show(package: &OpcPackage, id: u32) -> Result<Option<Show>> {
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -228,7 +228,7 @@ pub(crate) fn add_custom_show(package: &mut OpcPackage, show: Show) -> Result<()
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -248,7 +248,7 @@ pub(crate) fn update_custom_show(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -267,7 +267,7 @@ pub(crate) fn remove_custom_show(package: &mut OpcPackage, id: u32) -> Result<bo
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -281,7 +281,7 @@ pub(crate) fn reorder_custom_shows(package: &mut OpcPackage, ordered_ids: &[u32]
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -310,7 +310,7 @@ pub(crate) fn add_custom_show_slide(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -338,7 +338,7 @@ pub(crate) fn remove_custom_show_slide(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -376,7 +376,7 @@ pub fn find_section(package: &OpcPackage, id: &str) -> Result<Option<Section>> {
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -412,7 +412,7 @@ pub(crate) fn add_section(package: &mut OpcPackage, mut section: Section) -> Res
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -442,7 +442,7 @@ pub(crate) fn update_section(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -461,7 +461,7 @@ pub(crate) fn remove_section(package: &mut OpcPackage, id: &str) -> Result<bool>
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -475,7 +475,7 @@ pub(crate) fn reorder_sections(package: &mut OpcPackage, ordered_ids: &[String])
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -518,7 +518,7 @@ pub(crate) fn add_section_slide(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -546,7 +546,7 @@ pub(crate) fn remove_section_slide(
 
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.

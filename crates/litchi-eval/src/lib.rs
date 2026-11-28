@@ -5,6 +5,8 @@
 //! it prefers using cached values embedded in files and can be extended
 //! over time to support more Excel semantics.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 pub mod engine;
 pub mod parser;
 

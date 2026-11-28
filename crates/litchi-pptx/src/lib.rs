@@ -11,6 +11,7 @@
 //! mutation.
 //! [`table::style`] owns typed table-style catalogs and their package graph.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).

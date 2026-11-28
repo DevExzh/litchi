@@ -20,8 +20,8 @@
 //!   block's size, and every paragraph, run, table, row and cell it returns
 //!   carries its CP range.
 //! - **Memo.** The document keeps the indexes it builds in a weighted
-//!   clean-value cache in the sense of ADR 0005 ("clean parsed values are
-//!   evictable; active handles pin them"), shaped after the DOCX block index
+//!   clean-value cache (clean parsed values are evictable; active handles
+//!   pin them), shaped after the DOCX block index
 //!   and PPTX scene memos rather than a per-story `OnceLock`. The key is the
 //!   story: a document's text and property tables never change after open,
 //!   so its stories have one generation each. Every index is weighed; the

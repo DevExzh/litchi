@@ -4,6 +4,7 @@
 //! small dependency and memory footprint. This crate owns only the common
 //! vocabulary, inert format detection, and explicit family facades.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 /// Inert packaged and flat-document detection.

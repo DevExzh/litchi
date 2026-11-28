@@ -4,7 +4,7 @@
 //!
 //! [`Package::metadata`](crate::Package::metadata) reads the typed core
 //! properties, keeping a package without a core-properties part distinct from
-//! one with an empty part. Every change goes through the ADR 0034 §7 family:
+//! one with an empty part. Every change goes through the metadata transaction family:
 //! [`Package::edit_metadata`](crate::Package::edit_metadata) stages an
 //! [`Edit`], [`Edit::commit`] publishes a new [`Package`] and
 //! leaves the source untouched, and

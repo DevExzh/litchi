@@ -642,6 +642,10 @@ fn add_supported_reference(candidates: &mut [NormalizedCandidate], path: &str) {
 fn scan_reference_xml(part: &str, xml: &str, candidates: &mut [NormalizedCandidate]) -> Result<()> {
     let mut reader = NsReader::from_str(xml);
     let mut buffer = Vec::new();
+    // Character data between two pieces of markup. quick-xml splits it at
+    // every entity or character reference, so a path written as
+    // `a&amp;b.png` arrives in three events; it is checked once whole.
+    let mut text = String::new();
     loop {
         let (_, event) = reader
             .read_resolved_event_into(&mut buffer)
@@ -650,6 +654,14 @@ fn scan_reference_xml(part: &str, xml: &str, candidates: &mut [NormalizedCandida
                     "invalid ODT embedded-resource GC reference XML '{part}': {error}"
                 ))
             })?;
+        if !matches!(
+            event,
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_)
+        ) && !text.is_empty()
+        {
+            refuse_text_mentions(candidates, part, &text);
+            text.clear();
+        }
         match event {
             Event::Start(element) | Event::Empty(element) => {
                 for raw in element.attributes() {
@@ -697,36 +709,18 @@ fn scan_reference_xml(part: &str, xml: &str, candidates: &mut [NormalizedCandida
                     }
                 }
             },
-            Event::Text(value) => {
-                let value = String::from_utf8_lossy(value.as_ref());
-                for candidate in &mut *candidates {
-                    if candidate.refusal.is_none()
-                        && !reference_part_is_inside_candidate(candidate, part)
-                        && candidate
-                            .target
-                            .as_ref()
-                            .is_some_and(|target| text_mentions(target, &value))
-                    {
-                        candidate.refusal = Some(EmbeddedResourceGcRefusal::UnknownReference {
-                            part: part.to_string(),
-                        });
-                    }
-                }
-            },
-            Event::CData(value) => {
-                let value = String::from_utf8_lossy(value.as_ref());
-                for candidate in &mut *candidates {
-                    if candidate.refusal.is_none()
-                        && !reference_part_is_inside_candidate(candidate, part)
-                        && candidate
-                            .target
-                            .as_ref()
-                            .is_some_and(|target| text_mentions(target, &value))
-                    {
-                        candidate.refusal = Some(EmbeddedResourceGcRefusal::UnknownReference {
-                            part: part.to_string(),
-                        });
-                    }
+            Event::Text(value) => text.push_str(&String::from_utf8_lossy(value.as_ref())),
+            Event::CData(value) => text.push_str(&String::from_utf8_lossy(value.as_ref())),
+            Event::GeneralRef(reference) => {
+                // An undecodable reference is kept as written, so a mention
+                // is still found conservatively rather than missed.
+                match litchi_odf_common::core::xml::decode_reference(&reference) {
+                    Ok(character) => text.push(character),
+                    Err(_) => {
+                        text.push('&');
+                        text.push_str(&String::from_utf8_lossy(reference.as_ref()));
+                        text.push(';');
+                    },
                 }
             },
             Event::DocType(_) => {
@@ -735,15 +729,28 @@ fn scan_reference_xml(part: &str, xml: &str, candidates: &mut [NormalizedCandida
                 ));
             },
             Event::Eof => break,
-            Event::End(_)
-            | Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_)
-            | Event::GeneralRef(_) => {},
+            Event::End(_) | Event::Comment(_) | Event::Decl(_) | Event::PI(_) => {},
         }
         buffer.clear();
     }
     Ok(())
+}
+
+/// Refuse every candidate whose target `text` mentions outside its own part.
+fn refuse_text_mentions(candidates: &mut [NormalizedCandidate], part: &str, text: &str) {
+    for candidate in candidates {
+        if candidate.refusal.is_none()
+            && !reference_part_is_inside_candidate(candidate, part)
+            && candidate
+                .target
+                .as_ref()
+                .is_some_and(|target| text_mentions(target, text))
+        {
+            candidate.refusal = Some(EmbeddedResourceGcRefusal::UnknownReference {
+                part: part.to_string(),
+            });
+        }
+    }
 }
 
 fn add_generic_reference(candidates: &mut [NormalizedCandidate], path: &str, part: &str) {
@@ -1149,6 +1156,34 @@ fn le_u32(bytes: &[u8], offset: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file_candidate(path: &str) -> NormalizedCandidate {
+        NormalizedCandidate {
+            candidate: EmbeddedResourceGcCandidate::package_file(path),
+            target: Some(Target::File(path.to_string())),
+            refusal: None,
+            archive_paths: Vec::new(),
+            manifest_paths: Vec::new(),
+            supported_owners: 0,
+            generic_references: 0,
+        }
+    }
+
+    #[test]
+    fn text_mention_split_by_a_reference_is_still_found() -> Result<()> {
+        let xml = r#"<root><note>see Pictures/a&amp;b.png here</note></root>"#;
+        let mut candidates = [file_candidate("Pictures/a&b.png")];
+        scan_reference_xml("content.xml", xml, &mut candidates)?;
+        assert!(matches!(
+            candidates[0].refusal,
+            Some(EmbeddedResourceGcRefusal::UnknownReference { .. })
+        ));
+
+        let mut unrelated = [file_candidate("Pictures/c.png")];
+        scan_reference_xml("content.xml", xml, &mut unrelated)?;
+        assert!(unrelated[0].refusal.is_none());
+        Ok(())
+    }
 
     #[test]
     fn raw_rewrite_rejects_local_zip64_size_sentinels() {

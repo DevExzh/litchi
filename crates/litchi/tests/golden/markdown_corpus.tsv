@@ -18,6 +18,11 @@
 # of 32 whose keyword text is empty (or only separators) omits it.
 # Metadata scalars use YAML 1.1-compatible quoting, including timestamps.
 # RTF preserves native empty paragraphs; unsupported DOC pictures are refused.
+# Reviewed behaviour change: ODT paragraphs nested in a paragraph (text boxes, note
+# bodies) follow the paragraph that carries them, so odf/odt/shape-text-in-paragraph.odt
+# lists its empty carrier paragraph before the rectangle text. The ODT element parser no
+# longer fails on markup nested in a framed paragraph, so "Formcontrol needs high
+# z-index.odt" converts instead of being refused.
 libreoffice-core/embeddedobj/qa/cppunit/data/insert-file-config.doc	7:8a7794b77af2325b	=	=	=	318:4e260bdec9bb7b2d	=
 libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/oox/qa/unit/data/import-mce.pptx	14:49ab1e161df49d26	=	=	=	266:40d1b49dccbc32a6	=
@@ -44,7 +49,7 @@ libreoffice-core/sw/qa/core/header_footer/data/first-header-footer.odt	12:3a3f17
 libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/core/text/data/A011-charheight.rtf	8:9c5f3ca046d7a8e5	=	=	=	=	=
 libreoffice-core/sw/qa/extras/layout/data/A020-min.rtf	2:08547e07b5084555	=	=	=	=	=
-libreoffice-core/sw/qa/extras/odfexport/data/Formcontrol needs high z-index.odt	!InvalidFormat	!ParseError	!InvalidFormat	!ParseError	!InvalidFormat	!ParseError
+libreoffice-core/sw/qa/extras/odfexport/data/Formcontrol needs high z-index.odt	1574:ec963965b9f07327	=	=	=	1908:70bb9768d1339495	=
 libreoffice-core/sw/qa/extras/odfexport/data/footnote_spacing_hanging_para.rtf	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/extras/odfexport/data/tdf165315.rtf	25:2131ff2e09134743	=	21:1a7852dc0eb51283	=	151:03ee2ecac7dfd10f	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/NumberedList.docx	99:09907c2274289757	=	=	=	246:83017d3c7aa824a0	=
@@ -195,7 +200,7 @@ odf/odp/tdf102223.odp	60:e4ed07bfbbb355cf	=	=	=	292:01599e3de77494cb	=
 odf/odp/tdf105502.odp	24:467f52be90b1d5aa	=	=	=	277:d7d5d6898b87202d	=
 odf/odp/tdf169979.odp	94:80afd2659f3d5542	=	=	=	303:2f27025402cf6d67	=
 odf/odp/text-in-image.odp	16:5d1eeb94ded24c97	=	=	=	249:14355395ebaac6d9	=
-odf/odt/shape-text-in-paragraph.odt	29:607446457855a308	=	=	=	308:0d7b4da01cf3e81e	=
+odf/odt/shape-text-in-paragraph.odt	29:c9deea61869bed1c	=	=	=	308:22086ceb6b0a9cea	=
 odf/odt/table-cell-column-span.odt	190:6179ead85811231e	=	=	=	539:d819281b7948dfc6	=
 odfdo/tests/samples/forms.odt	33:83a24e705c2c0edf	=	=	=	194:e116cc4d64961086	=
 odfdo/tests/samples/variable.odt	192:33a8126e6538e27b	=	=	=	462:49aaaac840a45084	=

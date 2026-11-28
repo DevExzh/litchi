@@ -1,4 +1,4 @@
-//! Opened-package metadata transactions (ADR 0034 §7).
+//! Opened-package metadata transactions.
 //!
 //! [`Package::edit_metadata`] stages edits of the document properties held
 //! in `\x05SummaryInformation`, `\x05DocumentSummaryInformation` and its

@@ -1,5 +1,5 @@
 //! The package-level families refuse a change to a signed document instead of
-//! removing its signature (ADR 0006).
+//! removing its signature.
 //!
 //! Each family is checked three ways: a change to a signed document is
 //! refused with `OpcError::SignedSourceRequiresExplicitPolicy` and leaves the

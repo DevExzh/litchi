@@ -29,8 +29,8 @@ pub(super) const MAX_ATTRIBUTES_PER_NODE: usize = 256;
 
 /// Validated, opaque OPC relationship identifier for a mail-merge target.
 ///
-/// Raw relationship IDs are package plumbing, not semantic vocabulary
-/// (ADR-0004). The mail-merge model retains them as inert tokens; this checked
+/// Raw relationship IDs are package plumbing, not semantic vocabulary.
+/// The mail-merge model retains them as inert tokens; this checked
 /// newtype is the only form in which one can be handed back to
 /// [`crate::Package::mail_merge_target`] for target resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

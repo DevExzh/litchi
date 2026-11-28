@@ -34,8 +34,8 @@ const CORE_CLOSE: &str = "</cp:coreProperties>";
 /// Existing nonstandard target paths, relationship IDs, and Strict versus
 /// Transitional dialects are retained. Returns whether package bytes changed.
 /// An equal value publishes nothing, so a signed package keeps its signature;
-/// a change to a signed package is refused before it mutates anything (ADR
-/// 0006): remove the signature explicitly first, with
+/// a change to a signed package is refused before it mutates anything:
+/// remove the signature explicitly first, with
 /// [`OpcPackage::unsign`] or the format facade's `unsign`.
 /// # Errors
 ///
@@ -53,8 +53,8 @@ pub(crate) fn write_core(package: &mut OpcPackage, props: Core) -> Result<bool> 
 ///
 /// Absence is a successful no-op, which keeps a signed package's signature.
 /// Shared or ambiguous parts are rejected before mutation. Removing a present
-/// graph from a signed package is refused before it mutates anything (ADR
-/// 0006): remove the signature explicitly first, with
+/// graph from a signed package is refused before it mutates anything:
+/// remove the signature explicitly first, with
 /// [`OpcPackage::unsign`] or the format facade's `unsign`.
 /// # Errors
 ///
@@ -761,7 +761,7 @@ mod tests {
         );
 
         // A changed value refuses the signed package and leaves the slot dirty
-        // until the signature is removed explicitly (ADR 0006).
+        // until the signature is removed explicitly.
         slot.get_mut().unwrap().title = Some("Changed".to_owned());
         assert!(matches!(slot.flush(&mut package), Err(Error::Signed)));
         assert!(slot.is_dirty());
