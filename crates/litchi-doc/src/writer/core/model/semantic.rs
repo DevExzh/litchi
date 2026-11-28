@@ -904,6 +904,90 @@ impl Builder {
 }
 
 impl Builder {
+    /// A table nested in one cell of a document table.
+    ///
+    /// DOC stores nested tables in the same text stream as their containing
+    /// cell.  The handle returned here keeps that relationship while callers
+    /// populate the nested rows and cells.
+    pub fn add_nested_table_in_cell(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<NestedTable<'_>, WriteError> {
+        if rows == 0 || cols == 0 {
+            return Err(WriteError::InvalidData(
+                "Nested table must have at least 1 row and 1 column".to_string(),
+            ));
+        }
+        if cols > 63 {
+            return Err(WriteError::InvalidData(
+                "DOC nested table rows cannot exceed 63 cells".to_string(),
+            ));
+        }
+        let mut table = WritableTable { rows: Vec::new() };
+        for _ in 0..rows {
+            let mut row_data = TableRow {
+                cells: Vec::with_capacity(cols),
+                formatting: crate::writer::tap::TableRow {
+                    cells: Vec::with_capacity(cols),
+                    ..crate::writer::tap::TableRow::default()
+                },
+            };
+            for column in 0..cols {
+                row_data.cells.push(TableCell {
+                    paragraphs: vec![WritableParagraph {
+                        runs: vec![TextRun {
+                            text: String::new(),
+                            formatting: CharacterFormatting::default(),
+                            picture_index: None,
+                            shape_index: None,
+                        }],
+                        formatting: ParagraphFormatting::default(),
+                    }],
+                    nested_tables: Vec::new(),
+                });
+                const DEFAULT_TABLE_WIDTH: u32 = 8640;
+                let left = DEFAULT_TABLE_WIDTH * column as u32 / cols as u32;
+                let right = DEFAULT_TABLE_WIDTH * (column + 1) as u32 / cols as u32;
+                row_data
+                    .formatting
+                    .cells
+                    .push(crate::writer::tap::TableCell {
+                        width: (right - left) as u16,
+                        merged: false,
+                        ..crate::writer::tap::TableCell::default()
+                    });
+            }
+            table.rows.push(row_data);
+        }
+        let cell = self.table_cell_mut(table_idx, row, col)?;
+        let nested_index = cell.nested_tables.len();
+        cell.nested_tables.push(table);
+        Ok(NestedTable {
+            builder: self,
+            table_idx,
+            row,
+            col,
+            nested_index,
+        })
+    }
+
+    fn nested_table_mut(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        nested_index: usize,
+    ) -> Result<&mut WritableTable, WriteError> {
+        let cell = self.table_cell_mut(table_idx, row, col)?;
+        cell.nested_tables
+            .get_mut(nested_index)
+            .ok_or_else(|| WriteError::InvalidData("Nested table not found".to_string()))
+    }
+
     pub fn add_table(&mut self, rows: usize, cols: usize) -> Result<usize, WriteError> {
         if rows == 0 || cols == 0 {
             return Err(WriteError::InvalidData(
@@ -937,6 +1021,7 @@ impl Builder {
                         }],
                         formatting: ParagraphFormatting::default(),
                     }],
+                    nested_tables: Vec::new(),
                 });
             }
             for index in 0..cols {
@@ -1218,6 +1303,82 @@ impl Builder {
         &mut self,
     ) -> &mut litchi_ole_common::property_set::SummaryProperties {
         &mut self.properties
+    }
+}
+
+/// A handle used to populate a table nested in one document-table cell.
+pub struct NestedTable<'a> {
+    builder: &'a mut Builder,
+    table_idx: usize,
+    row: usize,
+    col: usize,
+    nested_index: usize,
+}
+
+impl NestedTable<'_> {
+    /// Replace one nested cell with one formatted paragraph.
+    pub fn set_cell_paragraph_runs(
+        &mut self,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs = vec![writable_paragraph_from_runs(runs, formatting)];
+        Ok(())
+    }
+
+    /// Append a paragraph to one nested cell.
+    pub fn append_cell_paragraph_runs(
+        &mut self,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs
+            .push(writable_paragraph_from_runs(runs, formatting));
+        Ok(())
+    }
+
+    /// Set typed formatting for one nested row.
+    pub fn set_row_formatting(
+        &mut self,
+        row: usize,
+        formatting: crate::writer::tap::TableRow,
+    ) -> Result<(), WriteError> {
+        let table =
+            self.builder
+                .nested_table_mut(self.table_idx, self.row, self.col, self.nested_index)?;
+        let row_data = table
+            .rows
+            .get_mut(row)
+            .ok_or_else(|| WriteError::InvalidData("Nested table row not found".to_string()))?;
+        if formatting.cells.len() != row_data.cells.len() {
+            return Err(WriteError::InvalidData(
+                "Nested table row formatting has the wrong cell count".to_string(),
+            ));
+        }
+        crate::writer::tap::generate_row_sprms(&formatting)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        row_data.formatting = formatting;
+        Ok(())
     }
 }
 

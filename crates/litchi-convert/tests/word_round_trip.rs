@@ -277,3 +277,45 @@ fn doc_builder_preserves_section_specific_headers() {
         .collect::<Vec<_>>();
     assert_eq!(headers, ["first\r\r", "second\r\r"]);
 }
+
+#[test]
+fn doc_builder_preserves_a_nested_table_in_a_cell() {
+    let mut builder = litchi_doc::Builder::new();
+    let outer = builder.add_table_in_flow(1, 1).unwrap();
+    builder.set_table_cell_text(outer, 0, 0, "outer").unwrap();
+    let mut nested = builder.add_nested_table_in_cell(outer, 0, 0, 2, 2).unwrap();
+    for row in 0..2 {
+        for col in 0..2 {
+            nested
+                .set_cell_paragraph_runs(
+                    row,
+                    col,
+                    vec![(format!("inner-{row}-{col}"), Default::default())],
+                    Default::default(),
+                )
+                .unwrap();
+        }
+    }
+    drop(nested);
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let paragraphs = document.paragraphs().unwrap();
+    let inner = paragraphs
+        .iter()
+        .filter(|paragraph| paragraph.properties().table_depth() == 2)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inner
+            .iter()
+            .map(|paragraph| paragraph.text().unwrap())
+            .collect::<Vec<_>>(),
+        ["inner-0-0", "inner-0-1", "", "inner-1-0", "inner-1-1", ""],
+    );
+    assert_eq!(
+        inner
+            .iter()
+            .filter(|paragraph| paragraph.properties().inner_table_row_end)
+            .count(),
+        2,
+    );
+}

@@ -38,6 +38,7 @@ mod validation;
 
 pub use error::WriteError;
 pub use formatting::{CharacterFormatting, LineSpacing, ParagraphFormatting};
+pub use semantic::NestedTable;
 pub use state::Builder;
 pub use story::{HeaderFooterParagraph, HeaderKind, ParagraphItem, SectionHeaderFooterKind};
 

@@ -247,6 +247,8 @@ impl HeaderFooterParagraph {
 pub(in crate::writer::core) struct TableCell {
     /// Paragraphs in the cell
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
+    /// Tables nested in this cell, in document order.
+    pub(in crate::writer::core) nested_tables: Vec<WritableTable>,
 }
 
 /// Represents a table row

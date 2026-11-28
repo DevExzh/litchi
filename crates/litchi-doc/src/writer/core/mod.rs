@@ -80,7 +80,7 @@ mod package;
 mod tests;
 
 pub use model::{
-    Builder, CharacterFormatting, HeaderFooterParagraph, HeaderKind, LineSpacing,
+    Builder, CharacterFormatting, HeaderFooterParagraph, HeaderKind, LineSpacing, NestedTable,
     ParagraphFormatting, ParagraphItem, SectionHeaderFooterKind, WriteError,
 };
 

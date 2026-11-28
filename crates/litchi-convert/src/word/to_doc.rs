@@ -1082,11 +1082,22 @@ impl Writer<'_, '_, '_> {
                     )?;
                     break;
                 }
-                let paragraphs = self.cell_paragraphs(&cell.blocks, location)?;
-                for (number, paragraph) in paragraphs.iter().enumerate() {
+                let mut paragraph_number = 0usize;
+                let mut nested_seen = false;
+                for block in &cell.blocks {
+                    let Block::Paragraph(paragraph) = block else {
+                        if let Block::Table(nested) = block {
+                            nested_seen = true;
+                            self.nested_table(table_index, row_index, column, nested, location)?;
+                        }
+                        continue;
+                    };
+                    if nested_seen {
+                        self.loss_once(Category::Tables, location, Reason::Approximated)?;
+                    }
                     let (runs, formatting) = self.story_runs(paragraph, Story::Main, index)?;
                     self.cp += runs.iter().map(|(text, _)| utf16_len(text)).sum::<u32>() + 1;
-                    let result = if number == 0 {
+                    let result = if paragraph_number == 0 {
                         self.builder.set_table_cell_paragraph_runs(
                             table_index,
                             row_index,
@@ -1104,8 +1115,9 @@ impl Writer<'_, '_, '_> {
                         )
                     };
                     result.map_err(write_error)?;
+                    paragraph_number += 1;
                 }
-                if paragraphs.is_empty() {
+                if paragraph_number == 0 && !nested_seen {
                     self.cp += 1;
                 }
                 // Merged continuation cells hold one empty paragraph each.
@@ -1120,6 +1132,173 @@ impl Writer<'_, '_, '_> {
         }
         // The paragraph the writer adds after each table.
         self.cp += 1;
+        self.recorder.converted(Category::Tables, 1);
+        Ok(())
+    }
+
+    fn nested_table(
+        &mut self,
+        parent_table: usize,
+        parent_row: usize,
+        parent_column: usize,
+        table: &Table,
+        location: Location,
+    ) -> Result<()> {
+        let columns = table
+            .rows
+            .iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(1)
+            .clamp(1, MAX_TABLE_COLUMNS);
+        if table.rows.is_empty() {
+            return Ok(());
+        }
+        let widths: Vec<u16> = (0..columns)
+            .map(|column| {
+                table
+                    .grid
+                    .get(column)
+                    .and_then(|width| u16::try_from(*width).ok())
+                    .filter(|width| *width > 0)
+                    .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
+            })
+            .collect();
+        let mut prepared = Vec::with_capacity(table.rows.len());
+        for (row_index, row) in table.rows.iter().enumerate() {
+            let mut formatting = litchi_doc::writer::TableRow::default();
+            formatting.is_header = row.props.header;
+            formatting.allow_break = !row.props.cant_split;
+            formatting.height = match row.props.height {
+                Some(crate::word::model::RowHeight::AtLeast(value)) => {
+                    i16::try_from(value).unwrap_or(i16::MAX)
+                },
+                Some(crate::word::model::RowHeight::Exact(value)) => {
+                    -i16::try_from(value).unwrap_or(i16::MAX)
+                },
+                None => 0,
+            };
+            let mut column = 0usize;
+            for cell in &row.cells {
+                let span = usize::from(cell.props.grid_span.max(1));
+                for part in 0..span {
+                    if column >= columns {
+                        break;
+                    }
+                    let mut doc_cell = litchi_doc::writer::TableCell {
+                        width: widths[column],
+                        merged: part > 0,
+                        ..Default::default()
+                    };
+                    if part == 0 {
+                        doc_cell.vertical_merge = match cell.props.vertical_merge {
+                            Some(VerticalMerge::Restart) => VerticalMergeStatus::First,
+                            Some(VerticalMerge::Continue) => VerticalMergeStatus::Merged,
+                            None => VerticalMergeStatus::None,
+                        };
+                        let fallback = &table.props.borders;
+                        doc_cell.borders = CellBorders {
+                            top: cell.props.borders.top.or(fallback.top).map(tap_border),
+                            left: cell.props.borders.left.or(fallback.left).map(tap_border),
+                            bottom: cell
+                                .props
+                                .borders
+                                .bottom
+                                .or(fallback.bottom)
+                                .map(tap_border),
+                            right: cell.props.borders.right.or(fallback.right).map(tap_border),
+                            diagonal_down: None,
+                            diagonal_up: None,
+                        };
+                        doc_cell.shading = cell.props.shading.map(cell_shading);
+                        doc_cell.no_wrap = cell.props.no_wrap;
+                        doc_cell.fit_text = cell.props.fit_text;
+                    }
+                    formatting.cells.push(doc_cell);
+                    column += 1;
+                }
+            }
+            while formatting.cells.len() < columns {
+                formatting.cells.push(litchi_doc::writer::TableCell {
+                    width: widths[formatting.cells.len()],
+                    ..Default::default()
+                });
+            }
+            let row_formatting = formatting;
+            let mut prepared_cells = Vec::new();
+            column = 0;
+            for cell in &row.cells {
+                let span = usize::from(cell.props.grid_span.max(1));
+                if column >= columns {
+                    break;
+                }
+                let paragraphs = cell
+                    .blocks
+                    .iter()
+                    .filter_map(|block| match block {
+                        Block::Paragraph(paragraph) => Some(paragraph),
+                        Block::Table(_) => None,
+                    })
+                    .collect::<Vec<_>>();
+                if cell
+                    .blocks
+                    .iter()
+                    .any(|block| matches!(block, Block::Table(_)))
+                {
+                    self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
+                }
+                let mut prepared_paragraphs = Vec::new();
+                for paragraph in paragraphs {
+                    let (runs, paragraph_formatting) =
+                        self.story_runs(paragraph, Story::Main, parent_row + row_index)?;
+                    prepared_paragraphs.push((runs, paragraph_formatting));
+                }
+                prepared_cells.push((column, prepared_paragraphs));
+                column += span;
+            }
+            prepared.push((row_formatting, prepared_cells));
+        }
+        let mut nested = self
+            .builder
+            .add_nested_table_in_cell(
+                parent_table,
+                parent_row,
+                parent_column,
+                table.rows.len(),
+                columns,
+            )
+            .map_err(write_error)?;
+        for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
+            nested
+                .set_row_formatting(row_index, formatting)
+                .map_err(write_error)?;
+            for (column, paragraphs) in cells {
+                for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
+                    let result = if number == 0 {
+                        nested.set_cell_paragraph_runs(
+                            row_index,
+                            column,
+                            runs,
+                            paragraph_formatting,
+                        )
+                    } else {
+                        nested.append_cell_paragraph_runs(
+                            row_index,
+                            column,
+                            runs,
+                            paragraph_formatting,
+                        )
+                    };
+                    result.map_err(write_error)?;
+                }
+            }
+        }
+        drop(nested);
         self.recorder.converted(Category::Tables, 1);
         Ok(())
     }

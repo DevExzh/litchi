@@ -103,8 +103,8 @@ pub use crate::parts::tap::{
 pub use bookmarks::BookmarkEntry;
 pub use comments::CommentEntry;
 pub use core::{
-    Builder, CharacterFormatting, HeaderFooterParagraph, LineSpacing, ParagraphFormatting,
-    ParagraphItem, WriteError,
+    Builder, CharacterFormatting, HeaderFooterParagraph, LineSpacing, NestedTable,
+    ParagraphFormatting, ParagraphItem, WriteError,
 };
 pub use core::{HeaderKind, SectionHeaderFooterKind};
 pub use fib::FibBuilder;

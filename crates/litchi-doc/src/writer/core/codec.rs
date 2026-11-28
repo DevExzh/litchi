@@ -21,15 +21,15 @@ use crate::sprm_operations::{
     SPRM_P_DYA_ABS, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_DYA_FROM_TEXT, SPRM_P_DYA_LINE,
     SPRM_P_DYL_AFTER, SPRM_P_DYL_BEFORE, SPRM_P_F_ADJUST_RIGHT, SPRM_P_F_AUTO_SPACE_DE,
     SPRM_P_F_AUTO_SPACE_DN, SPRM_P_F_BI_DI, SPRM_P_F_CONTEXTUAL_SPACING, SPRM_P_F_DYA_AFTER_AUTO,
-    SPRM_P_F_DYA_BEFORE_AUTO, SPRM_P_F_IN_TABLE, SPRM_P_F_KEEP, SPRM_P_F_KEEP_FOLLOW,
-    SPRM_P_F_KINSOKU, SPRM_P_F_LOCKED, SPRM_P_F_MIRROR_INDENTS, SPRM_P_F_NO_ALLOW_OVERLAP,
-    SPRM_P_F_NO_AUTO_HYPH, SPRM_P_F_NO_LINE_NUMB, SPRM_P_F_NUM_RM_INS, SPRM_P_F_OPEN_TCH,
-    SPRM_P_F_OVERFLOW_PUNCT, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_F_SIDE_BY_SIDE,
-    SPRM_P_F_TOP_LINE_PUNCT, SPRM_P_F_TTP, SPRM_P_F_USE_PGSU_SETTINGS, SPRM_P_F_WIDOW_CONTROL,
-    SPRM_P_F_WORD_WRAP, SPRM_P_FRAME_TEXT_FLOW, SPRM_P_ILFO, SPRM_P_ILVL, SPRM_P_ISTD, SPRM_P_ITAP,
-    SPRM_P_JC, SPRM_P_JC_LOGICAL, SPRM_P_NUM_RM, SPRM_P_OUT_LVL, SPRM_P_PC,
-    SPRM_P_PROP_RMARK_CURRENT, SPRM_P_RSID, SPRM_P_SHD, SPRM_P_TTWO, SPRM_P_W_ALIGN_FONT,
-    SPRM_P_W_HEIGHT_ABS, SPRM_P_WALL, SPRM_P_WR,
+    SPRM_P_F_DYA_BEFORE_AUTO, SPRM_P_F_IN_TABLE, SPRM_P_F_INNER_TABLE_CELL, SPRM_P_F_INNER_TTP,
+    SPRM_P_F_KEEP, SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_KINSOKU, SPRM_P_F_LOCKED,
+    SPRM_P_F_MIRROR_INDENTS, SPRM_P_F_NO_ALLOW_OVERLAP, SPRM_P_F_NO_AUTO_HYPH,
+    SPRM_P_F_NO_LINE_NUMB, SPRM_P_F_NUM_RM_INS, SPRM_P_F_OPEN_TCH, SPRM_P_F_OVERFLOW_PUNCT,
+    SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_F_SIDE_BY_SIDE, SPRM_P_F_TOP_LINE_PUNCT, SPRM_P_F_TTP,
+    SPRM_P_F_USE_PGSU_SETTINGS, SPRM_P_F_WIDOW_CONTROL, SPRM_P_F_WORD_WRAP, SPRM_P_FRAME_TEXT_FLOW,
+    SPRM_P_ILFO, SPRM_P_ILVL, SPRM_P_ISTD, SPRM_P_ITAP, SPRM_P_JC, SPRM_P_JC_LOGICAL,
+    SPRM_P_NUM_RM, SPRM_P_OUT_LVL, SPRM_P_PC, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_RSID, SPRM_P_SHD,
+    SPRM_P_TTWO, SPRM_P_W_ALIGN_FONT, SPRM_P_W_HEIGHT_ABS, SPRM_P_WALL, SPRM_P_WR,
 };
 use crate::writer::font_table::FontTableBuilder;
 use crate::writer::revisions::TextRevision;
@@ -1211,18 +1211,38 @@ pub(super) fn build_revision_papx_grpprl(
     Ok(grp)
 }
 
-pub(super) fn append_table_depth_sprms(grp: &mut Vec<u8>) {
+pub(super) fn append_table_depth_sprms_with_flags(
+    grp: &mut Vec<u8>,
+    depth: i32,
+    inner_cell: bool,
+    inner_row_end: bool,
+    open_cell: bool,
+) {
     grp.extend_from_slice(&SPRM_P_F_IN_TABLE.to_le_bytes());
     grp.push(1);
     grp.extend_from_slice(&SPRM_P_ITAP.to_le_bytes());
-    grp.extend_from_slice(&1u32.to_le_bytes());
+    grp.extend_from_slice(&depth.max(1).to_le_bytes());
+    if inner_cell {
+        grp.extend_from_slice(&SPRM_P_F_INNER_TABLE_CELL.to_le_bytes());
+        grp.push(1);
+    }
+    if inner_row_end {
+        grp.extend_from_slice(&SPRM_P_F_INNER_TTP.to_le_bytes());
+        grp.push(1);
+    }
+    if open_cell {
+        grp.extend_from_slice(&SPRM_P_F_OPEN_TCH.to_le_bytes());
+        grp.push(1);
+    }
 }
 
-pub(super) fn build_table_row_papx_grpprl(
+pub(super) fn build_table_row_papx_grpprl_depth(
     formatting: &crate::writer::tap::TableRow,
+    depth: i32,
+    inner_row_end: bool,
 ) -> Result<Vec<u8>, WriteError> {
     let mut grp = Vec::new();
-    append_table_depth_sprms(&mut grp);
+    append_table_depth_sprms_with_flags(&mut grp, depth, false, inner_row_end, false);
     grp.extend_from_slice(&SPRM_P_F_TTP.to_le_bytes());
     grp.push(1);
     grp.extend_from_slice(
