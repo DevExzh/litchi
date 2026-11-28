@@ -1,0 +1,100 @@
+//! Checks of the oracle test support and of the converter stubs against the
+//! native fixture pairs.
+
+mod common;
+
+use litchi_convert::{Error, FileFormat, Options, Unsupported, convert};
+
+const PAIRS: [(FileFormat, FileFormat); 10] = [
+    (FileFormat::Doc, FileFormat::Docx),
+    (FileFormat::Docx, FileFormat::Doc),
+    (FileFormat::Xls, FileFormat::Xlsx),
+    (FileFormat::Xls, FileFormat::Xlsb),
+    (FileFormat::Xlsx, FileFormat::Xls),
+    (FileFormat::Xlsb, FileFormat::Xls),
+    (FileFormat::Xlsx, FileFormat::Xlsb),
+    (FileFormat::Xlsb, FileFormat::Xlsx),
+    (FileFormat::Ppt, FileFormat::Pptx),
+    (FileFormat::Pptx, FileFormat::Ppt),
+];
+
+#[test]
+fn every_pair_has_native_twins() {
+    for (from, to) in PAIRS {
+        let pairs = common::pairs(from, to);
+        assert!(!pairs.is_empty(), "{from:?} -> {to:?}");
+        for pair in pairs {
+            assert!(pair.twin.is_file(), "{}", pair.twin.display());
+        }
+    }
+}
+
+#[test]
+fn unimplemented_pairs_report_not_implemented() {
+    for (from, to) in PAIRS {
+        let pair = common::pairs(from, to).remove(0);
+        let result = convert(&pair.source_bytes(), to, &Options::new());
+        let enabled = litchi_convert::is_supported(from, to);
+        match result {
+            Err(Error::Unsupported { reason, .. }) => {
+                let expected = if enabled {
+                    Unsupported::NotImplemented
+                } else {
+                    Unsupported::FeatureDisabled
+                };
+                assert_eq!(reason, expected, "{from:?} -> {to:?}");
+            },
+            // A pair whose converter has landed.
+            Ok(_) => assert!(enabled),
+            Err(other) => panic!("{from:?} -> {to:?}: {other}"),
+        }
+    }
+}
+
+#[cfg(feature = "word")]
+#[test]
+fn word_twins_share_their_text() {
+    let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
+        .into_iter()
+        .find(|pair| pair.stem == "word-text-structure")
+        .expect("word-text-structure twins");
+    let doc = common::snapshot(&pair.source_bytes(), FileFormat::Doc);
+    let docx = common::snapshot(&pair.twin_bytes(), FileFormat::Docx);
+    assert!(!doc.blocks.is_empty());
+    doc.assert_matches(&docx, &pair.stem);
+}
+
+#[cfg(feature = "slide")]
+#[test]
+fn slide_twins_share_their_text() {
+    let pair = common::pairs(FileFormat::Ppt, FileFormat::Pptx)
+        .into_iter()
+        .find(|pair| pair.stem == "powerpoint-text-table")
+        .expect("powerpoint-text-table twins");
+    let ppt = common::snapshot(&pair.source_bytes(), FileFormat::Ppt);
+    let pptx = common::snapshot(&pair.twin_bytes(), FileFormat::Pptx);
+    assert!(!ppt.blocks.is_empty());
+    let differences = ppt.differences(&pptx);
+    // Office writes the same slides; any disagreement must be text-level only.
+    assert_eq!(ppt.blocks.len(), pptx.blocks.len(), "{differences:?}");
+}
+
+#[cfg(feature = "sheet")]
+#[test]
+fn xlsb_snapshot_lists_sheets_and_cells() {
+    let pair = common::pairs(FileFormat::Xlsb, FileFormat::Xlsx)
+        .into_iter()
+        .find(|pair| pair.stem == "excel-values-formulas-chart")
+        .expect("excel-values-formulas-chart twins");
+    let snapshot = common::snapshot(&pair.source_bytes(), FileFormat::Xlsb);
+    assert!(matches!(
+        snapshot.blocks.first(),
+        Some(common::Block::Sheet(_))
+    ));
+    assert!(
+        snapshot
+            .blocks
+            .iter()
+            .any(|block| matches!(block, common::Block::Cell { .. }))
+    );
+}

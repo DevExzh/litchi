@@ -182,25 +182,24 @@ impl FieldTimeValue {
 
 /// A validated, exactly retained XML Schema duration used for field adjustment.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FieldDuration(String);
+pub struct FieldDuration(crate::datatype::DurationValue);
 
 impl FieldDuration {
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let value = Self(value.into());
+        let value = crate::datatype::Duration::decode_exact(&value.into())
+            .map(Self)
+            .map_err(|error| Error::InvalidFormat(error.to_string()))?;
         let mut aggregate = 0usize;
         value.validate("field adjustment", &mut aggregate)?;
         Ok(value)
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
     pub(super) fn validate(&self, name: &str, aggregate: &mut usize) -> Result<()> {
-        validate_dynamic_value(name, Some(&self.0), true, aggregate)?;
-        crate::datatype::Duration::decode_exact(&self.0).map_err(|_error| {
-            Error::InvalidFormat(format!("invalid XML Schema duration '{}'", self.0))
-        })?;
+        validate_dynamic_value(name, Some(self.0.as_str()), true, aggregate)?;
         Ok(())
     }
 }

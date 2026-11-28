@@ -110,7 +110,7 @@ impl Part {
 }
 
 /// One embedded chart occurrence in an ODP drawing page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
     pub(crate) frame: Option<Frame>,
     pub(crate) storage: Storage,

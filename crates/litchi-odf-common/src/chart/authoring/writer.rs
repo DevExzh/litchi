@@ -8,8 +8,10 @@ use super::model::{
 };
 use crate::calculation::write;
 use crate::chart::{ChartClass, Class, Dimension, Labels, Position};
+use crate::value::Length;
 use litchi_core::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt;
 
 pub(crate) const OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 pub(crate) const CHART_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
@@ -114,8 +116,8 @@ impl Definition {
     /// the bounded ODF validation rules.
     pub fn validate(&self) -> Result<()> {
         validate_optional_name(self.style_name.as_deref(), "chart style name")?;
-        validate_optional_scalar(self.width.as_deref(), "chart width")?;
-        validate_optional_scalar(self.height.as_deref(), "chart height")?;
+        validate_optional_length(self.width, "chart width")?;
+        validate_optional_length(self.height, "chart height")?;
         for text in [&self.title, &self.subtitle, &self.footer]
             .into_iter()
             .flatten()
@@ -124,8 +126,8 @@ impl Definition {
         }
         if let Some(legend) = &self.legend {
             validate_optional_name(legend.style_name.as_deref(), "legend style name")?;
-            validate_optional_scalar(legend.x.as_deref(), "legend x")?;
-            validate_optional_scalar(legend.y.as_deref(), "legend y")?;
+            validate_optional_length(legend.x, "legend x")?;
+            validate_optional_length(legend.y, "legend y")?;
             validate_extensions(&legend.extensions)?;
         }
         validate_plot_area(&self.plot_area)?;
@@ -172,8 +174,8 @@ fn write_definition(out: &mut String, chart: &Definition, ns: &NamespaceMap) -> 
     out.push_str("<chart:chart");
     attr(out, "chart:class", chart.class.lexical())?;
     opt_attr(out, "chart:style-name", chart.style_name.as_deref())?;
-    opt_attr(out, "svg:width", chart.width.as_deref())?;
-    opt_attr(out, "svg:height", chart.height.as_deref())?;
+    opt_value(out, "svg:width", chart.width)?;
+    opt_value(out, "svg:height", chart.height)?;
     write_extension_attributes(out, &chart.extensions.attributes, ns)?;
     out.push('>');
     if let Some(value) = &chart.title {
@@ -207,8 +209,8 @@ fn write_text_element(
     out.push_str(local);
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     opt_attr(out, "table:cell-range", value.cell_range.as_deref())?;
-    opt_attr(out, "svg:x", value.x.as_deref())?;
-    opt_attr(out, "svg:y", value.y.as_deref())?;
+    opt_value(out, "svg:x", value.x)?;
+    opt_value(out, "svg:y", value.y)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     out.push('>');
     out.push_str("<text:p>");
@@ -229,13 +231,13 @@ fn write_legend(out: &mut String, value: &LegendSpec, ns: &NamespaceMap) -> Resu
         legend_position(value.position),
     )?;
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
-    opt_attr(out, "svg:x", value.x.as_deref())?;
-    opt_attr(out, "svg:y", value.y.as_deref())?;
-    opt_attr(out, "style:legend-expansion", value.expansion.as_deref())?;
-    opt_attr(
+    opt_value(out, "svg:x", value.x)?;
+    opt_value(out, "svg:y", value.y)?;
+    opt_value(out, "style:legend-expansion", value.expansion)?;
+    opt_value(
         out,
         "style:legend-expansion-aspect-ratio",
-        value.expansion_aspect_ratio.as_deref(),
+        value.expansion_aspect_ratio,
     )?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.title.is_none() && value.extensions.children.is_empty() {
@@ -268,10 +270,10 @@ fn write_plot_area(out: &mut String, value: &PlotAreaSpec, ns: &NamespaceMap) ->
         )?;
     }
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
-    opt_attr(out, "svg:x", value.x.as_deref())?;
-    opt_attr(out, "svg:y", value.y.as_deref())?;
-    opt_attr(out, "svg:width", value.width.as_deref())?;
-    opt_attr(out, "svg:height", value.height.as_deref())?;
+    opt_value(out, "svg:x", value.x)?;
+    opt_value(out, "svg:y", value.y)?;
+    opt_value(out, "svg:width", value.width)?;
+    opt_value(out, "svg:height", value.height)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     out.push('>');
     for axis in &value.axes {
@@ -464,8 +466,8 @@ fn write_data_point(out: &mut String, value: &DataPointSpec, ns: &NamespaceMap) 
 fn write_data_label(out: &mut String, value: &DataLabelSpec, ns: &NamespaceMap) -> Result<()> {
     out.push_str("<chart:data-label");
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
-    opt_attr(out, "svg:x", value.x.as_deref())?;
-    opt_attr(out, "svg:y", value.y.as_deref())?;
+    opt_value(out, "svg:x", value.x)?;
+    opt_value(out, "svg:y", value.y)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.text.is_none() && value.extensions.children.is_empty() {
         out.push_str("/>");
@@ -496,8 +498,8 @@ fn write_regression(out: &mut String, value: &RegressionSpec, ns: &NamespaceMap)
         attr(out, "chart:display-equation", bool_xml(eq.display_equation))?;
         attr(out, "chart:display-r-square", bool_xml(eq.display_r_square))?;
         opt_attr(out, "chart:style-name", eq.style_name.as_deref())?;
-        opt_attr(out, "svg:x", eq.x.as_deref())?;
-        opt_attr(out, "svg:y", eq.y.as_deref())?;
+        opt_value(out, "svg:x", eq.x)?;
+        opt_value(out, "svg:y", eq.y)?;
         write_extension_attributes(out, &eq.extensions.attributes, ns)?;
         if eq.extensions.children.is_empty() {
             out.push_str("/>");
@@ -653,16 +655,8 @@ fn write_cell(out: &mut String, cell: &CachedCell) -> Result<()> {
 fn validate_plot_area(plot: &PlotAreaSpec) -> Result<()> {
     validate_optional_range(plot.cell_range_address.as_deref(), "plot-area range")?;
     validate_optional_name(plot.style_name.as_deref(), "plot-area style name")?;
-    for scalar in [
-        plot.x.as_deref(),
-        plot.y.as_deref(),
-        plot.width.as_deref(),
-        plot.height.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        validate_scalar(scalar, "plot-area coordinate")?;
+    for length in [plot.x, plot.y, plot.width, plot.height] {
+        validate_optional_length(length, "plot-area coordinate")?;
     }
     let mut axis_names = HashSet::new();
     for axis in &plot.axes {
@@ -820,8 +814,8 @@ fn validate_text(value: &Text) -> Result<()> {
     validate_xml_chars(&value.text, "chart text")?;
     validate_optional_range(value.cell_range.as_deref(), "chart text cell range")?;
     validate_optional_name(value.style_name.as_deref(), "chart text style name")?;
-    validate_optional_scalar(value.x.as_deref(), "chart text x")?;
-    validate_optional_scalar(value.y.as_deref(), "chart text y")?;
+    validate_optional_length(value.x, "chart text x")?;
+    validate_optional_length(value.y, "chart text y")?;
     validate_extensions(&value.extensions)
 }
 
@@ -928,11 +922,11 @@ fn validate_local_name(value: &str, kind: &str) -> Result<()> {
     }
     Ok(())
 }
-fn validate_optional_scalar(value: Option<&str>, kind: &str) -> Result<()> {
-    if let Some(scalar) = value {
-        validate_scalar(scalar, kind)?;
+fn validate_optional_length(value: Option<Length>, kind: &str) -> Result<()> {
+    match value {
+        Some(length) if !length.value().is_finite() => invalid(format!("{kind} must be finite")),
+        _ => Ok(()),
     }
-    Ok(())
 }
 fn validate_scalar(value: &str, kind: &str) -> Result<()> {
     if value.trim().is_empty() {
@@ -1106,6 +1100,12 @@ fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {
     out.push_str("=\"");
     escape_attribute(out, value)?;
     out.push('"');
+    Ok(())
+}
+fn opt_value(out: &mut String, name: &str, value: Option<impl fmt::Display>) -> Result<()> {
+    if let Some(attribute_value) = value {
+        attr(out, name, &attribute_value.to_string())?;
+    }
     Ok(())
 }
 fn opt_attr(out: &mut String, name: &str, value: Option<&str>) -> Result<()> {

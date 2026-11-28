@@ -22,6 +22,11 @@ fn parses_aliases_all_values_inheritance_and_round_trip() {
     assert_eq!(cap.length, Some(Length::Word));
     assert_eq!(cap.lines, Some(3));
     assert_eq!(cap.distance.as_ref().unwrap().as_str(), "0.15in");
+    assert!((cap.distance.as_ref().unwrap().value() - 0.15).abs() < f64::EPSILON);
+    assert_eq!(
+        cap.distance.as_ref().unwrap().unit(),
+        litchi_core::unit::LengthUnit::Inch
+    );
     assert_eq!(parsed.resolved_drop_cap("Child").unwrap(), Some(cap));
     let fragment = parent.to_xml_fragment().unwrap();
     let reparsed = parse(&wrap(&fragment)).unwrap();

@@ -259,14 +259,14 @@ const TRANSITION_STYLES: &[&str] = &[
     "melt",
 ];
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransitionStyle(String);
+pub struct TransitionStyle(Box<str>);
 impl TransitionStyle {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if !TRANSITION_STYLES.contains(&value.as_str()) {
             return Err(bad("invalid presentation:transition-style"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

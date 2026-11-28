@@ -1,6 +1,7 @@
 //! Safe, trust-neutral ODF document-signature cryptography.
 
 use super::model::{DOCUMENT_SIGNATURE_PATH, DigitalSignature, parse_signature_container};
+use crate::value::{Timestamp, format_date_time};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use bergshamra_c14n::{C14nMode, canonicalize};
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -95,7 +96,7 @@ pub struct SignatureVerification {
     pub algorithm: Option<SignatureAlgorithm>,
     pub canonicalization: Option<CanonicalizationAlgorithm>,
     pub validity: SignatureValidity,
-    pub signing_time: Option<String>,
+    pub signing_time: Option<Timestamp>,
     pub certificate_chain_der: Vec<Vec<u8>>,
     /// Certificate whose public key verified the signature, if any.
     pub signing_certificate_index: Option<usize>,
@@ -119,7 +120,7 @@ pub struct DocumentSigner {
     canonicalization: CanonicalizationAlgorithm,
     private_key: Zeroizing<Vec<u8>>,
     certificates: Vec<Vec<u8>>,
-    signing_time: String,
+    signing_time: Timestamp,
 }
 
 impl DocumentSigner {
@@ -133,13 +134,13 @@ impl DocumentSigner {
         algorithm: SignatureAlgorithm,
         private_key: impl AsRef<[u8]>,
         certificates: Vec<Vec<u8>>,
-        signing_time: impl Into<String>,
+        signing_time: Timestamp,
     ) -> Result<Self> {
         Self::new(
             algorithm,
             private_key.as_ref().to_vec(),
             certificates,
-            signing_time.into(),
+            signing_time,
         )
     }
 
@@ -153,7 +154,7 @@ impl DocumentSigner {
         algorithm: SignatureAlgorithm,
         private_key_pem: &str,
         certificate_chain_pem: &str,
-        signing_time: impl Into<String>,
+        signing_time: Timestamp,
     ) -> Result<Self> {
         let private_keys = decode_pem_blocks(private_key_pem, "PRIVATE KEY")?;
         if private_keys.len() != 1 {
@@ -163,7 +164,7 @@ impl DocumentSigner {
         let private_key = private_keys.into_iter().next().ok_or_else(|| {
             Error::InvalidFormat("PKCS#8 key block unexpectedly disappeared".to_string())
         })?;
-        Self::new(algorithm, private_key, certificates, signing_time.into())
+        Self::new(algorithm, private_key, certificates, signing_time)
     }
 
     #[must_use]
@@ -176,13 +177,10 @@ impl DocumentSigner {
         algorithm: SignatureAlgorithm,
         private_key: Vec<u8>,
         certificates: Vec<Vec<u8>>,
-        signing_time: String,
+        signing_time: Timestamp,
     ) -> Result<Self> {
         if certificates.is_empty() || certificates.len() > 64 {
             return invalid("a bounded non-empty X.509 certificate chain is required");
-        }
-        if signing_time.is_empty() || signing_time.len() > 128 {
-            return invalid("invalid signature signing time");
         }
         for certificate in &certificates {
             Certificate::from_der(certificate)
@@ -217,7 +215,7 @@ pub(crate) fn sign_package(unsigned: &[u8], signer: &DocumentSigner) -> Result<V
     let certificate_digest = BASE64_STANDARD.encode(Sha256::digest(&signer.certificates[0]));
     let signed_properties = format!(
         "<xades:SignedProperties xmlns:xades=\"{XADES}\" xmlns:ds=\"{DS}\" Id=\"{properties_id}\"><xades:SignedSignatureProperties><xades:SigningTime>{}</xades:SigningTime><xades:SigningCertificate><xades:Cert><xades:CertDigest><ds:DigestMethod Algorithm=\"{SHA256_URI}\"></ds:DigestMethod><ds:DigestValue>{certificate_digest}</ds:DigestValue></xades:CertDigest></xades:Cert></xades:SigningCertificate><xades:SignaturePolicyIdentifier><xades:SignaturePolicyImplied></xades:SignaturePolicyImplied></xades:SignaturePolicyIdentifier></xades:SignedSignatureProperties></xades:SignedProperties>",
-        escape_xml(&signer.signing_time)
+        format_date_time(signer.signing_time)
     );
     let properties_digest = digest_canonical_xml(&signed_properties, signer.canonicalization)?;
 
@@ -352,7 +350,7 @@ fn verify_one(
         algorithm,
         canonicalization,
         validity: SignatureValidity::UnsupportedAlgorithm,
-        signing_time: signature.signing_time.clone(),
+        signing_time: signature.signing_time,
         certificate_chain_der: certificates,
         signing_certificate_index: None,
         failed_reference_uri: None,

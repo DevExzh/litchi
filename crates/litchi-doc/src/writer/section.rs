@@ -200,34 +200,37 @@ pub fn generate_minimal_sepx() -> Vec<u8> {
 /// * `sepx_offset` - Offset in `WordDocument` stream where SEPX was written
 #[must_use]
 pub fn generate_section_table(text_length: u32, sepx_offset: u32) -> Vec<u8> {
+    generate_section_table_with_sepx(text_length, &[text_length], &[sepx_offset])
+}
+
+/// Generate a section table with one SEPX offset per section.
+#[must_use]
+pub fn generate_section_table_with_sepx(
+    text_length: u32,
+    section_ends: &[u32],
+    sepx_offsets: &[u32],
+) -> Vec<u8> {
+    if section_ends.is_empty() || section_ends.len() != sepx_offsets.len() {
+        return Vec::new();
+    }
     let mut plcfsed = Vec::new();
 
     // PLCF structure (Apache POI's PlexOfCps):
     // - Array of n+1 CPs (character positions)
     // - Array of n data elements (SEDs)
 
-    // We have 1 section, so we need 2 CPs
-
-    // CP[0] = 0 (start of document)
+    // One CP starts the document, followed by one end CP per section.
     plcfsed.extend_from_slice(&0u32.to_le_bytes());
-
-    // CP[1] = text_length (end of document)
-    plcfsed.extend_from_slice(&text_length.to_le_bytes());
-
-    // SED (Section Descriptor) - 12 bytes (POI's SectionDescriptor.toByteArray())
-
-    // fn (short) - used internally by Word - 0 for new documents
-    plcfsed.extend_from_slice(&0u16.to_le_bytes());
-
-    // fcSepx (int) - CRITICAL: Must point to SEPX in WordDocument stream
-    // Apache POI sets this to the offset where SEPX was written (line 195)
-    plcfsed.extend_from_slice(&sepx_offset.to_le_bytes());
-
-    // fnMpr (short) - used internally - 0
-    plcfsed.extend_from_slice(&0u16.to_le_bytes());
-
-    // fcMpr (int) - Mac print record offset - 0
-    plcfsed.extend_from_slice(&0u32.to_le_bytes());
+    for end in section_ends {
+        plcfsed.extend_from_slice(&(*end).min(text_length).to_le_bytes());
+    }
+    for sepx_offset in sepx_offsets {
+        // SED (Section Descriptor) - 12 bytes.
+        plcfsed.extend_from_slice(&0u16.to_le_bytes());
+        plcfsed.extend_from_slice(&sepx_offset.to_le_bytes());
+        plcfsed.extend_from_slice(&0u16.to_le_bytes());
+        plcfsed.extend_from_slice(&0u32.to_le_bytes());
+    }
 
     plcfsed
 }

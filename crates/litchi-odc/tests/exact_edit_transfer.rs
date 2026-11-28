@@ -157,13 +157,13 @@ fn opened_projection_refuses_noncanonical_xml_without_mutation() -> TestResult<(
 #[test]
 fn noncanonical_chart_plot_and_series_attributes_use_checked_exact_spans() -> TestResult<()> {
     let mut authored = definition();
-    authored.width = Some("10cm".into());
-    authored.height = Some("8cm".into());
+    authored.width = Some("10cm".parse().unwrap());
+    authored.height = Some("8cm".parse().unwrap());
     authored.plot_area.cell_range_address = Some("Data.A1:.B4".into());
-    authored.plot_area.x = Some("1cm".into());
-    authored.plot_area.y = Some("2cm".into());
-    authored.plot_area.width = Some("9cm".into());
-    authored.plot_area.height = Some("7cm".into());
+    authored.plot_area.x = Some("1cm".parse().unwrap());
+    authored.plot_area.y = Some("2cm".parse().unwrap());
+    authored.plot_area.width = Some("9cm".parse().unwrap());
+    authored.plot_area.height = Some("7cm".parse().unwrap());
     authored.plot_area.series[0].values_cell_range_address = Some("Data.B2:.B4".into());
     authored.plot_area.series[0].label_cell_address = Some("Data.B1".into());
     let canonical = litchi_odc::serialize_content(&authored)?;
@@ -184,7 +184,7 @@ fn noncanonical_chart_plot_and_series_attributes_use_checked_exact_spans() -> Te
     edit.update_exact(
         ExactTarget::Chart,
         ExactAttribute::Width,
-        Some("11cm".into()),
+        Some("11cm".parse().unwrap()),
     )?;
     edit.update_exact(ExactTarget::Chart, ExactAttribute::Height, None)?;
     edit.update_exact(
@@ -192,7 +192,11 @@ fn noncanonical_chart_plot_and_series_attributes_use_checked_exact_spans() -> Te
         ExactAttribute::CellRangeAddress,
         Some("Data.A1:.C4".into()),
     )?;
-    edit.update_exact(ExactTarget::PlotArea, ExactAttribute::X, Some("3cm".into()))?;
+    edit.update_exact(
+        ExactTarget::PlotArea,
+        ExactAttribute::X,
+        Some("3cm".parse().unwrap()),
+    )?;
     edit.update_exact(
         ExactTarget::PlotArea,
         ExactAttribute::StyleName,
@@ -281,7 +285,7 @@ fn odf_1_4_coordinate_region_exact_edit_transfers_without_normalizing() -> TestR
     // `chart-coordinate-region` definition. This is standards-derived test
     // XML, not a producer fixture or repackaged embedded chart.
     let mut authored = definition();
-    authored.width = Some("10cm".into());
+    authored.width = Some("10cm".parse().unwrap());
     let canonical = litchi_odc::serialize_content(&authored)?;
     let standards_derived = canonical.replacen(
         "<chart:axis",
@@ -295,12 +299,12 @@ fn odf_1_4_coordinate_region_exact_edit_transfers_without_normalizing() -> TestR
     edit.update_exact(
         ExactTarget::CoordinateRegion,
         ExactAttribute::X,
-        Some("3cm".into()),
+        Some("3cm".parse().unwrap()),
     )?;
     edit.update_exact(
         ExactTarget::CoordinateRegion,
         ExactAttribute::Width,
-        Some("7cm".into()),
+        Some("7cm".parse().unwrap()),
     )?;
     let changed = edit.commit()?;
     assert_eq!(changed.patch().exact_changes().len(), 2);
@@ -342,15 +346,15 @@ fn noncanonical_titles_footers_and_legends_have_controlled_exact_edits() -> Test
         text: "Producer title".into(),
         cell_range: Some("Data.A1".into()),
         style_name: Some("title-old".into()),
-        x: Some("1cm".into()),
-        y: Some("2cm".into()),
+        x: Some("1cm".parse().unwrap()),
+        y: Some("2cm".parse().unwrap()),
         ..Text::default()
     });
     authored.footer = Some(Text::new("Producer footer"));
     authored.legend = Some(LegendSpec {
         style_name: Some("legend-old".into()),
-        x: Some("12cm".into()),
-        y: Some("1cm".into()),
+        x: Some("12cm".parse().unwrap()),
+        y: Some("1cm".parse().unwrap()),
         ..LegendSpec::default()
     });
     let canonical = litchi_odc::serialize_content(&authored)?;
@@ -375,7 +379,11 @@ fn noncanonical_titles_footers_and_legends_have_controlled_exact_edits() -> Test
         ExactAttribute::CellRange,
         Some("Data.B1".into()),
     )?;
-    edit.update_exact(ExactTarget::Title, ExactAttribute::X, Some("3cm".into()))?;
+    edit.update_exact(
+        ExactTarget::Title,
+        ExactAttribute::X,
+        Some("3cm".parse().unwrap()),
+    )?;
     edit.update_exact(
         ExactTarget::Legend,
         ExactAttribute::LegendPosition,
@@ -386,7 +394,11 @@ fn noncanonical_titles_footers_and_legends_have_controlled_exact_edits() -> Test
         ExactAttribute::LegendAlign,
         Some("end".into()),
     )?;
-    edit.update_exact(ExactTarget::Legend, ExactAttribute::Y, Some("2cm".into()))?;
+    edit.update_exact(
+        ExactTarget::Legend,
+        ExactAttribute::Y,
+        Some("2cm".parse().unwrap()),
+    )?;
     edit.update_exact(
         ExactTarget::Footer,
         ExactAttribute::StyleName,
@@ -433,7 +445,7 @@ fn embedded_specimen_plot_axis_grid_and_surface_semantics_use_exact_spans() -> T
         ..StyleElement::default()
     });
     authored.legend = Some(LegendSpec {
-        expansion: Some("high".into()),
+        expansion: Some("high".parse().unwrap()),
         ..LegendSpec::default()
     });
     let canonical = litchi_odc::serialize_content(&authored)?;
@@ -586,7 +598,7 @@ fn exact_enum_tokens_and_missing_namespace_insertions_fail_closed() -> TestResul
     let mut authored = definition();
     authored.plot_area.data_source_labels = Some(Labels::Both);
     authored.legend = Some(LegendSpec {
-        expansion: Some("high".into()),
+        expansion: Some("high".parse().unwrap()),
         ..LegendSpec::default()
     });
     let source = Package::from_bytes(&raw_negative_package(&litchi_odc::serialize_content(

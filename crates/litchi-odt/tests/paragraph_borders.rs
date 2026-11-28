@@ -26,6 +26,21 @@ fn parses_all_border_attributes() {
     let style = set.get("P1").unwrap();
     let p = style.properties.as_ref().unwrap();
     assert_eq!(p.border.as_ref().unwrap().as_str(), "0.74pt solid #808080");
+    assert_eq!(
+        p.border.as_ref().unwrap().spec().style,
+        litchi_odf_common::value::BorderStyle::Solid
+    );
+    assert_eq!(
+        p.border
+            .as_ref()
+            .unwrap()
+            .spec()
+            .width
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "0.74pt"
+    );
     assert_eq!(p.border_top.as_ref().unwrap().as_str(), "none");
     assert_eq!(
         p.border_line_width.as_ref().unwrap().space.as_str(),
@@ -45,6 +60,10 @@ fn parses_all_border_attributes() {
         Some(NonNegativeLength::new("0.199cm").unwrap())
     );
     assert_eq!(p.shadow.as_ref().unwrap().as_str(), "none");
+    assert!(matches!(
+        p.shadow.as_ref().unwrap().spec(),
+        litchi_odf_common::value::ShadowSpec::None
+    ));
     assert_eq!(p.background_color.as_ref().unwrap().as_str(), "#FFCC00");
     assert_eq!(
         p.background_transparency,
@@ -59,6 +78,33 @@ fn parses_all_border_attributes() {
             show_embed: true,
             actuate_on_load: true,
         }
+    );
+}
+
+#[test]
+fn package_round_trip_retains_producer_border_and_shadow_lexicals() {
+    let style = Style::named(
+        "Vendor",
+        Some(Properties {
+            border: Some(Border::new("vendor-outline 2pt sparkle #123456").unwrap()),
+            shadow: Some(table::Shadow::new("vendor-shadow offset unknown").unwrap()),
+            ..Default::default()
+        }),
+    );
+    let mut builder = Builder::new();
+    builder.add_paragraph_border_style(style.unwrap()).unwrap();
+    builder.add_paragraph("payload").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let package = litchi_odt::generic::Package::from_bytes(&bytes).unwrap();
+    let parsed = package.paragraph_style_borders().unwrap();
+    let properties = parsed.get("Vendor").unwrap().properties.as_ref().unwrap();
+    assert_eq!(
+        properties.border.as_ref().unwrap().as_str(),
+        "vendor-outline 2pt sparkle #123456"
+    );
+    assert_eq!(
+        properties.shadow.as_ref().unwrap().as_str(),
+        "vendor-shadow offset unknown"
     );
 }
 

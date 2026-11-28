@@ -57,8 +57,8 @@ impl DatabaseField {
                 if let Some(value) = field.value {
                     push_attribute(&mut xml, "text", "value", value.as_str());
                 }
-                if let Some(value) = field.number_format.as_deref() {
-                    push_attribute(&mut xml, "style", "num-format", value);
+                if let Some(value) = &field.number_format {
+                    push_attribute(&mut xml, "style", "num-format", value.as_str());
                 }
                 if let Some(value) = field.number_letter_sync {
                     push_attribute(

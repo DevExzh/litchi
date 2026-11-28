@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use litchi_core::{Error, Result};
+use litchi_odf_common::value::{Length, LengthOrPercent, LengthUnit, RGBColor, parse_color};
 
 /// Character properties an automatic style sets locally
 /// (`style:text-properties`), as written.
@@ -57,16 +58,19 @@ impl TextProperties {
         self.underline.as_deref().map(|style| style != "none")
     }
 
-    /// `fo:font-size` as written: a length (`18pt`) or a percentage.
+    /// `fo:font-size`: a length (`18pt`) or a percentage; `None` when
+    /// absent or malformed.
     #[must_use]
-    pub fn size(&self) -> Option<&str> {
-        self.font_size.as_deref()
+    pub fn size(&self) -> Option<LengthOrPercent> {
+        self.font_size.as_deref().and_then(|size| size.parse().ok())
     }
 
-    /// `fo:color` as written (`#rrggbb`).
+    /// `fo:color`; `None` when absent or not `#rrggbb`.
     #[must_use]
-    pub fn color(&self) -> Option<&str> {
-        self.color.as_deref()
+    pub fn color(&self) -> Option<RGBColor> {
+        self.color
+            .as_deref()
+            .and_then(|color| parse_color(color).ok())
     }
 
     /// The font: `fo:font-family` without its quotes, else the
@@ -110,12 +114,8 @@ impl TextProperties {
                 .is_none_or(|underline| self.underline() == Some(underline))
             && edit
                 .size
-                .as_deref()
-                .is_none_or(|size| self.size() == Some(size))
-            && edit.color.as_deref().is_none_or(|color| {
-                self.color()
-                    .is_some_and(|held| held.eq_ignore_ascii_case(color))
-            })
+                .is_none_or(|size| self.size() == Some(LengthOrPercent::Length(size)))
+            && edit.color.is_none_or(|color| self.color() == Some(color))
             && edit
                 .font
                 .as_deref()
@@ -558,7 +558,7 @@ pub(crate) enum StylesInsertion {
 
 /// Character properties to set on a run or paragraph. Each field left
 /// `None` keeps what the node's style had.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct TextPropertyUpdate {
     /// Bold (`fo:font-weight`, with its Asian and complex twins).
@@ -567,10 +567,10 @@ pub struct TextPropertyUpdate {
     pub italic: Option<bool>,
     /// Single underline, or none.
     pub underline: Option<bool>,
-    /// The font size, an ODF length such as `18pt`.
-    pub size: Option<String>,
-    /// The colour, `#rrggbb`.
-    pub color: Option<String>,
+    /// The font size, a positive point length up to `4000pt`.
+    pub size: Option<Length>,
+    /// The colour.
+    pub color: Option<RGBColor>,
     /// The font family name.
     pub font: Option<String>,
 }
@@ -600,10 +600,10 @@ impl TextPropertyUpdate {
             self.underline = later.underline;
         }
         if later.size.is_some() {
-            self.size.clone_from(&later.size);
+            self.size = later.size;
         }
         if later.color.is_some() {
-            self.color.clone_from(&later.color);
+            self.color = later.color;
         }
         if later.font.is_some() {
             self.font.clone_from(&later.font);
@@ -611,24 +611,14 @@ impl TextPropertyUpdate {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(size) = &self.size {
-            let number = size.strip_suffix("pt").unwrap_or("");
-            let valid = number
-                .parse::<f64>()
-                .is_ok_and(|value| value.is_finite() && value > 0.0 && value <= 4000.0);
+        if let Some(size) = self.size {
+            let valid = size.unit() == LengthUnit::Point
+                && size.value().is_finite()
+                && size.value() > 0.0
+                && size.value() <= 4000.0;
             if !valid {
                 return Err(Error::InvalidFormat(format!(
                     "ODP font sizes are positive point lengths such as `18pt`, not `{size}`"
-                )));
-            }
-        }
-        if let Some(color) = &self.color {
-            let valid = color.len() == 7
-                && color.starts_with('#')
-                && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
-            if !valid {
-                return Err(Error::InvalidFormat(format!(
-                    "ODP colours are `#rrggbb`, not `{color}`"
                 )));
             }
         }
@@ -680,13 +670,13 @@ impl TextPropertyUpdate {
                 set(style, "text-underline-style", Some("none".to_string()));
             }
         }
-        if let Some(size) = &self.size {
-            set(fo, "font-size", Some(size.clone()));
-            set(style, "font-size-asian", Some(size.clone()));
-            set(style, "font-size-complex", Some(size.clone()));
+        if let Some(size) = self.size {
+            set(fo, "font-size", Some(size.to_string()));
+            set(style, "font-size-asian", Some(size.to_string()));
+            set(style, "font-size-complex", Some(size.to_string()));
         }
-        if let Some(color) = &self.color {
-            set(fo, "color", Some(color.to_ascii_lowercase()));
+        if let Some(color) = self.color {
+            set(fo, "color", Some(color.to_hex_string()));
         }
         if let Some(font) = &self.font {
             let quoted = if font.contains(' ') {

@@ -8,7 +8,7 @@ use std::collections::HashSet;
 /// Valid ODF non-negative `percent` lexical value for
 /// `text:bullet-relative-size`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulletRelativeSize(String);
+pub struct BulletRelativeSize(Box<str>);
 
 impl BulletRelativeSize {
     pub fn new(value: impl Into<String>) -> Result<Self> {
@@ -16,7 +16,7 @@ impl BulletRelativeSize {
         if !percent(&value) {
             return Err(bad("text:bullet-relative-size must be an ODF percent"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {

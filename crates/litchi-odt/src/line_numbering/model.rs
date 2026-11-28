@@ -1,6 +1,7 @@
 //! Typed semantic model for ODF line-numbering metadata.
 
-use litchi_core::Result;
+use litchi_core::{Error, Result};
+use std::{fmt, hash::Hash};
 
 use super::{MAX_VALUE_BYTES, invalid};
 
@@ -82,19 +83,73 @@ impl Position {
     }
 }
 
+/// Unit of a nonnegative ODF line-numbering length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthUnit {
+    Cm,
+    Mm,
+    In,
+    Pt,
+    Pc,
+    Px,
+}
+
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Cm => "cm",
+            Self::Mm => "mm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Px => "px",
+        }
+    }
+}
+
 /// A validated ODF nonnegative length.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NonNegativeLength(String);
+#[derive(Debug, Clone, Copy, PartialOrd)]
+pub struct NonNegativeLength {
+    value: f64,
+    unit: LengthUnit,
+}
+
+impl PartialEq for NonNegativeLength {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits() && self.unit == other.unit
+    }
+}
+impl Eq for NonNegativeLength {}
+impl Hash for NonNegativeLength {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.to_bits().hash(state);
+        self.unit.hash(state);
+    }
+}
 
 impl NonNegativeLength {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        validate_nonnegative_length(&value)?;
-        Ok(Self(value))
+        let (value, unit) = parse_nonnegative_length(&value)?;
+        Ok(Self { value, unit })
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn value(self) -> f64 {
+        self.value
+    }
+
+    pub fn unit(self) -> LengthUnit {
+        self.unit
+    }
+
+    pub fn as_str(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl fmt::Display for NonNegativeLength {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", self.value, self.unit.suffix())
     }
 }
 
@@ -138,7 +193,7 @@ impl Configuration {
             validate_value(style_name, "text:style-name", false)?;
         }
         if let Some(offset) = &self.offset {
-            validate_nonnegative_length(offset.as_str())?;
+            validate_nonnegative_length(&offset.as_str())?;
         }
         if let Some(separator) = &self.separator {
             validate_value(&separator.text, "text:linenumbering-separator", true)?;
@@ -167,6 +222,32 @@ fn validate_nonnegative_length(value: &str) -> Result<()> {
         return invalid(format!("invalid nonnegative ODF length '{value}'"));
     }
     validate_value(value, "text:offset", false)
+}
+
+fn parse_nonnegative_length(value: &str) -> Result<(f64, LengthUnit)> {
+    validate_nonnegative_length(value)?;
+    let (suffix, unit) = [
+        ("cm", LengthUnit::Cm),
+        ("mm", LengthUnit::Mm),
+        ("in", LengthUnit::In),
+        ("pt", LengthUnit::Pt),
+        ("pc", LengthUnit::Pc),
+        ("px", LengthUnit::Px),
+    ]
+    .into_iter()
+    .find(|(suffix, _)| value.ends_with(suffix))
+    .ok_or_else(|| Error::InvalidFormat(format!("invalid nonnegative ODF length '{value}'")))?;
+    let number = value
+        .strip_suffix(suffix)
+        .ok_or_else(|| Error::InvalidFormat(format!("invalid nonnegative ODF length '{value}'")))?
+        .parse::<f64>()
+        .map_err(|_| Error::InvalidFormat(format!("invalid nonnegative ODF length '{value}'")))?;
+    if !number.is_finite() {
+        return Err(Error::InvalidFormat(format!(
+            "invalid nonnegative ODF length '{value}'"
+        )));
+    }
+    Ok((number, unit))
 }
 
 pub(super) fn validate_value(value: &str, name: &str, allow_empty: bool) -> Result<()> {

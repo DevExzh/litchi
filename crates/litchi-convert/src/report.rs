@@ -1,0 +1,765 @@
+//! Fidelity report of one conversion.
+//!
+//! A conversion never loses content silently: every construct the target
+//! cannot hold, or holds only approximately, is recorded as a [`Finding`].
+//! Every construct carried over faithfully is counted per [`Category`].
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::error::{Error, Result};
+use crate::options::{OnLoss, Options};
+
+/// The output of a conversion together with its fidelity report.
+#[derive(Debug, Clone)]
+pub struct Converted<T> {
+    /// The converted document.
+    pub output: T,
+    /// What was converted, degraded or dropped.
+    pub report: Report,
+}
+
+impl<T> Converted<T> {
+    /// Replaces the output, keeping the report.
+    pub fn map<U>(self, map: impl FnOnce(T) -> U) -> Converted<U> {
+        Converted {
+            output: map(self.output),
+            report: self.report,
+        }
+    }
+
+    /// Replaces the output with a fallible mapping, keeping the report.
+    ///
+    /// # Errors
+    ///
+    /// The error of `map`.
+    pub fn try_map<U, E>(
+        self,
+        map: impl FnOnce(T) -> std::result::Result<U, E>,
+    ) -> std::result::Result<Converted<U>, E> {
+        Ok(Converted {
+            output: map(self.output)?,
+            report: self.report,
+        })
+    }
+}
+
+/// The content family a finding or a converted count belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Category {
+    // Shared by every family.
+    /// Plain text content.
+    Text,
+    /// Run (character) properties: font, size, weight, colour, effects.
+    CharacterFormatting,
+    /// Paragraph properties: alignment, indentation, spacing, tabs, borders.
+    ParagraphFormatting,
+    /// Named styles and the style hierarchy.
+    Styles,
+    /// Fonts and the font table, including embedded fonts.
+    Fonts,
+    /// Themes, colour schemes and font schemes.
+    Themes,
+    /// Hyperlinks.
+    Hyperlinks,
+    /// Pictures.
+    Images,
+    /// Drawing shapes, text boxes, groups and connectors.
+    Shapes,
+    /// Charts.
+    Charts,
+    /// SmartArt and other diagrams.
+    Diagrams,
+    /// Equations.
+    Equations,
+    /// Embedded and linked OLE objects.
+    EmbeddedObjects,
+    /// ActiveX and form controls.
+    Controls,
+    /// Comments and annotations.
+    Comments,
+    /// Document properties and custom properties.
+    Metadata,
+    /// VBA projects and macro sheets.
+    Macros,
+    /// Document, workbook, sheet or presentation protection.
+    Protection,
+    /// Encryption of the package.
+    Encryption,
+    /// Digital signatures, which a conversion always invalidates.
+    DigitalSignatures,
+    /// Custom XML parts and data bindings.
+    CustomXml,
+    /// Revision tracking.
+    TrackedChanges,
+    /// Ink annotations.
+    Ink,
+    /// Construct kinds the converter does not classify further.
+    Other,
+
+    // Word processing.
+    /// List numbering definitions and list membership.
+    Numbering,
+    /// Tables in a word-processing story.
+    Tables,
+    /// Section properties: page size, margins, columns, orientation.
+    Sections,
+    /// Headers and footers.
+    HeadersFooters,
+    /// Footnotes and endnotes.
+    FootnotesEndnotes,
+    /// Fields and their results.
+    Fields,
+    /// Bookmarks.
+    Bookmarks,
+    /// Content controls (structured document tags).
+    ContentControls,
+    /// Document settings, compatibility options and view state.
+    Settings,
+
+    // Spreadsheets.
+    /// Cell values.
+    Cells,
+    /// Cell formulas, shared and array formulas.
+    Formulas,
+    /// Number formats.
+    NumberFormats,
+    /// Cell formats and named cell styles.
+    CellStyles,
+    /// Merged cell ranges.
+    Merges,
+    /// Row heights, column widths, hidden and outline state.
+    Dimensions,
+    /// Defined names.
+    DefinedNames,
+    /// Conditional formatting.
+    ConditionalFormatting,
+    /// Data validation.
+    DataValidation,
+    /// Pivot tables and pivot caches.
+    Pivots,
+    /// Auto filters and sort state.
+    AutoFilters,
+    /// Worksheet tables (list objects).
+    WorksheetTables,
+    /// Sheet views, panes and selections.
+    SheetViews,
+    /// Page setup, print areas, page breaks and print titles.
+    PrintSettings,
+    /// External workbook links, DDE and data connections.
+    ExternalLinks,
+    /// Sparklines.
+    Sparklines,
+    /// Slicers and timelines.
+    Slicers,
+    /// Chart sheets, dialog sheets and macro sheets as sheet kinds.
+    SheetKinds,
+    /// Calculation properties and the 1900/1904 date system.
+    Calculation,
+
+    // Presentations.
+    /// Slide size and orientation.
+    SlideSize,
+    /// Slide masters and layouts.
+    MastersLayouts,
+    /// Placeholders and their inheritance.
+    Placeholders,
+    /// Speaker notes and notes pages.
+    SpeakerNotes,
+    /// Handout master.
+    Handouts,
+    /// Slide backgrounds.
+    Backgrounds,
+    /// Animations and build steps.
+    Animations,
+    /// Slide transitions.
+    Transitions,
+    /// Audio and video.
+    Media,
+    /// Action settings on shapes.
+    Actions,
+    /// Custom shows and slide sections.
+    SlideShows,
+}
+
+/// How badly a construct was affected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    /// Carried over approximately: the target holds a nearest equivalent.
+    Degraded,
+    /// Not carried over at all.
+    Dropped,
+}
+
+/// The story a word-processing location is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Story {
+    /// The main document body.
+    Main,
+    /// A header.
+    Header,
+    /// A footer.
+    Footer,
+    /// A footnote.
+    Footnote,
+    /// An endnote.
+    Endnote,
+    /// A comment.
+    Comment,
+    /// A text box.
+    TextBox,
+}
+
+/// The kind of drawing container a shape sits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum ShapeContainer {
+    /// A word-processing document.
+    Document,
+    /// A worksheet, by zero-based sheet index.
+    Sheet(usize),
+    /// A slide, by zero-based slide index.
+    Slide(usize),
+    /// A slide master, by zero-based master index.
+    Master(usize),
+    /// A slide layout, by zero-based layout index.
+    Layout(usize),
+    /// The notes page of a slide, by zero-based slide index.
+    NotesPage(usize),
+}
+
+/// Where in the source document a finding was observed.
+///
+/// Indices are zero-based and count in source document order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum Location {
+    /// The document, workbook or presentation as a whole.
+    Document,
+    /// A paragraph of a story.
+    Paragraph {
+        /// The story.
+        story: Story,
+        /// The paragraph index within the story.
+        index: usize,
+    },
+    /// A table of the main story.
+    Table {
+        /// The table index.
+        index: usize,
+    },
+    /// A table cell.
+    TableCell {
+        /// The table index.
+        table: usize,
+        /// The row index.
+        row: usize,
+        /// The column index.
+        column: usize,
+    },
+    /// A section.
+    Section {
+        /// The section index.
+        index: usize,
+    },
+    /// A footnote, endnote or comment, by index within its story kind.
+    Note {
+        /// The story kind.
+        story: Story,
+        /// The index within that story kind.
+        index: usize,
+    },
+    /// A worksheet.
+    Sheet {
+        /// The sheet index.
+        sheet: usize,
+    },
+    /// A worksheet cell.
+    Cell {
+        /// The sheet index.
+        sheet: usize,
+        /// The zero-based row.
+        row: u32,
+        /// The zero-based column.
+        column: u32,
+    },
+    /// A rectangular worksheet range, inclusive.
+    Range {
+        /// The sheet index.
+        sheet: usize,
+        /// The first row.
+        first_row: u32,
+        /// The first column.
+        first_column: u32,
+        /// The last row.
+        last_row: u32,
+        /// The last column.
+        last_column: u32,
+    },
+    /// A worksheet row.
+    Row {
+        /// The sheet index.
+        sheet: usize,
+        /// The zero-based row.
+        row: u32,
+    },
+    /// A worksheet column.
+    Column {
+        /// The sheet index.
+        sheet: usize,
+        /// The zero-based column.
+        column: u32,
+    },
+    /// A defined name, by index in the workbook's name table.
+    DefinedName {
+        /// The name index.
+        index: usize,
+    },
+    /// A slide.
+    Slide {
+        /// The slide index.
+        slide: usize,
+    },
+    /// A slide master.
+    Master {
+        /// The master index.
+        index: usize,
+    },
+    /// A slide layout.
+    Layout {
+        /// The layout index.
+        index: usize,
+    },
+    /// The notes page of a slide.
+    NotesPage {
+        /// The slide index.
+        slide: usize,
+    },
+    /// A shape, by index in its container's shape tree.
+    Shape {
+        /// The container.
+        container: ShapeContainer,
+        /// The shape index.
+        index: usize,
+    },
+    /// A picture, by index in the source's picture store.
+    Image {
+        /// The picture index.
+        index: usize,
+    },
+}
+
+/// An image encoding, as named in a [`Reason`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum ImageKind {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+    /// GIF.
+    Gif,
+    /// BMP or a bare DIB.
+    Bmp,
+    /// TIFF.
+    Tiff,
+    /// Enhanced Metafile.
+    Emf,
+    /// Windows Metafile.
+    Wmf,
+    /// Macintosh PICT.
+    Pict,
+    /// SVG.
+    Svg,
+    /// An encoding not listed here.
+    Other,
+}
+
+/// A hard ceiling of the target format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum TargetLimit {
+    /// Rows per worksheet.
+    Rows,
+    /// Columns per worksheet.
+    Columns,
+    /// Characters in a sheet name.
+    SheetNameLength,
+    /// Characters in a cell's text.
+    CellTextLength,
+    /// Characters, or tokens, in a formula.
+    FormulaLength,
+    /// Nesting depth of a formula.
+    FormulaDepth,
+    /// Arguments to one function call.
+    FunctionArguments,
+    /// Distinct number formats.
+    NumberFormats,
+    /// Distinct cell formats.
+    CellFormats,
+    /// Distinct fonts.
+    Fonts,
+    /// Colours in the palette.
+    PaletteColors,
+    /// Conditional formatting rules.
+    ConditionalFormats,
+    /// Data validation rules.
+    DataValidations,
+    /// Characters in a defined name.
+    NameLength,
+    /// Slides in a presentation.
+    Slides,
+    /// Bytes in one record or stream.
+    RecordSize,
+    /// Characters in a paragraph, run or text property.
+    TextLength,
+    /// Columns in a table.
+    TableColumns,
+    /// Nesting depth of tables.
+    TableDepth,
+    /// Sections in a document.
+    Sections,
+    /// A numeric range, such as a measurement or a font size.
+    NumericRange,
+}
+
+/// Why a construct was degraded or dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Reason {
+    /// The target format has no equivalent construct.
+    NotRepresentable,
+    /// The target has an equivalent, but the converter does not map it yet.
+    NotYetSupported,
+    /// Mapped to the nearest construct the target offers.
+    Approximated,
+    /// A colour was replaced by the nearest entry of a fixed palette.
+    PaletteMapped,
+    /// A measurement was rounded to the target's unit.
+    Rounded,
+    /// A value exceeded a ceiling of the target format.
+    ExceedsTargetLimit {
+        /// The ceiling.
+        limit: TargetLimit,
+        /// The observed value.
+        value: u64,
+        /// The largest value the target accepts.
+        maximum: u64,
+    },
+    /// A picture was re-encoded because the target cannot hold its encoding.
+    Transcoded {
+        /// The source encoding.
+        from: ImageKind,
+        /// The encoding written.
+        to: ImageKind,
+    },
+    /// A picture could not be decoded or re-encoded.
+    ImageConversionFailed {
+        /// The source encoding.
+        from: ImageKind,
+    },
+    /// A picture was dropped because [`ImagePolicy::Drop`](crate::ImagePolicy::Drop) was requested.
+    ImageDroppedByPolicy {
+        /// The source encoding.
+        from: ImageKind,
+    },
+    /// An equation could not be translated between MTEF and OMML.
+    EquationConversionFailed,
+    /// A formula uses syntax the target grammar cannot express.
+    FormulaNotTranslatable,
+    /// A formula calls a function the target does not know.
+    FunctionNotAvailable,
+    /// A formula refers to a structure (table, external book, sheet) the
+    /// target cannot reference.
+    ReferenceNotTranslatable,
+    /// Only the cached result was kept, not the formula or field code.
+    CachedValueOnly,
+    /// A font was replaced by a fallback.
+    FontSubstituted,
+    /// The source construct could not be read and was skipped.
+    UnreadableSource,
+    /// The conversion invalidates the construct (for example a signature).
+    Invalidated,
+    /// The construct was replaced by a static picture of itself.
+    ReplacedByPicture,
+    /// The construct was flattened to plain text.
+    FlattenedToText,
+}
+
+/// One construct that was degraded or dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Finding {
+    /// The content family.
+    pub category: Category,
+    /// How badly it was affected.
+    pub severity: Severity,
+    /// Where in the source it was observed.
+    pub location: Location,
+    /// Why.
+    pub reason: Reason,
+}
+
+impl Finding {
+    /// A new finding.
+    #[must_use]
+    pub const fn new(
+        category: Category,
+        severity: Severity,
+        location: Location,
+        reason: Reason,
+    ) -> Self {
+        Self {
+            category,
+            severity,
+            location,
+            reason,
+        }
+    }
+
+    /// A [`Severity::Degraded`] finding.
+    #[must_use]
+    pub const fn degraded(category: Category, location: Location, reason: Reason) -> Self {
+        Self::new(category, Severity::Degraded, location, reason)
+    }
+
+    /// A [`Severity::Dropped`] finding.
+    #[must_use]
+    pub const fn dropped(category: Category, location: Location, reason: Reason) -> Self {
+        Self::new(category, Severity::Dropped, location, reason)
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{:?} {:?} at {:?}: {:?}",
+            self.category, self.severity, self.location, self.reason
+        )
+    }
+}
+
+/// The fidelity report of one conversion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    findings: Vec<Finding>,
+    omitted: u64,
+    converted: BTreeMap<Category, u64>,
+}
+
+impl Report {
+    /// An empty report.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every recorded finding, in the order observed.
+    #[must_use]
+    pub fn findings(&self) -> &[Finding] {
+        &self.findings
+    }
+
+    /// Findings beyond [`Limits::max_findings`](crate::Limits::max_findings)
+    /// that were counted but not recorded.
+    #[must_use]
+    pub const fn omitted_findings(&self) -> u64 {
+        self.omitted
+    }
+
+    /// The findings of one category.
+    pub fn findings_in(&self, category: Category) -> impl Iterator<Item = &Finding> + '_ {
+        self.findings
+            .iter()
+            .filter(move |finding| finding.category == category)
+    }
+
+    /// Whether nothing was degraded or dropped.
+    #[must_use]
+    pub fn is_lossless(&self) -> bool {
+        self.findings.is_empty() && self.omitted == 0
+    }
+
+    /// Whether anything was dropped.
+    #[must_use]
+    pub fn has_dropped(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Dropped)
+    }
+
+    /// How many constructs of `category` were carried over faithfully.
+    #[must_use]
+    pub fn converted(&self, category: Category) -> u64 {
+        self.converted.get(&category).copied().unwrap_or(0)
+    }
+
+    /// Every non-zero converted count, ordered by category.
+    pub fn converted_counts(&self) -> impl Iterator<Item = (Category, u64)> + '_ {
+        self.converted
+            .iter()
+            .map(|(category, count)| (*category, *count))
+    }
+
+    /// Adds `count` faithfully converted constructs of `category`.
+    pub fn add_converted(&mut self, category: Category, count: u64) {
+        if count > 0 {
+            let entry = self.converted.entry(category).or_insert(0);
+            *entry = entry.saturating_add(count);
+        }
+    }
+
+    /// Appends a finding without applying any policy.
+    pub fn push(&mut self, finding: Finding) {
+        self.findings.push(finding);
+    }
+
+    /// Appends every finding and count of `other`.
+    pub fn merge(&mut self, other: Self) {
+        self.findings.extend(other.findings);
+        self.omitted = self.omitted.saturating_add(other.omitted);
+        for (category, count) in other.converted {
+            self.add_converted(category, count);
+        }
+    }
+}
+
+/// Accumulates a [`Report`] under the loss policy and finding budget of an
+/// [`Options`].
+///
+/// Converters record every faithfully converted construct with
+/// [`Recorder::converted`] and every loss with [`Recorder::loss`], which
+/// fails under [`OnLoss::Fail`].
+#[derive(Debug)]
+pub(crate) struct Recorder<'options> {
+    options: &'options Options,
+    report: Report,
+}
+
+#[allow(
+    dead_code,
+    reason = "the family converters call these as they record their content"
+)]
+impl<'options> Recorder<'options> {
+    /// A recorder for one conversion.
+    pub(crate) fn new(options: &'options Options) -> Self {
+        Self {
+            options,
+            report: Report::new(),
+        }
+    }
+
+    /// The options of this conversion.
+    pub(crate) const fn options(&self) -> &'options Options {
+        self.options
+    }
+
+    /// Counts `count` faithfully converted constructs of `category`.
+    pub(crate) fn converted(&mut self, category: Category, count: u64) {
+        self.report.add_converted(category, count);
+    }
+
+    /// Records a loss.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::LossRefused`] under [`OnLoss::Fail`].
+    pub(crate) fn loss(&mut self, finding: Finding) -> Result<()> {
+        if self.options.on_loss == OnLoss::Fail {
+            return Err(Error::LossRefused {
+                finding: Box::new(finding),
+            });
+        }
+        let cap = self.options.limits.max_findings;
+        if self.report.findings.len() < cap {
+            self.report.findings.push(finding);
+        } else {
+            self.report.omitted = self.report.omitted.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// Records a [`Severity::Degraded`] loss.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::LossRefused`] under [`OnLoss::Fail`].
+    pub(crate) fn degraded(
+        &mut self,
+        category: Category,
+        location: Location,
+        reason: Reason,
+    ) -> Result<()> {
+        self.loss(Finding::degraded(category, location, reason))
+    }
+
+    /// Records a [`Severity::Dropped`] loss.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::LossRefused`] under [`OnLoss::Fail`].
+    pub(crate) fn dropped(
+        &mut self,
+        category: Category,
+        location: Location,
+        reason: Reason,
+    ) -> Result<()> {
+        self.loss(Finding::dropped(category, location, reason))
+    }
+
+    /// Ends the conversion with its output.
+    pub(crate) fn finish<T>(self, output: T) -> Converted<T> {
+        Converted {
+            output,
+            report: self.report,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::options::Limits;
+
+    #[test]
+    fn degrade_policy_records_and_caps_findings() {
+        let options = Options::new().limits(Limits::new().max_findings(1));
+        let mut recorder = Recorder::new(&options);
+        recorder.converted(Category::Text, 3);
+        recorder
+            .dropped(
+                Category::Macros,
+                Location::Document,
+                Reason::NotRepresentable,
+            )
+            .unwrap();
+        recorder
+            .degraded(Category::Fonts, Location::Document, Reason::FontSubstituted)
+            .unwrap();
+        let report = recorder.finish(()).report;
+        assert_eq!(report.findings().len(), 1);
+        assert_eq!(report.omitted_findings(), 1);
+        assert_eq!(report.converted(Category::Text), 3);
+        assert!(report.has_dropped());
+        assert!(!report.is_lossless());
+    }
+
+    #[test]
+    fn fail_policy_refuses_the_first_loss() {
+        let options = Options::new().on_loss(OnLoss::Fail);
+        let mut recorder = Recorder::new(&options);
+        let error = recorder
+            .dropped(
+                Category::Pivots,
+                Location::Sheet { sheet: 0 },
+                Reason::NotYetSupported,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::LossRefused { finding } if finding.category == Category::Pivots)
+        );
+    }
+}

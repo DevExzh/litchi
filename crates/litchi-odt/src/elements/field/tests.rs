@@ -128,7 +128,7 @@ mod database_field_tests {
                 row_number: None,
                 value: Some(NonNegativeInteger::new("7").unwrap()),
                 data_style_name: None,
-                number_format: Some("A".into()),
+                number_format: Some(crate::line_numbering::Format::UpperAlpha),
                 number_letter_sync: Some(true),
                 display_text: "VII".into(),
             },
