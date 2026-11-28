@@ -66,7 +66,7 @@ fn test_typed_models() -> Result<(), Box<dyn StdError>> {
                 color: "000000".into(),
             },
         ]),
-        SlideBackground::pattern(PatternType::DiagonalCross, "FF0000".into(), "FFFF00".into()),
+        SlideBackground::pattern(PatternType::DiagonalCross, "FF0000", "FFFF00"),
     ];
     for background in backgrounds {
         let xml = background.to_xml(None)?;
@@ -190,8 +190,8 @@ fn add_feature_slides(
     slide.set_title("Pattern Backgrounds");
     slide.set_background(SlideBackground::pattern(
         PatternType::DiagonalCross,
-        "FF0000".into(),
-        "FFFF00".into(),
+        "FF0000",
+        "FFFF00",
     ));
     slide.set_transition(
         Transition::new(Kind::Shape(TransitionShape::Circle)).with_speed(Speed::Slow),
