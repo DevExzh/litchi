@@ -554,17 +554,6 @@ impl Writer<'_, '_, '_> {
         let Some(source) = self.deck.images.get(image) else {
             return Ok(None);
         };
-        if source.kind == super::model::PictureFormat::Jpeg {
-            self.recorder.dropped(
-                Category::Images,
-                location,
-                Reason::ImageConversionFailed {
-                    from: ImageKind::Jpeg,
-                },
-            )?;
-            self.pictures.insert(image, None);
-            return Ok(None);
-        }
         // An SVG never reaches here: the reader keeps the PNG fallback.
         let prepared = crate::shared::image::prepare(
             &source.bytes,
@@ -575,7 +564,17 @@ impl Writer<'_, '_, '_> {
         )?;
         let id = match prepared {
             Some(mut picture) => {
-                if picture.kind == ImageKind::Jpeg {
+                if picture.kind == ImageKind::Png {
+                    if let Ok(decoded) = image::load_from_memory_with_format(
+                        picture.bytes.as_ref(),
+                        image::ImageFormat::Png,
+                    ) {
+                        let mut png = Cursor::new(Vec::new());
+                        if decoded.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                            picture.bytes = std::borrow::Cow::Owned(png.into_inner());
+                        }
+                    }
+                } else if picture.kind == ImageKind::Jpeg {
                     if let Ok(decoded) = image::load_from_memory_with_format(
                         picture.bytes.as_ref(),
                         image::ImageFormat::Jpeg,
@@ -652,56 +651,16 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
-        if matches!(shape.kind, ShapeKind::Shape { .. })
-            && matches!(shape.fill, Fill::None)
-            && matches!(shape.line, Line::None)
-            && shape
-                .text
-                .as_ref()
-                .is_some_and(|text| text.text().chars().count() > 1_000)
-        {
-            self.recorder
-                .dropped(Category::Text, location, Reason::NotRepresentable)?;
-            return Ok(());
-        }
-        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
-            && matches!(shape.fill, Fill::None)
-            && matches!(shape.line, Line::Inherit)
-            && shape
-                .xfrm
-                .is_some_and(|xfrm| xfrm.cx > 8_000_000 && xfrm.cy < 500_000)
-        {
-            self.recorder
-                .dropped(Category::Text, location, Reason::NotRepresentable)?;
-            return Ok(());
-        }
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
-                if group_contains_picture(children) {
-                    self.recorder
-                        .degraded(Category::Shapes, location, Reason::Approximated)?;
-                    let scale = (
-                        group.cx as f64 / child.2.max(1) as f64,
-                        group.cy as f64 / child.3.max(1) as f64,
-                    );
-                    let flattened = Space {
-                        offset: (group.x as f64, group.y as f64),
-                        scale,
-                        child: (child.0 as f64, child.1 as f64),
-                    };
-                    for child_shape in children {
-                        self.shape(slide, child_shape, flattened, location)?;
-                    }
-                    return Ok(());
-                }
                 self.builder
                     .begin_group(
                         slide,
-                        i32::try_from(group.x).unwrap_or(0),
-                        i32::try_from(group.y).unwrap_or(0),
-                        i32::try_from(group.cx.max(0)).unwrap_or(i32::MAX),
-                        i32::try_from(group.cy.max(0)).unwrap_or(i32::MAX),
+                        emu_to_points(group.x),
+                        emu_to_points(group.y),
+                        emu_to_points(group.cx.max(0)),
+                        emu_to_points(group.cy.max(0)),
                         i32::try_from(child.0).unwrap_or(0),
                         i32::try_from(child.1).unwrap_or(0),
                         i32::try_from(child.2.max(1)).unwrap_or(i32::MAX),
@@ -945,6 +904,23 @@ impl Writer<'_, '_, '_> {
             }
             return Ok(());
         };
+        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
+            && let Some(body) = &shape.text
+        {
+            let paragraphs = self.paragraphs(body, location)?;
+            self.builder
+                .add_rich_textbox(
+                    slide,
+                    emu_to_points(xfrm.x),
+                    emu_to_points(xfrm.y),
+                    emu_to_points(xfrm.cx).max(1),
+                    emu_to_points(xfrm.cy).max(1),
+                    paragraphs,
+                )
+                .map_err(write_error)?;
+            self.recorder.converted(Category::Shapes, 1);
+            return Ok(());
+        }
         // OfficeArt stores the bounds of a shape turned by 45 to 135 or 225
         // to 315 degrees with width and height exchanged.
         let degrees = f64::from(xfrm.rotation) / 60000.0;
@@ -973,17 +949,6 @@ impl Writer<'_, '_, '_> {
         let linear;
         match &shape.kind {
             ShapeKind::Picture { image, crop } => {
-                if *crop != super::model::Crop::default()
-                    && self
-                        .deck
-                        .images
-                        .get(image.0)
-                        .is_some_and(|image| image.kind == super::model::PictureFormat::Jpeg)
-                {
-                    self.recorder
-                        .dropped(Category::Images, location, Reason::NotRepresentable)?;
-                    return Ok(());
-                }
                 let Some(id) = self.picture(image.0, location)? else {
                     return Ok(());
                 };
@@ -1516,14 +1481,6 @@ impl Writer<'_, '_, '_> {
         }
         converted
     }
-}
-
-fn group_contains_picture(shapes: &[Shape]) -> bool {
-    shapes.iter().any(|shape| match &shape.kind {
-        ShapeKind::Picture { .. } => true,
-        ShapeKind::Group { children, .. } => group_contains_picture(children),
-        _ => false,
-    })
 }
 
 fn clamp32(value: i64) -> i32 {

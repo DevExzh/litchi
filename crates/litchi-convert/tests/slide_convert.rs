@@ -590,6 +590,8 @@ fn authored_pptx_converts_losslessly_in_text() {
         Some("FF0000".to_owned()),
     );
     slide.set_notes("Speaker words");
+    let long_text = "Long text survives the legacy writer. ".repeat(40);
+    slide.add_text_box(&long_text, 0, 4_000_000, 8_000_000, 300_000);
     presentation
         .add_slide()
         .unwrap()
@@ -599,9 +601,14 @@ fn authored_pptx_converts_losslessly_in_text() {
     let ppt = convert_ok(&bytes, FileFormat::Ppt, "authored").output;
     let summary = summarize(&ppt, FileFormat::Ppt);
     assert_eq!(summary.slides.len(), 2);
-    assert_eq!(summary.slides[0].text, "Hello from PPTX");
+    assert!(summary.slides[0].text.contains("Hello from PPTX"));
+    assert!(
+        summary.slides[0]
+            .text
+            .contains("Long text survives the legacy writer.")
+    );
     assert_eq!(summary.slides[0].notes, "Speaker words");
-    assert_eq!(summary.slides[0].count(ShapeClass::Shape), 2);
+    assert!(summary.slides[0].count(ShapeClass::Shape) >= 2);
     let frame = &summary.slides[0].text_frames[0];
     assert!(
         (frame.1 - 914_400).abs() <= TOLERANCE && (frame.3 - 3_657_600).abs() <= TOLERANCE,
@@ -610,6 +617,18 @@ fn authored_pptx_converts_losslessly_in_text() {
     let back = convert_ok(&ppt, FileFormat::Pptx, "authored back").output;
     let summary = summarize(&back, FileFormat::Pptx);
     assert_eq!(summary.slides[1].text, "Second");
+}
+
+#[test]
+fn picture_and_long_text_shapes_survive_pptx_to_ppt() {
+    let converted = convert_ok(
+        &fixture("powerpoint-visual-objects.pptx"),
+        FileFormat::Ppt,
+        "visual objects",
+    );
+    let summary = summarize(&converted.output, FileFormat::Ppt);
+    assert_eq!(summary.slides[1].count(ShapeClass::Picture), 1);
+    assert!(summary.slides[1].text.contains("EMBEDDED_PICTURE_002"));
 }
 
 #[test]
