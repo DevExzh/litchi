@@ -703,6 +703,8 @@ pub struct Shape {
     pub text: Option<TextBody>,
     pub placeholder: Option<Placeholder>,
     pub click: Option<Link>,
+    /// Office Math OMML carried by this shape, when present.
+    pub equation: Option<String>,
 }
 
 impl Shape {
@@ -721,6 +723,7 @@ impl Shape {
             text: None,
             placeholder: None,
             click: None,
+            equation: None,
         }
     }
 }

@@ -130,6 +130,27 @@ impl Reader<'_> {
         });
     }
 
+    fn attach_equations(shapes: &mut [Shape], equations: &[crate::shape::math::Equation]) {
+        for equation in equations {
+            let Some(id) = equation.shape_id() else {
+                continue;
+            };
+            fn attach(shape: &mut Shape, id: u32, omml: &str) -> bool {
+                if shape.id == id {
+                    shape.equation = Some(omml.to_owned());
+                    return true;
+                }
+                if let ShapeKind::Group { children, .. } = &mut shape.kind {
+                    return children.iter_mut().any(|child| attach(child, id, omml));
+                }
+                false
+            }
+            let _ = shapes
+                .iter_mut()
+                .any(|shape| attach(shape, id, equation.omml()));
+        }
+    }
+
     fn load(&self, name: &PackURI) -> Option<Loaded> {
         let part = self.opc.get_part(name).ok()?;
         let root = Element::parse(part.blob()).ok()?;
@@ -359,7 +380,7 @@ impl Reader<'_> {
             inherited
                 .placeholders
                 .extend(context.inherited.placeholders.iter().cloned());
-            let shapes = match slide.root.path(&["cSld", "spTree"]) {
+            let mut shapes = match slide.root.path(&["cSld", "spTree"]) {
                 Some(tree) => self.tree(
                     tree,
                     name,
@@ -369,6 +390,13 @@ impl Reader<'_> {
                 )?,
                 None => Vec::new(),
             };
+            let equations = self
+                .opc
+                .get_part(name)
+                .ok()
+                .and_then(|part| crate::shape::math::equations(part.blob()).ok())
+                .unwrap_or_default();
+            Self::attach_equations(&mut shapes, &equations);
             let background = self.background(&slide.root, name);
             let notes = self.notes(name);
             let transition = match slide.root.child("transition") {
@@ -420,10 +448,11 @@ impl Reader<'_> {
                 None
             };
             let comments = self.comments(name, &authors, index)?;
-            if self
-                .opc
-                .get_part(name)
-                .is_ok_and(|part| contains(part.blob(), b"<a14:m"))
+            if equations.is_empty()
+                && self
+                    .opc
+                    .get_part(name)
+                    .is_ok_and(|part| contains(part.blob(), b"<a14:m"))
             {
                 // Office Math keeps only its fallback picture.
                 self.issue(

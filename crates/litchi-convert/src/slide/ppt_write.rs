@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use litchi_core::{FileFormat, RGBColor};
+use litchi_core::{FileFormat, Position, RGBColor};
 use litchi_ppt::animation::{
     AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
 };
@@ -55,9 +55,81 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     };
     writer.write()?;
     let Writer { mut builder, .. } = writer;
-    builder
+    let package = builder
         .build()
-        .map_err(|error| Error::write(FileFormat::Ppt, error))
+        .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    write_equations(package, deck, recorder)
+}
+
+fn write_equations(
+    mut package: litchi_ppt::Package,
+    deck: &Deck,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_ppt::Package> {
+    let mut edit = package.edit_equations().map_err(|error| {
+        Error::write(
+            FileFormat::Ppt,
+            litchi_ppt::Error::InvalidFormat(error.to_string()),
+        )
+    })?;
+    let mut changed = false;
+    for (slide_index, slide) in deck.slides.iter().enumerate() {
+        let mut equations = Vec::new();
+        collect_equations(&slide.shapes, &mut equations);
+        for (shape, omml) in equations {
+            let Some(xfrm) = shape.xfrm else {
+                recorder.dropped(
+                    Category::Equations,
+                    Location::Slide { slide: slide_index },
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            };
+            let left = i32::try_from(xfrm.x.saturating_mul(2) / 3175).unwrap_or(0);
+            let top = i32::try_from(xfrm.y.saturating_mul(2) / 3175).unwrap_or(0);
+            match edit.add(
+                Position::new(slide_index),
+                left,
+                top,
+                12.0,
+                litchi_ppt::equation::Source::Omml(omml),
+                &litchi_equation::Limits::DEFAULT,
+            ) {
+                Ok(_) => {
+                    recorder.converted(Category::Equations, 1);
+                    changed = true;
+                },
+                Err(_) => {
+                    recorder.dropped(
+                        Category::Equations,
+                        Location::Slide { slide: slide_index },
+                        Reason::EquationConversionFailed,
+                    )?;
+                },
+            }
+        }
+    }
+    if changed {
+        let commit = edit.commit().map_err(|error| {
+            Error::write(
+                FileFormat::Ppt,
+                litchi_ppt::Error::InvalidFormat(error.to_string()),
+            )
+        })?;
+        package = commit.package().clone();
+    }
+    Ok(package)
+}
+
+fn collect_equations<'a>(shapes: &'a [Shape], output: &mut Vec<(&'a Shape, &'a str)>) {
+    for shape in shapes {
+        if let Some(equation) = shape.equation.as_deref() {
+            output.push((shape, equation));
+        }
+        if let ShapeKind::Group { children, .. } = &shape.kind {
+            collect_equations(children, output);
+        }
+    }
 }
 
 struct Writer<'d, 'r, 'o> {

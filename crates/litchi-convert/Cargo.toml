@@ -15,7 +15,7 @@ word = ["dep:litchi-doc", "dep:litchi-docx"]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = ["dep:litchi-xls", "dep:litchi-xlsx", "dep:litchi-xlsb"]
 # PPT <-> PPTX.
-slide = ["dep:litchi-ppt", "dep:litchi-pptx", "dep:litchi-slide"]
+slide = ["dep:litchi-ppt", "litchi-ppt/equation", "dep:litchi-pptx", "dep:litchi-slide"]
 
 [dependencies]
 image           = { workspace = true }

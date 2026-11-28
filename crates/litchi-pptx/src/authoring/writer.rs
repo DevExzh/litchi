@@ -539,6 +539,10 @@ impl Writer<'_> {
                     None if *text_box || shape.placeholder.is_some() => empty_body(),
                     None => String::new(),
                 };
+                let text = match shape.equation.as_deref() {
+                    Some(omml) => append_equation(text, omml),
+                    None => text,
+                };
                 let _ = write!(
                     xml,
                     "<p:sp><p:nvSpPr>{c_nv_pr}<p:cNvSpPr{}/>{nv_pr}</p:nvSpPr>{sp_pr}{text}</p:sp>",
@@ -614,6 +618,13 @@ impl Writer<'_> {
                 fallback,
                 payload,
             } => {
+                if shape.equation.is_some() {
+                    let mut equation_shape = shape.clone();
+                    equation_shape.kind = ShapeKind::Shape { text_box: false };
+                    equation_shape.text = Some(TextBody::default());
+                    self.shape(&equation_shape, part, ids, xml)?;
+                    return Ok(());
+                }
                 if *what == super::model::Opaque::OleObject {
                     if let Some(payload) = payload {
                         let xfrm = shape.xfrm.unwrap_or_default();
@@ -829,6 +840,16 @@ impl Writer<'_> {
         let _ = dml_rich::write_paragraphs(&mut xml, std::slice::from_ref(&converted));
         xml
     }
+}
+
+fn append_equation(mut body: String, omml: &str) -> String {
+    let math = format!(
+        "<a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\">{omml}</a14:m>"
+    );
+    if let Some(position) = body.rfind("</p:txBody>") {
+        body.insert_str(position, &math);
+    }
+    body
 }
 
 #[derive(Default)]

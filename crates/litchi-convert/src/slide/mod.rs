@@ -207,6 +207,9 @@ mod tests {
             ..litchi_pptx::authoring::Xfrm::default()
         });
         shape.text = Some(litchi_pptx::authoring::TextBody::plain("Animated"));
+        shape.equation = Some(
+            "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>x</m:t></m:r></m:oMath>".to_owned(),
+        );
         let mut timing = litchi_pptx::animations::Sequence::new();
         timing.add(litchi_pptx::animations::EffectInstance::new(
             7,
@@ -230,12 +233,32 @@ mod tests {
             animations[0].animation.legacy_atom.as_ref().unwrap().effect,
             litchi_ppt::animation::LegacyAnimationEffect::Fade
         );
+        assert_eq!(presentation.equations().unwrap().len(), 1);
         let round_trip = ppt_to_pptx(&converted.output, &Options::new()).unwrap();
+        assert_eq!(
+            round_trip
+                .output
+                .presentation()
+                .unwrap()
+                .slide(0)
+                .unwrap()
+                .unwrap()
+                .equations()
+                .unwrap()
+                .len(),
+            1
+        );
         let typed = litchi_pptx::authoring::read(&round_trip.output).unwrap();
         assert_eq!(typed.slides[0].timing.as_ref().unwrap().len(), 1);
         assert_eq!(
             typed.slides[0].timing.as_ref().unwrap().animations[0].effect,
             litchi_pptx::animations::Effect::Fade
+        );
+        assert!(
+            typed.slides[0]
+                .shapes
+                .iter()
+                .any(|shape| shape.equation.is_some())
         );
     }
 }

@@ -158,6 +158,21 @@ fn legacy_animations(
     Ok((!sequence.is_empty()).then_some(sequence))
 }
 
+fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {
+    for shape in shapes {
+        if shape.id == shape_id {
+            shape.equation = Some(omml);
+            return true;
+        }
+        if let ShapeKind::Group { children, .. } = &mut shape.kind
+            && attach_equation(children, shape_id, omml.clone())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where the shapes being read live, for findings.
 #[derive(Debug, Clone, Copy)]
 enum Host {
@@ -516,6 +531,39 @@ impl Reader<'_, '_, '_> {
                 Host::Slide(index),
                 slide.outline_text_bodies(),
             )?;
+            let mut shapes = shapes;
+            for equation in presentation
+                .equations()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|equation| equation.slide() == index)
+            {
+                let native = match equation.equation_native() {
+                    Ok(native) => native,
+                    Err(_) => {
+                        self.recorder.dropped(
+                            Category::Equations,
+                            Location::Slide { slide: index },
+                            Reason::EquationConversionFailed,
+                        )?;
+                        continue;
+                    },
+                };
+                if let Some(omml) = crate::shared::equation::mtef_to_omml(
+                    native.as_ref(),
+                    litchi_equation::OmmlHost::DrawingMl,
+                    Location::Slide { slide: index },
+                    self.recorder,
+                )? {
+                    if !attach_equation(&mut shapes, equation.shape_id(), omml) {
+                        self.recorder.dropped(
+                            Category::Equations,
+                            Location::Slide { slide: index },
+                            Reason::NotRepresentable,
+                        )?;
+                    }
+                }
+            }
             let background = if atom.follow_master_background {
                 None
             } else {
