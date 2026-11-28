@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -38,7 +39,44 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 SPARSE_INDEX = "https://index.crates.io"
 # crates.io answers HTTP 429 when the new-crate publication rate is exceeded.
-RATE_LIMIT_MARKERS = ("429", "Too Many Requests", "rate limit")
+# Match the response wording rather than every occurrence of the number 429 in
+# compiler output, which can be an unrelated source line or diagnostic.
+RATE_LIMIT_MARKERS = (
+    "429 too many requests",
+    "http 429",
+    "status code 429",
+    "rate limit exceeded",
+    "rate limited",
+)
+
+# These manifest findings are currently expected in ordinary CI because the
+# corresponding external releases are handled separately from this workspace.
+# Keep the complete diagnostic text so a changed dependency, path, or reason
+# fails CI instead of being silently accepted as an old exception.
+KNOWN_CI_MANIFEST_BLOCKERS = frozenset(
+    {
+        "litchi-equation: `mathema` comes from git; crates.io resolves it by "
+        "version (^0.1.0), so that version must exist on crates.io",
+        "litchi-fonts: `allsorts` is replaced by `[patch.crates-io]` "
+        "(vendor/allsorts); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-imgconv: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-iwa-archive: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-odf-common: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-ppt: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "soapberry-zip: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -196,6 +234,43 @@ def check(
     return report
 
 
+def classify_ci_errors(errors: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Split exact, currently known findings from new manifest errors."""
+    known: list[str] = []
+    unexpected: list[str] = []
+    for error in errors:
+        if error in KNOWN_CI_MANIFEST_BLOCKERS:
+            known.append(error)
+        else:
+            unexpected.append(error)
+    return known, unexpected
+
+
+def report_check(report: Report, *, ci: bool = False) -> int:
+    """Print a manifest report and return its strict or CI exit status."""
+    if ci:
+        known, unexpected = classify_ci_errors(report.errors)
+        for error in known:
+            print(f"known manifest blocker: {error}")
+        for error in unexpected:
+            print(f"error: {error}")
+        if unexpected:
+            return 1
+        if known:
+            print("manifest checks pass with the known blockers above")
+        else:
+            print("all publishable crates pass the manifest checks")
+        return 0
+
+    for warning in report.warnings:
+        print(f"warning: {warning}")
+    for error in report.errors:
+        print(f"error: {error}")
+    if not report.errors:
+        print("all publishable crates pass the manifest checks")
+    return 1 if report.errors else 0
+
+
 def index_path(name: str) -> str:
     lower = name.lower()
     if len(lower) <= 2:
@@ -218,6 +293,15 @@ def published_versions(name: str) -> set[str]:
     return {json.loads(line)["vers"] for line in body.splitlines() if line.strip()}
 
 
+def is_rate_limited(output: str) -> bool:
+    """Return whether cargo reported a crates.io rate-limit response."""
+    normalized = re.sub(r"\s+", " ", output.casefold())
+    return any(marker in normalized for marker in RATE_LIMIT_MARKERS) or (
+        "too many requests" in normalized
+        and ("publish" in normalized or "crates.io" in normalized)
+    )
+
+
 def run_publish(
     order: Sequence[str],
     packages: Mapping[str, Package],
@@ -236,18 +320,29 @@ def run_publish(
         )
 
     run = runner or default_runner
-    for name in order:
-        version = packages[name].version
-        if version in versions(name):
-            if skip_published:
-                print(f"skip {name} {version}: already on crates.io", flush=True)
-                continue
+
+    # Query every intended version before the first upload. A later duplicate
+    # must not leave an earlier subset of the release published accidentally.
+    published: dict[str, bool] = {
+        name: packages[name].version in versions(name) for name in order
+    }
+    duplicates = [name for name in order if published[name]]
+    if duplicates and not skip_published:
+        for name in duplicates:
+            version = packages[name].version
             print(
                 f"error: {name} {version} is already on crates.io; bump the version "
                 "or pass --skip-published to resume an interrupted release",
                 file=sys.stderr,
             )
-            return 1
+        return 1
+
+    for name in order:
+        version = packages[name].version
+        if published[name]:
+            if skip_published:
+                print(f"skip {name} {version}: already on crates.io", flush=True)
+                continue
         command = ["cargo", "publish", "-p", name]
         if allow_dirty:
             command.append("--allow-dirty")
@@ -257,7 +352,7 @@ def run_publish(
             print(result.stdout, end="", flush=True)
             if result.returncode == 0:
                 break
-            if attempt < max_retries and any(m in result.stdout for m in RATE_LIMIT_MARKERS):
+            if attempt < max_retries and is_rate_limited(result.stdout):
                 print(f"rate limited; waiting {retry_wait} s", flush=True)
                 sleep(retry_wait)
                 continue
@@ -274,7 +369,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("order")
-    sub.add_parser("check")
+    check_parser = sub.add_parser("check")
+    check_parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="allow only the exact known manifest blockers in ordinary CI",
+    )
     publish = sub.add_parser("publish")
     publish.add_argument("--dry-run", action="store_true")
     publish.add_argument(
@@ -294,13 +394,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "check":
         report = check(packages, patched_crates(), args.exclude)
-        for warning in report.warnings:
-            print(f"warning: {warning}")
-        for error in report.errors:
-            print(f"error: {error}")
-        if not report.errors:
-            print("all publishable crates pass the manifest checks")
-        return 1 if report.errors else 0
+        return report_check(report, ci=args.ci)
 
     order = publication_order(packages, args.exclude)
     if args.dry_run:

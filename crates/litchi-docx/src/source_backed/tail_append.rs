@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use litchi_core::{CancellationToken, ExecutionContext, ExecutionError, Resource, SourceVersion};
 use litchi_ooxml_common::mce::{Limits as MceLimits, NAMESPACE as MCE_NAMESPACE};
+use litchi_ooxml_common::xml::decode_xml_reference;
 use litchi_ooxml_common::xml_name::is_qualified_name;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::source_backed::VerifiedDecodedReaderError;
@@ -3461,12 +3462,10 @@ fn scan_reader<R: BufRead>(
                 validate_xml_declaration(&declaration)?;
                 saw_declaration = true;
             },
-            Event::GeneralRef(reference)
-                if stack.last() == Some(&FrameKind::Text)
-                    && matches!(
-                        reference.as_ref(),
-                        b"amp" | b"lt" | b"gt" | b"apos" | b"quot"
-                    ) => {},
+            Event::GeneralRef(reference) if stack.last() == Some(&FrameKind::Text) => {
+                decode_xml_reference(&reference)
+                    .map_err(|_| ScanError::Semantic("unsupported XML entity reference"))?;
+            },
             Event::Eof => break,
             Event::Comment(_)
             | Event::CData(_)

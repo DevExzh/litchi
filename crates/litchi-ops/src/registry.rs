@@ -38,7 +38,7 @@ pub(crate) enum Access<S> {
 /// let schema = litchi_ops::schema(FileFormat::Xlsx);
 /// # #[cfg(feature = "xlsx")] {
 /// let row = schema.elements().find(|element| element.name() == "row").unwrap();
-/// let level = row.property("outline").unwrap();
+/// let level = row.property(litchi_ops::keys::row::OUTLINE).unwrap();
 /// assert_eq!(level.constraint(), Constraint::Int { min: 0, max: 7 });
 /// # }
 /// ```
@@ -194,12 +194,12 @@ impl<S: Copy> Entry<S> {
             | (Access::SetAndAdd(setter), _) => Ok(setter),
             (Access::Gap(gap), _) => Err(Error::new(gap.code, gap.reason)
                 .with_suggestion(gap.follow_up)
-                .with_property(self.spec.name)),
+                .with_property_wire(self.spec.name)),
             _ => Err(Error::new(
                 Code::UnsupportedProperty,
                 "the property is not writable by this operation",
             )
-            .with_property(self.spec.name)),
+            .with_property_wire(self.spec.name)),
         }
     }
 
@@ -216,10 +216,15 @@ impl<S: Copy> Entry<S> {
             } else {
                 Err(
                     Error::new(Code::InvalidValue, "the property cannot be cleared")
-                        .with_property(self.spec.name),
+                        .with_property_wire(self.spec.name),
                 )
             };
         }
+        let underline_alias = (self.spec.name.eq_ignore_ascii_case("underline")
+            && matches!(self.spec.ty, ValueType::Bool))
+        .then(|| value.underline_bool_alias())
+        .flatten();
+        let value = underline_alias.as_ref().map_or(value, |value| value);
         value
             .with_coerced(self.spec.ty, |value| {
                 let value = value.ok_or_else(|| {
@@ -230,10 +235,10 @@ impl<S: Copy> Entry<S> {
                 })?;
                 self.constraint
                     .check(value)
-                    .map_err(|error| error.with_property(self.spec.name))?;
+                    .map_err(|error| error.with_property_wire(self.spec.name))?;
                 stage(setter, Some(value))
             })
-            .map_err(|error| error.with_property(self.spec.name))
+            .map_err(|error| error.with_property_wire(self.spec.name))
     }
 }
 

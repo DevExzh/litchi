@@ -70,7 +70,7 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
     for (key, value) in props.iter() {
         let (index, entry) = EQUATION_WRITE_TABLE.resolve(key.as_str()).map_err(|e| {
             e.with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
@@ -78,7 +78,7 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
                 Code::InvalidArgument,
                 "an equation property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry
@@ -112,7 +112,7 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
                                 Code::InvalidValue,
                                 "the equation position is outside the native range",
                             )
-                            .with_property(entry.spec.name)
+                            .with_property_wire(entry.spec.name)
                         })?;
                         if setter == EquationSetter::X {
                             input.x = Some(master);
@@ -141,7 +141,7 @@ fn decode_mtef(text: &str) -> Result<Vec<u8>> {
                 Code::InvalidValue,
                 "mtef is the base64 of an Equation Native stream",
             )
-            .with_property("mtef")
+            .with_property_wire("mtef")
         })
 }
 
@@ -203,7 +203,7 @@ pub(super) fn set_equations(
                         native::source(&content),
                         &litchi_equation::Limits::DEFAULT,
                     )
-                    .map_err(|e| Error::from(e).with_property(content.key()))?;
+                    .map_err(|e| Error::from(e).with_property_wire(content.key()))?;
                 native::refuse_losses(written.losses(), &content)?;
             }
             Ok(())
@@ -266,7 +266,7 @@ pub(super) fn add_equation(
             Code::MissingProperty,
             "an equation needs latex, omml or mtef",
         )
-        .with_property("latex"));
+        .with_property_wire("latex"));
     };
     let slide = parent
         .slide_position()
@@ -289,7 +289,7 @@ pub(super) fn add_equation(
                     native::source(&content),
                     &litchi_equation::Limits::DEFAULT,
                 )
-                .map_err(|e| Error::from(e).with_property(content.key()))?;
+                .map_err(|e| Error::from(e).with_property_wire(content.key()))?;
             native::refuse_losses(written.losses(), &content)?;
             shape = written.shape_id();
             Ok(())
@@ -353,7 +353,7 @@ mod native {
                 format!("the equation does not convert to MTEF without loss: {loss}"),
             )
             .with_format(FileFormat::Ppt)
-            .with_property(content.key())
+            .with_property_wire(content.key())
             .with_suggestion("write the equation as mtef")),
         }
     }

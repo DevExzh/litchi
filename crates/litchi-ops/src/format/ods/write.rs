@@ -520,7 +520,7 @@ impl CellAssignments {
             let (_, entry) = CELL_WRITE_TABLE.resolve(name).map_err(|error| {
                 error
                     .with_format(FileFormat::Ods)
-                    .with_property(name.to_owned())
+                    .with_property_wire(name.to_owned())
             })?;
             let entry = *entry;
             entry
@@ -536,7 +536,7 @@ impl CellAssignments {
                                     Code::InvalidValue,
                                     "`clear` accepts only true",
                                 )
-                                .with_property("clear"));
+                                .with_property_wire("clear"));
                             }
                             out.clear = true;
                         },
@@ -549,7 +549,7 @@ impl CellAssignments {
                                         Code::InvalidValue,
                                         "an ODS formula requires text",
                                     )
-                                    .with_property("formula"));
+                                    .with_property_wire("formula"));
                                 },
                             });
                         },
@@ -562,7 +562,7 @@ impl CellAssignments {
                                         Code::InvalidValue,
                                         "an ODS cell style requires a style name",
                                     )
-                                    .with_property("style"));
+                                    .with_property_wire("style"));
                                 },
                             });
                         },
@@ -620,9 +620,9 @@ impl CellAssignments {
         }
         if let Some(formula) = &self.formula {
             match formula {
-                Some(formula) => cell
-                    .set_formula(formula.clone())
-                    .map_err(|error| leaf(error, Code::InvalidValue).with_property("formula"))?,
+                Some(formula) => cell.set_formula(formula.clone()).map_err(|error| {
+                    leaf(error, Code::InvalidValue).with_property_wire("formula")
+                })?,
                 None => cell.clear_formula(),
             }
         }
@@ -630,7 +630,7 @@ impl CellAssignments {
             match style {
                 Some(style) => cell
                     .set_style_name(style.clone())
-                    .map_err(|error| leaf(error, Code::InvalidValue).with_property("style"))?,
+                    .map_err(|error| leaf(error, Code::InvalidValue).with_property_wire("style"))?,
                 None => cell.clear_style_name(),
             }
         }
@@ -677,7 +677,7 @@ fn cell_value(scalar: Scalar<'_>) -> Result<(CellValue, String)> {
                 Code::InvalidValue,
                 "an ODS cell value is text, a number or a boolean",
             )
-            .with_property("value"));
+            .with_property_wire("value"));
         },
     })
 }
@@ -883,7 +883,7 @@ fn merge_range(
             Code::InvalidArgument,
             "a merged ODS range spans at least two cells",
         )
-        .with_property("merge"));
+        .with_property_wire("merge"));
     }
     for row in first_row..=last_row {
         for column in first_column..=last_column {
@@ -894,7 +894,7 @@ fn merge_range(
                         (last_row - first_row) as usize + 1,
                         (last_column - first_column) as usize + 1,
                     )
-                    .map_err(|error| leaf(error, Code::InvalidValue).with_property("merge"))?;
+                    .map_err(|error| leaf(error, Code::InvalidValue).with_property_wire("merge"))?;
                 } else {
                     cell.merge = Merge::None;
                 }
@@ -917,7 +917,7 @@ fn validate_style(file: &Ods, name: &str) -> Result<()> {
     file.materialized()?
         .effective_cell_style(name)
         .map(|_| ())
-        .map_err(|error| odf_leaf(error, Code::InvalidValue).with_property("style"))
+        .map_err(|error| odf_leaf(error, Code::InvalidValue).with_property_wire("style"))
 }
 
 fn single<T: Copy>(
@@ -950,7 +950,7 @@ fn set_sheet(
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -958,7 +958,7 @@ fn set_sheet(
                 let Some(Scalar::Text(value)) = value else {
                     return Err(
                         refusal(Code::InvalidValue, "an ODS sheet name requires text")
-                            .with_property("name"),
+                            .with_property_wire("name"),
                     );
                 };
                 name = Some(value.to_owned());
@@ -983,9 +983,9 @@ fn set_sheet(
     // name in its own slot, then drop the original after it.
     let mut edit = file.leaf_edit()?;
     edit.copy_sheet(current, &name, SheetPosition::Index(position as usize))
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property("name"))?;
+        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name"))?;
     edit.remove_sheet(current)
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property("name"))?;
+        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name"))?;
     finish(file, edit, 1, limits)
 }
 
@@ -1001,7 +1001,7 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
             .any(|c| matches!(c, '[' | ']' | '*' | '?' | ':' | '/' | '\\') || c.is_control());
     if invalid {
         return Err(
-            refusal(Code::InvalidValue, "the ODS sheet name is invalid").with_property("name")
+            refusal(Code::InvalidValue, "the ODS sheet name is invalid").with_property_wire("name")
         );
     }
     for (position, sheet) in file.worksheets()?.iter().enumerate() {
@@ -1010,7 +1010,7 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
         {
             return Err(
                 refusal(Code::DuplicateName, "a sheet name is already in use")
-                    .with_property("name"),
+                    .with_property_wire("name"),
             );
         }
     }
@@ -1068,7 +1068,7 @@ fn set_name(
         let (_, entry) = NAME_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -1175,7 +1175,7 @@ fn apply_comment(
         let (_, entry) = COMMENT_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -1391,7 +1391,7 @@ fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let kind = node.kind();
+    let kind = node.kind_name();
     if let Some((feature, implied)) = super::feature_write::feature_kind(kind, node.props()) {
         let parent = match parent {
             Target::Sheet(sheet) => super::feature_write::Parent {
@@ -1450,7 +1450,7 @@ fn add_sheet(
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -1458,7 +1458,7 @@ fn add_sheet(
                 let Some(Scalar::Text(value)) = value else {
                     return Err(
                         refusal(Code::InvalidValue, "an ODS sheet name requires text")
-                            .with_property("name"),
+                            .with_property_wire("name"),
                     );
                 };
                 name = Some(value.to_owned());
@@ -1613,7 +1613,7 @@ fn add_name(
         let (_, entry) = NAME_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ods)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -1675,7 +1675,7 @@ fn add_comment(
         (Target::Sheet(sheet), Some(reference)) => {
             let cell = litchi_core::selector::CellRef::parse(&reference).ok_or_else(|| {
                 refusal(Code::InvalidValue, "the annotation `ref` is not an A1 cell")
-                    .with_property("ref")
+                    .with_property_wire("ref")
             })?;
             (sheet, cell.row(), cell.column())
         },

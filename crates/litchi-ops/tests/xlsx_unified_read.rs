@@ -71,7 +71,7 @@ fn file_dispatches_xlsx_root_get_query_and_view() {
 
         let cell = file.get("/data/a2").expect("canonical cell");
         assert_eq!(cell.path().to_string(), "/sheet[1]/A2");
-        assert_eq!(cell.kind(), "cell");
+        assert_eq!(cell.kind().as_str(), "cell");
         assert_eq!(
             cell.view().text().expect("cell text").as_deref(),
             Some("Ada")

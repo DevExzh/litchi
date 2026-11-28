@@ -17,7 +17,7 @@ fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/iwork/numbers/basic.numbers")?;
     println!("{}", file.view(Mode::Outline)?);
 
-    let file = file.set("/sheet[1]/table[1]/B2", props! { "value" => 42 })?;
+    let file = file.set("/sheet[1]/table[1]/B2", props! { litchi::keys::cell::VALUE => 42 })?;
     file.save_as(std::env::temp_dir().join("budget.numbers"))?;
     Ok(())
 }

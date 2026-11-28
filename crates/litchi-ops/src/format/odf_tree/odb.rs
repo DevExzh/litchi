@@ -55,7 +55,7 @@ const QUERY_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 6] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "table",
             context: "a table definition (columns, keys and types)",
@@ -65,7 +65,7 @@ static OPERATION_GAPS: [GapSpec; 6] = [
         reason: "creating a table needs a typed column schema the unified registry does not have yet",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "column",
             context: "a column definition",
@@ -75,7 +75,7 @@ static OPERATION_GAPS: [GapSpec; 6] = [
         reason: "creating a column needs a typed data type the unified registry does not have yet",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "query",
             context: "the `name` property (renaming a query)",
@@ -85,7 +85,7 @@ static OPERATION_GAPS: [GapSpec; 6] = [
         reason: "the leaf has no query rename; remove and add the query instead",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "column",
             context: "a column into another table",
@@ -95,7 +95,7 @@ static OPERATION_GAPS: [GapSpec; 6] = [
         reason: "a column belongs to its table's schema; columns move and swap within their table",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "table",
             context: "a database that mixes table representations and definitions",
@@ -283,7 +283,7 @@ pub(crate) fn set(
                         Code::UnsupportedCapability,
                         "the ODB leaf has no query rename; remove and add the query instead",
                     )
-                    .with_property("name".to_owned()));
+                    .with_property_wire("name".to_owned()));
                 },
                 ("table" | "column" | "query", other) => return Err(key_refusal(node, other)),
                 _ => return Err(element_refusal("set", node)),
@@ -323,16 +323,16 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let parent_node = super::write::parent::<Odb>(file, parent)?;
-    if !node.kind().eq_ignore_ascii_case("query") {
+    if !node.kind_name().eq_ignore_ascii_case("query") {
         return Err(refusal(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` elements to an ODB database is not supported",
-                node.kind()
+                node.kind_name()
             ),
         )
         .with_suggestion(
-            "add a query: NewNode::new(\"query\").prop(\"name\", ..).prop(\"command\", ..)",
+            "add a query: NewNode::wire(\"query\").prop(\"name\", ..).prop(\"command\", ..)",
         ));
     }
     if parent_node.item().type_name() != "database" {
@@ -361,7 +361,7 @@ pub(crate) fn add(
                     Code::UnsupportedProperty,
                     format!("`{other}` is not a property `add` accepts for an ODB query"),
                 )
-                .with_property(other.to_owned()));
+                .with_property_wire(other.to_owned()));
             },
         }
     }

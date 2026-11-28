@@ -14,8 +14,13 @@ fn signer(algorithm: SignatureAlgorithm) -> DocumentSigner {
         SignatureAlgorithm::RsaSha256 => (RSA_KEY, RSA_CERT),
         SignatureAlgorithm::EcdsaP256Sha256 => (EC_KEY, EC_CERT),
     };
-    DocumentSigner::from_pkcs8_der(algorithm, key, vec![cert.to_vec()], "2026-07-19T12:00:00Z")
-        .unwrap()
+    DocumentSigner::from_pkcs8_der(
+        algorithm,
+        key,
+        vec![cert.to_vec()],
+        litchi_odf_common::value::parse_date_time("2026-07-19T12:00:00Z").unwrap(),
+    )
+    .unwrap()
 }
 
 fn signed_package(
@@ -96,7 +101,7 @@ fn rejects_a_private_key_that_does_not_match_the_leaf_certificate() {
             SignatureAlgorithm::RsaSha256,
             RSA_KEY,
             vec![EC_CERT.to_vec()],
-            "2026-07-19T12:00:00Z",
+            litchi_odf_common::value::parse_date_time("2026-07-19T12:00:00Z").unwrap(),
         )
         .is_err()
     );

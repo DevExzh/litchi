@@ -51,7 +51,10 @@ const EQUATION3: &str = "HAAAAAIAbcENAAAAAAAAAAAAAAAAAAAAAAAAAAMBAQMACgECiDIAAAA
 fn writes_need_the_equation_feature() {
     for file in owners(&blank()) {
         let error = file
-            .add("/Sheet1", NewNode::new("equation").prop("latex", "x"))
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         // Without the feature the content keys are read-only.
         assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -86,9 +89,9 @@ fn equations_are_added_read_set_and_removed() {
         let added = file
             .add(
                 "/Sheet1",
-                NewNode::new("equation")
-                    .prop("latex", r"\frac{a}{b}")
-                    .prop("anchor", "C3"),
+                NewNode::wire("equation")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}")
+                    .prop(litchi_ops::Key::wire("anchor"), "C3"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/sheet[1]/equation[1]");
@@ -108,7 +111,10 @@ fn equations_are_added_read_set_and_removed() {
         // A second equation, from MTEF (Equation Editor 3.0 keeps its kind).
         let second = added
             .file
-            .add("/Sheet1/B10", NewNode::new("math").prop("mtef", EQUATION3))
+            .add(
+                "/Sheet1/B10",
+                NewNode::wire("math").prop(litchi_ops::Key::wire("mtef"), EQUATION3),
+            )
             .unwrap();
         assert_eq!(second.path.to_string(), "/sheet[1]/equation[2]");
         let file = second.file;
@@ -124,7 +130,10 @@ fn equations_are_added_read_set_and_removed() {
 
         // Set keeps the kind and leaves the other equation alone.
         let set = file
-            .set("/Sheet1/equation[2]", props! { "latex" => r"\sqrt{x}" })
+            .set(
+                "/Sheet1/equation[2]",
+                props! { litchi_ops::Key::wire("latex") => r"\sqrt{x}" },
+            )
             .unwrap();
         let file = set;
         assert_eq!(
@@ -139,7 +148,7 @@ fn equations_are_added_read_set_and_removed() {
         let set = file
             .set(
                 "/Sheet1/equation[1]",
-                props! { "omml" => "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>" },
+                props! { litchi_ops::Key::wire("omml") => "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>" },
             )
             .unwrap();
         let file = set;
@@ -167,7 +176,10 @@ fn equations_join_excel_embedded_objects() {
     for file in owners(&embedded()) {
         let pictures = file.query("picture").unwrap().count();
         let added = file
-            .add("/Sheet1", NewNode::new("equation").prop("latex", "E=mc^2"))
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "E=mc^2"),
+            )
             .unwrap();
         let read = owners(&added.file.to_bytes().unwrap());
         for read in read {
@@ -185,32 +197,35 @@ fn equations_join_excel_embedded_objects() {
 fn refusals_leave_the_workbook_intact() {
     for file in owners(&blank()) {
         let before = file.to_bytes().unwrap();
-        let error = file.add("/Sheet1", NewNode::new("equation")).unwrap_err();
+        let error = file.add("/Sheet1", NewNode::wire("equation")).unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
         let error = file
             .add(
                 "/Sheet1",
-                NewNode::new("equation")
-                    .prop("latex", "x")
-                    .prop("omml", "<m:oMath/>"),
+                NewNode::wire("equation")
+                    .prop(litchi_ops::Key::wire("latex"), "x")
+                    .prop(litchi_ops::Key::wire("omml"), "<m:oMath/>"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
         let error = file
-            .add("/Sheet1", NewNode::new("equation").prop("latex", r"\frac{"))
-            .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue);
-        let error = file
             .add(
                 "/Sheet1",
-                NewNode::new("equation").prop("mtef", "not base64!"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), r"\frac{"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         let error = file
             .add(
                 "/Sheet1",
-                NewNode::new("equation").prop("progId", "Equation.3"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "not base64!"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        let error = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("progId"), "Equation.3"),
             )
             .unwrap_err();
         assert_ne!(error.code(), Code::InternalError);

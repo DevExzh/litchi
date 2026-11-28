@@ -633,9 +633,12 @@ fn insert_image_round_trips_through_package_and_read_api() {
     let images = round_trip.images().unwrap();
     assert_eq!(images.len(), 1);
     let frame = images[0].frame.as_ref().unwrap();
-    assert_eq!(frame.width.as_deref(), Some("10cm"));
-    assert_eq!(frame.height.as_deref(), Some("4cm"));
-    assert_eq!(frame.anchor_type.as_deref(), Some("as-char"));
+    assert_eq!(frame.width, Some("10cm".parse().unwrap()));
+    assert_eq!(frame.height, Some("4cm".parse().unwrap()));
+    assert_eq!(
+        frame.anchor_type,
+        Some(litchi_odf_common::value::AnchorType::AsChar)
+    );
     assert_eq!(images[0].package_path(), Some("Pictures/image1.png"));
     // Payload is stored verbatim.
     assert_eq!(round_trip.image_bytes(&images[0]).unwrap(), Some(png));

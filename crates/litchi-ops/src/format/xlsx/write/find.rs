@@ -61,12 +61,12 @@ impl Xlsx {
                 Code::UnsupportedProperty,
                 "an XLSX find replaces text and applies no formatting",
             )
-            .with_property(key.to_owned()));
+            .with_property_wire(key.to_owned()));
         }
         let Some(replacement) = spec.replacement() else {
             return Err(
                 Error::new(Code::MissingProperty, "an XLSX find needs `replace`")
-                    .with_property(crate::find::REPLACE),
+                    .with_property_wire(crate::find::REPLACE),
             );
         };
         let scopes = scopes(self, target)?;
@@ -222,7 +222,7 @@ pub(super) fn rich_refusal() -> Error {
         Code::UnsupportedCapability,
         "this XLSX rich-text cell cannot be rewritten run by run",
     )
-    .with_property(crate::find::FIND)
+    .with_property_wire(crate::find::FIND)
     .with_suggestion("an inline rich string or phonetic runs would be lost by a plain value")
 }
 
@@ -250,7 +250,7 @@ fn scopes(file: &Xlsx, target: &TargetArg<'_>) -> Result<Vec<(usize, Rect)>> {
                     Code::UnsupportedCapability,
                     "find searches the workbook, sheets, cells, ranges, rows and columns",
                 )
-                .with_property(crate::find::FIND));
+                .with_property_wire(crate::find::FIND));
             },
         };
         scopes.push((sheet, area));

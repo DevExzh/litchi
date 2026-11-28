@@ -620,8 +620,8 @@ impl File {
     /// use litchi_ops::{NewNode, create, props};
     /// let file = create(FileFormat::Docx)?;
     /// let commit = file.edit(|tx| {
-    ///     let path = tx.add("/body", NewNode::new("paragraph").prop("text", "Hello"))?;
-    ///     tx.set(&path, props! { "align" => "center" })?;
+    ///     let path = tx.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "Hello"))?;
+    ///     tx.set(&path, props! { litchi_ops::Key::wire("align") => "center" })?;
     ///     Ok(path)
     /// })?;
     /// assert!(commit.diagnostics().changed());
@@ -650,8 +650,8 @@ impl File {
     ///     .semantic_limits(SemanticLimits::builder().max_operations(1)?.build()?);
     /// let error = file
     ///     .edit_with_options(options, |tx| {
-    ///         tx.add("/body", NewNode::new("paragraph").prop("text", "one"))?;
-    ///         tx.add("/body", NewNode::new("paragraph").prop("text", "two"))?;
+    ///         tx.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "one"))?;
+    ///         tx.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "two"))?;
     ///         Ok(())
     ///     })
     ///     .unwrap_err();
@@ -4246,14 +4246,17 @@ mod tests {
             .unwrap()
             .add(
                 "/",
-                crate::NewNode::new("query")
-                    .prop("name", "q")
-                    .prop("command", "SELECT 1"),
+                crate::NewNode::wire("query")
+                    .prop(crate::Key::wire("name"), "q")
+                    .prop(crate::Key::wire("command"), "SELECT 1"),
             )
             .unwrap()
             .file;
         assert_discarded(&source, |edit| {
-            edit.set("/query[1]", crate::props! { "command" => "SELECT 2" })
+            edit.set(
+                "/query[1]",
+                crate::props! { crate::Key::wire("command") => "SELECT 2" },
+            )
         });
     }
 }

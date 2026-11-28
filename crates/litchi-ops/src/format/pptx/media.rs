@@ -133,7 +133,7 @@ impl Pptx {
         node: NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let requested = match node.kind().to_ascii_lowercase().as_str() {
+        let requested = match node.kind_name().to_ascii_lowercase().as_str() {
             "video" => Some(MediaKind::Video),
             "audio" => Some(MediaKind::Audio),
             _ => None,
@@ -163,14 +163,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = MEDIA_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a media property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
@@ -198,11 +198,11 @@ impl Pptx {
             })?;
         }
         let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "media requires a src").with_property("src")
+            error(Code::MissingProperty, "media requires a src").with_property_wire("src")
         })?;
         let poster = poster.ok_or_else(|| {
             error(Code::MissingProperty, "media requires a poster image")
-                .with_property("poster")
+                .with_property_wire("poster")
                 .with_suggestion("poster=/path/to/thumbnail.png")
         })?;
         let (content_type, extension, kind) = media_type(&src).ok_or_else(|| {
@@ -210,27 +210,27 @@ impl Pptx {
                 Code::UnsupportedCapability,
                 "the media type is not recognized from the file's extension or data URI",
             )
-            .with_property("src")
+            .with_property_wire("src")
         })?;
         if requested.is_some_and(|requested| requested != kind) {
             return Err(error(
                 Code::InvalidValue,
                 "the media file's type does not match the element kind",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         let data = super::picture::read_source(&src, limits.max_staged_bytes())?;
         let image = super::picture::read_source(
             &poster,
             limits.max_staged_bytes().saturating_sub(data.len()),
         )
-        .map_err(|error| error.with_property("poster"))?;
+        .map_err(|error| error.with_property_wire("poster"))?;
         let (image_type, image_extension) = super::picture::classify(&image).ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,
                 "the poster is not a PNG, JPEG, GIF, BMP or TIFF image",
             )
-            .with_property("poster")
+            .with_property_wire("poster")
         })?;
         let element = match requested {
             Some(MediaKind::Video) => Kind::Video,

@@ -561,12 +561,12 @@ fn require_whitespace(value: &str, context: &str) -> Result<()> {
     }
 }
 
-fn write_attr(output: &mut String, name: &str, value: Option<&str>) {
+fn write_attr<S: AsRef<str>>(output: &mut String, name: &str, value: Option<S>) {
     let Some(value) = value else { return };
     output.push(' ');
     output.push_str(name);
     output.push_str("=\"");
-    escape_attribute(output, value);
+    escape_attribute(output, value.as_ref());
     output.push('"');
 }
 

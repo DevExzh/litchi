@@ -53,7 +53,7 @@ fn lists_and_separated_text_round_trip_in_every_format() {
         let listed = file
             .set(
                 "/metadata",
-                props! { "keywords" => list(&["q4", "review", "two words"]) },
+                props! { litchi_ops::Key::wire("keywords") => list(&["q4", "review", "two words"]) },
             )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
         assert_eq!(
@@ -63,12 +63,18 @@ fn lists_and_separated_text_round_trip_in_every_format() {
         );
 
         let texted = listed
-            .set("/metadata", props! { "keywords" => "x; y,z ," })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => "x; y,z ," },
+            )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
         assert_eq!(keywords(&reopened(&texted)), ["x", "y", "z"], "{format:?}");
 
         let cleared = texted
-            .set("/metadata", props! { "keywords" => PropValue::Null })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => PropValue::Null },
+            )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
         assert!(keywords(&reopened(&cleared)).is_empty(), "{format:?}");
     }
@@ -79,7 +85,10 @@ fn the_root_node_view_writes_a_json_array() {
     for format in [FileFormat::Docx, FileFormat::Xlsx, FileFormat::Pptx] {
         let file = create(format)
             .expect("create")
-            .set("/metadata", props! { "keywords" => "plan, review" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => "plan, review" },
+            )
             .expect("set");
         let json = serde_json::to_value(file.get("/").expect("root").view()).expect("view");
         assert_eq!(
@@ -111,7 +120,10 @@ fn query_comparison_tests_each_keyword() {
 fn metadata_serializes_keywords_as_an_array() {
     let file = create(FileFormat::Docx)
         .expect("create")
-        .set("/metadata", props! { "keywords" => list(&["a", "b"]) })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("keywords") => list(&["a", "b"]) },
+        )
         .expect("set");
     let metadata = file.metadata().expect("read").expect("present");
     let json = serde_json::to_value(&metadata).expect("json");
@@ -152,16 +164,25 @@ fn an_unchanged_list_keeps_the_source_keyword_text() {
         let source = reopened(
             &create(format)
                 .expect("create")
-                .set("/metadata", props! { "keywords" => "a, b" })
+                .set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("keywords") => "a, b" },
+                )
                 .expect("seed"),
         );
         let source_bytes = source.to_bytes().expect("bytes");
         let same = source
-            .set("/metadata", props! { "keywords" => list(&["a", "b"]) })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => list(&["a", "b"]) },
+            )
             .expect("set");
         assert_eq!(same.to_bytes().expect("bytes"), source_bytes, "{format:?}");
         let same = source
-            .set("/metadata", props! { "keywords" => "a;b" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => "a;b" },
+            )
             .expect("set");
         assert_eq!(same.to_bytes().expect("bytes"), source_bytes, "{format:?}");
     }
@@ -172,20 +193,29 @@ fn string_formats_refuse_a_keyword_their_string_cannot_keep() {
     for format in [FileFormat::Doc, FileFormat::Xls, FileFormat::Ppt] {
         let error = create(format)
             .expect("create")
-            .set("/metadata", props! { "keywords" => list(&["a, b"]) })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("keywords") => list(&["a, b"]) },
+            )
             .expect_err("refused");
         assert_eq!(error.code(), Code::InvalidValue, "{format:?}");
     }
     // OOXML keeps such a keyword whole as a `cp:value` child.
     let file = create(FileFormat::Docx)
         .expect("create")
-        .set("/metadata", props! { "keywords" => list(&["a, b", "c"]) })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("keywords") => list(&["a, b", "c"]) },
+        )
         .expect("set");
     assert_eq!(keywords(&reopened(&file)), ["a, b", "c"]);
     // ODF stores one element per keyword.
     let file = create(FileFormat::Odt)
         .expect("create")
-        .set("/metadata", props! { "keywords" => list(&["a; b", "c"]) })
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("keywords") => list(&["a; b", "c"]) },
+        )
         .expect("set");
     assert_eq!(keywords(&reopened(&file)), ["a; b", "c"]);
 }

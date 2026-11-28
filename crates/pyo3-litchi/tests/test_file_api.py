@@ -705,7 +705,6 @@ class ViewTests(ErrorAssertions):
     def test_modes_outside_the_semantic_views_are_unsupported(self) -> None:
         file = open_fixture(HYPERLINK)
         for mode in (
-            ViewMode.Issues,
             ViewMode.Forms,
             ViewMode.Html,
             ViewMode.Svg,
@@ -716,6 +715,11 @@ class ViewTests(ErrorAssertions):
                 with self.subTest(mode=mode, json=as_json):
                     error = raised(lambda: file.view(mode, json=as_json))
                     self.assertError(error, L.UnsupportedError, C.UnsupportedCapability)
+
+    def test_issues_view_matches_validation(self) -> None:
+        file = open_fixture(HYPERLINK)
+        self.assertTrue(file.view(ViewMode.Issues).startswith("Validation: "))
+        self.assertEqual(file.view(ViewMode.Issues, json=True), file.validate())
 
 
 # ---------------------------------------------------------------------------

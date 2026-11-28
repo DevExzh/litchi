@@ -52,7 +52,7 @@ fn workbook_paths_resolve_to_canonical_nodes() {
         for (input, canonical, kind) in cases {
             let node = get(&file, input).unwrap_or_else(|error| panic!("{input}: {error}"));
             assert_eq!(path_of(&node), canonical, "{input}");
-            assert_eq!(node.kind(), kind, "{input}");
+            assert_eq!(node.kind().as_str(), kind, "{input}");
             assert_eq!(node.positional_path().to_string(), canonical, "{input}");
         }
     }

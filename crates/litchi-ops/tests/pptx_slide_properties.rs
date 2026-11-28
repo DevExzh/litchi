@@ -74,7 +74,7 @@ fn slide_name_and_hidden_round_trip_for_source_and_eager_owners() {
         let updated = source
             .set(
                 "/slide[1]",
-                props! { "name" => "Roadmap", "hidden" => true },
+                props! { litchi_ops::Key::wire("name") => "Roadmap", litchi_ops::Key::wire("hidden") => true },
             )
             .expect("set slide name and hidden state");
         assert_eq!(
@@ -102,7 +102,10 @@ fn slide_name_and_hidden_round_trip_for_source_and_eager_owners() {
         assert!(hidden(&reopened, "/slide[1]"));
 
         let visible = updated
-            .set("/slide[1]", props! { "hidden" => false })
+            .set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("hidden") => false },
+            )
             .expect("show slide");
         assert!(!hidden(&visible, "/slide[1]"));
         assert_eq!(
@@ -113,7 +116,7 @@ fn slide_name_and_hidden_round_trip_for_source_and_eager_owners() {
         let noop = updated
             .set(
                 "/slide[1]",
-                props! { "name" => "Roadmap", "hidden" => true },
+                props! { litchi_ops::Key::wire("name") => "Roadmap", litchi_ops::Key::wire("hidden") => true },
             )
             .expect("equal slide properties are a no-op");
         assert_eq!(
@@ -131,11 +134,17 @@ fn slide_queries_transactions_replay_inverse_and_reopen_preserve_metadata() {
         let original_bytes = source.to_bytes().expect("serialize source");
         let commit = source
             .edit(|edit| {
-                edit.set("/slide[1]", props! { "name" => "Agenda" })?;
-                edit.set("/slide[2]", props! { "name" => "Risks" })?;
+                edit.set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("name") => "Agenda" },
+                )?;
+                edit.set(
+                    "/slide[2]",
+                    props! { litchi_ops::Key::wire("name") => "Risks" },
+                )?;
                 edit.set(
                     scoped_slide_query("slide[name='Agenda'], slide[name='Risks']"),
-                    props! { "hidden" => true },
+                    props! { litchi_ops::Key::wire("hidden") => true },
                 )
             })
             .expect("transactional slide metadata update");
@@ -178,7 +187,10 @@ fn slide_queries_transactions_replay_inverse_and_reopen_preserve_metadata() {
         let noop = commit
             .file()
             .edit(|edit| {
-                edit.set("/slide[1]", props! { "name" => "Agenda" })?;
+                edit.set(
+                    "/slide[1]",
+                    props! { litchi_ops::Key::wire("name") => "Agenda" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("equal slide metadata is a transaction no-op");
@@ -198,7 +210,7 @@ fn mixed_slide_properties_validate_atomically_and_batch_modes_report_failures() 
         let invalid = source
             .set(
                 "/slide[1]",
-                props! { "name" => "must not publish", "hidden" => "not-a-bool" },
+                props! { litchi_ops::Key::wire("name") => "must not publish", litchi_ops::Key::wire("hidden") => "not-a-bool" },
             )
             .expect_err("invalid mixed slide properties");
         assert_eq!(invalid.code(), Code::InvalidValue);
@@ -214,11 +226,17 @@ fn mixed_slide_properties_validate_atomically_and_batch_modes_report_failures() 
                 batch_set(
                     "/slide[1]",
                     Props::new()
-                        .with("name", "Batch Agenda")
-                        .with("hidden", true),
+                        .with(litchi_ops::Key::wire("name"), "Batch Agenda")
+                        .with(litchi_ops::Key::wire("hidden"), true),
                 ),
-                batch_set("/slide[2]", Props::new().with("unsupported", true)),
-                batch_set("/slide[3]", Props::new().with("name", "Batch Closing")),
+                batch_set(
+                    "/slide[2]",
+                    Props::new().with(litchi_ops::Key::wire("unsupported"), true),
+                ),
+                batch_set(
+                    "/slide[3]",
+                    Props::new().with(litchi_ops::Key::wire("name"), "Batch Closing"),
+                ),
             ]
         };
 
@@ -266,13 +284,22 @@ fn mixed_slide_properties_validate_atomically_and_batch_modes_report_failures() 
 fn slide_metadata_noops_do_not_consume_transaction_changes() {
     let source = open(&fixture(), false);
     let named = source
-        .set("/slide[1]", props! { "name" => "Temporary" })
+        .set(
+            "/slide[1]",
+            props! { litchi_ops::Key::wire("name") => "Temporary" },
+        )
         .expect("seed slide name");
     let before = named.to_bytes().expect("serialize named source");
     let commit = named
         .edit(|edit| {
-            edit.set("/slide[1]", props! { "name" => "Temporary" })?;
-            edit.set("/slide[1]", props! { "name" => "Temporary" })
+            edit.set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("name") => "Temporary" },
+            )?;
+            edit.set(
+                "/slide[1]",
+                props! { litchi_ops::Key::wire("name") => "Temporary" },
+            )
         })
         .expect("stage equal metadata twice");
     assert!(!commit.diagnostics().changed());
@@ -286,7 +313,7 @@ fn slide_metadata_noops_do_not_consume_transaction_changes() {
 #[test]
 fn pptx_slide_properties_are_exposed_by_the_pptx_file_facade() {
     let file = open(&fixture(), false)
-        .set("/slide[1]", props! { "name" => "Named", "hidden" => true })
+        .set("/slide[1]", props! { litchi_ops::Key::wire("name") => "Named", litchi_ops::Key::wire("hidden") => true })
         .expect("set slide properties");
     assert_eq!(file.format(), Some(FileFormat::Pptx));
     let slide = file.get("/slide[1]").expect("first slide");

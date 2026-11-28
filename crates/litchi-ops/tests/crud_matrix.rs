@@ -1404,16 +1404,16 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
         for step in *steps {
             file = match step {
                 Step::Add(parent, kind, props) => guarded(|| {
-                    let mut node = NewNode::new(*kind);
+                    let mut node = NewNode::wire(*kind);
                     for (key, value) in *props {
-                        node = node.prop(*key, *value);
+                        node = node.prop(litchi_ops::Key::wire(*key), *value);
                     }
                     file.add(*parent, node).map(|added| added.file)
                 }),
                 Step::Set(path, props) => guarded(|| {
                     let mut set = Props::new();
                     for (key, value) in *props {
-                        set.push(*key, *value);
+                        set.push(litchi_ops::Key::wire(*key), *value);
                     }
                     file.set(*path, &set)
                 }),
@@ -1447,12 +1447,12 @@ fn walk_one(file: &File, budget: usize) -> Vec<(&'static str, String)> {
         let Ok(root) = file.root() else {
             return local;
         };
-        local.push((root.kind(), root.path().to_string()));
+        local.push((root.kind().as_str(), root.path().to_string()));
         let mut queue = std::collections::VecDeque::from([root]);
         while let Some(node) = queue.pop_front() {
             for child in node.children() {
                 let Ok(child) = child else { break };
-                local.push((child.kind(), child.path().to_string()));
+                local.push((child.kind().as_str(), child.path().to_string()));
                 if local.len() >= budget {
                     return local;
                 }
@@ -1505,8 +1505,13 @@ fn instances(
             .map(|(_, path)| path.trim_start_matches('/').to_owned());
         for (template, _) in element.paths() {
             if let Some(path) = instantiate(template, sheet.as_deref())
-                && guarded(|| fixture.file.get(path.as_str()).map(|node| node.kind()))
-                    .is_ok_and(|kind| kinds.contains(&kind))
+                && guarded(|| {
+                    fixture
+                        .file
+                        .get(path.as_str())
+                        .map(|node| node.kind().as_str())
+                })
+                .is_ok_and(|kind| kinds.contains(&kind))
             {
                 list.push(path);
             }
@@ -1666,7 +1671,7 @@ fn try_set(
             values
         };
         for value in values {
-            let props = Props::new().with(property.name(), value.as_str());
+            let props = Props::new().with(litchi_ops::Key::wire(property.name()), value.as_str());
             match guarded(|| file.set(path, &props)).and_then(|file| republish(&file)) {
                 Ok(_) => {
                     let unchanged = now.as_deref() == Some(value.as_str());
@@ -1782,9 +1787,9 @@ fn try_add(
         }
     }
     for (index, parent, props, start) in tries {
-        let mut node = NewNode::new(element.name());
+        let mut node = NewNode::wire(element.name());
         for (key, value) in &props {
-            node = node.prop(key.clone(), value.clone());
+            node = node.prop(litchi_ops::Key::wire(key.clone()), value.clone());
         }
         if start {
             node = node.at(Placement::Start);
@@ -1884,7 +1889,7 @@ fn element_claim(caps: &Capabilities, element: &Element, verb: &str) -> Claim {
             matches!(
                 gap.subject(),
                 litchi_ops::capabilities::Subject::Operation { verb: gap_verb, element: gap_element, .. }
-                    if gap_verb == verb && element.name().eq_ignore_ascii_case(gap_element)
+                    if gap_verb == format_verb(verb) && element.kind() == gap_element
             )
         })
     };
@@ -2006,16 +2011,16 @@ fn run_format(spec: &Spec) -> Report {
                 let fixture = &fixtures[instance.fixture];
                 let path = instance.path.as_str();
                 let result = guarded(|| match verb {
-                    "get" => fixture.file.get(path).map(|node| node.kind()),
+                    "get" => fixture.file.get(path).map(|node| node.kind().as_str()),
                     "find" => fixture
                         .file
                         .find(path)
-                        .map(|node| node.map_or("<none>", |node| node.kind())),
+                        .map(|node| node.map_or("<none>", |node| node.kind().as_str())),
                     _ => fixture.file.get(path).and_then(|node| {
                         let view = node.view();
                         view.text()?;
                         view.format()?;
-                        Ok(node.kind())
+                        Ok(node.kind().as_str())
                     }),
                 });
                 match result {
@@ -2129,7 +2134,7 @@ fn run_format(spec: &Spec) -> Report {
             None => (Observed::Skipped, Observed::Skipped),
             Some((fixture, path, key, value)) => {
                 let file = &fixtures[*fixture].file;
-                let props = Props::new().with(key.as_str(), value.as_str());
+                let props = Props::new().with(litchi_ops::Key::wire(key.as_str()), value.as_str());
                 let edit = guarded(|| file.edit(|tx| tx.set(path.as_str(), &props)))
                     .and_then(|commit| republish(commit.file()));
                 let mut item = BatchItem::new("set");
@@ -2354,7 +2359,10 @@ struct Candidate {
 
 impl Candidate {
     fn props(&self) -> Props<'_> {
-        Props::new().with(self.key.as_str(), self.value.as_str())
+        Props::new().with(
+            litchi_ops::Key::wire(self.key.as_str()),
+            self.value.as_str(),
+        )
     }
 
     fn json(&self) -> String {

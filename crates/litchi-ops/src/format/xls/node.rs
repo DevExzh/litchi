@@ -275,7 +275,7 @@ impl<'f> Node<'f> {
 
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        super::spec::SPEC.elements[self.element() as usize].name
+        super::spec::SPEC.elements[self.element() as usize].name()
     }
 
     pub fn sheet_name(&self) -> Result<Option<String>> {
@@ -655,8 +655,8 @@ pub(super) fn raw_value(cell: &CellData) -> Value<'static> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        super::spec::SPEC.elements[self.element() as usize].element
     }
 
     fn file_format(&self) -> litchi_core::FileFormat {

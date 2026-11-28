@@ -114,12 +114,8 @@ fn semantic_package_views_use_layers_shapes_and_shared_frame_context() {
     assert_eq!(shape.description(), Some("Label description"));
     assert_eq!(shape.text(), "Old label");
     assert_eq!(
-        drawing.pages()[0].shapes()[1]
-            .frame()
-            .unwrap()
-            .width
-            .as_deref(),
-        Some("2cm")
+        drawing.pages()[0].shapes()[1].frame().unwrap().width,
+        Some("2cm".parse().unwrap())
     );
     assert_eq!(
         drawing.pages()[0].shapes()[1]
@@ -524,7 +520,7 @@ fn fresh_password_and_signing_lifecycle_is_explicit_and_verifiable() {
         SignatureAlgorithm::RsaSha256,
         RSA_KEY,
         vec![RSA_CERT.to_vec()],
-        "2026-08-10T12:00:00Z",
+        litchi_odf_common::value::parse_date_time("2026-08-10T12:00:00Z").unwrap(),
     )
     .unwrap();
     let built = Builder::new()

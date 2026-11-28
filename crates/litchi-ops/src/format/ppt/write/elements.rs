@@ -51,7 +51,7 @@ fn admit_comment(
         let (index, entry) = COMMENT_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
@@ -60,7 +60,7 @@ fn admit_comment(
                 "a PPT comment property was assigned more than once",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry
@@ -70,7 +70,7 @@ fn admit_comment(
                         let master = master_from_emu(length.emu(), entry.spec.name)?;
                         let master = i32::try_from(master).map_err(|_error| {
                             invalid("the PPT comment anchor is outside the native range")
-                                .with_property(entry.spec.name)
+                                .with_property_wire(entry.spec.name)
                         })?;
                         if matches!(setter, CommentSetter::X) {
                             values.x = Some(master);
@@ -81,7 +81,7 @@ fn admit_comment(
                     (CommentSetter::Date, Some(Scalar::Text(text))) => {
                         values.date = Some(DateTime::parse(text).ok_or_else(|| {
                             invalid("a PPT comment date is YYYY-MM-DD[THH:MM[:SS[.fff]]]")
-                                .with_property("date")
+                                .with_property_wire("date")
                                 .with_suggestion("for example 2026-10-17T09:30:00")
                         })?);
                     },
@@ -202,7 +202,7 @@ pub(super) fn add_comment(
     let author = values.author.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a PPT comment requires an author")
             .with_format(FileFormat::Ppt)
-            .with_property("author")
+            .with_property_wire("author")
     })?;
     let initials = values.initials.unwrap_or_else(|| {
         author
@@ -329,14 +329,14 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink
     {
         let number: usize = number
             .parse()
-            .map_err(|_error| invalid("a slide jump is slide[N]").with_property("link"))?;
+            .map_err(|_error| invalid("a slide jump is slide[N]").with_property_wire("link"))?;
         if number == 0 || number > slides {
             return Err(Error::new(
                 Code::OutOfRange,
                 "the slide-jump target is past the last slide",
             )
             .with_format(FileFormat::Ppt)
-            .with_property("link")
+            .with_property_wire("link")
             .with_suggestion("add the slide first, then set the link"));
         }
         return Ok(Some(Target::Slide(Position::new(number - 1))));
@@ -348,7 +348,7 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink
         Some("javascript" | "vbscript" | "data" | "file" | "jar")
     ) {
         return Err(invalid("the hyperlink scheme is not allowed")
-            .with_property("link")
+            .with_property_wire("link")
             .with_suggestion(
                 "use an http(s), mailto or relative target, slide[N], or a named action",
             ));
@@ -359,10 +359,10 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink
             "PPT hyperlinks support URL, slide and named slide-show jump targets",
         )
         .with_format(FileFormat::Ppt)
-        .with_property("link"));
+        .with_property_wire("link"));
     }
     if value.contains('\0') {
-        return Err(invalid("a hyperlink holds no NUL character").with_property("link"));
+        return Err(invalid("a hyperlink holds no NUL character").with_property_wire("link"));
     }
     Ok(Some(Target::Url(value.to_owned())))
 }
@@ -392,7 +392,7 @@ fn admit_link(
             .map_err(|error| {
                 error
                     .with_format(FileFormat::Ppt)
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
             })?;
         entry
             .prepare(operation, value, |setter, scalar| {
@@ -535,7 +535,7 @@ pub(super) fn add_hyperlink(
         return Err(
             Error::new(Code::MissingProperty, "a PPT hyperlink needs its target")
                 .with_format(FileFormat::Ppt)
-                .with_property("link")
+                .with_property_wire("link")
                 .with_suggestion("link=https://example.com"),
         );
     };
@@ -576,7 +576,7 @@ pub(super) fn set_runs(
         let (index, entry) = RUN_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Ppt)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
@@ -585,7 +585,7 @@ pub(super) fn set_runs(
                 "a PPT run property was assigned more than once",
             )
             .with_format(FileFormat::Ppt)
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry

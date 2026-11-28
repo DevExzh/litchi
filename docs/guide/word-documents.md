@@ -36,15 +36,16 @@ A paragraph is `/body/p[N]` and a run in it is `/body/p[N]/r[M]`, both
 one-based. Tables are `/body/tbl[N]`.
 
 ```rust
+use litchi::value::Length;
 use litchi::{FileFormat, NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?
-        .add("/body", NewNode::new("paragraph").prop("text", "Quarterly results"))?
+        .add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Quarterly results"))?
         .file;
-    let file = file.set("/body/p[1]/r[1]", props! { "bold" => true, "size" => "14pt" })?;
+    let file = file.set("/body/p[1]/r[1]", props! { litchi::keys::run::BOLD => true, litchi::keys::run::SIZE => Length::from_points(14) })?;
     let run = file.get("/body/p[1]/r[1]")?;
-    assert_eq!(run.kind(), "run");
+    assert_eq!(run.kind(), litchi::ElementKind::Run);
     Ok(())
 }
 ```

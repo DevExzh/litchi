@@ -7,7 +7,8 @@
 
 #![cfg(feature = "odp")]
 
-use litchi_ops::{Code, File, props};
+use litchi_ops::vocab::tokens::Underline;
+use litchi_ops::{Code, File, keys, props};
 
 fn open(relative: &str) -> File {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,7 +48,7 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let changed = file
         .set(
             RUN,
-            props! { "bold" => true, "italic" => true, "color" => "C00000", "font" => "Liberation Serif" },
+            props! { keys::odp::run::UNDERLINE => Underline::Single, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
         )
         .unwrap();
     let changed = reopen(&changed);
@@ -58,6 +59,20 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     assert_eq!(
         prop(&changed, RUN, "font").as_deref(),
         Some("Liberation Serif")
+    );
+    assert_eq!(prop(&changed, RUN, "underline").as_deref(), Some("true"));
+    assert_eq!(
+        changed.get(RUN).unwrap().get(keys::run::UNDERLINE).unwrap(),
+        Some(Underline::Single)
+    );
+    let cleared = changed
+        .set(RUN, props! { keys::odp::run::UNDERLINE => Underline::None })
+        .unwrap();
+    let cleared = reopen(&cleared);
+    assert_eq!(prop(&cleared, RUN, "underline").as_deref(), Some("false"));
+    assert_eq!(
+        cleared.get(RUN).unwrap().get(keys::run::UNDERLINE).unwrap(),
+        Some(Underline::None)
     );
     let style = prop(&changed, RUN, "style").unwrap();
     assert_ne!(style, "T1");
@@ -87,7 +102,7 @@ fn paragraph_formatting_and_no_ops() {
     let file = open("odf/corpus/impress-basic.odp");
     let title = "/slide[1]/shape[1]/p[1]";
     let changed = file
-        .set(title, props! { "underline" => true, "size" => "40pt" })
+        .set(title, props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("size") => "40pt" })
         .unwrap();
     assert_eq!(prop(&changed, title, "underline").as_deref(), Some("true"));
     assert_eq!(prop(&changed, title, "size").as_deref(), Some("40pt"));
@@ -102,11 +117,13 @@ fn paragraph_formatting_and_no_ops() {
         "<style:style style:name=\"{style}\" style:family=\"paragraph\"><style:paragraph-properties fo:margin-left=\"0cm\""
     )));
     // A value the style already has is an exact no-op.
-    let same = file.set(RUN, props! { "size" => "24pt" }).unwrap();
+    let same = file
+        .set(RUN, props! { litchi_ops::Key::wire("size") => "24pt" })
+        .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
     // A set of the text and the formatting of one run in one call.
     let both = file
-        .set(RUN, props! { "text" => "One", "bold" => true })
+        .set(RUN, props! { litchi_ops::Key::wire("text") => "One", litchi_ops::Key::wire("bold") => true })
         .unwrap();
     assert_eq!(prop(&both, RUN, "bold").as_deref(), Some("true"));
     assert_eq!(
@@ -123,10 +140,10 @@ fn batches_and_refusals() {
             for paragraph in 1..=4 {
                 tx.set(
                     format!("/slide[1]/shape[2]/p[{paragraph}]/r[1]").as_str(),
-                    props! { "bold" => true },
+                    props! { litchi_ops::Key::wire("bold") => true },
                 )?;
             }
-            tx.set(RUN, props! { "italic" => true })?;
+            tx.set(RUN, props! { litchi_ops::Key::wire("italic") => true })?;
             Ok(())
         })
         .unwrap();
@@ -143,8 +160,14 @@ fn batches_and_refusals() {
     // the text set's result.
     let commit = file
         .edit(|tx| {
-            tx.set("/slide[1]/shape[2]/p[1]", props! { "text" => "Plain" })?;
-            tx.set("/slide[1]/shape[2]/p[1]/r[1]", props! { "bold" => true })?;
+            tx.set(
+                "/slide[1]/shape[2]/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Plain" },
+            )?;
+            tx.set(
+                "/slide[1]/shape[2]/p[1]/r[1]",
+                props! { litchi_ops::Key::wire("bold") => true },
+            )?;
             Ok(())
         })
         .unwrap();
@@ -155,12 +178,15 @@ fn batches_and_refusals() {
     );
 
     let error = file
-        .set(RUN, props! { "color" => "accent1" })
+        .set(RUN, props! { litchi_ops::Key::wire("color") => "accent1" })
         .map(drop)
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let error = file
-        .set("/slide[1]/shape[1]", props! { "strike" => true })
+        .set(
+            "/slide[1]/shape[1]",
+            props! { litchi_ops::Key::wire("strike") => true },
+        )
         .map(drop)
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
@@ -171,15 +197,18 @@ fn batches_and_refusals() {
 #[test]
 fn shapes_cells_and_notes_take_formatting_as_a_whole() {
     let file = open("odf/corpus/impress-basic.odp")
-        .set("/slide[1]/notes", props! { "text" => "Speaker notes" })
+        .set(
+            "/slide[1]/notes",
+            props! { litchi_ops::Key::wire("text") => "Speaker notes" },
+        )
         .unwrap();
     let file = reopen(&file);
     let shape = "/slide[1]/shape[2]";
     assert_eq!(prop(&file, shape, "size"), None, "the levels differ");
     let commit = file
         .edit(|tx| {
-            tx.set(shape, props! { "bold" => true, "size" => "20pt" })?;
-            tx.set("/slide[1]/notes", props! { "italic" => true })?;
+            tx.set(shape, props! { litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("size") => "20pt" })?;
+            tx.set("/slide[1]/notes", props! { litchi_ops::Key::wire("italic") => true })?;
             Ok(())
         })
         .unwrap();
@@ -209,13 +238,16 @@ fn shapes_cells_and_notes_take_formatting_as_a_whole() {
     let restored = commit.patch().inverse().apply(commit.file()).unwrap();
     assert_eq!(restored.to_bytes().unwrap(), file.to_bytes().unwrap());
     // The same values again: an exact no-op.
-    let again = commit.file().set(shape, props! { "bold" => true }).unwrap();
+    let again = commit
+        .file()
+        .set(shape, props! { litchi_ops::Key::wire("bold") => true })
+        .unwrap();
     assert_eq!(again.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
 
     let table = open("odf/odp/cellspan.odp");
     let cell = "/slide[1]/table[1]/tr[1]/tc[2]";
     let changed = table
-        .set(cell, props! { "underline" => true, "color" => "1F4E79" })
+        .set(cell, props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("color") => "1F4E79" })
         .unwrap();
     let changed = reopen(&changed);
     assert_eq!(prop(&changed, cell, "underline").as_deref(), Some("true"));
@@ -265,8 +297,8 @@ fn links_fields_and_common_styles() {
     let field = "/slide[1]/shape[1]/p[1]/r[4]";
     let changed = file
         .edit(|tx| {
-            tx.set(link, props! { "italic" => true })?;
-            tx.set(field, props! { "color" => "C00000" })?;
+            tx.set(link, props! { litchi_ops::Key::wire("italic") => true })?;
+            tx.set(field, props! { litchi_ops::Key::wire("color") => "C00000" })?;
             Ok(())
         })
         .unwrap()
@@ -290,7 +322,7 @@ fn links_fields_and_common_styles() {
     );
     // The field still refuses a text set, inside its formatting span.
     let error = changed
-        .set(field, props! { "text" => "2" })
+        .set(field, props! { litchi_ops::Key::wire("text") => "2" })
         .map(drop)
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
@@ -300,22 +332,22 @@ fn links_fields_and_common_styles() {
 fn a_created_deck_takes_run_formatting() {
     let deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
     let deck = deck
-        .add("/", litchi_ops::NewNode::new("slide"))
+        .add("/", litchi_ops::NewNode::wire("slide"))
         .unwrap()
         .file;
     let deck = deck
         .add(
             "/slide[1]",
-            litchi_ops::NewNode::new("shape")
-                .prop("text", "Hello")
-                .prop("width", "8cm")
-                .prop("height", "2cm"),
+            litchi_ops::NewNode::wire("shape")
+                .prop(litchi_ops::Key::wire("text"), "Hello")
+                .prop(litchi_ops::Key::wire("width"), "8cm")
+                .prop(litchi_ops::Key::wire("height"), "2cm"),
         )
         .unwrap()
         .file;
     let path = "/slide[1]/shape[1]/paragraph[1]/run[1]";
     let changed = deck
-        .set(path, props! { "bold" => true, "size" => "24pt" })
+        .set(path, props! { litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("size") => "24pt" })
         .unwrap_or_else(|error| {
             panic!(
                 "{error}: {:?}",

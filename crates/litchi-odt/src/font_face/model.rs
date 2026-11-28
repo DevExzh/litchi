@@ -7,6 +7,7 @@ use super::{
 use litchi_core::{Error, Result};
 use litchi_odf_common::XmlStreamLimits;
 use std::collections::HashSet;
+use std::{fmt, hash::Hash};
 
 /// Generic CSS font family used by `style:font-family-generic`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,19 +216,73 @@ impl Stretch {
     }
 }
 
+/// Unit of a positive ODF font size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthUnit {
+    Cm,
+    Mm,
+    In,
+    Pt,
+    Pc,
+    Px,
+}
+
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Cm => "cm",
+            Self::Mm => "mm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Px => "px",
+        }
+    }
+}
+
 /// A validated positive ODF length used by `svg:font-size`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+#[derive(Debug, Clone, Copy, PartialOrd)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits() && self.unit == other.unit
+    }
+}
+impl Eq for Length {}
+impl Hash for Length {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.to_bits().hash(state);
+        self.unit.hash(state);
+    }
+}
 
 impl Length {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        validate_positive_length(&value)?;
-        Ok(Self(value))
+        let (value, unit) = parse_positive_length(&value)?;
+        Ok(Self { value, unit })
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn value(self) -> f64 {
+        self.value
+    }
+
+    pub fn unit(self) -> LengthUnit {
+        self.unit
+    }
+
+    pub fn as_str(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl fmt::Display for Length {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", self.value, self.unit.suffix())
     }
 }
 
@@ -436,7 +491,7 @@ impl Declarations {
                 validate_text_encoding(charset)?;
             }
             if let Some(size) = &face.size {
-                validate_positive_length(size.as_str())?;
+                validate_positive_length(&size.as_str())?;
                 text_bytes = add_text_bytes(text_bytes, size.as_str().len())?;
             }
             let mut metric_kinds = HashSet::with_capacity(face.metrics.len());
@@ -518,6 +573,32 @@ fn validate_positive_length(value: &str) -> Result<()> {
         return invalid(format!("invalid positive ODF length '{value}'"));
     }
     Ok(())
+}
+
+fn parse_positive_length(value: &str) -> Result<(f64, LengthUnit)> {
+    validate_positive_length(value)?;
+    let (suffix, unit) = [
+        ("cm", LengthUnit::Cm),
+        ("mm", LengthUnit::Mm),
+        ("in", LengthUnit::In),
+        ("pt", LengthUnit::Pt),
+        ("pc", LengthUnit::Pc),
+        ("px", LengthUnit::Px),
+    ]
+    .into_iter()
+    .find(|(suffix, _)| value.ends_with(suffix))
+    .ok_or_else(|| Error::InvalidFormat("invalid positive ODF length".to_string()))?;
+    let number = value
+        .strip_suffix(suffix)
+        .ok_or_else(|| Error::InvalidFormat("invalid positive ODF length".to_string()))?
+        .parse::<f64>()
+        .map_err(|_| Error::InvalidFormat("invalid positive ODF length".to_string()))?;
+    if !number.is_finite() || number <= 0.0 {
+        return Err(Error::InvalidFormat(
+            "invalid positive ODF length".to_string(),
+        ));
+    }
+    Ok((number, unit))
 }
 
 pub(super) fn validate_text_encoding(value: &str) -> Result<()> {

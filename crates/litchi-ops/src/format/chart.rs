@@ -41,7 +41,7 @@ use crate::value::{Scalar, ValueType};
 pub(crate) const MAX_DATA_BYTES: usize = 4 * 1024 * 1024;
 
 fn invalid(message: &'static str, property: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message).with_property(property)
+    Error::new(Code::InvalidValue, message).with_property_wire(property)
 }
 
 /// A series value given as a cell range: the key is supported, the
@@ -51,7 +51,7 @@ fn range_refused(property: &'static str) -> Error {
         Code::UnsupportedCapability,
         "a series bound to a cell range is not authored yet",
     )
-    .with_property(property)
+    .with_property_wire(property)
     .with_suggestion("give the values inline (1,2,3), or bind a worksheet range with dataRange")
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn parse_variant(text: &str) -> Result<Variant> {
                 Code::UnsupportedCapability,
                 "this chart type is not authored yet",
             )
-            .with_property("chartType")
+            .with_property_wire("chartType")
             .with_suggestion(
                 "use column, bar, line, pie, doughnut, area, scatter, bubble, radar, stock, combo or an extended type",
             ));
@@ -204,7 +204,7 @@ fn bounded<'t>(text: &'t str, property: &'static str) -> Result<&'t str> {
     if text.len() > MAX_DATA_BYTES {
         return Err(
             Error::new(Code::InvalidValue, "the chart data text is too long")
-                .with_property(property),
+                .with_property_wire(property),
         );
     }
     if text.contains('\0') {
@@ -585,7 +585,7 @@ impl Numbered {
                 Code::InvalidArgument,
                 "the series is named by both series{N}=Name:... and series{N}.name",
             )
-            .with_property(dotted_key(number, SeriesField::Name))
+            .with_property_wire(dotted_key(number, SeriesField::Name))
             .with_suggestion("name it once: drop the name from series{N}= or the .name key"));
         }
         if self.values.is_some() && legacy_values.is_some() {
@@ -593,12 +593,12 @@ impl Numbered {
                 Code::InvalidArgument,
                 "the series values are given by both series{N}= and series{N}.values",
             )
-            .with_property(dotted_key(number, SeriesField::Values))
+            .with_property_wire(dotted_key(number, SeriesField::Values))
             .with_suggestion("give the values once"));
         }
         let values = self.values.or(legacy_values).ok_or_else(|| {
             Error::new(Code::MissingProperty, "a numbered series has no values")
-                .with_property(dotted_key(number, SeriesField::Values))
+                .with_property_wire(dotted_key(number, SeriesField::Values))
                 .with_suggestion("add series{N}.values=1,2,3")
         })?;
         let name = self
@@ -1054,7 +1054,7 @@ impl AddProps {
                     Code::InvalidArgument,
                     "a chart takes data or series{N}, not both",
                 )
-                .with_property("data"));
+                .with_property_wire("data"));
             }
             let mut series = Vec::with_capacity(self.numbered.len());
             for entry in self.numbered.drain(..) {
@@ -1081,7 +1081,7 @@ impl AddProps {
         }
         let mut data = self.data.ok_or_else(|| {
             Error::new(Code::MissingProperty, "a chart needs data")
-                .with_property("data")
+                .with_property_wire("data")
                 .with_suggestion("pass data=Name:1,2,3;Other:4,5,6")
         })?;
         let variant = self.variant.unwrap_or(Variant::new(Kind::Column));
@@ -1162,7 +1162,7 @@ impl AddProps {
             .iter()
             .find(|(needle, _)| message.contains(needle))
             .map_or("data", |(_, property)| property);
-            Error::new(Code::InvalidValue, message).with_property(property)
+            Error::new(Code::InvalidValue, message).with_property_wire(property)
         })?;
         Ok(spec)
     }
@@ -1727,7 +1727,7 @@ pub(crate) struct Edited {
 
 fn native(error: litchi_drawingml::Error, property: &'static str) -> Error {
     let code = drawing_code(&error, Code::InvalidValue, Code::CorruptFile);
-    Error::new(code, error.to_string()).with_property(property)
+    Error::new(code, error.to_string()).with_property_wire(property)
 }
 
 fn not_authored(property: &'static str) -> Error {
@@ -1735,7 +1735,7 @@ fn not_authored(property: &'static str) -> Error {
         Code::UnsupportedCapability,
         "this change rebuilds the chart, and the chart has content its spec cannot carry",
     )
-    .with_property(property)
+    .with_property_wire(property)
     .with_suggestion("remove the chart and add it again with the new values")
 }
 
@@ -1766,7 +1766,7 @@ impl ChartEdit {
                 Code::UnsupportedCapability,
                 "an ordinary chart and an extended chart are different parts",
             )
-            .with_property("chartType")
+            .with_property_wire("chartType")
             .with_suggestion("remove the chart and add it again as the new type"));
         }
         let spec = self.rebuild(summary, "chartType")?;
@@ -1827,7 +1827,7 @@ impl ChartEdit {
             .map(|series| series.index)
             .ok_or_else(|| {
                 Error::new(Code::OutOfRange, "the chart has no series with this number")
-                    .with_property(property)
+                    .with_property_wire(property)
             })?;
         match field {
             SeriesField::Name => self.series_names.push((index, text)),
@@ -1863,7 +1863,7 @@ impl ChartEdit {
                 Code::UnsupportedCapability,
                 "only a value axis has a numeric range",
             )
-            .with_property(if maximum { "max" } else { "min" }));
+            .with_property_wire(if maximum { "max" } else { "min" }));
         }
         let entry = match self
             .axis_ranges
@@ -2018,7 +2018,7 @@ impl ChartEdit {
                         Code::UnsupportedCapability,
                         "an axis title of a rebuilt chart can be replaced, not cleared",
                     )
-                    .with_property("title"));
+                    .with_property_wire("title"));
                 },
             };
         }
@@ -2033,7 +2033,7 @@ impl ChartEdit {
                     Code::UnsupportedCapability,
                     "a rebuilt chart sets the range of its value axis only",
                 )
-                .with_property("min"));
+                .with_property_wire("min"));
             }
             let appearance = spec.appearance_mut();
             appearance.axis_min = min;
@@ -2045,7 +2045,7 @@ impl ChartEdit {
         let rebuilt = spec
             .to_xml(parsed.external_data.as_deref())
             .map_err(|error| {
-                Error::new(Code::InvalidValue, error.to_string()).with_property("chart")
+                Error::new(Code::InvalidValue, error.to_string()).with_property_wire("chart")
             })?;
         if rebuilt == xml {
             return Ok(None);
@@ -2064,7 +2064,7 @@ impl ChartEdit {
 const CATEGORY_AXIS_ID: u32 = 500_000_001;
 
 fn missing_series(property: &'static str) -> Error {
-    Error::new(Code::PathNotFound, "the series is missing").with_property(property)
+    Error::new(Code::PathNotFound, "the series is missing").with_property_wire(property)
 }
 
 #[cfg(any(feature = "pptx", feature = "docx"))]
@@ -2348,7 +2348,7 @@ mod tests {
     fn dotted_series_refusals_name_their_key() {
         let refused = |keys: &[(&str, &str)]| {
             let error = spec_of(keys).unwrap_err();
-            (error.code(), error.property().map(str::to_owned))
+            (error.code(), error.property_wire().map(str::to_owned))
         };
         // A name without values.
         assert_eq!(
@@ -2432,7 +2432,7 @@ mod tests {
             .dotted_series(&summary, 3, SeriesField::Name, Some("x".into()))
             .unwrap_err();
         assert_eq!(
-            (error.code(), error.property()),
+            (error.code(), error.property_wire()),
             (Code::OutOfRange, Some("series3.name"))
         );
         let edited = edit.apply(xml, true).unwrap().unwrap();

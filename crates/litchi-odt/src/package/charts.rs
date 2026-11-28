@@ -294,13 +294,13 @@ fn select_chart_object(objects: &[Object], index: usize) -> Result<&Object> {
         || !object.parameters.is_empty()
         || object
             .link_type
-            .as_deref()
-            .is_some_and(|value| value != "simple")
-        || object.show.as_deref().is_some_and(|value| value != "embed")
+            .is_some_and(|value| value != litchi_odf_common::value::XLinkType::Simple)
+        || object
+            .show
+            .is_some_and(|value| value != litchi_odf_common::value::XLinkShow::Embed)
         || object
             .actuate
-            .as_deref()
-            .is_some_and(|value| value != "onLoad")
+            .is_some_and(|value| value != litchi_odf_common::value::XLinkActuate::OnLoad)
     {
         return invalid("selected object has active, external, or unsupported metadata");
     }

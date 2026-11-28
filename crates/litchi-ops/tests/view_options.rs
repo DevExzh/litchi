@@ -5,8 +5,10 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, reason = "test assertions")]
 
 use litchi_core::FileFormat;
+use litchi_ops::keys;
+use litchi_ops::value::Length;
 use litchi_ops::view::{Column, Mode, Options, SheetRange};
-use litchi_ops::{Code, File, NewNode, create, props};
+use litchi_ops::{Code, ElementKind, File, NewNode, create, props};
 
 fn docx(paragraphs: usize) -> File {
     let mut file = create(FileFormat::Docx).unwrap();
@@ -14,7 +16,8 @@ fn docx(paragraphs: usize) -> File {
         file = file
             .add(
                 "/body",
-                NewNode::new("paragraph").prop("text", format!("paragraph {index}")),
+                NewNode::new(ElementKind::Paragraph)
+                    .prop(keys::paragraph::TEXT, format!("paragraph {index}")),
             )
             .unwrap()
             .into_file();
@@ -29,7 +32,7 @@ fn xlsx() -> File {
             file = file
                 .set(
                     format!("/sheet[1]/{column}{row}").as_str(),
-                    props! { "value" => format!("{column}{row}v") },
+                    props! { keys::cell::VALUE => format!("{column}{row}v") },
                 )
                 .unwrap();
         }
@@ -129,17 +132,20 @@ fn a_pptx_text_view_pages_by_slide() {
     let mut file = create(FileFormat::Pptx).unwrap();
     for index in 1..=3 {
         let added = file
-            .add("/", NewNode::new("slide").prop("layout", "Blank"))
+            .add(
+                "/",
+                NewNode::new(ElementKind::Slide).prop(keys::slide::LAYOUT, "Blank"),
+            )
             .unwrap();
         let slide = added.path.to_string();
         file = added
             .file
             .add(
                 slide.as_str(),
-                NewNode::new("shape")
-                    .prop("width", "2in")
-                    .prop("height", "1in")
-                    .prop("text", format!("slide text {index}")),
+                NewNode::new(ElementKind::Shape)
+                    .prop(keys::shape::WIDTH, Length::from_emu(1_828_800))
+                    .prop(keys::shape::HEIGHT, Length::from_emu(914_400))
+                    .prop(keys::shape::TEXT, format!("slide text {index}")),
             )
             .unwrap()
             .into_file();

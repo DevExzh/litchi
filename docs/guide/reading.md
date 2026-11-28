@@ -122,7 +122,7 @@ fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
 
     let paragraph = file.get("/body/p[1]")?;
-    assert_eq!(paragraph.kind(), "paragraph");
+    assert_eq!(paragraph.kind(), litchi::ElementKind::Paragraph);
     println!("{:?}", paragraph.view().text()?);
 
     assert!(file.find("/body/p[9999]")?.is_none());
@@ -211,7 +211,7 @@ use litchi::capabilities::{Capabilities, Verb};
 fn main() -> litchi::Result<()> {
     let caps = Capabilities::of(FileFormat::Docx);
     assert!(caps.verb(Verb::Set).is_supported());
-    if let Some(paragraph) = caps.element("paragraph") {
+    if let Some(paragraph) = caps.element(litchi::ElementKind::Paragraph) {
         for property in paragraph.properties() {
             println!("{} (set: {})", property.name(), property.set());
         }

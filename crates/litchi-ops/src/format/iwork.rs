@@ -1025,7 +1025,7 @@ pub(crate) const fn element<K: Copy>(
 ) -> crate::node::spec::ElementSpec<K> {
     crate::node::spec::ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1083,6 +1083,7 @@ pub(crate) fn get<'f>(
     file: &'f Iwork,
     path: &crate::path::PathArg<'_>,
 ) -> Result<crate::node::Node<'f>> {
+    ensure_pages_table_path(file, path)?;
     if let Some(selector) = chart_path(file.format(), path) {
         let (part, chart_tree) = file.checked_chart_tree(selector)?;
         let found = chart_tree.items().iter().enumerate().find(|(_, item)| {
@@ -1187,6 +1188,14 @@ pub(crate) fn find<'f>(
     file: &'f Iwork,
     path: &crate::path::PathArg<'_>,
 ) -> Result<Option<crate::node::Node<'f>>> {
+    ensure_pages_table_path(file, path)?;
+    if chart_path(file.format(), path).is_some() {
+        return match get(file, path) {
+            Ok(node) => Ok(Some(node)),
+            Err(error) if error.code() == crate::Code::PathNotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+    }
     file.checked_tree()?;
     with_flavor!(file.format(), F => {
         crate::path::resolve::find(&Nav::<F>::new(file), path)
@@ -1244,6 +1253,8 @@ pub(crate) fn query<'f, 'q>(
     file: &'f Iwork,
     selector: impl crate::query::IntoQuery<'q>,
 ) -> Result<Walks<'q, 'f>> {
+    let selector = selector.into_query()?;
+    ensure_pages_table_query(file, &selector)?;
     file.checked_tree()?;
     Ok(match file.format() {
         #[cfg(feature = "pages")]
@@ -1257,6 +1268,59 @@ pub(crate) fn query<'f, 'q>(
             return Err(Error::unsupported_format(Some(other)));
         },
     })
+}
+
+#[cfg(feature = "pages")]
+fn ensure_pages_table_path(file: &Iwork, path: &crate::path::PathArg<'_>) -> Result<()> {
+    if file.format() != FileFormat::Pages
+        || !path
+            .path()
+            .steps()
+            .iter()
+            .any(|step| matches!(step.name(), "table" | "tbl" | "row" | "tr" | "cell" | "tc"))
+    {
+        return Ok(());
+    }
+    match file.owner() {
+        Owner::Pages(package) => package
+            .body_tables()
+            .map(|_| ())
+            .map_err(|error| leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)),
+        #[allow(
+            unreachable_patterns,
+            reason = "other iWork owners are off in a Pages-only build"
+        )]
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(feature = "pages"))]
+fn ensure_pages_table_path(_file: &Iwork, _path: &crate::path::PathArg<'_>) -> Result<()> {
+    Ok(())
+}
+
+fn ensure_pages_table_query(file: &Iwork, selector: &crate::query::QueryArg<'_>) -> Result<()> {
+    #[cfg(feature = "pages")]
+    if file.format() == FileFormat::Pages
+        && selector.text().is_some_and(|text| {
+            text.split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|word| {
+                    matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "table" | "tbl" | "row" | "tr" | "cell" | "tc"
+                    )
+                })
+        })
+    {
+        if let Owner::Pages(package) = file.owner() {
+            package.body_tables().map(|_| ()).map_err(|error| {
+                leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
+            })?;
+        }
+    }
+    #[cfg(not(feature = "pages"))]
+    let _ = (file, selector);
+    Ok(())
 }
 
 /// Compile `query` for an iWork format.

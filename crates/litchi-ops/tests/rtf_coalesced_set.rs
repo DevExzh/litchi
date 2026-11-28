@@ -89,21 +89,45 @@ fn ordered_direct_paragraph_text_sets_share_one_publication_for_both_owners() {
     each_owner(bytes, |source| {
         let before = source.to_bytes().expect("source bytes");
         let oracle = source
-            .set("/body/p[1]", props! {"text" => "First changed"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "First changed"},
+            )
             .expect("paragraph one")
-            .set("/body/p[2]", props! {"text" => "Second changed"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "Second changed"},
+            )
             .expect("paragraph two")
-            .set("/body/p[3]", props! {"text" => "Third changed"})
+            .set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("text") => "Third changed"},
+            )
             .expect("paragraph three")
-            .set("/body/p[4]", props! {"text" => "Fourth changed"})
+            .set(
+                "/body/p[4]",
+                props! {litchi_ops::Key::wire("text") => "Fourth changed"},
+            )
             .expect("paragraph four");
 
         let commit = source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {"text" => "First changed"})?;
-                edit.set("/body/p[2]", props! {"text" => "Second changed"})?;
-                edit.set("/body/p[3]", props! {"text" => "Third changed"})?;
-                edit.set("/body/p[4]", props! {"text" => "Fourth changed"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "First changed"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => "Second changed"},
+                )?;
+                edit.set(
+                    "/body/p[3]",
+                    props! {litchi_ops::Key::wire("text") => "Third changed"},
+                )?;
+                edit.set(
+                    "/body/p[4]",
+                    props! {litchi_ops::Key::wire("text") => "Fourth changed"},
+                )
             })
             .expect("ordered paragraph edit");
 
@@ -141,20 +165,44 @@ fn ordered_direct_paragraph_format_sets_share_one_publication() {
     each_owner(INPUT, |source| {
         let before = source.to_bytes().unwrap();
         let oracle = source
-            .set("/body/p[1]", props! {"align" => "right"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "right"},
+            )
             .unwrap()
-            .set("/body/p[2]", props! {"spaceBefore" => "6pt"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("spaceBefore") => "6pt"},
+            )
             .unwrap()
-            .set("/body/p[3]", props! {"keepNext" => true})
+            .set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("keepNext") => true},
+            )
             .unwrap()
-            .set("/body/p[4]", props! {"align" => "center"})
+            .set(
+                "/body/p[4]",
+                props! {litchi_ops::Key::wire("align") => "center"},
+            )
             .unwrap();
         let commit = source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {"align" => "right"})?;
-                edit.set("/body/p[2]", props! {"spaceBefore" => "6pt"})?;
-                edit.set("/body/p[3]", props! {"keepNext" => true})?;
-                edit.set("/body/p[4]", props! {"align" => "center"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("align") => "right"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("spaceBefore") => "6pt"},
+                )?;
+                edit.set(
+                    "/body/p[3]",
+                    props! {litchi_ops::Key::wire("keepNext") => true},
+                )?;
+                edit.set(
+                    "/body/p[4]",
+                    props! {litchi_ops::Key::wire("align") => "center"},
+                )
             })
             .expect("ordered paragraph formatting edit");
         assert_eq!(commit.diagnostics().operations(), 4);
@@ -215,8 +263,14 @@ fn paragraph_format_then_text_preserves_native_failure_boundary() {
     let before = source.to_bytes().unwrap();
     let error = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"align" => "right"})?;
-            edit.set("/body/p[2]", props! {"text" => "text after format"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "right"},
+            )?;
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "text after format"},
+            )
         })
         .expect_err("native paragraph format/text closure");
     assert_eq!(error.item(), Some(1));
@@ -231,22 +285,22 @@ fn ordered_direct_run_text_and_format_sets_share_one_publication() {
         let oracle = source
             .set(
                 "/body/p[1]/r[1]",
-                props! {"text" => "First changed", "bold" => false},
+                props! {litchi_ops::Key::wire("text") => "First changed", litchi_ops::Key::wire("bold") => false},
             )
             .unwrap()
             .set(
                 "/body/p[2]/r[1]",
-                props! {"text" => "Second changed", "italic" => true},
+                props! {litchi_ops::Key::wire("text") => "Second changed", litchi_ops::Key::wire("italic") => true},
             )
             .unwrap()
             .set(
                 "/body/p[3]/r[1]",
-                props! {"text" => "Third changed", "underline" => "single"},
+                props! {litchi_ops::Key::wire("text") => "Third changed", litchi_ops::Key::wire("underline") => "single"},
             )
             .unwrap()
             .set(
                 "/body/p[4]/r[1]",
-                props! {"text" => "Fourth changed", "bold" => true},
+                props! {litchi_ops::Key::wire("text") => "Fourth changed", litchi_ops::Key::wire("bold") => true},
             )
             .unwrap();
 
@@ -254,19 +308,19 @@ fn ordered_direct_run_text_and_format_sets_share_one_publication() {
             .edit(|edit| {
                 edit.set(
                     "/body/p[1]/r[1]",
-                    props! {"text" => "First changed", "bold" => false},
+                    props! {litchi_ops::Key::wire("text") => "First changed", litchi_ops::Key::wire("bold") => false},
                 )?;
                 edit.set(
                     "/body/p[2]/r[1]",
-                    props! {"text" => "Second changed", "italic" => true},
+                    props! {litchi_ops::Key::wire("text") => "Second changed", litchi_ops::Key::wire("italic") => true},
                 )?;
                 edit.set(
                     "/body/p[3]/r[1]",
-                    props! {"text" => "Third changed", "underline" => "single"},
+                    props! {litchi_ops::Key::wire("text") => "Third changed", litchi_ops::Key::wire("underline") => "single"},
                 )?;
                 edit.set(
                     "/body/p[4]/r[1]",
-                    props! {"text" => "Fourth changed", "bold" => true},
+                    props! {litchi_ops::Key::wire("text") => "Fourth changed", litchi_ops::Key::wire("bold") => true},
                 )
             })
             .expect("ordered run edit");
@@ -307,17 +361,35 @@ fn repeated_and_descending_direct_targets_close_runs_and_keep_sequential_results
     each_owner(INPUT, |source| {
         let repeated = source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {"text" => "first staged"})?;
-                edit.set("/body/p[1]", props! {"text" => "first final"})?;
-                edit.set("/body/p[2]", props! {"text" => "second staged"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "first staged"},
+                )?;
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "first final"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => "second staged"},
+                )
             })
             .expect("repeated paragraph target");
         let repeated_oracle = source
-            .set("/body/p[1]", props! {"text" => "first staged"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "first staged"},
+            )
             .unwrap()
-            .set("/body/p[1]", props! {"text" => "first final"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "first final"},
+            )
             .unwrap()
-            .set("/body/p[2]", props! {"text" => "second staged"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "second staged"},
+            )
             .unwrap();
         assert_eq!(repeated.diagnostics().operations(), 3);
         assert_eq!(repeated.diagnostics().commits(), 2);
@@ -329,17 +401,35 @@ fn repeated_and_descending_direct_targets_close_runs_and_keep_sequential_results
 
         let descending = source
             .edit(|edit| {
-                edit.set("/body/p[3]", props! {"text" => "third staged"})?;
-                edit.set("/body/p[1]", props! {"text" => "first descending"})?;
-                edit.set("/body/p[2]", props! {"text" => "middle staged"})
+                edit.set(
+                    "/body/p[3]",
+                    props! {litchi_ops::Key::wire("text") => "third staged"},
+                )?;
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "first descending"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => "middle staged"},
+                )
             })
             .expect("descending paragraph targets");
         let descending_oracle = source
-            .set("/body/p[3]", props! {"text" => "third staged"})
+            .set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("text") => "third staged"},
+            )
             .unwrap()
-            .set("/body/p[1]", props! {"text" => "first descending"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "first descending"},
+            )
             .unwrap()
-            .set("/body/p[2]", props! {"text" => "middle staged"})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "middle staged"},
+            )
             .unwrap();
         assert_eq!(descending.diagnostics().operations(), 3);
         assert_eq!(descending.diagnostics().commits(), 2);
@@ -359,17 +449,35 @@ fn paragraph_and_run_families_are_incompatible_barriers() {
         let before = source.to_bytes().unwrap();
         let commit = source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {"align" => "right"})?;
-                edit.set("/body/p[2]/r[1]", props! {"bold" => true})?;
-                edit.set("/body/p[3]", props! {"spaceAfter" => "3pt"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("align") => "right"},
+                )?;
+                edit.set(
+                    "/body/p[2]/r[1]",
+                    props! {litchi_ops::Key::wire("bold") => true},
+                )?;
+                edit.set(
+                    "/body/p[3]",
+                    props! {litchi_ops::Key::wire("spaceAfter") => "3pt"},
+                )
             })
             .expect("mixed paragraph and run families");
         let oracle = source
-            .set("/body/p[1]", props! {"align" => "right"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "right"},
+            )
             .unwrap()
-            .set("/body/p[2]/r[1]", props! {"bold" => true})
+            .set(
+                "/body/p[2]/r[1]",
+                props! {litchi_ops::Key::wire("bold") => true},
+            )
             .unwrap()
-            .set("/body/p[3]", props! {"spaceAfter" => "3pt"})
+            .set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("spaceAfter") => "3pt"},
+            )
             .unwrap();
         assert_eq!(commit.diagnostics().operations(), 3);
         assert_eq!(commit.diagnostics().commits(), 3);
@@ -388,12 +496,18 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
 
     let read = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "before-read"})?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "before-read"},
+            )?;
             assert_eq!(
                 edit.get("/body/p[1]")?.view().text()?.as_deref(),
                 Some("before-read")
             );
-            edit.set("/body/p[2]", props! {"text" => "after-read"})
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "after-read"},
+            )
         })
         .expect("read barrier");
     assert_eq!(read.diagnostics().commits(), 2);
@@ -401,9 +515,18 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
 
     let query_result = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "before"})?;
-            edit.set(query("p[text=before]"), props! {"text" => "query"})?;
-            edit.set("/body/p[2]", props! {"text" => "after"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "before"},
+            )?;
+            edit.set(
+                query("p[text=before]"),
+                props! {litchi_ops::Key::wire("text") => "query"},
+            )?;
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "after"},
+            )
         })
         .expect("query barrier");
     assert_eq!(query_result.diagnostics().commits(), 3);
@@ -413,9 +536,15 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
     let raw = litchi_ops::path::raw::path("/body/p[2]").expect("raw RTF path");
     let raw_result = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"align" => "right"})?;
-            edit.set(raw, props! {"align" => "center"})?;
-            edit.set("/body/p[3]", props! {"align" => "justify"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "right"},
+            )?;
+            edit.set(raw, props! {litchi_ops::Key::wire("align") => "center"})?;
+            edit.set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("align") => "justify"},
+            )
         })
         .expect("raw path barrier");
     assert_eq!(raw_result.diagnostics().commits(), 3);
@@ -423,9 +552,15 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
 
     let structural = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "before-remove"})?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "before-remove"},
+            )?;
             edit.remove("/body/p[4]")?;
-            edit.set("/body/p[2]", props! {"text" => "after remove"})
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "after remove"},
+            )
         })
         .expect("structural barrier");
     assert_eq!(structural.diagnostics().commits(), 3);
@@ -434,9 +569,15 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
 
     let moved = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "before-move"})?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "before-move"},
+            )?;
             edit.move_to("/body/p[4]", Placement::Start)?;
-            edit.set("/body/p[2]", props! {"text" => "after move"})
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "after move"},
+            )
         })
         .expect("move barrier");
     assert_eq!(moved.diagnostics().commits(), 3);
@@ -447,9 +588,18 @@ fn reads_queries_raw_paths_and_structural_commands_close_direct_runs() {
 fn atomic_batch_coalesces_ordered_sets_while_best_effort_keeps_item_boundaries() {
     let commands = || {
         [
-            batch_set("/body/p[1]", Props::new().with("text", "first batch")),
-            batch_set("/body/p[2]", Props::new().with("text", "second batch")),
-            batch_set("/body/p[3]", Props::new().with("text", "third batch")),
+            batch_set(
+                "/body/p[1]",
+                Props::new().with(litchi_ops::Key::wire("text"), "first batch"),
+            ),
+            batch_set(
+                "/body/p[2]",
+                Props::new().with(litchi_ops::Key::wire("text"), "second batch"),
+            ),
+            batch_set(
+                "/body/p[3]",
+                Props::new().with(litchi_ops::Key::wire("text"), "third batch"),
+            ),
         ]
     };
     each_owner(INPUT, |source| {
@@ -487,8 +637,11 @@ fn noops_keep_exact_bytes_and_batch_result_order() {
     let before = source.to_bytes().unwrap();
     let mut same = BatchItem::new("set");
     same.path = Some("/body/p[1]".into());
-    same.props = Some(Props::new().with("align", "left"));
-    let changed = batch_set("/body/p[2]", Props::new().with("text", "changed"));
+    same.props = Some(Props::new().with(litchi_ops::Key::wire("align"), "left"));
+    let changed = batch_set(
+        "/body/p[2]",
+        Props::new().with(litchi_ops::Key::wire("text"), "changed"),
+    );
     let commit = source
         .batch([same, changed], BatchMode::Atomic)
         .expect("noop plus changed batch");
@@ -507,8 +660,14 @@ fn noops_keep_exact_bytes_and_batch_result_order() {
 
     let all_noop = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"align" => "left"})?;
-            edit.set("/body/p[2]", props! {"text" => "Second"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "left"},
+            )?;
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "Second"},
+            )
         })
         .expect("all no-op direct sets");
     assert!(!all_noop.diagnostics().changed());
@@ -521,9 +680,18 @@ fn noops_keep_exact_bytes_and_batch_result_order() {
 fn atomic_and_best_effort_batches_preserve_failure_indices_and_rollback() {
     let commands = || {
         [
-            batch_set("/body/p[1]", Props::new().with("text", "atomic first")),
-            batch_set("/body/p[2]", Props::new().with("unknown-property", true)),
-            batch_set("/body/p[3]", Props::new().with("text", "atomic third")),
+            batch_set(
+                "/body/p[1]",
+                Props::new().with(litchi_ops::Key::wire("text"), "atomic first"),
+            ),
+            batch_set(
+                "/body/p[2]",
+                Props::new().with(litchi_ops::Key::wire("unknown-property"), true),
+            ),
+            batch_set(
+                "/body/p[3]",
+                Props::new().with(litchi_ops::Key::wire("text"), "atomic third"),
+            ),
         ]
     };
     let source = eager(INPUT);
@@ -566,8 +734,14 @@ fn pending_native_failure_precedes_a_later_invalid_property() {
         // Run replacement cannot contain a line break.  The direct planner
         // admits this item and the native batch reports it when the pending
         // run is flushed for the following command.
-        edit.set("/body/p[1]/r[1]", props! {"text" => "first\nsecond"})?;
-        edit.set("/body/p[2]", props! {"unknown-property" => true})
+        edit.set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("text") => "first\nsecond"},
+        )?;
+        edit.set(
+            "/body/p[2]",
+            props! {litchi_ops::Key::wire("unknown-property") => true},
+        )
     });
     let error = result.expect_err("pending native failure");
     assert_eq!(error.item(), Some(0));
@@ -591,8 +765,14 @@ fn pending_native_failure_precedes_operation_limit_excess_in_edit_and_batch() {
             |edit| {
                 // The first item is retained by the direct planner until the
                 // second item forces the pending native run to publish.
-                edit.set("/body/p[1]/r[1]", props! {"text" => "first\nsecond"})?;
-                edit.set("/body/p[2]/r[1]", props! {"text" => "limit item"})
+                edit.set(
+                    "/body/p[1]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "first\nsecond"},
+                )?;
+                edit.set(
+                    "/body/p[2]/r[1]",
+                    props! {litchi_ops::Key::wire("text") => "limit item"},
+                )
             },
         )
         .expect_err("native failure must precede operation limit");
@@ -605,9 +785,12 @@ fn pending_native_failure_precedes_operation_limit_excess_in_edit_and_batch() {
             [
                 batch_set(
                     "/body/p[1]/r[1]",
-                    Props::new().with("text", "first\nsecond"),
+                    Props::new().with(litchi_ops::Key::wire("text"), "first\nsecond"),
                 ),
-                batch_set("/body/p[2]/r[1]", Props::new().with("text", "limit item")),
+                batch_set(
+                    "/body/p[2]/r[1]",
+                    Props::new().with(litchi_ops::Key::wire("text"), "limit item"),
+                ),
             ],
             BatchMode::Atomic,
             litchi_ops::EditOptions::new().semantic_limits(limits),
@@ -625,17 +808,29 @@ fn empty_run_text_removal_retargets_the_next_run_in_the_same_paragraph() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            edit.set("/body/p[1]/r[1]", props! {"text" => ""})?;
+            edit.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => ""},
+            )?;
             // The first run is now gone, so this path refers to the former
             // italic run.  Resolving against the original snapshot would
             // replace Plain's position and lose the native format boundary.
-            edit.set("/body/p[1]/r[1]", props! {"text" => "retargeted"})
+            edit.set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text") => "retargeted"},
+            )
         })
         .expect("empty run followed by same-paragraph set");
     let oracle = source
-        .set("/body/p[1]/r[1]", props! {"text" => ""})
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("text") => ""},
+        )
         .unwrap()
-        .set("/body/p[1]/r[1]", props! {"text" => "retargeted"})
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("text") => "retargeted"},
+        )
         .unwrap();
     assert_eq!(
         commit.file().to_bytes().unwrap(),
@@ -675,13 +870,13 @@ fn variable_unicode_run_replacements_preserve_ordered_boundaries() {
     let mut oracle = source.clone();
     for (path, value) in replacements {
         oracle = oracle
-            .set(path, props! {"text" => value})
+            .set(path, props! {litchi_ops::Key::wire("text") => value})
             .expect("sequential unicode replacement");
     }
     let commit = source
         .edit(|edit| {
             for (path, value) in replacements {
-                edit.set(path, props! {"text" => value})?;
+                edit.set(path, props! {litchi_ops::Key::wire("text") => value})?;
             }
             Ok::<_, litchi_ops::Error>(())
         })
@@ -726,8 +921,14 @@ fn direct_set_limits_roll_over_or_refuse_without_partial_publication() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(operation_limits),
             |edit| {
-                edit.set("/body/p[1]", props! {"text" => "bounded one"})?;
-                edit.set("/body/p[2]", props! {"text" => "bounded two"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "bounded one"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => "bounded two"},
+                )
             },
         )
         .expect_err("aggregate operation limit");
@@ -749,8 +950,14 @@ fn direct_set_limits_roll_over_or_refuse_without_partial_publication() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(expanded_limits),
             |edit| {
-                edit.set("/body/p[1]", props! {"text" => "expanded one"})?;
-                edit.set("/body/p[2]", props! {"text" => "expanded two"})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "expanded one"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => "expanded two"},
+                )
             },
         )
         .expect("expanded target rollover");
@@ -781,7 +988,12 @@ fn direct_set_limits_roll_over_or_refuse_without_partial_publication() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set("/body/p[1]", props! {"text" => "bounded"}),
+                |edit| {
+                    edit.set(
+                        "/body/p[1]",
+                        props! {litchi_ops::Key::wire("text") => "bounded"},
+                    )
+                },
             )
             .expect_err("individual RTF limit");
         assert!(
@@ -804,8 +1016,9 @@ fn filtered_paths_keep_ordinary_resolution_semantics() {
         "/body[1][text=missing]/p[1]",
         "/body/p[1]/r[1][text=missing]",
     ] {
-        let ordinary = source.set(path, props! {"text" => "unexpected"});
-        let transaction = source.edit(|edit| edit.set(path, props! {"text" => "unexpected"}));
+        let ordinary = source.set(path, props! {litchi_ops::Key::wire("text") => "unexpected"});
+        let transaction = source
+            .edit(|edit| edit.set(path, props! {litchi_ops::Key::wire("text") => "unexpected"}));
         match (ordinary, transaction) {
             (Err(left), Err(right)) => assert_eq!(left.code(), right.code(), "{path}"),
             (Ok(left), Ok(right)) => assert_eq!(
@@ -848,8 +1061,14 @@ fn staging_windows_roll_over_and_small_limits_keep_scalar_noop_admission() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(bounded),
             |edit| {
-                edit.set("/body/p[1]", props! {"text" => payload.as_str()})?;
-                edit.set("/body/p[2]", props! {"text" => payload.as_str()})
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => payload.as_str()},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("text") => payload.as_str()},
+                )
             },
         )
         .unwrap();
@@ -864,14 +1083,26 @@ fn noop_alignment_before_structural_text_is_a_native_boundary() {
     let source = eager(INPUT);
     let commit = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"align" => "left"})?;
-            edit.set("/body/p[2]", props! {"text" => "x\ny"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("align") => "left"},
+            )?;
+            edit.set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => "x\ny"},
+            )
         })
         .unwrap();
     let oracle = source
-        .set("/body/p[1]", props! {"align" => "left"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("align") => "left"},
+        )
         .unwrap()
-        .set("/body/p[2]", props! {"text" => "x\ny"})
+        .set(
+            "/body/p[2]",
+            props! {litchi_ops::Key::wire("text") => "x\ny"},
+        )
         .unwrap();
     assert_eq!(commit.diagnostics().commits(), 2);
     assert_eq!(
