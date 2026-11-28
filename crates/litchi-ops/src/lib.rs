@@ -1,8 +1,7 @@
 //! Unified operations layer for Litchi.
 //!
-//! This crate is the home of the format-agnostic operations surface agreed in
-//! `docs/UNIFIED_OPS_API_DESIGN.md` and ADR 0033: one way to open, read,
-//! query, and edit any document Litchi understands, dispatched statically to
+//! This crate is the home of the format-agnostic operations surface: one way to open,
+//! read, query, and edit any document Litchi understands, dispatched statically to
 //! the existing per-format owners and their snapshot/Edit/Commit/Patch
 //! transactions. It is a dispatch-and-coercion layer, not a second document
 //! model. The `litchi` facade re-exports its entry points, so users see a
@@ -213,7 +212,7 @@ pub use view::PresentationView;
 pub use view::WorkbookView;
 
 /// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted
-/// in `Debug`, and zeroized on drop (ADR 0006).
+/// in `Debug`, and zeroized on drop.
 ///
 /// ```
 /// let password = litchi_ops::Password::new("pa55word".to_owned());

@@ -54,7 +54,7 @@ pub struct Json<'f> {
     inner: Inner<'f>,
 }
 
-/// One variant per format adapter (static dispatch, ADR 0004).
+/// One variant per format adapter (static dispatch).
 enum Inner<'f> {
     #[cfg(feature = "doc")]
     Doc(crate::format::doc::views::Json),

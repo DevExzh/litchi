@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check registered ADR 0034 vocabulary waves against Rust's public API.
+"""Check the registered API vocabulary bans against Rust's public API.
 
 Rules live in api_glossary.json; each migration explicitly registers its bans
 and completed transaction families. A ban matches a name exactly, or as a

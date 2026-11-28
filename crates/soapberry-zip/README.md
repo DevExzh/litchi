@@ -1,5 +1,8 @@
-# Soapberry Zip
+# soapberry-zip
 
-This is a forked version of [nickbabcock/rawzip](https://github.com/nickbabcock/rawzip) that mainly focuses on Office document formats (OOXML, ODF, iWork). We have removed the unneeded features and focused on performance and simplicity.
+ZIP reader and writer used by [Litchi](https://github.com/DevExzh/litchi) for OOXML, OpenDocument and iWork packages.
 
-Thanks for the original work! The original crate is licensed under MIT and you can obtain it from [here](https://github.com/nickbabcock/rawzip/blob/master/LICENSE.txt).
+Most applications use it through the [`litchi`](https://crates.io/crates/litchi) crate;
+see the [documentation](https://github.com/DevExzh/litchi/blob/main/docs/README.md).
+
+Licensed under the Apache License, Version 2.0.

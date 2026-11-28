@@ -1,4 +1,4 @@
-//! The shared ODF metadata transaction (ADR 0034 §7): document properties
+//! The shared ODF metadata transaction: document properties
 //! of `meta.xml`, edited as exact element splices.
 //!
 //! Every ODF leaf exposes the family as `Package::{edit_metadata,

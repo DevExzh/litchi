@@ -24,7 +24,7 @@ use plist::Value;
 use super::{Package, PhysicalSource, ReadError, ReadResult};
 use crate::identity::{Identity, Role};
 
-/// The blank presentation behind [`Package::new`]; see `assets/README.md`.
+/// The blank presentation behind [`Package::new`]; see `assets/PROVENANCE.md`.
 const BLANK_TEMPLATE: &[u8] = include_bytes!("../../assets/blank.key");
 
 const PROPERTIES_MEMBER: &str = "Metadata/Properties.plist";
@@ -346,7 +346,7 @@ mod tests {
     /// Regenerate `assets/blank.key` from a host-built blank presentation.
     ///
     /// `LITCHI_KEYNOTE_BLANK_SOURCE` names the host output and
-    /// `LITCHI_KEYNOTE_BLANK_OUTPUT` the destination; see `assets/README.md`.
+    /// `LITCHI_KEYNOTE_BLANK_OUTPUT` the destination; see `assets/PROVENANCE.md`.
     #[test]
     #[ignore = "regenerates the committed blank template on demand"]
     fn regenerate_blank_template() -> Result<(), Box<dyn std::error::Error>> {

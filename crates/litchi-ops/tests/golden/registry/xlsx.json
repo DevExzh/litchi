@@ -5288,7 +5288,7 @@
         "set": true,
         "writeGap": {
           "code": "unsupported_capability",
-          "followUp": "an owner-approved regular-expression dependency",
+          "followUp": "a regular-expression engine dependency",
           "reason": "Litchi has no approved regular-expression engine; `regex=true` and OfficeCLI's `r\"...\"` patterns are refused"
         }
       }

@@ -408,7 +408,7 @@ pub(crate) fn preflight(
     let mut relationships = package.rels().iter().count();
     let mut total = 0usize;
     // The byte ceiling is charged against inflated bytes, so this pass
-    // decodes every payload (ADR 0030).
+    // decodes every payload.
     for part in package.try_iter_parts() {
         let part = part?;
         relationships = relationships

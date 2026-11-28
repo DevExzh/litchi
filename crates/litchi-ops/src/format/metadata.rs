@@ -10,7 +10,7 @@
 //! property. `keywords` takes a list, or text split at `;` and `,`. A key no OOXML part
 //! stores (`contentType`) is refused by the leaf with a typed `UnsupportedProperty`
 //! refusal whose reason is fixed and content-free. Unlike OfficeCLI, a set never stamps
-//! `modified` (ADR 0006, determinism). The path is set-only; reads go through
+//! `modified` (determinism). The path is set-only; reads go through
 //! `File::metadata()` and the root node's properties.
 
 #![cfg_attr(

@@ -113,7 +113,7 @@ fn inspects_apache_poi_xor_workbook_without_claiming_unsupported_decryption() {
     let workbook = stream(&path, "Workbook");
 
     // XOR FILEPASS is intentionally not a public litchi-crypto primitive:
-    // ADR-0006 keeps weak legacy encryption decode-only. Still pin this real
+    // weak legacy encryption stays decode-only. Still pin this real
     // fixture's on-disk classification so it cannot silently turn into an
     // ordinary workbook or an unrelated DataSpaces envelope.
     let mut offset = 0;

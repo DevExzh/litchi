@@ -1,6 +1,6 @@
 # SpreadsheetML (.xlsx) Feature Matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## OPC package and workbook
 
@@ -92,7 +92,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 ## Explicit gaps
 
-| Feature family exposed by [MS-XLSX] | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | Rich values and modern rich-data objects | 🟡 | ✅ | ✅ |
 | Feature property bags and checkbox/XF-control extensions | 🟡 | ✅ | ✅ |

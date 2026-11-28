@@ -1,5 +1,5 @@
 //! The `/metadata` write path of the ODF adapters over the shared ODF
-//! metadata family (ADR 0034 §7).
+//! metadata family.
 //!
 //! `set("/metadata", props)` stages each key on the leaf's
 //! `Package::edit_metadata()` (`litchi_odf_common::metadata::Edit`) and

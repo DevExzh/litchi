@@ -2,9 +2,12 @@
 
 ## Versions
 
-- All workspace crates share the workspace version and are released together,
-  in dependency order, by `tools/publish_crates.py`. The Python package
-  `litchi-py` carries the same version.
+- Most workspace crates inherit the workspace version (`[workspace.package]`
+  in the root `Cargo.toml`). `litchi`, `soapberry-zip` and `litchi-py` write
+  the same version literally in their own manifests (and `litchi-py` also in
+  `pyproject.toml`); `xml-minifier` and `xml-minifier-macros` are versioned
+  separately (currently 0.1.0). Crates are released together, in dependency
+  order, by `tools/publish_crates.py`.
 - Versions follow [Semantic Versioning]. While the major version is `0`, a
   breaking change raises the minor version (`0.1.x` to `0.2.0`) and every
   other change raises the patch version.

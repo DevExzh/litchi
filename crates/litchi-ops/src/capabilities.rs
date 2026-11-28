@@ -289,8 +289,7 @@ pub enum Verb {
     Create,
     /// [`File::dump`]: the document as an OfficeCLI v2 batch.
     Dump,
-    /// [`File::raw`] and [`File::parts`]: package parts as bytes (design
-    /// §12).
+    /// [`File::raw`] and [`File::parts`]: package parts as bytes.
     Raw,
     /// [`File::validate`]: read-only structural validation.
     Validate,
@@ -1416,8 +1415,7 @@ fn pptx_shape_remove(file: &File) -> Option<bool> {
     }
 }
 
-/// The view modes no adapter renders, with their follow-ups (design
-/// §10).
+/// The view modes no adapter renders, with their follow-ups.
 static ISSUES_GAP: GapSpec = view_gap_spec(
     "issues",
     "validate",

@@ -9,7 +9,7 @@
 //!
 //! # Local, not effective
 //!
-//! The values are **local**, as ADR 0004 keeps layers apart: exactly what
+//! The values are **local**, keeping layers apart: exactly what
 //! the element authors. Nothing is inherited from styles, document defaults
 //! or a table style, and theme colours and fonts stay references with their
 //! transforms. A property the element does not state is `None`; an on/off

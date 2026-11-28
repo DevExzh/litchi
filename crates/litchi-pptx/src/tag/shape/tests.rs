@@ -393,7 +393,7 @@ fn shape_crud_is_atomic_noop_safe_and_move_based() {
         &package.get_part(&owner).expect("owner").blob_arc()
     ));
 
-    // Removing the attachment refuses the signed package (ADR 0006) and
+    // Removing the attachment refuses the signed package and
     // leaves it untouched until the signature is removed explicitly.
     assert!(matches!(
         remove(&mut package, &owner, "Title"),

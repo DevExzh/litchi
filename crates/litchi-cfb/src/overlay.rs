@@ -1322,7 +1322,7 @@ fn empty_splice_identity(source: &SourceSnapshot) -> Result<ArtifactFingerprint,
         Arc::from(Vec::new()),
         target_fingerprint,
     ));
-    // ADR 0003's proof that the composed candidate parses. It is retained for
+    // Reopening proves that the composed candidate parses. It is retained for
     // the empty splice list too, because it is the only observation that
     // re-reads the CFB index against the bytes the scan above covered.
     SharedOleFile::open(candidate, source.limits).map_err(OverlayError::from)?;

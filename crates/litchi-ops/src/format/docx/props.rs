@@ -5,7 +5,7 @@
 //! (`Paragraph::direct_properties`, `Run::direct_properties`,
 //! `Table::properties`, `Row::properties`, `Cell::properties`) and yields
 //! the entries by table index. Values are local, never effective: nothing
-//! is inherited from styles or document defaults (ADR 0004). An
+//! is inherited from styles or document defaults. An
 //! explicitly-off flag is `false`, an unset one absent; theme colours stay
 //! theme references. Each value is printed the way OfficeCLI prints its key
 //! (`12pt`, `1.15x`, `#1F4E79`, `"2880dxa"`).

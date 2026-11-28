@@ -290,7 +290,7 @@ fn package_write_read_and_clear_remove_the_complete_graph() {
     package.relate_to("_xmlsignatures/origin.sigs", rt::DIGITAL_SIGNATURE_ORIGIN);
     assert!(package.is_signed());
     // Creating the graph changes the signed package, so it is refused until
-    // the signature is removed explicitly (ADR 0006).
+    // the signature is removed explicitly.
     assert!(matches!(
         publish(&mut package, props.clone(), Host::Word),
         Err(crate::properties::Error::Signed)

@@ -490,7 +490,7 @@ fn shared_timeline_targets_are_refused_before_package_mutation() {
 }
 
 /// A changed slicer commit over a signed package is refused until the
-/// signature is removed explicitly (ADR 0006); the patch's inverse restores
+/// signature is removed explicitly; the patch's inverse restores
 /// the explicitly unsigned source byte for byte.
 #[test]
 fn patch_needs_an_explicit_unsign_and_inverse_is_exact() {

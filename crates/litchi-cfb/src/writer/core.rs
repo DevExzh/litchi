@@ -2265,7 +2265,7 @@ fn rebase_path(
 /// assigns directory SIDs. Ordering by depth and then by the stored path
 /// components makes the emitted directory a function of the writer's content
 /// rather than of the caller's declaration order or of the process's hash seed,
-/// which is the determinism ADR 0006 requires of serialization. Shallowest
+/// which is the determinism serialization requires. Shallowest
 /// first keeps every ancestor ahead of its descendants, so
 /// `DirectoryBuilder::add_storage_path` never has to create a parent implicitly
 /// out of order, and the comparison is total over the distinct keys of a

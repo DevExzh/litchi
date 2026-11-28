@@ -15,7 +15,7 @@
 //! * no ingress compares a sized member's local-header CRC with the central
 //!   record at open;
 //! * a payload that fails its CRC under consistent headers is refused at its
-//!   first decode on every ingress (ADR 0030), which for the eager ingress is
+//!   first decode on every ingress, which for the eager ingress is
 //!   at open.
 //!
 //! These tests pin that behaviour.

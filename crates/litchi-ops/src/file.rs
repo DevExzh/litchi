@@ -1,5 +1,4 @@
-//! The flat [`File`] enum and its format-neutral read surface (design
-//! section 4).
+//! The flat [`File`] enum and its format-neutral read surface.
 
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;
@@ -97,7 +96,7 @@ impl Family {
 }
 
 /// One opened input: a flat enum with one variant per format, plus the
-/// not-yet-editable [`Locked`] and [`Signed`] states (ADR 0033 §4).
+/// not-yet-editable [`Locked`] and [`Signed`] states.
 ///
 /// Every variant is one `Arc`-backed handle, so a `File` is a tag and one
 /// pointer, is `Send + Sync`, and clones with one reference-count increment.

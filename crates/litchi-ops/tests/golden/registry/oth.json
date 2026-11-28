@@ -2756,7 +2756,7 @@
       "element": "document",
       "context": "signed-or-encrypted-package",
       "code": "unsupported_capability",
-      "followUp": "ADR 0034 ODF security vocabulary",
+      "followUp": "editing of signed and encrypted ODF packages",
       "reason": "the leaf preserves signed and encrypted packages only as exact no-ops; changed writes are refused"
     },
     {
@@ -2846,7 +2846,7 @@
         "set": true,
         "writeGap": {
           "code": "unsupported_capability",
-          "followUp": "an owner-approved regular-expression dependency",
+          "followUp": "a regular-expression engine dependency",
           "reason": "Litchi has no approved regular-expression engine; `regex=true` and OfficeCLI's `r\"...\"` patterns are refused"
         }
       }
