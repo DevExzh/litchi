@@ -363,6 +363,26 @@ class IntegerRangeTests(unittest.TestCase):
             self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
             self.assertNotIsInstance(caught.exception, OverflowError)
 
+    def test_the_message_names_the_parameter(self) -> None:
+        file = L.create(L.FileFormat.Docx)
+        body = L.Path.root().child(L.ElementKind.Body)
+        cases: List[Tuple[Callable[[], object], str]] = [
+            (lambda: L.RGBColor(0, 300, 0), "g"),
+            (lambda: file.get("/", max_nodes=2**70), "max_nodes"),
+            (lambda: body.child(L.ElementKind.Paragraph, -1), "ordinal"),
+        ]
+        for call, name in cases:
+            with self.subTest(parameter=name), self.assertRaises(L.PropertyError) as caught:
+                call()
+            self.assertTrue(caught.exception.message.startswith(f"{name} "), caught.exception.message)
+
+    def test_bool_is_no_integer_argument(self) -> None:
+        body = L.Path.root().child(L.ElementKind.Body)
+        with self.assertRaises(L.PropertyError) as caught:
+            body.child(L.ElementKind.Paragraph, True)
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+        self.assertIn("ordinal", caught.exception.message)
+
 
 if __name__ == "__main__":
     unittest.main()
