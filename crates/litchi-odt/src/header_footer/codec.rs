@@ -1,11 +1,11 @@
 //! Bounded XML codecs and lossless edits for ODT header/footer properties.
 
-use litchi_odf_common::value::{XLinkActuate, XLinkShow, XLinkType};
 use super::model::{
     Border, BorderLineWidth, Color, Edges, Length, Properties, Region, Shadow, StyleProperties,
 };
 use super::{MAX_VALUE, bad};
 use litchi_core::Result;
+use litchi_odf_common::value::{XLinkActuate, XLinkShow, XLinkType};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -56,10 +56,10 @@ impl StyleProperties {
             String::from_utf8_lossy(XLINK)
         );
         if let Some(v) = &self.height {
-            attr(&mut xml, "svg:height", v.as_str());
+            attr(&mut xml, "svg:height", &v.as_str());
         }
         if let Some(v) = &self.min_height {
-            attr(&mut xml, "fo:min-height", v.as_str());
+            attr(&mut xml, "fo:min-height", &v.as_str());
         }
         write_edges(&mut xml, "fo:margin", &self.margins, |v| {
             v.as_str().to_string()
