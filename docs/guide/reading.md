@@ -3,20 +3,44 @@
 ## Opening
 
 `litchi::open(path)` reads a file and `litchi::open_bytes(bytes)` reads an
-in-memory input. Both detect the format from the content in one pass; the
-file name and extension play no part. Each returns a `File`: an enum with one
+in-memory input. Both detect the format from the content in one pass. Each
+returns a `File`: an enum with one
 variant per enabled format (`File::Docx`, `File::Xls`, `File::Numbers`, ...),
 plus `File::Locked` for an encrypted input and `File::Signed` for a signed
 one (see [Security model](security.md)).
+
+### What the file name changes
+
+The content decides the format; a misleading extension never makes Litchi
+read a file as another format. The name given to `open` has only these
+effects:
+
+- **OOXML extensions** (`.docx`, `.docm`, `.dotx`, `.dotm`, `.xlsx`, `.xlsm`,
+  `.xltx`, `.xltm`, `.xlsb`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`,
+  `.potm`):
+  - the input must be a ZIP package or a compound file holding an encrypted
+    OOXML package; anything else fails with `corrupt_file`. An RTF file
+    renamed `notes.docx` fails with `open`, while `open_bytes` of the same
+    bytes opens it as RTF;
+  - the OOXML input-size limit (`OpenOptions::ooxml_limits`) applies, also to
+    an OpenDocument package under such a name;
+  - a ZIP that is neither OpenDocument nor a readable OOXML package fails
+    with the OOXML error instead of being tried as another format;
+  - an encrypted OOXML package cannot be identified before it is decrypted,
+    so `Locked::format()` reports the format the extension names. From
+    `open_bytes`, or under another name, it is `None` until the file is
+    unlocked.
+- **`.doc`, `.dot` and `.wbk`**: the file is read into memory at once instead
+  of on demand. The result is the same.
 
 `litchi::open_with` and `litchi::open_bytes_with` take `OpenOptions` for
 limits and policy; the common case needs none (see
 [Errors and limits](errors-and-limits.md)).
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
-    let same = litchi::open_bytes(std::fs::read("report.docx")?)?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let same = litchi::open_bytes(std::fs::read("../../test-data/ooxml/docx/table-alignment.docx")?)?;
     assert_eq!(file.format(), same.format());
     Ok(())
 }
@@ -33,9 +57,9 @@ fn main() -> litchi::Result<()> {
 | `tolerance_report()` | What the reader repaired while opening a damaged file. |
 | `capabilities()` | What this handle supports (see below). |
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     println!("{}", file.text()?);
     if let Some(metadata) = file.metadata()? {
         println!("{:?} by {:?}", metadata.title, metadata.author);
@@ -54,9 +78,9 @@ Family reads go through the view of the file's family: `document()`,
 with the `unsupported_format` code, and `Error::detected` names the format it
 found.
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     let document = file.document()?;
     println!("{} paragraphs", document.paragraph_count()?);
     for element in document.elements()? {
@@ -85,9 +109,9 @@ path and fails with `path_not_found` when nothing is there; `find` returns
 `None` instead. `query` takes a CSS-like selector and yields every match in
 document order.
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
 
     let paragraph = file.get("/body/p[1]")?;
     assert_eq!(paragraph.kind(), "paragraph");
@@ -121,11 +145,11 @@ and their paths carry over.
 Litchi does not render documents. The `Html`, `Svg`, `Screenshot` and `Pdf`
 modes exist so that requests for them fail with `unsupported_capability`.
 
-```rust no_run
+```rust
 use litchi::view::Mode;
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     println!("{}", file.view(Mode::Outline)?);
     Ok(())
 }
@@ -154,6 +178,21 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Which formats support the operations beyond reading and the basic write
+verbs (`set`, `add`, `remove`, `move_to`, `swap`, transactions, batches,
+`save` and `create`, which every format supports):
+
+| Operation | Formats |
+|---|---|
+| Find and replace, template merge | DOC, DOCX, RTF, ODT, OTH, ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS |
+| Refresh | DOC, DOCX, ODT, OTH, ODM, PPTX, ODP, XLS, XLSX, XLSB |
+| CSV/TSV import | XLS, XLSX, XLSB, ODS |
+| Formula evaluation | XLS, XLSX, XLSB |
+| Dump as a batch | DOC, DOCX, RTF, ODT, PPTX, XLS, XLSX, XLSB, ODS |
+| Raw part reads | DOCX, PPTX, XLSX, XLSB, packaged OpenDocument |
+| Raw part writes (`raw_set`, `add_part`) | DOCX, PPTX, XLSX, XLSB |
+| Package validation | every format except Pages, Keynote and Numbers |
+
 `Capabilities::of(format)` describes a format; `file.capabilities()` also
 reflects the open handle's state, such as a locked or signed file.
 
@@ -162,11 +201,11 @@ reflects the open handle's state, such as a locked or signed file.
 Each `File` variant carries the handle of its format, with reads that only
 that format has:
 
-```rust no_run
+```rust
 use litchi::File;
 
 fn main() -> litchi::Result<()> {
-    match litchi::open("deck.pptx")? {
+    match litchi::open("../../test-data/ooxml/pptx/SmartArt.pptx")? {
         File::Pptx(pptx) => println!("slide size: {:?} EMU", pptx.slide_size()?),
         other => println!("{:?}", other.format()),
     }
@@ -182,11 +221,11 @@ They report their own error types.
 
 With the `markdown` feature, documents and presentations convert to Markdown:
 
-```rust no_run
+```rust
 use litchi::markdown::ToMarkdown;
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     println!("{}", file.to_markdown()?);
     Ok(())
 }

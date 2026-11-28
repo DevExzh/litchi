@@ -1,7 +1,8 @@
 # Command line
 
 The `litchi` binary (package `litchi-cli`) runs the unified operations on
-files from the shell. It opens every supported format. Its verbs, argument
+files from the shell. It opens every supported format the way `litchi::open`
+does, including [the effects of the file name](guide/reading.md#what-the-file-name-changes). Its verbs, argument
 order and option names follow OfficeCLI, so OfficeCLI scripts run with
 `officecli` replaced by `litchi`.
 

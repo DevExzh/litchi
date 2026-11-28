@@ -27,14 +27,15 @@ discovery need.
 
 ## Open a file
 
-`litchi::open` detects the format from the file's content, not its
-extension, and returns a `File`. Reads that every format shares are methods
+`litchi::open` detects the format from the file's content and returns a
+`File`; [the file name only matters in a few
+cases](guide/reading.md#what-the-file-name-changes). Reads that every format shares are methods
 on `File`; reads that belong to one family of formats go through a view:
 `document()`, `presentation()` or `workbook()`.
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?; // or .doc, .rtf, .odt
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     println!("format: {:?}, family: {:?}", file.format(), file.family());
     println!("{}", file.text()?);
 
@@ -51,16 +52,16 @@ fn main() -> litchi::Result<()> {
 
 Presentations and workbooks work the same way:
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let deck = litchi::open("slides.pptx")?; // or .ppt, .odp
+    let deck = litchi::open("../../test-data/ooxml/pptx/SmartArt.pptx")?;
     let presentation = deck.presentation()?;
     println!("{} slides", presentation.slide_count()?);
     for slide in presentation.slides()? {
         println!("{}", slide.text()?);
     }
 
-    let book = litchi::open("budget.xlsx")?; // or .xls, .xlsb, .ods
+    let book = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
     println!("sheets: {:?}", book.workbook()?.worksheet_names()?);
     Ok(())
 }
@@ -71,14 +72,14 @@ fn main() -> litchi::Result<()> {
 A `File` never changes. Every write returns a new `File`, and saving
 publishes it atomically.
 
-```rust no_run
+```rust
 use litchi::{NewNode, props};
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
     let file = file.set("/body/p[1]", props! { "text" => "Revised text" })?;
     let added = file.add("/body", NewNode::new("paragraph").prop("text", "Appendix"))?;
-    added.file.save_as("report-revised.docx")?;
+    added.file.save_as(std::env::temp_dir().join("report-revised.docx"))?;
     Ok(())
 }
 ```

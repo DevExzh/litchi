@@ -12,7 +12,12 @@ litchi = { version = "0", features = ["docx", "xlsx", "markdown"] }
 ## Formats
 
 Each format feature makes `litchi::open` and `litchi::create` handle that
-format and exposes its format module (`litchi::docx`, `litchi::xlsx`, ...).
+format. Most also expose the format crate as a module: `litchi::doc`,
+`litchi::docx`, `litchi::ppt`, `litchi::pptx`, `litchi::xls`, `litchi::xlsx`,
+`litchi::xlsb`, `litchi::rtf`, `litchi::odt`, `litchi::ods`, `litchi::odp`,
+`litchi::pages`, `litchi::keynote` and `litchi::numbers`. `oth`, `odm`,
+`odg`, `odc`, `odi`, `odb` and `odf-formula` have no module of their own;
+use them through `litchi::open`.
 
 | Feature | Format |
 |---|---|

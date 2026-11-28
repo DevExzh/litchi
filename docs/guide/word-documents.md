@@ -8,9 +8,9 @@ files are covered in [Apple iWork](iwork.md).
 `document()` returns paragraphs, tables, or both in body order through
 `elements()`. Runs carry their direct formatting.
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     let document = file.document()?;
 
     for paragraph in document.paragraphs()? {

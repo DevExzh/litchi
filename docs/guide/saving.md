@@ -19,27 +19,34 @@ formats: `save_as` refuses a destination whose extension names another
 format. An Apple iWork package opened from a directory is written back as a
 directory.
 
-```rust no_run
+```rust
 use std::path::Path;
 
 use litchi::common::Durability;
 use litchi::{Overwrite, SaveOptions, SaveTo, props};
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
-    let file = file.set("/body/p[1]", props! { "text" => "Revised" })?;
+    let directory = std::env::temp_dir().join(format!("litchi-guide-{}", std::process::id()));
+    std::fs::create_dir_all(&directory)?;
+    let copy = directory.join("report.docx");
 
-    file.save()?; // back to report.docx
-    file.save_as("report-copy.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/documentProperties.docx")?;
+    file.save_as(&copy)?; // the origin stays the fixture
+
+    let file = litchi::open(&copy)?;
+    let file = file.set("/body/p[1]", props! { "text" => "Revised" })?;
+    file.save()?; // back to the copy it was opened from
 
     // Refuse to replace an existing file, and skip the directory sync.
     let options = SaveOptions::new()
         .overwrite(Overwrite::Refuse)
         .durability(Durability::FileOnly);
-    file.save_with(SaveTo::Path(Path::new("report-new.docx")), &options)?;
+    let refused = file.save_with(SaveTo::Path(Path::new(&copy)), &options).unwrap_err();
+    assert_eq!(refused.code(), litchi::Code::FileExists);
 
     let bytes = file.to_bytes()?;
     assert!(!bytes.is_empty());
+    std::fs::remove_dir_all(&directory)?;
     Ok(())
 }
 ```
@@ -51,9 +58,9 @@ than mixing old and new content.
 
 ## Creating
 
-`litchi::create(format)` starts a new, empty file. DOC, DOCX, PPT, PPTX, XLS,
-XLSX, XLSB, RTF, ODT, ODS and ODP can be created; other formats refuse with
-`unsupported_capability`. `litchi::create_with` takes `CreateOptions`: a
+`litchi::create(format)` starts a new, empty file in any of the 21 formats,
+when that format's cargo feature is enabled (otherwise it fails with
+`unsupported_format` and names the feature). `litchi::create_with` takes `CreateOptions`: a
 template `Flavor`, the OOXML `Conformance` class, and initial metadata. A
 format that cannot honor an option refuses it rather than ignoring it.
 

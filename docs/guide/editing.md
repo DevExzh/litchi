@@ -132,16 +132,17 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`File::dump` writes a document out as such a batch: replaying it onto
+`File::dump` (DOC, DOCX, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes a
+document out as such a batch: replaying it onto
 `litchi::create(format)` rebuilds the body, sheets or slides. Content the
 write verbs cannot rebuild is listed in the dump's warnings, never dropped
 silently.
 
-```rust no_run
+```rust
 use litchi::{BatchMode, FileFormat};
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("report.docx")?;
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     let dump = file.dump()?;
     let copy = litchi::create(FileFormat::Docx)?.batch(dump.items().iter().cloned(), BatchMode::Atomic)?;
     assert_eq!(copy.file().text()?, file.text()?);
@@ -152,7 +153,8 @@ fn main() -> litchi::Result<()> {
 ## Template merge
 
 `File::merge` fills `{{key}}` placeholders, and Word merge fields, from one
-record. The template is unchanged.
+record; the template is unchanged. It works on DOC, DOCX, RTF, ODT, OTH, ODM,
+PPT, PPTX, ODP, XLS, XLSX, XLSB and ODS.
 
 ```rust
 use litchi::merge::{Options, Record};
@@ -173,7 +175,8 @@ fn main() -> litchi::Result<()> {
 ## Refreshing derived content
 
 `File::refresh` recomputes derived results: tables of contents and fields in
-word-processing documents, slide numbers and dates in presentations, and
-cached formula results in workbooks (with the `eval` feature). Litchi never
+DOC, DOCX, ODT, OTH and ODM documents, slide numbers and dates in PPTX and
+ODP presentations, and cached formula results in XLS, XLSX and XLSB workbooks
+(with the `eval` feature). Litchi never
 reads the system clock: date and time fields change only when the options
 supply a clock.

@@ -3,7 +3,10 @@
 Task-oriented documentation for the `litchi` crate. Unless a page says
 otherwise, its examples use the unified API (`litchi::open`,
 `litchi::create` and `litchi::File`) and need the cargo feature of each
-format they open; see [Cargo features](../features.md).
+format they open; see [Cargo features](../features.md). Examples that open a
+file use small fixtures from the repository's `test-data/` directory, with
+paths relative to `crates/litchi`, so they run as written there; use your own
+paths instead.
 
 ## Working with files
 

@@ -32,11 +32,11 @@ fn main() -> litchi::Result<()> {
 and the formula evaluator, work on XLS, XLSX, XLSB and ODS alike. The traits report
 boxed errors.
 
-```rust no_run
+```rust
 use litchi::sheet::{WorkbookTrait, Worksheet as _};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let file = litchi::open("budget.xlsx")?;
+    let file = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
     let workbook = file.workbook()?;
     println!("{} sheets: {:?}", workbook.worksheet_count()?, workbook.worksheet_names()?);
 
@@ -54,12 +54,12 @@ case-insensitively, as in Excel; positions are zero-based. A1 references are
 one-based; raw `(row, column)` tuples are zero-based, and raw range bounds
 are half-open.
 
-```rust no_run
+```rust
 use litchi::File;
 use litchi::format::xlsx::SelectedCellView;
 
 fn main() -> litchi::Result<()> {
-    let File::Xlsx(workbook) = litchi::open("budget.xlsx")? else {
+    let File::Xlsx(workbook) = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")? else {
         return Ok(());
     };
     let Some(sheet) = workbook.sheet("data")? else {

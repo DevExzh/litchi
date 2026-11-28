@@ -18,14 +18,16 @@ Each OpenDocument format has its own cargo feature (see
 
 Every OpenDocument format supports `text()`, `metadata()`, paths, queries,
 views and the write verbs; `capabilities()` lists what each can edit. The flat
-single-XML text and drawing forms (`.fodt`, `.fodg`) open as well and are
-saved back in their flat form.
+single-XML forms open as well: `.fodt` and `.fott` text, `.fods`
+spreadsheets, `.fodg` drawings (text edits only) and `.fodp` presentations
+(read-only). Edited flat files are saved back in their flat form; the
+[feature matrices](../FEATURE_MATRIX.md) list which edits each supports.
 
-```rust no_run
+```rust
 use litchi::view::Mode;
 
 fn main() -> litchi::Result<()> {
-    let drawing = litchi::open("diagram.odg")?;
+    let drawing = litchi::open("../../test-data/libreoffice-core/desktop/qa/data/3page.odg")?;
     println!("{}", drawing.view(Mode::Outline)?);
     for page in drawing.query("page")? {
         println!("{}", page?.path());

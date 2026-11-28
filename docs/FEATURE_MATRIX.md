@@ -17,7 +17,7 @@ Every format below also reads and writes through the unified `litchi::File` API.
 | `litchi-pages` | Apple Pages (`.pages`) | [Pages](../crates/litchi-pages/docs/FEATURE_MATRIX.md) |
 | `litchi-keynote` | Apple Keynote (`.key`) | [Keynote](../crates/litchi-keynote/docs/FEATURE_MATRIX.md) |
 | `litchi-numbers` | Apple Numbers (`.numbers`) | [Numbers](../crates/litchi-numbers/docs/FEATURE_MATRIX.md) |
-| `litchi-odt` | OpenDocument text (`.odt`, `.ott`, `.fodt`) | [OpenDocument text](../crates/litchi-odt/docs/FEATURE_MATRIX.md) |
+| `litchi-odt` | OpenDocument text (`.odt`, `.ott`, `.fodt`, `.fott`) | [OpenDocument text](../crates/litchi-odt/docs/FEATURE_MATRIX.md) |
 | `litchi-ods` | OpenDocument spreadsheet (`.ods`, `.ots`, `.fods`) | [OpenDocument spreadsheet](../crates/litchi-ods/docs/FEATURE_MATRIX.md) |
 | `litchi-odp` | OpenDocument presentation (`.odp`) | [OpenDocument presentation](../crates/litchi-odp/docs/FEATURE_MATRIX.md) |
 | `litchi-odg` | OpenDocument drawing (`.odg`, `.fodg`) | [OpenDocument drawing](../crates/litchi-odg/docs/FEATURE_MATRIX.md) |

@@ -5,9 +5,9 @@ are covered in [Apple iWork](iwork.md).
 
 ## The presentation view
 
-```rust no_run
+```rust
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("deck.pptx")?;
+    let file = litchi::open("../../test-data/ooxml/pptx/SmartArt.pptx")?;
     let presentation = file.presentation()?;
     println!("{} slides", presentation.slide_count()?);
     for slide in presentation.slides()? {
@@ -49,21 +49,19 @@ fn main() -> litchi::Result<()> {
 ```
 
 Coverage of slide and shape edits differs by format; `capabilities()` lists
-what each supports. For example, legacy PPT files support setting the text
-and geometry of top-level shapes, hiding slides, and moving and removing
-slides:
+what each supports. A transaction over a legacy PPT file:
 
-```rust no_run
+```rust
 use litchi::{Placement, props};
 
 fn main() -> litchi::Result<()> {
-    let source = litchi::open("slides.ppt")?;
+    let source = litchi::open("../../test-data/ole/ppt/SampleShow.ppt")?;
     let commit = source.edit(|edit| {
         edit.set("/slide[1]/shape[1]", props! { "text" => "Updated title" })?;
         edit.move_to("/slide[1]", Placement::End)?;
         edit.remove("/slide[1]")
     })?;
-    commit.file().save_as("revised.ppt")?;
+    commit.file().save_as(std::env::temp_dir().join("revised.ppt"))?;
     Ok(())
 }
 ```
@@ -73,11 +71,11 @@ fn main() -> litchi::Result<()> {
 The PPTX handle reports the slide size in EMU (914,400 per inch) and the
 slide catalog:
 
-```rust no_run
+```rust
 use litchi::File;
 
 fn main() -> litchi::Result<()> {
-    if let File::Pptx(pptx) = litchi::open("deck.pptx")? {
+    if let File::Pptx(pptx) = litchi::open("../../test-data/ooxml/pptx/SmartArt.pptx")? {
         let (width, height) = pptx.slide_size()?;
         println!("{width} x {height} EMU, {} slides", pptx.slide_catalog()?.len());
     }

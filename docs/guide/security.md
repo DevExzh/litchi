@@ -24,7 +24,9 @@ error value without one.
 
 ## Bounded reading
 
-Formats are detected from the content, never from the file name. Every
+Formats are detected from the content; a file name can make `open` refuse
+an input, never read it as another format (see
+[What the file name changes](reading.md#what-the-file-name-changes)). Every
 reader has finite ceilings on input size, decompressed size, archive
 members, XML nesting depth, record counts and similar resources, so a
 malicious file fails with `limit_exceeded` rather than exhausting memory or
@@ -45,11 +47,11 @@ consumes the handle with the password. Passwords never pass through
 `OpenOptions`. The `Password` type is not `Clone`, prints as
 `Password([REDACTED])` and clears its memory when dropped.
 
-```rust no_run
+```rust
 use litchi::{File, Password};
 
 fn main() -> litchi::Result<()> {
-    let file = match litchi::open("protected.docx")? {
+    let file = match litchi::open("../../test-data/poi/test-data/document/password_password_cryptoapi.doc")? {
         File::Locked(locked) => {
             println!("{:?} encrypted with {:?}", locked.format(), locked.encryption());
             // A wrong password fails with `invalid_argument`.
@@ -73,11 +75,11 @@ any other file; nothing is verified when it opens. So that no edit can strip
 a signature silently, editing a signed file requires removing the signature
 explicitly first with `Signed::unsign`.
 
-```rust no_run
+```rust
 use litchi::File;
 
 fn main() -> litchi::Result<()> {
-    let file = litchi::open("contract.docx")?;
+    let file = litchi::open("../../test-data/poi/test-data/xmldsign/hello-world-signed.docx")?;
     println!("{}", file.text()?); // reads the signed content
     if let File::Signed(signed) = file {
         println!("signature in the {:?} container", signed.origin());
