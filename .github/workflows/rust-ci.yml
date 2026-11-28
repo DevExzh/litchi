@@ -191,6 +191,11 @@ jobs:
       - name: Verify native Microsoft Office fixture integrity and inventory
         run: python3 -m unittest tools.test_native_office_corpus
 
+      - name: Test the crates.io publication planner
+        run: |
+          python3 -m unittest tools.test_publish_crates
+          python3 tools/publish_crates.py order
+
   # The release gate runs one package root at a time per job, each with its
   # own runner and target directory; no gate job depends on another. Every
   # gate invocation passes --jobs 4 and test modes pass --test-threads 4, the
