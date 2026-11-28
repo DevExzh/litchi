@@ -128,6 +128,26 @@ fn element_aliases_resolve_to_the_canonical_registry_row() {
     }
 }
 
+#[test]
+fn corrected_registry_entries_keep_their_typed_aliases_and_operations() {
+    use litchi_ops::capabilities::Capabilities;
+
+    if cfg!(feature = "pptx") {
+        let capabilities = Capabilities::of(FileFormat::Pptx);
+        let textbox = capabilities
+            .element_named("textbox")
+            .expect("PPTX textbox alias");
+        assert!(textbox.operations().add);
+        let theme = capabilities
+            .element_named("theme")
+            .expect("PPTX theme element");
+        let heading_font = theme
+            .property(litchi_ops::Key::wire("headingFont"))
+            .expect("headingFont property");
+        assert!(heading_font.set() || heading_font.add());
+    }
+}
+
 /// Every format this build enables.
 fn enabled_formats() -> impl Iterator<Item = FileFormat> {
     [
