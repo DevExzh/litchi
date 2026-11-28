@@ -1,42 +1,18 @@
-# `litchi-numbers-wire` fuzzing
+# litchi-numbers-wire fuzzing
 
-This is a standalone [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz)
-workspace for the borrowed legacy Numbers pre-BNC cell view. The target checks
-that parsing never changes the caller-owned bytes, that every returned slice is
-source-backed, and that known scalar and identifier fields retain their typed
-meaning across versions zero through four. It also exercises truncation,
-unsupported versions, unknown flags, opaque tails, and non-finite scalar
-rejection.
+This cargo-fuzz package covers the borrowed Numbers cell wire views; it
+depends only on `litchi-numbers-wire` and `libfuzzer-sys`.
 
-The target has only two dependencies: `libfuzzer-sys` and the path dependency
-on `litchi-numbers-wire`. It intentionally does not depend on the package or
-editor crates, so malformed wire input cannot accidentally enter a higher
-level compatibility path.
+| Target | Input | Seeds |
+| --- | --- | --- |
+| `pre_bnc_cell` | Bytes as one legacy pre-BNC cell (versions 0 to 4): source-backed slices, typed scalar fields, truncation, unknown flags and non-finite scalars. | `corpus/pre_bnc_cell/` (hand-written hex recipes) |
+| `table_cells` | Bytes as a table-cell tile, plus a built-in valid BNC row so row-span iteration and value classification stay reachable. | none |
 
-Install `cargo-fuzz` and a nightly toolchain, then run it from the repository root.
-The command copies the small checked-in seed corpus into an owned temporary
-corpus and removes that temporary directory when the run finishes, while also
-keeping generated build and artifact output out of the repository tree:
+Run from this directory, with a scratch copy of the seeds and build output
+outside the checkout:
 
 ```sh
-cd crates/litchi-numbers-wire/fuzz
-fuzz_root="$(mktemp -d "${TMPDIR:-/tmp}/litchi-numbers-wire-fuzz.XXXXXX")"
-mkdir -p "$fuzz_root/corpus" "$fuzz_root/artifacts"
-cp -R corpus/pre_bnc_cell/. "$fuzz_root/corpus/"
-
-CARGO_TARGET_DIR="$fuzz_root/target" cargo +nightly fuzz run \
-  pre_bnc_cell "$fuzz_root/corpus" -- \
-  -artifact_prefix="$fuzz_root/artifacts/" \
-  -max_len=65536 -timeout=10 -rss_limit_mb=2048
-fuzz_status=$?
-rm -r "$fuzz_root"
-exit "$fuzz_status"
-```
-
-Useful preflight commands are:
-
-```sh
-cargo metadata --manifest-path crates/litchi-numbers-wire/fuzz/Cargo.toml --no-deps --format-version 1
-cd crates/litchi-numbers-wire/fuzz
-cargo +nightly fuzz list
+cp -R corpus/pre_bnc_cell/. "$scratch/corpus/"
+CARGO_TARGET_DIR="$scratch/target" cargo +nightly fuzz run pre_bnc_cell "$scratch/corpus" -- \
+  -artifact_prefix="$scratch/artifacts/" -max_len=65536 -timeout=10 -rss_limit_mb=2048
 ```
