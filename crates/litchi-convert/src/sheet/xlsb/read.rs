@@ -113,11 +113,21 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 indent: alignment.indent,
                 reading_order: alignment.text_direction,
             });
+        // A format code equal to a built-in one keeps the built-in id.
+        let number_format = u16::try_from(xf.num_fmt_id).unwrap_or(0);
+        let number_format = styles
+            .num_fmts
+            .get(&xf.num_fmt_id)
+            .filter(|_| !crate::sheet::numfmt::is_builtin_id(number_format))
+            .and_then(|code| {
+                (0..50).find(|id| crate::sheet::numfmt::builtin(*id) == Some(code.as_str()))
+            })
+            .unwrap_or(number_format);
         let model = Xf {
             font: xf
                 .font_id
                 .min(u32::try_from(workbook.styles.fonts.len() - 1).unwrap_or(0)),
-            number_format: u16::try_from(xf.num_fmt_id).unwrap_or(0),
+            number_format,
             fill: intern(&mut workbook.styles.fills, fill),
             border: intern(&mut workbook.styles.borders, border),
             alignment,
@@ -315,6 +325,38 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             if info != RowInfo::default() {
                 sheet.rows.insert(row.row, info);
             }
+        }
+        for link in worksheet.hyperlinks() {
+            sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
+                range: Range::new(link.row_first, link.col_first, link.row_last, link.col_last),
+                target: link.target.clone(),
+                location: link.location.clone(),
+                display: link.display.clone(),
+                tooltip: link.tooltip.clone(),
+            });
+        }
+        for comment in worksheet.comments() {
+            sheet.comments.push(crate::sheet::model::Comment {
+                row: comment.row,
+                column: comment.col,
+                author: comment.author.clone(),
+                text: comment.text.clone(),
+                visible: false,
+            });
+        }
+        let location = Location::Sheet { sheet: index };
+        if !worksheet.data_validations().is_empty() {
+            recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
+        }
+        if !worksheet.conditional_formattings().is_empty() {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::NotYetSupported,
+            )?;
+        }
+        if worksheet.auto_filter().is_some() {
+            recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
         }
         if let Some(view) = worksheet.views().first() {
             sheet.view = crate::sheet::xlsx::read::read_view(view);

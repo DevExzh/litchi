@@ -36,9 +36,14 @@ const MAX_SHEET_NAME: usize = 31;
 /// The largest record payload.
 const MAX_RECORD: usize = 8_224;
 
-/// Writes `workbook` as XLS compound-file bytes.
-pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Vec<u8>> {
+/// Writes `workbook` as XLS compound-file bytes, with the sheet features
+/// to apply through the `litchi-xls` feature edit.
+pub(crate) fn write(
+    workbook: &Workbook,
+    recorder: &mut Recorder<'_>,
+) -> Result<(Vec<u8>, Vec<SheetFeatures>)> {
     let mut writer = Writer::new(workbook, recorder)?;
+    let features = writer.features()?;
     let stream = writer.workbook_stream()?;
     let mut ole = litchi_cfb::writer::OleWriter::new();
     let write_error = |error| Error::write(FileFormat::Xls, LeafError::Cfb(error));
@@ -60,7 +65,127 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     }
     let mut output = std::io::Cursor::new(Vec::new());
     ole.write_to(&mut output).map_err(write_error)?;
-    Ok(output.into_inner())
+    Ok((output.into_inner(), features))
+}
+
+/// The encoded validations and conditional formats of one sheet.
+#[derive(Default)]
+pub(crate) struct SheetFeatures {
+    validations: Vec<(usize, litchi_xls::sheet_features::edit::Validation)>,
+    formats: Vec<(usize, litchi_xls::sheet_features::edit::Format)>,
+}
+
+fn area(range: &Range) -> litchi_xls::sheet_features::Area {
+    litchi_xls::sheet_features::Area {
+        first_row: u16_of(range.first_row.min(MAX_ROW) as usize),
+        last_row: u16_of(range.last_row.min(MAX_ROW) as usize),
+        first_column: u16_of(range.first_column.min(MAX_COLUMN) as usize),
+        last_column: u16_of(range.last_column.min(MAX_COLUMN) as usize),
+    }
+}
+
+/// Applies notes, hyperlinks, validations, conditional formats and the
+/// auto filter of `workbook` to the written `package`; an item the edit
+/// refuses is reported and left out.
+pub(crate) fn apply_features(
+    package: litchi_xls::Package,
+    workbook: &Workbook,
+    features: Vec<SheetFeatures>,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_xls::Package> {
+    let has_any = workbook.sheets.iter().any(|sheet| {
+        !sheet.comments.is_empty() || !sheet.hyperlinks.is_empty() || sheet.autofilter.is_some()
+    }) || features
+        .iter()
+        .any(|sheet| !sheet.validations.is_empty() || !sheet.formats.is_empty());
+    if !has_any {
+        return Ok(package);
+    }
+    let Ok(mut edit) = package.edit_sheet_features() else {
+        recorder.dropped(Category::Other, Location::Document, Reason::NotYetSupported)?;
+        return Ok(package);
+    };
+    for (index, sheet) in workbook.sheets.iter().enumerate() {
+        let location = Location::Sheet { sheet: index };
+        for comment in &sheet.comments {
+            let placed = u16::try_from(comment.row)
+                .ok()
+                .zip(u16::try_from(comment.column).ok())
+                .is_some_and(|(row, column)| {
+                    let author: String = comment.author.chars().take(54).collect();
+                    edit.add_note(index, row, column, &author, &comment.text)
+                        .is_ok()
+                });
+            if placed {
+                recorder.converted(Category::Comments, 1);
+            } else {
+                recorder.dropped(
+                    Category::Comments,
+                    Location::Cell {
+                        sheet: index,
+                        row: comment.row,
+                        column: comment.column,
+                    },
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
+        for link in &sheet.hyperlinks {
+            let spec = litchi_xls::sheet_features::edit::Hyperlink {
+                area: area(&link.range),
+                url: link.target.clone(),
+                location: link.location.clone(),
+                display: link.display.clone(),
+                tooltip: link.tooltip.clone(),
+            };
+            if link.range.first_row <= MAX_ROW
+                && link.range.first_column <= MAX_COLUMN
+                && edit.add_hyperlink(index, &spec).is_ok()
+            {
+                recorder.converted(Category::Hyperlinks, 1);
+            } else {
+                recorder.dropped(Category::Hyperlinks, location, Reason::NotRepresentable)?;
+            }
+        }
+        if let Some(sheet_features) = features.get(index) {
+            for (_, spec) in &sheet_features.validations {
+                if edit.add_validation(index, spec).is_ok() {
+                    recorder.converted(Category::DataValidation, 1);
+                } else {
+                    recorder.dropped(
+                        Category::DataValidation,
+                        location,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+            }
+            for (_, format) in &sheet_features.formats {
+                if edit.add_format(index, format).is_ok() {
+                    recorder.converted(Category::ConditionalFormatting, 1);
+                } else {
+                    recorder.dropped(
+                        Category::ConditionalFormatting,
+                        location,
+                        Reason::NotRepresentable,
+                    )?;
+                }
+            }
+        }
+        if let Some(range) = &sheet.autofilter
+            && edit.set_auto_filter(index, Some(area(range))).is_err()
+        {
+            recorder.dropped(Category::AutoFilters, location, Reason::NotRepresentable)?;
+        }
+    }
+    match edit.commit() {
+        Ok(commit) => Ok(commit.into_package()),
+        Err(_) => Err(Error::write(
+            FileFormat::Xls,
+            LeafError::Core(litchi_core::Error::from(std::io::Error::other(
+                "the sheet feature edit refused the converted workbook",
+            ))),
+        )),
+    }
 }
 
 /// Appends BIFF8 records.
@@ -638,6 +763,171 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             self.formulas.push(encoded);
         }
         Ok(())
+    }
+
+    /// Encodes the validations and conditional formats of every sheet.
+    fn features(&mut self) -> Result<Vec<SheetFeatures>> {
+        use crate::sheet::model::{CfRule, DvKind};
+        use litchi_xls::sheet_features::edit::{Format, FormatRule, Validation};
+        let workbook = self.workbook;
+        let mut out = Vec::new();
+        for (index, sheet) in workbook.sheets.iter().enumerate() {
+            let mut features = SheetFeatures::default();
+            self.links.current_sheet = Some(index);
+            let location = Location::Sheet { sheet: index };
+            for (position, validation) in sheet.validations.iter().enumerate() {
+                let list = validation.kind == DvKind::List
+                    && matches!(validation.formula1, Some(Expr::Text(_)));
+                let root = if validation.kind == DvKind::List {
+                    Root::Name
+                } else {
+                    Root::Cell
+                };
+                let encode = |links: &mut Links<'_>,
+                              formula: &Option<Expr>|
+                 -> std::result::Result<Vec<u8>, EncodeError> {
+                    match formula {
+                        None => Ok(Vec::new()),
+                        Some(Expr::Text(items)) if list => {
+                            let joined = items.replace(',', "\0");
+                            biff8::encode(&Expr::Text(joined), Root::Cell, links)
+                                .map(|encoded| encoded.rgce)
+                        },
+                        Some(formula) => biff8::encode(formula, root, links).and_then(|encoded| {
+                            if encoded.extra.is_empty() {
+                                Ok(encoded.rgce)
+                            } else {
+                                Err(EncodeError::Reference)
+                            }
+                        }),
+                    }
+                };
+                let formulas = encode(&mut self.links, &validation.formula1).and_then(|first| {
+                    encode(&mut self.links, &validation.formula2).map(|second| (first, second))
+                });
+                let Ok((formula1, formula2)) = formulas else {
+                    self.recorder.dropped(
+                        Category::DataValidation,
+                        location,
+                        Reason::FormulaNotTranslatable,
+                    )?;
+                    continue;
+                };
+                features.validations.push((
+                    position,
+                    Validation {
+                        ranges: validation.ranges.iter().map(area).collect(),
+                        kind: validation.kind.code(),
+                        operator: validation.operator.code(),
+                        error_style: validation.error_style,
+                        formula1,
+                        formula2,
+                        list,
+                        allow_blank: validation.allow_blank,
+                        suppress_dropdown: !validation.show_dropdown,
+                        show_input: validation.show_input,
+                        show_error: validation.show_error,
+                        prompt_title: validation.prompt_title.clone(),
+                        prompt: validation.prompt.clone(),
+                        error_title: validation.error_title.clone(),
+                        error: validation.error.clone(),
+                    },
+                ));
+            }
+            for (position, format) in sheet.conditional_formats.iter().enumerate() {
+                let encode = |links: &mut Links<'_>, formula: &Expr| {
+                    biff8::encode(formula, Root::Cell, links).and_then(|encoded| {
+                        if encoded.extra.is_empty() {
+                            Ok(encoded.rgce)
+                        } else {
+                            Err(EncodeError::Reference)
+                        }
+                    })
+                };
+                let rule = match &format.rule {
+                    CfRule::CellIs { operator, formulas } => {
+                        let first = formulas
+                            .first()
+                            .map(|formula| encode(&mut self.links, formula))
+                            .transpose();
+                        let second = formulas
+                            .get(1)
+                            .map(|formula| encode(&mut self.links, formula))
+                            .transpose();
+                        match (first, second) {
+                            (Ok(first), Ok(second)) => Some(FormatRule::CellIs {
+                                operator: operator.code() + 1,
+                                formulas: [first.unwrap_or_default(), second.unwrap_or_default()],
+                            }),
+                            _ => None,
+                        }
+                    },
+                    CfRule::Expression(formula) => encode(&mut self.links, formula)
+                        .ok()
+                        .map(FormatRule::Expression),
+                    CfRule::Top { top, percent, rank } => Some(FormatRule::TopN {
+                        top: *top,
+                        percent: *percent,
+                        rank: *rank,
+                    }),
+                };
+                let Some(rule) = rule else {
+                    self.recorder.dropped(
+                        Category::ConditionalFormatting,
+                        location,
+                        Reason::FormulaNotTranslatable,
+                    )?;
+                    continue;
+                };
+                let style = self.dxf_style(&format.style)?;
+                features.formats.push((
+                    position,
+                    Format {
+                        ranges: format.ranges.iter().map(area).collect(),
+                        rule,
+                        style,
+                        stop_if_true: format.stop_if_true,
+                    },
+                ));
+            }
+            out.push(features);
+        }
+        Ok(out)
+    }
+
+    fn dxf_style(
+        &mut self,
+        dxf: &crate::sheet::model::Dxf,
+    ) -> Result<litchi_xls::sheet_features::edit::Style> {
+        let mut style = litchi_xls::sheet_features::edit::Style::default();
+        style.bold = dxf.bold;
+        style.italic = dxf.italic;
+        style.strike = dxf.strike;
+        style.underline = dxf.underline.map(|underline| match underline {
+            crate::sheet::model::Underline::None => 0,
+            crate::sheet::model::Underline::Double
+            | crate::sheet::model::Underline::DoubleAccounting => 2,
+            _ => 1,
+        });
+        if let Some(color) = &dxf.font_color {
+            style.font_color = Some(self.color_index(color, 0x7FFF)?);
+        }
+        if let Some(fill) = &dxf.fill {
+            let color = if fill.pattern == crate::sheet::model::Pattern::Solid {
+                &fill.foreground
+            } else {
+                &fill.background
+            };
+            style.fill = u8::try_from(self.color_index(color, 0x41)?).ok();
+        }
+        if dxf.border.is_some() || dxf.number_format.is_some() {
+            self.recorder.degraded(
+                Category::ConditionalFormatting,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        }
+        Ok(style)
     }
 
     fn workbook_stream(&mut self) -> Result<Vec<u8>> {

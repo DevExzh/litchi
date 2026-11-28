@@ -792,6 +792,168 @@ pub(crate) struct PageSetup {
     pub(crate) column_breaks: Vec<u32>,
 }
 
+/// A comparison operator of data validation and conditional formatting,
+/// in the BIFF8 data-validation order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum CompareOp {
+    #[default]
+    Between,
+    NotBetween,
+    Equal,
+    NotEqual,
+    Greater,
+    Less,
+    GreaterOrEqual,
+    LessOrEqual,
+}
+
+impl CompareOp {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Between,
+        Self::NotBetween,
+        Self::Equal,
+        Self::NotEqual,
+        Self::Greater,
+        Self::Less,
+        Self::GreaterOrEqual,
+        Self::LessOrEqual,
+    ];
+
+    /// The BIFF8 data-validation code (conditional formats add one).
+    pub(crate) fn code(self) -> u8 {
+        Self::ALL
+            .iter()
+            .position(|op| *op == self)
+            .and_then(|index| u8::try_from(index).ok())
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn from_code(code: u8) -> Self {
+        Self::ALL
+            .get(usize::from(code))
+            .copied()
+            .unwrap_or(Self::Between)
+    }
+
+    pub(crate) const fn xml(self) -> &'static str {
+        match self {
+            Self::Between => "between",
+            Self::NotBetween => "notBetween",
+            Self::Equal => "equal",
+            Self::NotEqual => "notEqual",
+            Self::Greater => "greaterThan",
+            Self::Less => "lessThan",
+            Self::GreaterOrEqual => "greaterThanOrEqual",
+            Self::LessOrEqual => "lessThanOrEqual",
+        }
+    }
+
+    pub(crate) fn from_xml(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.xml() == text)
+    }
+}
+
+/// The kind of value a data validation admits, in BIFF8 and
+/// SpreadsheetML order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum DvKind {
+    #[default]
+    Any,
+    Whole,
+    Decimal,
+    List,
+    Date,
+    Time,
+    TextLength,
+    Custom,
+}
+
+impl DvKind {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Any,
+        Self::Whole,
+        Self::Decimal,
+        Self::List,
+        Self::Date,
+        Self::Time,
+        Self::TextLength,
+        Self::Custom,
+    ];
+
+    pub(crate) fn code(self) -> u8 {
+        Self::ALL
+            .iter()
+            .position(|kind| *kind == self)
+            .and_then(|index| u8::try_from(index).ok())
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn from_code(code: u8) -> Self {
+        Self::ALL
+            .get(usize::from(code))
+            .copied()
+            .unwrap_or(Self::Any)
+    }
+
+    pub(crate) const fn xml(self) -> &'static str {
+        match self {
+            Self::Any => "none",
+            Self::Whole => "whole",
+            Self::Decimal => "decimal",
+            Self::List => "list",
+            Self::Date => "date",
+            Self::Time => "time",
+            Self::TextLength => "textLength",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+/// A data validation.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Validation {
+    pub(crate) ranges: Vec<Range>,
+    pub(crate) kind: DvKind,
+    pub(crate) operator: CompareOp,
+    /// 0 stop, 1 warning, 2 information.
+    pub(crate) error_style: u8,
+    pub(crate) allow_blank: bool,
+    pub(crate) show_dropdown: bool,
+    pub(crate) show_input: bool,
+    pub(crate) show_error: bool,
+    pub(crate) prompt_title: Option<String>,
+    pub(crate) prompt: Option<String>,
+    pub(crate) error_title: Option<String>,
+    pub(crate) error: Option<String>,
+    /// For an explicit list, a text constant with comma-separated items.
+    pub(crate) formula1: Option<Expr>,
+    pub(crate) formula2: Option<Expr>,
+}
+
+/// The test of a conditional-format rule.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum CfRule {
+    CellIs {
+        operator: CompareOp,
+        formulas: Vec<Expr>,
+    },
+    Expression(Expr),
+    Top {
+        top: bool,
+        percent: bool,
+        rank: u16,
+    },
+}
+
+/// A conditional-format rule over its ranges.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConditionalFormat {
+    pub(crate) ranges: Vec<Range>,
+    pub(crate) rule: CfRule,
+    pub(crate) style: Dxf,
+    pub(crate) stop_if_true: bool,
+}
+
 /// Sheet protection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct SheetProtection {
@@ -825,6 +987,8 @@ pub(crate) struct Sheet {
     pub(crate) page_setup: PageSetup,
     pub(crate) protection: SheetProtection,
     pub(crate) autofilter: Option<Range>,
+    pub(crate) validations: Vec<Validation>,
+    pub(crate) conditional_formats: Vec<ConditionalFormat>,
 }
 
 impl Sheet {

@@ -103,14 +103,16 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     read_names(reader, &context, &mut workbook, recorder)?;
     for (index, _) in tabs.iter().enumerate() {
         if let Ok(features) =
-            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::DRAWINGS)
-            && !features.drawings.is_empty()
+            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::ALL)
         {
-            recorder.dropped(
-                Category::Shapes,
-                Location::Sheet { sheet: index },
-                Reason::NotYetSupported,
-            )?;
+            if !features.drawings.is_empty() {
+                recorder.dropped(
+                    Category::Shapes,
+                    Location::Sheet { sheet: index },
+                    Reason::NotYetSupported,
+                )?;
+            }
+            read_features(features, index, &mut workbook.sheets[index], recorder)?;
         }
     }
     if let Ok(mut charts) = package.edit_charts()
@@ -846,56 +848,42 @@ fn read_sheet(
     if let Some(view) = worksheet.worksheet_view() {
         sheet.view = read_view(view);
     }
-    for link in worksheet.hyperlinks() {
-        let range = link.range();
-        let address = link.address().map(str::to_owned);
-        sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
-            range: Range::new(
-                u32::from(range.first_row()),
-                u32::from(range.first_column()),
-                u32::from(range.last_row()),
-                u32::from(range.last_column()),
-            ),
-            target: address.filter(|address| !address.is_empty()),
-            location: link.location().map(str::to_owned),
-            display: link.display_name().map(str::to_owned),
-            tooltip: link.tooltip().map(str::to_owned),
-        });
-    }
-    for comment in worksheet.comments() {
-        sheet.comments.push(crate::sheet::model::Comment {
-            row: u32::from(comment.row()),
-            column: u32::from(comment.column()),
-            author: comment.author().to_owned(),
-            text: comment.text().to_owned(),
-            visible: matches!(
-                comment.visibility(),
-                litchi_xls::comments::Visibility::Visible
-            ),
-        });
-    }
     let location = Location::Sheet { sheet: sheet_index };
-    if !worksheet.conditional_formattings().is_empty() {
-        recorder.dropped(
-            Category::ConditionalFormatting,
-            location,
-            Reason::NotYetSupported,
-        )?;
-    }
-    if !worksheet.data_validations().is_empty() {
-        recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
-    }
-    if worksheet.autofilter().is_some() {
-        recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
-    }
     if !worksheet.pivot_tables().is_empty() {
         recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
     }
     if !worksheet.list_objects().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    if worksheet.page_setup().is_some() {
-        recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
+    if let Some(setup) = worksheet.page_setup() {
+        let model = &mut sheet.page_setup;
+        let print = setup.print_setup();
+        model.paper_size = print.paper_size();
+        model.scale = print.scale_percent();
+        if model.fit_to_page {
+            model.fit_width = Some(print.fit_width_pages());
+            model.fit_height = Some(print.fit_height_pages());
+        }
+        model.landscape = print
+            .orientation()
+            .map(|orientation| matches!(orientation, litchi_xls::PrintOrientation::Landscape));
+        model.margins = Some([
+            setup.left_margin_inches().unwrap_or(0.75),
+            setup.right_margin_inches().unwrap_or(0.75),
+            setup.top_margin_inches().unwrap_or(1.0),
+            setup.bottom_margin_inches().unwrap_or(1.0),
+            print.header_margin_inches(),
+            print.footer_margin_inches(),
+        ]);
+        model.center_horizontally = setup.is_horizontally_centered();
+        model.center_vertically = setup.is_vertically_centered();
+        model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
+        model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
+        if setup.header_footer().is_some_and(|extra| {
+            !extra.even_header().is_empty() || !extra.first_header().is_empty()
+        }) {
+            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        }
     }
     let protection = worksheet.protection();
     sheet.protection.protected = protection.is_protected();
@@ -1102,5 +1090,171 @@ fn read_names(
         });
     }
     let _ = Function::Named(String::new());
+    Ok(())
+}
+
+fn area(area: &litchi_xls::sheet_features::Area) -> Range {
+    Range::new(
+        u32::from(area.first_row),
+        u32::from(area.first_column),
+        u32::from(area.last_row),
+        u32::from(area.last_column),
+    )
+}
+
+fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
+    text.and_then(|text| text::parse(text).ok())
+        .map(text::clean_rendered)
+}
+
+/// The notes, hyperlinks, data validations, conditional formats, filter
+/// and page breaks of one sheet.
+fn read_features(
+    features: litchi_xls::sheet_features::Features,
+    index: usize,
+    sheet: &mut Sheet,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Validation};
+    use litchi_xls::sheet_features::RuleType;
+    let location = Location::Sheet { sheet: index };
+    for note in features.notes {
+        sheet.comments.push(crate::sheet::model::Comment {
+            row: u32::from(note.row),
+            column: u32::from(note.column),
+            author: note.author,
+            text: note.text,
+            visible: note.visible,
+        });
+    }
+    for link in features.hyperlinks {
+        let range = link.range();
+        sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
+            range: Range::new(
+                u32::from(range.first_row()),
+                u32::from(range.first_column()),
+                u32::from(range.last_row()),
+                u32::from(range.last_column()),
+            ),
+            target: link
+                .address()
+                .map(str::to_owned)
+                .filter(|address| !address.is_empty()),
+            location: link.location().map(str::to_owned),
+            display: link.display_name().map(str::to_owned),
+            tooltip: link.tooltip().map(str::to_owned),
+        });
+    }
+    for validation in features.validations {
+        let formula1 = rendered(validation.formula1.as_deref());
+        if validation.formula1.is_some() && formula1.is_none() {
+            recorder.dropped(
+                Category::DataValidation,
+                location,
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
+        sheet.validations.push(Validation {
+            ranges: validation.ranges.iter().map(area).collect(),
+            kind: DvKind::from_code(validation.kind),
+            operator: CompareOp::from_code(validation.operator),
+            error_style: validation.error_style,
+            allow_blank: validation.allow_blank,
+            show_dropdown: !validation.suppress_dropdown,
+            show_input: validation.show_input,
+            show_error: validation.show_error,
+            prompt_title: validation.prompt_title,
+            prompt: validation.prompt,
+            error_title: validation.error_title,
+            error: validation.error,
+            formula1,
+            formula2: rendered(validation.formula2.as_deref()),
+        });
+    }
+    for format in features.formats {
+        let Some(rule) = format.rule else {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        };
+        let formulas: Vec<_> = rule
+            .formulas
+            .iter()
+            .filter_map(|text| rendered(Some(text)))
+            .collect();
+        let model = match rule.rule_type {
+            RuleType::CellIs if formulas.len() == rule.formulas.len() && !formulas.is_empty() => {
+                CfRule::CellIs {
+                    operator: CompareOp::from_code(rule.operator.unwrap_or(1).saturating_sub(1)),
+                    formulas,
+                }
+            },
+            RuleType::Expression if formulas.len() == 1 => CfRule::Expression(
+                formulas
+                    .into_iter()
+                    .next()
+                    .unwrap_or(crate::sheet::formula::Expr::Missing),
+            ),
+            RuleType::TopN => CfRule::Top {
+                top: !rule.bottom,
+                percent: rule.percent,
+                rank: rule.parameter,
+            },
+            _ => {
+                recorder.dropped(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+                continue;
+            },
+        };
+        let rgb = |value: u32| {
+            let [blue, green, red, _] = value.to_le_bytes();
+            Color::Rgb(RGBColor::new(red, green, blue))
+        };
+        let style = Dxf {
+            font_color: rule.style.font_color.map(rgb),
+            bold: rule.style.bold,
+            italic: rule.style.italic,
+            strike: rule.style.strike,
+            underline: rule.style.underline.map(|underline| match underline {
+                0 => Underline::None,
+                2 => Underline::Double,
+                _ => Underline::Single,
+            }),
+            fill: rule.style.fill.map(|color| Fill {
+                pattern: Pattern::Solid,
+                foreground: rgb(color),
+                background: rgb(color),
+                gradient: false,
+            }),
+            border: None,
+            number_format: None,
+        };
+        sheet.conditional_formats.push(ConditionalFormat {
+            ranges: format.ranges.iter().map(area).collect(),
+            rule: model,
+            style,
+            stop_if_true: rule.stop_if_true,
+        });
+    }
+    if let Some(filter) = features.auto_filter {
+        sheet.autofilter = filter.area.as_ref().map(area);
+    }
+    sheet.page_setup.row_breaks = features
+        .row_breaks
+        .iter()
+        .map(|brk| u32::from(brk.index))
+        .collect();
+    sheet.page_setup.column_breaks = features
+        .column_breaks
+        .iter()
+        .map(|brk| u32::from(brk.index))
+        .collect();
     Ok(())
 }

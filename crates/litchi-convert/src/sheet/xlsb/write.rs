@@ -378,6 +378,22 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         if !sheet.hyperlinks.is_empty() {
             recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
         }
+        if !sheet.validations.is_empty() {
+            recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
+        }
+        if !sheet.conditional_formats.is_empty() {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::NotYetSupported,
+            )?;
+        }
+        if sheet.autofilter.is_some() {
+            recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
+        }
+        if sheet.page_setup != crate::sheet::model::PageSetup::default() {
+            recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
+        }
         for comment in &sheet.comments {
             target.add_comment(litchi_xlsb::comments::Record::new(
                 comment.row,

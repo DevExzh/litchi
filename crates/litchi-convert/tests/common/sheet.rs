@@ -30,6 +30,11 @@ pub(crate) struct SheetSnap {
     pub(crate) visibility: &'static str,
     pub(crate) cells: BTreeMap<(u32, u32), CellSnap>,
     pub(crate) merges: BTreeSet<(u32, u32, u32, u32)>,
+    /// Non-default cell styles: number format, bold, italic, fill.
+    pub(crate) styles: BTreeMap<(u32, u32), String>,
+    /// Notes, hyperlinks, validations, conditional formats and the filter,
+    /// one normalized line each.
+    pub(crate) features: BTreeSet<String>,
 }
 
 /// The comparable content of a workbook.
@@ -101,6 +106,28 @@ impl Book {
                 if !sheet.cells.contains_key(key) {
                     out.push(format!("{name}!{}: only right {cell:?}", a1(*key)));
                 }
+            }
+            for (key, style) in &sheet.styles {
+                let other = twin.styles.get(key).map_or("default", String::as_str);
+                if other != style {
+                    out.push(format!("{name}!{}: style {style:?} != {other:?}", a1(*key)));
+                }
+            }
+            for (key, style) in &twin.styles {
+                if !sheet.styles.contains_key(key) {
+                    out.push(format!(
+                        "{name}!{}: style \"default\" != {style:?}",
+                        a1(*key)
+                    ));
+                }
+            }
+            for feature in sheet.features.symmetric_difference(&twin.features) {
+                let side = if sheet.features.contains(feature) {
+                    "left"
+                } else {
+                    "right"
+                };
+                out.push(format!("{name}: {feature} only {side}"));
             }
             for merge in sheet.merges.symmetric_difference(&twin.merges) {
                 let side = if sheet.merges.contains(merge) {
@@ -369,6 +396,28 @@ fn xls(bytes: &[u8]) -> Book {
                     .cells
                     .insert((cell.row(), cell.column()), CellSnap { value, formula });
             }
+            for cell in worksheet.stored_cells() {
+                if !sheet.cells.contains_key(&(cell.row(), cell.column())) {
+                    continue;
+                }
+                if let Some(xf) = reader.effective_extended_format(cell.xf_index()) {
+                    let id = xf.number_format_id();
+                    let code = reader
+                        .formatting()
+                        .number_format(id)
+                        .map(|format| format.code().to_owned());
+                    let font = reader.font(xf.font_index());
+                    let fill = !matches!(xf.fill().pattern(), litchi_xls::FillPattern::None);
+                    if let Some(signature) = style_signature(
+                        &format_key(u32::from(id), code.as_deref()),
+                        font.is_some_and(litchi_xls::Font::is_bold),
+                        font.is_some_and(litchi_xls::Font::is_italic),
+                        fill,
+                    ) {
+                        sheet.styles.insert((cell.row(), cell.column()), signature);
+                    }
+                }
+            }
             for merge in worksheet.merged_cells() {
                 sheet.merges.insert((
                     u32::from(merge.first_row),
@@ -377,6 +426,14 @@ fn xls(bytes: &[u8]) -> Book {
                     u32::from(merge.last_col),
                 ));
             }
+        }
+        xls_features(&package, book.sheets.len(), &mut sheet);
+        if let Some(worksheet) = tab
+            .parsed_worksheet_index()
+            .and_then(|index| reader.xls_worksheet(index).ok())
+            && let Some(setup) = worksheet.page_setup()
+        {
+            page_lines(Some(setup.header()), Some(setup.footer()), &mut sheet);
         }
         book.sheets.push(sheet);
     }
@@ -484,6 +541,29 @@ fn xlsx(bytes: &[u8]) -> Book {
                     _ => continue,
                 };
                 sheet.cells.insert(key, snap);
+                if let Ok(Some(style)) = worksheet.style(at)
+                    && let Ok(format) = style.format()
+                {
+                    let number = format.number_format();
+                    let id = litchi_xlsx::style::cell_format::raw::number_format_id(&number);
+                    let font = format.font();
+                    let fill = matches!(
+                        format.fill(),
+                        Some(litchi_xlsx::style::cell_format::Fill::Pattern(pattern))
+                            if !matches!(pattern.pattern(), None | Some(litchi_xlsx::style::cell_format::Pattern::None))
+                    ) || matches!(
+                        format.fill(),
+                        Some(litchi_xlsx::style::cell_format::Fill::Gradient(_))
+                    );
+                    if let Some(signature) = style_signature(
+                        &format_key(id, number.code()),
+                        font.and_then(|font| font.bold()).unwrap_or(false),
+                        font.and_then(|font| font.italic()).unwrap_or(false),
+                        fill,
+                    ) {
+                        sheet.styles.insert(key, signature);
+                    }
+                }
             }
         }
         if let Ok(merges) = worksheet.merges() {
@@ -498,6 +578,7 @@ fn xlsx(bytes: &[u8]) -> Book {
                 ));
             }
         }
+        xlsx_features(&worksheet, &mut sheet);
         book.sheets.push(sheet);
     }
     for name in workbook.defined_names() {
@@ -596,4 +677,303 @@ fn xlsb(bytes: &[u8]) -> Book {
         }
     }
     book
+}
+
+/// A style signature; `None` for the default look.
+fn style_signature(format: &str, bold: bool, italic: bool, fill: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    if !format.is_empty() && format != "0" && !format.eq_ignore_ascii_case("General") {
+        parts.push(format!("fmt={format}"));
+    }
+    if bold {
+        parts.push("bold".to_owned());
+    }
+    if italic {
+        parts.push("italic".to_owned());
+    }
+    if fill {
+        parts.push("fill".to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join(","))
+}
+
+/// A number format as compared: the id of a built-in format, the code of
+/// a custom one.
+fn format_key(id: u32, code: Option<&str>) -> String {
+    if id < 164 {
+        id.to_string()
+    } else {
+        code.unwrap_or_default().to_owned()
+    }
+}
+
+fn sqref(ranges: impl Iterator<Item = (u32, u32, u32, u32)>) -> String {
+    let mut texts: Vec<String> = ranges
+        .map(|(first_row, first_column, last_row, last_column)| {
+            if (first_row, first_column) == (last_row, last_column) {
+                a1((first_row, first_column))
+            } else {
+                format!(
+                    "{}:{}",
+                    a1((first_row, first_column)),
+                    a1((last_row, last_column))
+                )
+            }
+        })
+        .collect();
+    texts.sort();
+    texts.join(" ")
+}
+
+fn parse_sqref(text: &str) -> String {
+    let cells = |cell: &str| -> Option<(u32, u32)> {
+        let cell = cell.replace('$', "");
+        let split = cell.find(|c: char| c.is_ascii_digit())?;
+        let (letters, digits) = cell.split_at(split);
+        let column = letters.bytes().try_fold(0u32, |acc, byte| {
+            Some(acc * 26 + u32::from(byte.to_ascii_uppercase().checked_sub(b'A')?) + 1)
+        })?;
+        Some((digits.parse::<u32>().ok()? - 1, column - 1))
+    };
+    sqref(text.split_whitespace().filter_map(|range| {
+        let (first, last) = range.split_once(':').unwrap_or((range, range));
+        let (a, b) = (cells(first)?, cells(last)?);
+        Some((a.0, a.1, b.0, b.1))
+    }))
+}
+
+fn xls_features(package: &litchi_xls::Package, tab: usize, sheet: &mut SheetSnap) {
+    let Ok(features) = package.sheet_features(tab, litchi_xls::sheet_features::FeatureSet::ALL)
+    else {
+        return;
+    };
+    let area = |area: &litchi_xls::sheet_features::Area| {
+        (
+            u32::from(area.first_row),
+            u32::from(area.first_column),
+            u32::from(area.last_row),
+            u32::from(area.last_column),
+        )
+    };
+    for note in &features.notes {
+        sheet.features.insert(format!(
+            "note {} {}",
+            a1((u32::from(note.row), u32::from(note.column))),
+            super::normalize(&note.text)
+        ));
+    }
+    for link in &features.hyperlinks {
+        let range = link.range();
+        let target = link
+            .address()
+            .filter(|address| !address.is_empty())
+            .or(link.location())
+            .unwrap_or_default();
+        sheet.features.insert(format!(
+            "link {} {}",
+            sqref(std::iter::once((
+                u32::from(range.first_row()),
+                u32::from(range.first_column()),
+                u32::from(range.last_row()),
+                u32::from(range.last_column())
+            ))),
+            target.trim_end_matches('/')
+        ));
+    }
+    for validation in &features.validations {
+        sheet.features.insert(format!(
+            "dv {} kind={} op={} {}",
+            sqref(validation.ranges.iter().map(area)),
+            validation.kind,
+            if validation.kind == 0 || validation.kind == 3 || validation.kind == 7 {
+                0
+            } else {
+                validation.operator
+            },
+            validation
+                .formula1
+                .as_deref()
+                .map(normalize_formula)
+                .unwrap_or_default()
+        ));
+    }
+    for format in &features.formats {
+        let Some(rule) = &format.rule else { continue };
+        let kind = match rule.rule_type {
+            litchi_xls::sheet_features::RuleType::CellIs => "cellIs",
+            litchi_xls::sheet_features::RuleType::Expression => "expression",
+            litchi_xls::sheet_features::RuleType::TopN => "top10",
+            _ => "other",
+        };
+        let formulas: Vec<String> = rule
+            .formulas
+            .iter()
+            .map(|text| normalize_formula(text))
+            .collect();
+        sheet.features.insert(format!(
+            "cf {} {kind} {}",
+            sqref(format.ranges.iter().map(area)),
+            formulas.join(";")
+        ));
+    }
+    if let Some(filter) = features.auto_filter.and_then(|filter| filter.area) {
+        sheet
+            .features
+            .insert(format!("filter {}", sqref(std::iter::once(area(&filter)))));
+    }
+    for brk in &features.row_breaks {
+        sheet.features.insert(format!("rowbreak {}", brk.index));
+    }
+    for brk in &features.column_breaks {
+        sheet.features.insert(format!("colbreak {}", brk.index));
+    }
+}
+
+fn page_lines(header: Option<&str>, footer: Option<&str>, sheet: &mut SheetSnap) {
+    if let Some(header) = header.filter(|text| !text.is_empty()) {
+        sheet.features.insert(format!("header {header}"));
+    }
+    if let Some(footer) = footer.filter(|text| !text.is_empty()) {
+        sheet.features.insert(format!("footer {footer}"));
+    }
+}
+
+fn xlsx_features(worksheet: &litchi_xlsx::Worksheet, sheet: &mut SheetSnap) {
+    if let Ok(Some(comments)) = worksheet.comments() {
+        for (cell, comment) in comments.iter() {
+            sheet.features.insert(format!(
+                "note {} {}",
+                cell.replace('$', ""),
+                super::normalize(&comment.text)
+            ));
+        }
+    }
+    for link in worksheet.hyperlinks().unwrap_or_default() {
+        let range = link.reference().range();
+        let start = range.start();
+        let (end_row, end_column) = range.end();
+        let target = link
+            .external_target()
+            .or(link.location())
+            .unwrap_or_default();
+        sheet.features.insert(format!(
+            "link {} {}",
+            sqref(std::iter::once((
+                start.row().get(),
+                start.column().get(),
+                end_row - 1,
+                end_column - 1
+            ))),
+            target.trim_end_matches('/')
+        ));
+    }
+    for collection in worksheet.data_validations().unwrap_or_default() {
+        for validation in collection.validations() {
+            let kind = [
+                "none",
+                "whole",
+                "decimal",
+                "list",
+                "date",
+                "time",
+                "textLength",
+                "custom",
+            ]
+            .iter()
+            .position(|name| *name == validation.validation_type().as_str())
+            .unwrap_or(0);
+            let operator = [
+                "between",
+                "notBetween",
+                "equal",
+                "notEqual",
+                "greaterThan",
+                "lessThan",
+                "greaterThanOrEqual",
+                "lessThanOrEqual",
+            ]
+            .iter()
+            .position(|name| *name == validation.operator().as_str())
+            .unwrap_or(0);
+            let formula = match validation.formula1() {
+                Some(litchi_xlsx::data_validation::ListSource::Formula(formula)) => {
+                    normalize_formula(formula.as_str())
+                },
+                Some(litchi_xlsx::data_validation::ListSource::QuotedList(list)) => {
+                    normalize_formula(&format!("\"{list}\""))
+                },
+                None => String::new(),
+            };
+            let ranges: Vec<&str> = validation
+                .sqref()
+                .ranges()
+                .iter()
+                .map(|range| range.as_str())
+                .collect();
+            sheet.features.insert(format!(
+                "dv {} kind={kind} op={} {formula}",
+                parse_sqref(&ranges.join(" ")),
+                if kind == 0 || kind == 3 || kind == 7 {
+                    0
+                } else {
+                    operator
+                }
+            ));
+        }
+    }
+    for formatting in worksheet.conditional_formattings().unwrap_or_default() {
+        let ranges: Vec<&str> = formatting
+            .ranges
+            .iter()
+            .map(|range| range.as_str())
+            .collect();
+        for rule in &formatting.rules {
+            let kind = match rule.rule_type.map(|kind| format!("{kind:?}")) {
+                Some(kind) if kind == "CellIs" => "cellIs",
+                Some(kind) if kind == "Expression" => "expression",
+                Some(kind) if kind == "Top10" => "top10",
+                _ => "other",
+            };
+            let formulas: Vec<String> = rule
+                .formulas
+                .iter()
+                .map(|text| normalize_formula(text))
+                .collect();
+            sheet.features.insert(format!(
+                "cf {} {kind} {}",
+                parse_sqref(&ranges.join(" ")),
+                formulas.join(";")
+            ));
+        }
+    }
+    if let Ok(Some(settings)) = worksheet.header_footer() {
+        page_lines(
+            settings.odd_header().map(|text| text.raw()),
+            settings.odd_footer().map(|text| text.raw()),
+            sheet,
+        );
+    }
+    if let Ok(breaks) = worksheet.page_breaks() {
+        for brk in breaks
+            .horizontal()
+            .map(|rows| rows.breaks())
+            .unwrap_or_default()
+        {
+            sheet.features.insert(format!("rowbreak {}", brk.id()));
+        }
+        for brk in breaks
+            .vertical()
+            .map(|columns| columns.breaks())
+            .unwrap_or_default()
+        {
+            sheet.features.insert(format!("colbreak {}", brk.id()));
+        }
+    }
+    if let Ok(Some(filter)) = worksheet.auto_filter()
+        && let Some(reference) = filter.reference()
+    {
+        sheet
+            .features
+            .insert(format!("filter {}", parse_sqref(reference.as_str())));
+    }
 }

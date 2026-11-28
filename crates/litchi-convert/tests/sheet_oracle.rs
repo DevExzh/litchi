@@ -14,6 +14,18 @@ use litchi_convert::{FileFormat, Options, convert};
 /// difference lines.
 fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static str] {
     match (stem, from, to) {
+        // Data bars, colour scales and icon sets are reported, not
+        // converted.
+        (
+            "excel-conditional-drawings",
+            FileFormat::Xls | FileFormat::Xlsx,
+            FileFormat::Xls | FileFormat::Xlsx,
+        ) => &[
+            "cf B3:B8 other",
+            "cf C3:C8 other",
+            "cf D3:D8 other",
+            "cf H3:H8 other",
+        ],
         // LET has no BIFF8 form: Excel itself writes an error constant;
         // the converter keeps the cached value and reports the formula.
         ("excel-formula-owners", FileFormat::Xlsx, FileFormat::Xls) => &["Sheet2!F4: formula"],

@@ -41,6 +41,12 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         workbook.protection.structure = protection.structure_locked();
         workbook.protection.windows = protection.windows_locked();
     }
+    let dxfs: Vec<crate::sheet::model::Dxf> = source
+        .differential_formats()
+        .unwrap_or_default()
+        .iter()
+        .map(differential)
+        .collect();
     let mut styles = StyleReader;
     let positions = styles.read(&source, &mut workbook.styles);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
@@ -80,6 +86,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 &xf_index,
                 &mut styles,
                 &mut workbook.styles,
+                &dxfs,
                 recorder,
             )
             .map_err(|error| match error {
@@ -500,6 +507,7 @@ fn read_sheet(
     xf_index: &HashMap<litchi_xlsx::Style, u32>,
     reader: &mut StyleReader,
     styles: &mut Styles,
+    dxfs: &[crate::sheet::model::Dxf],
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
@@ -697,31 +705,10 @@ fn read_sheet(
     if worksheet.threaded_comments().ok().flatten().is_some() {
         recorder.degraded(Category::Comments, location, Reason::FlattenedToText)?;
     }
-    if !worksheet
-        .conditional_formattings()
-        .unwrap_or_default()
-        .is_empty()
-    {
-        recorder.dropped(
-            Category::ConditionalFormatting,
-            location,
-            Reason::NotYetSupported,
-        )?;
-    }
-    if !worksheet.data_validations().unwrap_or_default().is_empty() {
-        recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
-    }
-    if worksheet.auto_filter().ok().flatten().is_some() {
-        recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
-    }
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    if worksheet.header_footer().ok().flatten().is_some()
-        || worksheet.page_setup().ok().flatten().is_some()
-    {
-        recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
-    }
+    read_features(worksheet, index, sheet, dxfs, recorder)?;
     let protection = worksheet.protection()?;
     if let Some(protection) = protection.sheet_protection() {
         sheet.protection.protected = protection.sheet_locked();
@@ -852,6 +839,260 @@ fn read_names(
             comment: name.comment.clone(),
             formula,
         });
+    }
+    Ok(())
+}
+
+/// The value of attribute `name` in the first element of `xml` that has it.
+fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let needle = format!(" {name}=\"");
+    let start = xml.find(&needle)? + needle.len();
+    let end = xml[start..].find('"')? + start;
+    Some(&xml[start..end])
+}
+
+fn flag(xml: &str, tag: &str) -> Option<bool> {
+    let open = format!("<{tag}");
+    let start = xml.find(&open)?;
+    let rest = &xml[start + open.len()..];
+    if !(rest.starts_with('/') || rest.starts_with('>') || rest.starts_with(' ')) {
+        return None;
+    }
+    let element = &rest[..rest.find('>').unwrap_or(rest.len())];
+    Some(!matches!(attribute(element, "val"), Some("0" | "false")))
+}
+
+fn xml_color(xml: &str) -> Option<Color> {
+    let element = &xml[..xml.find('>').unwrap_or(xml.len())];
+    if let Some(rgb) = attribute(element, "rgb") {
+        return crate::shared::color::parse_hex(rgb).map(Color::Rgb);
+    }
+    if let Some(theme) = attribute(element, "theme") {
+        let tint = attribute(element, "tint")
+            .and_then(|tint| tint.parse::<f64>().ok())
+            .map_or(0, |tint| {
+                (tint * 1000.0).round().clamp(-1000.0, 1000.0) as i16
+            });
+        return Some(Color::Theme {
+            slot: theme.parse().unwrap_or(0),
+            tint,
+        });
+    }
+    attribute(element, "indexed")
+        .and_then(|index| index.parse().ok())
+        .map(Color::Indexed)
+}
+
+/// The font colour, font flags, fill and number format a differential
+/// format sets.
+fn differential(
+    source: &litchi_xlsx::conditional_formatting::Differential,
+) -> crate::sheet::model::Dxf {
+    let mut dxf = crate::sheet::model::Dxf::default();
+    if let Some(font) = &source.font {
+        let xml = String::from_utf8_lossy(font.raw_xml()).into_owned();
+        dxf.bold = flag(&xml, "b");
+        dxf.italic = flag(&xml, "i");
+        dxf.strike = flag(&xml, "strike");
+        dxf.underline = flag(&xml, "u").map(|on| {
+            if on {
+                Underline::Single
+            } else {
+                Underline::None
+            }
+        });
+        dxf.font_color = xml
+            .find("<color")
+            .and_then(|start| xml_color(&xml[start..]));
+    }
+    if let Some(fill) = &source.fill {
+        let xml = String::from_utf8_lossy(fill.raw_xml()).into_owned();
+        let color = xml
+            .find("<bgColor")
+            .or_else(|| xml.find("<fgColor"))
+            .and_then(|start| xml_color(&xml[start..]))
+            .unwrap_or(Color::Auto);
+        dxf.fill = Some(Fill {
+            pattern: Pattern::Solid,
+            foreground: color,
+            background: color,
+            gradient: false,
+        });
+    }
+    if let Some(format) = &source.number_format {
+        dxf.number_format = Some((u16::try_from(format.id).unwrap_or(0), format.code.clone()));
+    }
+    dxf
+}
+
+fn ranges_of<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Range> {
+    texts.filter_map(Range::parse).collect()
+}
+
+/// Validations, conditional formats, filter, page setup, headers,
+/// footers and page breaks of one sheet.
+fn read_features(
+    worksheet: &litchi_xlsx::Worksheet,
+    index: usize,
+    sheet: &mut Sheet,
+    dxfs: &[crate::sheet::model::Dxf],
+    recorder: &mut Recorder<'_>,
+) -> std::result::Result<(), ReadError> {
+    use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Validation};
+    use litchi_xlsx::conditional_formatting::{DifferentialRef, Kind};
+    let location = Location::Sheet { sheet: index };
+    for collection in worksheet.data_validations().unwrap_or_default() {
+        for validation in collection.validations() {
+            let formula1 = match validation.formula1() {
+                Some(litchi_xlsx::data_validation::ListSource::Formula(formula)) => {
+                    text::parse(formula.as_str()).ok()
+                },
+                Some(litchi_xlsx::data_validation::ListSource::QuotedList(list)) => {
+                    Some(crate::sheet::formula::Expr::Text(list.clone()))
+                },
+                None => None,
+            };
+            if validation.formula1().is_some() && formula1.is_none() {
+                recorder.dropped(
+                    Category::DataValidation,
+                    location,
+                    Reason::FormulaNotTranslatable,
+                )?;
+                continue;
+            }
+            sheet.validations.push(Validation {
+                ranges: ranges_of(
+                    validation
+                        .sqref()
+                        .ranges()
+                        .iter()
+                        .map(|range| range.as_str()),
+                ),
+                kind: DvKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.xml() == validation.validation_type().as_str())
+                    .unwrap_or(DvKind::Any),
+                operator: CompareOp::from_xml(validation.operator().as_str()).unwrap_or_default(),
+                error_style: match validation.error_style().as_str() {
+                    "warning" => 1,
+                    "information" => 2,
+                    _ => 0,
+                },
+                allow_blank: validation.allow_blank(),
+                show_dropdown: !validation.show_drop_down(),
+                show_input: validation.show_input_message(),
+                show_error: validation.show_error_message(),
+                prompt_title: validation.prompt_title().map(str::to_owned),
+                prompt: validation.prompt().map(str::to_owned),
+                error_title: validation.error_title().map(str::to_owned),
+                error: validation.error().map(str::to_owned),
+                formula1,
+                formula2: validation
+                    .formula2()
+                    .and_then(|formula| text::parse(formula.as_str()).ok()),
+            });
+        }
+    }
+    for formatting in worksheet.conditional_formattings().unwrap_or_default() {
+        let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
+        for rule in &formatting.rules {
+            let formulas: Vec<_> = rule
+                .formulas
+                .iter()
+                .filter_map(|formula| text::parse(formula).ok())
+                .collect();
+            let complete = formulas.len() == rule.formulas.len();
+            let model = match rule.rule_type {
+                Some(Kind::CellIs) if complete && !formulas.is_empty() => CfRule::CellIs {
+                    operator: rule
+                        .operator
+                        .and_then(|operator| CompareOp::from_xml(operator.as_str()))
+                        .unwrap_or_default(),
+                    formulas,
+                },
+                Some(Kind::Expression) if complete && formulas.len() == 1 => CfRule::Expression(
+                    formulas
+                        .into_iter()
+                        .next()
+                        .unwrap_or(crate::sheet::formula::Expr::Missing),
+                ),
+                Some(Kind::Top10) => CfRule::Top {
+                    top: !rule.bottom,
+                    percent: rule.percent,
+                    rank: u16::try_from(rule.rank.unwrap_or(10)).unwrap_or(u16::MAX),
+                },
+                _ => {
+                    recorder.dropped(
+                        Category::ConditionalFormatting,
+                        location,
+                        Reason::NotYetSupported,
+                    )?;
+                    continue;
+                },
+            };
+            let style = match &rule.differential_format {
+                Some(DifferentialRef::StylesIndex(position)) => {
+                    dxfs.get(*position as usize).cloned().unwrap_or_default()
+                },
+                Some(DifferentialRef::Inline(inline)) => differential(inline),
+                None => crate::sheet::model::Dxf::default(),
+            };
+            sheet.conditional_formats.push(ConditionalFormat {
+                ranges: ranges.clone(),
+                rule: model,
+                style,
+                stop_if_true: rule.stop_if_true,
+            });
+        }
+    }
+    if let Some(filter) = worksheet.auto_filter()? {
+        sheet.autofilter = filter
+            .reference()
+            .and_then(|range| Range::parse(range.as_str()));
+        if !filter.columns.is_empty() {
+            recorder.degraded(Category::AutoFilters, location, Reason::NotYetSupported)?;
+        }
+    }
+    let setup = &mut sheet.page_setup;
+    if let Some(margins) = worksheet.page_margins()? {
+        setup.margins = Some([
+            margins.left().inches(),
+            margins.right().inches(),
+            margins.top().inches(),
+            margins.bottom().inches(),
+            margins.header().inches(),
+            margins.footer().inches(),
+        ]);
+    }
+    if let Some(page) = worksheet.page_setup()? {
+        setup.paper_size = page.paper.and_then(|paper| u16::try_from(paper.get()).ok());
+        setup.scale = page
+            .scale
+            .map(|scale| scale.get())
+            .filter(|scale| *scale != 0);
+        if setup.fit_to_page {
+            setup.fit_width = page.fit_to_width.map(|fit| fit.get());
+            setup.fit_height = page.fit_to_height.map(|fit| fit.get());
+        }
+        setup.landscape = match page.orientation {
+            Some(litchi_xlsx::page_setup::Orientation::Landscape) => Some(true),
+            Some(litchi_xlsx::page_setup::Orientation::Portrait) => Some(false),
+            _ => None,
+        };
+    }
+    if let Some(header_footer) = worksheet.header_footer()? {
+        setup.header = header_footer.odd_header().map(|text| text.raw().to_owned());
+        setup.footer = header_footer.odd_footer().map(|text| text.raw().to_owned());
+        if header_footer.different_first() || header_footer.different_odd_even() {
+            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        }
+    }
+    let breaks = worksheet.page_breaks()?;
+    if let Some(rows) = breaks.horizontal() {
+        setup.row_breaks = rows.breaks().iter().map(|brk| brk.id()).collect();
+    }
+    if let Some(columns) = breaks.vertical() {
+        setup.column_breaks = columns.breaks().iter().map(|brk| brk.id()).collect();
     }
     Ok(())
 }

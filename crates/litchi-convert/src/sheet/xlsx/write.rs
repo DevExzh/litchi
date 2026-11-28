@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
-use crate::sheet::formula::text;
+use crate::sheet::formula::{Expr, text};
 use crate::sheet::model::{
     Border, Cell, Color, Fill, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern,
     RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
@@ -35,6 +35,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     let mut parts = Vec::new();
     let mut strings = SharedStrings::default();
     let mut workbook_rels = Vec::new();
+    let mut dxfs = workbook.styles.dxfs.clone();
     for (index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != SheetKind::Worksheet {
             recorder.degraded(
@@ -48,7 +49,19 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         recorder.converted(Category::Hyperlinks, sheet.hyperlinks.len() as u64);
         recorder.converted(Category::Comments, sheet.comments.len() as u64);
         let mut sheet_rels = Vec::new();
-        let xml = sheet_xml(workbook, index, sheet, &mut strings, &mut sheet_rels);
+        let xml = sheet_xml(
+            workbook,
+            index,
+            sheet,
+            &mut strings,
+            &mut sheet_rels,
+            &mut dxfs,
+        );
+        recorder.converted(Category::DataValidation, sheet.validations.len() as u64);
+        recorder.converted(
+            Category::ConditionalFormatting,
+            sheet.conditional_formats.len() as u64,
+        );
         if !sheet.comments.is_empty() {
             let (comments, vml) = comments_xml(sheet);
             parts.push(PartSpec {
@@ -111,7 +124,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     parts.push(PartSpec {
         name: "/xl/styles.xml".to_owned(),
         content_type: CT_STYLES,
-        data: styles_xml(&workbook.styles, workbook.palette.as_deref()).into_bytes(),
+        data: styles_xml(&workbook.styles, &dxfs, workbook.palette.as_deref()).into_bytes(),
         rels: Vec::new(),
     });
     workbook_rels.push(Rel {
@@ -547,7 +560,11 @@ fn xf_xml(xml: &mut String, xf: &Xf, cell: bool) {
     xml.push_str("</xf>");
 }
 
-fn styles_xml(styles: &Styles, palette: Option<&[litchi_core::RGBColor]>) -> String {
+fn styles_xml(
+    styles: &Styles,
+    dxfs: &[crate::sheet::model::Dxf],
+    palette: Option<&[litchi_core::RGBColor]>,
+) -> String {
     let mut xml = format!("{HEADER}<styleSheet xmlns=\"{MAIN_NS}\">");
     if !styles.number_formats.is_empty() {
         let _ = write!(xml, "<numFmts count=\"{}\">", styles.number_formats.len());
@@ -614,8 +631,8 @@ fn styles_xml(styles: &Styles, palette: Option<&[litchi_core::RGBColor]>) -> Str
         xml.push_str("/>");
     }
     xml.push_str("</cellStyles>");
-    let _ = write!(xml, "<dxfs count=\"{}\">", styles.dxfs.len());
-    for dxf in &styles.dxfs {
+    let _ = write!(xml, "<dxfs count=\"{}\">", dxfs.len());
+    for dxf in dxfs {
         dxf_xml(&mut xml, dxf);
     }
     xml.push_str("</dxfs>");
@@ -708,6 +725,7 @@ fn sheet_xml(
     sheet: &Sheet,
     strings: &mut SharedStrings,
     rels: &mut Vec<Rel>,
+    dxfs: &mut Vec<crate::sheet::model::Dxf>,
 ) -> String {
     let mut xml = format!("{HEADER}<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
     // sheetPr
@@ -813,6 +831,8 @@ fn sheet_xml(
         }
         xml.push_str("</mergeCells>");
     }
+    conditional_formats_xml(&mut xml, sheet, dxfs);
+    validations_xml(&mut xml, sheet);
     if !sheet.hyperlinks.is_empty() {
         xml.push_str("<hyperlinks>");
         for link in &sheet.hyperlinks {
@@ -1207,4 +1227,123 @@ fn comments_xml(sheet: &Sheet) -> (String, String) {
     xml.push_str("</commentList></comments>");
     vml.push_str("</xml>");
     (xml, vml)
+}
+
+fn sqref(ranges: &[crate::sheet::model::Range]) -> String {
+    ranges
+        .iter()
+        .map(crate::sheet::model::Range::text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn conditional_formats_xml(
+    xml: &mut String,
+    sheet: &Sheet,
+    dxfs: &mut Vec<crate::sheet::model::Dxf>,
+) {
+    use crate::sheet::model::CfRule;
+    for (priority, format) in sheet.conditional_formats.iter().enumerate() {
+        let dxf = dxfs
+            .iter()
+            .position(|held| *held == format.style)
+            .unwrap_or_else(|| {
+                dxfs.push(format.style.clone());
+                dxfs.len() - 1
+            });
+        let _ = write!(
+            xml,
+            "<conditionalFormatting sqref=\"{}\"><cfRule dxfId=\"{dxf}\" priority=\"{}\"",
+            sqref(&format.ranges),
+            priority + 1
+        );
+        if format.stop_if_true {
+            xml.push_str(" stopIfTrue=\"1\"");
+        }
+        let formulas: Vec<&Expr> = match &format.rule {
+            CfRule::CellIs { operator, formulas } => {
+                let _ = write!(xml, " type=\"cellIs\" operator=\"{}\">", operator.xml());
+                formulas.iter().collect()
+            },
+            CfRule::Expression(formula) => {
+                xml.push_str(" type=\"expression\">");
+                vec![formula]
+            },
+            CfRule::Top { top, percent, rank } => {
+                let _ = write!(xml, " type=\"top10\" rank=\"{rank}\"");
+                if !top {
+                    xml.push_str(" bottom=\"1\"");
+                }
+                if *percent {
+                    xml.push_str(" percent=\"1\"");
+                }
+                xml.push('>');
+                Vec::new()
+            },
+        };
+        for formula in formulas {
+            let _ = write!(xml, "<formula>{}</formula>", escape(&text::print(formula)));
+        }
+        xml.push_str("</cfRule></conditionalFormatting>");
+    }
+}
+
+fn validations_xml(xml: &mut String, sheet: &Sheet) {
+    if sheet.validations.is_empty() {
+        return;
+    }
+    let _ = write!(
+        xml,
+        "<dataValidations count=\"{}\">",
+        sheet.validations.len()
+    );
+    for validation in &sheet.validations {
+        let _ = write!(xml, "<dataValidation type=\"{}\"", validation.kind.xml());
+        match validation.error_style {
+            1 => xml.push_str(" errorStyle=\"warning\""),
+            2 => xml.push_str(" errorStyle=\"information\""),
+            _ => {},
+        }
+        if validation.operator != crate::sheet::model::CompareOp::Between {
+            let _ = write!(xml, " operator=\"{}\"", validation.operator.xml());
+        }
+        for (flag, name) in [
+            (validation.allow_blank, "allowBlank"),
+            // SpreadsheetML's showDropDown hides the in-cell list.
+            (!validation.show_dropdown, "showDropDown"),
+            (validation.show_input, "showInputMessage"),
+            (validation.show_error, "showErrorMessage"),
+        ] {
+            if flag {
+                let _ = write!(xml, " {name}=\"1\"");
+            }
+        }
+        for (value, name) in [
+            (&validation.error_title, "errorTitle"),
+            (&validation.error, "error"),
+            (&validation.prompt_title, "promptTitle"),
+            (&validation.prompt, "prompt"),
+        ] {
+            if let Some(value) = value {
+                let _ = write!(xml, " {name}=\"{}\"", escape(value));
+            }
+        }
+        let _ = write!(xml, " sqref=\"{}\">", sqref(&validation.ranges));
+        if let Some(formula) = &validation.formula1 {
+            let _ = write!(
+                xml,
+                "<formula1>{}</formula1>",
+                escape(&text::print(formula))
+            );
+        }
+        if let Some(formula) = &validation.formula2 {
+            let _ = write!(
+                xml,
+                "<formula2>{}</formula2>",
+                escape(&text::print(formula))
+            );
+        }
+        xml.push_str("</dataValidation>");
+    }
+    xml.push_str("</dataValidations>");
 }

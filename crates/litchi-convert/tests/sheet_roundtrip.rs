@@ -45,6 +45,14 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
             "Sheet2!D4: formula",
             "Sheet1!J4: formula",
             "Sheet1!M4: formula",
+            // Validations, conditional formats and hyperlinks are reported
+            // by the XLSB writer.
+            ": dv ",
+            ": cf ",
+            ": link ",
+            ": header ",
+            ": footer ",
+            "break ",
         ],
         // XLS: structured references, LET and dynamic-array functions
         // keep only their cached values (reported).
@@ -54,6 +62,11 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
             "Sheet1!J4: formula",
             "Sheet1!M4: formula",
             "_xlpm",
+            // Data bars, colour scales, icon sets and other Excel 2007
+            // rule types are reported; BIFF8 CF12 expression formulas are
+            // not rendered by the XLS reader.
+            " other ",
+            "expression  only",
         ],
         _ => &[],
     }
@@ -61,6 +74,9 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
 
 fn expected_from(from: FileFormat) -> &'static [&'static str] {
     match from {
+        // XLS sources: data bars, colour scales, icon sets and CF12
+        // expression rules are reported when read.
+        FileFormat::Xls => &[" other ", "expression  only"],
         // XLSB sources: the leaf reader renders no external references.
         FileFormat::Xlsb => &[
             "Sheet1!B2: formula",
