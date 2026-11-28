@@ -1,0 +1,226 @@
+//! Unified-API benchmarks over every enabled format.
+//!
+//! Inputs are generated in-process (see `support/mod.rs`), parameterized by
+//! document size `n` (elements: paragraphs, shapes, cells, series or
+//! queries), so the cost per element and its growth are visible.
+//!
+//! ```sh
+//! cargo bench -p litchi --features all-formats --bench unified
+//! # one format, smaller sweep, quick mode:
+//! LITCHI_BENCH_FORMATS=docx,xlsx LITCHI_BENCH_SIZES=100,1000 \
+//!   cargo bench -p litchi --features docx,xlsx --bench unified -- --quick
+//! ```
+//!
+//! Environment:
+//! - `LITCHI_BENCH_FORMATS`: comma-separated format names (default: all enabled);
+//! - `LITCHI_BENCH_SIZES`: document sizes (default `100,1000,10000`);
+//! - `LITCHI_BENCH_OPS`: batch lengths (default `1000,10000`).
+//!
+//! Groups (`<group>/<format>/<parameter>`):
+//! - `detect`: format detection on the bytes alone;
+//! - `open`: `open_bytes` (detection plus owner construction);
+//! - `text`: `open_bytes` + `File::text` (full plain-text extraction);
+//! - `metadata`: `File::metadata` on an opened handle;
+//! - `get`: `File::get` of the middle element plus one property read;
+//! - `query`: `File::query` over all elements, counting matches;
+//! - `set`: one `File::set` on the middle element;
+//! - `batch_set`: one atomic `File::batch` of `ops` property sets spread
+//!   over the document (`n=<n>,ops=<ops>`);
+//! - `batch_add`: one atomic `File::batch` of `ops` structural adds;
+//! - `save`: `File::to_bytes` of a handle with one edit;
+//! - `roundtrip`: `open_bytes` -> one `set` -> `to_bytes`.
+
+#[cfg(not(litchi_unified))]
+fn main() {
+    eprintln!("enable at least one format feature, e.g. `--features all-formats`");
+}
+
+#[cfg(litchi_unified)]
+mod support;
+
+#[cfg(litchi_unified)]
+mod bench {
+    use std::hint::black_box;
+    use std::time::Duration;
+
+    use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
+    use litchi::{BatchMode, Props};
+
+    use crate::support::{self, Spec};
+
+    fn list(name: &str, default: &str) -> Vec<String> {
+        std::env::var(name)
+            .unwrap_or_else(|_| default.to_owned())
+            .split(',')
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
+            .collect()
+    }
+
+    fn numbers(name: &str, default: &str) -> Vec<usize> {
+        list(name, default)
+            .iter()
+            .map(|item| {
+                item.parse()
+                    .unwrap_or_else(|_| panic!("{name}: `{item}` is not a number"))
+            })
+            .collect()
+    }
+
+    fn selected() -> Vec<Spec> {
+        let names = list("LITCHI_BENCH_FORMATS", "");
+        support::specs()
+            .into_iter()
+            .filter(|spec| names.is_empty() || names.iter().any(|name| name == spec.name))
+            .collect()
+    }
+
+    fn set_props(spec: &Spec, i: usize, generation: usize) -> Props<'static> {
+        Props::new().with(spec.set_key, support::value(spec, i, generation))
+    }
+
+    pub(crate) fn run(c: &mut Criterion) {
+        let sizes = numbers("LITCHI_BENCH_SIZES", "100,1000,10000");
+        let ops = numbers("LITCHI_BENCH_OPS", "1000,10000");
+        for spec in selected() {
+            let name = spec.name;
+            let mut group = c.benchmark_group(format!("open/{name}"));
+            group.warm_up_time(Duration::from_millis(500));
+            for &n in &sizes {
+                let bytes = support::document(&spec, n);
+                group.throughput(Throughput::Elements(n as u64));
+                group.bench_with_input(BenchmarkId::from_parameter(n), &bytes, |b, bytes| {
+                    b.iter_batched(
+                        || bytes.clone(),
+                        |bytes| black_box(litchi::open_bytes(bytes).expect("open")),
+                        BatchSize::LargeInput,
+                    );
+                });
+            }
+            group.finish();
+
+            let mut group = c.benchmark_group(format!("detect/{name}"));
+            let limits = litchi::common::detection::SourceLimits::default();
+            for &n in &sizes {
+                let bytes = support::document(&spec, n);
+                group.bench_with_input(BenchmarkId::from_parameter(n), &bytes, |b, bytes| {
+                    b.iter(|| {
+                        black_box(
+                            litchi::common::detection::detect_file_format_from_bytes(
+                                bytes, &limits,
+                            )
+                            .expect("detect"),
+                        )
+                    });
+                });
+            }
+            group.finish();
+
+            let mut group = c.benchmark_group(format!("text/{name}"));
+            for &n in &sizes {
+                let bytes = support::document(&spec, n);
+                group.throughput(Throughput::Elements(n as u64));
+                group.bench_with_input(BenchmarkId::from_parameter(n), &bytes, |b, bytes| {
+                    b.iter_batched(
+                        || bytes.clone(),
+                        |bytes| {
+                            let file = litchi::open_bytes(bytes).expect("open");
+                            black_box(file.text().expect("text").len())
+                        },
+                        BatchSize::LargeInput,
+                    );
+                });
+            }
+            group.finish();
+
+            for &n in &sizes {
+                let bytes = support::document(&spec, n);
+                let file = litchi::open_bytes(bytes.clone()).expect("open");
+                let middle = n / 2 + 1;
+                let path = (spec.set_path)(middle);
+
+                let mut group = c.benchmark_group(format!("metadata/{name}"));
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter(|| black_box(file.metadata().expect("metadata")));
+                });
+                group.finish();
+
+                let mut group = c.benchmark_group(format!("get/{name}"));
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter(|| {
+                        let node = file.get(path.as_str()).expect("get");
+                        let format = node.view().format().expect("view");
+                        black_box(format.into_iter().any(|prop| prop.key() == spec.set_key))
+                    });
+                });
+                group.finish();
+
+                let mut group = c.benchmark_group(format!("query/{name}"));
+                group.throughput(Throughput::Elements(n as u64));
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter(|| black_box(file.query(spec.selector).expect("query").count()));
+                });
+                group.finish();
+
+                let mut group = c.benchmark_group(format!("set/{name}"));
+                let props = set_props(&spec, middle, 1);
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter(|| black_box(file.set(path.as_str(), props.clone()).expect("set")));
+                });
+                group.finish();
+
+                let edited = file.set(path.as_str(), props.clone()).expect("set");
+                let mut group = c.benchmark_group(format!("save/{name}"));
+                group.throughput(Throughput::Bytes(bytes.len() as u64));
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter(|| black_box(edited.to_bytes().expect("save").len()));
+                });
+                group.finish();
+
+                let mut group = c.benchmark_group(format!("roundtrip/{name}"));
+                group.throughput(Throughput::Bytes(bytes.len() as u64));
+                group.bench_function(BenchmarkId::from_parameter(n), |b| {
+                    b.iter_batched(
+                        || bytes.clone(),
+                        |bytes| {
+                            let file = litchi::open_bytes(bytes).expect("open");
+                            let file = file.set(path.as_str(), props.clone()).expect("set");
+                            black_box(file.to_bytes().expect("save").len())
+                        },
+                        BatchSize::LargeInput,
+                    );
+                });
+                group.finish();
+
+                for (label, structural) in [("batch_set", false), ("batch_add", true)] {
+                    let mut group = c.benchmark_group(format!("{label}/{name}"));
+                    group.sample_size(10);
+                    group.warm_up_time(Duration::from_millis(500));
+                    for &count in &ops {
+                        let items = if structural {
+                            support::add_items(&spec, n, count)
+                        } else {
+                            support::set_items(&spec, n, count, 1)
+                        };
+                        group.throughput(Throughput::Elements(count as u64));
+                        group.bench_with_input(
+                            BenchmarkId::from_parameter(format!("n={n},ops={count}")),
+                            &items,
+                            |b, items| {
+                                b.iter(|| {
+                                    black_box(file.batch(items, BatchMode::Atomic).expect(label))
+                                });
+                            },
+                        );
+                    }
+                    group.finish();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(litchi_unified)]
+criterion::criterion_group!(benches, bench::run);
+#[cfg(litchi_unified)]
+criterion::criterion_main!(benches);

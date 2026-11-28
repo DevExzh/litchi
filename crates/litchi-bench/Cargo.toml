@@ -1,0 +1,15 @@
+[package]
+name        = "litchi-bench"
+description = "Comparison benchmarks between Litchi and other Rust Office-format readers. Not published."
+version.workspace      = true
+edition.workspace      = true
+authors.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+publish     = false
+
+[dependencies]
+
+[lints]
+workspace = true
