@@ -6,6 +6,7 @@ description = "High-performance parser for Microsoft Office, OpenDocument, and A
 authors = ["Ryker Zhu <ryker.zhu@outlook.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/DevExzh/litchi"
+rust-version.workspace = true
 documentation = "https://docs.rs/litchi"
 readme = "../../README.md"
 keywords = ["office", "docx", "xlsx", "pptx", "parser"]
