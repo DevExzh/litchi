@@ -856,14 +856,15 @@ pub fn fallback_picture(
 /// # Errors
 ///
 /// Returns [`Error::Xml`] for malformed OMML.
-pub fn horizontal(omml: &str, align: Option<&str>) -> Result<f64> {
+pub fn horizontal(omml: &str, align: Option<crate::text::Alignment>) -> Result<f64> {
+    use crate::text::Alignment;
     Ok(match Form::of(omml)? {
         Form::Display(Some(Justification::Left)) => 0.0,
         Form::Display(Some(Justification::Right)) => 1.0,
         Form::Display(_) => 0.5,
         Form::Inline => match align {
-            Some("ctr") => 0.5,
-            Some("r") => 1.0,
+            Some(Alignment::Center) => 0.5,
+            Some(Alignment::Right) => 1.0,
             _ => 0.0,
         },
     })
@@ -872,10 +873,11 @@ pub fn horizontal(omml: &str, align: Option<&str>) -> Result<f64> {
 /// The vertical position of the text in its room, from 0 (top) to 1
 /// (bottom), from the text anchor (`a:bodyPr@anchor`, top when absent).
 #[must_use]
-pub fn vertical(anchor: Option<&str>) -> f64 {
+pub fn vertical(anchor: Option<crate::text::Anchor>) -> f64 {
+    use crate::text::Anchor;
     match anchor {
-        Some("ctr") => 0.5,
-        Some("b") => 1.0,
+        Some(Anchor::Center) => 0.5,
+        Some(Anchor::Bottom) => 1.0,
         _ => 0.0,
     }
 }

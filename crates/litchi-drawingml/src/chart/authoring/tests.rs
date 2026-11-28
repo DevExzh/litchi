@@ -218,7 +218,7 @@ fn a_range_origin_offsets_every_reference() {
 #[test]
 fn appearance_options_reach_the_chart_part() {
     let appearance = Appearance {
-        colors: vec!["4472C4".into(), "ed7d31".into()],
+        colors: vec!["4472C4".parse().unwrap(), "ed7d31".parse().unwrap()],
         labels: Some(Labels {
             value: true,
             position: Some(DataLabelPosition::OutsideEnd),
@@ -231,9 +231,9 @@ fn appearance_options_reach_the_chart_part() {
         axis_max: Some(200.0),
         major_unit: Some(50.0),
         gridlines: Some(Some(Line {
-            color: "D9D9D9".into(),
+            color: "D9D9D9".parse().unwrap(),
             width: Some(0.5),
-            dash: Some("dot".into()),
+            dash: Some(PresetDash::Dot),
         })),
         minor_gridlines: Some(None),
         ..Appearance::default()
@@ -260,7 +260,11 @@ fn appearance_options_reach_the_chart_part() {
     let pie = Spec::new(Variant::new(Kind::Doughnut))
         .with_series(Series::new("Share", vec![1.0, 2.0, 3.0]))
         .with_appearance(Appearance {
-            colors: vec!["FF0000".into(), "00FF00".into(), "0000FF".into()],
+            colors: vec![
+                "FF0000".parse().unwrap(),
+                "00FF00".parse().unwrap(),
+                "0000FF".parse().unwrap(),
+            ],
             hole_size: Some(60),
             first_slice_angle: Some(90),
             explosion: Some(10),
@@ -272,10 +276,6 @@ fn appearance_options_reach_the_chart_part() {
     assert_eq!(xml.matches("<c:dPt>").count(), 3);
 
     for bad in [
-        Appearance {
-            colors: vec!["blue".into()],
-            ..Appearance::default()
-        },
         Appearance {
             hole_size: Some(95),
             ..Appearance::default()
@@ -359,11 +359,13 @@ fn series_colors_override_the_palette_and_tint_whole_pies() {
     // A series color wins over its palette entry; the other series keep
     // theirs, and a series with neither keeps the application default.
     let spec = Spec::new(Variant::new(Kind::Line))
-        .with_series(Series::new("A", vec![1.0, 2.0]).with_color("c00000"))
+        .with_series(Series::new("A", vec![1.0, 2.0]).with_color("c00000".parse::<Argb>().unwrap()))
         .with_series(Series::new("B", vec![3.0, 4.0]))
-        .with_series(Series::new("C", vec![5.0, 6.0]).with_color("8000FF00"))
+        .with_series(
+            Series::new("C", vec![5.0, 6.0]).with_color("8000FF00".parse::<Argb>().unwrap()),
+        )
         .with_appearance(Appearance {
-            colors: vec!["111111".into(), "222222".into()],
+            colors: vec!["111111".parse().unwrap(), "222222".parse().unwrap()],
             ..Appearance::default()
         });
     let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
@@ -383,9 +385,11 @@ fn series_colors_override_the_palette_and_tint_whole_pies() {
     // A single-series pie: the series color fills the series, the palette
     // still colors its points.
     let pie = Spec::new(Variant::new(Kind::Pie))
-        .with_series(Series::new("Share", vec![1.0, 2.0]).with_color("4472C4"))
+        .with_series(
+            Series::new("Share", vec![1.0, 2.0]).with_color("4472C4".parse::<Argb>().unwrap()),
+        )
         .with_appearance(Appearance {
-            colors: vec!["FF0000".into(), "00FF00".into()],
+            colors: vec!["FF0000".parse().unwrap(), "00FF00".parse().unwrap()],
             ..Appearance::default()
         });
     let xml = String::from_utf8(pie.to_xml(None).unwrap()).unwrap();
@@ -398,10 +402,7 @@ fn series_colors_override_the_palette_and_tint_whole_pies() {
             .is_some()
     );
 
-    let bad = Spec::new(Variant::new(Kind::Column))
-        .with_series(Series::new("A", vec![1.0]).with_color("blue"));
-    assert!(matches!(bad.validate(), Err(Error::Invalid(_))));
-    assert!(bad.to_xml(None).is_err());
+    assert!("blue".parse::<Argb>().is_err());
 }
 
 #[test]
@@ -477,12 +478,18 @@ fn formatting_reads_back_into_the_spec() {
         .with_legend(Some(LegendPosition::Right))
         .with_appearance(appearance.clone());
     let mut spec = spec;
-    spec.series[1].color = Some("ED7D31".into());
+    spec.series[1].color = Some("ED7D31".parse().unwrap());
     let xml = spec.to_xml(None).unwrap();
     let parsed = read(&xml, &crate::chart::Limits::DEFAULT).unwrap();
     assert!(parsed.is_authored(&xml, &crate::chart::Limits::DEFAULT));
     assert_eq!(parsed.spec.appearance(), &appearance);
-    assert_eq!(parsed.spec.series()[1].color.as_deref(), Some("ED7D31"));
+    assert_eq!(
+        parsed.spec.series()[1]
+            .color
+            .map(|color| color.to_string())
+            .as_deref(),
+        Some("ED7D31")
+    );
     assert_eq!(parsed.spec.category_axis_title(), Some("Quarter"));
     assert_eq!(parsed.spec.value_axis_title(), Some("Revenue"));
     // A changed family rebuilds with the same data and formatting.
@@ -500,7 +507,11 @@ fn formatting_reads_back_into_the_spec() {
         .with_categories(["A", "B", "C"])
         .with_series(Series::new("S", vec![1.0, 2.0, 3.0]))
         .with_appearance(Appearance {
-            colors: vec!["FF0000".into(), "00FF00".into(), "0000FF".into()],
+            colors: vec![
+                "FF0000".parse().unwrap(),
+                "00FF00".parse().unwrap(),
+                "0000FF".parse().unwrap(),
+            ],
             hole_size: Some(60),
             first_slice_angle: Some(90),
             explosion: Some(10),

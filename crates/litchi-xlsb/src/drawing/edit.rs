@@ -55,9 +55,11 @@ use crate::raw::{Encoder, kind};
 family!("drawing");
 snapshot_options!("drawing");
 
+pub use litchi_drawingml::line::PresetDash;
+pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
-    Align, COLUMN_EMU, Change, DASHES, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
+    Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
     MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
     canonical,
 };

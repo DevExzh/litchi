@@ -1267,7 +1267,7 @@ fn drawing_code(error: &litchi_drawingml::Error, invalid: Code, fallback: Code) 
         litchi_drawingml::Error::Limit { .. } => Code::LimitExceeded,
         litchi_drawingml::Error::InvalidLimit { .. } => Code::InvalidArgument,
         litchi_drawingml::Error::PatchConflict => Code::InvalidInput,
-        litchi_drawingml::Error::Invalid(_) => invalid,
+        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Geometry(_) => invalid,
         _ => fallback,
     }
 }

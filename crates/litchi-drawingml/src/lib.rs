@@ -26,6 +26,7 @@ pub mod fill;
 pub mod geom;
 pub mod geometry;
 pub mod ink;
+pub mod line;
 #[cfg(feature = "equation")]
 pub mod math;
 pub mod model3d;
@@ -411,6 +412,10 @@ pub enum Error {
     /// The document violates `DrawingML` structural or value constraints.
     #[error("invalid DrawingML: {0}")]
     Invalid(String),
+
+    /// Custom geometry is outside its value spaces or limits.
+    #[error("invalid DrawingML: {0}")]
+    Geometry(#[from] geometry::GeometryError),
 
     /// Reading a caller-provided chart stream failed.
     #[error("DrawingML input error: {0}")]

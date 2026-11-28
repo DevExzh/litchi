@@ -15,6 +15,7 @@ use crate::chart::data::TitleText;
 use crate::chart::model::{Chart, ShapeProperties};
 use crate::chart::plot_area::TypeGroup;
 use crate::chart::types::{RadarStyle, ScatterStyle};
+use crate::color::{Argb, Rgb};
 use crate::{Error, Result};
 
 /// A chart part read back as the spec that produces it.
@@ -116,12 +117,13 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
     }
 }
 
-/// The first `a:srgbClr` of shape properties, as `RRGGBB` or `AARRGGBB`.
-pub(crate) fn shape_color(properties: Option<&ShapeProperties>) -> Option<String> {
+/// The first `a:srgbClr` of shape properties, with its `a:alpha` as an
+/// alpha byte. A value that is not six hexadecimal digits reads as absent.
+pub(crate) fn shape_color(properties: Option<&ShapeProperties>) -> Option<Argb> {
     let xml = String::from_utf8_lossy(properties?.as_xml()).into_owned();
     let start = xml.find("srgbClr")?;
     let rest = &xml[start..];
-    let value = rest.split("val=\"").nth(1)?.get(..6)?.to_ascii_uppercase();
+    let value = Rgb::parse(rest.split("val=\"").nth(1)?.get(..6)?).ok()?;
     let element_end = rest.find("</a:srgbClr>").or_else(|| rest.find("/>"))?;
     let alpha = rest[..element_end]
         .split("alpha val=\"")
@@ -129,8 +131,12 @@ pub(crate) fn shape_color(properties: Option<&ShapeProperties>) -> Option<String
         .and_then(|tail| tail.split('"').next())
         .and_then(|alpha| alpha.parse::<u32>().ok());
     Some(match alpha {
-        Some(alpha) => format!("{:02X}{value}", (alpha * 255 + 50_000) / 100_000),
-        None => value,
+        Some(alpha) => Argb::with_alpha(
+            value,
+            u8::try_from(alpha.saturating_mul(255).saturating_add(50_000) / 100_000)
+                .unwrap_or(u8::MAX),
+        ),
+        None => Argb::opaque(value),
     })
 }
 
@@ -244,7 +250,8 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
         if series.marker_present {
             appearance.marker = series.marker_symbol;
             appearance.marker_size = series.marker_size;
-            appearance.marker_color = shape_color(series.marker_shape_properties.as_ref());
+            appearance.marker_color =
+                shape_color(series.marker_shape_properties.as_ref()).map(Argb::rgb);
         }
         if let Some(width) = line_width(series.shape_properties.as_ref())
             && (width - 2.25).abs() > f64::EPSILON

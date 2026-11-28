@@ -478,9 +478,9 @@ pub(crate) fn validate_companion_xml_with_limits(
 
 fn drawing_error(error: litchi_drawingml::Error, context: &str) -> Error {
     match error {
-        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Xml(_) => {
-            invalid(format!("{context} is invalid"))
-        },
+        litchi_drawingml::Error::Invalid(_)
+        | litchi_drawingml::Error::Geometry(_)
+        | litchi_drawingml::Error::Xml(_) => invalid(format!("{context} is invalid")),
         error => Error::Drawing(error),
     }
 }

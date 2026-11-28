@@ -118,7 +118,9 @@ fn invalid() -> Error {
 
 fn drawing_error(error: litchi_drawingml::Error) -> Error {
     match error {
-        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Xml(_) => invalid(),
+        litchi_drawingml::Error::Invalid(_)
+        | litchi_drawingml::Error::Geometry(_)
+        | litchi_drawingml::Error::Xml(_) => invalid(),
         error => Error::Document(crate::Error::Drawing(error)),
     }
 }
