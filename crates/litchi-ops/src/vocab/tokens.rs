@@ -629,22 +629,6 @@ token_enum! {
         TextWrapping => "textWrapping",
         /// `line`
         Line => "line",
-        /// `Number`
-        Number => "Number",
-        /// `String`
-        String => "String",
-        /// `Boolean`
-        Boolean => "Boolean",
-        /// `Date`
-        Date => "Date",
-        /// `Time`
-        Time => "Time",
-        /// `Currency`
-        Currency => "Currency",
-        /// `Percentage`
-        Percentage => "Percentage",
-        /// `Unknown`
-        Unknown => "Unknown",
         /// `title`
         Title => "title",
         /// `tx`
@@ -737,16 +721,32 @@ token_enum! {
         Gif => "gif",
         /// `tiff`
         Tiff => "tiff",
+        /// `unknown`
+        Unknown => "unknown",
         /// `section`
         Section => "section",
+        /// `Number`
+        Number => "Number",
+        /// `String`
+        String => "String",
         /// `SharedString`
         SharedString => "SharedString",
+        /// `Boolean`
+        Boolean => "Boolean",
         /// `Error`
         Error => "Error",
         /// `InlineString`
         InlineString => "InlineString",
+        /// `Date`
+        Date => "Date",
         /// `richtext`
         Richtext => "richtext",
+        /// `Time`
+        Time => "Time",
+        /// `Currency`
+        Currency => "Currency",
+        /// `Percentage`
+        Percentage => "Percentage",
     }
 }
 token_enum! {
@@ -921,4 +921,206 @@ token_enum! {
         /// `front`
         Front => "front",
     }
+}
+
+pub mod abstract_num {
+    pub use super::Justification;
+    pub use super::Suff;
+    pub use super::Type;
+}
+
+pub mod break_ {
+    pub use super::BreakType;
+    pub use super::Type;
+}
+
+pub mod cell {
+    pub use super::BorderStyle;
+    pub use super::FillPattern;
+    pub use super::Horizontal;
+    pub use super::MergeState;
+    pub use super::ReadingOrder;
+    pub use super::Scheme;
+    pub use super::TextDirection;
+    pub use super::Type;
+    pub use super::Underline;
+    pub use super::VAlign;
+    pub use super::Vertical;
+}
+
+pub mod comment {
+    pub use super::Direction;
+}
+
+pub mod endnote {
+    pub use super::Class;
+}
+
+pub mod equation {
+    pub use super::Mode;
+}
+
+pub mod footer {
+    pub use super::Align;
+    pub use super::Direction;
+    pub use super::Field;
+    pub use super::Type;
+    pub use super::Underline;
+}
+
+pub mod footnote {
+    pub use super::Class;
+}
+
+pub mod frame {
+    pub use super::Anchor;
+}
+
+pub mod header {
+    pub use super::Align;
+    pub use super::Direction;
+    pub use super::Field;
+    pub use super::Type;
+    pub use super::Underline;
+}
+
+pub mod heading {
+    pub use super::Align;
+}
+
+pub mod hyperlink {
+    pub use super::Highlight;
+    pub use super::Underline;
+}
+
+pub mod level {
+    pub use super::Justification;
+    pub use super::NumFmt;
+    pub use super::Suff;
+}
+
+pub mod modern_comment {
+    pub use super::Status;
+}
+
+pub mod num {
+    pub use super::Justification;
+    pub use super::Suff;
+    pub use super::Type;
+}
+
+pub mod paragraph {
+    pub use super::Align;
+    pub use super::Direction;
+    pub use super::Highlight;
+    pub use super::Hint;
+    pub use super::LineRule;
+    pub use super::ListStyle;
+    pub use super::Strike;
+    pub use super::ThemeFont;
+    pub use super::Underline;
+}
+
+pub mod picture {
+    pub use super::Type;
+}
+
+pub mod placeholder {
+    pub use super::Align;
+    pub use super::Cap;
+    pub use super::Direction;
+    pub use super::PhType;
+    pub use super::Strike;
+    pub use super::Underline;
+}
+
+pub mod presentation {
+    pub use super::SlideSize;
+}
+
+pub mod range {
+    pub use super::BorderStyle;
+    pub use super::FillPattern;
+    pub use super::Horizontal;
+    pub use super::ReadingOrder;
+    pub use super::Scheme;
+    pub use super::Type;
+    pub use super::Underline;
+    pub use super::Vertical;
+}
+
+pub mod reply {
+    pub use super::Status;
+}
+
+pub mod row {
+    pub use super::LineRule;
+    pub use super::RowAlign;
+}
+
+pub mod run {
+    pub use super::Cap;
+    pub use super::Direction;
+    pub use super::Highlight;
+    pub use super::Hint;
+    pub use super::Strike;
+    pub use super::ThemeFont;
+    pub use super::Underline;
+}
+
+pub mod section {
+    pub use super::Direction;
+    pub use super::LineNumbers;
+    pub use super::Orientation;
+    pub use super::Type;
+    pub use super::VAlign;
+}
+
+pub mod shape {
+    pub use super::Align;
+    pub use super::Anchor;
+    pub use super::Cap;
+    pub use super::Direction;
+    pub use super::HRelative;
+    pub use super::PhType;
+    pub use super::Strike;
+    pub use super::Underline;
+    pub use super::VRelative;
+    pub use super::Wrap;
+}
+
+pub mod sheet {
+    pub use super::Visibility;
+}
+
+pub mod slide_layout {
+    pub use super::Type;
+}
+
+pub mod style {
+    pub use super::Align;
+    pub use super::Direction;
+    pub use super::Highlight;
+    pub use super::LineRule;
+    pub use super::ThemeFont;
+    pub use super::Type;
+    pub use super::Underline;
+}
+
+pub mod tab {
+    pub use super::Leader;
+    pub use super::Val;
+}
+
+pub mod table {
+    pub use super::Align;
+    pub use super::Direction;
+    pub use super::Layout;
+}
+
+pub mod tc {
+    pub use super::Align;
+    pub use super::Strike;
+    pub use super::Underline;
+    pub use super::VAlign;
 }

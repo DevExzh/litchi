@@ -1,11 +1,8 @@
 //! Generates the typed vocabulary (`src/vocab/{kinds,tokens,keys}.rs`) from
-//! the registry goldens, and fails when the checked-in files are stale.
+//! the public schema export, and fails when the checked-in files are stale.
 //!
-//! The registry goldens (`tests/golden/registry/<format>.json`) are dumps of
-//! the static spec tables, checked by `tests/registry.rs`; this generator
-//! reads them, so the vocabulary follows the spec tables through one reviewed
-//! file set. It does not depend on the features of the build: every format's
-//! golden is read from disk.
+//! The schema export is built from the static spec tables, so the vocabulary
+//! follows the same public source used by clients and schema consumers.
 //!
 //! Regenerate with `LITCHI_BLESS=1 cargo test -p litchi-ops --all-features
 //! --test registry --test vocabulary` after a spec change (the registry
@@ -18,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use litchi_core::FileFormat;
 use serde_json::Value;
 
 fn manifest() -> PathBuf {
@@ -25,7 +23,7 @@ fn manifest() -> PathBuf {
 }
 
 /// One property name across every format and element that declares it.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Property {
     /// Schema types (`bool`, `enum`, `font-size`, ...).
     types: BTreeSet<String>,
@@ -53,20 +51,15 @@ struct Kind {
 struct Registry {
     kinds: BTreeMap<String, Kind>,
     properties: BTreeMap<String, Property>,
+    element_properties: BTreeMap<String, BTreeMap<String, Property>>,
 }
 
 fn read_registry() -> Registry {
-    let dir = manifest().join("tests/golden/registry");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .collect();
-    files.sort();
     let mut kinds = BTreeMap::<String, Kind>::new();
     let mut properties = BTreeMap::<String, Property>::new();
-    for file in files {
-        let json: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let mut element_properties = BTreeMap::<String, BTreeMap<String, Property>>::new();
+    for format in enabled_formats() {
+        let json: Value = serde_json::to_value(litchi_ops::schema(format)).unwrap();
         let format = json["format"].as_str().unwrap().to_owned();
         for element in json["elements"].as_array().unwrap() {
             let name = element["element"].as_str().unwrap().to_owned();
@@ -91,6 +84,21 @@ fn read_registry() -> Registry {
                 property.formats.insert(format.clone());
                 let flag = |name: &str| spec.get(name).and_then(Value::as_bool) == Some(true);
                 property.writable |= flag("set") || flag("add");
+
+                let local = element_properties
+                    .entry(name.clone())
+                    .or_default()
+                    .entry(key.clone())
+                    .or_default();
+                local.types.insert(ty.to_owned());
+                if let Some(values) = spec.get("values").and_then(Value::as_array) {
+                    for value in values {
+                        local.add_token(value.as_str().unwrap());
+                    }
+                }
+                local.elements.insert(name.clone());
+                local.formats.insert(format.clone());
+                local.writable |= flag("set") || flag("add");
             }
         }
     }
@@ -99,7 +107,42 @@ fn read_registry() -> Registry {
         kind.formats
             .extend(formats.iter().map(|format| (*format).to_owned()));
     }
-    Registry { kinds, properties }
+    Registry {
+        kinds,
+        properties,
+        element_properties,
+    }
+}
+
+/// Every format whose registry can contribute to the public vocabulary.
+/// Disabled formats are omitted because `schema` intentionally exports an
+/// empty pending schema for them.
+fn enabled_formats() -> impl Iterator<Item = FileFormat> {
+    [
+        (FileFormat::Doc, cfg!(feature = "doc")),
+        (FileFormat::Docx, cfg!(feature = "docx")),
+        (FileFormat::Ppt, cfg!(feature = "ppt")),
+        (FileFormat::Pptx, cfg!(feature = "pptx")),
+        (FileFormat::Rtf, cfg!(feature = "rtf")),
+        (FileFormat::Odt, cfg!(feature = "odt")),
+        (FileFormat::Xls, cfg!(feature = "xls")),
+        (FileFormat::Xlsb, cfg!(feature = "xlsb")),
+        (FileFormat::Xlsx, cfg!(feature = "xlsx")),
+        (FileFormat::Ods, cfg!(feature = "ods")),
+        (FileFormat::Odp, cfg!(feature = "odp")),
+        (FileFormat::Oth, cfg!(feature = "oth")),
+        (FileFormat::Odm, cfg!(feature = "odm")),
+        (FileFormat::Odg, cfg!(feature = "odg")),
+        (FileFormat::Odc, cfg!(feature = "odc")),
+        (FileFormat::Odi, cfg!(feature = "odi")),
+        (FileFormat::Odb, cfg!(feature = "odb")),
+        (FileFormat::Odf, cfg!(feature = "odf-formula")),
+        (FileFormat::Pages, cfg!(feature = "pages")),
+        (FileFormat::Keynote, cfg!(feature = "keynote")),
+        (FileFormat::Numbers, cfg!(feature = "numbers")),
+    ]
+    .into_iter()
+    .filter_map(|(format, enabled)| enabled.then_some(format))
 }
 
 /// Node types the presentation views write that are not element specs of
@@ -205,6 +248,71 @@ fn render_kinds(registry: &Registry) -> String {
     }
     out.push_str("}\n");
     out
+}
+
+/// A Rust module spelling that remains usable for wire names which are
+/// reserved words.
+fn module_name(text: &str) -> String {
+    let name = snake(text);
+    if matches!(
+        name.as_str(),
+        "as"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+            | "union"
+    ) {
+        format!("{name}_")
+    } else {
+        name
+    }
 }
 
 /// What a property's typed key carries.
@@ -353,6 +461,29 @@ fn render_tokens(registry: &Registry, enums: &BTreeMap<String, Vec<String>>) -> 
         }
         out.push_str("    }\n}\n");
     }
+    // Keep the shared enum declarations available through the element that
+    // declares them. This makes a property such as `type` unambiguous when
+    // its token vocabulary differs between elements while preserving one
+    // wire spelling per declaration.
+    for (element, properties) in &registry.element_properties {
+        let mut scoped = BTreeSet::new();
+        for (property, declaration) in properties {
+            if !has_tokens(declaration) {
+                continue;
+            }
+            if let Some(name) = property_enum.get(property) {
+                scoped.insert(name);
+            }
+        }
+        if scoped.is_empty() {
+            continue;
+        }
+        writeln!(out, "\npub mod {} {{", module_name(element)).unwrap();
+        for name in scoped {
+            writeln!(out, "    pub use super::{name};").unwrap();
+        }
+        out.push_str("}\n");
+    }
     out
 }
 
@@ -361,9 +492,16 @@ fn render_tokens(registry: &Registry, enums: &BTreeMap<String, Vec<String>>) -> 
 struct Namespace {
     items: Vec<String>,
     children: BTreeMap<String, Namespace>,
+    item_names: BTreeSet<String>,
 }
 
 impl Namespace {
+    fn push_item(&mut self, name: String, item: String) {
+        if self.item_names.insert(name) {
+            self.items.push(item);
+        }
+    }
+
     fn render(&self, out: &mut String, path: &str, indent: usize) {
         let pad = "    ".repeat(indent);
         for item in &self.items {
@@ -379,7 +517,7 @@ impl Namespace {
                 format!("{path}.{name}")
             };
             writeln!(out, "\n{pad}/// The `{full}.*` properties.").unwrap();
-            writeln!(out, "{pad}pub mod {} {{", snake(name)).unwrap();
+            writeln!(out, "{pad}pub mod {} {{", module_name(name)).unwrap();
             writeln!(out, "{pad}    use super::*;").unwrap();
             child.render(out, &full, indent + 1);
             writeln!(out, "{pad}}}").unwrap();
@@ -422,7 +560,37 @@ fn render_keys(registry: &Registry) -> String {
         for segment in segments {
             namespace = namespace.children.entry(segment.to_owned()).or_default();
         }
-        namespace.items.push(item);
+        namespace.push_item(screaming(last), item);
+    }
+
+    // Element-scoped keys retain the local schema type when a property has
+    // different meanings in different elements. Dotted wire names are
+    // flattened inside the element namespace, so `workbook.date1904` is
+    // addressed as `keys::workbook::DATE1904`.
+    for (element, properties) in &registry.element_properties {
+        let namespace = root.children.entry(element.clone()).or_default();
+        for (name, property) in properties {
+            let ty = key_type(property, property_enum.get(name)).rust();
+            let last = name.rsplit('.').next().unwrap();
+            let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
+            let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
+            let mut item = String::new();
+            writeln!(
+                item,
+                "/// `{name}` ({}{}), scoped to the `{element}` element.",
+                types.join(" | "),
+                if property.writable { "" } else { ", read only" },
+            )
+            .unwrap();
+            writeln!(item, "/// Declared by {}.", formats.join(", ")).unwrap();
+            writeln!(
+                item,
+                "pub const {}: PropKey<{ty}> = PropKey::new(\"{name}\");",
+                screaming(last)
+            )
+            .unwrap();
+            namespace.push_item(screaming(last), item);
+        }
     }
     let mut out = String::from(HEADER);
     out.push_str("use super::*;\n");

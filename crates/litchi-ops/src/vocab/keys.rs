@@ -1449,6 +1449,83 @@ pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
 /// `zorder` (int, read only): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, video in keynote, odp, pptx.
 pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
+/// The `abstractNum.*` properties.
+pub mod abstract_num {
+    use super::*;
+
+    /// `format` (string), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const FORMAT: PropKey<Text> = PropKey::new("format");
+
+    /// `indent` (int), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const INDENT: PropKey<i64> = PropKey::new("indent");
+
+    /// `level0.bold` (bool), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
+
+    /// `level0.color` (color), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
+
+    /// `level0.font` (string), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("level0.font");
+
+    /// `level0.hanging` (int), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
+
+    /// `level0.italic` (bool), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
+
+    /// `level0.justification` (enum), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("level0.justification");
+
+    /// `level0.size` (font-size), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
+
+    /// `level0.start` (int), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const START: PropKey<i64> = PropKey::new("level0.start");
+
+    /// `level0.suff` (enum), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("level0.suff");
+
+    /// `level0.text` (string), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("level0.text");
+
+    /// `levels` (int, read only), scoped to the `abstractNum` element.
+    /// Declared by rtf.
+    pub const LEVELS: PropKey<i64> = PropKey::new("levels");
+
+    /// `name` (string), scoped to the `abstractNum` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `numStyleLink` (string), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const NUM_STYLE_LINK: PropKey<Text> = PropKey::new("numStyleLink");
+
+    /// `styleLink` (string), scoped to the `abstractNum` element.
+    /// Declared by docx.
+    pub const STYLE_LINK: PropKey<Text> = PropKey::new("styleLink");
+
+    /// `styleName` (string, read only), scoped to the `abstractNum` element.
+    /// Declared by odm, odt, oth.
+    pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
+
+    /// `type` (enum), scoped to the `abstractNum` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+}
+
 /// The `alignment.*` properties.
 pub mod alignment {
     use super::*;
@@ -1492,12 +1569,152 @@ pub mod anchor {
     pub const Y: PropKey<Length> = PropKey::new("anchor.y");
 }
 
+/// The `audio.*` properties.
+pub mod audio {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `audio` element.
+    /// Declared by odp, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `loop` (bool, read only), scoped to the `audio` element.
+    /// Declared by odp.
+    pub const LOOP: PropKey<bool> = PropKey::new("loop");
+
+    /// `mediaType` (string, read only), scoped to the `audio` element.
+    /// Declared by odp.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
+
+    /// `mimeType` (string, read only), scoped to the `audio` element.
+    /// Declared by odp.
+    pub const MIME_TYPE: PropKey<Text> = PropKey::new("mimeType");
+
+    /// `mute` (bool, read only), scoped to the `audio` element.
+    /// Declared by odp.
+    pub const MUTE: PropKey<bool> = PropKey::new("mute");
+
+    /// `name` (string), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `poster` (string), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rotation` (number, read only), scoped to the `audio` element.
+    /// Declared by keynote, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `source` (string, read only), scoped to the `audio` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `src` (string), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `trimEnd` (string, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
+
+    /// `trimStart` (string, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
+
+    /// `width` (length), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `audio` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `audio` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `autofilter.*` properties.
+pub mod autofilter {
+    use super::*;
+
+    /// `criteria0` (string), scoped to the `autofilter` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
+
+    /// `range` (string), scoped to the `autofilter` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const RANGE: PropKey<Text> = PropKey::new("range");
+}
+
+/// The `axis.*` properties.
+pub mod axis {
+    use super::*;
+
+    /// `categories` (string), scoped to the `axis` element.
+    /// Declared by odc, odp.
+    pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
+
+    /// `dimension` (string), scoped to the `axis` element.
+    /// Declared by odc, odp.
+    pub const DIMENSION: PropKey<Text> = PropKey::new("dimension");
+
+    /// `max` (number), scoped to the `axis` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const MAX: PropKey<f64> = PropKey::new("max");
+
+    /// `min` (number), scoped to the `axis` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const MIN: PropKey<f64> = PropKey::new("min");
+
+    /// `name` (string), scoped to the `axis` element.
+    /// Declared by odc, odp.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `role` (string, read only), scoped to the `axis` element.
+    /// Declared by docx, odp, pptx, xlsb, xlsx.
+    pub const ROLE: PropKey<Text> = PropKey::new("role");
+
+    /// `style` (string, read only), scoped to the `axis` element.
+    /// Declared by odc, odp.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `title` (string), scoped to the `axis` element.
+    /// Declared by docx, odc, odp, pptx, xlsb, xlsx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
 /// The `basedOn.*` properties.
 pub mod based_on {
     use super::*;
 
     /// `basedOn.path` (string, read only): style in docx.
     pub const PATH: PropKey<Text> = PropKey::new("basedOn.path");
+}
+
+/// The `body.*` properties.
+pub mod body {
+    use super::*;
+
+    /// `paragraphCount` (int, read only), scoped to the `body` element.
+    /// Declared by pages.
+    pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
 }
 
 /// The `bodyFont.*` properties.
@@ -1517,6 +1734,23 @@ pub mod bold {
 
     /// `bold.cs` (bool): paragraph, run, style in doc, docx.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
+}
+
+/// The `bookmark.*` properties.
+pub mod bookmark {
+    use super::*;
+
+    /// `id` (string, read only), scoped to the `bookmark` element.
+    /// Declared by docx.
+    pub const ID: PropKey<Text> = PropKey::new("id");
+
+    /// `name` (string), scoped to the `bookmark` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `text` (string), scoped to the `bookmark` element.
+    /// Declared by doc, docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
 /// The `border.*` properties.
@@ -1605,12 +1839,1376 @@ pub mod border {
     }
 }
 
+/// The `break.*` properties.
+pub mod break_ {
+    use super::*;
+
+    /// `breakType` (enum, read only), scoped to the `break` element.
+    /// Declared by docx.
+    pub const BREAK_TYPE: PropKey<tokens::BreakType> = PropKey::new("breakType");
+
+    /// `type` (enum), scoped to the `break` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+}
+
+/// The `cell.*` properties.
+pub mod cell {
+    use super::*;
+
+    /// `alignment.horizontal` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const HORIZONTAL: PropKey<tokens::Horizontal> = PropKey::new("alignment.horizontal");
+
+    /// `alignment.indent` (int), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const INDENT: PropKey<i64> = PropKey::new("alignment.indent");
+
+    /// `alignment.justifyLastLine` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const JUSTIFY_LAST_LINE: PropKey<bool> = PropKey::new("alignment.justifyLastLine");
+
+    /// `alignment.readingOrder` (enum), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const READING_ORDER: PropKey<tokens::ReadingOrder> = PropKey::new("alignment.readingOrder");
+
+    /// `alignment.relativeIndent` (int), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const RELATIVE_INDENT: PropKey<i64> = PropKey::new("alignment.relativeIndent");
+
+    /// `alignment.shrinkToFit` (bool), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
+
+    /// `alignment.textRotation` (int), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
+
+    /// `alignment.vertical` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const VERTICAL: PropKey<tokens::Vertical> = PropKey::new("alignment.vertical");
+
+    /// `alignment.wrapText` (bool), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
+
+    /// `arrayformula` (bool, read only), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const ARRAYFORMULA: PropKey<bool> = PropKey::new("arrayformula");
+
+    /// `arrayref` (string, read only), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
+
+    /// `border` (enum), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const BORDER: PropKey<tokens::BorderStyle> = PropKey::new("border");
+
+    /// `border.all` (enum), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const ALL: PropKey<tokens::BorderStyle> = PropKey::new("border.all");
+
+    /// `border.all.color` (color), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
+
+    /// `border.bottom` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const BOTTOM: PropKey<tokens::BorderStyle> = PropKey::new("border.bottom");
+
+    /// `border.diagonal` (enum), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL: PropKey<tokens::BorderStyle> = PropKey::new("border.diagonal");
+
+    /// `border.diagonalDown` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
+
+    /// `border.diagonalUp` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
+
+    /// `border.left` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const LEFT: PropKey<tokens::BorderStyle> = PropKey::new("border.left");
+
+    /// `border.right` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const RIGHT: PropKey<tokens::BorderStyle> = PropKey::new("border.right");
+
+    /// `border.top` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const TOP: PropKey<tokens::BorderStyle> = PropKey::new("border.top");
+
+    /// `cachedValue` (scalar | string), scoped to the `cell` element.
+    /// Declared by numbers, ods, xls, xlsb, xlsx.
+    pub const CACHED_VALUE: PropKey<AnyScalar> = PropKey::new("cachedValue");
+
+    /// `clear` (bool), scoped to the `cell` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CLEAR: PropKey<bool> = PropKey::new("clear");
+
+    /// `colspan` (int, read only), scoped to the `cell` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
+
+    /// `comment` (string), scoped to the `cell` element.
+    /// Declared by numbers, pages.
+    pub const COMMENT: PropKey<Text> = PropKey::new("comment");
+
+    /// `covered` (bool, read only), scoped to the `cell` element.
+    /// Declared by odm, odt, oth.
+    pub const COVERED: PropKey<bool> = PropKey::new("covered");
+
+    /// `display` (string), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `empty` (bool, read only), scoped to the `cell` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const EMPTY: PropKey<bool> = PropKey::new("empty");
+
+    /// `evaluated` (bool, read only), scoped to the `cell` element.
+    /// Declared by xlsb, xlsx.
+    pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
+
+    /// `fill` (color), scoped to the `cell` element.
+    /// Declared by doc, xls, xlsb, xlsx.
+    pub const FILL: PropKey<Color> = PropKey::new("fill");
+
+    /// `fillBg` (color), scoped to the `cell` element.
+    /// Declared by xls, xlsx.
+    pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
+
+    /// `fillPattern` (enum), scoped to the `cell` element.
+    /// Declared by xls, xlsx.
+    pub const FILL_PATTERN: PropKey<tokens::FillPattern> = PropKey::new("fillPattern");
+
+    /// `font.bold` (bool), scoped to the `cell` element.
+    /// Declared by numbers, xls, xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("font.bold");
+
+    /// `font.charset` (int), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const CHARSET: PropKey<i64> = PropKey::new("font.charset");
+
+    /// `font.condense` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const CONDENSE: PropKey<bool> = PropKey::new("font.condense");
+
+    /// `font.extend` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const EXTEND: PropKey<bool> = PropKey::new("font.extend");
+
+    /// `font.family` (int), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const FAMILY: PropKey<i64> = PropKey::new("font.family");
+
+    /// `font.italic` (bool), scoped to the `cell` element.
+    /// Declared by numbers, xls, xlsb, xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
+
+    /// `font.name` (string), scoped to the `cell` element.
+    /// Declared by numbers, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `font.outline` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const OUTLINE: PropKey<bool> = PropKey::new("font.outline");
+
+    /// `font.scheme` (enum), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const SCHEME: PropKey<tokens::Scheme> = PropKey::new("font.scheme");
+
+    /// `font.shadow` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const SHADOW: PropKey<bool> = PropKey::new("font.shadow");
+
+    /// `font.size` (font-size), scoped to the `cell` element.
+    /// Declared by numbers, xls, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `font.strike` (bool), scoped to the `cell` element.
+    /// Declared by numbers.
+    pub const STRIKE: PropKey<bool> = PropKey::new("font.strike");
+
+    /// `font.underline` (bool), scoped to the `cell` element.
+    /// Declared by numbers.
+    pub const UNDERLINE: PropKey<bool> = PropKey::new("font.underline");
+
+    /// `formula` (string), scoped to the `cell` element.
+    /// Declared by numbers, ods, xls, xlsb, xlsx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
+    /// `hideMark` (bool, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const HIDE_MARK: PropKey<bool> = PropKey::new("hideMark");
+
+    /// `hmerge` (enum, read only), scoped to the `cell` element.
+    /// Declared by docx, rtf.
+    pub const HMERGE: PropKey<tokens::MergeState> = PropKey::new("hmerge");
+
+    /// `link` (string), scoped to the `cell` element.
+    /// Declared by ods, xlsx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `merge` (string), scoped to the `cell` element.
+    /// Declared by numbers, ods, xlsb, xlsx.
+    pub const MERGE: PropKey<Text> = PropKey::new("merge");
+
+    /// `mergeAnchor` (bool, read only), scoped to the `cell` element.
+    /// Declared by numbers, ods, xlsb, xlsx.
+    pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
+
+    /// `nowrap` (bool, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const NOWRAP: PropKey<bool> = PropKey::new("nowrap");
+
+    /// `numberFormat` (string), scoped to the `cell` element.
+    /// Declared by numbers.
+    pub const NUMBER_FORMAT: PropKey<Text> = PropKey::new("numberFormat");
+
+    /// `numberformat` (string), scoped to the `cell` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
+
+    /// `protection.hidden` (bool), scoped to the `cell` element.
+    /// Declared by xls, xlsx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("protection.hidden");
+
+    /// `protection.locked` (bool), scoped to the `cell` element.
+    /// Declared by xls, xlsx.
+    pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `quotePrefix` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
+
+    /// `ref` (string), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `rowspan` (int, read only), scoped to the `cell` element.
+    /// Declared by odm, odt, oth.
+    pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
+
+    /// `runs` (string), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const RUNS: PropKey<Text> = PropKey::new("runs");
+
+    /// `shading` (color, read only), scoped to the `cell` element.
+    /// Declared by odm, odt, oth.
+    pub const SHADING: PropKey<Color> = PropKey::new("shading");
+
+    /// `style` (string), scoped to the `cell` element.
+    /// Declared by ods.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `subscript` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `tcFitText` (bool, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
+
+    /// `text` (string), scoped to the `cell` element.
+    /// Declared by doc, docx, odm, odt, oth, pages, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `textDirection` (enum, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const TEXT_DIRECTION: PropKey<tokens::TextDirection> = PropKey::new("textDirection");
+
+    /// `tooltip` (string), scoped to the `cell` element.
+    /// Declared by xlsx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `type` (enum | string), scoped to the `cell` element.
+    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    pub const TYPE: PropKey<OrText<tokens::Type>> = PropKey::new("type");
+
+    /// `valign` (enum | string, read only), scoped to the `cell` element.
+    /// Declared by docx, odm, odt, oth, rtf.
+    pub const VALIGN: PropKey<OrText<tokens::VAlign>> = PropKey::new("valign");
+
+    /// `value` (scalar), scoped to the `cell` element.
+    /// Declared by numbers, ods, pages, xls, xlsb, xlsx.
+    pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
+
+    /// `valueType` (string, read only), scoped to the `cell` element.
+    /// Declared by odm, odt, oth.
+    pub const VALUE_TYPE: PropKey<Text> = PropKey::new("valueType");
+
+    /// `vmerge` (enum, read only), scoped to the `cell` element.
+    /// Declared by docx, rtf.
+    pub const VMERGE: PropKey<tokens::MergeState> = PropKey::new("vmerge");
+
+    /// `width` (length | string), scoped to the `cell` element.
+    /// Declared by docx, rtf.
+    pub const WIDTH: PropKey<OrText<Length>> = PropKey::new("width");
+}
+
+/// The `chart.*` properties.
+pub mod chart {
+    use super::*;
+
+    /// `alt` (string), scoped to the `chart` element.
+    /// Declared by docx, odp, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `autoTitleDeleted` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
+
+    /// `axisCount` (int, read only), scoped to the `chart` element.
+    /// Declared by odc.
+    pub const AXIS_COUNT: PropKey<i64> = PropKey::new("axisCount");
+
+    /// `axisMax` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const AXIS_MAX: PropKey<f64> = PropKey::new("axisMax");
+
+    /// `axisMin` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const AXIS_MIN: PropKey<f64> = PropKey::new("axisMin");
+
+    /// `axisTitle` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
+
+    /// `binCount` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const BIN_COUNT: PropKey<i64> = PropKey::new("binCount");
+
+    /// `binSize` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
+
+    /// `catTitle` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CAT_TITLE: PropKey<Text> = PropKey::new("catTitle");
+
+    /// `categories` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
+
+    /// `chartType` (string), scoped to the `chart` element.
+    /// Declared by docx, odc, ppt, pptx, xlsb, xlsx.
+    pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
+
+    /// `colors` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const COLORS: PropKey<Text> = PropKey::new("colors");
+
+    /// `comboSplit` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const COMBO_SPLIT: PropKey<i64> = PropKey::new("comboSplit");
+
+    /// `comboTypes` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const COMBO_TYPES: PropKey<Text> = PropKey::new("comboTypes");
+
+    /// `data` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const DATA: PropKey<Text> = PropKey::new("data");
+
+    /// `dataLabels` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
+
+    /// `dataRange` (string), scoped to the `chart` element.
+    /// Declared by odc, xlsx.
+    pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
+
+    /// `decreaseColor` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
+
+    /// `explosion` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
+
+    /// `firstSliceAngle` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
+
+    /// `flipH` (bool, read only), scoped to the `chart` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `chart` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `font.size` (font-size), scoped to the `chart` element.
+    /// Declared by keynote, numbers, pages.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `gapWidth` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
+
+    /// `gridlines` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
+
+    /// `height` (int | length), scoped to the `chart` element.
+    /// Declared by docx, keynote, odc, odp, ppt, pptx, xlsb, xlsx.
+    pub const HEIGHT: PropKey<AnyValue> = PropKey::new("height");
+
+    /// `holeSize` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const HOLE_SIZE: PropKey<i64> = PropKey::new("holeSize");
+
+    /// `increaseColor` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const INCREASE_COLOR: PropKey<Text> = PropKey::new("increaseColor");
+
+    /// `intervalClosed` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
+
+    /// `labelPos` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const LABEL_POS: PropKey<Text> = PropKey::new("labelPos");
+
+    /// `legend` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LEGEND: PropKey<Text> = PropKey::new("legend");
+
+    /// `legend.overlay` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
+
+    /// `lineWidth` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
+
+    /// `majorUnit` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
+
+    /// `marker` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const MARKER: PropKey<Text> = PropKey::new("marker");
+
+    /// `markerSize` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
+
+    /// `minorGridlines` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const MINOR_GRIDLINES: PropKey<Text> = PropKey::new("minorGridlines");
+
+    /// `name` (string), scoped to the `chart` element.
+    /// Declared by docx, keynote, odp, ppt, pptx, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `overflowBin` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
+
+    /// `overlap` (int), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
+
+    /// `parentLabelLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout");
+
+    /// `quartileMethod` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const QUARTILE_METHOD: PropKey<Text> = PropKey::new("quartileMethod");
+
+    /// `radarStyle` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
+
+    /// `rotation` (number, read only), scoped to the `chart` element.
+    /// Declared by keynote, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `scatterStyle` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
+
+    /// `series1` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES1: PropKey<Text> = PropKey::new("series1");
+
+    /// `series1.color` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
+
+    /// `series1.values` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const VALUES: PropKey<Text> = PropKey::new("series1.values");
+
+    /// `series10` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES10: PropKey<Text> = PropKey::new("series10");
+
+    /// `series11` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES11: PropKey<Text> = PropKey::new("series11");
+
+    /// `series12` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES12: PropKey<Text> = PropKey::new("series12");
+
+    /// `series13` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES13: PropKey<Text> = PropKey::new("series13");
+
+    /// `series14` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES14: PropKey<Text> = PropKey::new("series14");
+
+    /// `series15` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES15: PropKey<Text> = PropKey::new("series15");
+
+    /// `series16` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES16: PropKey<Text> = PropKey::new("series16");
+
+    /// `series17` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES17: PropKey<Text> = PropKey::new("series17");
+
+    /// `series18` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES18: PropKey<Text> = PropKey::new("series18");
+
+    /// `series19` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES19: PropKey<Text> = PropKey::new("series19");
+
+    /// `series2` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES2: PropKey<Text> = PropKey::new("series2");
+
+    /// `series20` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES20: PropKey<Text> = PropKey::new("series20");
+
+    /// `series3` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES3: PropKey<Text> = PropKey::new("series3");
+
+    /// `series4` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES4: PropKey<Text> = PropKey::new("series4");
+
+    /// `series5` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES5: PropKey<Text> = PropKey::new("series5");
+
+    /// `series6` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES6: PropKey<Text> = PropKey::new("series6");
+
+    /// `series7` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES7: PropKey<Text> = PropKey::new("series7");
+
+    /// `series8` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES8: PropKey<Text> = PropKey::new("series8");
+
+    /// `series9` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SERIES9: PropKey<Text> = PropKey::new("series9");
+
+    /// `seriesCount` (int, read only), scoped to the `chart` element.
+    /// Declared by docx, odc, xlsb, xlsx.
+    pub const SERIES_COUNT: PropKey<i64> = PropKey::new("seriesCount");
+
+    /// `showMarkers` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
+
+    /// `smooth` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
+
+    /// `source` (string, read only), scoped to the `chart` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `subtitle` (string), scoped to the `chart` element.
+    /// Declared by odc.
+    pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
+
+    /// `title` (string), scoped to the `chart` element.
+    /// Declared by docx, odc, ppt, pptx, xlsb, xlsx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `totalColor` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
+
+    /// `underflowBin` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
+
+    /// `varyColors` (bool), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
+
+    /// `view3d` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsx.
+    pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
+
+    /// `width` (int | length), scoped to the `chart` element.
+    /// Declared by docx, keynote, odc, odp, ppt, pptx, xlsb, xlsx.
+    pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
+
+    /// `x` (int | length), scoped to the `chart` element.
+    /// Declared by keynote, odp, ppt, pptx, xlsb, xlsx.
+    pub const X: PropKey<AnyValue> = PropKey::new("x");
+
+    /// `y` (int | length), scoped to the `chart` element.
+    /// Declared by keynote, odp, ppt, pptx, xlsb, xlsx.
+    pub const Y: PropKey<AnyValue> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `chart` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `col.*` properties.
+pub mod col {
+    use super::*;
+
+    /// `text` (string), scoped to the `col` element.
+    /// Declared by pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `width` (length), scoped to the `col` element.
+    /// Declared by odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+}
+
+/// The `colbreak.*` properties.
+pub mod colbreak {
+    use super::*;
+
+    /// `col` (scalar), scoped to the `colbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const COL: PropKey<AnyScalar> = PropKey::new("col");
+
+    /// `manual` (bool), scoped to the `colbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MANUAL: PropKey<bool> = PropKey::new("manual");
+
+    /// `max` (int), scoped to the `colbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MAX: PropKey<i64> = PropKey::new("max");
+
+    /// `min` (int), scoped to the `colbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIN: PropKey<i64> = PropKey::new("min");
+}
+
+/// The `column.*` properties.
+pub mod column {
+    use super::*;
+
+    /// `collapsed` (bool), scoped to the `column` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
+
+    /// `customWidth` (bool, read only), scoped to the `column` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
+
+    /// `hidden` (bool), scoped to the `column` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `name` (string), scoped to the `column` element.
+    /// Declared by odb.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `outline` (int), scoped to the `column` element.
+    /// Declared by xlsx.
+    pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
+
+    /// `outlineLevel` (int), scoped to the `column` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
+
+    /// `text` (string), scoped to the `column` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `typeName` (string, read only), scoped to the `column` element.
+    /// Declared by odb.
+    pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
+
+    /// `width` (length | number | string), scoped to the `column` element.
+    /// Declared by docx, odm, odt, oth, xls, xlsb, xlsx.
+    pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
+}
+
 /// The `columns.*` properties.
 pub mod columns {
     use super::*;
 
     /// `columns.separator` (bool, read only): section in doc, rtf.
     pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
+}
+
+/// The `comment.*` properties.
+pub mod comment {
+    use super::*;
+
+    /// `anchoredTo` (string, read only), scoped to the `comment` element.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
+    pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
+
+    /// `author` (string), scoped to the `comment` element.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `date` (string), scoped to the `comment` element.
+    /// Declared by docx, odm, odp, ods, odt, oth, ppt, pptx, rtf.
+    pub const DATE: PropKey<Text> = PropKey::new("date");
+
+    /// `direction` (enum), scoped to the `comment` element.
+    /// Declared by pptx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `done` (bool), scoped to the `comment` element.
+    /// Declared by docx.
+    pub const DONE: PropKey<bool> = PropKey::new("done");
+
+    /// `font.bold` (bool), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("font.bold");
+
+    /// `font.color` (color), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("font.color");
+
+    /// `font.italic` (bool), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
+
+    /// `font.name` (string), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `font.size` (font-size), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `font.underline` (string), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const UNDERLINE: PropKey<Text> = PropKey::new("font.underline");
+
+    /// `id` (int, read only), scoped to the `comment` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `index` (int, read only), scoped to the `comment` element.
+    /// Declared by ppt, pptx.
+    pub const INDEX: PropKey<i64> = PropKey::new("index");
+
+    /// `initials` (string), scoped to the `comment` element.
+    /// Declared by doc, docx, odp, ppt, pptx, rtf.
+    pub const INITIALS: PropKey<Text> = PropKey::new("initials");
+
+    /// `parentId` (int), scoped to the `comment` element.
+    /// Declared by docx.
+    pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
+
+    /// `range` (bool), scoped to the `comment` element.
+    /// Declared by docx.
+    pub const RANGE: PropKey<bool> = PropKey::new("range");
+
+    /// `ref` (string), scoped to the `comment` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `runStart` (int), scoped to the `comment` element.
+    /// Declared by docx.
+    pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
+
+    /// `runs` (string), scoped to the `comment` element.
+    /// Declared by xlsx.
+    pub const RUNS: PropKey<Text> = PropKey::new("runs");
+
+    /// `text` (string), scoped to the `comment` element.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `x` (length), scoped to the `comment` element.
+    /// Declared by ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `comment` element.
+    /// Declared by ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+}
+
+/// The `conditionalFormatting.*` properties.
+pub mod conditional_formatting {
+    use super::*;
+
+    /// `aboveAverage` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ABOVE_AVERAGE: PropKey<bool> = PropKey::new("aboveAverage");
+
+    /// `axisColor` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const AXIS_COLOR: PropKey<Color> = PropKey::new("axisColor");
+
+    /// `axisPosition` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const AXIS_POSITION: PropKey<Text> = PropKey::new("axisPosition");
+
+    /// `bottom` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
+
+    /// `color` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `direction` (string, read only), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const DIRECTION: PropKey<Text> = PropKey::new("direction");
+
+    /// `dxfId` (int, read only), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
+
+    /// `equalAverage` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const EQUAL_AVERAGE: PropKey<bool> = PropKey::new("equalAverage");
+
+    /// `fill` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FILL: PropKey<Color> = PropKey::new("fill");
+
+    /// `font.bold` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("font.bold");
+
+    /// `font.italic` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
+
+    /// `font.name` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `font.size` (font-size), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `font.strike` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const STRIKE: PropKey<bool> = PropKey::new("font.strike");
+
+    /// `font.underline` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const UNDERLINE: PropKey<Text> = PropKey::new("font.underline");
+
+    /// `formula` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
+    /// `iconset` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
+
+    /// `max` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MAX: PropKey<Text> = PropKey::new("max");
+
+    /// `maxColor` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MAX_COLOR: PropKey<Color> = PropKey::new("maxColor");
+
+    /// `maxLength` (int), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
+
+    /// `midColor` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MID_COLOR: PropKey<Color> = PropKey::new("midColor");
+
+    /// `midpoint` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIDPOINT: PropKey<Text> = PropKey::new("midpoint");
+
+    /// `min` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIN: PropKey<Text> = PropKey::new("min");
+
+    /// `minColor` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIN_COLOR: PropKey<Color> = PropKey::new("minColor");
+
+    /// `minLength` (int), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIN_LENGTH: PropKey<i64> = PropKey::new("minLength");
+
+    /// `negativeColor` (color), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const NEGATIVE_COLOR: PropKey<Color> = PropKey::new("negativeColor");
+
+    /// `operator` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const OPERATOR: PropKey<Text> = PropKey::new("operator");
+
+    /// `percent` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const PERCENT: PropKey<bool> = PropKey::new("percent");
+
+    /// `period` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const PERIOD: PropKey<Text> = PropKey::new("period");
+
+    /// `priority` (int, read only), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const PRIORITY: PropKey<i64> = PropKey::new("priority");
+
+    /// `rank` (int), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const RANK: PropKey<i64> = PropKey::new("rank");
+
+    /// `ref` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `reverse` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
+
+    /// `showValue` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SHOW_VALUE: PropKey<bool> = PropKey::new("showValue");
+
+    /// `stdDev` (int), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const STD_DEV: PropKey<i64> = PropKey::new("stdDev");
+
+    /// `stopIfTrue` (bool), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const STOP_IF_TRUE: PropKey<bool> = PropKey::new("stopIfTrue");
+
+    /// `text` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
+
+    /// `value` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const VALUE: PropKey<Text> = PropKey::new("value");
+
+    /// `value2` (string), scoped to the `conditionalFormatting` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const VALUE2: PropKey<Text> = PropKey::new("value2");
+}
+
+/// The `connector.*` properties.
+pub mod connector {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `connector` element.
+    /// Declared by odp, ppt, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `connector` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length, read only), scoped to the `connector` element.
+    /// Declared by keynote, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `length` (number, read only), scoped to the `connector` element.
+    /// Declared by ppt.
+    pub const LENGTH: PropKey<f64> = PropKey::new("length");
+
+    /// `name` (string), scoped to the `connector` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `rotation` (number, read only), scoped to the `connector` element.
+    /// Declared by keynote, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `shapeType` (string, read only), scoped to the `connector` element.
+    /// Declared by ppt.
+    pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
+
+    /// `width` (length, read only), scoped to the `connector` element.
+    /// Declared by keynote, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length, read only), scoped to the `connector` element.
+    /// Declared by keynote, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length, read only), scoped to the `connector` element.
+    /// Declared by keynote, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `connector` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `dataValidation.*` properties.
+pub mod data_validation {
+    use super::*;
+
+    /// `allowBlank` (bool), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
+
+    /// `error` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ERROR: PropKey<Text> = PropKey::new("error");
+
+    /// `errorStyle` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ERROR_STYLE: PropKey<Text> = PropKey::new("errorStyle");
+
+    /// `errorTitle` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ERROR_TITLE: PropKey<Text> = PropKey::new("errorTitle");
+
+    /// `formula1` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FORMULA1: PropKey<Text> = PropKey::new("formula1");
+
+    /// `formula2` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FORMULA2: PropKey<Text> = PropKey::new("formula2");
+
+    /// `inCellDropdown` (bool), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const IN_CELL_DROPDOWN: PropKey<bool> = PropKey::new("inCellDropdown");
+
+    /// `operator` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const OPERATOR: PropKey<Text> = PropKey::new("operator");
+
+    /// `prompt` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const PROMPT: PropKey<Text> = PropKey::new("prompt");
+
+    /// `promptTitle` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const PROMPT_TITLE: PropKey<Text> = PropKey::new("promptTitle");
+
+    /// `ref` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `showError` (bool), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SHOW_ERROR: PropKey<bool> = PropKey::new("showError");
+
+    /// `showInput` (bool), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SHOW_INPUT: PropKey<bool> = PropKey::new("showInput");
+
+    /// `type` (string), scoped to the `dataValidation` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
+}
+
+/// The `database.*` properties.
+pub mod database {
+    use super::*;
+
+    /// `author` (string, read only), scoped to the `database` element.
+    /// Declared by odb.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `queryCount` (int, read only), scoped to the `database` element.
+    /// Declared by odb.
+    pub const QUERY_COUNT: PropKey<i64> = PropKey::new("queryCount");
+
+    /// `tableCount` (int, read only), scoped to the `database` element.
+    /// Declared by odb.
+    pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
+
+    /// `title` (string, read only), scoped to the `database` element.
+    /// Declared by odb.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `document.*` properties.
+pub mod document {
+    use super::*;
+
+    /// `author` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `category` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const CATEGORY: PropKey<Text> = PropKey::new("category");
+
+    /// `created` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `description` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `extended.application` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
+
+    /// `extended.applicationVersion` (string, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const APPLICATION_VERSION: PropKey<Text> = PropKey::new("extended.applicationVersion");
+
+    /// `extended.characters` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
+
+    /// `extended.company` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
+
+    /// `extended.lines` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
+
+    /// `extended.manager` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
+
+    /// `extended.pages` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
+
+    /// `extended.paragraphs` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const PARAGRAPHS: PropKey<i64> = PropKey::new("extended.paragraphs");
+
+    /// `extended.template` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("extended.template");
+
+    /// `extended.totalTime` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const TOTAL_TIME: PropKey<i64> = PropKey::new("extended.totalTime");
+
+    /// `extended.words` (int, read only), scoped to the `document` element.
+    /// Declared by docx.
+    pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `keywords` (list), scoped to the `document` element.
+    /// Declared by docx.
+    pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
+
+    /// `lastModifiedBy` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
+
+    /// `modified` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+    /// `paragraphCount` (int, read only), scoped to the `document` element.
+    /// Declared by pages.
+    pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
+
+    /// `revisionNumber` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
+
+    /// `sectionCount` (int, read only), scoped to the `document` element.
+    /// Declared by pages.
+    pub const SECTION_COUNT: PropKey<i64> = PropKey::new("sectionCount");
+
+    /// `subject` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
+
+    /// `tableCount` (int, read only), scoped to the `document` element.
+    /// Declared by pages.
+    pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
+
+    /// `title` (string), scoped to the `document` element.
+    /// Declared by docx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `drawing.*` properties.
+pub mod drawing {
+    use super::*;
+
+    /// `author` (string, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `description` (string, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `isTemplate` (bool, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const IS_TEMPLATE: PropKey<bool> = PropKey::new("isTemplate");
+
+    /// `pageCount` (int, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const PAGE_COUNT: PropKey<i64> = PropKey::new("pageCount");
+
+    /// `subject` (string, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
+
+    /// `title` (string, read only), scoped to the `drawing` element.
+    /// Declared by odg.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `element.*` properties.
+pub mod element {
+    use super::*;
+
+    /// `childCount` (int, read only), scoped to the `element` element.
+    /// Declared by odf.
+    pub const CHILD_COUNT: PropKey<i64> = PropKey::new("childCount");
+
+    /// `mathvariant` (string), scoped to the `element` element.
+    /// Declared by odf.
+    pub const MATHVARIANT: PropKey<Text> = PropKey::new("mathvariant");
+
+    /// `tag` (string), scoped to the `element` element.
+    /// Declared by odf.
+    pub const TAG: PropKey<Text> = PropKey::new("tag");
+
+    /// `text` (string), scoped to the `element` element.
+    /// Declared by odf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `endnote.*` properties.
+pub mod endnote {
+    use super::*;
+
+    /// `bold` (bool, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `citation` (string, read only), scoped to the `endnote` element.
+    /// Declared by odm, odt, oth.
+    pub const CITATION: PropKey<Text> = PropKey::new("citation");
+
+    /// `class` (enum, read only), scoped to the `endnote` element.
+    /// Declared by odm, odt, oth.
+    pub const CLASS: PropKey<tokens::Class> = PropKey::new("class");
+
+    /// `color` (color, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `font` (string, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `id` (int, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `italic` (bool, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `number` (int, read only), scoped to the `endnote` element.
+    /// Declared by doc, rtf.
+    pub const NUMBER: PropKey<i64> = PropKey::new("number");
+
+    /// `size` (font-size, read only), scoped to the `endnote` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `text` (string), scoped to the `endnote` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `equation.*` properties.
+pub mod equation {
+    use super::*;
+
+    /// `anchor` (string), scoped to the `equation` element.
+    /// Declared by xls, xlsx.
+    pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+
+    /// `error` (string, read only), scoped to the `equation` element.
+    /// Declared by docx, ppt, pptx, xlsx.
+    pub const ERROR: PropKey<Text> = PropKey::new("error");
+
+    /// `height` (length, read only), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `latex` (string), scoped to the `equation` element.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
+    pub const LATEX: PropKey<Text> = PropKey::new("latex");
+
+    /// `mode` (enum), scoped to the `equation` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const MODE: PropKey<tokens::Mode> = PropKey::new("mode");
+
+    /// `mtef` (string), scoped to the `equation` element.
+    /// Declared by doc, docx, ppt, pptx, xls, xlsx.
+    pub const MTEF: PropKey<Text> = PropKey::new("mtef");
+
+    /// `name` (string, read only), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `omml` (string), scoped to the `equation` element.
+    /// Declared by doc, docx, ppt, pptx, xls, xlsx.
+    pub const OMML: PropKey<Text> = PropKey::new("omml");
+
+    /// `progId` (string), scoped to the `equation` element.
+    /// Declared by docx, ppt, pptx, xls, xlsx.
+    pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
+
+    /// `size` (font-size), scoped to the `equation` element.
+    /// Declared by ppt, pptx, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `width` (length, read only), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `equation` element.
+    /// Declared by odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `equation` element.
+    /// Declared by odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
 }
 
 /// The `extended.*` properties.
@@ -1649,6 +3247,63 @@ pub mod extended {
 
     /// `extended.words` (int, read only): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+}
+
+/// The `field.*` properties.
+pub mod field {
+    use super::*;
+
+    /// `bookmarkName` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const BOOKMARK_NAME: PropKey<Text> = PropKey::new("bookmarkName");
+
+    /// `element` (string, read only), scoped to the `field` element.
+    /// Declared by odm, odt, oth.
+    pub const ELEMENT: PropKey<Text> = PropKey::new("element");
+
+    /// `evaluated` (bool, read only), scoped to the `field` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
+
+    /// `expression` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
+
+    /// `falseText` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
+
+    /// `fieldType` (string), scoped to the `field` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
+
+    /// `fldLock` (bool, read only), scoped to the `field` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
+
+    /// `format` (string), scoped to the `field` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const FORMAT: PropKey<Text> = PropKey::new("format");
+
+    /// `hyperlink` (bool), scoped to the `field` element.
+    /// Declared by docx.
+    pub const HYPERLINK: PropKey<bool> = PropKey::new("hyperlink");
+
+    /// `instruction` (string), scoped to the `field` element.
+    /// Declared by doc, docx, rtf.
+    pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
+
+    /// `name` (string), scoped to the `field` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `text` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `trueText` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
 }
 
 /// The `font.*` properties.
@@ -1728,6 +3383,393 @@ pub mod font {
     pub const UNDERLINE: PropKey<OrText<bool>> = PropKey::new("font.underline");
 }
 
+/// The `footer.*` properties.
+pub mod footer {
+    use super::*;
+
+    /// `align` (enum), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `bold` (bool), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `direction` (enum), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `field` (enum), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const FIELD: PropKey<tokens::Field> = PropKey::new("field");
+
+    /// `font` (string), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `italic` (bool), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `masterPage` (string, read only), scoped to the `footer` element.
+    /// Declared by odm, odt, oth.
+    pub const MASTER_PAGE: PropKey<Text> = PropKey::new("masterPage");
+
+    /// `size` (font-size), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `slot` (int, read only), scoped to the `footer` element.
+    /// Declared by pages.
+    pub const SLOT: PropKey<i64> = PropKey::new("slot");
+
+    /// `template` (string, read only), scoped to the `footer` element.
+    /// Declared by pages.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
+
+    /// `text` (string), scoped to the `footer` element.
+    /// Declared by doc, docx, odm, odt, oth, pages, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (enum), scoped to the `footer` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `underline` (enum), scoped to the `footer` element.
+    /// Declared by docx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+}
+
+/// The `footnote.*` properties.
+pub mod footnote {
+    use super::*;
+
+    /// `bold` (bool, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `citation` (string, read only), scoped to the `footnote` element.
+    /// Declared by odm, odt, oth.
+    pub const CITATION: PropKey<Text> = PropKey::new("citation");
+
+    /// `class` (enum, read only), scoped to the `footnote` element.
+    /// Declared by odm, odt, oth.
+    pub const CLASS: PropKey<tokens::Class> = PropKey::new("class");
+
+    /// `color` (color, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `font` (string, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `id` (int, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `italic` (bool, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `mark` (string, read only), scoped to the `footnote` element.
+    /// Declared by pages.
+    pub const MARK: PropKey<Text> = PropKey::new("mark");
+
+    /// `number` (int, read only), scoped to the `footnote` element.
+    /// Declared by doc, rtf.
+    pub const NUMBER: PropKey<i64> = PropKey::new("number");
+
+    /// `size` (font-size, read only), scoped to the `footnote` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `text` (string), scoped to the `footnote` element.
+    /// Declared by doc, docx, odm, odt, oth, pages, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `footnotes.*` properties.
+pub mod footnotes {
+    use super::*;
+
+    /// `count` (int, read only), scoped to the `footnotes` element.
+    /// Declared by pages.
+    pub const COUNT: PropKey<i64> = PropKey::new("count");
+}
+
+/// The `frame.*` properties.
+pub mod frame {
+    use super::*;
+
+    /// `anchor` (enum), scoped to the `frame` element.
+    /// Declared by odm, odt, oth.
+    pub const ANCHOR: PropKey<tokens::Anchor> = PropKey::new("anchor");
+
+    /// `anchorType` (string), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const ANCHOR_TYPE: PropKey<Text> = PropKey::new("anchorType");
+
+    /// `description` (string), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `embedded` (bool, read only), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const EMBEDDED: PropKey<bool> = PropKey::new("embedded");
+
+    /// `height` (length), scoped to the `frame` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `layer` (string), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const LAYER: PropKey<Text> = PropKey::new("layer");
+
+    /// `mediaType` (string, read only), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
+
+    /// `name` (string), scoped to the `frame` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `source` (string, read only), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `style` (string), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `title` (string), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `width` (length), scoped to the `frame` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `frame` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `frame` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zIndex` (int), scoped to the `frame` element.
+    /// Declared by odi.
+    pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
+}
+
+/// The `group.*` properties.
+pub mod group {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `group` element.
+    /// Declared by odp, ppt, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length, read only), scoped to the `group` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `link` (string), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `name` (string), scoped to the `group` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `rotation` (number, read only), scoped to the `group` element.
+    /// Declared by keynote, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `tooltip` (string), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `width` (length, read only), scoped to the `group` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length, read only), scoped to the `group` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length, read only), scoped to the `group` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `group` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `header.*` properties.
+pub mod header {
+    use super::*;
+
+    /// `align` (enum), scoped to the `header` element.
+    /// Declared by docx.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `bold` (bool), scoped to the `header` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `header` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `direction` (enum), scoped to the `header` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `field` (enum), scoped to the `header` element.
+    /// Declared by docx.
+    pub const FIELD: PropKey<tokens::Field> = PropKey::new("field");
+
+    /// `font` (string), scoped to the `header` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `italic` (bool), scoped to the `header` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `masterPage` (string, read only), scoped to the `header` element.
+    /// Declared by odm, odt, oth.
+    pub const MASTER_PAGE: PropKey<Text> = PropKey::new("masterPage");
+
+    /// `size` (font-size), scoped to the `header` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `slot` (int, read only), scoped to the `header` element.
+    /// Declared by pages.
+    pub const SLOT: PropKey<i64> = PropKey::new("slot");
+
+    /// `template` (string, read only), scoped to the `header` element.
+    /// Declared by pages.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
+
+    /// `text` (string), scoped to the `header` element.
+    /// Declared by doc, docx, odm, odt, oth, pages, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (enum), scoped to the `header` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `underline` (enum), scoped to the `header` element.
+    /// Declared by docx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+}
+
+/// The `heading.*` properties.
+pub mod heading {
+    use super::*;
+
+    /// `align` (enum), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `bold` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `firstLineIndent` (length), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
+
+    /// `font` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `highlight` (color), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+
+    /// `indent` (length), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const INDENT: PropKey<Length> = PropKey::new("indent");
+
+    /// `italic` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `keepNext` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
+
+    /// `level` (int), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const LEVEL: PropKey<i64> = PropKey::new("level");
+
+    /// `lineSpacing` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
+
+    /// `pageBreakBefore` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
+
+    /// `rightIndent` (length), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
+
+    /// `shading` (color), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SHADING: PropKey<Color> = PropKey::new("shading");
+
+    /// `size` (font-size), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `spaceAfter` (length), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+
+    /// `spaceBefore` (length), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+
+    /// `strike` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+
+    /// `style` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `text` (string), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `underline` (bool), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+}
+
 /// The `headingFont.*` properties.
 pub mod heading_font {
     use super::*;
@@ -1753,6 +3795,104 @@ pub mod height {
     pub const RULE: PropKey<tokens::LineRule> = PropKey::new("height.rule");
 }
 
+/// The `hyperlink.*` properties.
+pub mod hyperlink {
+    use super::*;
+
+    /// `anchor` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx, rtf.
+    pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+
+    /// `bold` (bool), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `display` (string), scoped to the `hyperlink` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `docLocation` (string, read only), scoped to the `hyperlink` element.
+    /// Declared by docx.
+    pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
+
+    /// `font` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.cs` (string, read only), scoped to the `hyperlink` element.
+    /// Declared by docx.
+    pub const CS: PropKey<Text> = PropKey::new("font.cs");
+
+    /// `highlight` (enum, read only), scoped to the `hyperlink` element.
+    /// Declared by docx.
+    pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("highlight");
+
+    /// `italic` (bool), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `link` (string), scoped to the `hyperlink` element.
+    /// Declared by odp, ppt, pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `location` (string), scoped to the `hyperlink` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const LOCATION: PropKey<Text> = PropKey::new("location");
+
+    /// `rStyle` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
+
+    /// `ref` (string), scoped to the `hyperlink` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `size` (font-size), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `strike` (bool, read only), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+
+    /// `text` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `tgtFrame` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const TGT_FRAME: PropKey<Text> = PropKey::new("tgtFrame");
+
+    /// `tooltip` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `underline` (enum), scoped to the `hyperlink` element.
+    /// Declared by doc, docx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+
+    /// `url` (string), scoped to the `hyperlink` element.
+    /// Declared by doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
+    pub const URL: PropKey<Text> = PropKey::new("url");
+}
+
+/// The `image.*` properties.
+pub mod image {
+    use super::*;
+
+    /// `frameCount` (int, read only), scoped to the `image` element.
+    /// Declared by odi.
+    pub const FRAME_COUNT: PropKey<i64> = PropKey::new("frameCount");
+
+    /// `resourceCount` (int, read only), scoped to the `image` element.
+    /// Declared by odi.
+    pub const RESOURCE_COUNT: PropKey<i64> = PropKey::new("resourceCount");
+}
+
 /// The `italic.*` properties.
 pub mod italic {
     use super::*;
@@ -1775,12 +3915,94 @@ pub mod lang {
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 }
 
+/// The `layer.*` properties.
+pub mod layer {
+    use super::*;
+
+    /// `display` (string, read only), scoped to the `layer` element.
+    /// Declared by odg.
+    pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `name` (string, read only), scoped to the `layer` element.
+    /// Declared by odg.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+}
+
 /// The `legend.*` properties.
 pub mod legend {
     use super::*;
 
     /// `legend.overlay` (bool): chart in docx, pptx, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
+
+    /// `position` (string), scoped to the `legend` element.
+    /// Declared by odc.
+    pub const POSITION: PropKey<Text> = PropKey::new("position");
+}
+
+/// The `level.*` properties.
+pub mod level {
+    use super::*;
+
+    /// `bold` (bool), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `font` (string), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `format` (string), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const FORMAT: PropKey<Text> = PropKey::new("format");
+
+    /// `hanging` (int), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const HANGING: PropKey<i64> = PropKey::new("hanging");
+
+    /// `indent` (int), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const INDENT: PropKey<i64> = PropKey::new("indent");
+
+    /// `isLgl` (bool), scoped to the `level` element.
+    /// Declared by doc, docx.
+    pub const IS_LGL: PropKey<bool> = PropKey::new("isLgl");
+
+    /// `italic` (bool), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `justification` (enum), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("justification");
+
+    /// `lvlRestart` (int), scoped to the `level` element.
+    /// Declared by doc, docx.
+    pub const LVL_RESTART: PropKey<i64> = PropKey::new("lvlRestart");
+
+    /// `lvlText` (string), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const LVL_TEXT: PropKey<Text> = PropKey::new("lvlText");
+
+    /// `numFmt` (enum, read only), scoped to the `level` element.
+    /// Declared by rtf.
+    pub const NUM_FMT: PropKey<tokens::NumFmt> = PropKey::new("numFmt");
+
+    /// `size` (font-size), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `start` (int), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const START: PropKey<i64> = PropKey::new("start");
+
+    /// `suff` (enum), scoped to the `level` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("suff");
 }
 
 /// The `level0.*` properties.
@@ -2163,6 +4385,479 @@ pub mod line {
     pub const WIDTH: PropKey<Length> = PropKey::new("line.width");
 }
 
+/// The `list.*` properties.
+pub mod list {
+    use super::*;
+
+    /// `style` (string, read only), scoped to the `list` element.
+    /// Declared by odm, odt, oth.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+}
+
+/// The `listItem.*` properties.
+pub mod list_item {
+    use super::*;
+
+    /// `text` (string), scoped to the `listItem` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `math.*` properties.
+pub mod math {
+    use super::*;
+
+    /// `display` (string, read only), scoped to the `math` element.
+    /// Declared by odf.
+    pub const DISPLAY: PropKey<Text> = PropKey::new("display");
+
+    /// `elementCount` (int, read only), scoped to the `math` element.
+    /// Declared by odf.
+    pub const ELEMENT_COUNT: PropKey<i64> = PropKey::new("elementCount");
+
+    /// `starmath` (string), scoped to the `math` element.
+    /// Declared by odf.
+    pub const STARMATH: PropKey<Text> = PropKey::new("starmath");
+
+    /// `starmathVersion` (string, read only), scoped to the `math` element.
+    /// Declared by odf.
+    pub const STARMATH_VERSION: PropKey<Text> = PropKey::new("starmathVersion");
+}
+
+/// The `media.*` properties.
+pub mod media {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `media` element.
+    /// Declared by odp, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `name` (string), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `poster` (string), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rotation` (number, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `source` (string, read only), scoped to the `media` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `src` (string), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `trimEnd` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
+
+    /// `trimStart` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
+
+    /// `width` (length), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `media` element.
+    /// Declared by odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `media` element.
+    /// Declared by odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `mergeCell.*` properties.
+pub mod merge_cell {
+    use super::*;
+
+    /// `ref` (string), scoped to the `mergeCell` element.
+    /// Declared by numbers, ods.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+}
+
+/// The `metadata.*` properties.
+pub mod metadata {
+    use super::*;
+
+    /// `application` (string, read only), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const APPLICATION: PropKey<Text> = PropKey::new("application");
+
+    /// `author` (string), scoped to the `metadata` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `created` (string, read only), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `description` (string), scoped to the `metadata` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `keywords` (list), scoped to the `metadata` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
+
+    /// `language` (string), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const LANGUAGE: PropKey<Text> = PropKey::new("language");
+
+    /// `lastModifiedBy` (string), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
+
+    /// `modified` (string, read only), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+    /// `revisionNumber` (string, read only), scoped to the `metadata` element.
+    /// Declared by odm, odt, oth.
+    pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
+
+    /// `subject` (string), scoped to the `metadata` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
+
+    /// `title` (string), scoped to the `metadata` element.
+    /// Declared by odi, odm, odt, oth.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `modernComment.*` properties.
+pub mod modern_comment {
+    use super::*;
+
+    /// `author` (string), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `created` (string), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `dueDate` (string, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
+
+    /// `initials` (string), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const INITIALS: PropKey<Text> = PropKey::new("initials");
+
+    /// `parent` (string), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const PARENT: PropKey<Text> = PropKey::new("parent");
+
+    /// `progress` (number, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const PROGRESS: PropKey<f64> = PropKey::new("progress");
+
+    /// `resolved` (bool), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const RESOLVED: PropKey<bool> = PropKey::new("resolved");
+
+    /// `startDate` (string, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const START_DATE: PropKey<Text> = PropKey::new("startDate");
+
+    /// `status` (enum, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const STATUS: PropKey<tokens::Status> = PropKey::new("status");
+
+    /// `text` (string), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `title` (string, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `x` (length, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length, read only), scoped to the `modernComment` element.
+    /// Declared by pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+}
+
+/// The `namedrange.*` properties.
+pub mod namedrange {
+    use super::*;
+
+    /// `comment` (string, read only), scoped to the `namedrange` element.
+    /// Declared by xls, xlsx.
+    pub const COMMENT: PropKey<Text> = PropKey::new("comment");
+
+    /// `name` (string), scoped to the `namedrange` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `ref` (string), scoped to the `namedrange` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `scope` (string), scoped to the `namedrange` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SCOPE: PropKey<Text> = PropKey::new("scope");
+
+    /// `volatile` (bool, read only), scoped to the `namedrange` element.
+    /// Declared by xls, xlsx.
+    pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
+}
+
+/// The `node.*` properties.
+pub mod node {
+    use super::*;
+
+    /// `level` (int, read only), scoped to the `node` element.
+    /// Declared by docx, pptx.
+    pub const LEVEL: PropKey<i64> = PropKey::new("level");
+
+    /// `text` (string), scoped to the `node` element.
+    /// Declared by docx, pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `notes.*` properties.
+pub mod notes {
+    use super::*;
+
+    /// `bold` (bool), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `color` (color), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `font` (string), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `italic` (bool), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `size` (font-size), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `text` (string), scoped to the `notes` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `underline` (bool), scoped to the `notes` element.
+    /// Declared by odp.
+    pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+}
+
+/// The `num.*` properties.
+pub mod num {
+    use super::*;
+
+    /// `abstractNumId` (int), scoped to the `num` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const ABSTRACT_NUM_ID: PropKey<i64> = PropKey::new("abstractNumId");
+
+    /// `continue` (bool), scoped to the `num` element.
+    /// Declared by docx.
+    pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
+
+    /// `format` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const FORMAT: PropKey<Text> = PropKey::new("format");
+
+    /// `indent` (int), scoped to the `num` element.
+    /// Declared by docx.
+    pub const INDENT: PropKey<i64> = PropKey::new("indent");
+
+    /// `level0.bold` (bool), scoped to the `num` element.
+    /// Declared by docx.
+    pub const BOLD: PropKey<bool> = PropKey::new("level0.bold");
+
+    /// `level0.color` (color), scoped to the `num` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Color> = PropKey::new("level0.color");
+
+    /// `level0.font` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("level0.font");
+
+    /// `level0.hanging` (int), scoped to the `num` element.
+    /// Declared by docx.
+    pub const HANGING: PropKey<i64> = PropKey::new("level0.hanging");
+
+    /// `level0.italic` (bool), scoped to the `num` element.
+    /// Declared by docx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("level0.italic");
+
+    /// `level0.justification` (enum), scoped to the `num` element.
+    /// Declared by docx.
+    pub const JUSTIFICATION: PropKey<tokens::Justification> = PropKey::new("level0.justification");
+
+    /// `level0.size` (font-size), scoped to the `num` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Length> = PropKey::new("level0.size");
+
+    /// `level0.start` (int), scoped to the `num` element.
+    /// Declared by docx.
+    pub const START: PropKey<i64> = PropKey::new("level0.start");
+
+    /// `level0.suff` (enum), scoped to the `num` element.
+    /// Declared by docx.
+    pub const SUFF: PropKey<tokens::Suff> = PropKey::new("level0.suff");
+
+    /// `level0.text` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("level0.text");
+
+    /// `name` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `numStyleLink` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const NUM_STYLE_LINK: PropKey<Text> = PropKey::new("numStyleLink");
+
+    /// `startOverride.0` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_0: PropKey<i64> = PropKey::new("startOverride.0");
+
+    /// `startOverride.1` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_1: PropKey<i64> = PropKey::new("startOverride.1");
+
+    /// `startOverride.2` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_2: PropKey<i64> = PropKey::new("startOverride.2");
+
+    /// `startOverride.3` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_3: PropKey<i64> = PropKey::new("startOverride.3");
+
+    /// `startOverride.4` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_4: PropKey<i64> = PropKey::new("startOverride.4");
+
+    /// `startOverride.5` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_5: PropKey<i64> = PropKey::new("startOverride.5");
+
+    /// `startOverride.6` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_6: PropKey<i64> = PropKey::new("startOverride.6");
+
+    /// `startOverride.7` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_7: PropKey<i64> = PropKey::new("startOverride.7");
+
+    /// `startOverride.8` (int), scoped to the `num` element.
+    /// Declared by doc, docx.
+    pub const LEVEL_8: PropKey<i64> = PropKey::new("startOverride.8");
+
+    /// `styleLink` (string), scoped to the `num` element.
+    /// Declared by docx.
+    pub const STYLE_LINK: PropKey<Text> = PropKey::new("styleLink");
+
+    /// `type` (enum), scoped to the `num` element.
+    /// Declared by docx.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+}
+
+/// The `numbering.*` properties.
+pub mod numbering {
+    use super::*;
+
+    /// `abstractNumCount` (int, read only), scoped to the `numbering` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const ABSTRACT_NUM_COUNT: PropKey<i64> = PropKey::new("abstractNumCount");
+
+    /// `numCount` (int, read only), scoped to the `numbering` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const NUM_COUNT: PropKey<i64> = PropKey::new("numCount");
+}
+
+/// The `ole.*` properties.
+pub mod ole {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `ole` element.
+    /// Declared by odp, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `ole` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `ole` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `linked` (bool, read only), scoped to the `ole` element.
+    /// Declared by ppt.
+    pub const LINKED: PropKey<bool> = PropKey::new("linked");
+
+    /// `name` (string), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `progId` (string, read only), scoped to the `ole` element.
+    /// Declared by ppt.
+    pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
+
+    /// `rotation` (number, read only), scoped to the `ole` element.
+    /// Declared by pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `source` (string, read only), scoped to the `ole` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `width` (length), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `ole` element.
+    /// Declared by odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `ole` element.
+    /// Declared by odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
 /// The `padding.*` properties.
 pub mod padding {
     use super::*;
@@ -2180,6 +4875,727 @@ pub mod padding {
     pub const TOP: PropKey<AnyValue> = PropKey::new("padding.top");
 }
 
+/// The `page.*` properties.
+pub mod page {
+    use super::*;
+
+    /// `master` (string, read only), scoped to the `page` element.
+    /// Declared by odg.
+    pub const MASTER: PropKey<Text> = PropKey::new("master");
+
+    /// `name` (string), scoped to the `page` element.
+    /// Declared by odg.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `shapeCount` (int, read only), scoped to the `page` element.
+    /// Declared by odg.
+    pub const SHAPE_COUNT: PropKey<i64> = PropKey::new("shapeCount");
+
+    /// `style` (string, read only), scoped to the `page` element.
+    /// Declared by odg.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+}
+
+/// The `paragraph.*` properties.
+pub mod paragraph {
+    use super::*;
+
+    /// `align` (enum), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `bold` (bool), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odp, odt, oth, pptx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `bold.cs` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const CS: PropKey<bool> = PropKey::new("bold.cs");
+
+    /// `caps` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const CAPS: PropKey<bool> = PropKey::new("caps");
+
+    /// `charSpacing` (length), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
+
+    /// `color` (color), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odp, odt, oth, pptx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `contextualSpacing` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
+
+    /// `direction` (enum), scoped to the `paragraph` element.
+    /// Declared by docx, pptx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `dstrike` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
+
+    /// `emboss` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
+
+    /// `firstLineChars` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
+
+    /// `firstLineIndent` (length), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
+
+    /// `font` (string), scoped to the `paragraph` element.
+    /// Declared by doc, odm, odp, odt, oth, pptx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.ascii` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
+
+    /// `font.asciiTheme` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+
+    /// `font.csTheme` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+
+    /// `font.ea` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const EA: PropKey<Text> = PropKey::new("font.ea");
+
+    /// `font.eaTheme` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+
+    /// `font.hAnsi` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
+
+    /// `font.hAnsiTheme` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+
+    /// `font.hint` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const HINT: PropKey<tokens::Hint> = PropKey::new("font.hint");
+
+    /// `font.italic` (bool), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
+
+    /// `font.latin` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `font.name` (string), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `font.size` (font-size), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `font.strike` (bool), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const STRIKE: PropKey<bool> = PropKey::new("font.strike");
+
+    /// `font.underline` (bool), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const UNDERLINE: PropKey<bool> = PropKey::new("font.underline");
+
+    /// `hangingChars` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
+
+    /// `hangingIndent` (length), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
+
+    /// `highlight` (color | enum), scoped to the `paragraph` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
+
+    /// `imprint` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
+
+    /// `indent` (length), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
+    pub const INDENT: PropKey<Length> = PropKey::new("indent");
+
+    /// `keepLines` (bool), scoped to the `paragraph` element.
+    /// Declared by doc, docx, rtf.
+    pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
+
+    /// `keepNext` (bool), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
+
+    /// `leftChars` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
+
+    /// `level` (int, read only), scoped to the `paragraph` element.
+    /// Declared by odp, pptx.
+    pub const LEVEL: PropKey<i64> = PropKey::new("level");
+
+    /// `lineRule` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LINE_RULE: PropKey<tokens::LineRule> = PropKey::new("lineRule");
+
+    /// `lineSpacing` (string), scoped to the `paragraph` element.
+    /// Declared by docx, odm, odt, oth, pptx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
+
+    /// `listStyle` (enum | string), scoped to the `paragraph` element.
+    /// Declared by doc, docx.
+    pub const LIST_STYLE: PropKey<OrText<tokens::ListStyle>> = PropKey::new("listStyle");
+
+    /// `marginLeft` (length, read only), scoped to the `paragraph` element.
+    /// Declared by pptx.
+    pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
+
+    /// `marginRight` (length, read only), scoped to the `paragraph` element.
+    /// Declared by pptx.
+    pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
+
+    /// `noproof` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
+
+    /// `numFmt` (string, read only), scoped to the `paragraph` element.
+    /// Declared by doc, docx.
+    pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
+
+    /// `numId` (int | string), scoped to the `paragraph` element.
+    /// Declared by docx, rtf.
+    pub const NUM_ID: PropKey<OrText<i64>> = PropKey::new("numId");
+
+    /// `numLevel` (int | string), scoped to the `paragraph` element.
+    /// Declared by doc, docx, rtf.
+    pub const NUM_LEVEL: PropKey<OrText<i64>> = PropKey::new("numLevel");
+
+    /// `objects` (int, read only), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const OBJECTS: PropKey<i64> = PropKey::new("objects");
+
+    /// `outline` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
+
+    /// `outlineLvl` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
+
+    /// `pageBreakBefore` (bool), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
+
+    /// `position` (length), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const POSITION: PropKey<Length> = PropKey::new("position");
+
+    /// `rStyle` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
+
+    /// `rightChars` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const RIGHT_CHARS: PropKey<i64> = PropKey::new("rightChars");
+
+    /// `rightIndent` (length), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
+
+    /// `section` (int, read only), scoped to the `paragraph` element.
+    /// Declared by pages.
+    pub const SECTION: PropKey<i64> = PropKey::new("section");
+
+    /// `shading` (color), scoped to the `paragraph` element.
+    /// Declared by odm, odt, oth.
+    pub const SHADING: PropKey<Color> = PropKey::new("shading");
+
+    /// `shadow` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
+
+    /// `smallcaps` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
+
+    /// `spaceAfter` (length), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+
+    /// `spaceAfterAuto` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
+
+    /// `spaceAfterLines` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
+
+    /// `spaceBefore` (length), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+
+    /// `spaceBeforeAuto` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
+
+    /// `spaceBeforeLines` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
+
+    /// `start` (int), scoped to the `paragraph` element.
+    /// Declared by doc, docx.
+    pub const START: PropKey<i64> = PropKey::new("start");
+
+    /// `style` (string), scoped to the `paragraph` element.
+    /// Declared by doc, docx, odm, odp, odt, oth, rtf.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `styleId` (string), scoped to the `paragraph` element.
+    /// Declared by doc, docx.
+    pub const STYLE_ID: PropKey<Text> = PropKey::new("styleId");
+
+    /// `styleName` (string), scoped to the `paragraph` element.
+    /// Declared by doc, docx.
+    pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
+
+    /// `subscript` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `text` (string), scoped to the `paragraph` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `vanish` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const VANISH: PropKey<bool> = PropKey::new("vanish");
+
+    /// `widowControl` (bool), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
+}
+
+/// The `picture.*` properties.
+pub mod picture {
+    use super::*;
+
+    /// `alt` (string), scoped to the `picture` element.
+    /// Declared by docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `anchor` (string), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+
+    /// `anchorMode` (string), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
+
+    /// `contentType` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `crop` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CROP: PropKey<Text> = PropKey::new("crop");
+
+    /// `decorative` (bool, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
+
+    /// `fileSize` (int, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
+    /// `flip` (string), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FLIP: PropKey<Text> = PropKey::new("flip");
+
+    /// `flipBoth` (bool), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
+
+    /// `flipH` (bool), scoped to the `picture` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool), scoped to the `picture` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `frameKind` (string, read only), scoped to the `picture` element.
+    /// Declared by ppt.
+    pub const FRAME_KIND: PropKey<Text> = PropKey::new("frameKind");
+
+    /// `glow` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const GLOW: PropKey<Text> = PropKey::new("glow");
+
+    /// `height` (length | scalar), scoped to the `picture` element.
+    /// Declared by docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const HEIGHT: PropKey<AnyValue> = PropKey::new("height");
+
+    /// `hidden` (bool, read only), scoped to the `picture` element.
+    /// Declared by ppt.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `hyperlink` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
+
+    /// `link` (string), scoped to the `picture` element.
+    /// Declared by pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `name` (string), scoped to the `picture` element.
+    /// Declared by docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `opacity` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
+
+    /// `reflection` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
+
+    /// `relId` (string, read only), scoped to the `picture` element.
+    /// Declared by docx.
+    pub const REL_ID: PropKey<Text> = PropKey::new("relId");
+
+    /// `rotation` (number), scoped to the `picture` element.
+    /// Declared by keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `shadow` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
+
+    /// `softEdge` (string, read only), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
+
+    /// `source` (string, read only), scoped to the `picture` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `src` (string), scoped to the `picture` element.
+    /// Declared by docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `title` (string), scoped to the `picture` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `tooltip` (string), scoped to the `picture` element.
+    /// Declared by pptx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `type` (enum, read only), scoped to the `picture` element.
+    /// Declared by rtf.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `width` (length | scalar), scoped to the `picture` element.
+    /// Declared by docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
+
+    /// `x` (length | scalar), scoped to the `picture` element.
+    /// Declared by keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const X: PropKey<AnyValue> = PropKey::new("x");
+
+    /// `y` (length | scalar), scoped to the `picture` element.
+    /// Declared by keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const Y: PropKey<AnyValue> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `picture` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `placeholder.*` properties.
+pub mod placeholder {
+    use super::*;
+
+    /// `align` (enum), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `alt` (string, read only), scoped to the `placeholder` element.
+    /// Declared by odp, ppt, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `bold` (bool), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `cap` (enum, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+
+    /// `color` (color), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `direction` (enum, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `fill` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const FILL: PropKey<Text> = PropKey::new("fill");
+
+    /// `flipH` (bool, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `font` (string), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.cs` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const CS: PropKey<Text> = PropKey::new("font.cs");
+
+    /// `font.ea` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EA: PropKey<Text> = PropKey::new("font.ea");
+
+    /// `font.latin` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `geometry` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
+
+    /// `height` (length), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `hidden` (bool), scoped to the `placeholder` element.
+    /// Declared by keynote, ppt.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `highlight` (color, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+
+    /// `indent` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const INDENT: PropKey<Length> = PropKey::new("indent");
+
+    /// `isTitle` (bool, read only), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
+
+    /// `italic` (bool), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `lineSpacing` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
+
+    /// `link` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `marginLeft` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
+
+    /// `marginRight` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
+
+    /// `name` (string), scoped to the `placeholder` element.
+    /// Declared by odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `phType` (enum), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const PH_TYPE: PropKey<tokens::PhType> = PropKey::new("phType");
+
+    /// `placeholderType` (string, read only), scoped to the `placeholder` element.
+    /// Declared by odp, ppt.
+    pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
+
+    /// `rotation` (number), scoped to the `placeholder` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `shapeType` (string, read only), scoped to the `placeholder` element.
+    /// Declared by odp.
+    pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
+
+    /// `size` (font-size), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `spaceAfter` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+
+    /// `spaceBefore` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+
+    /// `spacing` (number, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const SPACING: PropKey<f64> = PropKey::new("spacing");
+
+    /// `strike` (enum), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+
+    /// `style` (string, read only), scoped to the `placeholder` element.
+    /// Declared by odp.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `text` (string), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `tooltip` (string), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `type` (string, read only), scoped to the `placeholder` element.
+    /// Declared by keynote.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
+
+    /// `underline` (bool | enum), scoped to the `placeholder` element.
+    /// Declared by odp, pptx.
+    pub const UNDERLINE: PropKey<AnyValue> = PropKey::new("underline");
+
+    /// `width` (length), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `placeholder` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `presentation.*` properties.
+pub mod presentation {
+    use super::*;
+
+    /// `author` (string), scoped to the `presentation` element.
+    /// Declared by odp, pptx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `category` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const CATEGORY: PropKey<Text> = PropKey::new("category");
+
+    /// `created` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `description` (string), scoped to the `presentation` element.
+    /// Declared by odp, pptx.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `extended.application` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
+
+    /// `extended.characters` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
+
+    /// `extended.company` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
+
+    /// `extended.manager` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
+
+    /// `extended.pages` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
+
+    /// `extended.template` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("extended.template");
+
+    /// `extended.totalTime` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const TOTAL_TIME: PropKey<i64> = PropKey::new("extended.totalTime");
+
+    /// `extended.words` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `keywords` (list), scoped to the `presentation` element.
+    /// Declared by odp, pptx.
+    pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
+
+    /// `lastModifiedBy` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
+
+    /// `modified` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+    /// `revisionNumber` (string), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
+
+    /// `slideCount` (int, read only), scoped to the `presentation` element.
+    /// Declared by keynote, odp, ppt.
+    pub const SLIDE_COUNT: PropKey<i64> = PropKey::new("slideCount");
+
+    /// `slideHeight` (length, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const SLIDE_HEIGHT: PropKey<Length> = PropKey::new("slideHeight");
+
+    /// `slideSize` (enum, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const SLIDE_SIZE: PropKey<tokens::SlideSize> = PropKey::new("slideSize");
+
+    /// `slideWidth` (length, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const SLIDE_WIDTH: PropKey<Length> = PropKey::new("slideWidth");
+
+    /// `subject` (string), scoped to the `presentation` element.
+    /// Declared by odp, pptx.
+    pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
+
+    /// `title` (string), scoped to the `presentation` element.
+    /// Declared by odp, pptx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
 /// The `protection.*` properties.
 pub mod protection {
     use super::*;
@@ -2189,6 +5605,703 @@ pub mod protection {
 
     /// `protection.locked` (bool): cell, range in xls, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+}
+
+/// The `query.*` properties.
+pub mod query {
+    use super::*;
+
+    /// `columnCount` (int, read only), scoped to the `query` element.
+    /// Declared by odb.
+    pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
+
+    /// `command` (string), scoped to the `query` element.
+    /// Declared by odb.
+    pub const COMMAND: PropKey<Text> = PropKey::new("command");
+
+    /// `name` (string), scoped to the `query` element.
+    /// Declared by odb.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+}
+
+/// The `range.*` properties.
+pub mod range {
+    use super::*;
+
+    /// `alignment.horizontal` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const HORIZONTAL: PropKey<tokens::Horizontal> = PropKey::new("alignment.horizontal");
+
+    /// `alignment.indent` (int), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const INDENT: PropKey<i64> = PropKey::new("alignment.indent");
+
+    /// `alignment.justifyLastLine` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const JUSTIFY_LAST_LINE: PropKey<bool> = PropKey::new("alignment.justifyLastLine");
+
+    /// `alignment.readingOrder` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const READING_ORDER: PropKey<tokens::ReadingOrder> = PropKey::new("alignment.readingOrder");
+
+    /// `alignment.relativeIndent` (int), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const RELATIVE_INDENT: PropKey<i64> = PropKey::new("alignment.relativeIndent");
+
+    /// `alignment.shrinkToFit` (bool), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const SHRINK_TO_FIT: PropKey<bool> = PropKey::new("alignment.shrinkToFit");
+
+    /// `alignment.textRotation` (int), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const TEXT_ROTATION: PropKey<i64> = PropKey::new("alignment.textRotation");
+
+    /// `alignment.vertical` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const VERTICAL: PropKey<tokens::Vertical> = PropKey::new("alignment.vertical");
+
+    /// `alignment.wrapText` (bool), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const WRAP_TEXT: PropKey<bool> = PropKey::new("alignment.wrapText");
+
+    /// `border` (enum), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const BORDER: PropKey<tokens::BorderStyle> = PropKey::new("border");
+
+    /// `border.all` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const ALL: PropKey<tokens::BorderStyle> = PropKey::new("border.all");
+
+    /// `border.all.color` (color), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("border.all.color");
+
+    /// `border.bottom` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const BOTTOM: PropKey<tokens::BorderStyle> = PropKey::new("border.bottom");
+
+    /// `border.diagonal` (enum), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL: PropKey<tokens::BorderStyle> = PropKey::new("border.diagonal");
+
+    /// `border.diagonalDown` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL_DOWN: PropKey<bool> = PropKey::new("border.diagonalDown");
+
+    /// `border.diagonalUp` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const DIAGONAL_UP: PropKey<bool> = PropKey::new("border.diagonalUp");
+
+    /// `border.left` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const LEFT: PropKey<tokens::BorderStyle> = PropKey::new("border.left");
+
+    /// `border.right` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const RIGHT: PropKey<tokens::BorderStyle> = PropKey::new("border.right");
+
+    /// `border.top` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const TOP: PropKey<tokens::BorderStyle> = PropKey::new("border.top");
+
+    /// `clear` (bool), scoped to the `range` element.
+    /// Declared by ods, xlsb, xlsx.
+    pub const CLEAR: PropKey<bool> = PropKey::new("clear");
+
+    /// `fill` (color | string), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const FILL: PropKey<OrText<Color>> = PropKey::new("fill");
+
+    /// `fillBg` (color), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
+
+    /// `fillPattern` (enum), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const FILL_PATTERN: PropKey<tokens::FillPattern> = PropKey::new("fillPattern");
+
+    /// `font.bold` (bool), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("font.bold");
+
+    /// `font.charset` (int), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const CHARSET: PropKey<i64> = PropKey::new("font.charset");
+
+    /// `font.condense` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const CONDENSE: PropKey<bool> = PropKey::new("font.condense");
+
+    /// `font.extend` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const EXTEND: PropKey<bool> = PropKey::new("font.extend");
+
+    /// `font.family` (int), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const FAMILY: PropKey<i64> = PropKey::new("font.family");
+
+    /// `font.italic` (bool), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
+
+    /// `font.name` (string), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `font.outline` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const OUTLINE: PropKey<bool> = PropKey::new("font.outline");
+
+    /// `font.scheme` (enum), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SCHEME: PropKey<tokens::Scheme> = PropKey::new("font.scheme");
+
+    /// `font.shadow` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SHADOW: PropKey<bool> = PropKey::new("font.shadow");
+
+    /// `font.size` (font-size), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("font.size");
+
+    /// `formula` (string), scoped to the `range` element.
+    /// Declared by ods, xlsb, xlsx.
+    pub const FORMULA: PropKey<Text> = PropKey::new("formula");
+
+    /// `merge` (bool), scoped to the `range` element.
+    /// Declared by ods, xlsb, xlsx.
+    pub const MERGE: PropKey<bool> = PropKey::new("merge");
+
+    /// `numberformat` (string), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
+
+    /// `protection.hidden` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("protection.hidden");
+
+    /// `protection.locked` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `quotePrefix` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
+
+    /// `ref` (string, read only), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `runs` (string), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const RUNS: PropKey<Text> = PropKey::new("runs");
+
+    /// `strike` (bool), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+
+    /// `style` (string), scoped to the `range` element.
+    /// Declared by ods.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `subscript` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `type` (enum), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `underline` (enum), scoped to the `range` element.
+    /// Declared by xlsb, xlsx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+
+    /// `value` (scalar), scoped to the `range` element.
+    /// Declared by ods, xlsb, xlsx.
+    pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
+}
+
+/// The `reply.*` properties.
+pub mod reply {
+    use super::*;
+
+    /// `author` (string), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `created` (string), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `initials` (string), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const INITIALS: PropKey<Text> = PropKey::new("initials");
+
+    /// `parent` (string, read only), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const PARENT: PropKey<Text> = PropKey::new("parent");
+
+    /// `status` (enum, read only), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const STATUS: PropKey<tokens::Status> = PropKey::new("status");
+
+    /// `text` (string), scoped to the `reply` element.
+    /// Declared by pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
+/// The `row.*` properties.
+pub mod row {
+    use super::*;
+
+    /// `cantSplit` (bool), scoped to the `row` element.
+    /// Declared by docx, rtf.
+    pub const CANT_SPLIT: PropKey<bool> = PropKey::new("cantSplit");
+
+    /// `cellCount` (int, read only), scoped to the `row` element.
+    /// Declared by pages.
+    pub const CELL_COUNT: PropKey<i64> = PropKey::new("cellCount");
+
+    /// `cellSpacing` (int, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
+
+    /// `cells` (int, read only), scoped to the `row` element.
+    /// Declared by odm, odt, oth.
+    pub const CELLS: PropKey<i64> = PropKey::new("cells");
+
+    /// `collapsed` (bool), scoped to the `row` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
+
+    /// `cols` (int), scoped to the `row` element.
+    /// Declared by docx.
+    pub const COLS: PropKey<i64> = PropKey::new("cols");
+
+    /// `customHeight` (bool, read only), scoped to the `row` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
+
+    /// `gridAfter` (string, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
+
+    /// `gridBefore` (string, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
+
+    /// `header` (bool), scoped to the `row` element.
+    /// Declared by doc, docx, rtf.
+    pub const HEADER: PropKey<bool> = PropKey::new("header");
+
+    /// `height` (length | string), scoped to the `row` element.
+    /// Declared by docx, rtf, xls, xlsb, xlsx.
+    pub const HEIGHT: PropKey<OrText<Length>> = PropKey::new("height");
+
+    /// `height.atLeast` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const AT_LEAST: PropKey<Text> = PropKey::new("height.atLeast");
+
+    /// `height.exact` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const EXACT: PropKey<Text> = PropKey::new("height.exact");
+
+    /// `height.rule` (enum, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const RULE: PropKey<tokens::LineRule> = PropKey::new("height.rule");
+
+    /// `hidden` (bool), scoped to the `row` element.
+    /// Declared by docx, xls, xlsb, xlsx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `outline` (int), scoped to the `row` element.
+    /// Declared by xlsx.
+    pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
+
+    /// `outlineLevel` (int), scoped to the `row` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
+
+    /// `rowAlign` (enum, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const ROW_ALIGN: PropKey<tokens::RowAlign> = PropKey::new("rowAlign");
+
+    /// `wAfter` (string, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
+
+    /// `wBefore` (string, read only), scoped to the `row` element.
+    /// Declared by docx.
+    pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
+}
+
+/// The `rowbreak.*` properties.
+pub mod rowbreak {
+    use super::*;
+
+    /// `manual` (bool), scoped to the `rowbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MANUAL: PropKey<bool> = PropKey::new("manual");
+
+    /// `max` (int), scoped to the `rowbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MAX: PropKey<i64> = PropKey::new("max");
+
+    /// `min` (int), scoped to the `rowbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MIN: PropKey<i64> = PropKey::new("min");
+
+    /// `row` (int), scoped to the `rowbreak` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const ROW: PropKey<i64> = PropKey::new("row");
+}
+
+/// The `run.*` properties.
+pub mod run {
+    use super::*;
+
+    /// `baseline` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const BASELINE: PropKey<Text> = PropKey::new("baseline");
+
+    /// `bold` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `bold.cs` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const CS: PropKey<bool> = PropKey::new("bold.cs");
+
+    /// `cap` (enum, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+
+    /// `caps` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const CAPS: PropKey<bool> = PropKey::new("caps");
+
+    /// `charSpacing` (length), scoped to the `run` element.
+    /// Declared by docx.
+    pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
+
+    /// `color` (color), scoped to the `run` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `direction` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `dstrike` (bool), scoped to the `run` element.
+    /// Declared by docx, rtf.
+    pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
+
+    /// `emboss` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
+
+    /// `font` (string), scoped to the `run` element.
+    /// Declared by doc, odm, odp, odt, oth, pptx, rtf, xlsx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.ascii` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
+
+    /// `font.asciiTheme` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+
+    /// `font.csTheme` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+
+    /// `font.ea` (string), scoped to the `run` element.
+    /// Declared by docx, pptx.
+    pub const EA: PropKey<Text> = PropKey::new("font.ea");
+
+    /// `font.eaTheme` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+
+    /// `font.hAnsi` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
+
+    /// `font.hAnsiTheme` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+
+    /// `font.hint` (enum), scoped to the `run` element.
+    /// Declared by docx.
+    pub const HINT: PropKey<tokens::Hint> = PropKey::new("font.hint");
+
+    /// `font.latin` (string), scoped to the `run` element.
+    /// Declared by docx, keynote, ppt, pptx.
+    pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `highlight` (color | enum), scoped to the `run` element.
+    /// Declared by docx, odm, odt, oth, pptx.
+    pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
+
+    /// `imprint` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
+
+    /// `italic` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `kern` (int, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const KERN: PropKey<i64> = PropKey::new("kern");
+
+    /// `lang` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const LANG: PropKey<Text> = PropKey::new("lang");
+
+    /// `link` (string), scoped to the `run` element.
+    /// Declared by odp, pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `noproof` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
+
+    /// `outline` (bool), scoped to the `run` element.
+    /// Declared by docx, rtf.
+    pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
+
+    /// `position` (length), scoped to the `run` element.
+    /// Declared by docx.
+    pub const POSITION: PropKey<Length> = PropKey::new("position");
+
+    /// `rStyle` (string), scoped to the `run` element.
+    /// Declared by doc, docx, rtf.
+    pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
+
+    /// `shadow` (bool), scoped to the `run` element.
+    /// Declared by docx.
+    pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
+
+    /// `size` (font-size), scoped to the `run` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `smallcaps` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const SMALLCAPS: PropKey<bool> = PropKey::new("smallcaps");
+
+    /// `spacing` (number, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const SPACING: PropKey<f64> = PropKey::new("spacing");
+
+    /// `strike` (bool | enum), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odt, oth, pptx, rtf, xlsx.
+    pub const STRIKE: PropKey<AnyValue> = PropKey::new("strike");
+
+    /// `style` (string, read only), scoped to the `run` element.
+    /// Declared by odm, odp, odt, oth.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `subscript` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odt, oth, xlsx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odt, oth, xlsx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `text` (string), scoped to the `run` element.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `tooltip` (string), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `underline` (bool | enum), scoped to the `run` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+    pub const UNDERLINE: PropKey<AnyValue> = PropKey::new("underline");
+
+    /// `vanish` (bool), scoped to the `run` element.
+    /// Declared by docx, rtf.
+    pub const VANISH: PropKey<bool> = PropKey::new("vanish");
+}
+
+/// The `sdt.*` properties.
+pub mod sdt {
+    use super::*;
+
+    /// `alias` (string, read only), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const ALIAS: PropKey<Text> = PropKey::new("alias");
+
+    /// `tag` (string, read only), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const TAG: PropKey<Text> = PropKey::new("tag");
+}
+
+/// The `section.*` properties.
+pub mod section {
+    use super::*;
+
+    /// `columnSpace` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
+
+    /// `columns` (int), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
+
+    /// `columns.separator` (bool, read only), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
+
+    /// `direction` (enum, read only), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `hidden` (bool), scoped to the `section` element.
+    /// Declared by odm, odt, oth.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `lineNumberCountBy` (int, read only), scoped to the `section` element.
+    /// Declared by doc.
+    pub const LINE_NUMBER_COUNT_BY: PropKey<i64> = PropKey::new("lineNumberCountBy");
+
+    /// `lineNumberDistance` (int, read only), scoped to the `section` element.
+    /// Declared by doc.
+    pub const LINE_NUMBER_DISTANCE: PropKey<i64> = PropKey::new("lineNumberDistance");
+
+    /// `lineNumbers` (enum, read only), scoped to the `section` element.
+    /// Declared by doc.
+    pub const LINE_NUMBERS: PropKey<tokens::LineNumbers> = PropKey::new("lineNumbers");
+
+    /// `marginBottom` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
+
+    /// `marginFooter` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
+
+    /// `marginGutter` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
+
+    /// `marginHeader` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
+
+    /// `marginLeft` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
+
+    /// `marginRight` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
+
+    /// `marginTop` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
+
+    /// `name` (string), scoped to the `section` element.
+    /// Declared by odm, odt, oth, pages.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `orientation` (enum), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const ORIENTATION: PropKey<tokens::Orientation> = PropKey::new("orientation");
+
+    /// `pageHeight` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
+
+    /// `pageNumFmt` (string, read only), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const PAGE_NUM_FMT: PropKey<Text> = PropKey::new("pageNumFmt");
+
+    /// `pageStart` (int, read only), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
+
+    /// `pageWidth` (length), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
+
+    /// `paragraphCount` (int, read only), scoped to the `section` element.
+    /// Declared by pages.
+    pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
+
+    /// `protected` (bool), scoped to the `section` element.
+    /// Declared by odm, odt, oth.
+    pub const PROTECTED: PropKey<bool> = PropKey::new("protected");
+
+    /// `rtlGutter` (bool, read only), scoped to the `section` element.
+    /// Declared by doc.
+    pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
+
+    /// `text` (string), scoped to the `section` element.
+    /// Declared by pages.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `titlePage` (bool), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const TITLE_PAGE: PropKey<bool> = PropKey::new("titlePage");
+
+    /// `type` (enum), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `vAlign` (enum), scoped to the `section` element.
+    /// Declared by doc, rtf.
+    pub const V_ALIGN: PropKey<tokens::VAlign> = PropKey::new("vAlign");
+}
+
+/// The `series.*` properties.
+pub mod series {
+    use super::*;
+
+    /// `axis` (string), scoped to the `series` element.
+    /// Declared by odc, odp.
+    pub const AXIS: PropKey<Text> = PropKey::new("axis");
+
+    /// `categories` (string, read only), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
+
+    /// `chartType` (string), scoped to the `series` element.
+    /// Declared by odc, odp.
+    pub const CHART_TYPE: PropKey<Text> = PropKey::new("chartType");
+
+    /// `color` (string), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const COLOR: PropKey<Text> = PropKey::new("color");
+
+    /// `label` (string), scoped to the `series` element.
+    /// Declared by odc.
+    pub const LABEL: PropKey<Text> = PropKey::new("label");
+
+    /// `name` (string), scoped to the `series` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `nameRef` (string, read only), scoped to the `series` element.
+    /// Declared by odp.
+    pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
+
+    /// `pointCount` (int, read only), scoped to the `series` element.
+    /// Declared by odc, odp.
+    pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
+
+    /// `values` (string), scoped to the `series` element.
+    /// Declared by docx, odc, odp, pptx, xlsb, xlsx.
+    pub const VALUES: PropKey<Text> = PropKey::new("values");
 }
 
 /// The `series1.*` properties.
@@ -2471,12 +6584,426 @@ pub mod series9 {
     pub const VALUES: PropKey<Text> = PropKey::new("series9.values");
 }
 
+/// The `shape.*` properties.
+pub mod shape {
+    use super::*;
+
+    /// `align` (enum | string), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    pub const ALIGN: PropKey<OrText<tokens::Align>> = PropKey::new("align");
+
+    /// `alt` (string), scoped to the `shape` element.
+    /// Declared by odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `anchor` (enum | string), scoped to the `shape` element.
+    /// Declared by odm, ods, odt, oth, xls, xlsb, xlsx.
+    pub const ANCHOR: PropKey<OrText<tokens::Anchor>> = PropKey::new("anchor");
+
+    /// `anchor.x` (length, read only), scoped to the `shape` element.
+    /// Declared by doc, odm, odt, oth, rtf.
+    pub const X: PropKey<Length> = PropKey::new("anchor.x");
+
+    /// `anchor.y` (length, read only), scoped to the `shape` element.
+    /// Declared by doc, odm, odt, oth, rtf.
+    pub const Y: PropKey<Length> = PropKey::new("anchor.y");
+
+    /// `behindDoc` (bool, read only), scoped to the `shape` element.
+    /// Declared by doc, rtf.
+    pub const BEHIND_DOC: PropKey<bool> = PropKey::new("behindDoc");
+
+    /// `bold` (bool), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `cap` (enum, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const CAP: PropKey<tokens::Cap> = PropKey::new("cap");
+
+    /// `color` (color), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `description` (string, read only), scoped to the `shape` element.
+    /// Declared by odg.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `direction` (enum, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `fill` (color | string), scoped to the `shape` element.
+    /// Declared by odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+    pub const FILL: PropKey<OrText<Color>> = PropKey::new("fill");
+
+    /// `flip` (string), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FLIP: PropKey<Text> = PropKey::new("flip");
+
+    /// `flipBoth` (bool), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
+
+    /// `flipH` (bool), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool), scoped to the `shape` element.
+    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `font` (string), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.cs` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const CS: PropKey<Text> = PropKey::new("font.cs");
+
+    /// `font.ea` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EA: PropKey<Text> = PropKey::new("font.ea");
+
+    /// `font.latin` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+
+    /// `geometry` (string), scoped to the `shape` element.
+    /// Declared by odm, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
+    pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
+
+    /// `glow` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const GLOW: PropKey<Text> = PropKey::new("glow");
+
+    /// `gradientFill` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
+
+    /// `hRelative` (enum, read only), scoped to the `shape` element.
+    /// Declared by doc.
+    pub const H_RELATIVE: PropKey<tokens::HRelative> = PropKey::new("hRelative");
+
+    /// `height` (length | scalar), scoped to the `shape` element.
+    /// Declared by doc, keynote, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const HEIGHT: PropKey<AnyValue> = PropKey::new("height");
+
+    /// `hidden` (bool, read only), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `highlight` (color, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+
+    /// `hyperlink` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
+
+    /// `indent` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const INDENT: PropKey<Length> = PropKey::new("indent");
+
+    /// `isTitle` (bool, read only), scoped to the `shape` element.
+    /// Declared by odp, pptx.
+    pub const IS_TITLE: PropKey<bool> = PropKey::new("isTitle");
+
+    /// `italic` (bool), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `layer` (string, read only), scoped to the `shape` element.
+    /// Declared by odg.
+    pub const LAYER: PropKey<Text> = PropKey::new("layer");
+
+    /// `line` (string), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const LINE: PropKey<Text> = PropKey::new("line");
+
+    /// `line.width` (length, read only), scoped to the `shape` element.
+    /// Declared by odm, odt, oth.
+    pub const WIDTH: PropKey<Length> = PropKey::new("line.width");
+
+    /// `lineSpacing` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
+
+    /// `link` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `margin` (string), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MARGIN: PropKey<Text> = PropKey::new("margin");
+
+    /// `marginLeft` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
+
+    /// `marginRight` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
+
+    /// `name` (string), scoped to the `shape` element.
+    /// Declared by keynote, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `phType` (enum, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const PH_TYPE: PropKey<tokens::PhType> = PropKey::new("phType");
+
+    /// `placeholderType` (string, read only), scoped to the `shape` element.
+    /// Declared by odp.
+    pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
+
+    /// `preset` (string), scoped to the `shape` element.
+    /// Declared by keynote.
+    pub const PRESET: PropKey<Text> = PropKey::new("preset");
+
+    /// `reflection` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
+
+    /// `rotation` (number), scoped to the `shape` element.
+    /// Declared by keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `shadow` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
+
+    /// `shapeType` (string, read only), scoped to the `shape` element.
+    /// Declared by odg, odp, ppt.
+    pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
+
+    /// `size` (font-size), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `softEdge` (string, read only), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
+
+    /// `spaceAfter` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+
+    /// `spaceBefore` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+
+    /// `spacing` (number, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const SPACING: PropKey<f64> = PropKey::new("spacing");
+
+    /// `strike` (enum), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+
+    /// `style` (string, read only), scoped to the `shape` element.
+    /// Declared by odg, odp.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `text` (string), scoped to the `shape` element.
+    /// Declared by keynote, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `tooltip` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `underline` (bool | enum | string), scoped to the `shape` element.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
+    pub const UNDERLINE: PropKey<AnyValue> = PropKey::new("underline");
+
+    /// `vRelative` (enum, read only), scoped to the `shape` element.
+    /// Declared by doc.
+    pub const V_RELATIVE: PropKey<tokens::VRelative> = PropKey::new("vRelative");
+
+    /// `valign` (string), scoped to the `shape` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const VALIGN: PropKey<Text> = PropKey::new("valign");
+
+    /// `wrap` (enum, read only), scoped to the `shape` element.
+    /// Declared by doc, odm, odt, oth, rtf.
+    pub const WRAP: PropKey<tokens::Wrap> = PropKey::new("wrap");
+
+    /// `zorder` (int, read only), scoped to the `shape` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `sheet.*` properties.
+pub mod sheet {
+    use super::*;
+
+    /// `autoFilter` (string), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
+
+    /// `hidden` (bool), scoped to the `sheet` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `merge` (scalar), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const MERGE: PropKey<AnyScalar> = PropKey::new("merge");
+
+    /// `name` (string), scoped to the `sheet` element.
+    /// Declared by numbers, ods, xls, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `tableCount` (int, read only), scoped to the `sheet` element.
+    /// Declared by numbers.
+    pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
+
+    /// `visibility` (enum), scoped to the `sheet` element.
+    /// Declared by xls, xlsb, xlsx.
+    pub const VISIBILITY: PropKey<tokens::Visibility> = PropKey::new("visibility");
+}
+
 /// The `size.*` properties.
 pub mod size {
     use super::*;
 
     /// `size.cs` (font-size): paragraph, run, style in doc, docx.
     pub const CS: PropKey<Length> = PropKey::new("size.cs");
+}
+
+/// The `slide.*` properties.
+pub mod slide {
+    use super::*;
+
+    /// `from` (string), scoped to the `slide` element.
+    /// Declared by keynote.
+    pub const FROM: PropKey<Text> = PropKey::new("from");
+
+    /// `hidden` (bool), scoped to the `slide` element.
+    /// Declared by keynote, ppt, pptx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `layout` (string), scoped to the `slide` element.
+    /// Declared by keynote, odp, pptx.
+    pub const LAYOUT: PropKey<Text> = PropKey::new("layout");
+
+    /// `layoutType` (string, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const LAYOUT_TYPE: PropKey<Text> = PropKey::new("layoutType");
+
+    /// `master` (string, read only), scoped to the `slide` element.
+    /// Declared by odp.
+    pub const MASTER: PropKey<Text> = PropKey::new("master");
+
+    /// `name` (string), scoped to the `slide` element.
+    /// Declared by keynote, odp, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `notes` (string), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const NOTES: PropKey<Text> = PropKey::new("notes");
+
+    /// `slideNumber` (int, read only), scoped to the `slide` element.
+    /// Declared by odp, ppt.
+    pub const SLIDE_NUMBER: PropKey<i64> = PropKey::new("slideNumber");
+
+    /// `text` (string), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `title` (string), scoped to the `slide` element.
+    /// Declared by keynote, odp, pptx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+
+    /// `transition` (string), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
+}
+
+/// The `slideLayout.*` properties.
+pub mod slide_layout {
+    use super::*;
+
+    /// `displayName` (string, read only), scoped to the `slideLayout` element.
+    /// Declared by odp.
+    pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
+
+    /// `name` (string), scoped to the `slideLayout` element.
+    /// Declared by odp, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `type` (enum, read only), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+}
+
+/// The `slideMaster.*` properties.
+pub mod slide_master {
+    use super::*;
+
+    /// `displayName` (string, read only), scoped to the `slideMaster` element.
+    /// Declared by odp.
+    pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
+
+    /// `name` (string), scoped to the `slideMaster` element.
+    /// Declared by odp, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `pageLayout` (string, read only), scoped to the `slideMaster` element.
+    /// Declared by odp.
+    pub const PAGE_LAYOUT: PropKey<Text> = PropKey::new("pageLayout");
+
+    /// `preserved` (bool, read only), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
+}
+
+/// The `smartart.*` properties.
+pub mod smartart {
+    use super::*;
+
+    /// `alt` (string), scoped to the `smartart` element.
+    /// Declared by docx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `height` (length), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `layout` (string), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const LAYOUT: PropKey<Text> = PropKey::new("layout");
+
+    /// `layoutId` (string, read only), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const LAYOUT_ID: PropKey<Text> = PropKey::new("layoutId");
+
+    /// `name` (string), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `nodeCount` (int, read only), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const NODE_COUNT: PropKey<i64> = PropKey::new("nodeCount");
+
+    /// `text` (string), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `width` (length), scoped to the `smartart` element.
+    /// Declared by docx, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `smartart` element.
+    /// Declared by pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `smartart` element.
+    /// Declared by pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `smartart` element.
+    /// Declared by pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 }
 
 /// The `startOverride.*` properties.
@@ -2511,6 +7038,803 @@ pub mod start_override {
     pub const LEVEL_8: PropKey<i64> = PropKey::new("startOverride.8");
 }
 
+/// The `style.*` properties.
+pub mod style {
+    use super::*;
+
+    /// `align` (enum), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `autoRedefine` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const AUTO_REDEFINE: PropKey<bool> = PropKey::new("autoRedefine");
+
+    /// `basedOn` (string), scoped to the `style` element.
+    /// Declared by doc, docx, rtf.
+    pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
+
+    /// `basedOn.path` (string, read only), scoped to the `style` element.
+    /// Declared by docx.
+    pub const PATH: PropKey<Text> = PropKey::new("basedOn.path");
+
+    /// `bold` (bool), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `bold.cs` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const CS: PropKey<bool> = PropKey::new("bold.cs");
+
+    /// `caps` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const CAPS: PropKey<bool> = PropKey::new("caps");
+
+    /// `charSpacing` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
+
+    /// `color` (color), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `contextualSpacing` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
+
+    /// `customStyle` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
+
+    /// `default` (bool, read only), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const DEFAULT: PropKey<bool> = PropKey::new("default");
+
+    /// `direction` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `displayName` (string, read only), scoped to the `style` element.
+    /// Declared by odm, odt, oth.
+    pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
+
+    /// `dstrike` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
+
+    /// `family` (string, read only), scoped to the `style` element.
+    /// Declared by odm, odt, oth.
+    pub const FAMILY: PropKey<Text> = PropKey::new("family");
+
+    /// `firstLineChars` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const FIRST_LINE_CHARS: PropKey<i64> = PropKey::new("firstLineChars");
+
+    /// `firstLineIndent` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const FIRST_LINE_INDENT: PropKey<Length> = PropKey::new("firstLineIndent");
+
+    /// `font` (string), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `font.ascii` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
+
+    /// `font.asciiTheme` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const ASCII_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.asciiTheme");
+
+    /// `font.csTheme` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const CS_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.csTheme");
+
+    /// `font.ea` (string), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const EA: PropKey<Text> = PropKey::new("font.ea");
+
+    /// `font.eaTheme` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const EA_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.eaTheme");
+
+    /// `font.hAnsi` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
+
+    /// `font.hAnsiTheme` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const H_ANSI_THEME: PropKey<tokens::ThemeFont> = PropKey::new("font.hAnsiTheme");
+
+    /// `hangingChars` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
+
+    /// `hangingIndent` (length), scoped to the `style` element.
+    /// Declared by docx.
+    pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
+
+    /// `hidden` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
+
+    /// `highlight` (enum), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const HIGHLIGHT: PropKey<tokens::Highlight> = PropKey::new("highlight");
+
+    /// `id` (int | string), scoped to the `style` element.
+    /// Declared by doc, docx, rtf.
+    pub const ID: PropKey<OrText<i64>> = PropKey::new("id");
+
+    /// `italic` (bool), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `keepLines` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
+
+    /// `keepNext` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
+
+    /// `lang.latin` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
+
+    /// `leftChars` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const LEFT_CHARS: PropKey<i64> = PropKey::new("leftChars");
+
+    /// `leftIndent` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const LEFT_INDENT: PropKey<Length> = PropKey::new("leftIndent");
+
+    /// `lineRule` (enum), scoped to the `style` element.
+    /// Declared by docx.
+    pub const LINE_RULE: PropKey<tokens::LineRule> = PropKey::new("lineRule");
+
+    /// `lineSpacing` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
+
+    /// `linked` (string), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const LINKED: PropKey<Text> = PropKey::new("linked");
+
+    /// `locked` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const LOCKED: PropKey<bool> = PropKey::new("locked");
+
+    /// `name` (string), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `next` (string), scoped to the `style` element.
+    /// Declared by doc, docx, rtf.
+    pub const NEXT: PropKey<Text> = PropKey::new("next");
+
+    /// `numId` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
+
+    /// `numLevel` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
+
+    /// `outlineLvl` (int), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
+
+    /// `pageBreakBefore` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
+
+    /// `parent` (string, read only), scoped to the `style` element.
+    /// Declared by odm, odt, oth.
+    pub const PARENT: PropKey<Text> = PropKey::new("parent");
+
+    /// `qFormat` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const Q_FORMAT: PropKey<bool> = PropKey::new("qFormat");
+
+    /// `rightChars` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const RIGHT_CHARS: PropKey<i64> = PropKey::new("rightChars");
+
+    /// `rightIndent` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
+
+    /// `semiHidden` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
+
+    /// `size` (font-size), scoped to the `style` element.
+    /// Declared by doc, docx, odm, odt, oth.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `smallCaps` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
+
+    /// `spaceAfter` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+
+    /// `spaceAfterAuto` (bool), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
+
+    /// `spaceAfterLines` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
+
+    /// `spaceBefore` (length), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
+
+    /// `spaceBeforeAuto` (bool), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
+
+    /// `spaceBeforeLines` (int), scoped to the `style` element.
+    /// Declared by docx.
+    pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
+
+    /// `strike` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+
+    /// `subscript` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
+    /// `type` (enum), scoped to the `style` element.
+    /// Declared by doc, docx, rtf.
+    pub const TYPE: PropKey<tokens::Type> = PropKey::new("type");
+
+    /// `uiPriority` (int), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const UI_PRIORITY: PropKey<i64> = PropKey::new("uiPriority");
+
+    /// `underline` (enum), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+
+    /// `unhideWhenUsed` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const UNHIDE_WHEN_USED: PropKey<bool> = PropKey::new("unhideWhenUsed");
+
+    /// `vanish` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const VANISH: PropKey<bool> = PropKey::new("vanish");
+
+    /// `widowControl` (bool), scoped to the `style` element.
+    /// Declared by doc, docx.
+    pub const WIDOW_CONTROL: PropKey<bool> = PropKey::new("widowControl");
+}
+
+/// The `styles.*` properties.
+pub mod styles {
+    use super::*;
+
+    /// `count` (int, read only), scoped to the `styles` element.
+    /// Declared by doc, docx.
+    pub const COUNT: PropKey<i64> = PropKey::new("count");
+}
+
+/// The `tab.*` properties.
+pub mod tab {
+    use super::*;
+
+    /// `leader` (enum), scoped to the `tab` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const LEADER: PropKey<tokens::Leader> = PropKey::new("leader");
+
+    /// `pos` (int), scoped to the `tab` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const POS: PropKey<i64> = PropKey::new("pos");
+
+    /// `val` (enum), scoped to the `tab` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const VAL: PropKey<tokens::Val> = PropKey::new("val");
+}
+
+/// The `table.*` properties.
+pub mod table {
+    use super::*;
+
+    /// `align` (enum, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `alt` (string, read only), scoped to the `table` element.
+    /// Declared by ppt.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `bandedCols` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
+
+    /// `bandedRows` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const BANDED_ROWS: PropKey<bool> = PropKey::new("bandedRows");
+
+    /// `border.all` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const ALL: PropKey<Text> = PropKey::new("border.all");
+
+    /// `border.bottom` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
+
+    /// `border.horizontal` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const HORIZONTAL: PropKey<Text> = PropKey::new("border.horizontal");
+
+    /// `border.left` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const LEFT: PropKey<Text> = PropKey::new("border.left");
+
+    /// `border.right` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
+
+    /// `border.top` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const TOP: PropKey<Text> = PropKey::new("border.top");
+
+    /// `border.vertical` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
+
+    /// `caption` (string, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const CAPTION: PropKey<Text> = PropKey::new("caption");
+
+    /// `cellSpacing` (int, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const CELL_SPACING: PropKey<i64> = PropKey::new("cellSpacing");
+
+    /// `colBandSize` (int, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
+
+    /// `colWidths` (string), scoped to the `table` element.
+    /// Declared by docx.
+    pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
+
+    /// `cols` (int | string), scoped to the `table` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, pptx, rtf.
+    pub const COLS: PropKey<OrText<i64>> = PropKey::new("cols");
+
+    /// `columnCount` (int), scoped to the `table` element.
+    /// Declared by numbers, odb.
+    pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
+
+    /// `columns` (int | string), scoped to the `table` element.
+    /// Declared by pages, ppt, xlsb, xlsx.
+    pub const COLUMNS: PropKey<OrText<i64>> = PropKey::new("columns");
+
+    /// `data` (string), scoped to the `table` element.
+    /// Declared by docx, keynote, pages, pptx.
+    pub const DATA: PropKey<Text> = PropKey::new("data");
+
+    /// `description` (string, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `direction` (enum, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::Direction> = PropKey::new("direction");
+
+    /// `displayName` (string, read only), scoped to the `table` element.
+    /// Declared by xlsb, xlsx.
+    pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
+
+    /// `firstCol` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const FIRST_COL: PropKey<bool> = PropKey::new("firstCol");
+
+    /// `firstRow` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx.
+    pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
+
+    /// `headerRow` (bool, read only), scoped to the `table` element.
+    /// Declared by xlsb, xlsx.
+    pub const HEADER_ROW: PropKey<bool> = PropKey::new("headerRow");
+
+    /// `height` (length), scoped to the `table` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `indent` (string, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const INDENT: PropKey<Text> = PropKey::new("indent");
+
+    /// `lastCol` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
+
+    /// `lastRow` (bool), scoped to the `table` element.
+    /// Declared by docx, pptx.
+    pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
+
+    /// `layout` (enum, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const LAYOUT: PropKey<tokens::Layout> = PropKey::new("layout");
+
+    /// `mergeCount` (int, read only), scoped to the `table` element.
+    /// Declared by numbers.
+    pub const MERGE_COUNT: PropKey<i64> = PropKey::new("mergeCount");
+
+    /// `name` (string), scoped to the `table` element.
+    /// Declared by keynote, numbers, odb, odm, odp, odt, oth, pages, ppt, pptx, xlsb, xlsx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `ref` (string, read only), scoped to the `table` element.
+    /// Declared by xlsb, xlsx.
+    pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `rotation` (number, read only), scoped to the `table` element.
+    /// Declared by keynote.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `rowBandSize` (int, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const ROW_BAND_SIZE: PropKey<i64> = PropKey::new("rowBandSize");
+
+    /// `rowCount` (int), scoped to the `table` element.
+    /// Declared by numbers.
+    pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
+
+    /// `rows` (int | string), scoped to the `table` element.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf.
+    pub const ROWS: PropKey<OrText<i64>> = PropKey::new("rows");
+
+    /// `style` (string), scoped to the `table` element.
+    /// Declared by docx, odm, odp, odt, oth, pptx, xlsb, xlsx.
+    pub const STYLE: PropKey<Text> = PropKey::new("style");
+
+    /// `tblLook` (string, read only), scoped to the `table` element.
+    /// Declared by docx.
+    pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
+
+    /// `totalRow` (bool, read only), scoped to the `table` element.
+    /// Declared by xlsb, xlsx.
+    pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+    /// `width` (length | string), scoped to the `table` element.
+    /// Declared by docx, keynote, odp, ppt, pptx.
+    pub const WIDTH: PropKey<OrText<Length>> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `table` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `table` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `table` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `tc.*` properties.
+pub mod tc {
+    use super::*;
+
+    /// `align` (enum), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const ALIGN: PropKey<tokens::Align> = PropKey::new("align");
+
+    /// `bold` (bool), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `colSpan` (int, read only), scoped to the `tc` element.
+    /// Declared by odp.
+    pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
+
+    /// `color` (color), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const COLOR: PropKey<Color> = PropKey::new("color");
+
+    /// `comment` (string), scoped to the `tc` element.
+    /// Declared by keynote.
+    pub const COMMENT: PropKey<Text> = PropKey::new("comment");
+
+    /// `fill` (color), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const FILL: PropKey<Color> = PropKey::new("fill");
+
+    /// `font` (string), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `italic` (bool), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const ITALIC: PropKey<bool> = PropKey::new("italic");
+
+    /// `padding` (length), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const PADDING: PropKey<Length> = PropKey::new("padding");
+
+    /// `padding.bottom` (length), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const BOTTOM: PropKey<Length> = PropKey::new("padding.bottom");
+
+    /// `padding.left` (length), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const LEFT: PropKey<Length> = PropKey::new("padding.left");
+
+    /// `padding.right` (length), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const RIGHT: PropKey<Length> = PropKey::new("padding.right");
+
+    /// `padding.top` (length), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const TOP: PropKey<Length> = PropKey::new("padding.top");
+
+    /// `rowSpan` (int, read only), scoped to the `tc` element.
+    /// Declared by odp.
+    pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
+
+    /// `size` (font-size), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const SIZE: PropKey<Length> = PropKey::new("size");
+
+    /// `strike` (enum), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const STRIKE: PropKey<tokens::Strike> = PropKey::new("strike");
+
+    /// `text` (string), scoped to the `tc` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (string, read only), scoped to the `tc` element.
+    /// Declared by keynote.
+    pub const TYPE: PropKey<Text> = PropKey::new("type");
+
+    /// `underline` (bool | enum), scoped to the `tc` element.
+    /// Declared by odp, pptx.
+    pub const UNDERLINE: PropKey<AnyValue> = PropKey::new("underline");
+
+    /// `valign` (enum), scoped to the `tc` element.
+    /// Declared by pptx.
+    pub const VALIGN: PropKey<tokens::VAlign> = PropKey::new("valign");
+
+    /// `value` (scalar), scoped to the `tc` element.
+    /// Declared by keynote.
+    pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
+}
+
+/// The `textbox.*` properties.
+pub mod textbox {
+    use super::*;
+
+    /// `geometry` (string, read only), scoped to the `textbox` element.
+    /// Declared by docx.
+    pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
+
+    /// `height` (length, read only), scoped to the `textbox` element.
+    /// Declared by doc, rtf.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `name` (string, read only), scoped to the `textbox` element.
+    /// Declared by docx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `text` (string), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `width` (length, read only), scoped to the `textbox` element.
+    /// Declared by doc, rtf.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+}
+
+/// The `theme.*` properties.
+pub mod theme {
+    use super::*;
+
+    /// `accent1` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT1: PropKey<Color> = PropKey::new("accent1");
+
+    /// `accent2` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT2: PropKey<Color> = PropKey::new("accent2");
+
+    /// `accent3` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT3: PropKey<Color> = PropKey::new("accent3");
+
+    /// `accent4` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT4: PropKey<Color> = PropKey::new("accent4");
+
+    /// `accent5` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT5: PropKey<Color> = PropKey::new("accent5");
+
+    /// `accent6` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const ACCENT6: PropKey<Color> = PropKey::new("accent6");
+
+    /// `bodyFont` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const BODY_FONT: PropKey<Text> = PropKey::new("bodyFont");
+
+    /// `bodyFont.cs` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const CS: PropKey<Text> = PropKey::new("bodyFont.cs");
+
+    /// `bodyFont.ea` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const EA: PropKey<Text> = PropKey::new("bodyFont.ea");
+
+    /// `dk1` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const DK1: PropKey<Color> = PropKey::new("dk1");
+
+    /// `dk2` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const DK2: PropKey<Color> = PropKey::new("dk2");
+
+    /// `followedhyperlink` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const FOLLOWEDHYPERLINK: PropKey<Color> = PropKey::new("followedhyperlink");
+
+    /// `headingFont` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
+
+    /// `hyperlink` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const HYPERLINK: PropKey<Color> = PropKey::new("hyperlink");
+
+    /// `lt1` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const LT1: PropKey<Color> = PropKey::new("lt1");
+
+    /// `lt2` (color), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const LT2: PropKey<Color> = PropKey::new("lt2");
+
+    /// `name` (string), scoped to the `theme` element.
+    /// Declared by ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+}
+
+/// The `toc.*` properties.
+pub mod toc {
+    use super::*;
+
+    /// `hyperlinks` (bool), scoped to the `toc` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
+
+    /// `instruction` (string), scoped to the `toc` element.
+    /// Declared by rtf.
+    pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
+
+    /// `levels` (string), scoped to the `toc` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const LEVELS: PropKey<Text> = PropKey::new("levels");
+
+    /// `name` (string, read only), scoped to the `toc` element.
+    /// Declared by odm, odt, oth.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `pageNumbers` (bool), scoped to the `toc` element.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
+    pub const PAGE_NUMBERS: PropKey<bool> = PropKey::new("pageNumbers");
+
+    /// `title` (string), scoped to the `toc` element.
+    /// Declared by docx, odm, odt, oth.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
+}
+
+/// The `tr.*` properties.
+pub mod tr {
+    use super::*;
+
+    /// `c1` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C1: PropKey<Text> = PropKey::new("c1");
+
+    /// `c10` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C10: PropKey<Text> = PropKey::new("c10");
+
+    /// `c11` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C11: PropKey<Text> = PropKey::new("c11");
+
+    /// `c12` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C12: PropKey<Text> = PropKey::new("c12");
+
+    /// `c13` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C13: PropKey<Text> = PropKey::new("c13");
+
+    /// `c14` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C14: PropKey<Text> = PropKey::new("c14");
+
+    /// `c15` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C15: PropKey<Text> = PropKey::new("c15");
+
+    /// `c16` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C16: PropKey<Text> = PropKey::new("c16");
+
+    /// `c17` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C17: PropKey<Text> = PropKey::new("c17");
+
+    /// `c18` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C18: PropKey<Text> = PropKey::new("c18");
+
+    /// `c19` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C19: PropKey<Text> = PropKey::new("c19");
+
+    /// `c2` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C2: PropKey<Text> = PropKey::new("c2");
+
+    /// `c20` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C20: PropKey<Text> = PropKey::new("c20");
+
+    /// `c3` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C3: PropKey<Text> = PropKey::new("c3");
+
+    /// `c4` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C4: PropKey<Text> = PropKey::new("c4");
+
+    /// `c5` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C5: PropKey<Text> = PropKey::new("c5");
+
+    /// `c6` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C6: PropKey<Text> = PropKey::new("c6");
+
+    /// `c7` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C7: PropKey<Text> = PropKey::new("c7");
+
+    /// `c8` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C8: PropKey<Text> = PropKey::new("c8");
+
+    /// `c9` (string), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const C9: PropKey<Text> = PropKey::new("c9");
+
+    /// `cols` (int), scoped to the `tr` element.
+    /// Declared by pptx.
+    pub const COLS: PropKey<i64> = PropKey::new("cols");
+
+    /// `height` (length), scoped to the `tr` element.
+    /// Declared by ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+}
+
 /// The `underline.*` properties.
 pub mod underline {
     use super::*;
@@ -2519,10 +7843,200 @@ pub mod underline {
     pub const COLOR: PropKey<Color> = PropKey::new("underline.color");
 }
 
+/// The `video.*` properties.
+pub mod video {
+    use super::*;
+
+    /// `alt` (string, read only), scoped to the `video` element.
+    /// Declared by odp, pptx.
+    pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `flipH` (bool, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
+
+    /// `flipV` (bool, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
+
+    /// `height` (length), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `loop` (bool, read only), scoped to the `video` element.
+    /// Declared by odp.
+    pub const LOOP: PropKey<bool> = PropKey::new("loop");
+
+    /// `mediaType` (string, read only), scoped to the `video` element.
+    /// Declared by odp.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
+
+    /// `mimeType` (string, read only), scoped to the `video` element.
+    /// Declared by odp.
+    pub const MIME_TYPE: PropKey<Text> = PropKey::new("mimeType");
+
+    /// `mute` (bool, read only), scoped to the `video` element.
+    /// Declared by odp.
+    pub const MUTE: PropKey<bool> = PropKey::new("mute");
+
+    /// `name` (string), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `poster` (string), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const POSTER: PropKey<Text> = PropKey::new("poster");
+
+    /// `rotation` (number, read only), scoped to the `video` element.
+    /// Declared by keynote, pptx.
+    pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
+
+    /// `source` (string, read only), scoped to the `video` element.
+    /// Declared by odp.
+    pub const SOURCE: PropKey<Text> = PropKey::new("source");
+
+    /// `src` (string), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `trimEnd` (string, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
+
+    /// `trimStart` (string, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
+
+    /// `width` (length), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+
+    /// `x` (length), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const X: PropKey<Length> = PropKey::new("x");
+
+    /// `y` (length), scoped to the `video` element.
+    /// Declared by keynote, odp, ppt, pptx.
+    pub const Y: PropKey<Length> = PropKey::new("y");
+
+    /// `zorder` (int, read only), scoped to the `video` element.
+    /// Declared by keynote, odp, pptx.
+    pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+}
+
+/// The `watermark.*` properties.
+pub mod watermark {
+    use super::*;
+
+    /// `color` (string, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const COLOR: PropKey<Text> = PropKey::new("color");
+
+    /// `font` (string, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const FONT: PropKey<Text> = PropKey::new("font");
+
+    /// `opacity` (string, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
+
+    /// `rotation` (int, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const ROTATION: PropKey<i64> = PropKey::new("rotation");
+
+    /// `size` (string, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const SIZE: PropKey<Text> = PropKey::new("size");
+
+    /// `text` (string, read only), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+}
+
 /// The `workbook.*` properties.
 pub mod workbook {
     use super::*;
 
     /// `workbook.date1904` (bool, read only): workbook in xls, xlsb, xlsx.
     pub const DATE1904: PropKey<bool> = PropKey::new("workbook.date1904");
+
+    /// `activeTab` (int, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
+
+    /// `author` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("author");
+
+    /// `category` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CATEGORY: PropKey<Text> = PropKey::new("category");
+
+    /// `created` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const CREATED: PropKey<Text> = PropKey::new("created");
+
+    /// `description` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `extended.application` (string, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
+
+    /// `extended.characters` (int, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
+
+    /// `extended.company` (string), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
+
+    /// `extended.manager` (string), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
+
+    /// `extended.pages` (int, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
+
+    /// `extended.template` (string), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const TEMPLATE: PropKey<Text> = PropKey::new("extended.template");
+
+    /// `extended.totalTime` (int, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const TOTAL_TIME: PropKey<i64> = PropKey::new("extended.totalTime");
+
+    /// `extended.words` (int, read only), scoped to the `workbook` element.
+    /// Declared by xlsb, xlsx.
+    pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
+
+    /// `keywords` (list), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
+
+    /// `lastModifiedBy` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
+
+    /// `modified` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+    /// `revisionNumber` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
+
+    /// `sheetCount` (int, read only), scoped to the `workbook` element.
+    /// Declared by numbers.
+    pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
+
+    /// `subject` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
+
+    /// `title` (string), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
+    pub const TITLE: PropKey<Text> = PropKey::new("title");
 }
