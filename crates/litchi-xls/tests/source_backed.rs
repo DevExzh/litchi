@@ -2530,6 +2530,20 @@ fn deferred_projection_promotes_inflight_source_changes_for_all_reads() {
 }
 
 #[test]
+fn deferred_text_with_options_preserves_the_original_source_fence() {
+    let (source, deferred, _sheet_index, _reference, _sheet_name) = deferred_numeric_fixture();
+    source.clear_version_calls();
+    source.bump_after_observation(1);
+    assert!(matches!(
+        deferred.text_with_options(TextOutputOptions::default()),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::SourceChanged { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
 fn deferred_workbook_facade_promotes_inflight_source_changes() {
     assert_inflight_workbook_source_change(|workbook, sheet, reference, _name| {
         workbook

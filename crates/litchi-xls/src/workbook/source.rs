@@ -826,6 +826,8 @@ struct SourceTextSheet {
     max_row: u16,
     max_col: u16,
     has_dimensions: bool,
+    charged_rows: u64,
+    charged_columns: u64,
     retained_text_bytes: u64,
 }
 
@@ -848,6 +850,10 @@ impl TextCellBudget {
                 observed: u64::MAX,
                 maximum: self.maximum,
             })?;
+        self.charge_additional(cells)
+    }
+
+    fn charge_additional(&mut self, cells: u64) -> Result<()> {
         let next = self
             .used
             .checked_add(cells)
@@ -875,6 +881,8 @@ impl SourceTextSheet {
             max_row: 0,
             max_col: 0,
             has_dimensions: false,
+            charged_rows: 0,
+            charged_columns: 0,
             retained_text_bytes: 0,
         }
     }
@@ -885,7 +893,22 @@ impl SourceTextSheet {
         column: u16,
         value: litchi_core::sheet::CellValue,
         limits: SourceBackedLimits,
+        cell_budget: &mut TextCellBudget,
     ) -> Result<()> {
+        let rows = u64::from(row).saturating_add(1);
+        let columns = u64::from(column).saturating_add(1);
+        let new_rows = self.charged_rows.max(rows);
+        let new_columns = self.charged_columns.max(columns);
+        let old_extent = self
+            .charged_rows
+            .checked_mul(self.charged_columns)
+            .unwrap_or(u64::MAX);
+        let new_extent = new_rows.checked_mul(new_columns).unwrap_or(u64::MAX);
+        if new_extent > old_extent {
+            cell_budget.charge_additional(new_extent - old_extent)?;
+            self.charged_rows = new_rows;
+            self.charged_columns = new_columns;
+        }
         let old_bytes = self
             .cells
             .get(&(row, column))
@@ -1078,7 +1101,24 @@ impl SourceBackedWorkbook {
         &self,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<String, TextOutputError<SourceBackedError>> {
-        self.text_output_with_options(options, None)
+        self.finish_deferred_text(self.text_output_with_options(options, None))
+    }
+
+    fn finish_deferred_text<T>(
+        &self,
+        result: std::result::Result<T, TextOutputError<SourceBackedError>>,
+    ) -> std::result::Result<T, TextOutputError<SourceBackedError>> {
+        if self.inner.needs_source_fence()
+            && let Err(source) = self.inner.ensure_current()
+        {
+            let progress = result
+                .as_ref()
+                .err()
+                .map(TextOutputError::progress)
+                .unwrap_or_default();
+            return Err(TextOutputError::Document { source, progress });
+        }
+        result
     }
 
     fn text_output_with_options(
@@ -1195,17 +1235,11 @@ impl SourceBackedWorkbook {
                 )
                 .map_err(|source| writer.document_error(source))?;
                 if !collected.has_dimensions {
-                    let (rows, columns) = if collected.cells.is_empty() {
-                        (1, 1)
-                    } else {
-                        (
-                            u64::from(collected.max_row).saturating_add(1),
-                            u64::from(collected.max_col).saturating_add(1),
-                        )
-                    };
-                    cell_budget
-                        .charge(rows, columns)
-                        .map_err(|source| writer.document_error(source))?;
+                    if collected.charged_rows == 0 {
+                        cell_budget
+                            .charge(1, 1)
+                            .map_err(|source| writer.document_error(source))?;
+                    }
                 }
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
@@ -3677,7 +3711,14 @@ fn scan_text_sheet(
                 if let CellRecord::Formula { value, .. } = &mut formula {
                     *value = FormulaValue::String(text);
                 }
-                collect_source_cell(&formula, owner, &mut collected, execution, strings)?;
+                collect_source_cell(
+                    &formula,
+                    owner,
+                    &mut collected,
+                    execution,
+                    cell_budget,
+                    strings,
+                )?;
                 continue;
             }
             if !matches!(frame.kind, 0x0221 | 0x0236 | 0x04BC | 0x0091) {
@@ -3707,11 +3748,12 @@ fn scan_text_sheet(
                 let payload = scan.read_payload(&frame)?;
                 if let Ok(dimensions) = DimensionsRecord::parse(payload) {
                     if !collected.has_dimensions {
-                        cell_budget.charge(
-                            u64::from(dimensions.last_row.max(1)),
-                            u64::from(dimensions.last_col.max(1)),
-                        )?;
+                        let rows = u64::from(dimensions.last_row.max(1));
+                        let columns = u64::from(dimensions.last_col.max(1));
+                        cell_budget.charge(rows, columns)?;
                         collected.has_dimensions = true;
+                        collected.charged_rows = rows;
+                        collected.charged_columns = columns;
                     }
                     let max_row = dimensions.last_row.saturating_sub(1);
                     let max_column = dimensions.last_col.saturating_sub(1);
@@ -3736,7 +3778,14 @@ fn scan_text_sheet(
                 ) {
                     pending_formula = Some(cell);
                 } else {
-                    collect_source_cell(&cell, owner, &mut collected, execution, strings)?;
+                    collect_source_cell(
+                        &cell,
+                        owner,
+                        &mut collected,
+                        execution,
+                        cell_budget,
+                        strings,
+                    )?;
                 }
             },
             0x0201 | 0x0203 | 0x0204 | 0x0205 | 0x027E | 0x00FD => {
@@ -3744,15 +3793,28 @@ fn scan_text_sheet(
                 let cell = CellRecord::parse(frame.kind, payload, &owner.encoding)
                     .map_err(SourceBackedError::Parse)?;
                 owner.check_label_text(frame.kind, payload);
-                collect_source_cell(&cell, owner, &mut collected, execution, strings)?;
+                collect_source_cell(
+                    &cell,
+                    owner,
+                    &mut collected,
+                    execution,
+                    cell_budget,
+                    strings,
+                )?;
             },
             0x00BD => {
                 let payload = scan.read_payload(&frame)?;
                 let mut processing = Ok(());
                 CellRecord::visit_mul_rk(payload, |cell| {
                     if processing.is_ok() {
-                        processing =
-                            collect_source_cell(&cell, owner, &mut collected, execution, strings);
+                        processing = collect_source_cell(
+                            &cell,
+                            owner,
+                            &mut collected,
+                            execution,
+                            cell_budget,
+                            strings,
+                        );
                     }
                 })
                 .map_err(SourceBackedError::Parse)?;
@@ -3763,8 +3825,14 @@ fn scan_text_sheet(
                 let mut processing = Ok(());
                 CellRecord::visit_mul_blank(payload, |cell| {
                     if processing.is_ok() {
-                        processing =
-                            collect_source_cell(&cell, owner, &mut collected, execution, strings);
+                        processing = collect_source_cell(
+                            &cell,
+                            owner,
+                            &mut collected,
+                            execution,
+                            cell_budget,
+                            strings,
+                        );
                     }
                 })
                 .map_err(SourceBackedError::Parse)?;
@@ -5473,12 +5541,13 @@ fn collect_source_cell(
     owner: &SourceInner,
     collected: &mut SourceTextSheet,
     execution: Option<&ExecutionContext>,
+    cell_budget: &mut TextCellBudget,
     strings: &mut SharedStringResolver<'_>,
 ) -> Result<()> {
     if let Some((row, column, value)) =
         decode_source_cell(record, owner, &owner.formatting, execution, strings)?
     {
-        collected.insert(row, column, value, owner.limits)?;
+        collected.insert(row, column, value, owner.limits, cell_budget)?;
     }
     Ok(())
 }
