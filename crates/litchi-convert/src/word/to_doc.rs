@@ -20,8 +20,8 @@ use litchi_doc::parts::tap::{
 use litchi_doc::writer::{
     BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
     HeaderFooterParagraph, LineSpacing as DocLineSpacing, ListFormatOverride,
-    ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem, Picture as DocPicture,
-    StyleDefinition,
+    ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem,
+    Picture as DocPicture, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
@@ -35,7 +35,10 @@ use crate::word::model::{
 };
 
 fn write_error(error: litchi_doc::writer::WriteError) -> Error {
-    Error::write(FileFormat::Doc, litchi_doc::Error::InvalidFormat(error.to_string()))
+    Error::write(
+        FileFormat::Doc,
+        litchi_doc::Error::InvalidFormat(error.to_string()),
+    )
 }
 
 /// Writes `model` as a DOC package.
@@ -58,9 +61,11 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     if model.metadata != litchi_core::Metadata::default()
         && writer.builder.set_metadata(model.metadata.clone()).is_err()
     {
-        writer
-            .recorder
-            .degraded(Category::Metadata, Location::Document, Reason::NotRepresentable)?;
+        writer.recorder.degraded(
+            Category::Metadata,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
     }
     let Writer { mut builder, .. } = writer;
     let package = builder.build().map_err(write_error)?;
@@ -190,7 +195,8 @@ fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
         numbering);
     overlay!(base.borders, over.borders; top, left, bottom, right, between, bar);
     for tab in &over.tabs {
-        base.tabs.retain(|existing| existing.position != tab.position);
+        base.tabs
+            .retain(|existing| existing.position != tab.position);
         if tab.alignment != TabAlignment::Clear {
             base.tabs.push(*tab);
         }
@@ -215,7 +221,11 @@ impl Writer<'_, '_, '_> {
                 break;
             }
             chain.push(style);
-            current = self.model.styles.get(style).and_then(|style| style.based_on);
+            current = self
+                .model
+                .styles
+                .get(style)
+                .and_then(|style| style.based_on);
         }
         chain.reverse();
         chain
@@ -224,7 +234,9 @@ impl Writer<'_, '_, '_> {
     /// The effective paragraph formatting of `props`.
     fn effective_paragraph(&self, props: &ParaProps) -> ParaProps {
         let mut effective = self.model.defaults.paragraph.clone();
-        let style = props.style.or_else(|| self.default_style(StyleKind::Paragraph));
+        let style = props
+            .style
+            .or_else(|| self.default_style(StyleKind::Paragraph));
         for index in self.chain(style) {
             overlay_paragraph(&mut effective, &self.model.styles[index].paragraph);
         }
@@ -316,16 +328,14 @@ impl Writer<'_, '_, '_> {
                         .iter()
                         .map(|part| match part {
                             LevelText::Literal(text) => text.clone(),
-                            LevelText::Level(level) => {
-                                char::from_u32(u32::from(*level)).unwrap_or('\0').to_string()
-                            },
+                            LevelText::Level(level) => char::from_u32(u32::from(*level))
+                                .unwrap_or('\0')
+                                .to_string(),
                         })
                         .collect();
                     doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
-                    doc.indent_hanging = level
-                        .paragraph
-                        .indent_first_line
-                        .map_or(0, |first| -first);
+                    doc.indent_hanging =
+                        level.paragraph.indent_first_line.map_or(0, |first| -first);
                     doc
                 })
                 .collect();
@@ -347,21 +357,22 @@ impl Writer<'_, '_, '_> {
 
     fn settings(&mut self) -> Result<()> {
         if self.model.settings.protection.is_some() {
-            self.recorder
-                .dropped(Category::Protection, Location::Document, Reason::NotYetSupported)?;
+            self.recorder.dropped(
+                Category::Protection,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
         }
         Ok(())
     }
 
     fn body(&mut self) -> Result<()> {
         let model = self.model;
-        let mut index = 0;
-        for block in &model.body {
+        for (index, block) in model.body.iter().enumerate() {
             match block {
                 Block::Paragraph(paragraph) => self.main_paragraph(paragraph, index)?,
                 Block::Table(table) => self.table(table, index)?,
             }
-            index += 1;
         }
         // Bookmarks still open end with the story.
         for (_, name, start) in std::mem::take(&mut self.bookmark_starts) {
@@ -388,7 +399,13 @@ impl Writer<'_, '_, '_> {
         let Some(data) = self.model.images.get(index) else {
             return Ok(None);
         };
-        let prepared = image::prepare(&data.bytes, data.kind, FileFormat::Doc, location, self.recorder)?;
+        let prepared = image::prepare(
+            &data.bytes,
+            data.kind,
+            FileFormat::Doc,
+            location,
+            self.recorder,
+        )?;
         let picture = match prepared {
             Some(picture) if picture.kind != ImageKind::Pict => {
                 DocPicture::new(picture.bytes.into_owned())
@@ -418,18 +435,25 @@ impl Writer<'_, '_, '_> {
         let props = self.effective_paragraph(&paragraph.props);
         let formatting = self.paragraph_formatting(&props, &paragraph.props);
         if props.tabs.len() > MAX_TABS {
-            self.loss_once(Category::ParagraphFormatting, location, Reason::ExceedsTargetLimit {
-                limit: crate::report::TargetLimit::RecordSize,
-                value: props.tabs.len() as u64,
-                maximum: MAX_TABS as u64,
-            })?;
+            self.loss_once(
+                Category::ParagraphFormatting,
+                location,
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::RecordSize,
+                    value: props.tabs.len() as u64,
+                    maximum: MAX_TABS as u64,
+                },
+            )?;
         }
         let mut items = Vec::new();
         let count = paragraph.inlines.len();
         for (position, inline) in paragraph.inlines.iter().enumerate() {
-            let at_end = paragraph.inlines[position + 1..]
-                .iter()
-                .all(|rest| !matches!(rest, Inline::Text { .. } | Inline::Tab(_) | Inline::Picture(_)));
+            let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
+                !matches!(
+                    rest,
+                    Inline::Text { .. } | Inline::Tab(_) | Inline::Picture(_)
+                )
+            });
             let _ = count;
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
@@ -457,13 +481,14 @@ impl Writer<'_, '_, '_> {
                         *character
                     };
                     let _ = code;
-                    let mut formatting = self.character_formatting(paragraph.props.style, props, location)?;
+                    let mut formatting =
+                        self.character_formatting(paragraph.props.style, props, location)?;
                     formatting.special = Some(true);
                     formatting.symbol = Some((font.clone(), *character));
                     let text = "(".to_owned();
                     if main {
-                self.cp += utf16_len(&text);
-            }
+                        self.cp += utf16_len(&text);
+                    }
                     items.push(ParagraphItem::Text(text, formatting));
                     continue;
                 },
@@ -479,8 +504,10 @@ impl Writer<'_, '_, '_> {
                 },
                 Inline::BookmarkEnd { id } => {
                     if main
-                        && let Some(open) =
-                            self.bookmark_starts.iter().position(|(open, ..)| open == id)
+                        && let Some(open) = self
+                            .bookmark_starts
+                            .iter()
+                            .position(|(open, ..)| open == id)
                     {
                         let (_, name, start) = self.bookmark_starts.remove(open);
                         self.add_bookmark(name, start, self.cp);
@@ -493,7 +520,9 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
-                Inline::NoteMark { .. } | Inline::CommentStart { .. } | Inline::CommentEnd { .. } => {
+                Inline::NoteMark { .. }
+                | Inline::CommentStart { .. }
+                | Inline::CommentEnd { .. } => {
                     continue;
                 },
                 Inline::CommentReference { index, .. } => {
@@ -506,12 +535,14 @@ impl Writer<'_, '_, '_> {
                     let Some(doc) = self.picture(picture.image, location)? else {
                         continue;
                     };
-                    let twips = |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
+                    let twips =
+                        |emu: i64| u32::try_from((emu / 635).clamp(1, 31_680)).unwrap_or(1440);
                     let doc = doc
                         .clone()
                         .with_dimensions_twips(twips(picture.width), twips(picture.height))
                         .unwrap_or(doc);
-                    let formatting = self.character_formatting(paragraph.props.style, &picture.props, location)?;
+                    let formatting =
+                        self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {
                         self.cp += 1;
                     }
@@ -519,39 +550,47 @@ impl Writer<'_, '_, '_> {
                         None => items.push(ParagraphItem::Picture(doc, formatting)),
                         Some(floating) => {
                             let to_twips = |emu: i64| i32::try_from(emu / 635).unwrap_or(0);
-                            let position = FloatingPosition::new(to_twips(floating.x), to_twips(floating.y))
-                                .with_origins(
-                                    match floating.horizontal_from {
-                                        HorizontalFrom::Page => litchi_doc::parts::spa::ShapeHorizontalOrigin::Page,
-                                        HorizontalFrom::Margin => litchi_doc::parts::spa::ShapeHorizontalOrigin::Margin,
-                                        HorizontalFrom::Column | HorizontalFrom::Character => {
-                                            litchi_doc::parts::spa::ShapeHorizontalOrigin::Column
-                                        },
+                            let position = FloatingPosition::new(
+                                to_twips(floating.x),
+                                to_twips(floating.y),
+                            )
+                            .with_origins(
+                                match floating.horizontal_from {
+                                    HorizontalFrom::Page => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Page
                                     },
-                                    match floating.vertical_from {
-                                        VerticalFrom::Page => litchi_doc::parts::spa::ShapeVerticalOrigin::Page,
-                                        VerticalFrom::Margin => litchi_doc::parts::spa::ShapeVerticalOrigin::Margin,
-                                        VerticalFrom::Paragraph | VerticalFrom::Line => {
-                                            litchi_doc::parts::spa::ShapeVerticalOrigin::Paragraph
-                                        },
+                                    HorizontalFrom::Margin => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Margin
                                     },
-                                )
-                                .with_text_wrap(match floating.wrap {
-                                    Wrap::None => litchi_doc::parts::spa::ShapeTextWrap::None,
-                                    Wrap::Square => litchi_doc::parts::spa::ShapeTextWrap::Square,
-                                    Wrap::Tight => litchi_doc::parts::spa::ShapeTextWrap::Tight,
-                                    Wrap::TopAndBottom => litchi_doc::parts::spa::ShapeTextWrap::TopAndBottom,
-                                    Wrap::Through => litchi_doc::parts::spa::ShapeTextWrap::Through,
-                                })
-                                .behind_text(floating.behind_text);
+                                    HorizontalFrom::Column | HorizontalFrom::Character => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Column
+                                    },
+                                },
+                                match floating.vertical_from {
+                                    VerticalFrom::Page => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Page
+                                    },
+                                    VerticalFrom::Margin => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Margin
+                                    },
+                                    VerticalFrom::Paragraph | VerticalFrom::Line => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Paragraph
+                                    },
+                                },
+                            )
+                            .with_text_wrap(match floating.wrap {
+                                Wrap::None => litchi_doc::parts::spa::ShapeTextWrap::None,
+                                Wrap::Square => litchi_doc::parts::spa::ShapeTextWrap::Square,
+                                Wrap::Tight => litchi_doc::parts::spa::ShapeTextWrap::Tight,
+                                Wrap::TopAndBottom => {
+                                    litchi_doc::parts::spa::ShapeTextWrap::TopAndBottom
+                                },
+                                Wrap::Through => litchi_doc::parts::spa::ShapeTextWrap::Through,
+                            })
+                            .behind_text(floating.behind_text);
                             items.push(ParagraphItem::FloatingPicture(doc, position, formatting));
                         },
                     }
-                    continue;
-                },
-                Inline::Math { .. } => {
-                    self.recorder
-                        .dropped(Category::Equations, location, Reason::NotYetSupported)?;
                     continue;
                 },
             };
@@ -576,7 +615,13 @@ impl Writer<'_, '_, '_> {
         Ok((items, formatting))
     }
 
-    fn note(&mut self, kind: NoteKind, index: usize, location: Location, at_end: bool) -> Result<()> {
+    fn note(
+        &mut self,
+        kind: NoteKind,
+        index: usize,
+        location: Location,
+        at_end: bool,
+    ) -> Result<()> {
         let notes = match kind {
             NoteKind::Footnote => &self.model.footnotes,
             NoteKind::Endnote => &self.model.endnotes,
@@ -593,7 +638,11 @@ impl Writer<'_, '_, '_> {
         }
         self.cp += 1;
         self.recorder.converted(Category::FootnotesEndnotes, 1);
-        self.loss_once(Category::FootnotesEndnotes, location, Reason::FlattenedToText)?;
+        self.loss_once(
+            Category::FootnotesEndnotes,
+            location,
+            Reason::FlattenedToText,
+        )?;
         if !at_end {
             self.loss_once(Category::FootnotesEndnotes, location, Reason::Approximated)?;
         }
@@ -657,7 +706,12 @@ impl Writer<'_, '_, '_> {
         let columns: usize = table
             .rows
             .iter()
-            .map(|row| row.cells.iter().map(|cell| usize::from(cell.props.grid_span.max(1))).sum::<usize>())
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
+                    .sum::<usize>()
+            })
             .max()
             .unwrap_or(1)
             .clamp(1, 63);
@@ -667,15 +721,33 @@ impl Writer<'_, '_, '_> {
         if columns > MAX_TABLE_COLUMNS {
             // A row this wide does not fit one PAPX page of the DOC writer:
             // keep its cell text as paragraphs.
-            self.loss_once(Category::Tables, location, Reason::ExceedsTargetLimit {
-                limit: crate::report::TargetLimit::TableColumns,
-                value: columns as u64,
-                maximum: MAX_TABLE_COLUMNS as u64,
-            })?;
-            let mut number = index;
-            for paragraph in self.cell_paragraphs(&table.rows.iter().flat_map(|row| row.cells.iter().flat_map(|cell| cell.blocks.iter().cloned())).collect::<Vec<_>>(), location)?.into_iter().cloned().collect::<Vec<_>>() {
-                self.main_paragraph(&paragraph, number)?;
-                number += 1;
+            self.loss_once(
+                Category::Tables,
+                location,
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::TableColumns,
+                    value: columns as u64,
+                    maximum: MAX_TABLE_COLUMNS as u64,
+                },
+            )?;
+            let paragraphs: Vec<Paragraph> = self
+                .cell_paragraphs(
+                    &table
+                        .rows
+                        .iter()
+                        .flat_map(|row| {
+                            row.cells
+                                .iter()
+                                .flat_map(|cell| cell.blocks.iter().cloned())
+                        })
+                        .collect::<Vec<_>>(),
+                    location,
+                )?
+                .into_iter()
+                .cloned()
+                .collect();
+            for (offset, paragraph) in paragraphs.iter().enumerate() {
+                self.main_paragraph(paragraph, index + offset)?;
             }
             return Ok(());
         }
@@ -701,8 +773,12 @@ impl Writer<'_, '_, '_> {
             formatting.is_header = header_prefix;
             formatting.allow_break = !row.props.cant_split;
             formatting.height = match row.props.height {
-                Some(crate::word::model::RowHeight::AtLeast(value)) => i16::try_from(value).unwrap_or(i16::MAX),
-                Some(crate::word::model::RowHeight::Exact(value)) => -i16::try_from(value).unwrap_or(i16::MAX),
+                Some(crate::word::model::RowHeight::AtLeast(value)) => {
+                    i16::try_from(value).unwrap_or(i16::MAX)
+                },
+                Some(crate::word::model::RowHeight::Exact(value)) => {
+                    -i16::try_from(value).unwrap_or(i16::MAX)
+                },
                 None => 0,
             };
             let mut column = 0usize;
@@ -722,7 +798,9 @@ impl Writer<'_, '_, '_> {
                             merging[column] = true;
                             VerticalMergeStatus::First
                         },
-                        Some(VerticalMerge::Continue) if merging[column] => VerticalMergeStatus::Merged,
+                        Some(VerticalMerge::Continue) if merging[column] => {
+                            VerticalMergeStatus::Merged
+                        },
                         Some(VerticalMerge::Continue) => {
                             merging[column] = true;
                             VerticalMergeStatus::First
@@ -734,8 +812,12 @@ impl Writer<'_, '_, '_> {
                     };
                     if part == 0 {
                         doc_cell.vertical_alignment = match cell.props.vertical_align {
-                            Some(crate::word::model::CellVerticalAlign::Center) => VerticalAlignment::Center,
-                            Some(crate::word::model::CellVerticalAlign::Bottom) => VerticalAlignment::Bottom,
+                            Some(crate::word::model::CellVerticalAlign::Center) => {
+                                VerticalAlignment::Center
+                            },
+                            Some(crate::word::model::CellVerticalAlign::Bottom) => {
+                                VerticalAlignment::Bottom
+                            },
                             _ => VerticalAlignment::Top,
                         };
                         let borders = &cell.props.borders;
@@ -767,11 +849,15 @@ impl Writer<'_, '_, '_> {
                 for cell in &mut formatting.cells {
                     cell.borders = CellBorders::default();
                 }
-                self.loss_once(Category::Tables, location, Reason::ExceedsTargetLimit {
-                    limit: crate::report::TargetLimit::RecordSize,
-                    value: columns as u64,
-                    maximum: MAX_ROW_PROPERTY_BYTES as u64,
-                })?;
+                self.loss_once(
+                    Category::Tables,
+                    location,
+                    Reason::ExceedsTargetLimit {
+                        limit: crate::report::TargetLimit::RecordSize,
+                        value: columns as u64,
+                        maximum: MAX_ROW_PROPERTY_BYTES as u64,
+                    },
+                )?;
             }
             if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
                 for cell in &mut formatting.cells {
@@ -793,11 +879,15 @@ impl Writer<'_, '_, '_> {
             for cell in &row.cells {
                 let span = usize::from(cell.props.grid_span.max(1));
                 if column >= columns {
-                    self.loss_once(Category::Tables, location, Reason::ExceedsTargetLimit {
-                        limit: crate::report::TargetLimit::TableColumns,
-                        value: columns as u64 + 1,
-                        maximum: 63,
-                    })?;
+                    self.loss_once(
+                        Category::Tables,
+                        location,
+                        Reason::ExceedsTargetLimit {
+                            limit: crate::report::TargetLimit::TableColumns,
+                            value: columns as u64 + 1,
+                            maximum: 63,
+                        },
+                    )?;
                     break;
                 }
                 let paragraphs = self.cell_paragraphs(&cell.blocks, location)?;
@@ -805,9 +895,21 @@ impl Writer<'_, '_, '_> {
                     let (runs, formatting) = self.story_runs(paragraph, Story::Main, index)?;
                     self.cp += runs.iter().map(|(text, _)| utf16_len(text)).sum::<u32>() + 1;
                     let result = if number == 0 {
-                        self.builder.set_table_cell_paragraph_runs(table_index, row_index, column, runs, formatting)
+                        self.builder.set_table_cell_paragraph_runs(
+                            table_index,
+                            row_index,
+                            column,
+                            runs,
+                            formatting,
+                        )
                     } else {
-                        self.builder.append_table_cell_paragraph_runs(table_index, row_index, column, runs, formatting)
+                        self.builder.append_table_cell_paragraph_runs(
+                            table_index,
+                            row_index,
+                            column,
+                            runs,
+                            formatting,
+                        )
                     };
                     result.map_err(write_error)?;
                 }
@@ -831,7 +933,11 @@ impl Writer<'_, '_, '_> {
     }
 
     /// A cell's paragraphs, flattening nested tables.
-    fn cell_paragraphs<'b>(&mut self, blocks: &'b [Block], location: Location) -> Result<Vec<&'b Paragraph>> {
+    fn cell_paragraphs<'b>(
+        &mut self,
+        blocks: &'b [Block],
+        location: Location,
+    ) -> Result<Vec<&'b Paragraph>> {
         let mut out = Vec::new();
         for block in blocks {
             match block {
@@ -851,21 +957,38 @@ impl Writer<'_, '_, '_> {
 
     fn headers_footers(&mut self) -> Result<()> {
         let model = self.model;
-        let Some(section) = model.sections.iter().find(|section| !section.headers.is_empty() || !section.footers.is_empty()) else {
+        let Some(section) = model
+            .sections
+            .iter()
+            .find(|section| !section.headers.is_empty() || !section.footers.is_empty())
+        else {
             return Ok(());
         };
-        if model.sections.iter().skip(1).any(|other| other.headers != section.headers || other.footers != section.footers)
+        if model
+            .sections
+            .iter()
+            .skip(1)
+            .any(|other| other.headers != section.headers || other.footers != section.footers)
             && model.sections.len() > 1
         {
-            self.loss_once(Category::HeadersFooters, Location::Section { index: 1 }, Reason::NotYetSupported)?;
+            self.loss_once(
+                Category::HeadersFooters,
+                Location::Section { index: 1 },
+                Reason::NotYetSupported,
+            )?;
         }
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
         for (header, set) in [(true, &section.headers), (false, &section.footers)] {
             for (kind, blocks) in [(0u8, &set.default), (1, &set.first), (2, &set.even)] {
                 let Some(blocks) = blocks else { continue };
                 let mut paragraphs = Vec::new();
-                for (index, paragraph) in self.cell_paragraphs(blocks, Location::Document)?.into_iter().enumerate() {
-                    let (runs, formatting) = self.story_runs(paragraph, story_for(header), index)?;
+                for (index, paragraph) in self
+                    .cell_paragraphs(blocks, Location::Document)?
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (runs, formatting) =
+                        self.story_runs(paragraph, story_for(header), index)?;
                     paragraphs.push(HeaderFooterParagraph::from_runs(runs, formatting));
                 }
                 let result = match (header, kind) {
@@ -877,7 +1000,11 @@ impl Writer<'_, '_, '_> {
                     (false, _) => self.builder.set_even_footer_paragraphs(paragraphs),
                 };
                 if result.is_err() {
-                    self.recorder.dropped(Category::HeadersFooters, Location::Document, Reason::NotRepresentable)?;
+                    self.recorder.dropped(
+                        Category::HeadersFooters,
+                        Location::Document,
+                        Reason::NotRepresentable,
+                    )?;
                 } else {
                     self.recorder.converted(Category::HeadersFooters, 1);
                 }
@@ -890,13 +1017,21 @@ impl Writer<'_, '_, '_> {
         let mut formatting = ParagraphFormatting {
             style_index: props
                 .style
-                .filter(|style| self.model.styles.get(*style).is_some_and(|style| style.kind == StyleKind::Paragraph))
+                .filter(|style| {
+                    self.model
+                        .styles
+                        .get(*style)
+                        .is_some_and(|style| style.kind == StyleKind::Paragraph)
+                })
                 .and_then(|style| self.style_slots.get(style).copied().flatten()),
             alignment: props.alignment.map(|alignment| match alignment {
                 Alignment::Left => 0,
                 Alignment::Center => 1,
                 Alignment::Right => 2,
-                Alignment::Justify | Alignment::JustifyLow | Alignment::JustifyMedium | Alignment::JustifyHigh => 3,
+                Alignment::Justify
+                | Alignment::JustifyLow
+                | Alignment::JustifyMedium
+                | Alignment::JustifyHigh => 3,
                 Alignment::Distribute | Alignment::ThaiDistribute => 4,
             }),
             left_indent: props.indent_left,
@@ -927,7 +1062,11 @@ impl Writer<'_, '_, '_> {
         };
         if let Some(numbering) = props.numbering {
             formatting.ilvl = Some(numbering.level.min(8));
-            formatting.ilfo = Some(numbering.instance.map_or(0, |instance| u16::try_from(instance + 1).unwrap_or(0)));
+            formatting.ilfo = Some(
+                numbering
+                    .instance
+                    .map_or(0, |instance| u16::try_from(instance + 1).unwrap_or(0)),
+            );
         }
         if let Some(shading) = props.shading {
             formatting.shading = Some(cell_shading(shading));
@@ -979,7 +1118,18 @@ impl Writer<'_, '_, '_> {
         if props.revision.is_some() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
         }
-        if props.revision.as_ref().is_some_and(|revision| revision.kind == crate::word::model::RevisionKind::Deleted) {
+        if props.emphasis.is_some() || props.border.is_some() || props.shading.is_some() {
+            self.loss_once(
+                Category::CharacterFormatting,
+                location,
+                Reason::NotYetSupported,
+            )?;
+        }
+        if props
+            .revision
+            .as_ref()
+            .is_some_and(|revision| revision.kind == crate::word::model::RevisionKind::Deleted)
+        {
             // Deleted text is kept, hidden, so its words survive.
             return Ok(CharacterFormatting {
                 hidden: Some(true),
@@ -993,19 +1143,26 @@ impl Writer<'_, '_, '_> {
                 .filter(|style| {
                     self.model.styles.get(*style).is_some_and(|style| {
                         style.kind == StyleKind::Character
-                            && style.builtin != Some(crate::word::model::BuiltinStyle::DefaultParagraphFont)
+                            && style.builtin
+                                != Some(crate::word::model::BuiltinStyle::DefaultParagraphFont)
                     })
                 })
                 .and_then(|style| self.style_slots.get(style).copied().flatten())
                 .filter(|slot| *slot >= 15),
             bold: props.bold,
             italic: props.italic,
-            underline: props.underline.map(|underline| underline != Underline::None),
+            underline: props
+                .underline
+                .map(|underline| underline != Underline::None),
             underline_style: props.underline.map(underline_style),
             strike: props.strike,
             double_strike: props.double_strike,
-            superscript: props.vertical.map(|vertical| vertical == VerticalAlign::Superscript),
-            subscript: props.vertical.map(|vertical| vertical == VerticalAlign::Subscript),
+            superscript: props
+                .vertical
+                .map(|vertical| vertical == VerticalAlign::Superscript),
+            subscript: props
+                .vertical
+                .map(|vertical| vertical == VerticalAlign::Subscript),
             small_caps: props.small_caps,
             all_caps: props.caps,
             hidden: props.hidden,
@@ -1014,7 +1171,10 @@ impl Writer<'_, '_, '_> {
             other_font: props.fonts.high_ansi.clone(),
             east_asian_font: props.fonts.east_asia.clone(),
             complex_script_font: props.fonts.complex_script.clone(),
-            color: props.color.flatten().map(|color| (color.r, color.g, color.b)),
+            color: props
+                .color
+                .flatten()
+                .map(|color| (color.r, color.g, color.b)),
             highlight: props.highlight.map(highlight),
             language: props.language.latin,
             east_asian_language: props.language.east_asia,
@@ -1105,7 +1265,9 @@ const fn underline_style(underline: Underline) -> UnderlineStyle {
         Underline::Double | Underline::WavyDouble => UnderlineStyle::Double,
         Underline::Dotted | Underline::DottedHeavy => UnderlineStyle::Dotted,
         Underline::Thick => UnderlineStyle::Thick,
-        Underline::Dash | Underline::DashedHeavy | Underline::DashLongHeavy => UnderlineStyle::Dashed,
+        Underline::Dash | Underline::DashedHeavy | Underline::DashLongHeavy => {
+            UnderlineStyle::Dashed
+        },
         Underline::DotDash | Underline::DashDotHeavy => UnderlineStyle::DashDot,
         Underline::DotDotDash | Underline::DashDotDotHeavy => UnderlineStyle::DashDotDot,
         Underline::Wave | Underline::WavyHeavy => UnderlineStyle::Wavy,
@@ -1145,15 +1307,42 @@ const fn border_type(style: BorderStyle) -> (BorderType, DocBorderStyle) {
         BorderStyle::DotDash => (BorderType::DotDash, DocBorderStyle::DotDash),
         BorderStyle::DotDotDash => (BorderType::DotDotDash, DocBorderStyle::DotDotDash),
         BorderStyle::Triple => (BorderType::Triple, DocBorderStyle::Triple),
-        BorderStyle::ThinThickSmall => (BorderType::ThinThickSmall, DocBorderStyle::ThinThickSmallGap),
-        BorderStyle::ThickThinSmall => (BorderType::ThickThinSmall, DocBorderStyle::ThickThinSmallGap),
-        BorderStyle::ThinThickThinSmall => (BorderType::ThinThickThinSmall, DocBorderStyle::ThinThickThinSmallGap),
-        BorderStyle::ThinThickMedium => (BorderType::ThinThickMedium, DocBorderStyle::ThinThickMediumGap),
-        BorderStyle::ThickThinMedium => (BorderType::ThickThinMedium, DocBorderStyle::ThickThinMediumGap),
-        BorderStyle::ThinThickThinMedium => (BorderType::ThinThickThinMedium, DocBorderStyle::ThinThickThinMediumGap),
-        BorderStyle::ThinThickLarge => (BorderType::ThinThickLarge, DocBorderStyle::ThinThickLargeGap),
-        BorderStyle::ThickThinLarge => (BorderType::ThickThinLarge, DocBorderStyle::ThickThinLargeGap),
-        BorderStyle::ThinThickThinLarge => (BorderType::ThinThickThinLarge, DocBorderStyle::ThinThickThinLargeGap),
+        BorderStyle::ThinThickSmall => (
+            BorderType::ThinThickSmall,
+            DocBorderStyle::ThinThickSmallGap,
+        ),
+        BorderStyle::ThickThinSmall => (
+            BorderType::ThickThinSmall,
+            DocBorderStyle::ThickThinSmallGap,
+        ),
+        BorderStyle::ThinThickThinSmall => (
+            BorderType::ThinThickThinSmall,
+            DocBorderStyle::ThinThickThinSmallGap,
+        ),
+        BorderStyle::ThinThickMedium => (
+            BorderType::ThinThickMedium,
+            DocBorderStyle::ThinThickMediumGap,
+        ),
+        BorderStyle::ThickThinMedium => (
+            BorderType::ThickThinMedium,
+            DocBorderStyle::ThickThinMediumGap,
+        ),
+        BorderStyle::ThinThickThinMedium => (
+            BorderType::ThinThickThinMedium,
+            DocBorderStyle::ThinThickThinMediumGap,
+        ),
+        BorderStyle::ThinThickLarge => (
+            BorderType::ThinThickLarge,
+            DocBorderStyle::ThinThickLargeGap,
+        ),
+        BorderStyle::ThickThinLarge => (
+            BorderType::ThickThinLarge,
+            DocBorderStyle::ThickThinLargeGap,
+        ),
+        BorderStyle::ThinThickThinLarge => (
+            BorderType::ThinThickThinLarge,
+            DocBorderStyle::ThinThickThinLargeGap,
+        ),
         BorderStyle::Wave => (BorderType::Wave, DocBorderStyle::Wave),
         BorderStyle::DoubleWave => (BorderType::DoubleWave, DocBorderStyle::DoubleWave),
         BorderStyle::DashSmallGap => (BorderType::DashSmall, DocBorderStyle::DashSmallGap),
@@ -1225,5 +1414,8 @@ fn pattern(code: u8) -> DocPattern {
         DocPattern::Cross,
         DocPattern::DiagonalCross,
     ];
-    ORDER.get(usize::from(code)).copied().unwrap_or(DocPattern::Auto)
+    ORDER
+        .get(usize::from(code))
+        .copied()
+        .unwrap_or(DocPattern::Auto)
 }

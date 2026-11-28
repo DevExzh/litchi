@@ -6,8 +6,8 @@ use super::{Rels, Writer};
 use crate::error::Result;
 use crate::report::{Category, Location, Story};
 use crate::word::model::{
-    Block, BreakKind, RevisionKind, Floating, HorizontalFrom, Inline, NoteKind, Paragraph, Picture, RunProps,
-    Table, VerticalFrom, Wrap,
+    Block, BreakKind, Floating, HorizontalFrom, Inline, NoteKind, Paragraph, Picture, RevisionKind,
+    RunProps, Table, VerticalFrom, Wrap,
 };
 
 /// Writes the blocks of one story part.
@@ -76,18 +76,21 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
         section: Option<&str>,
     ) -> Result<()> {
         xml.open("w:p", &[]);
-        let default_style = self
-            .writer
-            .model
-            .styles
-            .iter()
-            .position(|style| style.kind == crate::word::model::StyleKind::Paragraph && style.is_default);
+        let default_style = self.writer.model.styles.iter().position(|style| {
+            style.kind == crate::word::model::StyleKind::Paragraph && style.is_default
+        });
         let mut paragraph_props = std::borrow::Cow::Borrowed(&paragraph.props);
         if paragraph.props.style.is_some() && paragraph.props.style == default_style {
             paragraph_props.to_mut().style = None;
         }
         let mut context = self.context();
-        props::paragraph(xml, &paragraph_props, &paragraph.mark, section, &mut context)?;
+        props::paragraph(
+            xml,
+            &paragraph_props,
+            &paragraph.mark,
+            section,
+            &mut context,
+        )?;
         for inline in &paragraph.inlines {
             self.inline(xml, inline)?;
         }
@@ -121,7 +124,12 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
         props::run(xml, props, &mut context)
     }
 
-    fn simple_run(&mut self, xml: &mut Xml, props: &RunProps, content: &dyn Fn(&mut Xml)) -> Result<()> {
+    fn simple_run(
+        &mut self,
+        xml: &mut Xml,
+        props: &RunProps,
+        content: &dyn Fn(&mut Xml),
+    ) -> Result<()> {
         self.run_open(xml, props)?;
         content(xml);
         self.run_close(xml, props);
@@ -194,7 +202,11 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
                     .revision
                     .as_ref()
                     .is_some_and(|revision| revision.kind == RevisionKind::Deleted);
-                let element = if deleted { "w:delInstrText" } else { "w:instrText" };
+                let element = if deleted {
+                    "w:delInstrText"
+                } else {
+                    "w:instrText"
+                };
                 xml.element(element, &[("xml:space", "preserve")], code);
             })?,
             Inline::FieldSeparator(props) => self.simple_run(xml, props, &|xml| {
@@ -238,7 +250,6 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
                 })?;
             },
             Inline::Picture(picture) => self.picture(xml, picture)?,
-            Inline::Math { omml } => xml.raw(omml),
         }
         Ok(())
     }
@@ -266,7 +277,12 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
             None => {
                 xml.open(
                     "wp:inline",
-                    &[("distT", "0"), ("distB", "0"), ("distL", "0"), ("distR", "0")],
+                    &[
+                        ("distT", "0"),
+                        ("distB", "0"),
+                        ("distL", "0"),
+                        ("distR", "0"),
+                    ],
                 );
             },
             Some(floating) => anchor_open(xml, floating, id),

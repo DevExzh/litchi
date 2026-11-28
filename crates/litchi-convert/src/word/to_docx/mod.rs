@@ -210,7 +210,10 @@ impl Writer<'_, '_, '_> {
         opc.relate_to("word/document.xml", rt::OFFICE_DOCUMENT);
         for part in self.parts {
             let name = PackURI::new(&part.name).map_err(|error| {
-                Error::write(FileFormat::Docx, litchi_docx::Error::InvalidUri(error.to_string()))
+                Error::write(
+                    FileFormat::Docx,
+                    litchi_docx::Error::InvalidUri(error.to_string()),
+                )
             })?;
             let mut blob_part = BlobPart::new(name, part.content_type, part.blob);
             for (id, reltype, target, external) in part.rels.entries {

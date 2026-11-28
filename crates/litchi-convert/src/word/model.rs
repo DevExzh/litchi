@@ -62,6 +62,10 @@ pub(crate) enum Protection {
 
 /// A block of a story.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "blocks are built once and moved rarely; boxing would complicate every match"
+)]
 pub(crate) enum Block {
     Paragraph(Paragraph),
     Table(Table),
@@ -76,31 +80,21 @@ pub(crate) struct Paragraph {
     pub(crate) inlines: Vec<Inline>,
 }
 
-impl Paragraph {
-    /// The paragraph's visible text, for diagnostics and tests.
-    #[cfg(test)]
-    pub(crate) fn text(&self) -> String {
-        let mut text = String::new();
-        for inline in &self.inlines {
-            match inline {
-                Inline::Text { text: run, .. } => text.push_str(run),
-                Inline::Tab(_) => text.push('\t'),
-                _ => {},
-            }
-        }
-        text
-    }
-}
-
 /// One inline item of a paragraph.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Inline {
     /// Text without control characters.
-    Text { text: String, props: RunProps },
+    Text {
+        text: String,
+        props: RunProps,
+    },
     /// A tab character.
     Tab(RunProps),
     /// A line, page or column break.
-    Break { kind: BreakKind, props: RunProps },
+    Break {
+        kind: BreakKind,
+        props: RunProps,
+    },
     /// A non-breaking hyphen.
     NoBreakHyphen(RunProps),
     /// An optional (soft) hyphen.
@@ -114,13 +108,21 @@ pub(crate) enum Inline {
     /// The start of a complex field.
     FieldBegin(RunProps),
     /// Field instruction text.
-    FieldCode { code: String, props: RunProps },
+    FieldCode {
+        code: String,
+        props: RunProps,
+    },
     /// The separator between a field's code and its result.
     FieldSeparator(RunProps),
     /// The end of a complex field.
     FieldEnd(RunProps),
-    BookmarkStart { id: u32, name: String },
-    BookmarkEnd { id: u32 },
+    BookmarkStart {
+        id: u32,
+        name: String,
+    },
+    BookmarkEnd {
+        id: u32,
+    },
     /// A footnote or endnote reference; `index` is into
     /// [`Document::footnotes`] or [`Document::endnotes`].
     NoteReference {
@@ -129,16 +131,24 @@ pub(crate) enum Inline {
         props: RunProps,
     },
     /// The automatic number mark inside a note's own text.
-    NoteMark { kind: NoteKind, props: RunProps },
+    NoteMark {
+        kind: NoteKind,
+        props: RunProps,
+    },
     /// A comment's range start, end and reference; `index` is into
     /// [`Document::comments`].
-    CommentStart { index: usize },
-    CommentEnd { index: usize },
-    CommentReference { index: usize, props: RunProps },
+    CommentStart {
+        index: usize,
+    },
+    CommentEnd {
+        index: usize,
+    },
+    CommentReference {
+        index: usize,
+        props: RunProps,
+    },
     /// A picture.
     Picture(Picture),
-    /// An Office Math zone, as OMML.
-    Math { omml: String },
 }
 
 /// A break kind.
@@ -279,13 +289,6 @@ pub(crate) struct Revision {
 pub(crate) enum RevisionKind {
     Inserted,
     Deleted,
-}
-
-impl RunProps {
-    /// Whether nothing is set.
-    pub(crate) fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// Font slots of a run.
@@ -797,9 +800,9 @@ pub(crate) struct ListDefinition {
 /// How many levels a list uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListKind {
-    SingleLevel,
-    MultiLevel,
-    HybridMultiLevel,
+    Single,
+    Multi,
+    HybridMulti,
 }
 
 /// One list level.
@@ -835,8 +838,6 @@ pub(crate) struct NumberFormat(pub(crate) u8);
 
 impl NumberFormat {
     pub(crate) const DECIMAL: Self = Self(0);
-    pub(crate) const BULLET: Self = Self(23);
-    pub(crate) const NONE: Self = Self(255);
 }
 
 /// Number alignment.
@@ -1077,7 +1078,11 @@ impl ParaProps {
         if self.tabs != base.tabs {
             out.tabs.clone_from(&self.tabs);
             for inherited in &base.tabs {
-                if !self.tabs.iter().any(|tab| tab.position == inherited.position) {
+                if !self
+                    .tabs
+                    .iter()
+                    .any(|tab| tab.position == inherited.position)
+                {
                     out.tabs.push(TabStop {
                         alignment: TabAlignment::Clear,
                         ..*inherited

@@ -25,10 +25,7 @@ pub(super) struct Ids {
 /// An on/off property: present without `w:val`, or with a true value.
 fn toggle(node: &Node, name: &str) -> Option<bool> {
     let element = node.child(name)?;
-    Some(!matches!(
-        element.attr("val"),
-        Some("0" | "false" | "off")
-    ))
+    Some(!matches!(element.attr("val"), Some("0" | "false" | "off")))
 }
 
 fn number<T: std::str::FromStr>(value: Option<&str>) -> Option<T> {
@@ -113,6 +110,13 @@ pub(super) fn run(node: Option<&Node>, ids: &Ids) -> RunProps {
         props.underline = underline.attr("val").and_then(vocab::parse_underline);
         props.underline_color = color(underline.attr("color")).flatten();
     }
+    props.emphasis = node.child_val("em").map(|value| match value {
+        "dot" => crate::word::model::Emphasis::Dot,
+        "comma" => crate::word::model::Emphasis::Comma,
+        "circle" => crate::word::model::Emphasis::Circle,
+        "underDot" => crate::word::model::Emphasis::UnderDot,
+        _ => crate::word::model::Emphasis::None,
+    });
     props.vertical = node.child_val("vertAlign").map(|value| match value {
         "superscript" => VerticalAlign::Superscript,
         "subscript" => VerticalAlign::Subscript,
@@ -242,10 +246,16 @@ pub(super) fn paragraph(node: Option<&Node>, ids: &Ids) -> ParaProps {
     if let Some(indent) = node.child("ind") {
         props.indent_left = number(indent.attr("left").or_else(|| indent.attr("start")));
         props.indent_right = number(indent.attr("right").or_else(|| indent.attr("end")));
-        props.indent_left_chars =
-            number(indent.attr("leftChars").or_else(|| indent.attr("startChars")));
-        props.indent_right_chars =
-            number(indent.attr("rightChars").or_else(|| indent.attr("endChars")));
+        props.indent_left_chars = number(
+            indent
+                .attr("leftChars")
+                .or_else(|| indent.attr("startChars")),
+        );
+        props.indent_right_chars = number(
+            indent
+                .attr("rightChars")
+                .or_else(|| indent.attr("endChars")),
+        );
         if let Some(hanging) = number::<i32>(indent.attr("hanging")) {
             props.indent_first_line = Some(-hanging);
         } else {

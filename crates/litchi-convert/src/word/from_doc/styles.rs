@@ -79,7 +79,8 @@ impl Reader<'_, '_, '_> {
                 },
                 _ => style_id(&definition.name, &mut taken),
             };
-            self.styles.insert(definition.index, self.model.styles.len());
+            self.styles
+                .insert(definition.index, self.model.styles.len());
             self.model.styles.push(Style {
                 id,
                 name: definition.name.clone(),
@@ -214,11 +215,11 @@ impl Reader<'_, '_, '_> {
         for (index, structure) in tables.structures().iter().enumerate() {
             let metadata = tables.metadata().definition(index);
             let kind = if structure.is_simple {
-                ListKind::SingleLevel
+                ListKind::Single
             } else if metadata.is_some_and(|metadata| metadata.hybrid) {
-                ListKind::HybridMultiLevel
+                ListKind::HybridMulti
             } else {
-                ListKind::MultiLevel
+                ListKind::Multi
             };
             let mut levels = Vec::new();
             for level in &structure.levels {
@@ -260,9 +261,7 @@ impl Reader<'_, '_, '_> {
                         litchi_doc::parts::numbering::ListAlignment::Center => {
                             LevelAlignment::Center
                         },
-                        litchi_doc::parts::numbering::ListAlignment::Right => {
-                            LevelAlignment::Right
-                        },
+                        litchi_doc::parts::numbering::ListAlignment::Right => LevelAlignment::Right,
                     },
                     suffix,
                     restart_after,

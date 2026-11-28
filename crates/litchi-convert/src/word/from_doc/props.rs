@@ -2,8 +2,8 @@
 
 use litchi_core::{RGBColor, VerticalPosition};
 use litchi_doc::parts::chp::{
-    CharacterBorder, CharacterBorderStyle, CharacterColor, CharacterProperties, CharacterScriptHint,
-    CharacterShading, CharacterShadingPattern, HighlightColor, UnderlineStyle,
+    CharacterBorder, CharacterBorderStyle, CharacterColor, CharacterProperties,
+    CharacterScriptHint, CharacterShading, CharacterShadingPattern, HighlightColor, UnderlineStyle,
 };
 use litchi_doc::parts::pap::{
     Border as PapBorder, BorderStyle as PapBorderStyle, Justification, LineSpacingType,

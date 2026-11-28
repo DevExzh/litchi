@@ -10,16 +10,56 @@ use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, convert};
 /// Snapshot fields a round trip through the other format may change, per
 /// direction and fixture, with the reason.
 const ROUND_TRIP_DIFFERENCES: &[(&str, &str, &str)] = &[
-    ("word-math-navigation", "*", "equations and the TOC content control do not survive DOC"),
-    ("word-tables-layout", "sections", "the DOC writer produces one section"),
-    ("word-tables-layout", "footers", "a positional tab, which the DOCX text reader skips, becomes a plain tab in DOC"),
-    ("word-tables-layout", "body", "nested tables are flattened by the DOC writer"),
-    ("word-vector-diagram", "*", "drawings and SmartArt are dropped with findings"),
-    ("word-visual-objects", "*", "OLE objects, charts and text boxes are dropped with findings"),
-    ("word-mailmerge-fields", "fields", "nested field shape differs between the formats"),
-    ("word-tracked-moves", "body", "revisions are flattened to hidden deleted text in DOC"),
-    ("word-review-controls", "body", "revisions are flattened to hidden deleted text in DOC"),
-    ("word-layout-extensions", "*", "content controls are flattened in DOC"),
+    (
+        "word-math-navigation",
+        "*",
+        "equations and the TOC content control do not survive DOC",
+    ),
+    (
+        "word-tables-layout",
+        "sections",
+        "the DOC writer produces one section",
+    ),
+    (
+        "word-tables-layout",
+        "footers",
+        "a positional tab, which the DOCX text reader skips, becomes a plain tab in DOC",
+    ),
+    (
+        "word-tables-layout",
+        "body",
+        "nested tables are flattened by the DOC writer",
+    ),
+    (
+        "word-vector-diagram",
+        "*",
+        "drawings and SmartArt are dropped with findings",
+    ),
+    (
+        "word-visual-objects",
+        "*",
+        "OLE objects, charts and text boxes are dropped with findings",
+    ),
+    (
+        "word-mailmerge-fields",
+        "fields",
+        "nested field shape differs between the formats",
+    ),
+    (
+        "word-tracked-moves",
+        "body",
+        "revisions are flattened to hidden deleted text in DOC",
+    ),
+    (
+        "word-review-controls",
+        "body",
+        "revisions are flattened to hidden deleted text in DOC",
+    ),
+    (
+        "word-layout-extensions",
+        "*",
+        "content controls are flattened in DOC",
+    ),
 ];
 
 fn tolerated(stem: &str, field: &str) -> bool {
@@ -40,7 +80,10 @@ fn round_trip(from: FileFormat, via: FileFormat) {
         let after = word_snapshot(&back.output, from);
         for (field, left, right) in before.fields_differing(&after) {
             if !tolerated(&pair.stem, field) {
-                failures.push(format!("{} {field}:\n  before: {left}\n  after:  {right}", pair.stem));
+                failures.push(format!(
+                    "{} {field}:\n  before: {left}\n  after:  {right}",
+                    pair.stem
+                ));
             }
         }
     }
@@ -92,7 +135,10 @@ fn lossy_inputs_report_findings_and_fail_policy_refuses() {
         .expect("visual objects fixture");
     let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
     let report = &converted.report;
-    assert!(report.findings_in(Category::Charts).next().is_some(), "{report:?}");
+    assert!(
+        report.findings_in(Category::Charts).next().is_some(),
+        "{report:?}"
+    );
     assert!(report.converted(Category::Images) > 0);
     let refused = convert(
         &pair.source_bytes(),
@@ -106,7 +152,13 @@ fn lossy_inputs_report_findings_and_fail_policy_refuses() {
         .find(|pair| pair.stem == "word-visual-objects")
         .expect("visual objects fixture");
     let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
-    assert!(converted.report.findings_in(Category::EmbeddedObjects).next().is_some());
+    assert!(
+        converted
+            .report
+            .findings_in(Category::EmbeddedObjects)
+            .next()
+            .is_some()
+    );
     let refused = convert(
         &pair.source_bytes(),
         FileFormat::Docx,
@@ -122,7 +174,11 @@ fn plain_text_converts_losslessly_both_ways() {
         .find(|pair| pair.stem == "word-text-structure")
         .expect("text structure fixture");
     let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
-    assert!(converted.report.is_lossless(), "{:?}", converted.report.findings());
+    assert!(
+        converted.report.is_lossless(),
+        "{:?}",
+        converted.report.findings()
+    );
 }
 
 #[test]
@@ -130,7 +186,11 @@ fn doc_macros_are_reported_for_docx() {
     let path = common::corpus_root().join("word/word-recorded-macro.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
     assert!(
-        converted.report.findings_in(Category::Macros).next().is_some(),
+        converted
+            .report
+            .findings_in(Category::Macros)
+            .next()
+            .is_some(),
         "{:?}",
         converted.report.findings()
     );

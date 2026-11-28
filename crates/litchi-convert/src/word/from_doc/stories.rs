@@ -278,7 +278,14 @@ impl Reader<'_, '_, '_> {
                 .and_then(|index| self.styles.get(&index).copied());
             run_props.revision = revision(&run);
             mark.clone_from(&run_props);
-            self.run_inlines(&run, run_props, context, &mut fields, location, &mut inlines)?;
+            self.run_inlines(
+                &run,
+                run_props,
+                context,
+                &mut fields,
+                location,
+                &mut inlines,
+            )?;
         }
         for inline in &inlines {
             if let Inline::FieldCode { code, .. } = inline {
@@ -290,8 +297,11 @@ impl Reader<'_, '_, '_> {
                         Reason::ReplacedByPicture,
                     )?;
                 } else if keyword.eq_ignore_ascii_case("SHAPE") {
-                    self.recorder
-                        .degraded(Category::Shapes, location, Reason::ReplacedByPicture)?;
+                    self.recorder.degraded(
+                        Category::Shapes,
+                        location,
+                        Reason::ReplacedByPicture,
+                    )?;
                 }
             }
         }
@@ -520,8 +530,7 @@ impl Reader<'_, '_, '_> {
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
             bytes = bitmap_file(&bytes);
             kind = ImageKind::Bmp;
-        } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict
-        {
+        } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
             kind = ImageKind::Pict;
         }
         let index = self.model.images.len();
@@ -623,8 +632,8 @@ impl Reader<'_, '_, '_> {
                     )
                 },
                 None => {
-                    let (width, height) = intrinsic_size(&self.model.images[image])
-                        .unwrap_or((914_400, 914_400));
+                    let (width, height) =
+                        intrinsic_size(&self.model.images[image]).unwrap_or((914_400, 914_400));
                     (width, height, None)
                 },
             };
@@ -678,8 +687,7 @@ pub(crate) fn intrinsic_size(image: &ImageData) -> Option<(i64, i64)> {
         ImageKind::Tiff => ::image::ImageFormat::Tiff,
         _ => return None,
     };
-    let reader =
-        ::image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
+    let reader = ::image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
     let (width, height) = reader.into_dimensions().ok()?;
     let emu = |pixels: u32| i64::from(pixels) * 9525;
     Some((emu(width), emu(height)))
@@ -687,15 +695,15 @@ pub(crate) fn intrinsic_size(image: &ImageData) -> Option<(i64, i64)> {
 
 /// A device-independent bitmap with the `BITMAPFILEHEADER` it lacks.
 fn bitmap_file(dib: &[u8]) -> Vec<u8> {
-    let header_size = dib
-        .get(..4)
-        .map_or(40, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+    let header_size = dib.get(..4).map_or(40, |bytes| {
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    });
     let bit_count = dib
         .get(14..16)
         .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
-    let colors_used = dib
-        .get(32..36)
-        .map_or(0, |bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+    let colors_used = dib.get(32..36).map_or(0, |bytes| {
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    });
     let palette = if bit_count <= 8 {
         let entries = if colors_used == 0 {
             1u32 << bit_count

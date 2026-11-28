@@ -168,7 +168,9 @@ pub(crate) fn shading(pattern: ShadingPattern) -> (&'static str, bool) {
     }
     let percent = |code: u8| -> Option<f32> {
         match code {
-            2..=13 => Some([5., 10., 20., 25., 30., 40., 50., 60., 70., 75., 80., 90.][usize::from(code - 2)]),
+            2..=13 => Some(
+                [5., 10., 20., 25., 30., 40., 50., 60., 70., 75., 80., 90.][usize::from(code - 2)],
+            ),
             0x23..=0x3D => Some(2.5 * f32::from(code - 0x23 + 1)),
             _ => None,
         }
@@ -321,14 +323,14 @@ mod tests {
     #[test]
     fn shading_rounds_missing_percentages() {
         assert_eq!(shading(ShadingPattern(0x25)), ("pct12", true));
-        assert_eq!(shading(ShadingPattern(0x23)).1, false);
+        assert!(!shading(ShadingPattern(0x23)).1);
         assert_eq!(parse_shading("pct12"), Some(ShadingPattern(0x25)));
     }
 
     #[test]
     fn number_formats_round_trip() {
-        assert_eq!(number_format(NumberFormat::BULLET), ("bullet", true));
+        assert_eq!(number_format(NumberFormat(23)), ("bullet", true));
         assert_eq!(parse_number_format("russianUpper"), Some(NumberFormat(59)));
-        assert_eq!(number_format(NumberFormat(40)).1, false);
+        assert!(!number_format(NumberFormat(40)).1);
     }
 }

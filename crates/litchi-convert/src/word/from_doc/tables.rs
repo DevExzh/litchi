@@ -1,10 +1,10 @@
 //! DOC tables as model tables.
 
+use litchi_doc::Paragraph as DocParagraph;
 use litchi_doc::parts::tap::{
     CellMergeStatus, TableJustification, TableProperties, TextDirection, VerticalAlignment,
     VerticalMergeStatus, WidthType,
 };
-use litchi_doc::Paragraph as DocParagraph;
 
 use super::stories::Context;
 use super::{Reader, props};
@@ -175,7 +175,8 @@ impl Reader<'_, '_, '_> {
             let paragraph = paragraphs[index];
             if paragraph.properties().table_depth() > depth {
                 let start = index;
-                while index < paragraphs.len() && paragraphs[index].properties().table_depth() > depth
+                while index < paragraphs.len()
+                    && paragraphs[index].properties().table_depth() > depth
                 {
                     index += 1;
                 }
@@ -272,9 +273,8 @@ fn cell_props(
     cell: &litchi_doc::parts::tap::CellProperties,
     span: u16,
 ) -> CellProps {
-    let border = |border: Option<litchi_doc::parts::tap::BorderStyle>| {
-        border.and_then(props::table_border)
-    };
+    let border =
+        |border: Option<litchi_doc::parts::tap::BorderStyle>| border.and_then(props::table_border);
     CellProps {
         width: cell_width(properties, column),
         grid_span: span,

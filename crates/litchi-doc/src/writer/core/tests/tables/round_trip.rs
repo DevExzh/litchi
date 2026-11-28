@@ -321,40 +321,54 @@ fn extended_character_formatting_round_trips() {
     let mut writer = Builder::new();
     writer
         .add_paragraph_runs(
-            vec![(
-                "text".to_string(),
-                CharacterFormatting {
-                    underline_style: Some(crate::parts::chp::UnderlineStyle::Double),
-                    highlight: Some(crate::parts::chp::HighlightColor::Yellow),
-                    east_asian_font: Some("MS Mincho".to_string()),
-                    language: Some(0x0409),
-                    spacing: Some(20),
-                    ..CharacterFormatting::default()
-                },
-            ), (
-                "(".to_string(),
-                CharacterFormatting {
-                    special: Some(true),
-                    symbol: Some(("Wingdings".to_string(), 0xF0E0)),
-                    ..CharacterFormatting::default()
-                },
-            )],
+            vec![
+                (
+                    "text".to_string(),
+                    CharacterFormatting {
+                        underline_style: Some(crate::parts::chp::UnderlineStyle::Double),
+                        highlight: Some(crate::parts::chp::HighlightColor::Yellow),
+                        east_asian_font: Some("MS Mincho".to_string()),
+                        language: Some(0x0409),
+                        spacing: Some(20),
+                        ..CharacterFormatting::default()
+                    },
+                ),
+                (
+                    "(".to_string(),
+                    CharacterFormatting {
+                        special: Some(true),
+                        symbol: Some(("Wingdings".to_string(), 0xF0E0)),
+                        ..CharacterFormatting::default()
+                    },
+                ),
+            ],
             ParagraphFormatting::default(),
         )
         .unwrap();
     let package = writer.build().unwrap();
     let package = crate::Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
     let document = package.document();
-    let paragraph = document.body_paragraph(litchi_core::Position::new(0)).unwrap().unwrap();
+    let paragraph = document
+        .body_paragraph(litchi_core::Position::new(0))
+        .unwrap()
+        .unwrap();
     let run = &paragraph.runs().unwrap()[0];
     let chp = run.properties();
     assert_eq!(chp.underline, crate::parts::chp::UnderlineStyle::Double);
-    assert_eq!(chp.highlight, Some(crate::parts::chp::HighlightColor::Yellow));
+    assert_eq!(
+        chp.highlight,
+        Some(crate::parts::chp::HighlightColor::Yellow)
+    );
     assert_eq!(chp.language_id, Some(0x0409));
     assert_eq!(chp.char_spacing, Some(20));
-    let font = chp.font_index_fe.and_then(|index| document.font_name(index).unwrap());
+    let font = chp
+        .font_index_fe
+        .and_then(|index| document.font_name(index).unwrap());
     assert_eq!(font, Some("MS Mincho"));
     let symbol = paragraph.runs().unwrap()[1].properties().symbol.unwrap();
     assert_eq!(symbol.character, 0xF0E0);
-    assert_eq!(document.font_name(symbol.font_index).unwrap(), Some("Wingdings"));
+    assert_eq!(
+        document.font_name(symbol.font_index).unwrap(),
+        Some("Wingdings")
+    );
 }

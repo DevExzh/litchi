@@ -4,8 +4,6 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
-#![allow(dead_code, reason = "the DOCX to DOC direction uses the rest as it lands")]
-
 mod from_doc;
 mod from_docx;
 mod lang;

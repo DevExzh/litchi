@@ -9,9 +9,9 @@ use super::{Rels, Writer};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Story};
 use crate::word::model::{
-    Block, BuiltinStyle, HeaderFooterSet, LevelAlignment, LevelSuffix, LevelText, ListKind,
-    LineNumberRestart, Paragraph, Protection, Section, SectionStart, SectionVerticalAlign,
-    StyleKind,
+    Block, BuiltinStyle, HeaderFooterSet, LevelAlignment, LevelSuffix, LevelText,
+    LineNumberRestart, ListKind, Paragraph, Protection, Section, SectionStart,
+    SectionVerticalAlign, StyleKind,
 };
 use crate::word::vocab;
 
@@ -26,7 +26,12 @@ impl Writer<'_, '_, '_> {
         rels.add(rt::STYLES, "styles.xml", false);
         rels.add(rt::SETTINGS, "settings.xml", false);
         let styles = self.styles_xml()?;
-        self.add_part("/word/styles.xml".into(), ct::WML_STYLES, styles, Rels::default());
+        self.add_part(
+            "/word/styles.xml".into(),
+            ct::WML_STYLES,
+            styles,
+            Rels::default(),
+        );
         let settings = self.settings_xml();
         self.add_part(
             "/word/settings.xml".into(),
@@ -141,7 +146,13 @@ impl Writer<'_, '_, '_> {
         props::run(&mut xml, &model.defaults.run, &mut context)?;
         xml.close("w:rPrDefault");
         xml.open("w:pPrDefault", &[]);
-        props::paragraph(&mut xml, &model.defaults.paragraph, &Default::default(), None, &mut context)?;
+        props::paragraph(
+            &mut xml,
+            &model.defaults.paragraph,
+            &Default::default(),
+            None,
+            &mut context,
+        )?;
         xml.close("w:pPrDefault");
         xml.close("w:docDefaults");
         let mut defaults_seen = [false; 4];
@@ -271,9 +282,9 @@ impl Writer<'_, '_, '_> {
             xml.val(
                 "w:multiLevelType",
                 match definition.kind {
-                    ListKind::SingleLevel => "singleLevel",
-                    ListKind::MultiLevel => "multilevel",
-                    ListKind::HybridMultiLevel => "hybridMultilevel",
+                    ListKind::Single => "singleLevel",
+                    ListKind::Multi => "multilevel",
+                    ListKind::HybridMulti => "hybridMultilevel",
                 },
             );
             if let Some(template) = definition.template {
@@ -338,7 +349,13 @@ impl Writer<'_, '_, '_> {
                 let mut paragraph = level.paragraph.clone();
                 paragraph.numbering = None;
                 paragraph.style = None;
-                props::paragraph(&mut xml, &paragraph, &Default::default(), None, &mut context)?;
+                props::paragraph(
+                    &mut xml,
+                    &paragraph,
+                    &Default::default(),
+                    None,
+                    &mut context,
+                )?;
                 let mut run = level.run.clone();
                 run.style = None;
                 props::run(&mut xml, &run, &mut context)?;
@@ -391,7 +408,10 @@ impl Writer<'_, '_, '_> {
             xml.open(element, &[("w:type", kind), ("w:id", id)]);
             xml.open("w:p", &[]);
             xml.open("w:pPr", &[]);
-            xml.empty("w:spacing", &[("w:after", "0"), ("w:line", "240"), ("w:lineRule", "auto")]);
+            xml.empty(
+                "w:spacing",
+                &[("w:after", "0"), ("w:line", "240"), ("w:lineRule", "auto")],
+            );
             xml.close("w:pPr");
             xml.open("w:r", &[]);
             xml.empty(mark, &[]);
@@ -476,7 +496,12 @@ impl Writer<'_, '_, '_> {
         };
         writer.story(&mut xml, blocks)?;
         xml.close(root);
-        self.add_part(format!("/word/{target}"), content_type, xml.into_bytes(), rels);
+        self.add_part(
+            format!("/word/{target}"),
+            content_type,
+            xml.into_bytes(),
+            rels,
+        );
         Ok(target)
     }
 

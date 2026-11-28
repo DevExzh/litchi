@@ -176,7 +176,10 @@ fn hyperlink_target(code: &str) -> Option<String> {
         };
         return Some(format!("#{anchor}"));
     }
-    let target = rest.split('"').nth(1).map_or(rest.as_str(), |target| target);
+    let target = rest
+        .split('"')
+        .nth(1)
+        .map_or(rest.as_str(), |target| target);
     Some(target.to_owned())
 }
 
@@ -212,7 +215,12 @@ fn doc_snapshot(bytes: &[u8]) -> WordSnapshot {
     let document = package.document();
     let mut snapshot = WordSnapshot::default();
     let mut codes = Vec::new();
-    for element in document.body_blocks().expect("DOC blocks").elements().expect("DOC elements") {
+    for element in document
+        .body_blocks()
+        .expect("DOC blocks")
+        .elements()
+        .expect("DOC elements")
+    {
         match element {
             litchi_doc::Element::Paragraph(paragraph) => {
                 let text = paragraph.text().expect("DOC text");
@@ -221,7 +229,11 @@ fn doc_snapshot(bytes: &[u8]) -> WordSnapshot {
                 if !text.is_empty() {
                     snapshot.body.push(text);
                 }
-                if paragraph.properties().list_format_override.is_some_and(|lfo| lfo > 0) {
+                if paragraph
+                    .properties()
+                    .list_format_override
+                    .is_some_and(|lfo| lfo > 0)
+                {
                     snapshot.list_items += 1;
                 }
                 for run in paragraph.runs().expect("DOC runs") {
@@ -299,7 +311,13 @@ fn doc_snapshot(bytes: &[u8]) -> WordSnapshot {
         .comments()
         .expect("DOC comments")
         .into_iter()
-        .map(|comment| format!("{}: {}", comment.author, normalize(&field_results(&comment.text))))
+        .map(|comment| {
+            format!(
+                "{}: {}",
+                comment.author,
+                normalize(&field_results(&comment.text))
+            )
+        })
         .collect();
     snapshot.bookmarks = sorted(
         document

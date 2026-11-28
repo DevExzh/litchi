@@ -27,7 +27,10 @@ use crate::word::model::{
 use crate::word::vocab;
 
 /// Reads `package` into the model, recording what the model cannot hold.
-pub(crate) fn read(package: &litchi_docx::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
+pub(crate) fn read(
+    package: &litchi_docx::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<Document> {
     let opc = package.opc_package();
     let main = opc
         .main_document_part()
@@ -72,9 +75,11 @@ pub(crate) fn read(package: &litchi_docx::Package, recorder: &mut Recorder<'_>) 
     }
     reader.read_body(&main)?;
     if parts.contains_key("vbaProject") {
-        reader
-            .recorder
-            .dropped(Category::Macros, Location::Document, Reason::NotYetSupported)?;
+        reader.recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(reader.model)
 }
@@ -149,8 +154,7 @@ impl Reader<'_, '_, '_> {
     }
 
     fn part_tree(&mut self, name: &str) -> Option<Node> {
-        let tree = self.part_bytes(name).and_then(|bytes| dom::parse(&bytes));
-        tree
+        self.part_bytes(name).and_then(|bytes| dom::parse(&bytes))
     }
 
     fn location(&mut self, story: Story) -> Location {
@@ -184,7 +188,9 @@ impl Reader<'_, '_, '_> {
             return;
         };
         if let Some(defaults) = root.child("docDefaults") {
-            let run = defaults.child("rPrDefault").and_then(|node| node.child("rPr"));
+            let run = defaults
+                .child("rPrDefault")
+                .and_then(|node| node.child("rPr"));
             let paragraph = defaults
                 .child("pPrDefault")
                 .and_then(|node| node.child("pPr"));
@@ -329,7 +335,8 @@ impl Reader<'_, '_, '_> {
                     run,
                 });
             }
-            let hex = |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
+            let hex =
+                |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
             let index = self.model.numbering.definitions.len();
             let list_id = hex(definition.child_val("nsid"))
                 .unwrap_or_else(|| 0x1000_0000 + u32::try_from(index).unwrap_or(0));
@@ -337,9 +344,9 @@ impl Reader<'_, '_, '_> {
                 id: list_id,
                 template: hex(definition.child_val("tmpl")),
                 kind: match definition.child_val("multiLevelType") {
-                    Some("singleLevel") => ListKind::SingleLevel,
-                    Some("hybridMultilevel") => ListKind::HybridMultiLevel,
-                    _ => ListKind::MultiLevel,
+                    Some("singleLevel") => ListKind::Single,
+                    Some("hybridMultilevel") => ListKind::HybridMulti,
+                    _ => ListKind::Multi,
                 },
                 levels,
                 name: definition.child_val("name").map(str::to_owned),
@@ -545,11 +552,8 @@ impl Reader<'_, '_, '_> {
             story: context.story,
             index: self.paragraphs.get(&context.story).copied().unwrap_or(0),
         };
-        self.recorder.degraded(
-            Category::ContentControls,
-            location,
-            Reason::FlattenedToText,
-        )
+        self.recorder
+            .degraded(Category::ContentControls, location, Reason::FlattenedToText)
     }
 
     /// The blocks of a story container.
@@ -904,9 +908,12 @@ impl Reader<'_, '_, '_> {
                     }
                 },
                 "drawing" => self.drawing(child, &props, context, location, inlines)?,
-                "pict" | "object" => self.legacy_picture(child, &props, context, location, inlines)?,
+                "pict" | "object" => {
+                    self.legacy_picture(child, &props, context, location, inlines)?
+                },
                 "AlternateContent" => {
-                    if let Some(choice) = child.child("Choice").or_else(|| child.child("Fallback")) {
+                    if let Some(choice) = child.child("Choice").or_else(|| child.child("Fallback"))
+                    {
                         self.run_content(choice, &props, context, location, inlines)?;
                     }
                 },
@@ -1010,10 +1017,7 @@ impl Reader<'_, '_, '_> {
                 Reason::ReplacedByPicture,
             )?;
         }
-        let Some(id) = node
-            .find("imagedata")
-            .and_then(|data| data.attr("r:id"))
-        else {
+        let Some(id) = node.find("imagedata").and_then(|data| data.attr("r:id")) else {
             self.recorder
                 .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
             return Ok(());
@@ -1049,9 +1053,17 @@ fn vml_size(style: &str) -> (i64, i64) {
         };
         let value = value.trim();
         let emu = if let Some(points) = value.strip_suffix("pt") {
-            points.trim().parse::<f64>().ok().map(|points| points * 12_700.0)
+            points
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .map(|points| points * 12_700.0)
         } else if let Some(inches) = value.strip_suffix("in") {
-            inches.trim().parse::<f64>().ok().map(|inches| inches * 914_400.0)
+            inches
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .map(|inches| inches * 914_400.0)
         } else {
             None
         };

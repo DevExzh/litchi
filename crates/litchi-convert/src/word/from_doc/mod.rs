@@ -15,8 +15,8 @@ use litchi_doc::parts::pap::ParagraphProperties;
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::model::{
-    Columns, Document, LineNumberRestart, LineNumbering, NumberFormat, ParaProps, RunProps,
-    Protection, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
+    Columns, Document, LineNumberRestart, LineNumbering, NumberFormat, ParaProps, Protection,
+    RunProps, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
@@ -134,8 +134,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         }
         let chp = CharacterProperties::from_sprm(&sprms).unwrap_or_default();
         let base = props::run_props(&chp, &*self);
-        self.run_bases
-            .insert((paragraph, character), base.clone());
+        self.run_bases.insert((paragraph, character), base.clone());
         base
     }
 
@@ -328,12 +327,18 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             .is_some_and(|reader| reader.vba_project_storage().is_some());
         if has_macros {
             // A macro-free DOCX cannot hold a VBA project.
-            self.recorder
-                .dropped(Category::Macros, Location::Document, Reason::NotRepresentable)?;
+            self.recorder.dropped(
+                Category::Macros,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
         }
         if !self.document.text_boxes().is_empty() {
-            self.recorder
-                .dropped(Category::Shapes, Location::Document, Reason::NotYetSupported)?;
+            self.recorder.dropped(
+                Category::Shapes,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
         }
         Ok(())
     }
@@ -427,7 +432,7 @@ fn section_props(section: &litchi_doc::section::Section) -> SectionProps {
             .then_some(section.page_numbering.start_at),
         page_number_format: Some(NumberFormat(section.page_numbering.number_format as u8))
             .filter(|format| *format != NumberFormat::DECIMAL),
-        line_numbering: (section.line_numbering.interval > 0).then(|| LineNumbering {
+        line_numbering: (section.line_numbering.interval > 0).then_some(LineNumbering {
             count_by: section.line_numbering.interval,
             start: section.line_numbering.start_at,
             distance: section.line_numbering.distance_twips,

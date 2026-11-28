@@ -97,7 +97,13 @@ fn doc_to_docx_matches_native_twins() {
             .unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
         let ours = word_snapshot(&converted.output, FileFormat::Docx);
         let native = word_snapshot(&pair.twin_bytes(), FileFormat::Docx);
-        compare(&pair.stem, &ours, &native, EXPECTED_DOC_TO_DOCX, &mut failures);
+        compare(
+            &pair.stem,
+            &ours,
+            &native,
+            EXPECTED_DOC_TO_DOCX,
+            &mut failures,
+        );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -161,7 +167,13 @@ fn docx_to_doc_matches_native_twins() {
             .unwrap_or_else(|error| panic!("{}: {error:?}", pair.stem));
         let ours = word_snapshot(&converted.output, FileFormat::Doc);
         let native = word_snapshot(&pair.twin_bytes(), FileFormat::Doc);
-        compare(&pair.stem, &ours, &native, EXPECTED_DOCX_TO_DOC, &mut failures);
+        compare(
+            &pair.stem,
+            &ours,
+            &native,
+            EXPECTED_DOCX_TO_DOC,
+            &mut failures,
+        );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
