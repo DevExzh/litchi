@@ -5,7 +5,8 @@
 use litchi_core::FileFormat;
 use litchi_ops::path::PathBuilder;
 use litchi_ops::query::Selector;
-use litchi_ops::vocab::{OrText, tokens::Align};
+use litchi_ops::value::Length;
+use litchi_ops::vocab::{OrText, tokens::{Align, Underline}};
 use litchi_ops::{Code, ElementKind, NewNode, Props, keys, props};
 
 #[test]
@@ -107,6 +108,17 @@ fn typed_paths_and_selectors_resolve() {
             .code(),
         Code::InvalidPath
     );
+}
+
+#[test]
+fn element_scoped_keys_keep_geometry_and_tokens_typed() {
+    let _: litchi_ops::vocab::PropKey<Length> = keys::shape::WIDTH;
+    let _: litchi_ops::vocab::PropKey<Underline> = keys::run::UNDERLINE;
+    let props = Props::new()
+        .with(keys::shape::WIDTH, Length::from_points(12))
+        .with(keys::run::UNDERLINE, Underline::Single);
+    assert_eq!(props.get(keys::shape::WIDTH).map(ToString::to_string), Some("12pt".to_owned()));
+    assert_eq!(props.get(keys::run::UNDERLINE).map(ToString::to_string), Some("single".to_owned()));
 }
 
 #[cfg(all(feature = "xlsx", feature = "pptx"))]

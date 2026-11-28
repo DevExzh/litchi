@@ -366,10 +366,38 @@ fn key_type(property: &Property, enum_name: Option<&String>) -> KeyType {
         ["list"] => plain("List"),
         ["length"] => plain("Length"),
         ["color"] => plain("Color"),
+        ["bool", "enum"] => KeyType::Tokens(enum_name.unwrap().clone()),
         ["enum"] if or_text => KeyType::OrText(format!("tokens::{}", enum_name.unwrap())),
         ["enum"] => KeyType::Tokens(enum_name.unwrap().clone()),
         _ => KeyType::Plain("AnyValue"),
     }
+}
+
+fn scoped_key_type(
+    element: &str,
+    name: &str,
+    property: &Property,
+    enum_name: Option<&String>,
+) -> KeyType {
+    let terminal = name.rsplit('.').next().unwrap_or(name);
+    if matches!(terminal, "x" | "y" | "width" | "height")
+        && matches!(
+            element,
+            "shape"
+                | "picture"
+                | "placeholder"
+                | "connector"
+                | "textbox"
+                | "image"
+                | "chart"
+                | "group"
+                | "equation"
+                | "media"
+        )
+    {
+        return KeyType::Plain("Length");
+    }
+    key_type(property, enum_name)
 }
 
 fn has_tokens(property: &Property) -> bool {
@@ -569,8 +597,13 @@ fn render_keys(registry: &Registry) -> String {
     // addressed as `keys::workbook::DATE1904`.
     for (element, properties) in &registry.element_properties {
         let namespace = root.children.entry(element.clone()).or_default();
-        for (name, property) in properties {
-            let ty = key_type(property, property_enum.get(name)).rust();
+        let mut scoped_properties: Vec<_> = properties.iter().collect();
+        scoped_properties.sort_by(|(left, _), (right, _)| {
+            left.contains('.').cmp(&right.contains('.'))
+                .then_with(|| left.cmp(right))
+        });
+        for (name, property) in scoped_properties {
+            let ty = scoped_key_type(element, name, property, property_enum.get(name)).rust();
             let last = name.rsplit('.').next().unwrap();
             let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
             let formats: Vec<&str> = property.formats.iter().map(String::as_str).collect();
