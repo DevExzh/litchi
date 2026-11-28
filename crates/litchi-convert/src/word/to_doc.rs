@@ -21,9 +21,9 @@ use litchi_doc::parts::tap::{
 };
 use litchi_doc::writer::{
     BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
-    HeaderFooterParagraph, LineSpacing as DocLineSpacing, ListFormatOverride,
+    HeaderFooterParagraph, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ListFormatOverride,
     ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem,
-    Picture as DocPicture, StyleDefinition,
+    Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
@@ -762,9 +762,69 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
-                Inline::TextBox { text, props, .. } => {
-                    self.loss_once(Category::Shapes, location, Reason::FlattenedToText)?;
-                    (text.clone(), props, false)
+                Inline::TextBox {
+                    text,
+                    floating,
+                    props,
+                } => {
+                    if !main {
+                        self.loss_once(Category::Shapes, location, Reason::FlattenedToText)?;
+                        (text.clone(), props, false)
+                    } else {
+                        let shape = DocShape::new(DocShapeKind::Rectangle, 2_880, 1_440)
+                            .map_err(write_error)?;
+                        let position = floating.map(|floating| {
+                            FloatingPosition::new(
+                                i32::try_from(floating.x / 635).unwrap_or(0),
+                                i32::try_from(floating.y / 635).unwrap_or(0),
+                            )
+                            .with_origins(
+                                match floating.horizontal_from {
+                                    HorizontalFrom::Page => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Page
+                                    },
+                                    HorizontalFrom::Margin => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Margin
+                                    },
+                                    HorizontalFrom::Column | HorizontalFrom::Character => {
+                                        litchi_doc::parts::spa::ShapeHorizontalOrigin::Column
+                                    },
+                                },
+                                match floating.vertical_from {
+                                    VerticalFrom::Page => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Page
+                                    },
+                                    VerticalFrom::Margin => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Margin
+                                    },
+                                    VerticalFrom::Paragraph | VerticalFrom::Line => {
+                                        litchi_doc::parts::spa::ShapeVerticalOrigin::Paragraph
+                                    },
+                                },
+                            )
+                            .with_text_wrap(match floating.wrap {
+                                Wrap::None => litchi_doc::parts::spa::ShapeTextWrap::None,
+                                Wrap::Square => litchi_doc::parts::spa::ShapeTextWrap::Square,
+                                Wrap::Tight => litchi_doc::parts::spa::ShapeTextWrap::Tight,
+                                Wrap::TopAndBottom => {
+                                    litchi_doc::parts::spa::ShapeTextWrap::TopAndBottom
+                                },
+                                Wrap::Through => litchi_doc::parts::spa::ShapeTextWrap::Through,
+                            })
+                            .behind_text(floating.behind_text)
+                        });
+                        self.builder
+                            .insert_floating_text_box(
+                                shape,
+                                position.unwrap_or_else(|| FloatingPosition::new(0, 0)),
+                                text.clone(),
+                            )
+                            .map_err(write_error)?;
+                        self.cp += 1;
+                        self.recorder.converted(Category::Shapes, 1);
+                        let _ = props;
+                        continue;
+                    }
                 },
                 Inline::Equation { latex, .. } => {
                     if main {
