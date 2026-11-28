@@ -893,6 +893,13 @@ impl BncCell {
         self.u32_field(RICH_TEXT_FLAG)
     }
 
+    /// Returns the raw string-table key carried by the cell, including when
+    /// it is retained as a formula's textual cache.
+    #[must_use]
+    pub fn string_identifier(&self) -> Option<u32> {
+        self.u32_field(STRING_FLAG)
+    }
+
     #[must_use]
     pub fn style_identifier(&self) -> Option<u32> {
         self.u32_field(STYLE_FLAG)

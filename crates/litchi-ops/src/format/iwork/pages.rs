@@ -498,7 +498,7 @@ fn template_of(ordinal: u32) -> Template {
 /// Build the tree of `package` without the section headers and footers:
 /// reading them decodes every page template, so they join the tree the
 /// first time a read reaches a section's children ([`build_full`]).
-pub(crate) fn build(package: &Package) -> (super::Tree, Box<[super::Part]>) {
+pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]>)> {
     build_with(package, false)
 }
 
@@ -520,11 +520,11 @@ pub(crate) fn build_charts(package: &Package) -> Result<super::Tree> {
 /// Build the complete tree of `package`, headers and footers included.
 /// Every item of [`build`]'s tree keeps its index: the regions are pushed
 /// last.
-pub(crate) fn build_full(package: &Package) -> (super::Tree, Box<[super::Part]>) {
+pub(crate) fn build_full(package: &Package) -> Result<(super::Tree, Box<[super::Part]>)> {
     build_with(package, true)
 }
 
-fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Part]>) {
+fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[super::Part]>)> {
     let mut tree = TreeBuilder::new(SPEC.elements, Pages::SINGLETONS);
     let body = tree.push(ROOT, Kind::Body).done();
     let mut paragraphs = 0_usize;
@@ -547,7 +547,7 @@ fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Par
         paragraphs += lines;
         section_items.push((index, section.name().map(str::to_owned), value, lines));
     }
-    let parts = build_tables(package, &mut tree, body);
+    let parts = build_tables(package, &mut tree, body)?;
     let tables = parts.len();
     if let Ok(charts) = package.body_chart_arrangements() {
         for chart in 0..charts.len() {
@@ -613,17 +613,21 @@ fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Par
                 .done();
         }
     }
-    (tree.build(), parts.into_boxed_slice())
+    Ok((tree.build(), parts.into_boxed_slice()))
 }
 
 /// The body tables: a stand-in per table holding its name; returns the
 /// parts holding their contents, one per table, which [`build_table`]
 /// builds the first time a read reaches a table's properties or
 /// children.
-fn build_tables(package: &Package, tree: &mut TreeBuilder<Kind>, body: u32) -> Vec<super::Part> {
-    let Ok(catalog) = package.body_tables() else {
-        return Vec::new();
-    };
+fn build_tables(
+    package: &Package,
+    tree: &mut TreeBuilder<Kind>,
+    body: u32,
+) -> Result<Vec<super::Part>> {
+    let catalog = package
+        .body_tables()
+        .map_err(|error| leaf_refusal(LeafError::PagesTableCatalog(error), FileFormat::Pages))?;
     let mut parts = Vec::with_capacity(catalog.len());
     for (index, snapshot) in catalog.iter().enumerate() {
         let part = u32::try_from(parts.len() + 1).unwrap_or(u32::MAX);
@@ -638,7 +642,7 @@ fn build_tables(package: &Package, tree: &mut TreeBuilder<Kind>, body: u32) -> V
             index, stand_in,
         )));
     }
-    parts
+    Ok(parts)
 }
 
 /// Build the contents of the body table whose stand-in is `stand_in` and

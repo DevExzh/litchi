@@ -31,6 +31,7 @@ use crate::cell::FiniteF64;
 use crate::cell::Value as CellValue;
 use litchi_iwa_common::comment::{AuthorId, Comment, StorageId, Uuid};
 use litchi_iwa_common::formula::FiniteF64 as CommonFiniteF64;
+use litchi_iwa_common::formula::FormulaCachedValue;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 #[cfg(test)]
 use litchi_iwa_common::formula::render::{FormulaExpr, FormulaRenderer};
@@ -43,7 +44,8 @@ use litchi_iwa_protos::table_info_codec;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
 use litchi_numbers_wire::cell_value::{
-    DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
+    CachedValueSource, DecodeError as CellValueDecodeError, ValueSource, decode_cell_value,
+    formula_cache,
 };
 use litchi_numbers_wire::formula_envelope::{
     self as shared_formula_envelope, FormulaEnvelopeLimits,
@@ -435,6 +437,7 @@ struct CellTables<'a> {
 struct ParsedCell {
     value: CellValue,
     comment_identifier: Option<u32>,
+    cached: Option<FormulaCachedValue>,
 }
 
 #[derive(Debug)]
@@ -3326,6 +3329,9 @@ impl<'a> TableDataExtractor<'a> {
                 column_count,
             )?;
             table.try_set_cell(row_index, column_index, parsed.value)?;
+            if let Some(cache) = parsed.cached {
+                table.set_formula_cache(row_index, column_index, cache)?;
+            }
             if let Some(identifier) = parsed.comment_identifier
                 && let Some(comments) = cell_tables.comments
             {
@@ -3363,6 +3369,7 @@ impl<'a> TableDataExtractor<'a> {
         let decoded = decode_cell_value(data, &crate::cell::wire::limits_for_source(data))
             .map_err(|error| map_cell_value_decode_error(error, data, row, column))?;
         let comment_identifier = decoded.comment_identifier;
+        let mut cached = None;
         let value = match decoded.value {
             ValueSource::Empty => CellValue::Empty,
             ValueSource::Number(value) => CellValue::Number(to_cell_finite(value)?),
@@ -3397,6 +3404,12 @@ impl<'a> TableDataExtractor<'a> {
                         "Numbers formula {identifier} at cell ({row}, {column}) is invalid: {error}"
                     ))
                 })?;
+                cached = Self::decode_formula_cache(
+                    formula_cache(data, &crate::cell::wire::limits_for_source(data))
+                        .map_err(|error| map_cell_value_decode_error(error, data, row, column))?,
+                    cell_tables,
+                    projection_budget,
+                )?;
                 CellValue::Formula(rendered)
             },
             ValueSource::Error(identifier) => {
@@ -3409,7 +3422,46 @@ impl<'a> TableDataExtractor<'a> {
         Ok(ParsedCell {
             value,
             comment_identifier,
+            cached,
         })
+    }
+
+    fn decode_formula_cache(
+        source: Option<CachedValueSource>,
+        cell_tables: &CellTables<'_>,
+        projection_budget: &mut ProjectionBudget,
+    ) -> Result<Option<FormulaCachedValue>> {
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        let cached = match source {
+            CachedValueSource::Number(value) => FormulaCachedValue::number(value.get()),
+            CachedValueSource::Boolean(value) => Ok(FormulaCachedValue::Boolean(value)),
+            CachedValueSource::Date(value) => FormulaCachedValue::date(value.get()),
+            CachedValueSource::Duration(value) => FormulaCachedValue::duration(value.get()),
+            CachedValueSource::Text(identifier) => {
+                retained_table_text(cell_tables.strings, identifier, projection_budget)?
+                    .map_or_else(
+                        || Ok(FormulaCachedValue::Text(String::new())),
+                        |text| Ok(FormulaCachedValue::Text(text)),
+                    )
+            },
+            CachedValueSource::RichText(identifier) => {
+                retained_table_text(cell_tables.rich_text, identifier, projection_budget)?
+                    .map_or_else(
+                        || Ok(FormulaCachedValue::Text(String::new())),
+                        |text| Ok(FormulaCachedValue::Text(text)),
+                    )
+            },
+            CachedValueSource::Error(identifier) => {
+                let text = identifier
+                    .and_then(|id| compact_table_get(cell_tables.formula_errors, id))
+                    .map_or("FORMULA", String::as_str);
+                Ok(FormulaCachedValue::Text(text.to_owned()))
+            },
+        }
+        .map_err(|error| Error::ParseError(format!("invalid Numbers formula cache: {error}")))?;
+        Ok(Some(cached))
     }
 
     /// Render a formula through the bounded, non-copying expression arena.

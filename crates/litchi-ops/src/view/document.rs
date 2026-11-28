@@ -111,16 +111,12 @@ fn pages_paragraphs<'a>(
 fn pages_tables(package: &litchi_pages::Package) -> Result<Vec<Table>> {
     use crate::format::iwork::LeafError;
 
-    // A body without a table source the catalog can read holds no tables,
-    // as the node view treats it; only resource ceilings are refused.
-    let catalog = match package.body_tables() {
-        Ok(catalog) => catalog,
-        Err(
-            error @ (litchi_pages::table::catalog::Error::Limit { .. }
-            | litchi_pages::table::catalog::Error::Allocation { .. }),
-        ) => return Err(pages_error(LeafError::PagesTableCatalog(error))),
-        Err(_) => return Ok(Vec::new()),
-    };
+    // The leaf returns an empty catalog for a valid body-less or tableless
+    // root. Every catalog error describes malformed rooted content or a
+    // caller-selected resource failure and must reach the family view.
+    let catalog = package
+        .body_tables()
+        .map_err(|error| pages_error(LeafError::PagesTableCatalog(error)))?;
     (0..catalog.len())
         .map(|index| {
             package

@@ -268,6 +268,46 @@ mod numbers {
         assert_eq!(package.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 
+    #[test]
+    fn formula_cached_values_are_preserved_in_the_leaf_and_workbook_view() {
+        let file = read("numbers/formula-budget-native.numbers");
+        let workbook = file.workbook().expect("a Numbers workbook view");
+        let mut cached_in_view = false;
+        for index in 0..WorkbookTrait::worksheet_count(&workbook) {
+            let sheet = WorkbookTrait::worksheet_by_index(&workbook, index).unwrap();
+            for cell in sheet.cells() {
+                let cell = cell.unwrap();
+                if let CellValue::Formula {
+                    cached_value: Some(_),
+                    ..
+                } = cell.value()
+                {
+                    cached_in_view = true;
+                }
+            }
+        }
+        assert!(cached_in_view, "the fixture contains a cached formula");
+
+        let File::Numbers(handle) = &file else {
+            panic!("a Numbers file")
+        };
+        let package = handle.numbers().expect("the Numbers package");
+        let cached_in_leaf = package
+            .sheets()
+            .iter()
+            .flat_map(|sheet| sheet.tables())
+            .flat_map(|table| table.iter_cells().map(move |cell| (table, cell)))
+            .find_map(|(table, cell)| {
+                matches!(cell.value(), litchi_numbers::cell::Value::Formula(_))
+                    .then(|| table.formula_cache(cell.position()))
+                    .flatten()
+            });
+        assert!(
+            cached_in_leaf.is_some(),
+            "the leaf exposes the formula cache"
+        );
+    }
+
     /// A sheet whose name equals another sheet's `"{sheet}: {table}"`
     /// worksheet name: both worksheets stay reachable by a unique name.
     #[test]
@@ -382,21 +422,43 @@ fn every(dir: &str, extension: &str) -> Vec<(String, File)> {
 fn every_pages_fixture_has_a_document_view_that_agrees_with_the_node_view() {
     let fixtures = every("pages", "pages");
     assert!(fixtures.len() > 20, "{}", fixtures.len());
+
+    let tableless = read("pages/basic.pages");
+    let tableless_document = tableless.document().unwrap();
+    assert!(tableless_document.tables().unwrap().is_empty());
+    assert_eq!(tableless.query("tbl").unwrap().count(), 0);
+
     for (name, file) in fixtures {
         let document = file
             .document()
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        let tables = document
-            .tables()
-            .unwrap_or_else(|error| panic!("{name}: tables: {error:?}"));
-        let expected = file.query("tbl").unwrap().count();
-        assert_eq!(tables.len(), expected, "{name}");
-        let paragraphs = file.query("p").unwrap().count();
-        assert_eq!(document.paragraph_count().unwrap(), paragraphs, "{name}");
-        let elements = document
-            .elements()
-            .unwrap_or_else(|error| panic!("{name}: elements: {error:?}"));
-        assert_eq!(elements.len(), paragraphs + expected, "{name}");
+        let tables = document.tables();
+        let queried = file.query("tbl");
+        match tables {
+            Ok(tables) => {
+                let expected = queried
+                    .unwrap_or_else(|error| panic!("{name}: query tables: {error:?}"))
+                    .count();
+                assert_eq!(tables.len(), expected, "{name}");
+                let paragraphs = file
+                    .query("p")
+                    .unwrap_or_else(|error| panic!("{name}: query paragraphs: {error:?}"))
+                    .count();
+                assert_eq!(document.paragraph_count().unwrap(), paragraphs, "{name}");
+                let elements = document
+                    .elements()
+                    .unwrap_or_else(|error| panic!("{name}: elements: {error:?}"));
+                assert_eq!(elements.len(), paragraphs + expected, "{name}");
+            },
+            Err(table_error) => {
+                let elements_error = document
+                    .elements()
+                    .expect_err("a malformed table catalog must fail elements");
+                let query_error = queried.expect_err("a malformed table catalog must fail query");
+                assert_eq!(elements_error.code(), table_error.code(), "{name}");
+                assert_eq!(query_error.code(), table_error.code(), "{name}");
+            },
+        }
     }
 }
 

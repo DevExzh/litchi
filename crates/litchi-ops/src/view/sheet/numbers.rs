@@ -25,15 +25,15 @@
 //! their kind; a date (seconds since 2001-01-01) becomes a
 //! [`CellValue::DateTime`] serial in the 1900 date system; a duration becomes
 //! a [`CellValue::Float`] count of days; a formula becomes a
-//! [`CellValue::Formula`] without a cached value, whose expression is the
-//! leaf's rendered formula.
+//! [`CellValue::Formula`] with its typed cached result when the package stores
+//! one, whose expression is the leaf's rendered formula.
 
 use std::borrow::Cow;
 
 use litchi_core::FileFormat;
 use litchi_core::sheet::CellValue;
 use litchi_numbers::cell::Value;
-use litchi_numbers::table::At;
+use litchi_numbers::table::{At, FormulaCachedValue};
 
 use super::owned::{OwnedCell, parse_coordinate, zero_based};
 use crate::{Code, Error, Result};
@@ -172,7 +172,7 @@ fn not_found(message: &'static str) -> Error {
 }
 
 /// The [`CellValue`] of a Numbers value.
-pub(crate) fn convert(value: &Value) -> CellValue {
+pub(crate) fn convert(value: &Value, cache: Option<&FormulaCachedValue>) -> CellValue {
     match value {
         Value::Empty => CellValue::Empty,
         Value::Text(text) => CellValue::String(text.clone()),
@@ -184,11 +184,22 @@ pub(crate) fn convert(value: &Value) -> CellValue {
         Value::Duration(seconds) => CellValue::Float(seconds.get() / SECONDS_PER_DAY),
         Value::Formula(formula) => CellValue::Formula {
             formula: formula.strip_prefix('=').unwrap_or(formula).to_owned(),
-            cached_value: None,
+            cached_value: cache.map(|cache| Box::new(convert_cache(cache))),
             is_array: false,
             array_range: None,
         },
         Value::Error(error) => CellValue::Error(error.clone()),
+    }
+}
+
+fn convert_cache(cache: &FormulaCachedValue) -> CellValue {
+    match cache {
+        FormulaCachedValue::Number(value) => CellValue::Float(value.get()),
+        FormulaCachedValue::Text(value) => CellValue::String(value.clone()),
+        FormulaCachedValue::Boolean(value) => CellValue::Bool(*value),
+        FormulaCachedValue::Date(value) | FormulaCachedValue::Duration(value) => {
+            CellValue::Float(value.get())
+        },
     }
 }
 
@@ -206,8 +217,13 @@ impl<'a> NumbersSheet<'a> {
 
     fn value_at(&self, row: u32, column: u32) -> CellValue {
         self.table
-            .and_then(|table| table.get(At::new(row, column)))
-            .map_or(CellValue::Empty, convert)
+            .and_then(|table| {
+                let position = At::new(row, column);
+                table
+                    .get(position)
+                    .map(|value| convert(value, table.formula_cache(position)))
+            })
+            .unwrap_or(CellValue::Empty)
     }
 
     pub(crate) fn cell(&self, row: u32, column: u32) -> Result<OwnedCell> {
@@ -231,11 +247,14 @@ impl<'a> NumbersSheet<'a> {
 
     /// The stored cells, row-major, straight from the leaf table.
     pub(crate) fn cells(&self) -> Cells<'a> {
-        Cells(self.table.map(
-            |table| -> Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a> {
-                Box::new(table.iter_cells())
-            },
-        ))
+        Cells {
+            table: self.table,
+            cells: self.table.map(
+                |table| -> Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a> {
+                    Box::new(table.iter_cells())
+                },
+            ),
+        }
     }
 
     pub(crate) fn column_count(&self) -> usize {
@@ -285,18 +304,24 @@ impl<'a> NumbersSheet<'a> {
 }
 
 /// The stored cells of a [`NumbersSheet`].
-pub(crate) struct Cells<'a>(Option<Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a>>);
+pub(crate) struct Cells<'a> {
+    table: Option<&'a litchi_numbers::Table>,
+    cells: Option<Box<dyn Iterator<Item = &'a litchi_numbers::Cell> + 'a>>,
+}
 
 impl Iterator for Cells<'_> {
     type Item = Result<OwnedCell>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let cell = self.0.as_mut()?.next()?;
+        let cell = self.cells.as_mut()?.next()?;
         let position = cell.position();
         Some(Ok(OwnedCell::new(
             position.row() + 1,
             position.column() + 1,
-            convert(cell.value()),
+            convert(
+                cell.value(),
+                self.table.and_then(|table| table.formula_cache(position)),
+            ),
         )))
     }
 }
@@ -333,10 +358,10 @@ mod tests {
     #[test]
     fn dates_and_durations_convert_to_day_serials() {
         let date = Value::Date(litchi_numbers::cell::FiniteF64::new(86_400.0).unwrap());
-        assert_eq!(convert(&date), CellValue::DateTime(36_893.0));
+        assert_eq!(convert(&date, None), CellValue::DateTime(36_893.0));
         let duration = Value::Duration(litchi_numbers::cell::FiniteF64::new(43_200.0).unwrap());
-        assert_eq!(convert(&duration), CellValue::Float(0.5));
-        let formula = convert(&Value::Formula("=A1+1".to_owned()));
+        assert_eq!(convert(&duration, None), CellValue::Float(0.5));
+        let formula = convert(&Value::Formula("=A1+1".to_owned()), None);
         assert!(
             matches!(formula, CellValue::Formula { ref formula, cached_value: None, .. } if formula == "A1+1")
         );

@@ -9,8 +9,8 @@
 //!
 //! `iwork-adapter` is the internal umbrella of the iWork adapter
 //! (`format::iwork`) in the same way: its code is gated on
-//! `cfg(iwork_adapter)`, so `--features iwork-adapter` alone reports only the
-//! crate's `compile_error!` that names the iWork format features.
+//! `cfg(iwork_adapter)`. The umbrella alone selects no format and therefore
+//! exposes no iWork APIs until `pages`, `keynote` or `numbers` is enabled.
 //!
 //! `cfg(document_view)`, `cfg(presentation_view)` and `cfg(workbook_view)`
 //! are set when a format of that family is enabled: they gate
