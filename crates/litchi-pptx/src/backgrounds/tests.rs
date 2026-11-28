@@ -44,7 +44,8 @@ fn background_colors_preserve_scheme_alpha_and_unknown_wire_tokens() {
 
     let alpha = SlideBackground::solid(BackgroundColor::Rgb("804472C4".parse().unwrap()));
     let alpha_xml = alpha.to_xml(None).unwrap();
-    assert!(alpha_xml.contains("<a:alpha val=\"50196\"/>"));
+    assert!(alpha_xml.contains("<a:srgbClr val=\"4472C4\"><a:alpha val=\"50196\"/></a:srgbClr>"));
+    assert!(!alpha_xml.contains("804472C4"));
     assert_eq!(
         SlideBackground::from_xml(alpha_xml.as_bytes()).unwrap(),
         Some(alpha)

@@ -12,21 +12,25 @@ use super::model::{
 use crate::error::{Error, Result};
 
 fn write_color(xml: &mut String, color: &BackgroundColor) {
-    xml.push_str("<a:");
-    xml.push_str(color.element());
-    xml.push_str(" val=\"");
-    xml.push_str(&escape_xml(&color.token()));
-    xml.push('"');
-    if let BackgroundColor::Rgb(value) = color
-        && let Some(alpha) = value.alpha()
-    {
-        xml.push_str("><a:alpha val=\"");
-        xml.push_str(&(u32::from(alpha) * 100_000 / 255).to_string());
-        xml.push_str("\"/></a:");
-        xml.push_str(color.element());
-        xml.push('>');
-    } else {
-        xml.push_str("/>");
+    match color {
+        BackgroundColor::Rgb(value) => {
+            xml.push_str("<a:srgbClr val=\"");
+            xml.push_str(&value.rgb().to_string());
+            if let Some(alpha) = value.alpha() {
+                xml.push_str("\"><a:alpha val=\"");
+                xml.push_str(&(u32::from(alpha) * 100_000 / 255).to_string());
+                xml.push_str("\"/></a:srgbClr>");
+            } else {
+                xml.push_str("\"/>");
+            }
+        },
+        _ => {
+            xml.push_str("<a:");
+            xml.push_str(color.element());
+            xml.push_str(" val=\"");
+            xml.push_str(&escape_xml(&color.token()));
+            xml.push_str("\"/>");
+        },
     }
 }
 
