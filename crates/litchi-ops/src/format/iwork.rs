@@ -116,6 +116,14 @@ struct State {
     /// building the tree.
     #[cfg(feature = "pages")]
     paragraph_starts: OnceLock<Box<[usize]>>,
+    /// The visible text of every Pages body paragraph, built on the first
+    /// read of the document view.
+    #[cfg(feature = "pages")]
+    paragraph_texts: OnceLock<Box<[String]>>,
+    /// The worksheets a Numbers workbook lends through the workbook view,
+    /// mapped from its sheets and tables on their first use.
+    #[cfg(feature = "numbers")]
+    worksheets: OnceLock<crate::view::sheet::numbers::Catalog>,
     origin: Option<Arc<Path>>,
 }
 
@@ -218,7 +226,7 @@ impl Owner {
     fn tree(&self) -> Result<(Tree, Box<[Part]>)> {
         match self {
             #[cfg(feature = "pages")]
-            Self::Pages(package) => Ok(pages::build(package)),
+            Self::Pages(package) => pages::build(package),
             #[cfg(feature = "keynote")]
             Self::Keynote(package) => keynote::build(package),
             #[cfg(feature = "numbers")]
@@ -369,6 +377,10 @@ impl Iwork {
             full: OnceLock::new(),
             #[cfg(feature = "pages")]
             paragraph_starts: OnceLock::new(),
+            #[cfg(feature = "pages")]
+            paragraph_texts: OnceLock::new(),
+            #[cfg(feature = "numbers")]
+            worksheets: OnceLock::new(),
             origin,
         }))
     }
@@ -377,6 +389,12 @@ impl Iwork {
     #[cfg(feature = "pages")]
     pub(crate) fn paragraph_starts(&self, build: impl FnOnce() -> Box<[usize]>) -> &[usize] {
         self.0.paragraph_starts.get_or_init(build)
+    }
+
+    /// The Pages paragraph texts, computed by `build` on the first call.
+    #[cfg(feature = "pages")]
+    pub(crate) fn paragraph_texts(&self, build: impl FnOnce() -> Box<[String]>) -> &[String] {
+        self.0.paragraph_texts.get_or_init(build)
     }
 
     /// The same file, saving to `origin`. Called on a handle the open route
@@ -438,6 +456,23 @@ impl Iwork {
             #[allow(unreachable_patterns, reason = "the owner arms depend on features")]
             _ => None,
         }
+    }
+
+    /// The retained Numbers package and the worksheets the workbook view
+    /// maps from it, when this is a Numbers workbook.
+    #[cfg(feature = "numbers")]
+    pub(crate) fn numbers_worksheets(
+        &self,
+    ) -> Option<(
+        &litchi_numbers::Package,
+        &crate::view::sheet::numbers::Catalog,
+    )> {
+        let package = self.numbers()?;
+        let catalog = self
+            .0
+            .worksheets
+            .get_or_init(|| crate::view::sheet::numbers::Catalog::build(package));
+        Some((package, catalog))
     }
 
     fn built(&self) -> &Built {
@@ -526,7 +561,7 @@ impl Iwork {
             Owner::Pages(package) => {
                 self.0
                     .full
-                    .get_or_init(|| Built::new(Ok(pages::build_full(package))));
+                    .get_or_init(|| Built::new(pages::build_full(package)));
             },
             #[allow(
                 unreachable_patterns,
@@ -990,7 +1025,7 @@ pub(crate) const fn element<K: Copy>(
 ) -> crate::node::spec::ElementSpec<K> {
     crate::node::spec::ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1048,6 +1083,7 @@ pub(crate) fn get<'f>(
     file: &'f Iwork,
     path: &crate::path::PathArg<'_>,
 ) -> Result<crate::node::Node<'f>> {
+    ensure_pages_table_path(file, path)?;
     if let Some(selector) = chart_path(file.format(), path) {
         let (part, chart_tree) = file.checked_chart_tree(selector)?;
         let found = chart_tree.items().iter().enumerate().find(|(_, item)| {
@@ -1152,6 +1188,14 @@ pub(crate) fn find<'f>(
     file: &'f Iwork,
     path: &crate::path::PathArg<'_>,
 ) -> Result<Option<crate::node::Node<'f>>> {
+    ensure_pages_table_path(file, path)?;
+    if chart_path(file.format(), path).is_some() {
+        return match get(file, path) {
+            Ok(node) => Ok(Some(node)),
+            Err(error) if error.code() == crate::Code::PathNotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+    }
     file.checked_tree()?;
     with_flavor!(file.format(), F => {
         crate::path::resolve::find(&Nav::<F>::new(file), path)
@@ -1209,6 +1253,8 @@ pub(crate) fn query<'f, 'q>(
     file: &'f Iwork,
     selector: impl crate::query::IntoQuery<'q>,
 ) -> Result<Walks<'q, 'f>> {
+    let selector = selector.into_query()?;
+    ensure_pages_table_query(file, &selector)?;
     file.checked_tree()?;
     Ok(match file.format() {
         #[cfg(feature = "pages")]
@@ -1222,6 +1268,59 @@ pub(crate) fn query<'f, 'q>(
             return Err(Error::unsupported_format(Some(other)));
         },
     })
+}
+
+#[cfg(feature = "pages")]
+fn ensure_pages_table_path(file: &Iwork, path: &crate::path::PathArg<'_>) -> Result<()> {
+    if file.format() != FileFormat::Pages
+        || !path
+            .path()
+            .steps()
+            .iter()
+            .any(|step| matches!(step.name(), "table" | "tbl" | "row" | "tr" | "cell" | "tc"))
+    {
+        return Ok(());
+    }
+    match file.owner() {
+        Owner::Pages(package) => package
+            .body_tables()
+            .map(|_| ())
+            .map_err(|error| leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)),
+        #[allow(
+            unreachable_patterns,
+            reason = "other iWork owners are off in a Pages-only build"
+        )]
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(feature = "pages"))]
+fn ensure_pages_table_path(_file: &Iwork, _path: &crate::path::PathArg<'_>) -> Result<()> {
+    Ok(())
+}
+
+fn ensure_pages_table_query(file: &Iwork, selector: &crate::query::QueryArg<'_>) -> Result<()> {
+    #[cfg(feature = "pages")]
+    if file.format() == FileFormat::Pages
+        && selector.text().is_some_and(|text| {
+            text.split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|word| {
+                    matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "table" | "tbl" | "row" | "tr" | "cell" | "tc"
+                    )
+                })
+        })
+    {
+        if let Owner::Pages(package) = file.owner() {
+            package.body_tables().map(|_| ()).map_err(|error| {
+                leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
+            })?;
+        }
+    }
+    #[cfg(not(feature = "pages"))]
+    let _ = (file, selector);
+    Ok(())
 }
 
 /// Compile `query` for an iWork format.

@@ -122,7 +122,7 @@ pub(crate) fn try_set_merge(
                 "renaming a selector with multiple sheet matches is ambiguous",
             )
             .with_format(FileFormat::Xlsx)
-            .with_property("name"));
+            .with_property_wire("name"));
         }
         check_combined_limits(
             resolved.targets.len(),
@@ -766,7 +766,7 @@ fn unsupported_target() -> Error {
         "the XLSX merge property requires a worksheet range, cell, or sheet",
     )
     .with_format(FileFormat::Xlsx)
-    .with_property("merge")
+    .with_property_wire("merge")
 }
 
 fn mixed_target() -> Error {
@@ -775,7 +775,7 @@ fn mixed_target() -> Error {
         "an XLSX merge selector cannot mix ranges, cells, and sheets",
     )
     .with_format(FileFormat::Xlsx)
-    .with_property("merge")
+    .with_property_wire("merge")
 }
 
 fn merge_not_exact() -> Error {
@@ -784,7 +784,7 @@ fn merge_not_exact() -> Error {
         "the XLSX merge target does not identify one exact merged range",
     )
     .with_format(FileFormat::Xlsx)
-    .with_property("merge")
+    .with_property_wire("merge")
 }
 
 fn duplicate_property(key: &'static str) -> Error {
@@ -792,19 +792,19 @@ fn duplicate_property(key: &'static str) -> Error {
         Code::InvalidArgument,
         "the same XLSX merge property was supplied more than once",
     )
-    .with_property(key)
+    .with_property_wire(key)
 }
 
 fn invalid_property(key: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsx)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {
     error
         .with_format(FileFormat::Xlsx)
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
 }
 
 fn native_error(error: xlsx::Error) -> Error {
@@ -815,7 +815,7 @@ fn native_error(error: xlsx::Error) -> Error {
         } => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::InvalidArgument)
-            .with_property("hidden"),
+            .with_property_wire("hidden"),
         error => super::sheet_write::sheet_error(error),
     }
 }

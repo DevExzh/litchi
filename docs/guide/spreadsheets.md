@@ -14,9 +14,9 @@ use litchi::{FileFormat, NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { "value" => 20 })?
-        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
-    let book = book.add("/", NewNode::new("sheet").prop("name", "Summary"))?.file;
+        .set("/Sheet1/A1", props! { litchi::keys::cell::VALUE => 20 })?
+        .set("/Sheet1/A2", props! { litchi::keys::FORMULA => "A1*2" })?;
+    let book = book.add("/", NewNode::new(litchi::ElementKind::Sheet).prop(litchi::keys::NAME, "Summary"))?.file;
 
     let cell = book.get("/Sheet1/A1")?;
     assert_eq!(cell.view().text()?.as_deref(), Some("20"));
@@ -29,8 +29,11 @@ fn main() -> litchi::Result<()> {
 
 `File::workbook()` lists the worksheets. It also implements the generic
 `litchi::sheet::WorkbookTrait`, so code written against the sheet traits,
-and the formula evaluator, work on XLS, XLSX, XLSB and ODS alike. The traits report
-boxed errors.
+and the formula evaluator, work on XLS, XLSX, XLSB, ODS and Numbers alike. The traits report
+boxed errors. An ODS worksheet ends at its last content cell: the padding runs
+of empty, styled cells that producers write are not cells. A Numbers sheet can
+hold several tables; [Apple iWork](iwork.md) describes how they map to
+worksheets.
 
 ```rust
 use litchi::sheet::{WorkbookTrait, Worksheet as _};
@@ -114,8 +117,8 @@ use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { "value" => 20 })?
-        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
+        .set("/Sheet1/A1", props! { litchi::keys::cell::VALUE => 20 })?
+        .set("/Sheet1/A2", props! { litchi::keys::FORMULA => "A1*2" })?;
     let result = book.evaluate("/Sheet1/A2", &Options::new())?;
     println!("{:?}", result.value());
 

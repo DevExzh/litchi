@@ -217,11 +217,11 @@ mod locked {
         for (relative, format, _, _) in legacy() {
             let file = crate::open(test_data(relative)).unwrap();
             let views: Vec<(crate::Family, crate::Result<()>)> = vec![
-                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+                #[cfg(document_view)]
                 (crate::Family::Document, file.document().map(drop)),
-                #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+                #[cfg(presentation_view)]
                 (crate::Family::Presentation, file.presentation().map(drop)),
-                #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+                #[cfg(workbook_view)]
                 (crate::Family::Workbook, file.workbook().map(drop)),
             ];
             for (family, result) in views {

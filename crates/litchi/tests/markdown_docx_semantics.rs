@@ -99,7 +99,7 @@ fn assert_markdown(document_xml: &str, expected: &str) {
     }
 }
 
-fn table_text(table: &litchi::compat::word::Table) -> String {
+fn table_text(table: &litchi::view::document::Table) -> String {
     let mut text = String::new();
     for row in table.rows().unwrap() {
         for cell in row.cells().unwrap() {

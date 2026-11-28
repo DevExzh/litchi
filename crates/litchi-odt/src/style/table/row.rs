@@ -2,6 +2,7 @@
 
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{ColorOrTransparent, LengthUnit, Percent, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -42,8 +43,21 @@ fn safe(value: &str, field: &str, empty: bool) -> Result<()> {
 }
 
 /// A positive or non-negative ODF physical length.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+#[derive(Debug, Clone)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Length {}
+
 impl Length {
     pub fn positive(value: impl Into<String>) -> Result<Self> {
         Self::new(value.into(), false)
@@ -55,34 +69,29 @@ impl Length {
         if value.len() > MAX_VALUE {
             return Err(bad("table-row length is too large"));
         }
-        let Some(number) = ["cm", "mm", "in", "pt", "pc", "px"]
-            .iter()
-            .find_map(|unit| value.strip_suffix(unit))
-        else {
-            return Err(bad("table-row length must use an ODF physical unit"));
-        };
-        if number.starts_with(['+', '-']) {
-            return Err(bad("table-row length cannot be signed"));
-        }
-        let mut parts = number.split('.');
-        let whole = parts.next().unwrap_or_default();
-        let fraction = parts.next();
-        if parts.next().is_some()
-            || !whole.bytes().all(|c| c.is_ascii_digit())
-            || fraction
-                .is_some_and(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()))
-            || whole.is_empty()
-        {
-            return Err(bad("invalid table-row length"));
-        }
-        let nonzero = number.bytes().any(|c| c.is_ascii_digit() && c != b'0');
-        if !zero && !nonzero {
+        let parsed = parse_length(&value)
+            .map_err(|_| bad("table-row length must use an ODF physical unit"))?;
+        if parsed.value() < 0.0 || (!zero && parsed.value() <= 0.0) {
             return Err(bad("style:row-height must be positive"));
         }
-        Ok(Self(value))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The numeric magnitude of this row height.
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    /// The physical unit used by this row height.
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 
@@ -131,22 +140,38 @@ impl KeepTogether {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackgroundColor(String);
+#[derive(Debug, Clone)]
+pub struct BackgroundColor {
+    color: ColorOrTransparent,
+    lexical: Box<str>,
+}
+
+impl PartialEq for BackgroundColor {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for BackgroundColor {}
+
 impl BackgroundColor {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let color = value == "transparent"
-            || value.len() == 7
-                && value.starts_with('#')
-                && value[1..].bytes().all(|c| c.is_ascii_hexdigit());
-        if !color {
-            return Err(bad("fo:background-color must be transparent or #RRGGBB"));
-        }
-        Ok(Self(value))
+        let color = value
+            .parse::<ColorOrTransparent>()
+            .map_err(|_| bad("fo:background-color must be transparent or #RRGGBB"))?;
+        Ok(Self {
+            color,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The parsed color, retaining transparency as a distinct value.
+    #[must_use]
+    pub fn color(&self) -> ColorOrTransparent {
+        self.color
     }
 }
 
@@ -174,106 +199,45 @@ impl Repeat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HorizontalBackgroundPosition {
-    Left,
-    Center,
-    Right,
+pub use litchi_odf_common::value::{
+    BackgroundPosition, HorizontalBackgroundPosition, VerticalBackgroundPosition,
+};
+
+#[derive(Debug, Clone)]
+pub struct Opacity {
+    value: Percent,
+    lexical: Box<str>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VerticalBackgroundPosition {
-    Top,
-    Center,
-    Bottom,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BackgroundPosition {
-    Left,
-    Center,
-    Right,
-    Top,
-    Bottom,
-    Pair(HorizontalBackgroundPosition, VerticalBackgroundPosition),
-}
-impl BackgroundPosition {
-    fn horizontal(value: &str) -> Option<HorizontalBackgroundPosition> {
-        match value {
-            "left" => Some(HorizontalBackgroundPosition::Left),
-            "center" => Some(HorizontalBackgroundPosition::Center),
-            "right" => Some(HorizontalBackgroundPosition::Right),
-            _ => None,
-        }
-    }
-    fn vertical(value: &str) -> Option<VerticalBackgroundPosition> {
-        match value {
-            "top" => Some(VerticalBackgroundPosition::Top),
-            "center" => Some(VerticalBackgroundPosition::Center),
-            "bottom" => Some(VerticalBackgroundPosition::Bottom),
-            _ => None,
-        }
-    }
-    fn parse(value: &str) -> Result<Self> {
-        let words: Vec<_> = value.split_ascii_whitespace().collect();
-        match words.as_slice() {
-            ["left"] => Ok(Self::Left),
-            ["center"] => Ok(Self::Center),
-            ["right"] => Ok(Self::Right),
-            ["top"] => Ok(Self::Top),
-            ["bottom"] => Ok(Self::Bottom),
-            [a, b] => Self::horizontal(a)
-                .zip(Self::vertical(b))
-                .or_else(|| Self::horizontal(b).zip(Self::vertical(a)))
-                .map(|(h, v)| Self::Pair(h, v))
-                .ok_or_else(|| bad("invalid style:position")),
-            _ => Err(bad("invalid style:position")),
-        }
-    }
-    fn xml(self) -> String {
-        let h = |value| match value {
-            HorizontalBackgroundPosition::Left => "left",
-            HorizontalBackgroundPosition::Center => "center",
-            HorizontalBackgroundPosition::Right => "right",
-        };
-        let v = |value| match value {
-            VerticalBackgroundPosition::Top => "top",
-            VerticalBackgroundPosition::Center => "center",
-            VerticalBackgroundPosition::Bottom => "bottom",
-        };
-        match self {
-            Self::Left => "left".into(),
-            Self::Center => "center".into(),
-            Self::Right => "right".into(),
-            Self::Top => "top".into(),
-            Self::Bottom => "bottom".into(),
-            Self::Pair(x, y) => format!("{} {}", h(x), v(y)),
-        }
+
+impl PartialEq for Opacity {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opacity(String);
+impl Eq for Opacity {}
+
 impl Opacity {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        let Some(number) = value.strip_suffix('%') else {
-            return Err(bad("draw:opacity must be a percentage"));
-        };
-        if number.starts_with(['+', '-']) || number.is_empty() {
-            return Err(bad("invalid draw:opacity"));
-        }
-        let parsed = number
-            .parse::<f64>()
-            .map_err(|_error| bad("invalid draw:opacity"))?;
-        if !parsed.is_finite() || !(0.0..=100.0).contains(&parsed) {
+        let parsed = value
+            .parse::<Percent>()
+            .map_err(|_| bad("invalid draw:opacity"))?;
+        if !(0.0..=100.0).contains(&parsed.value()) {
             return Err(bad("draw:opacity is out of range"));
         }
-        if number.contains(['e', 'E']) || number.split('.').count() > 2 {
-            return Err(bad("invalid draw:opacity"));
-        }
-        Ok(Self(value))
+        Ok(Self {
+            value: parsed,
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The numeric opacity percentage (`100.0` means fully opaque).
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value.value()
     }
 }
 
@@ -331,7 +295,7 @@ impl BackgroundImage {
             xml.push_str(&format!(r#" style:repeat="{}""#, value.xml()));
         }
         if let Some(value) = self.position {
-            xml.push_str(&format!(r#" style:position="{}""#, value.xml()));
+            xml.push_str(&format!(r#" style:position="{}""#, value));
         }
         if let Some(value) = &self.filter_name {
             xml.push_str(&format!(r#" style:filter-name="{}""#, escape_xml(value)));
@@ -645,7 +609,10 @@ fn image_attributes(
         .map(|x| Repeat::parse(&x))
         .transpose()?;
     let position = take(&mut attrs, Ns::Style, b"position")
-        .map(|x| BackgroundPosition::parse(&x))
+        .map(|x| {
+            x.parse::<BackgroundPosition>()
+                .map_err(|_| bad("invalid style:position"))
+        })
         .transpose()?;
     let filter_name = take(&mut attrs, Ns::Style, b"filter-name");
     if let Some(x) = &filter_name {

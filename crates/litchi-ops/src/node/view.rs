@@ -1,6 +1,7 @@
 //! The node view: a borrowed projection of one typed node into OfficeCLI's
 //! `DocumentNode` members.
 
+use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 use std::iter::FusedIterator;
@@ -164,7 +165,7 @@ impl fmt::Display for Preview<'_> {
 /// `format` parses the node's property set once.
 pub(crate) trait Project<'f> {
     /// The OfficeCLI `type`.
-    fn kind(&self) -> &'static str;
+    fn kind(&self) -> ElementKind;
 
     /// The format of the node's document.
     fn file_format(&self) -> FileFormat;
@@ -270,7 +271,7 @@ impl<'n, 'f> View<'n, 'f> {
 
     /// The `type` member.
     #[must_use]
-    pub fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> ElementKind {
         Project::kind(self.node)
     }
 

@@ -34,14 +34,29 @@ fn complete_round_trip_and_mutation() {
     assert_eq!(props.shadow.as_ref().unwrap().as_str(), "none");
     assert_eq!(props.background_color.as_ref().unwrap().as_str(), "#FFCC00");
     assert_eq!(
+        props.background_color.as_ref().unwrap().color(),
+        litchi_odf_common::value::ColorOrTransparent::Rgb(litchi_core::RGBColor::new(
+            0xff, 0xcc, 0x00
+        ))
+    );
+    assert_eq!(
         props.border.as_ref().unwrap().as_str(),
         "0.74pt solid #808080"
+    );
+    assert_eq!(
+        props.border.as_ref().unwrap().spec().style,
+        litchi_odf_common::value::BorderStyle::Solid
     );
     assert_eq!(
         props.diagonal_tl_br_widths.as_ref().unwrap().space.as_str(),
         "0.07cm"
     );
     assert_eq!(props.padding_left.as_ref().unwrap().as_str(), "0.1cm");
+    assert!((props.padding_left.as_ref().unwrap().value() - 0.1).abs() < f64::EPSILON);
+    assert_eq!(
+        props.padding_left.as_ref().unwrap().unit(),
+        litchi_odf_common::value::LengthUnit::Centimeter
+    );
     assert_eq!(props.wrap_option, Some(cell::Wrap::Wrap));
     assert_eq!(props.rotation_angle.unwrap().degrees(), 270);
     assert_eq!(props.rotation_align, Some(cell::RotationAlign::Center));

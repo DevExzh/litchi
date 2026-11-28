@@ -85,6 +85,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// Every kind, in the ordinal order of [`SPEC`].
     pub(crate) const ALL: &'static [Self] = &[
         Self::Presentation,
@@ -128,7 +133,7 @@ impl Kind {
     /// The canonical path segment.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 }
 
@@ -173,7 +178,7 @@ impl ElementKind for Kind {
     }
 
     fn name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 
     fn ordinal(self) -> u8 {
@@ -443,7 +448,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -464,7 +469,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children: &[],
@@ -481,7 +486,7 @@ const fn element_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -507,7 +512,7 @@ static ANIMATION_GAP: GapSpec = element_gap(
 /// A PresentationML concept ODF has no counterpart of.
 const fn pptx_only(element: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedPath,
         follow_up: "none: a PresentationML-only concept",
         reason: "OpenDocument presentations have no themes, modern comments, 3D models or zoom frames",
@@ -515,7 +520,7 @@ const fn pptx_only(element: &'static str) -> GapSpec {
 }
 
 static SHAPE_FILL_GAP: GapSpec = GapSpec {
-    subject: Subject::Property {
+    subject: Subject::PropertyWire {
         element: "shape",
         key: "fill",
     },
@@ -524,7 +529,7 @@ static SHAPE_FILL_GAP: GapSpec = GapSpec {
     reason: "fill and line come from automatic graphic styles, which the adapter does not resolve",
 };
 static STATS_FONT_GAP: GapSpec = GapSpec {
-    subject: Subject::View("stats.fonts"),
+    subject: Subject::ViewWire("stats.fonts"),
     code: Code::UnsupportedCapability,
     follow_up: "ODP text styles",
     reason: "font usage comes from text styles, which the stats view does not resolve",
@@ -861,7 +866,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         pptx_only("zoom"),
         // OfficeCLI's Mermaid `diagram`.
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API",

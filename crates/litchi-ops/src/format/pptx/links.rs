@@ -238,14 +238,14 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
         .and_then(|rest| rest.strip_suffix(']'))
     {
         let number: usize = number.parse().map_err(|_| {
-            error(Code::InvalidValue, "a slide jump is slide[N]").with_property("link")
+            error(Code::InvalidValue, "a slide jump is slide[N]").with_property_wire("link")
         })?;
         if number == 0 || number > slides {
             return Err(error(
                 Code::OutOfRange,
                 "the slide-jump target is past the last slide",
             )
-            .with_property("link")
+            .with_property_wire("link")
             .with_suggestion("add the slide first, then set the link"));
         }
         return Ok(Some(Target::Slide(Position::new(number - 1))));
@@ -258,7 +258,7 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
     ) {
         return Err(
             error(Code::InvalidValue, "the hyperlink scheme is not allowed")
-                .with_property("link")
+                .with_property_wire("link")
                 .with_suggestion(
                     "use an http(s), mailto or relative target, slide[N], or a named action",
                 ),
@@ -290,7 +290,7 @@ fn admit(
     for (key, value) in props.iter() {
         let (_, entry) = HYPERLINK_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+            .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
         entry.prepare(operation, value, |key, value| {
             let text = match value {
                 Some(Scalar::Text(text) | Scalar::Token(text)) => text,
@@ -412,7 +412,7 @@ impl Pptx {
         )?;
         let Some(Some(target)) = assignment.link else {
             return Err(error(Code::MissingProperty, "a hyperlink needs its target")
-                .with_property("link")
+                .with_property_wire("link")
                 .with_suggestion("link=https://example.com"));
         };
         let link = Link {
@@ -585,7 +585,7 @@ impl Pptx {
             }
             let (_, entry) = HYPERLINK_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |key, scalar| {
                 let key = match key {
                     HyperlinkKey::Link => ClickKey::Link,
@@ -638,7 +638,7 @@ impl Pptx {
                         Code::MissingProperty,
                         "tooltip requires an existing hyperlink",
                     )
-                    .with_property("link")
+                    .with_property_wire("link")
                     .with_suggestion("set link in the same call"));
                 },
                 None => None,

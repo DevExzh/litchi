@@ -31,7 +31,10 @@ fn command(path: &'static str, props: Props<'static>) -> BatchItem<'static> {
 fn paragraph_set_preserves_source_and_native_boundaries() {
     let source = file();
     let changed = source
-        .set("/body/p[2]", props! {"text" => "雪 é \\ {}"})
+        .set(
+            "/body/p[2]",
+            props! {litchi_ops::Key::wire("text") => "雪 é \\ {}"},
+        )
         .unwrap();
     assert_eq!(text(&changed, "/body/p[1]"), "First\nsecond");
     assert_eq!(text(&changed, "/body/p[2]"), "雪 é \\ {}");
@@ -45,7 +48,10 @@ fn paragraph_set_preserves_source_and_native_boundaries() {
 fn query_fanout_matches_one_native_batch() {
     let source = file();
     let changed = source
-        .set(paragraph_query(), props! {"text" => "same"})
+        .set(
+            paragraph_query(),
+            props! {litchi_ops::Key::wire("text") => "same"},
+        )
         .unwrap();
     let native = litchi_rtf::Package::from_bytes(INPUT).unwrap();
     let mut edit = native.edit();
@@ -62,7 +68,7 @@ fn query_fanout_matches_one_native_batch() {
                 Query::parse("p[text~=missing]")
                     .unwrap()
                     .with_scope(Scope::Path(Box::new(Path::parse("/body").unwrap()))),
-                props! {"text" => "x"}
+                props! {litchi_ops::Key::wire("text") => "x"}
             )
             .unwrap_err()
             .code(),
@@ -75,12 +81,18 @@ fn history_replays_exact_endpoints_and_accepts_reopened_copies() {
     let source = file();
     let commit = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "PRIVATE replacement"})?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "PRIVATE replacement"},
+            )?;
             assert_eq!(
                 edit.get("/body/p[1]")?.view().text()?.as_deref(),
                 Some("PRIVATE replacement")
             );
-            edit.set("/body/p[3]", props! {"text" => "last"})
+            edit.set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("text") => "last"},
+            )
         })
         .unwrap();
     assert!(commit.diagnostics().changed());
@@ -110,7 +122,12 @@ fn history_replays_exact_endpoints_and_accepts_reopened_copies() {
     );
     assert!(!format!("{:?} {:?}", commit.patch(), commit).contains("PRIVATE"));
     let noop = source
-        .edit(|edit| edit.set("/body/p[3]", props! {"text" => "Third"}))
+        .edit(|edit| {
+            edit.set(
+                "/body/p[3]",
+                props! {litchi_ops::Key::wire("text") => "Third"},
+            )
+        })
         .unwrap();
     assert!(!noop.diagnostics().changed());
     assert!(noop.patch().is_noop());
@@ -123,9 +140,18 @@ fn failed_edits_are_atomic_and_best_effort_keeps_successes() {
     let source = file();
     let commands = || {
         [
-            command("/body/p[1]", Props::new().with("text", "first")),
-            command("/body/p[2]", Props::new().with("bold", true)),
-            command("/body/p[3]", Props::new().with("text", "last")),
+            command(
+                "/body/p[1]",
+                Props::new().with(litchi_ops::Key::wire("text"), "first"),
+            ),
+            command(
+                "/body/p[2]",
+                Props::new().with(litchi_ops::Key::wire("bold"), true),
+            ),
+            command(
+                "/body/p[3]",
+                Props::new().with(litchi_ops::Key::wire("text"), "last"),
+            ),
         ]
     };
     assert_eq!(
@@ -145,8 +171,11 @@ fn failed_edits_are_atomic_and_best_effort_keeps_successes() {
     assert!(
         source
             .edit(|edit| {
-                edit.set("/body/p[1]", props! {"text" => "discard"})?;
-                let _ = edit.set("/body/p[2]", props! {"text" => true});
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "discard"},
+                )?;
+                let _ = edit.set("/body/p[2]", props! {litchi_ops::Key::wire("text") => true});
                 Ok(())
             })
             .is_err()
@@ -186,7 +215,12 @@ fn expansion_staging_and_snapshot_limits_refuse_candidates() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set(paragraph_query(), props! {"text" => "long"}),
+                |edit| {
+                    edit.set(
+                        paragraph_query(),
+                        props! {litchi_ops::Key::wire("text") => "long"},
+                    )
+                },
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -203,7 +237,10 @@ fn protected_publication_refuses_changes_but_accepts_exact_noops() {
     let input = br"{\rtf1\ansi\readprot\enforceprot1 Same}";
     let source = open_bytes(input.as_slice()).unwrap();
     let error = source
-        .set("/body/p[1]", props! {"text" => "different"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "different"},
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected);
     assert!(matches!(
@@ -212,7 +249,10 @@ fn protected_publication_refuses_changes_but_accepts_exact_noops() {
     ));
     assert_eq!(
         source
-            .set("/body/p[1]", props! {"text" => "Same"})
+            .set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "Same"}
+            )
             .unwrap()
             .to_bytes()
             .unwrap(),
@@ -227,7 +267,10 @@ fn edited_handle_keeps_origin_for_atomic_save() {
     std::fs::write(&path, INPUT).unwrap();
     let source = litchi_ops::open(&path).unwrap();
     let changed = source
-        .set("/body/p[2]", props! {"text" => "saved"})
+        .set(
+            "/body/p[2]",
+            props! {litchi_ops::Key::wire("text") => "saved"},
+        )
         .unwrap();
     changed.save().unwrap();
     assert_eq!(
@@ -252,7 +295,10 @@ fn retained_native_source_policy_rejects_oversized_replacement() {
     )
     .unwrap();
     let error = source
-        .set("/body/p[1]", props! {"text" => "x".repeat(1024)})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "x".repeat(1024)},
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::LimitExceeded);
     assert!(matches!(error.leaf(), Source::RtfEdit(_)), "{error:?}");
@@ -263,7 +309,7 @@ fn retained_native_source_policy_rejects_oversized_replacement() {
 fn snapshot_admission_matches_reported_retained_charge() {
     let source = file();
     let commit = source
-        .edit(|edit| edit.set("/body/p[1]", props! {"text" => "x"}))
+        .edit(|edit| edit.set("/body/p[1]", props! {litchi_ops::Key::wire("text") => "x"}))
         .unwrap();
     let weight = commit.diagnostics().snapshot_bytes();
     assert!(weight > source.to_bytes().unwrap().len() + commit.file().to_bytes().unwrap().len());
@@ -275,7 +321,7 @@ fn snapshot_admission_matches_reported_retained_charge() {
             .unwrap();
         let result = source.edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.set("/body/p[1]", props! {"text" => "x"}),
+            |edit| edit.set("/body/p[1]", props! {litchi_ops::Key::wire("text") => "x"}),
         );
         assert_eq!(result.is_ok(), expected);
     }
@@ -285,13 +331,27 @@ fn snapshot_admission_matches_reported_retained_charge() {
 fn restoring_text_does_not_hide_changes_to_the_native_artifact() {
     let source = open_bytes(br"{\rtf1\ansi ABC}".as_slice()).unwrap();
     let first = source
-        .set("/body/p[1]", props! {"text" => "temporary"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "temporary"},
+        )
         .unwrap();
-    let expected = first.set("/body/p[1]", props! {"text" => "ABC"}).unwrap();
+    let expected = first
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "ABC"},
+        )
+        .unwrap();
     let commit = source
         .edit(|edit| {
-            edit.set("/body/p[1]", props! {"text" => "temporary"})?;
-            edit.set("/body/p[1]", props! {"text" => "ABC"})
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "temporary"},
+            )?;
+            edit.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "ABC"},
+            )
         })
         .unwrap();
     assert_eq!(
@@ -325,7 +385,10 @@ fn mixed_formatting_refusal_keeps_exact_input_and_native_cause() {
     let input = br"{\rtf1\ansi A{\b B}C}";
     let source = open_bytes(input.as_slice()).unwrap();
     let error = source
-        .set("/body/p[1]", props! {"text" => "replacement"})
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "replacement"},
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert!(matches!(error.leaf(), Source::RtfEdit(_)));
@@ -350,9 +413,9 @@ fn capabilities_publish_text_writes_and_structural_gaps() {
     }
     assert!(
         capabilities
-            .element("p")
+            .element_named("p")
             .unwrap()
-            .property("text")
+            .property(litchi_ops::Key::wire("text"))
             .unwrap()
             .set()
     );
@@ -363,7 +426,10 @@ fn empty_paragraph_insertions_preserve_leading_spaces_and_signs() {
     for replacement in [" leading", "-12", "123", "\t tab", ""] {
         let source = file();
         let changed = source
-            .set("/body/p[2]", props! {"text" => replacement})
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("text") => replacement},
+            )
             .unwrap();
         assert_eq!(text(&changed, "/body/p[2]"), replacement);
         assert_eq!(text(&changed, "/body/p[1]"), "First\nsecond");

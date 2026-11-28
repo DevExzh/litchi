@@ -63,14 +63,35 @@ set ``LITCHI_MIRROR_VERBOSE=1`` to print the replayed cells per verb.
 from __future__ import annotations
 
 import collections
+import concurrent.futures
+import functools
 import json
 import os
 import re
 import sys
 import tempfile
+import typing
 import unittest
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar, Union, cast
 
 from _support import L, TEST_DATA, rust_checklists
+from litchi_py import BatchMode, Commit, ElementKind, Edit, File, FileFormat, Path
+from litchi_py.types import BatchPropValue, CapabilityElement, SetItem
+from litchi_py.vocabulary import PropertyKey
+
+_T = TypeVar("_T")
+
+Row = Dict[str, str]
+#: Properties as the TSV records them: JSON values by property key.
+JsonProps = Dict[PropertyKey, BatchPropValue]
+PROPERTY_KEYS: frozenset[str] = frozenset(typing.get_args(PropertyKey))
+#: Keys the Rust checklist writes that the registry does not list, so they
+#: are not ``PropertyKey`` members: the docx ``level`` add takes the level
+#: index ``ilvl``, which the level element's registry entry lacks.
+#: ``test_unregistered_keys_are_still_unregistered`` drops an entry once the
+#: registry lists it.
+UNREGISTERED_KEYS: frozenset[str] = frozenset({"ilvl"})
 
 
 #: ``PNG`` of crud_matrix.rs; the TSV abbreviates it to ``<PNG>``.
@@ -79,44 +100,58 @@ PNG = (
     "EEN8afAAAAAElFTkSuQmCC"
 )
 
+class AddStep(NamedTuple):
+    """A seed step that adds an element of ``kind`` under ``parent``."""
+
+    parent: str
+    kind: ElementKind
+    props: JsonProps
+
+
+class SetStep(NamedTuple):
+    """A seed step that sets ``props`` on ``path``."""
+
+    path: str
+    props: JsonProps
+
+
 #: ``SEEDS`` of crud_matrix.rs (keep in step): documents built from
-#: ``create()`` with the unified verbs, labelled ``seed``. Each step is
-#: ``("add", parent, type, props)`` or ``("set", path, props)``.
-SEEDS = {
+#: ``create()`` with the unified verbs, labelled ``seed``.
+SEEDS: Dict[str, List[Union[AddStep, SetStep]]] = {
     "docx": [
-        ("add", "/body", "paragraph", {"text": "One"}),
-        ("add", "/body", "paragraph", {"text": "Two"}),
+        AddStep("/body", ElementKind.Paragraph, {"text": "One"}),
+        AddStep("/body", ElementKind.Paragraph, {"text": "Two"}),
     ],
     "pptx": [
-        ("add", "/", "slide", {"layout": "Blank"}),
-        ("add", "/", "slide", {"layout": "Blank"}),
-        ("add", "/slide[1]", "shape", {"text": "Box", "width": "1in", "height": "1in"}),
+        AddStep("/", ElementKind.Slide, {"layout": "Blank"}),
+        AddStep("/", ElementKind.Slide, {"layout": "Blank"}),
+        AddStep("/slide[1]", ElementKind.Shape, {"text": "Box", "width": "1in", "height": "1in"}),
     ],
     "rtf": [
-        ("add", "/body", "paragraph", {"text": "One"}),
-        ("add", "/body", "paragraph", {"text": "Two"}),
+        AddStep("/body", ElementKind.Paragraph, {"text": "One"}),
+        AddStep("/body", ElementKind.Paragraph, {"text": "Two"}),
     ],
-    "ods": [("set", "/Sheet1/A1:B2", {"merge": "true"})],
+    "ods": [SetStep("/Sheet1/A1:B2", {"merge": "true"})],
     # Keep in step with crud_matrix.rs: Pages needs a named, non-empty second
     # section so section-removal and paragraph rows exercise the same seed.
     "pages": [
-        ("add", "/body", "paragraph", {"text": "Intro"}),
-        ("add", "/", "section", {"name": "Appendix"}),
-        ("set", "/section[2]", {"text": "Tail"}),
+        AddStep("/body", ElementKind.Paragraph, {"text": "Intro"}),
+        AddStep("/", ElementKind.Section, {"name": "Appendix"}),
+        SetStep("/section[2]", {"text": "Tail"}),
     ],
     # Character properties are written on runs of text boxes.
-    "keynote": [("add", "/slide[1]", "shape", {"text": "Box\nSecond"})],
+    "keynote": [AddStep("/slide[1]", ElementKind.Shape, {"text": "Box\nSecond"})],
 }
 
 #: ``Spec.extension`` of crud_matrix.rs where it differs from the format name.
-EXTENSIONS = {"keynote": "key"}
+EXTENSIONS: Dict[str, str] = {"keynote": "key"}
 
 #: Verbs the capability cross-check compares, mapped to the per-element
 #: operation ``element_claim`` (crud_matrix.rs) reads; ``None`` means the
 #: verb applies to every element without a gap. ``move`` and ``swap`` are
 #: format verbs the report does not declare per element, so they cannot be
 #: mapped and are not compared.
-CLAIM_OPERATION = {
+CLAIM_OPERATION: Dict[str, Optional[str]] = {
     "get": "get", "find": "get", "view": "get", "query": "query",
     "set": "set", "edit": "set", "batch": "set",
     "add": "add", "remove": "remove", "create": None, "save": None,
@@ -130,25 +165,24 @@ PAIR_RE = re.compile(r"^ok `([^`]+)` (\S+) (\S+)$")
 ONE_RE = re.compile(r"^ok `([^`]+)` (.+)$")
 
 
-def load_rows():
+def load_rows() -> List[Row]:
     lines = rust_checklists("crud_matrix")["crud-checklist.tsv"].splitlines()
     header = lines[0].split("\t")
     return [dict(zip(header, line.split("\t"))) for line in lines[1:] if line]
 
 
-def fmt_name(file) -> str:
-    return str(file.format).lower() if file.format is not None else "none"
+def fmt_name(file: File) -> str:
+    return file.format.value if file.format is not None else "none"
 
 
 def describe(error: BaseException) -> str:
-    code = getattr(error, "code", None)
     head = f"{type(error).__name__}"
-    if code:
-        head += f"[{code}]"
+    if isinstance(error, L.LitchiError):
+        head += f"[{error.code.value}]"
     return f"{head}: {str(error)[:200]}"
 
 
-def guarded(fn):
+def guarded(fn: Callable[[], _T]) -> Tuple[Optional[_T], Optional[BaseException]]:
     """``(value, None)`` or ``(None, error)``; panics (BaseException) count too."""
     try:
         return fn(), None
@@ -158,51 +192,95 @@ def guarded(fn):
         return None, error
 
 
-def republish(file):
+def republish(file: File) -> File:
     return L.open_bytes(file.to_bytes())
 
 
-def props_of(text: str) -> dict:
-    props = json.loads(text)
-    return {key: (PNG if value == "<PNG>" else value) for key, value in props.items()}
+def prop_value(value: object) -> BatchPropValue:
+    """A JSON property value of the TSV, checked."""
+    name = type(value).__name__
+    if value == "<PNG>":
+        return PNG
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, list):
+        items = cast(List[object], value)
+        texts = [item for item in items if isinstance(item, str)]
+        if len(texts) == len(items):
+            return texts
+    raise AssertionError(f"the TSV holds a property value of type {name}")
+
+
+def props_of(text: str) -> JsonProps:
+    loaded: object = json.loads(text)
+    if not isinstance(loaded, dict):
+        raise AssertionError(f"the TSV's props are no object: {text!r}")
+    props: JsonProps = {}
+    for key, value in cast(Dict[str, object], loaded).items():
+        if key not in PROPERTY_KEYS and key not in UNREGISTERED_KEYS:
+            raise AssertionError(f"the TSV names {key!r}, which no registry element has")
+        props[cast(PropertyKey, key)] = prop_value(value)
+    return props
+
+
+def set_in(path: str, props: JsonProps) -> Callable[[Edit], None]:
+    """An edit callable that sets ``props`` on ``path``."""
+
+    def edit(tx: Edit) -> None:
+        tx.set(path, props)
+
+    return edit
+
+
+@dataclass(frozen=True)
+class AddEvidence:
+    """An add cell's evidence."""
+
+    path: str
+    base: str
+    parent: str
+    props: JsonProps
+    start: bool
 
 
 class Checklist:
     """The TSV, indexed, and the fixtures its evidence names (cached)."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.rows = load_rows()
-        self.cells = {(r["format"], r["element"], r["verb"]): r for r in self.rows}
+        self.cells: Dict[Tuple[str, str, str], Row] = {
+            (r["format"], r["element"], r["verb"]): r for r in self.rows
+        }
         self.formats = list(dict.fromkeys(r["format"] for r in self.rows))
-        self._fixtures: dict = {}
+        self._fixtures: Dict[Tuple[str, str], File] = {}
 
-    def fixture(self, fmt: str, label: str):
+    def fixture(self, fmt: str, label: str) -> File:
         key = (fmt, label)
         if key not in self._fixtures:
             self._fixtures[key] = self._build(fmt, label)
         return self._fixtures[key]
 
-    def _build(self, fmt: str, label: str):
+    def _build(self, fmt: str, label: str) -> File:
         if label == "create()":
-            return L.create(fmt)
+            return L.create(FileFormat(fmt))
         if label == "seed":
             file = self.fixture(fmt, "create()")
             for step in SEEDS[fmt]:
-                if step[0] == "add":
-                    file, _ = file.add(step[1], step[2], step[3])
+                if isinstance(step, AddStep):
+                    file, _ = file.add_dynamic(step.parent, step.kind, step.props)
                 else:
-                    file = file.set(step[1], step[2])
+                    file = file.set(step.path, step.props)
             return file
         if " + add " in label:
             base, element = label.rsplit(" + add ", 1)
             add = self.add_evidence(fmt, element)
-            if add is None or add["base"] != base:
+            if add is None or add.base != base:
                 raise AssertionError(f"chain {label!r}: no add cell for {element} on {base!r}")
             added = self.replay_add(fmt, element, add)
             # crud_matrix.rs: a second, identical add, kept when it succeeds
             # and republishes.
             twice, error = guarded(lambda: self._add(added, element, add))
-            if error is None and guarded(lambda: republish(twice[0]))[1] is None:
+            if twice is not None and error is None and guarded(lambda: republish(twice[0]))[1] is None:
                 return twice[0]
             return added
         path = TEST_DATA / label
@@ -212,60 +290,59 @@ class Checklist:
             raise AssertionError(f"{label} opened as {file.format}")
         return file
 
-    def add_evidence(self, fmt: str, element: str):
+    def add_evidence(self, fmt: str, element: str) -> Optional[AddEvidence]:
         row = self.cells.get((fmt, element, "add"))
         if row is None:
             return None
         match = ADD_RE.match(row["observed"])
         if match is None:
             return None
-        return {
-            "path": match.group(1),
-            "base": match.group(2),
-            "parent": match.group(3),
-            "props": props_of(match.group(4)),
-            "start": bool(match.group(5)),
-        }
+        return AddEvidence(
+            path=match.group(1),
+            base=match.group(2),
+            parent=match.group(3),
+            props=props_of(match.group(4)),
+            start=bool(match.group(5)),
+        )
 
     @staticmethod
-    def _add(file, element, add):
-        if add["start"]:
-            return file.add(add["parent"], element, add["props"], index=0)
-        return file.add(add["parent"], element, add["props"])
+    def _add(file: File, element: str, add: AddEvidence) -> Tuple[File, Path]:
+        return file.add_dynamic(
+            add.parent, ElementKind(element), add.props, index=0 if add.start else None
+        )
 
-    def replay_add(self, fmt: str, element: str, add):
+    def replay_add(self, fmt: str, element: str, add: AddEvidence) -> File:
         """The add cell's result, checked against its recorded path."""
-        base = self.fixture(fmt, add["base"])
+        base = self.fixture(fmt, add.base)
         file, path = self._add(base, element, add)
-        if path != add["path"]:
-            raise AssertionError(f"add returned {path}, Rust recorded {add['path']}")
+        if str(path) != add.path:
+            raise AssertionError(f"add returned {path}, Rust recorded {add.path}")
         republish(file)
         return file
 
 
-_CHECKLIST = None
-
-
+@functools.cache
 def checklist() -> Checklist:
-    global _CHECKLIST
-    if _CHECKLIST is None:
-        _CHECKLIST = Checklist()
-    return _CHECKLIST
+    """The checklist, read once per run."""
+    return Checklist()
 
 
 class CrudMirrorTest(unittest.TestCase):
     """Every ``ok`` cell of the TSV replays through litchi_py."""
 
-    def test_replay_ok_cells(self):
-        cl = checklist()
-        failures: list = []
-        counts: collections.Counter = collections.Counter()
-        formats_seen: set = set()
+    def test_unregistered_keys_are_still_unregistered(self) -> None:
+        self.assertEqual(UNREGISTERED_KEYS & PROPERTY_KEYS, frozenset())
 
-        def fail(row, reason):
+    def test_replay_ok_cells(self) -> None:
+        cl = checklist()
+        failures: List[str] = []
+        counts: collections.Counter[str] = collections.Counter()
+        formats_seen: Set[str] = set()
+
+        def fail(row: Row, reason: str) -> None:
             failures.append(f"{row['format']} {row['element']} {row['verb']}: {reason}")
 
-        def run(row, fn):
+        def run(row: Row, fn: Callable[[], object]) -> None:
             _, error = guarded(fn)
             if error is not None:
                 fail(row, describe(error))
@@ -286,7 +363,7 @@ class CrudMirrorTest(unittest.TestCase):
                     continue
                 label, path = match.group(2), match.group(3)
 
-                def read(label=label, path=path, verb=verb, fmt=fmt):
+                def read(label: str = label, path: str = path, verb: str = verb, fmt: str = fmt) -> None:
                     file = cl.fixture(fmt, label)
                     if verb == "get":
                         file.get(path)
@@ -300,10 +377,13 @@ class CrudMirrorTest(unittest.TestCase):
 
                 run(row, read)
             elif verb == "query":
-                match = QUERY_RE.match(obs)
-                label = match.group(1)
+                found = QUERY_RE.match(obs)
+                if not found:
+                    fail(row, f"unparsed evidence {obs!r}")
+                    continue
+                label = found.group(1)
 
-                def query(label=label, fmt=fmt, element=element):
+                def query(label: str = label, fmt: str = fmt, element: str = element) -> None:
                     if not cl.fixture(fmt, label).query(element, limit=3):
                         raise AssertionError(f"query({element}) matched nothing in {label}")
 
@@ -316,15 +396,21 @@ class CrudMirrorTest(unittest.TestCase):
                     continue
                 label, path, props = match.group(1), match.group(2), props_of(match.group(3))
 
-                def write(label=label, path=path, props=props, verb=verb, fmt=fmt):
+                def write(
+                    label: str = label,
+                    path: str = path,
+                    props: JsonProps = props,
+                    verb: str = verb,
+                    fmt: str = fmt,
+                ) -> None:
                     file = cl.fixture(fmt, label)
                     if verb == "set":
                         result = file.set(path, props)
                     elif verb == "edit":
-                        result = file.edit(lambda tx: tx.set(path, props)).file
+                        result = file.edit(set_in(path, props)).file
                     else:
-                        item = {"command": "set", "path": path, "props": props}
-                        result = file.batch([item], mode="atomic").file
+                        item: SetItem = {"command": "set", "path": path, "props": props}
+                        result = file.batch([item], mode=BatchMode.Atomic).file
                     republish(result)
 
                 run(row, write)
@@ -333,20 +419,28 @@ class CrudMirrorTest(unittest.TestCase):
                 if add is None:
                     fail(row, f"unparsed evidence {obs!r}")
                     continue
-                run(row, lambda fmt=fmt, element=element, add=add: cl.replay_add(fmt, element, add))
+                def added(fmt: str = fmt, element: str = element, add: AddEvidence = add) -> None:
+                    cl.replay_add(fmt, element, add)
+
+                run(row, added)
             elif verb == "remove":
-                match = ONE_RE.match(obs)
-                label, path = match.group(1), match.group(2)
-                run(row, lambda label=label, path=path, fmt=fmt: republish(
-                    cl.fixture(fmt, label).remove(path)))
-            elif verb in ("move", "swap"):
-                match = PAIR_RE.match(obs)
-                if not match:
+                one = ONE_RE.match(obs)
+                if not one:
                     fail(row, f"unparsed evidence {obs!r}")
                     continue
-                label, a, b = match.groups()
+                label, path = one.group(1), one.group(2)
+                def removed(label: str = label, path: str = path, fmt: str = fmt) -> None:
+                    republish(cl.fixture(fmt, label).remove(path))
 
-                def pair(label=label, a=a, b=b, verb=verb, fmt=fmt):
+                run(row, removed)
+            elif verb in ("move", "swap"):
+                paired = PAIR_RE.match(obs)
+                if not paired:
+                    fail(row, f"unparsed evidence {obs!r}")
+                    continue
+                label, a, b = paired.group(1), paired.group(2), paired.group(3)
+
+                def pair(label: str = label, a: str = a, b: str = b, verb: str = verb, fmt: str = fmt) -> None:
                     file = cl.fixture(fmt, label)
                     if verb == "move":
                         result = file.move(a, after=b)
@@ -384,14 +478,15 @@ class CrudMirrorTest(unittest.TestCase):
             create_ok = any(r["verb"] == "create" and r["observed"] == "ok format" for r in rows)
             save_ok = any(r["verb"] == "save" and r["observed"] == "ok format" for r in rows)
             row = {"format": fmt, "element": "*", "verb": "create"}
-            created, error = guarded(lambda: L.create(fmt))
+            created, error = guarded(lambda: L.create(FileFormat(fmt)))
             if create_ok:
-                if error is not None:
-                    fail(row, describe(error))
+                if created is None or error is not None:
+                    fail(row, describe(error) if error is not None else "no File")
                 else:
-                    reopened, error = guarded(lambda: republish(created))
-                    if error is not None:
-                        fail(row, describe(error))
+                    made = created
+                    reopened, error = guarded(lambda: republish(made))
+                    if reopened is None or error is not None:
+                        fail(row, describe(error) if error is not None else "no File")
                     elif fmt_name(reopened) != fmt:
                         fail(row, f"reopened as {reopened.format}")
                     else:
@@ -407,18 +502,21 @@ class CrudMirrorTest(unittest.TestCase):
             base = created
             if base is None:
                 # crud_matrix.rs saves the first pinned fixture instead.
-                label = next(
-                    (GET_RE.match(r["observed"]).group(2) for r in rows
-                     if r["verb"] == "get" and GET_RE.match(r["observed"])
-                     and "/" in GET_RE.match(r["observed"]).group(2)),
-                    None,
-                )
+                labels = [
+                    found.group(2)
+                    for found in (GET_RE.match(r["observed"]) for r in rows if r["verb"] == "get")
+                    if found and "/" in found.group(2)
+                ]
+                if not labels:
+                    fail(row, "no pinned fixture to save")
+                    continue
+                label = labels[0]
                 base, error = guarded(lambda: cl.fixture(fmt, label))
-                if error is not None:
-                    fail(row, f"no base to save: {describe(error)}")
+                if base is None or error is not None:
+                    fail(row, f"no base to save: {describe(error) if error else 'no File'}")
                     continue
 
-            def save(base=base, fmt=fmt):
+            def save(base: File = base, fmt: str = fmt) -> None:
                 with tempfile.TemporaryDirectory() as directory:
                     path = os.path.join(directory, f"saved.{EXTENSIONS.get(fmt, fmt)}")
                     base.save_as(path)
@@ -446,7 +544,7 @@ class CrudMirrorTest(unittest.TestCase):
         # Every format has at least one replayed cell.
         self.assertEqual(sorted(formats_seen), sorted(cl.formats))
 
-    def test_capabilities_agree_with_claims(self):
+    def test_capabilities_agree_with_claims(self) -> None:
         """The TSV's ``supported`` claims equal the Python capability report.
 
         Mirrors ``element_claim``: a verb the format refuses, or an element
@@ -454,18 +552,26 @@ class CrudMirrorTest(unittest.TestCase):
         operation decides (``CLAIM_OPERATION``). move/swap are not compared.
         """
         cl = checklist()
-        failures: list = []
+        failures: List[str] = []
         for fmt in cl.formats:
             try:
-                file = L.create(fmt)
+                file = L.create(FileFormat(fmt))
             except L.LitchiError:
                 label = next(
-                    GET_RE.match(r["observed"]).group(2) for r in cl.rows
-                    if r["format"] == fmt and r["verb"] == "get" and GET_RE.match(r["observed"])
+                    found.group(2)
+                    for found in (
+                        GET_RE.match(r["observed"])
+                        for r in cl.rows
+                        if r["format"] == fmt and r["verb"] == "get"
+                    )
+                    if found
                 )
                 file = cl.fixture(fmt, label)
             caps = file.capabilities()
-            elements = {element["element"]: element for element in caps["elements"]}
+            supported_verbs = {verb for verb, support in caps["verbs"].items() if support["supported"]}
+            elements: Dict[str, CapabilityElement] = {
+                element["element"]: element for element in caps["elements"]
+            }
             tsv_elements = list(dict.fromkeys(
                 r["element"] for r in cl.rows if r["format"] == fmt))
             if list(elements) != tsv_elements:
@@ -476,9 +582,12 @@ class CrudMirrorTest(unittest.TestCase):
                     continue
                 element = elements[name]
                 operation = CLAIM_OPERATION[verb]
-                supported = caps["verbs"].get(verb, {}).get("supported", False) and \
-                    "gap" not in element and \
-                    (operation is None or bool(element["operations"].get(operation)))
+                operations: Mapping[str, object] = element["operations"]
+                supported = (
+                    verb in supported_verbs
+                    and "gap" not in element
+                    and (operation is None or bool(operations.get(operation)))
+                )
                 claimed = row["claim"] == "supported"
                 if supported != claimed:
                     failures.append(
@@ -488,7 +597,7 @@ class CrudMirrorTest(unittest.TestCase):
             self.fail(f"{len(failures)} claim mismatches:\n" + "\n".join(failures))
 
 
-def load_adr_rows():
+def load_adr_rows() -> List[Row]:
     lines = rust_checklists("crud_matrix")["crud-transactions.tsv"].splitlines()
     header = lines[0].split("\t")
     return [dict(zip(header, line.split("\t"))) for line in lines[1:] if line]
@@ -497,11 +606,11 @@ def load_adr_rows():
 class TransactionRowMirrorTest(unittest.TestCase):
     """The transaction rows of ``crud-transactions.tsv`` replay through litchi_py."""
 
-    def test_replay_adr_rows(self):
+    def test_replay_adr_rows(self) -> None:
         cl = checklist()
         rows = load_adr_rows()
-        failures: list = []
-        counts: collections.Counter = collections.Counter()
+        failures: List[str] = []
+        counts: collections.Counter[str] = collections.Counter()
         self.assertEqual(
             sorted({row["format"] for row in rows}), sorted(cl.formats),
             "every checklist format has its transaction rows")
@@ -512,12 +621,13 @@ class TransactionRowMirrorTest(unittest.TestCase):
                 if row["status"] != "n/a":
                     failures.append(f"{fmt} {kind}: status {row['status']}")
                 continue
-            replay = {
+            replays: Dict[str, Callable[[Checklist, Row], None]] = {
                 "atomic failure": self._atomic,
                 "patch inverse": self._inverse,
                 "composition": self._compose,
-            }[kind]
-            _, error = guarded(lambda replay=replay, row=row: replay(cl, row))
+            }
+            replay = replays[kind]
+            _, error = guarded(functools.partial(replay, cl, row))
             if error is not None:
                 failures.append(f"{fmt} {kind}: {describe(error)}")
             else:
@@ -528,7 +638,7 @@ class TransactionRowMirrorTest(unittest.TestCase):
             self.fail(f"{len(failures)} transaction-row mismatches:\n" + "\n".join(failures))
 
     @staticmethod
-    def _atomic(cl, row):
+    def _atomic(cl: Checklist, row: Row) -> None:
         fmt = row["format"]
         extension = EXTENSIONS.get(fmt, fmt)
         file = cl.fixture(fmt, row["fixture"])
@@ -540,16 +650,16 @@ class TransactionRowMirrorTest(unittest.TestCase):
                 handle.write(before)
             origin = L.open(source)
             try:
-                items = [
+                items: List[SetItem] = [
                     {"command": "set", "path": row["path"], "props": props},
                     {"command": "set", "path": row["path2"], "props": props},
                 ]
                 try:
-                    origin.batch(items, mode="atomic")
+                    origin.batch(items, mode=BatchMode.Atomic)
                 except L.LitchiError as error:
-                    if error.code != row["code"] or error.item != 1:
+                    if error.code.value != row["code"] or error.item != 1:
                         raise AssertionError(
-                            f"refused {error.code} at item {error.item}, Rust recorded "
+                            f"refused {error.code.value} at item {error.item}, Rust recorded "
                             f"{row['code']} at item 1") from error
                 else:
                     raise AssertionError("the batch with a failing item 1 succeeded")
@@ -583,11 +693,11 @@ class TransactionRowMirrorTest(unittest.TestCase):
                 origin.close()
 
     @staticmethod
-    def _inverse(cl, row):
+    def _inverse(cl: Checklist, row: Row) -> None:
         file = cl.fixture(row["format"], row["fixture"])
         before = file.to_bytes()
         props = props_of(row["props"])
-        commit = file.edit(lambda tx: tx.set(row["path"], props))
+        commit = file.edit(set_in(row["path"], props))
         after = commit.file.to_bytes()
         if not commit.changed or after == before:
             raise AssertionError("the edit changed nothing")
@@ -609,9 +719,9 @@ class TransactionRowMirrorTest(unittest.TestCase):
         try:
             patch.apply(commit.file)
         except L.LitchiError as error:
-            if error.code != row["code"]:
+            if error.code.value != row["code"]:
                 raise AssertionError(
-                    f"the patch on its own result refused {error.code}, Rust recorded "
+                    f"the patch on its own result refused {error.code.value}, Rust recorded "
                     f"{row['code']}") from error
         else:
             raise AssertionError("the patch applied to its own result")
@@ -622,7 +732,7 @@ class TransactionRowMirrorTest(unittest.TestCase):
                 raise AssertionError("a byte-identical copy took the patch to other bytes")
         except L.LitchiError as error:
             raise AssertionError(
-                f"a byte-identical reopened copy refused {error.code}; Rust: {row['note']}"
+                f"a byte-identical reopened copy refused {error.code.value}; Rust: {row['note']}"
             ) from error
         finally:
             foreign.close()
@@ -630,33 +740,37 @@ class TransactionRowMirrorTest(unittest.TestCase):
             raise AssertionError(f"Rust did not record content-checked replay: {row['note']}")
 
     @staticmethod
-    def _compose(cl, row):
-        import concurrent.futures
-
+    def _compose(cl: Checklist, row: Row) -> None:
         file = cl.fixture(row["format"], row["fixture"])
         a, b = (row["path"], props_of(row["props"])), (row["path2"], props_of(row["props2"]))
+
+        def apply(edit: Tuple[str, JsonProps]) -> Commit[None]:
+            return file.edit(set_in(*edit))
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            commits = list(pool.map(
-                lambda edit: file.edit(lambda tx: tx.set(edit[0], edit[1])), [a, b]))
+            commits = list(pool.map(apply, [a, b]))
         first, second = commits[0].file, commits[1].file
         ab, ba = first.set(*b), second.set(*a)
         # Neither edit can be silently dropped: each patch refuses the
         # other's result, with the codes the Rust row records.
-        codes = []
+        codes: List[str] = []
         for commit, other in ((commits[0], second), (commits[1], first)):
+            patch = commit.patch
+            if patch is None:
+                raise AssertionError("an edit has no patch")
             try:
-                commit.patch.apply(other)
+                patch.apply(other)
             except L.LitchiError as error:
-                codes.append(error.code)
+                codes.append(error.code.value)
             else:
                 raise AssertionError("a patch applied to the other edit's result")
         if "/".join(codes) != row["code"]:
             raise AssertionError(f"stale patches refused {'/'.join(codes)}, Rust {row['code']}")
 
-        def value(target, edit):
+        def value(target: File, edit: Tuple[str, JsonProps]) -> Tuple[object, Optional[str]]:
             view = target.get(edit[0], 0)
             key = next(iter(edit[1]))
-            return view.get("format", {}).get(key), view.get("text")
+            return view["format"].get(key), view.get("text")
 
         want = (value(first, a), value(second, b))
         for order, composed in (("a then b", ab), ("b then a", ba)):

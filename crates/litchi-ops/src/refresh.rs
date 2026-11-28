@@ -17,7 +17,7 @@
 //! use litchi_ops::{NewNode, create};
 //!
 //! let file = create(FileFormat::Docx)?
-//!     .add("/body", NewNode::new("paragraph").prop("text", "Report"))?
+//!     .add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "Report"))?
 //!     .file;
 //! // Nothing to refresh: the file comes back unchanged.
 //! let commit = file.refresh(&Options::new().clock(Clock::parse("2026-10-14T09:30:00")?))?;

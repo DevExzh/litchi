@@ -7,12 +7,12 @@
 //! rejected.
 
 use super::row::{
-    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource,
-    HorizontalBackgroundPosition, Opacity, Repeat, VerticalBackgroundPosition,
+    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource, Opacity, Repeat,
 };
 use super::table::{Shadow, WritingMode};
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{BorderSpec, LengthUnit, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -54,8 +54,21 @@ fn safe(x: &str, name: &str, empty: bool) -> Result<()> {
 }
 
 /// A positive or non-negative ODF physical length used by cell paddings and border widths.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+#[derive(Debug, Clone)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Length {}
+
 impl Length {
     pub fn positive(x: impl Into<String>) -> Result<Self> {
         Self::new(x.into(), false)
@@ -67,47 +80,64 @@ impl Length {
         if x.len() > MAX_VALUE {
             return Err(bad("table-cell length is too large"));
         }
-        let Some(number) = ["cm", "mm", "in", "pt", "pc", "px"]
-            .iter()
-            .find_map(|unit| x.strip_suffix(unit))
-        else {
-            return Err(bad("table-cell length must use an ODF physical unit"));
-        };
-        if number.starts_with(['+', '-']) {
-            return Err(bad("table-cell length cannot be signed"));
-        }
-        let mut parts = number.split('.');
-        let whole = parts.next().unwrap_or_default();
-        let fraction = parts.next();
-        if parts.next().is_some()
-            || whole.is_empty()
-            || !whole.bytes().all(|c| c.is_ascii_digit())
-            || fraction
-                .is_some_and(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()))
-        {
-            return Err(bad("invalid table-cell length"));
-        }
-        if !zero && !number.bytes().any(|c| c.is_ascii_digit() && c != b'0') {
+        let parsed =
+            parse_length(&x).map_err(|_| bad("table-cell length must use an ODF physical unit"))?;
+        if parsed.value() < 0.0 || (!zero && parsed.value() <= 0.0) {
             return Err(bad("table-cell length must be positive"));
         }
-        Ok(Self(x))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The numeric magnitude of this cell length.
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    /// The physical unit used by this cell length.
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 
 /// An `fo:border*` or `style:diagonal-*` border description.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Border(String);
+#[derive(Debug, Clone)]
+pub struct Border {
+    spec: BorderSpec,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Border {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Border {}
+
 impl Border {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         safe(&x, "table-cell border", false)?;
-        Ok(Self(x))
+        let spec = x.parse().map_err(|_| bad("invalid table-cell border"))?;
+        Ok(Self {
+            spec,
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// Parsed border components. Unknown producer values remain in the spec.
+    #[must_use]
+    pub fn spec(&self) -> &BorderSpec {
+        &self.spec
     }
 }
 
@@ -211,17 +241,24 @@ impl Direction {
 
 /// `style:glyph-orientation-vertical`: `auto` or a zero angle in any unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GlyphOrientation(String);
+pub enum GlyphOrientation {
+    Auto,
+    Zero(Box<str>),
+}
 impl GlyphOrientation {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         match x.as_str() {
-            "auto" | "0" | "0deg" | "0rad" | "0grad" => Ok(Self(x)),
+            "auto" => Ok(Self::Auto),
+            "0" | "0deg" | "0rad" | "0grad" => Ok(Self::Zero(x.into())),
             _ => Err(bad("invalid style:glyph-orientation-vertical")),
         }
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Auto => "auto",
+            Self::Zero(value) => value,
+        }
     }
 }
 
@@ -819,32 +856,7 @@ fn cell_properties(
     Ok(value)
 }
 fn position(x: &str) -> Result<BackgroundPosition> {
-    let words: Vec<_> = x.split_ascii_whitespace().collect();
-    let horizontal = |x| match x {
-        "left" => Some(HorizontalBackgroundPosition::Left),
-        "center" => Some(HorizontalBackgroundPosition::Center),
-        "right" => Some(HorizontalBackgroundPosition::Right),
-        _ => None,
-    };
-    let vertical = |x| match x {
-        "top" => Some(VerticalBackgroundPosition::Top),
-        "center" => Some(VerticalBackgroundPosition::Center),
-        "bottom" => Some(VerticalBackgroundPosition::Bottom),
-        _ => None,
-    };
-    match words.as_slice() {
-        ["left"] => Ok(BackgroundPosition::Left),
-        ["center"] => Ok(BackgroundPosition::Center),
-        ["right"] => Ok(BackgroundPosition::Right),
-        ["top"] => Ok(BackgroundPosition::Top),
-        ["bottom"] => Ok(BackgroundPosition::Bottom),
-        [a, b] => horizontal(a)
-            .zip(vertical(b))
-            .or_else(|| horizontal(b).zip(vertical(a)))
-            .map(|(h, v)| BackgroundPosition::Pair(h, v))
-            .ok_or_else(|| bad("invalid background position")),
-        _ => Err(bad("invalid background position")),
-    }
+    x.parse().map_err(|_| bad("invalid background position"))
 }
 struct ParsedImage {
     image: BackgroundImage,

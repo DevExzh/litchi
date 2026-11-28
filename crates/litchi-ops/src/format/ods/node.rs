@@ -280,7 +280,7 @@ impl<'f> Node<'f> {
     /// The OfficeCLI type of the node.
     #[must_use]
     pub fn kind(&self) -> &'static str {
-        super::spec::SPEC.elements[self.element() as usize].name
+        super::spec::SPEC.elements[self.element() as usize].name()
     }
 
     /// The name of the node's worksheet; `None` for the workbook and named
@@ -681,8 +681,8 @@ pub(super) fn raw_value(cell: &Cell) -> Value<'_> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        super::spec::SPEC.elements[self.element() as usize].element
     }
 
     fn file_format(&self) -> litchi_core::FileFormat {

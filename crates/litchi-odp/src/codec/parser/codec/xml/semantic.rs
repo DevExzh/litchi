@@ -12,6 +12,15 @@ use super::super::{
 };
 use super::validation::ElementAttrs;
 
+fn preserve_wire(value: &str) -> Result<Box<str>> {
+    if value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err(Error::InvalidFormat(
+            "ODP wire value exceeds its lexical limit".into(),
+        ));
+    }
+    Ok(value.into())
+}
+
 impl Parser {
     pub(super) fn classify(namespace: NsClass, local_name: &[u8]) -> Element {
         match namespace {
@@ -401,26 +410,51 @@ impl Parser {
         transition: &mut Transition,
     ) -> Result<()> {
         let mut attributes = ElementAttrs::new(element);
-        transition.transition_type = attributes
-            .get(reader, PRESENTATION_NAMESPACE, b"transition-type")?
-            .map(|value| Type::parse(&value))
-            .transpose()?;
+        if let Some(value) = attributes.get(reader, PRESENTATION_NAMESPACE, b"transition-type")? {
+            match Type::parse(&value) {
+                Ok(parsed) => {
+                    transition.set_transition_type(Some(parsed));
+                },
+                Err(_) => {
+                    transition.transition_type = None;
+                    transition.transition_type_unknown = Some(preserve_wire(&value)?);
+                },
+            };
+        }
         transition.style = attributes
             .get(reader, PRESENTATION_NAMESPACE, b"transition-style")?
             .map(Style::new)
             .transpose()?;
-        transition.speed = attributes
-            .get(reader, PRESENTATION_NAMESPACE, b"transition-speed")?
-            .map(|value| Speed::parse(&value))
-            .transpose()?;
+        if let Some(value) = attributes.get(reader, PRESENTATION_NAMESPACE, b"transition-speed")? {
+            match Speed::parse(&value) {
+                Ok(parsed) => {
+                    transition.set_speed(Some(parsed));
+                },
+                Err(_) => {
+                    transition.speed = None;
+                    transition.speed_unknown = Some(preserve_wire(&value)?);
+                },
+            };
+        }
         transition.smil_type = attributes.get(reader, SMIL_NAMESPACE, b"type")?;
         transition.smil_subtype = attributes.get(reader, SMIL_NAMESPACE, b"subtype")?;
-        transition.direction = attributes
-            .get(reader, SMIL_NAMESPACE, b"direction")?
-            .map(|value| Direction::parse(&value))
-            .transpose()?;
-        transition.set_fade_color(attributes.get(reader, SMIL_NAMESPACE, b"fadeColor")?)?;
-        transition.set_duration(attributes.get(reader, PRESENTATION_NAMESPACE, b"duration")?)?;
+        if let Some(value) = attributes.get(reader, SMIL_NAMESPACE, b"direction")? {
+            match Direction::parse(&value) {
+                Ok(parsed) => {
+                    transition.set_direction(Some(parsed));
+                },
+                Err(_) => {
+                    transition.direction = None;
+                    transition.direction_unknown = Some(preserve_wire(&value)?);
+                },
+            };
+        }
+        transition.set_fade_color_wire(attributes.get(reader, SMIL_NAMESPACE, b"fadeColor")?)?;
+        transition.set_duration_wire(attributes.get(
+            reader,
+            PRESENTATION_NAMESPACE,
+            b"duration",
+        )?)?;
         Ok(())
     }
 

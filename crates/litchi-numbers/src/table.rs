@@ -48,6 +48,7 @@ pub mod topology;
 use crate::cell::Value;
 use crate::selector::TableSelector;
 
+pub use litchi_iwa_common::formula::FormulaCachedValue;
 pub use litchi_iwa_common::table::coordinate::{AddressError, Area, At, Error as CoordinateError};
 pub use litchi_iwa_common::table::model::{
     Cell, Dimensions, Error, Grid, GridBudget, GridIter, InsertError, InsertResult, Result, View,
@@ -133,6 +134,12 @@ impl Table {
     #[must_use]
     pub fn get(&self, position: At) -> Option<&Value> {
         self.0.get(position)
+    }
+
+    /// Borrows the typed display cache stored beside a formula, when present.
+    #[must_use]
+    pub fn formula_cache(&self, position: At) -> Option<&FormulaCachedValue> {
+        self.0.formula_cache(position)
     }
 
     /// Looks up a materialized value by a checked A1 selector.
@@ -301,6 +308,11 @@ impl Builder {
         value: Value,
     ) -> std::result::Result<(), InsertError<Value>> {
         self.0.set_a1(address, value)
+    }
+
+    /// Sets a typed display cache on an existing formula cell.
+    pub fn set_formula_cache(&mut self, position: At, cache: FormulaCachedValue) -> Result<()> {
+        self.0.set_formula_cache(position, cache)
     }
 
     /// Appends a cell for high-throughput archive ingestion.

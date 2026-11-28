@@ -11,6 +11,7 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 
@@ -36,9 +37,9 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 /// use litchi_ops::{BatchMode, props};
 ///
 /// let file = litchi_ops::create(FileFormat::Docx)?;
-/// let file = file.add("/body", litchi_ops::NewNode::new("paragraph"))?.file;
+/// let file = file.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph))?.file;
 /// let file = file
-///     .add("/body/p[1]", litchi_ops::NewNode::new("run").with_props(props! { "text" => "Hi", "bold" => true })?)?
+///     .add("/body/p[1]", litchi_ops::NewNode::new(litchi_ops::ElementKind::Run).with_props(props! { litchi_ops::keys::TEXT => "Hi", litchi_ops::keys::BOLD => true })?)?
 ///     .file;
 /// let dump = file.dump()?;
 /// assert!(dump.warnings().is_empty());
@@ -191,7 +192,7 @@ struct Out {
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
-    writable: Vec<(String, Option<Writable>)>,
+    writable: Vec<(ElementKind, Option<Writable>)>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -242,12 +243,12 @@ impl Out {
     fn props(
         &mut self,
         node: &Node<'_>,
-        element: &str,
+        element: ElementKind,
         command: Command,
         exclude: &[&str],
     ) -> Result<Props<'static>> {
         let mut props = Props::new();
-        let index = match self.writable.iter().position(|(kind, _)| kind == element) {
+        let index = match self.writable.iter().position(|(kind, _)| *kind == element) {
             Some(index) => index,
             None => {
                 let writable = self.capabilities.element(element).map(|element| Writable {
@@ -310,7 +311,7 @@ impl Out {
                     PropValue::Text(Cow::Owned(text))
                 },
             };
-            props.push(key, value);
+            props.push(crate::Key::wire(key), value);
         }
         for key in dropped {
             self.warnings.push(
@@ -322,7 +323,7 @@ impl Out {
                         node.positional_path()
                     ),
                 )
-                .with_property(key),
+                .with_property_wire(key),
             );
         }
         Ok(props)
@@ -361,7 +362,7 @@ impl Out {
                             node.positional_path()
                         ),
                     )
-                    .with_property(key.as_str().to_owned()),
+                    .with_property_wire(key.as_str().to_owned()),
                 );
             } else {
                 kept.push(key.clone(), value.clone());
@@ -375,7 +376,7 @@ impl Out {
     fn split(
         &mut self,
         node: &Node<'_>,
-        element: &str,
+        element: ElementKind,
         exclude: &[&str],
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
@@ -385,11 +386,11 @@ impl Out {
         // A read form dropped by both filters is reported once.
         let reported: Vec<Option<String>> = self.warnings[before..middle]
             .iter()
-            .map(|warning| warning.property().map(str::to_owned))
+            .map(|warning| warning.property_wire().map(str::to_owned))
             .collect();
         let mut index = middle;
         while index < self.warnings.len() {
-            let property = self.warnings[index].property().map(str::to_owned);
+            let property = self.warnings[index].property_wire().map(str::to_owned);
             if reported.contains(&property) {
                 self.warnings.remove(index);
             } else {
@@ -398,17 +399,17 @@ impl Out {
         }
         let mut rest = Props::new();
         for (key, value) in set.iter() {
-            if add.get(key.as_str()).is_none() {
+            if add.get(crate::Key::wire(key.as_str())).is_none() {
                 rest.push(key.clone(), value.clone());
             }
         }
         Ok((add, rest))
     }
 
-    fn add(&mut self, parent: &str, kind: &str, props: Props<'static>) {
+    fn add(&mut self, parent: &str, kind: ElementKind, props: Props<'static>) {
         let mut item = BatchItem::new("add");
         item.parent = Some(Cow::Owned(parent.to_owned()));
-        item.kind = Some(Cow::Owned(kind.to_owned()));
+        item.kind = Some(Cow::Borrowed(kind.as_str()));
         if !props.is_empty() {
             item.props = Some(props);
         }
@@ -471,7 +472,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Ok(body) => {
             let mut count = 0;
             for child in children(&body) {
-                if child?.kind() == "paragraph" {
+                if child?.kind() == ElementKind::Paragraph {
                     count += 1;
                 }
             }
@@ -482,7 +483,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     let mut doc = Doc {
         runs: out
             .capabilities
-            .element("run")
+            .element(ElementKind::Run)
             .is_some_and(|run| run.operations().add),
         existing,
         styles: Vec::new(),
@@ -490,10 +491,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         paragraph_defaults: Props::new(),
     };
     if !doc.paragraph_sets {
-        if let Ok(added) = blank.add("/body", crate::NewNode::new("paragraph")) {
+        if let Ok(added) = blank.add("/body", crate::NewNode::wire("paragraph")) {
             let probe = added.file.get(&added.path)?;
             let excluded = paragraph_excluded(out);
-            doc.paragraph_defaults = out.split(&probe, "paragraph", excluded)?.1;
+            doc.paragraph_defaults = out.split(&probe, ElementKind::Paragraph, excluded)?.1;
         }
     }
     if let Ok(node) = blank.get("/styles") {
@@ -504,13 +505,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
         let child = child?;
-        if child.kind() == "styles" {
+        if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
         }
     }
     for child in children(root) {
         let child = child?;
-        if child.kind() == "body" {
+        if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc)?;
         }
         // Other resources and stories (numbering, headers, notes,
@@ -526,33 +527,33 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
 fn styles(out: &mut Out, styles: &Node<'_>, defaults: &mut Vec<String>) -> Result<()> {
     let style_add = out
         .capabilities
-        .element("style")
+        .element(ElementKind::Style)
         .is_some_and(|style| style.operations().add);
     if !style_add {
         return Ok(());
     }
     for style in children(styles) {
         let style = style?;
-        if style.kind() != "style" {
+        if style.kind() != ElementKind::Style {
             continue;
         }
         let id = style_id(&style)?;
         if id.is_empty() {
             out.skip(&style);
         } else if !defaults.contains(&id) {
-            let mut props = out.props(&style, "style", Command::Add, &[])?;
-            if props.get("name").is_none() {
+            let mut props = out.props(&style, ElementKind::Style, Command::Add, &[])?;
+            if props.get(crate::Key::wire("name")).is_none() {
                 // `add` names an unnamed style after its id, right after it.
                 let mut named = Props::new();
                 for (key, value) in props.iter() {
                     named.push(key.clone(), value.clone());
                     if key.as_str() == "id" {
-                        named.push("name", id.clone());
+                        named.push(crate::Key::wire("name"), id.clone());
                     }
                 }
                 props = named;
             }
-            out.add("/styles", "style", props);
+            out.add("/styles", ElementKind::Style, props);
             defaults.push(id);
         }
     }
@@ -574,8 +575,8 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
     let has_id = out
         .capabilities
-        .element("paragraph")
-        .and_then(|paragraph| paragraph.property("styleId"))
+        .element(ElementKind::Paragraph)
+        .and_then(|paragraph| paragraph.property(crate::Key::wire("styleId")))
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
@@ -607,7 +608,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     for child in children(body) {
         let child = child?;
         match child.kind() {
-            "paragraph" => {
+            ElementKind::Paragraph => {
                 paragraphs += 1;
                 let paragraph_path = format!("{path}/p[{paragraphs}]");
                 paragraph(
@@ -619,12 +620,12 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                     doc,
                 )?;
             },
-            "table" => {
+            ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
             },
             // Every created document has its final section already.
-            "section" => {},
+            ElementKind::Section => {},
             _ => out.skip(&child),
         }
     }
@@ -655,7 +656,7 @@ fn paragraph(
                 node.kind(),
                 node.positional_path()
             ),
-        ).with_property("numId"));
+        ).with_property_wire("numId"));
     }
     let text = if doc.runs {
         None
@@ -663,20 +664,20 @@ fn paragraph(
         Some(text(node)?).filter(|text| !text.is_empty())
     };
     if existing {
-        let mut props = out.props(node, "paragraph", Command::Set, excluded)?;
+        let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
         props = out.known_styles(node, props, &doc.styles);
         if let Some(text) = text {
-            props.push("text", text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
         out.set(path, props);
     } else {
-        let (add, rest) = out.split(node, "paragraph", excluded)?;
+        let (add, rest) = out.split(node, ElementKind::Paragraph, excluded)?;
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = out.known_styles(node, rest, &doc.styles);
         if let Some(text) = text {
-            add.push("text", text.replace('\n', "\u{b}"));
+            add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
-        out.add(parent, "paragraph", add);
+        out.add(parent, ElementKind::Paragraph, add);
         if doc.paragraph_sets {
             out.set(path, rest);
         } else if rest != doc.paragraph_defaults {
@@ -706,7 +707,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         let child = child?;
         any = true;
         match child.kind() {
-            kind @ ("run" | "hyperlink") => {
+            kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
@@ -714,15 +715,15 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 rebuilt.push_str(&text);
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
-                    add.push("text", text.replace('\n', "\u{b}"));
+                    add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
                 }
                 out.add(path, kind, add);
-                if kind == "run" {
+                if kind == ElementKind::Run {
                     runs += 1;
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
             },
-            kind @ ("break" | "tab") => {
+            kind @ (ElementKind::Break | ElementKind::Tab) => {
                 rebuilt.push_str(&text(&child)?);
                 let props = out.props(&child, kind, Command::Add, &[])?;
                 out.add(path, kind, props);
@@ -748,8 +749,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         if !text.is_empty() {
             out.add(
                 path,
-                "run",
-                Props::new().with("text", text.replace('\n', "\u{b}")),
+                ElementKind::Run,
+                Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
             );
         }
     }
@@ -763,11 +764,11 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
     let mut first: Option<Props<'static>> = None;
     for child in children(paragraph) {
         let child = child?;
-        if child.kind() != "run" {
+        if child.kind() != ElementKind::Run {
             out.skip(&child);
             continue;
         }
-        let props = out.props(&child, "run", Command::Set, &["text"])?;
+        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
         match &first {
             None => first = Some(props),
             Some(first) if *first == props => {},
@@ -791,7 +792,7 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<()> {
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {
     if !out
         .capabilities
-        .element("table")
+        .element(ElementKind::Table)
         .is_some_and(|table| table.operations().add)
     {
         out.skip(table);
@@ -800,7 +801,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     let mut rows: Vec<Node<'_>> = Vec::new();
     for child in children(table) {
         let child = child?;
-        if child.kind() == "row" {
+        if child.kind() == ElementKind::Row {
             rows.push(child);
         } else {
             out.skip(&child);
@@ -811,7 +812,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         let mut row_cells = Vec::new();
         for cell in children(row) {
             let cell = cell?;
-            if cell.kind() == "cell" {
+            if cell.kind() == ElementKind::Cell {
                 row_cells.push(cell);
             } else {
                 out.skip(&cell);
@@ -825,10 +826,20 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         return Ok(());
     }
     let path = format!("{parent}/tbl[{index}]");
-    let (mut add, rest) = out.split(table, "table", &["rows", "cols", "data", "colWidths"])?;
-    add.push("rows", i64::try_from(rows.len()).unwrap_or(i64::MAX));
-    add.push("cols", i64::try_from(columns).unwrap_or(i64::MAX));
-    out.add(parent, "table", add);
+    let (mut add, rest) = out.split(
+        table,
+        ElementKind::Table,
+        &["rows", "cols", "data", "colWidths"],
+    )?;
+    add.push(
+        crate::Key::wire("rows"),
+        i64::try_from(rows.len()).unwrap_or(i64::MAX),
+    );
+    add.push(
+        crate::Key::wire("cols"),
+        i64::try_from(columns).unwrap_or(i64::MAX),
+    );
+    out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
         for (c, cell) in row_cells.iter().enumerate() {
@@ -836,7 +847,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             let mut paragraphs = 0_usize;
             for child in children(cell) {
                 let child = child?;
-                if child.kind() != "paragraph" {
+                if child.kind() != ElementKind::Paragraph {
                     out.skip(&child);
                     continue;
                 }
@@ -871,17 +882,17 @@ fn workbook(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     let mut hidden: Vec<usize> = Vec::new();
     for child in children(root) {
         let child = child?;
-        if child.kind() != "sheet" {
+        if child.kind() != ElementKind::Sheet {
             out.skip(&child);
             continue;
         }
         sheets += 1;
-        let props = out.props(&child, "sheet", Command::Add, &["hidden"])?;
+        let props = out.props(&child, ElementKind::Sheet, Command::Add, &["hidden"])?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
-            out.add("/", "sheet", props);
+            out.add("/", ElementKind::Sheet, props);
         }
         if child
             .view()
@@ -895,7 +906,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for index in hidden {
         out.set(
             &format!("/sheet[{index}]"),
-            Props::new().with("hidden", true),
+            Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
     Ok(())
@@ -905,20 +916,20 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
-            "row" => {
+            ElementKind::Row => {
                 let row_path = format!("/sheet[{index}]/{}", last_step(&child));
-                let props = out.props(&child, "row", Command::Set, &[])?;
+                let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
                 out.set(&row_path, props);
                 for cell in children(&child) {
                     let cell = cell?;
-                    if cell.kind() == "cell" {
+                    if cell.kind() == ElementKind::Cell {
                         cell_item(out, &cell, index, separate)?;
                     } else {
                         out.skip(&cell);
                     }
                 }
             },
-            "cell" => cell_item(out, &child, index, separate)?,
+            ElementKind::Cell => cell_item(out, &child, index, separate)?,
             _ => out.skip(&child),
         }
     }
@@ -944,12 +955,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     }
     let mut props = out.props(
         cell,
-        "cell",
+        ElementKind::Cell,
         Command::Set,
         &["value", "formula", "type", "clear"],
     )?;
     if props
-        .get("numberformat")
+        .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)
         .is_some_and(|format| format.eq_ignore_ascii_case("General"))
     {
@@ -963,7 +974,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let text = text(cell)?;
     let mut content = Props::new();
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
-        content.push("formula", formula);
+        content.push(crate::Key::wire("formula"), formula);
     } else if !text.is_empty() {
         let value = match kind.as_deref() {
             Some("Number" | "number" | "float" | "currency" | "percentage") => text
@@ -976,7 +987,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             },
             _ => PropValue::from(text.clone()),
         };
-        content.push("value", value);
+        content.push(crate::Key::wire("value"), value);
     }
     if separate {
         out.set(&path, content);
@@ -1000,7 +1011,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
     let mut slides = 0_usize;
     for child in children(root) {
         let child = child?;
-        if child.kind() != "slide" {
+        if child.kind() != ElementKind::Slide {
             // Masters, layouts and the theme come with the created deck.
             continue;
         }
@@ -1016,8 +1027,9 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             None => {
                 let probe = blank.add(
                     "/",
-                    crate::NewNode::new("slide")
-                        .with_props(Props::new().with("layout", layout.as_str()))?,
+                    crate::NewNode::wire("slide").with_props(
+                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
+                    )?,
                 );
                 match probe {
                     Ok(added) => {
@@ -1025,7 +1037,8 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                         let mut types = Vec::new();
                         for shape in children(&slide) {
                             let shape = shape?;
-                            if matches!(shape.kind(), "title" | "placeholder") {
+                            if matches!(shape.kind(), ElementKind::Title | ElementKind::Placeholder)
+                            {
                                 types.push(placeholder_type(&shape)?.unwrap_or_default());
                             }
                         }
@@ -1046,27 +1059,32 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             slides -= 1;
             continue;
         };
-        let mut props = out.props(&child, "slide", Command::Add, &["layout", "name", "hidden"])?;
-        props.push("layout", layout);
-        out.add("/", "slide", props);
+        let mut props = out.props(
+            &child,
+            ElementKind::Slide,
+            Command::Add,
+            &["layout", "name", "hidden"],
+        )?;
+        props.push(crate::Key::wire("layout"), layout);
+        out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
             &child,
-            "slide",
+            ElementKind::Slide,
             Command::Set,
             &["layout", "notes", "transition"],
         )?;
-        if slide_props.get("name").is_none() {
+        if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the
             // empty name, which reads back the same way on every replay.
-            slide_props.push("name", "");
+            slide_props.push(crate::Key::wire("name"), "");
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
-                "title" | "placeholder" => {
+                ElementKind::Title | ElementKind::Placeholder => {
                     let kind = placeholder_type(&shape)?.unwrap_or_default();
                     let slot = placeholders
                         .iter()
@@ -1076,7 +1094,8 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                         continue;
                     };
                     placeholders[slot].1 = true;
-                    let mut props = out.props(&shape, "placeholder", Command::Set, &["text"])?;
+                    let mut props =
+                        out.props(&shape, ElementKind::Placeholder, Command::Set, &["text"])?;
                     // A placeholder inherits its transform from the layout;
                     // the PPTX writer sets geometry only on a complete local
                     // transform.
@@ -1097,19 +1116,22 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                                 shape.kind(),
                                 shape.positional_path()
                             ),
-                        ).with_property("x"));
+                        ).with_property_wire("x"));
                     }
                     let text = text(&shape)?;
                     if !text.is_empty() {
-                        props.push("text", text);
+                        props.push(crate::Key::wire("text"), text);
                     }
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
-                "shape" => added.push(shape),
-                "notes" => {
+                ElementKind::Shape => added.push(shape),
+                ElementKind::Notes => {
                     let text = text(&shape)?;
                     if !text.is_empty() {
-                        out.set(&format!("{path}/notes"), Props::new().with("text", text));
+                        out.set(
+                            &format!("{path}/notes"),
+                            Props::new().with(crate::Key::wire("text"), text),
+                        );
                     }
                 },
                 _ => out.skip(&shape),
@@ -1123,15 +1145,15 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
         }
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         for shape in added {
-            let props = out.props(&shape, "shape", Command::Add, &["text"])?;
-            out.add(&path, "shape", props);
+            let props = out.props(&shape, ElementKind::Shape, Command::Add, &["text"])?;
+            out.add(&path, ElementKind::Shape, props);
             count += 1;
             // Text goes through `set`, whose `\n` separates paragraphs.
             let text = text(&shape)?;
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
-                    Props::new().with("text", text),
+                    Props::new().with(crate::Key::wire("text"), text),
                 );
             }
         }

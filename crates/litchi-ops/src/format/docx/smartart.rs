@@ -459,13 +459,13 @@ impl Docx {
         for (key, value) in node.props().iter() {
             let (index, entry) = SMARTART_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             if std::mem::replace(&mut assigned[index], true) {
                 return Err(error(
                     Code::InvalidArgument,
                     "a SmartArt property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
@@ -473,7 +473,7 @@ impl Docx {
                         let token = text(scalar).unwrap_or_default();
                         layout = Layout::parse(&token).ok_or_else(|| {
                             error(Code::InvalidValue, "unknown SmartArt layout")
-                                .with_property("layout")
+                                .with_property_wire("layout")
                                 .with_suggestion(
                                     "use list, process, cycle, hierarchy, pyramid, matrix or venn",
                                 )
@@ -490,12 +490,12 @@ impl Docx {
         }
         let outline = outline.ok_or_else(|| {
             error(Code::MissingProperty, "a SmartArt graphic needs `text`")
-                .with_property("text")
+                .with_property_wire("text")
                 .with_suggestion("give the outline: one node per line, one tab per level")
         })?;
         let spec = Spec::parse_outline(layout, &outline, &Limits::default()).map_err(|source| {
             error(Code::InvalidValue, "the SmartArt outline is not valid")
-                .with_property("text")
+                .with_property_wire("text")
                 .with_suggestion(source.to_string())
         })?;
         for value in [&name, &alt].into_iter().flatten() {
@@ -544,18 +544,18 @@ fn leaf_error(code: Code, source: impl std::fmt::Display) -> Error {
 fn parse_layout(value: &str) -> Result<Layout> {
     Layout::parse(value).ok_or_else(|| {
         error(Code::InvalidValue, "unknown SmartArt layout")
-            .with_property("layout")
+            .with_property_wire("layout")
             .with_suggestion("use list, process, cycle, hierarchy, pyramid, matrix or venn")
     })
 }
 
 fn parse_outline(layout: Layout, value: &str) -> Result<Spec> {
     let spec = Spec::parse_outline(layout, value, &Limits::default())
-        .map_err(|source| leaf_error(Code::InvalidValue, source).with_property("text"))?;
+        .map_err(|source| leaf_error(Code::InvalidValue, source).with_property_wire("text"))?;
     if spec.nodes().is_empty() {
         return Err(
             error(Code::InvalidValue, "the SmartArt outline has no nodes")
-                .with_property("text")
+                .with_property_wire("text")
                 .with_suggestion("give one node per line, children indented by a tab"),
         );
     }
@@ -817,7 +817,7 @@ impl Docx {
                 for (key, scalar) in props.iter() {
                     let (_, entry) = NODE_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     entry.prepare(Operation::Set, scalar, |setter, scalar| {
                         match setter {
                             NodeSetter::Text => value = Some(scalar_text(scalar)),
@@ -833,7 +833,7 @@ impl Docx {
                 for (key, scalar) in props.iter() {
                     let (_, entry) = SMARTART_WRITE_TABLE
                         .resolve(key.as_str())
-                        .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                        .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     entry.prepare(Operation::Set, scalar, |setter, scalar| {
                         match setter {
                             SmartArtSetter::Layout => {
@@ -893,7 +893,7 @@ impl Docx {
         for (key, scalar) in node.props().iter() {
             let (_, entry) = NODE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Add, scalar, |setter, scalar| {
                 match setter {
                     NodeSetter::Text => value = Some(scalar_text(scalar)),
@@ -902,7 +902,8 @@ impl Docx {
             })?;
         }
         let value = value.ok_or_else(|| {
-            error(Code::MissingProperty, "a SmartArt node needs its text").with_property("text")
+            error(Code::MissingProperty, "a SmartArt node needs its text")
+                .with_property_wire("text")
         })?;
         let commit = self.change_smartart(
             editor,

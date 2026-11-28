@@ -93,30 +93,51 @@ impl DimensionsRecord {
     ///
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn parse(data: &[u8]) -> Result<Self> {
-        match data.len() {
+        let dimensions = match data.len() {
             10 => {
                 // BIFF5-BIFF8
-                Ok(DimensionsRecord {
+                DimensionsRecord {
                     first_row: u32::from(binary::read_u16_le_at(data, 0)?),
                     last_row: u32::from(binary::read_u16_le_at(data, 2)?),
                     first_col: u32::from(binary::read_u16_le_at(data, 4)?),
                     last_col: u32::from(binary::read_u16_le_at(data, 6)?),
-                })
+                }
             },
             14 => {
                 // BIFF8 with 32-bit row indices
-                Ok(DimensionsRecord {
+                DimensionsRecord {
                     first_row: binary::read_u32_le_at(data, 0)?,
                     last_row: binary::read_u32_le_at(data, 4)?,
                     first_col: u32::from(binary::read_u16_le_at(data, 8)?),
                     last_col: u32::from(binary::read_u16_le_at(data, 10)?),
-                })
+                }
             },
-            _ => Err(Error::InvalidLength {
-                expected: 10,
-                found: data.len(),
-            }),
+            _ => {
+                return Err(Error::InvalidLength {
+                    expected: 10,
+                    found: data.len(),
+                });
+            },
+        };
+        dimensions.validate()?;
+        Ok(dimensions)
+    }
+
+    /// Validate the exclusive worksheet bounds before a projection uses them
+    /// to size a row or column range.
+    fn validate(&self) -> Result<()> {
+        const MAX_ROWS: u32 = 65_536;
+        const MAX_COLUMNS: u32 = 256;
+        if self.first_row > self.last_row
+            || self.last_row > MAX_ROWS
+            || self.first_col > self.last_col
+            || self.last_col > MAX_COLUMNS
+        {
+            return Err(Error::InvalidData(
+                "BIFF worksheet Dimensions exceeds the XLS grid".to_owned(),
+            ));
         }
+        Ok(())
     }
 }
 
@@ -2347,7 +2368,7 @@ mod sst_measure_tests {
     #[test]
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`.
-        const CORPUS_DIGEST: u64 = 0x60fc_3a5b_a393_2f58;
+        const CORPUS_DIGEST: u64 = 0x4b61_dc31_ca1e_b1c0;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();
@@ -3757,5 +3778,31 @@ mod bof_metadata_tests {
                 found: 3
             })
         ));
+    }
+}
+
+#[cfg(test)]
+mod dimensions_tests {
+    use super::DimensionsRecord;
+
+    fn biff8_dimensions(last_row: u32, last_column: u16) -> Vec<u8> {
+        let mut data = vec![0; 14];
+        data[4..8].copy_from_slice(&last_row.to_le_bytes());
+        data[10..12].copy_from_slice(&last_column.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn accepts_the_xls_exclusive_grid_boundary() {
+        let dimensions = DimensionsRecord::parse(&biff8_dimensions(65_536, 256)).unwrap();
+        assert_eq!(dimensions.last_row, 65_536);
+        assert_eq!(dimensions.last_col, 256);
+    }
+
+    #[test]
+    fn rejects_unbounded_row_and_column_extents() {
+        for data in [biff8_dimensions(u32::MAX, 1), biff8_dimensions(1, 257)] {
+            assert!(DimensionsRecord::parse(&data).is_err());
+        }
     }
 }

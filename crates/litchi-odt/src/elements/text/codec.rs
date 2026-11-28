@@ -13,7 +13,140 @@ use super::{
 use litchi_core::{
     Error, Result, SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport,
 };
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::reader::NsReader;
+use std::borrow::Cow;
 use std::io::Write;
+
+const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+
+/// Select the body text stream from a flat OpenDocument package.
+///
+/// Flat ODT files also carry master-page headers and footers in the same XML
+/// document. The text-element API represents the body stream, so those
+/// dedicated stories must not become body paragraphs. Packaged `content.xml`
+/// and callers that provide an `office:text` fragment keep their existing
+/// source unchanged.
+fn body_text_source(xml: &str) -> Result<Cow<'_, str>> {
+    let mut reader = NsReader::from_str(xml);
+    let mut buffer = Vec::new();
+    let mut depth = 0usize;
+    let mut body_depth = None;
+    let mut text_depth = None;
+    let mut root_is_text = false;
+    let mut root_namespace_attributes = Vec::new();
+    let mut text_start = None;
+    let mut text_end = None;
+
+    loop {
+        let event_start = reader.buffer_position();
+        let (namespace, event) = reader
+            .read_resolved_event_into(&mut buffer)
+            .map_err(|error| Error::InvalidFormat(format!("invalid ODF text XML: {error}")))?;
+        match event {
+            Event::Start(element) => {
+                depth = depth.checked_add(1).ok_or_else(|| {
+                    Error::InvalidFormat("ODF text nesting depth overflow".into())
+                })?;
+                if depth == 1 {
+                    root_is_text = office_name(&namespace, &element, b"text");
+                    root_namespace_attributes = namespace_attributes(&element)?;
+                }
+                if office_name(&namespace, &element, b"body") {
+                    body_depth = Some(depth);
+                }
+                if office_name(&namespace, &element, b"text")
+                    && (root_is_text || body_depth == depth.checked_sub(1))
+                {
+                    text_depth = Some(depth);
+                    if !root_is_text {
+                        text_start = Some(event_start);
+                    }
+                }
+            },
+            Event::End(element) => {
+                if text_depth == Some(depth) {
+                    if !root_is_text {
+                        text_end = Some(reader.buffer_position());
+                    }
+                    text_depth = None;
+                }
+                if body_depth == Some(depth) {
+                    body_depth = None;
+                }
+                let _ = element;
+                depth = depth.checked_sub(1).ok_or_else(|| {
+                    Error::InvalidFormat("ODF text element stack underflow".into())
+                })?;
+            },
+            Event::Empty(_) => {},
+            Event::Eof => break,
+            _ => {},
+        }
+        buffer.clear();
+    }
+
+    let (Some(start), Some(end)) = (text_start, text_end) else {
+        return Ok(Cow::Borrowed(xml));
+    };
+    let start = usize::try_from(start)
+        .map_err(|_| Error::InvalidFormat("flat ODT body text start overflows usize".into()))?;
+    let end = usize::try_from(end)
+        .map_err(|_| Error::InvalidFormat("flat ODT body text end overflows usize".into()))?;
+    let fragment = xml
+        .get(start..end)
+        .ok_or_else(|| Error::InvalidFormat("flat ODT body text range is invalid UTF-8".into()))?;
+    if root_namespace_attributes.is_empty() {
+        return Ok(Cow::Owned(fragment.to_owned()));
+    }
+    let opening_end = fragment
+        .find('>')
+        .ok_or_else(|| Error::InvalidFormat("flat ODT body text root is incomplete".into()))?;
+    let opening = &fragment[..opening_end];
+    let mut declarations = String::new();
+    for (name, value) in root_namespace_attributes {
+        if !opening.contains(&name) {
+            declarations.push(' ');
+            declarations.push_str(&name);
+            declarations.push_str("=\"");
+            declarations.push_str(&value);
+            declarations.push('"');
+        }
+    }
+    if declarations.is_empty() {
+        return Ok(Cow::Owned(fragment.to_owned()));
+    }
+    let mut selected = String::with_capacity(fragment.len() + declarations.len());
+    selected.push_str(opening);
+    selected.push_str(&declarations);
+    selected.push_str(&fragment[opening_end..]);
+    Ok(Cow::Owned(selected))
+}
+
+fn office_name(namespace: &ResolveResult<'_>, element: &BytesStart<'_>, local: &[u8]) -> bool {
+    element.local_name().as_ref() == local
+        && matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == OFFICE_NAMESPACE)
+}
+
+fn namespace_attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)>> {
+    let mut output = Vec::new();
+    for attribute in element.attributes() {
+        let attribute = attribute.map_err(|error| {
+            Error::InvalidFormat(format!("invalid ODF text attribute: {error}"))
+        })?;
+        let key = attribute.key.as_ref();
+        if key != b"xmlns" && !key.starts_with(b"xmlns:") {
+            continue;
+        }
+        let name = String::from_utf8(key.to_vec())
+            .map_err(|_| Error::InvalidFormat("non-UTF-8 ODF namespace attribute".into()))?;
+        let value = String::from_utf8(attribute.value.to_vec())
+            .map_err(|_| Error::InvalidFormat("non-UTF-8 ODF namespace value".into()))?;
+        output.push((name, value));
+    }
+    Ok(output)
+}
 
 /// Collection of typed text-element codec operations.
 pub struct Elements;
@@ -21,7 +154,8 @@ pub struct Elements;
 impl Elements {
     /// Decode all `text:p` and `text:h` blocks in document order.
     pub fn parse(xml_content: &str) -> Result<Vec<Block>> {
-        parse_text_blocks(xml_content)
+        let source = body_text_source(xml_content)?;
+        parse_text_blocks(source.as_ref())
     }
 
     /// Decode all block-level text elements in document order.
@@ -35,7 +169,8 @@ impl Elements {
     /// The decoder still scans the complete input and applies the same XML,
     /// text, and resource-limit validation as [`Self::parse`].
     pub fn parse_block_at(xml_content: &str, index: usize) -> Result<Option<Block>> {
-        parse_block_at(xml_content, index)
+        let source = body_text_source(xml_content)?;
+        parse_block_at(source.as_ref(), index)
     }
 
     /// Decode all paragraphs from an XML reader.
@@ -62,7 +197,8 @@ impl Elements {
     /// The decoder still scans the complete input and applies the same XML and
     /// resource-limit validation as [`Self::parse_paragraphs`].
     pub fn parse_paragraph_at(xml_content: &str, index: usize) -> Result<Option<Paragraph>> {
-        parse_paragraph_at(xml_content, index)
+        let source = body_text_source(xml_content)?;
+        parse_paragraph_at(source.as_ref(), index)
     }
 
     /// Decode all headings from XML content.
@@ -97,7 +233,8 @@ impl Elements {
     /// retained-element parsers but builds no `Element` tree; only the
     /// per-block text is retained (see `parse_text_block_texts`).
     pub fn extract_text(xml_content: &str) -> Result<String> {
-        let mut texts = parse_text_block_texts(xml_content)?.into_iter();
+        let source = body_text_source(xml_content)?;
+        let mut texts = parse_text_block_texts(source.as_ref())?.into_iter();
         let Some(mut output) = texts.next() else {
             return Ok(String::new());
         };
@@ -130,6 +267,10 @@ impl Elements {
         xml_content: &str,
         writer: &mut SequentialTextWriter<'options, 'output, W>,
     ) -> std::result::Result<(), TextOutputError<Error>> {
-        super::write_text_blocks_to_writer(xml_content, writer)
+        let source = match body_text_source(xml_content) {
+            Ok(source) => source,
+            Err(error) => return Err(writer.document_error(error)),
+        };
+        super::write_text_blocks_to_writer(source.as_ref(), writer)
     }
 }

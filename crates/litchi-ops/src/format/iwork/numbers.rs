@@ -160,7 +160,7 @@ pub(crate) const MERGE_PROPS: &[PropSpec] = &[{
 const FOLLOW_UP: &str = "not supported yet";
 
 static GAPS: [GapSpec; 1] = [GapSpec {
-    subject: Subject::Operation {
+    subject: Subject::OperationWire {
         verb: "set",
         element: "cell",
         context: "cross-table formula references",
@@ -172,7 +172,7 @@ static GAPS: [GapSpec; 1] = [GapSpec {
 
 static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "table",
             context: "a workbook without a table",
@@ -182,7 +182,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "a new table copies the structure (styles, sizes, storage layout) of the workbook's first table; a workbook with no table has no template yet",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "row",
             context: "formulas the coordinate shift refuses, merges",
@@ -192,7 +192,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "rows and columns move every formula reference into the table, the table's own formulas and other tables'; a removed row or column a surviving formula reads turns into #REF! (ranges shrink), and a shared formula whose cells diverge is split; refused: a chart or other non-table owner reading the table, volatile, spanning, error or spill dependency state, a removal whose cells the cell writer cannot clear under a range that reads them, merged cells, filters, categories, pivots and (for columns) sort rules, and removing a hidden or bordered row or column",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "row",
             context: "height and visibility",
@@ -202,7 +202,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "rows and columns are structural only here: their sizes and hidden states are not wired to the leaf's dimension transaction",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "row",
             context: "rows and columns",
@@ -212,7 +212,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "the leaf topology transaction inserts and removes rows and columns but does not reorder them; reordering must carry storage, headers, UIDs, borders, merges and every formula coordinate that reads the table",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "swap",
             element: "row",
             context: "rows and columns",
@@ -1086,7 +1086,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
     let staging = |error| cells_error(error);
     let non_finite = || {
         refusal(Code::InvalidValue, "a cell number must be finite")
-            .with_property("value".to_owned())
+            .with_property_wire("value".to_owned())
     };
     value
         .with_coerced(ValueType::Scalar, |scalar| {
@@ -1109,7 +1109,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
                 },
             })
         })
-        .map_err(|error| error.with_property("value"))
+        .map_err(|error| error.with_property_wire("value"))
 }
 
 /// The expression of a `formula` value; `null` clears the cell.
@@ -1118,7 +1118,7 @@ fn formula_expression(value: &PropValue<'_>) -> Result<Option<Expression>> {
     match text {
         None => Ok(None),
         Some(text) => Expression::parse(&text).map(Some).map_err(|error| {
-            edit_error(EditError::Formula(error)).with_property("formula".to_owned())
+            edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
         }),
     }
 }
@@ -1157,7 +1157,7 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
                 format!("a Numbers cached formula result cannot be `{other}`"),
             )),
         })
-        .map_err(|error| error.with_property("cachedValue".to_owned()))
+        .map_err(|error| error.with_property_wire("cachedValue".to_owned()))
 }
 
 /// Parse the one cached-formula assignment in a property list before any
@@ -1180,23 +1180,23 @@ fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>>
         .map(|(index, _)| index)
         .fold(None, |_, index| Some(index))
         .expect("cachedValue key found while building cached formula");
-    let Some(formula) = props.get("formula") else {
+    let Some(formula) = props.get(crate::Key::wire("formula")) else {
         return Err(refusal(
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
         )
-        .with_property("cachedValue".to_owned()));
+        .with_property_wire("cachedValue".to_owned()));
     };
     let Some(expression) = formula_expression(formula)? else {
         return Err(refusal(
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
         )
-        .with_property("cachedValue".to_owned()));
+        .with_property_wire("cachedValue".to_owned()));
     };
     let cached = cached_value(
         props
-            .get("cachedValue")
+            .get(crate::Key::wire("cachedValue"))
             .expect("cachedValue key found while building cached formula"),
     )?;
     Ok(Some((
@@ -1235,7 +1235,7 @@ fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
             Code::InvalidValue,
             "`numberFormat` takes `General`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
         )
-        .with_property("numberFormat".to_owned())
+        .with_property_wire("numberFormat".to_owned())
     };
     let code = code.trim();
     if code.eq_ignore_ascii_case("general") {
@@ -1270,12 +1270,12 @@ fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
 /// The typed refusal of a property the spec declares as a gap.
 fn property_gap(element: &str, key: &str) -> Option<crate::Error> {
     GAPS.iter().find_map(|gap| match gap.subject {
-        Subject::Property {
+        Subject::PropertyWire {
             element: gap_element,
             key: gap_key,
         } if gap_element == element && gap_key.eq_ignore_ascii_case(key) => Some(
             refusal(gap.code, gap.reason)
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_suggestion(gap.follow_up),
         ),
         _ => None,
@@ -1291,7 +1291,7 @@ fn chart_font_size(
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned())
+        .with_property_wire("font.size".to_owned())
     })
 }
 
@@ -1583,7 +1583,7 @@ fn commit_comment(chain: &mut Chain<Package>, address: Address, text: Option<&st
             .package
             .clear_table_cell_comment(sheet, table, address.position()),
     }
-    .map_err(|failure| error(failure).with_property("comment".to_owned()))?;
+    .map_err(|failure| error(failure).with_property_wire("comment".to_owned()))?;
     let patch = commit.patch().clone();
     push(chain, commit.into_package(), Patch::Comment(patch));
     Ok(())
@@ -1623,7 +1623,7 @@ pub(crate) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let kind = node.kind();
+    let kind = node.kind_name();
     if kind.eq_ignore_ascii_case("sheet") {
         return add_sheet(file, package, parent, node, limits);
     }
@@ -1662,7 +1662,7 @@ pub(crate) fn add(
             Code::InvalidArgument,
             "a merged range needs `ref` (`B2:C3`)",
         )
-        .with_property("ref".to_owned())
+        .with_property_wire("ref".to_owned())
     })?;
     let region = parse_region(&range)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
@@ -1721,7 +1721,7 @@ fn count_prop(value: &PropValue<'_>, key: &str) -> Result<u32> {
                 .map_err(|_| refusal(Code::InvalidValue, "a table size must be a positive count")),
             _ => Err(refusal(Code::InvalidValue, "a table size must be a count")),
         })
-        .map_err(|error| error.with_property(key.to_owned()))
+        .map_err(|error| error.with_property_wire(key.to_owned()))
 }
 
 /// The zero-based final position `placement` names among `count` siblings
@@ -1921,7 +1921,7 @@ fn parse_region(range: &str) -> Result<Region> {
             Code::InvalidValue,
             "`ref` must be an A1 range of at least two cells (`B2:C3`)",
         )
-        .with_property("ref".to_owned())
+        .with_property_wire("ref".to_owned())
     };
     let range = Area::from_a1(range).map_err(|_| invalid())?;
     let start = range.start();
@@ -1979,7 +1979,7 @@ fn add_comment(
     }
     let text = text.ok_or_else(|| {
         refusal(Code::InvalidArgument, "a cell comment needs `text`")
-            .with_property("text".to_owned())
+            .with_property_wire("text".to_owned())
     })?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let existing = package

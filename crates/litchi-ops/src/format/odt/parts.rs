@@ -775,15 +775,28 @@ pub(super) fn tab_edits(
     let Some(node) = body.node(paragraph) else {
         return Ok(Vec::new());
     };
-    Ok(litchi_odt::body::parts::tab_stops(node)
+    litchi_odt::body::parts::tab_stops(node)
         .iter()
         .map(|stop| {
-            let mut edit = litchi_odt::body::TabStopSpec::new(stop.position());
-            edit.kind = stop.kind_attribute().map(str::to_owned);
-            edit.leader_style = stop.leader_style().map(str::to_owned);
-            edit.leader_text = stop.leader_text().map(str::to_owned);
-            edit.character = stop.character().map(str::to_owned);
-            (twips(stop.position()), edit)
+            let position = litchi_odf_common::value::parse_length(stop.position())
+                .map_err(|error| core_error(error.into()))?;
+            let mut edit = litchi_odt::body::TabStopSpec::new(position);
+            edit.kind = stop
+                .kind_attribute()
+                .and_then(litchi_odf_common::value::TabStopType::parse);
+            edit.leader_style = stop
+                .leader_style()
+                .and_then(litchi_odf_common::value::LineStyle::parse);
+            edit.leader_text = single_char(stop.leader_text());
+            edit.character = single_char(stop.character());
+            Ok((twips(stop.position()), edit))
         })
-        .collect())
+        .collect()
+}
+
+/// The character of a one-character ODF attribute value.
+fn single_char(value: Option<&str>) -> Option<char> {
+    let mut chars = value?.chars();
+    let first = chars.next()?;
+    chars.next().is_none().then_some(first)
 }

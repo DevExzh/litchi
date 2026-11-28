@@ -232,7 +232,7 @@ fn native_signed_workbooks_require_explicit_unsign_on_outer_and_inner_handles() 
         let signed = sign(&source, extension);
         let original = litchi_ops::open_bytes(source.clone()).unwrap();
         let expected = original
-            .set("Sheet1!Z100", props! {"value" => 42})
+            .set("Sheet1!Z100", props! {litchi_ops::Key::wire("value") => 42})
             .unwrap()
             .to_bytes()
             .unwrap();
@@ -269,7 +269,7 @@ fn native_signed_workbooks_require_explicit_unsign_on_outer_and_inner_handles() 
                 );
                 assert!(f.edit(|_| Ok(())).unwrap().file().to_bytes().unwrap() == signed);
                 assert_eq!(
-                    f.set("Sheet1!Z100", props! {"value"=>42})
+                    f.set("Sheet1!Z100", props! {litchi_ops::Key::wire("value")=>42})
                         .unwrap_err()
                         .code(),
                     Code::DocumentProtected
@@ -279,7 +279,7 @@ fn native_signed_workbooks_require_explicit_unsign_on_outer_and_inner_handles() 
             let unsigned = state.clone().unsign();
             assert!(!unsigned.is_signed());
             let changed = unsigned
-                .set("Sheet1!Z100", props! {"value"=>42})
+                .set("Sheet1!Z100", props! {litchi_ops::Key::wire("value")=>42})
                 .unwrap()
                 .to_bytes()
                 .unwrap();
@@ -311,7 +311,7 @@ fn native_workbook_payload_tampering_separates_signature_math_from_integrity_and
         let signed = sign(&source, extension);
         let changed = litchi_ops::open_bytes(source.clone())
             .unwrap()
-            .set("Sheet1!Z100", props! {"value"=>42})
+            .set("Sheet1!Z100", props! {litchi_ops::Key::wire("value")=>42})
             .unwrap()
             .to_bytes()
             .unwrap();

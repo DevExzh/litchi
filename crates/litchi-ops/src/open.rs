@@ -594,8 +594,8 @@ fn ooxml_from_eager_package(
 }
 
 /// Build an eager OOXML handle while retaining the path origin which
-/// produced it. DOCX and XLSX store this value; the other format
-/// handles keep their existing state until their save wave lands.
+/// produced it. Every OOXML handle stores it, so `File::save` writes back
+/// to that path.
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) fn ooxml_from_eager_package_with_origin(
     format: FileFormat,

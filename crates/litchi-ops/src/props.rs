@@ -18,6 +18,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 
 use crate::error::{Code, Error, Result};
 use crate::value::{Color, DotNetDouble, Length, Scalar, ValueError, ValueType};
+use crate::vocab::{Accepts, PropKey, PropType};
 
 /// A property key: `"font.bold"`, `"size"`, `"text"`.
 ///
@@ -35,13 +36,13 @@ use crate::value::{Color, DotNetDouble, Length, Scalar, ValueError, ValueType};
 /// ```
 /// use litchi_ops::props::Key;
 ///
-/// let key = Key::from("Font.Bold");
+/// let key = Key::wire("Font.Bold");
 /// assert_eq!(key.as_str(), "Font.Bold");
 /// assert!(key.eq_ignore_ascii_case("font.bold"));
 /// assert!(!key.is_canonical());
 ///
 /// // Keys borrow what they can; `into_owned` detaches them.
-/// let owned: Key<'static> = Key::from(String::from("size")).into_owned();
+/// let owned: Key<'static> = Key::wire(String::from("size")).into_owned();
 /// assert_eq!(owned, Key::new("size"));
 /// ```
 #[derive(Clone)]
@@ -51,11 +52,8 @@ pub struct Key<'a>(KeyRepr<'a>);
 enum KeyRepr<'a> {
     /// Text a caller wrote.
     Text(Cow<'a, str>),
-    /// A typed key from the registry: the canonical spelling.
-    #[allow(
-        dead_code,
-        reason = "typed key constants are emitted when the registry tables land"
-    )]
+    /// A typed key ([`PropKey`](crate::vocab::PropKey)): the canonical
+    /// spelling.
     Canonical(&'static str),
 }
 
@@ -74,13 +72,18 @@ impl<'a> Key<'a> {
         Self(KeyRepr::Text(Cow::Borrowed(text)))
     }
 
+    /// A key read from the wire (the CLI, a batch payload, a binding):
+    /// text the registry matches ASCII case-insensitively and through the
+    /// element's alias table. The same as [`Key::new`], named for the text
+    /// layer.
+    #[must_use]
+    pub fn wire(text: impl Into<Cow<'a, str>>) -> Self {
+        Self(KeyRepr::Text(text.into()))
+    }
+
     /// A typed key: the canonical spelling of a property the registry
-    /// declares. The registry is the only producer, so a typed key never
-    /// names a property no element has.
-    #[allow(
-        dead_code,
-        reason = "typed key constants are emitted when the registry tables land"
-    )]
+    /// declares. The generated [`keys`](crate::vocab::keys) constants are the
+    /// only producers, so a typed key never names a property no element has.
     pub(crate) const fn canonical(name: &'static str) -> Key<'static> {
         Key(KeyRepr::Canonical(name))
     }
@@ -128,30 +131,6 @@ impl<'a> Key<'a> {
     }
 }
 
-impl<'a> From<&'a str> for Key<'a> {
-    fn from(text: &'a str) -> Self {
-        Self::new(text)
-    }
-}
-
-impl<'a> From<&'a String> for Key<'a> {
-    fn from(text: &'a String) -> Self {
-        Self::new(text)
-    }
-}
-
-impl From<String> for Key<'_> {
-    fn from(text: String) -> Self {
-        Self(KeyRepr::Text(Cow::Owned(text)))
-    }
-}
-
-impl<'a> From<Cow<'a, str>> for Key<'a> {
-    fn from(text: Cow<'a, str>) -> Self {
-        Self(KeyRepr::Text(text))
-    }
-}
-
 impl PartialEq for Key<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.as_str() == other.as_str()
@@ -191,6 +170,61 @@ impl fmt::Display for Key<'_> {
         formatter.write_str(self.as_str())
     }
 }
+
+/// One property assignment from a key and a value: what [`Props::with`],
+/// [`Props::push`], [`NewNode::prop`](crate::NewNode::prop) and
+/// [`props!`](crate::props!) take.
+///
+/// A typed key ([`PropKey<V>`](crate::vocab::PropKey)) takes only the values
+/// its type accepts ([`Accepts`]), checked at compile time. Text keys
+/// (`&str`, `String`, [`Key`]) are the wire layer: they take any
+/// [`PropValue`], and the registry checks the pair when the verb stages it.
+///
+/// ```compile_fail
+/// use litchi_ops::props::Props;
+/// use litchi_ops::vocab::keys;
+///
+/// // `bold` takes a bool, not text.
+/// let _ = Props::new().with(keys::BOLD, "yes");
+/// ```
+///
+/// A text key is not a typed key: it goes through [`Key::wire`].
+///
+/// ```compile_fail
+/// use litchi_ops::props::Props;
+///
+/// let _ = Props::new().with("bodl", 42);
+/// ```
+///
+/// ```
+/// use litchi_ops::props::{Key, Props};
+///
+/// let _ = Props::new().with(Key::wire("bodl"), 42); // refused by the registry, not the compiler
+/// ```
+pub trait Assign<'a, T> {
+    /// The key and value of the assignment.
+    fn assign(self, value: T) -> (Key<'a>, PropValue<'a>);
+}
+
+impl<'a, V: ?Sized, T: Accepts<'a, V>> Assign<'a, T> for PropKey<V> {
+    fn assign(self, value: T) -> (Key<'a>, PropValue<'a>) {
+        (self.key(), value.into_prop_value())
+    }
+}
+
+macro_rules! text_keys {
+    ($($key:ty),*) => {
+        $(
+            impl<'a, T: Into<PropValue<'a>>> Assign<'a, T> for $key {
+                fn assign(self, value: T) -> (Key<'a>, PropValue<'a>) {
+                    (Key::from(self), value.into())
+                }
+            }
+        )*
+    };
+}
+
+text_keys!(Key<'a>);
 
 /// The value of one property assignment, as the caller gave it.
 ///
@@ -242,6 +276,9 @@ pub enum PropValue<'a> {
     Number(f64),
     /// Text, coerced through the key's value type.
     Text(Cow<'a, str>),
+    /// A value of a closed vocabulary, from a [`tokens`](crate::vocab::tokens)
+    /// enum. Coerced as its spelling is.
+    Token(Token),
     /// A length.
     Length(Length),
     /// A colour.
@@ -250,6 +287,33 @@ pub enum PropValue<'a> {
     /// metadata `keywords`. A list key also takes text, which the format
     /// splits at `;` and `,`.
     List(Cow<'a, [String]>),
+}
+
+/// The value of a closed vocabulary in a [`PropValue::Token`]: the wire
+/// spelling of a [`tokens`](crate::vocab::tokens) enum value, which is the
+/// only producer.
+///
+/// ```
+/// use litchi_ops::props::PropValue;
+/// use litchi_ops::vocab::tokens::Align;
+///
+/// let value = PropValue::from(Align::Center);
+/// assert_eq!(value.kind(), "token");
+/// assert_eq!(value.to_string(), "center");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Token(&'static str);
+
+impl Token {
+    pub(crate) const fn new(spelling: &'static str) -> Self {
+        Self(spelling)
+    }
+
+    /// The wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
 }
 
 impl fmt::Debug for PropValue<'_> {
@@ -293,6 +357,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(_) => "wide_unsigned",
             Self::Number(_) => "number",
             Self::Text(_) => "text",
+            Self::Token(_) => "token",
             Self::Length(_) => "length",
             Self::Color(_) => "color",
             Self::List(_) => "list",
@@ -311,6 +376,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(value) => PropValue::WideUnsigned(*value),
             Self::Number(value) => PropValue::Number(*value),
             Self::Text(text) => PropValue::Text(Cow::Borrowed(text)),
+            Self::Token(token) => PropValue::Token(*token),
             Self::Length(value) => PropValue::Length(*value),
             Self::Color(value) => PropValue::Color(*value),
             Self::List(items) => PropValue::List(Cow::Borrowed(items)),
@@ -329,6 +395,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(value) => PropValue::WideUnsigned(value),
             Self::Number(value) => PropValue::Number(value),
             Self::Text(text) => PropValue::Text(Cow::Owned(text.into_owned())),
+            Self::Token(token) => PropValue::Token(token),
             Self::Length(value) => PropValue::Length(value),
             Self::Color(value) => PropValue::Color(value),
             Self::List(items) => PropValue::List(Cow::Owned(items.into_owned())),
@@ -351,6 +418,7 @@ impl fmt::Display for PropValue<'_> {
             Self::WideUnsigned(value) => write!(formatter, "{value}"),
             Self::Number(value) => DotNetDouble(*value).fmt(formatter),
             Self::Text(text) => formatter.write_str(text),
+            Self::Token(token) => formatter.write_str(token.as_str()),
             Self::Length(value) => value.fmt(formatter),
             Self::Color(value) => value.fmt(formatter),
             Self::List(items) => Scalar::List(items).fmt(formatter),
@@ -453,6 +521,24 @@ pub(crate) enum PropCoercionError<'a> {
 }
 
 impl<'a> PropValue<'a> {
+    /// Maps the closed underline token to the boolean wire domain used by
+    /// ODP's automatic-style bridge. Other tokens remain uncoerced so an
+    /// unsupported underline style is rejected by the boolean parser.
+    pub(crate) fn underline_bool_alias(&self) -> Option<PropValue<'static>> {
+        let spelling = match self {
+            Self::Token(token) => token.as_str(),
+            Self::Text(text) => text.as_ref(),
+            _ => return None,
+        };
+        if spelling.eq_ignore_ascii_case("single") {
+            Some(PropValue::Bool(true))
+        } else if spelling.eq_ignore_ascii_case("none") {
+            Some(PropValue::Bool(false))
+        } else {
+            None
+        }
+    }
+
     /// Coerces this value for a registry property type.
     ///
     /// Text is handed to [`ValueType::coerce`] without a copy.  Other typed
@@ -486,6 +572,7 @@ impl<'a> PropValue<'a> {
             return match self {
                 Self::Null => Ok(None),
                 Self::Text(text) => Ok(Some(Scalar::Text(text))),
+                Self::Token(token) => Ok(Some(Scalar::Text(token.as_str()))),
                 Self::Bool(value) => Ok(Some(Scalar::Bool(*value))),
                 Self::Int(value) => Ok(Some(Scalar::Int(*value))),
                 Self::Number(value) => Ok(Some(Scalar::Number(*value))),
@@ -520,6 +607,10 @@ impl<'a> PropValue<'a> {
         match self {
             Self::Null => Ok(None),
             Self::Text(text) => ty.coerce(text).map(Some).map_err(PropCoercionError::Value),
+            Self::Token(token) => ty
+                .coerce(token.as_str())
+                .map(Some)
+                .map_err(PropCoercionError::Value),
             Self::Bool(value) if matches!(ty, ValueType::Bool) => Ok(Some(Scalar::Bool(*value))),
             Self::Int(value) if matches!(ty, ValueType::Int) => Ok(Some(Scalar::Int(*value))),
             Self::Number(value) if matches!(ty, ValueType::Number) => {
@@ -537,7 +628,7 @@ impl<'a> PropValue<'a> {
                     Self::Number(value) => {
                         write!(scratch, "{}", Scalar::Number(*value).display(None))
                     },
-                    Self::Text(_) => unreachable!("Text returned above"),
+                    Self::Text(_) | Self::Token(_) => unreachable!("text returned above"),
                     Self::Length(value) => {
                         write!(scratch, "{}", Scalar::Length(*value).display(None))
                     },
@@ -755,14 +846,23 @@ impl From<Color> for PropValue<'_> {
 ///
 /// ```
 /// use litchi_ops::props::{Props, PropValue};
+/// use litchi_ops::value::Length;
+/// use litchi_ops::vocab::keys;
 ///
-/// let mut props = Props::new().with("bold", true).with("size", "12pt");
-/// props.push("Bold", false);
+/// let mut props = Props::new()
+///     .with(keys::BOLD, true)
+///     .with(keys::run::SIZE, Length::from_points(12));
+/// props.push(keys::BOLD, false);
 /// assert_eq!(props.len(), 3);
-/// assert_eq!(props.get("BOLD"), Some(&PropValue::Bool(false)));
-/// assert_eq!(props.get("italic"), None);
+/// assert_eq!(props.value(keys::BOLD), Some(false));
+/// assert_eq!(props.get(keys::BOLD), Some(&PropValue::Bool(false)));
+/// assert_eq!(props.value(keys::ITALIC), None);
 /// let keys: Vec<&str> = props.iter().map(|(key, _)| key.as_str()).collect();
-/// assert_eq!(keys, ["bold", "size", "Bold"]);
+/// assert_eq!(keys, ["bold", "size", "bold"]);
+///
+/// // Text keys are the wire layer: matched ASCII case-insensitively.
+/// let wire = Props::new().with(litchi_ops::Key::wire("Bold"), "true");
+/// assert_eq!(wire.get(litchi_ops::Key::wire("BOLD")).and_then(PropValue::as_text), Some("true"));
 /// ```
 #[derive(Clone, Default, PartialEq)]
 pub struct Props<'a> {
@@ -804,7 +904,7 @@ impl<'a> Props<'a> {
     /// ```
     /// use litchi_ops::props::Props;
     ///
-    /// let props = Props::from_props(&["bold=true", "color=FF0000"][..])?;
+    /// let props = Props::from_props(litchi_ops::props::wire_entries(&["bold=true", "color=FF0000"][..]))?;
     /// assert_eq!(props.len(), 2);
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
@@ -814,14 +914,38 @@ impl<'a> Props<'a> {
         })
     }
 
-    /// Appends one assignment.
-    pub fn push(&mut self, key: impl Into<Key<'a>>, value: impl Into<PropValue<'a>>) {
-        self.pairs.push((key.into(), value.into()));
+    /// A list of wire assignments: text keys, matched by the registry ASCII
+    /// case-insensitively and through the element's alias table, with any
+    /// values. The wire layer of the CLI, batch payloads and bindings.
+    ///
+    /// ```
+    /// use litchi_ops::props::{Props, PropValue};
+    ///
+    /// let props = Props::from_wire([("Bold", PropValue::from(true)), ("size", "12pt".into())]);
+    /// assert_eq!(props.len(), 2);
+    /// ```
+    pub fn from_wire<K, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: Into<Cow<'a, str>>,
+        V: Into<PropValue<'a>>,
+    {
+        Self {
+            pairs: pairs
+                .into_iter()
+                .map(|(key, value)| (Key::wire(key), value.into()))
+                .collect(),
+        }
     }
 
-    /// Appends one assignment, for chaining.
+    /// Appends one assignment: a typed key with a value of its type, or a
+    /// wire (text) key with any value ([`Assign`]).
+    pub fn push<T>(&mut self, key: impl Assign<'a, T>, value: T) {
+        self.pairs.push(key.assign(value));
+    }
+
+    /// Appends one assignment, for chaining ([`Props::push`]).
     #[must_use]
-    pub fn with(mut self, key: impl Into<Key<'a>>, value: impl Into<PropValue<'a>>) -> Self {
+    pub fn with<T>(mut self, key: impl Assign<'a, T>, value: T) -> Self {
         self.push(key, value);
         self
     }
@@ -850,14 +974,23 @@ impl<'a> Props<'a> {
     }
 
     /// The value the last assignment of `key` gives, matching keys ASCII
-    /// case-insensitively.
+    /// case-insensitively. `key` is a typed key or a wire name.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&PropValue<'a>> {
+    pub fn get<'k>(&self, key: impl Into<Key<'k>>) -> Option<&PropValue<'a>> {
+        let key = key.into();
         self.pairs
             .iter()
             .rev()
-            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key.as_str()))
             .map(|(_, value)| value)
+    }
+
+    /// The typed value the last assignment of `key` gives, or `None` when
+    /// the key is not assigned or holds a value of another type (text is not
+    /// parsed; the registry coerces it per format when a verb stages it).
+    #[must_use]
+    pub fn value<V: PropType + ?Sized>(&self, key: PropKey<V>) -> Option<V::Value> {
+        self.get(key).and_then(V::from_prop)
     }
 
     /// The same list, owning every key and text.
@@ -923,7 +1056,7 @@ impl<'s, 'a> IntoIterator for &'s Props<'a> {
 ///
 /// | Form | Example |
 /// |---|---|
-/// | the [`props!`](crate::props!) macro: an array on the stack | `props!{"font.bold" => true, "size" => Length::from_points(12)}` |
+/// | the [`props!`](crate::props!) macro: an array on the stack | `props!{keys::font::BOLD => true, keys::font::SIZE => Length::from_points(12)}`, or wire keys `props!{"font.bold" => true}` |
 /// | an array, slice or vector of `(key, value)` pairs, `K: Into<Key>` and `V: Into<PropValue>` | `[("font.bold", true)]`, `&[("text", "Hi")][..]`, `vec![(name, value)]` |
 /// | OfficeCLI's string form, `key=value`, split at the first `=` | `["bold=true", "size=12pt"]`, `&args[..]` of `String`s |
 /// | a [`Props`] list, by value or borrowed | `props`, `&props` |
@@ -939,23 +1072,25 @@ impl<'s, 'a> IntoIterator for &'s Props<'a> {
 /// keys and owned or `Copy` values it is `'static`.
 ///
 /// ```
-/// use litchi_ops::props;
+/// use litchi_ops::{keys as k, props, wire_props};
 /// use litchi_ops::value::Length;
-/// use litchi_ops::props::IntoProps;
+/// use litchi_ops::props::{IntoProps, Props, wire_entries};
 ///
 /// fn keys<'a>(props: impl IntoProps<'a>) -> litchi_ops::Result<Vec<String>> {
 ///     Ok(props.into_props()?.map(|(key, value)| format!("{key}={value}")).collect())
 /// }
 ///
-/// assert_eq!(keys(props! {"font.bold" => true, "size" => Length::from_points(12)})?, ["font.bold=true", "size=12pt"]);
-/// assert_eq!(keys([("font.bold", true)])?, ["font.bold=true"]);
-/// assert_eq!(keys(&[("text", "Hi"), ("style", "Heading1")][..])?, ["text=Hi", "style=Heading1"]);
-/// assert_eq!(keys(["bold=true", "formula==SUM(A1:A3)"])?, ["bold=true", "formula==SUM(A1:A3)"]);
+/// assert_eq!(keys(props! {k::font::BOLD => true, k::font::SIZE => Length::from_points(12)})?, ["font.bold=true", "font.size=12pt"]);
+/// assert_eq!(keys([(k::font::BOLD.key(), true)])?, ["font.bold=true"]);
+/// // The wire layer: text keys and `key=value` strings.
+/// assert_eq!(keys(wire_props! {"text" => "Hi", "style" => "Heading1"})?, ["text=Hi", "style=Heading1"]);
+/// assert_eq!(keys(Props::from_wire([("text", "Hi")]))?, ["text=Hi"]);
+/// assert_eq!(keys(wire_entries(["bold=true", "formula==SUM(A1:A3)"]))?, ["bold=true", "formula==SUM(A1:A3)"]);
 /// let owned = vec![String::from("color=1F4E79")];
-/// assert_eq!(keys(&owned)?, ["color=1F4E79"]);
+/// assert_eq!(keys(wire_entries(&owned))?, ["color=1F4E79"]);
 ///
 /// // A string entry without `=`, or with an empty key, is refused.
-/// let error = keys(["bold"]).unwrap_err();
+/// let error = keys(wire_entries(["bold"])).unwrap_err();
 /// assert_eq!(error.code(), litchi_ops::Code::InvalidArgument);
 /// # Ok::<(), litchi_ops::Error>(())
 /// ```
@@ -1029,6 +1164,27 @@ impl<'s> IntoProps<'s> for &'s Props<'_> {
     }
 }
 
+/// OfficeCLI's `key=value` string form as an [`IntoProps`] input: the wire
+/// layer the CLI and scripts use. Each entry splits at its first `=`; keys
+/// are wire keys ([`Key::wire`]) and values are text, coerced per key by the
+/// registry.
+///
+/// ```
+/// use litchi_ops::props::{IntoProps, wire_entries};
+///
+/// let props = wire_entries(["bold=true", "formula==SUM(A1:A3)"]).into_props()?;
+/// assert_eq!(props.count(), 2);
+/// # Ok::<(), litchi_ops::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy)]
+pub struct WireEntries<T>(T);
+
+/// Wraps `key=value` strings as a property input ([`WireEntries`]): arrays,
+/// slices and vectors of `&str`, slices and vectors of `String`.
+pub const fn wire_entries<T>(entries: T) -> WireEntries<T> {
+    WireEntries(entries)
+}
+
 /// Splits one entry of OfficeCLI's string form at its first `=`.
 fn split_entry(entry: &str) -> Option<(&str, &str)> {
     entry.split_once('=').filter(|(key, _)| !key.is_empty())
@@ -1049,52 +1205,52 @@ fn check_entries<'e>(entries: impl IntoIterator<Item = &'e str>) -> Result<()> {
 fn entry_pair(entry: &str) -> (Key<'_>, PropValue<'_>) {
     // `check_entries` ran first, so every entry splits.
     let (key, value) = split_entry(entry).unwrap_or((entry, ""));
-    (Key::new(key), PropValue::Text(Cow::Borrowed(value)))
+    (Key::wire(key), PropValue::Text(Cow::Borrowed(value)))
 }
 
-impl<'a> IntoProps<'a> for &[&'a str] {
+impl<'a> IntoProps<'a> for WireEntries<&[&'a str]> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        check_entries(self.iter().copied())?;
-        Ok(self.iter().copied().map(entry_pair))
+        check_entries(self.0.iter().copied())?;
+        Ok(self.0.iter().copied().map(entry_pair))
     }
 }
 
-impl<'a, const N: usize> IntoProps<'a> for [&'a str; N] {
+impl<'a, const N: usize> IntoProps<'a> for WireEntries<[&'a str; N]> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        check_entries(self)?;
-        Ok(self.into_iter().map(entry_pair))
+        check_entries(self.0)?;
+        Ok(self.0.into_iter().map(entry_pair))
     }
 }
 
-impl<'a, const N: usize> IntoProps<'a> for &[&'a str; N] {
+impl<'a, const N: usize> IntoProps<'a> for WireEntries<&[&'a str; N]> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        self.as_slice().into_props()
+        WireEntries(self.0.as_slice()).into_props()
     }
 }
 
-impl<'a> IntoProps<'a> for Vec<&'a str> {
+impl<'a> IntoProps<'a> for WireEntries<Vec<&'a str>> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        check_entries(self.iter().copied())?;
-        Ok(self.into_iter().map(entry_pair))
+        check_entries(self.0.iter().copied())?;
+        Ok(self.0.into_iter().map(entry_pair))
     }
 }
 
-impl<'a> IntoProps<'a> for &'a [String] {
+impl<'a> IntoProps<'a> for WireEntries<&'a [String]> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        check_entries(self.iter().map(String::as_str))?;
-        Ok(self.iter().map(String::as_str).map(entry_pair))
+        check_entries(self.0.iter().map(String::as_str))?;
+        Ok(self.0.iter().map(String::as_str).map(entry_pair))
     }
 }
 
-impl<'a> IntoProps<'a> for &'a Vec<String> {
+impl<'a> IntoProps<'a> for WireEntries<&'a Vec<String>> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        self.as_slice().into_props()
+        WireEntries(self.0.as_slice()).into_props()
     }
 }
 
-impl<'a, const N: usize> IntoProps<'a> for &'a [String; N] {
+impl<'a, const N: usize> IntoProps<'a> for WireEntries<&'a [String; N]> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        self.as_slice().into_props()
+        WireEntries(self.0.as_slice()).into_props()
     }
 }
 
@@ -1107,15 +1263,15 @@ fn owned_entry_pair<'a>(mut entry: String) -> Option<(Key<'a>, PropValue<'a>)> {
     }
     let value = entry.split_off(at + 1);
     entry.truncate(at);
-    Some((Key::from(entry), PropValue::Text(Cow::Owned(value))))
+    Some((Key::wire(entry), PropValue::Text(Cow::Owned(value))))
 }
 
-impl<'a> IntoProps<'a> for Vec<String> {
+impl<'a> IntoProps<'a> for WireEntries<Vec<String>> {
     fn into_props(self) -> Result<impl Iterator<Item = (Key<'a>, PropValue<'a>)>> {
-        if self.iter().any(|entry| split_entry(entry).is_none()) {
+        if self.0.iter().any(|entry| split_entry(entry).is_none()) {
             return Err(invalid_entry());
         }
-        Ok(self.into_iter().map(|entry| {
+        Ok(self.0.into_iter().map(|entry| {
             // The validation pass above makes this conversion infallible and
             // keeps every entry in its original order.
             owned_entry_pair(entry).expect("validated property entry")
@@ -1131,34 +1287,68 @@ fn invalid_entry() -> Error {
     .with_suggestion("write each property as key=value")
 }
 
-/// Property assignments on the stack, for `set` and `add`: an array of
-/// `(key, value)` pairs, each key converted with `Key::from` and each value
-/// with `PropValue::from`, so nothing is allocated beyond the values.
+/// Wire property assignments on the stack: text keys ([`Key::wire`]) with
+/// any value [`PropValue`] converts from. The wire layer of scripts and
+/// tests; [`props!`](crate::props!) is the typed form.
 ///
-/// Keys are text (`"font.bold"`, matched ASCII case-insensitively) or typed
-/// keys from the registry; values are anything `PropValue` converts from:
-/// `bool`, integers, `f64`, `&str`, `String`, a
-/// [`Length`](crate::value::Length) or a [`Color`](crate::value::Color).
+/// ```
+/// use litchi_ops::wire_props;
+///
+/// let assignments = wire_props! { "font.bold" => true, "spaceAfter" => 6 };
+/// assert_eq!(assignments[1].0.as_str(), "spaceAfter");
+/// ```
+#[macro_export]
+macro_rules! wire_props {
+    () => {
+        $crate::props!()
+    };
+    ($($key:expr => $value:expr),+ $(,)?) => {
+        [$(($crate::props::Key::wire($key), $crate::props::PropValue::from($value))),+]
+    };
+}
+
+/// Property assignments on the stack, for `set` and `add`: an array of
+/// `(key, value)` pairs, each made by [`Assign`], so nothing is allocated
+/// beyond the values.
+///
+/// Keys are typed keys from [`keys`](crate::vocab::keys), whose values are
+/// checked against the key's type at compile time, or wire (text) keys
+/// (`"font.bold"`, matched ASCII case-insensitively), which take anything
+/// [`PropValue`] converts from.
 ///
 /// ```
 /// use litchi_ops::props;
 /// use litchi_ops::value::{Color, Length};
 /// use litchi_ops::props::{IntoProps, PropValue};
+/// use litchi_ops::vocab::{keys, tokens};
 ///
 /// let assignments = props! {
-///     "font.bold" => true,
-///     "size" => Length::from_points(12),
-///     "color" => Color::rgb(0x1F, 0x4E, 0x79),
-///     "text" => "Quarterly results",
-///     "spaceAfter" => 6,
+///     keys::font::BOLD => true,
+///     keys::run::SIZE => Length::from_points(12),
+///     keys::run::COLOR => Color::rgb(0x1F, 0x4E, 0x79),
+///     keys::TEXT => "Quarterly results",
+///     keys::paragraph::ALIGN => tokens::Align::Center,
 /// };
 /// assert_eq!(assignments.len(), 5);
 /// let (key, value) = &assignments[1];
 /// assert_eq!((key.as_str(), value), ("size", &PropValue::Length(Length::from_points(12))));
 ///
+/// // The wire layer: text keys.
+/// let wire = litchi_ops::wire_props! { "spaceAfter" => 6 };
+/// assert_eq!(wire[0].0.as_str(), "spaceAfter");
+///
 /// // `props!{}` is the empty list.
 /// assert_eq!(props! {}.into_props()?.count(), 0);
 /// # Ok::<(), litchi_ops::Error>(())
+/// ```
+///
+/// A value of the wrong type for a typed key does not compile:
+///
+/// ```compile_fail
+/// use litchi_ops::props;
+/// use litchi_ops::vocab::keys;
+///
+/// let _ = props! { keys::font::BOLD => 12 };
 /// ```
 #[macro_export]
 macro_rules! props {
@@ -1167,7 +1357,7 @@ macro_rules! props {
         empty
     }};
     ($($key:expr => $value:expr),+ $(,)?) => {
-        [$(($crate::props::Key::from($key), $crate::props::PropValue::from($value))),+]
+        [$($crate::props::Assign::assign($key, $value)),+]
     };
 }
 
@@ -1313,6 +1503,7 @@ impl Serialize for PropValue<'_> {
             },
             Self::Number(value) => serializer.serialize_f64(*value),
             Self::Text(text) => serializer.serialize_str(text),
+            Self::Token(token) => serializer.serialize_str(token.as_str()),
             Self::Length(_) | Self::Color(_) => serializer.collect_str(self),
             Self::List(items) => serializer.collect_seq(items.iter()),
         }
@@ -1351,7 +1542,7 @@ impl<'de> Visitor<'de> for PropsVisitor {
                 return Err(de::Error::custom("a property key is empty"));
             }
             let value = map.next_value::<PropValue<'de>>()?;
-            props.pairs.push((Key::from(key), value));
+            props.pairs.push((Key::wire(key), value));
         }
         Ok(props)
     }
@@ -1368,7 +1559,7 @@ impl<'de> Visitor<'de> for PropsVisitor {
                 Cow::Owned(mut entry) => entry.find('=').filter(|at| *at > 0).map(|at| {
                     let value = entry.split_off(at + 1);
                     entry.truncate(at);
-                    (Key::from(entry), PropValue::Text(Cow::Owned(value)))
+                    (Key::wire(entry), PropValue::Text(Cow::Owned(value)))
                 }),
             };
             match pair {
@@ -1521,6 +1712,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn integer_wire_values_coerce_to_boolean_flags() {
+        for (value, expected) in [(0, false), (1, true)] {
+            PropValue::Int(value)
+                .with_coerced(ValueType::Bool, |coerced| {
+                    assert!(matches!(coerced, Some(Scalar::Bool(actual)) if actual == expected));
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            PropValue::Int(2)
+                .with_coerced(ValueType::Bool, |_| Ok(()))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+
     fn collect<'a>(input: impl IntoProps<'a>) -> Vec<(String, PropValue<'a>)> {
         input
             .into_props()
@@ -1533,9 +1743,9 @@ mod tests {
     fn macro_and_pair_forms_preserve_order_and_borrowing() {
         let owned = String::from("authored text");
         let stack = props! {
-            "bold" => true,
-            "text" => owned.clone(),
-            "count" => 3_i32,
+            Key::wire("bold") => true,
+            Key::wire("text") => owned.clone(),
+            Key::wire("count") => 3_i32,
         };
         let pairs = collect(stack);
         assert_eq!(pairs.len(), 3);
@@ -1544,7 +1754,7 @@ mod tests {
         assert!(matches!(pairs[1].1, PropValue::Text(Cow::Owned(_))));
 
         let borrowed = [("text", owned.as_str()), ("color", "FF0000")];
-        let pairs = collect(&borrowed[..]);
+        let pairs = collect(Props::from_wire(borrowed.iter().copied()));
         assert!(matches!(pairs[0].1, PropValue::Text(Cow::Borrowed(_))));
         assert_eq!(pairs[0].1.as_text(), Some("authored text"));
         assert_eq!(pairs[1].1.as_text(), Some("FF0000"));
@@ -1552,19 +1762,19 @@ mod tests {
 
     #[test]
     fn owned_pair_vectors_and_string_sequences_are_supported() {
-        let pairs = collect(vec![
+        let pairs = collect(Props::from_wire(vec![
             (String::from("text"), String::from("owned")),
             (String::from("number"), String::from("12")),
-        ]);
+        ]));
         assert!(matches!(pairs[0].1, PropValue::Text(Cow::Owned(_))));
 
         let strings = ["formula==SUM(A1:A3)", "empty="];
-        let parsed = collect(strings);
+        let parsed = collect(wire_entries(strings));
         assert_eq!(parsed[0].0, "formula");
         assert_eq!(parsed[0].1.as_text(), Some("=SUM(A1:A3)"));
         assert_eq!(parsed[1].1.as_text(), Some(""));
 
-        let duplicate = collect(props! { "Bold" => true, "bold" => false });
+        let duplicate = collect(props! { Key::wire("Bold") => true, Key::wire("bold") => false });
         assert_eq!(duplicate.len(), 2);
         assert_eq!(duplicate[0].1, PropValue::Bool(true));
         assert_eq!(duplicate[1].1, PropValue::Bool(false));
@@ -1572,7 +1782,7 @@ mod tests {
 
     #[test]
     fn malformed_string_entry_is_rejected_without_echoing_input() {
-        let error = match ["secret-authored-value"].into_props() {
+        let error = match wire_entries(["secret-authored-value"]).into_props() {
             Ok(_) => panic!("missing separator must fail"),
             Err(error) => error,
         };
@@ -1580,7 +1790,7 @@ mod tests {
         assert!(!error.message().contains("secret-authored-value"));
         assert!(!error.to_string().contains("secret-authored-value"));
 
-        let error = match ["=value"].into_props() {
+        let error = match wire_entries(["=value"]).into_props() {
             Ok(_) => panic!("empty key must fail"),
             Err(error) => error,
         };
@@ -1589,9 +1799,9 @@ mod tests {
 
     #[test]
     fn debug_redacts_keys_values_and_lists() {
-        let key = Key::from("authored.key");
+        let key = Key::wire("authored.key");
         let value = PropValue::from("authored value");
-        let props = Props::from_props(props! { "authored.key" => "authored value" })
+        let props = Props::from_props(props! { Key::wire("authored.key") => "authored value" })
             .expect("macro input is valid");
         for debug in [
             format!("{key:?}"),

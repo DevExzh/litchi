@@ -25,8 +25,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed errors with stable codes and suggestions; `OpenOptions` for limits,
   lazy or eager reading and cancellation.
 - The `litchi` command line (`litchi-cli`).
-- Python `File` API in `litchi-py` with the same operations, typed
-  exceptions and type stubs.
+- Python `File` API in `litchi-py` with the same operations and typed
+  exceptions, as a strictly typed package: `enum.Enum` classes for closed
+  vocabularies, `Path` and `Selector` values, `TypedDict` result shapes,
+  typed result classes, a generic `Commit[T]`, and element kinds and
+  property keys generated from the registry; checked with `mypy --strict`,
+  pyright and `mypy.stubtest`.
 - Format crates for Word, RTF, Excel, PowerPoint, OpenDocument (including ODG,
   ODC, ODI, ODB, ODM, OTH and ODF formula documents and flat XML variants) and
   Apple iWork, each reading and writing its format.
@@ -52,7 +56,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - **Breaking:** format crates expose immutable packages edited through
   `edit()` and `commit()`.
 - **Breaking:** readers take explicit, checked limits.
-- **Breaking:** `litchi-py` requires Python 3.9 or later.
+- **Breaking:** `litchi-py` requires Python 3.10 or later (`abi3-py310`).
+- **Breaking:** `litchi-py` takes enum members for closed vocabularies
+  (`FileFormat`, `ViewMode`, `BatchMode`, `ElementKind`, ...; text through
+  each enum's `parse`), reports `LitchiError.code` as an `ErrorCode`, returns
+  result classes instead of dicts for small records, and takes props as
+  dicts only.
 - Image conversion prefers SVG output and reports diagnostics.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.

@@ -76,7 +76,7 @@ impl Xlsx {
                 Code::MissingProperty,
                 "a cell add needs a value, a formula, runs or formatting",
             )
-            .with_property("value")
+            .with_property_wire("value")
             .with_format(FileFormat::Xlsx));
         }
         if occupied(parent, at)? {
@@ -140,7 +140,7 @@ impl Xlsx {
 
 fn disagree(message: &'static str) -> Error {
     Error::new(Code::InvalidArgument, message)
-        .with_property("ref")
+        .with_property_wire("ref")
         .with_format(FileFormat::Xlsx)
 }
 
@@ -156,7 +156,7 @@ fn split_ref<'a>(props: &Props<'a>) -> Result<(Option<Address>, Props<'a>)> {
                     Code::InvalidArgument,
                     "the cell address was given more than once",
                 )
-                .with_property("ref")
+                .with_property_wire("ref")
                 .with_format(FileFormat::Xlsx));
             }
             let PropValue::Text(text) = value else {
@@ -173,7 +173,7 @@ fn split_ref<'a>(props: &Props<'a>) -> Result<(Option<Address>, Props<'a>)> {
 
 fn bad_ref() -> Error {
     Error::new(Code::InvalidValue, "ref is one A1 cell reference, e.g. B2")
-        .with_property("ref")
+        .with_property_wire("ref")
         .with_format(FileFormat::Xlsx)
 }
 

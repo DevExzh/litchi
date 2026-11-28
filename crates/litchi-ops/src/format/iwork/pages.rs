@@ -171,13 +171,13 @@ const FOOTNOTE_PROPS: &[PropSpec] = &[
 
 static GAPS: [GapSpec; 2] = [
     GapSpec {
-        subject: Subject::Element("r"),
+        subject: Subject::ElementWire("r"),
         code: Code::UnsupportedCapability,
         follow_up: "follow-up: Pages run elements",
         reason: "Pages body text has no run elements in the tree yet; character properties are written on a whole paragraph (`font.*` on `p`) through the leaf's section::text_style family, and Package::section_text_runs reads the runs",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "get",
             element: "metadata",
             context: "path-read",
@@ -190,7 +190,7 @@ static GAPS: [GapSpec; 2] = [
 
 static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "tc",
             context: "cells in a formula graph",
@@ -200,7 +200,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "body-table cells take text, numbers, booleans and clears through table::values; a formula cell, or one a formula or chart reads, is refused so no calculation cache goes stale",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "tbl",
             context: "a document without a body table",
@@ -210,7 +210,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "a new body table copies the structure (styles, header counts, storage layout) of the document's first body table; a document without one has none to copy",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "p",
             context: "a paragraph that anchors a chart, image or footnote",
@@ -220,7 +220,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "a paragraph whose anchors are all body tables is removed with its tables; removing one that anchors a chart, image or footnote, or moving any anchored paragraph, would delete or move an object the leaf has no transaction for here",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "create",
             element: "document",
             context: "a document with a fresh identity",
@@ -441,7 +441,7 @@ fn failure(error: LeafError) -> crate::Error {
 
 /// The text of section `index`: the section's own body text when the leaf
 /// can address it, else its rendered plain text.
-fn section_text(package: &Package, index: usize) -> String {
+pub(crate) fn section_text(package: &Package, index: usize) -> String {
     match package.section_text(index) {
         Ok(text) => text.to_owned(),
         Err(_) => package
@@ -453,7 +453,7 @@ fn section_text(package: &Package, index: usize) -> String {
 }
 
 /// A paragraph's visible text (without anchors) and its anchor count.
-fn visible(paragraph: &str) -> (String, usize) {
+pub(crate) fn visible(paragraph: &str) -> (String, usize) {
     let objects = paragraph.chars().filter(|c| is_anchor(*c)).count();
     if objects == 0 {
         return (paragraph.to_owned(), 0);
@@ -471,7 +471,7 @@ fn chart_font_size(value: &PropValue<'_>) -> Result<litchi_pages::chart::font::T
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned())
+        .with_property_wire("font.size".to_owned())
     })
 }
 
@@ -498,7 +498,7 @@ fn template_of(ordinal: u32) -> Template {
 /// Build the tree of `package` without the section headers and footers:
 /// reading them decodes every page template, so they join the tree the
 /// first time a read reaches a section's children ([`build_full`]).
-pub(crate) fn build(package: &Package) -> (super::Tree, Box<[super::Part]>) {
+pub(crate) fn build(package: &Package) -> Result<(super::Tree, Box<[super::Part]>)> {
     build_with(package, false)
 }
 
@@ -520,11 +520,11 @@ pub(crate) fn build_charts(package: &Package) -> Result<super::Tree> {
 /// Build the complete tree of `package`, headers and footers included.
 /// Every item of [`build`]'s tree keeps its index: the regions are pushed
 /// last.
-pub(crate) fn build_full(package: &Package) -> (super::Tree, Box<[super::Part]>) {
+pub(crate) fn build_full(package: &Package) -> Result<(super::Tree, Box<[super::Part]>)> {
     build_with(package, true)
 }
 
-fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Part]>) {
+fn build_with(package: &Package, regions: bool) -> Result<(super::Tree, Box<[super::Part]>)> {
     let mut tree = TreeBuilder::new(SPEC.elements, Pages::SINGLETONS);
     let body = tree.push(ROOT, Kind::Body).done();
     let mut paragraphs = 0_usize;
@@ -547,7 +547,11 @@ fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Par
         paragraphs += lines;
         section_items.push((index, section.name().map(str::to_owned), value, lines));
     }
-    let parts = build_tables(package, &mut tree, body);
+    // A malformed body-table catalog must remain visible through the direct
+    // table APIs, but it must not hide unrelated body charts. The chart
+    // projection has its own rooted attachment walk and can still build the
+    // chart nodes when table metadata is damaged.
+    let parts = build_tables(package, &mut tree, body).unwrap_or_default();
     let tables = parts.len();
     if let Ok(charts) = package.body_chart_arrangements() {
         for chart in 0..charts.len() {
@@ -613,17 +617,21 @@ fn build_with(package: &Package, regions: bool) -> (super::Tree, Box<[super::Par
                 .done();
         }
     }
-    (tree.build(), parts.into_boxed_slice())
+    Ok((tree.build(), parts.into_boxed_slice()))
 }
 
 /// The body tables: a stand-in per table holding its name; returns the
 /// parts holding their contents, one per table, which [`build_table`]
 /// builds the first time a read reaches a table's properties or
 /// children.
-fn build_tables(package: &Package, tree: &mut TreeBuilder<Kind>, body: u32) -> Vec<super::Part> {
-    let Ok(catalog) = package.body_tables() else {
-        return Vec::new();
-    };
+fn build_tables(
+    package: &Package,
+    tree: &mut TreeBuilder<Kind>,
+    body: u32,
+) -> Result<Vec<super::Part>> {
+    let catalog = package
+        .body_tables()
+        .map_err(|error| leaf_refusal(LeafError::PagesTableCatalog(error), FileFormat::Pages))?;
     let mut parts = Vec::with_capacity(catalog.len());
     for (index, snapshot) in catalog.iter().enumerate() {
         let part = u32::try_from(parts.len() + 1).unwrap_or(u32::MAX);
@@ -638,7 +646,7 @@ fn build_tables(package: &Package, tree: &mut TreeBuilder<Kind>, body: u32) -> V
             index, stand_in,
         )));
     }
-    parts
+    Ok(parts)
 }
 
 /// Build the contents of the body table whose stand-in is `stand_in` and
@@ -760,7 +768,7 @@ fn paragraph_text(value: &PropValue<'_>) -> Result<String> {
             Code::InvalidValue,
             "a paragraph's text cannot contain a newline, which separates Pages paragraphs",
         )
-        .with_property("text".to_owned())
+        .with_property_wire("text".to_owned())
         .with_suggestion("add each paragraph separately, or set the section's `text`"));
     }
     Ok(value)
@@ -1240,7 +1248,7 @@ fn set_metadata(
                     Code::InvalidValue,
                     "the keywords take a list, or text separated by ';' or ','",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
             })?;
             edit.set_keywords(&keywords).map_err(error)?;
             continue;
@@ -1249,7 +1257,7 @@ fn set_metadata(
             PropValue::Null => None,
             other => Some(other.as_text().ok_or_else(|| {
                 refusal(Code::InvalidValue, "a metadata value must be text or null")
-                    .with_property(name.to_owned())
+                    .with_property_wire(name.to_owned())
             })?),
         };
         match name.to_ascii_lowercase().as_str() {
@@ -1265,7 +1273,7 @@ fn set_metadata(
                     Code::UnsupportedCapability,
                     "Pages stores title, author, keywords and description",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
                 .with_suggestion("set title, author, keywords or description"));
             },
             _ => {
@@ -1273,7 +1281,7 @@ fn set_metadata(
                     Code::UnsupportedProperty,
                     "the metadata key is not a Pages document property",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
                 .with_suggestion("use title, author, keywords or description"));
             },
         }
@@ -1346,7 +1354,7 @@ pub(crate) fn add(
 ) -> Result<(Commit, Path<'static>)> {
     file.checked_tree()?;
     let parent_node = super::write::node_at::<Pages>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     if kind == "footnote" {
         return add_footnote(file, package, &parent_node, node, limits);
     }

@@ -1,5 +1,6 @@
 //! Typed ODF outline-numbering models and lexical invariants.
 
+use litchi_odf_common::value::{VerticalPos, VerticalRel};
 use std::collections::HashSet;
 
 use litchi_core::Result;
@@ -10,7 +11,7 @@ use super::{MAX_OUTLINE_LEVELS, MAX_VALUE_BYTES, invalid, namespace_kind};
 
 /// A positive XML Schema integer retained without narrowing its value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PositiveInteger(String);
+pub struct PositiveInteger(Box<str>);
 
 impl PositiveInteger {
     pub fn new(value: impl Into<String>) -> Result<Self> {
@@ -22,7 +23,7 @@ impl PositiveInteger {
         {
             return invalid("outline integer must be a positive XML Schema integer");
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -32,13 +33,13 @@ impl PositiveInteger {
 
 /// Number-format lexical value. ODF explicitly permits the empty string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NumberFormat(String);
+pub struct NumberFormat(Box<str>);
 
 impl NumberFormat {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_text(&value, "style:num-format", true)?;
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -160,8 +161,8 @@ pub struct ListProperties {
     pub font_name: Option<String>,
     pub width: Option<Length>,
     pub height: Option<Length>,
-    pub vertical_relation: Option<String>,
-    pub vertical_position: Option<String>,
+    pub vertical_relation: Option<VerticalRel>,
+    pub vertical_position: Option<VerticalPos>,
     pub position_mode: Option<PositionMode>,
     pub label_alignment: Option<Alignment>,
     pub extensions: Vec<Attribute>,
@@ -260,14 +261,6 @@ impl ListProperties {
     pub fn validate(&self) -> Result<()> {
         if let Some(value) = self.font_name.as_deref() {
             validate_text(value, "style:font-name", true)?;
-        }
-        for (value, name) in [
-            (self.vertical_relation.as_deref(), "style:vertical-rel"),
-            (self.vertical_position.as_deref(), "style:vertical-pos"),
-        ] {
-            if let Some(value) = value {
-                validate_text(value, name, false)?;
-            }
         }
         if self.position_mode == Some(PositionMode::LabelAlignment)
             && self.label_alignment.is_none()

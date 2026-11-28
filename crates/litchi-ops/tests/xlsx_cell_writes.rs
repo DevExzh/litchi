@@ -537,7 +537,7 @@ fn batch_set(path: &'static str, properties: Props<'static>) -> BatchItem<'stati
 #[test]
 fn xlsx_cell_capabilities_match_the_unified_write_registry() {
     let cell = Capabilities::of(FileFormat::Xlsx)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("XLSX cell capability");
     for (key, get, set) in [
         ("value", false, true),
@@ -578,7 +578,7 @@ fn xlsx_cell_capabilities_match_the_unified_write_registry() {
         ("quotePrefix", true, true),
     ] {
         let property = cell
-            .property(key)
+            .property(litchi_ops::Key::wire(key))
             .unwrap_or_else(|| panic!("missing XLSX cell property {key}"));
         assert_eq!(property.get(), get, "XLSX cell {key} get flag");
         assert_eq!(property.set(), set, "XLSX cell {key} set flag");
@@ -594,7 +594,7 @@ fn font_assignments_preserve_payloads_and_shared_neighbours() {
         let updated = original
             .set(
                 CELL_A1,
-                props! { "font.bold" => true, "font.italic" => false, "value" => "styled" },
+                props! { litchi_ops::Key::wire("font.bold") => true, litchi_ops::Key::wire("font.italic") => false, litchi_ops::Key::wire("value") => "styled" },
             )
             .expect("combined payload and font assignment");
         assert_eq!(cell_text(&updated, CELL_A1).as_deref(), Some("styled"));
@@ -619,7 +619,10 @@ fn font_assignments_preserve_payloads_and_shared_neighbours() {
         );
 
         let cleared = updated
-            .set(CELL_A1, Props::new().with("font.bold", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.bold"), PropValue::Null),
+            )
             .expect("clear only bold");
         assert_eq!(cell_property(&cleared, CELL_A1, "font.bold"), None);
         assert_eq!(
@@ -642,10 +645,10 @@ fn font_name_size_and_script_assignments_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "styled",
-                    "font.name" => authored_name,
-                    "font.size" => "14.5pt",
-                    "superscript" => true,
+                    litchi_ops::Key::wire("value") => "styled",
+                    litchi_ops::Key::wire("font.name") => authored_name,
+                    litchi_ops::Key::wire("font.size") => "14.5pt",
+                    litchi_ops::Key::wire("superscript") => true,
                 },
             )
             .expect("font name, size and superscript assignment");
@@ -688,7 +691,10 @@ fn font_name_size_and_script_assignments_round_trip_source_and_eager() {
         );
 
         let baseline = original
-            .set(CELL_B1, Props::new().with("superscript", false))
+            .set(
+                CELL_B1,
+                Props::new().with(litchi_ops::Key::wire("superscript"), false),
+            )
             .expect("false superscript authors baseline");
         assert_eq!(cell_property(&baseline, CELL_B1, "superscript"), None);
         assert_eq!(cell_property(&baseline, CELL_B1, "subscript"), None);
@@ -700,7 +706,10 @@ fn font_name_size_and_script_assignments_round_trip_source_and_eager() {
         );
 
         let subscript = original
-            .set(CELL_B1, Props::new().with("subscript", true))
+            .set(
+                CELL_B1,
+                Props::new().with(litchi_ops::Key::wire("subscript"), true),
+            )
             .expect("subscript assignment");
         assert_eq!(
             cell_property(&subscript, CELL_B1, "subscript").as_deref(),
@@ -712,9 +721,9 @@ fn font_name_size_and_script_assignments_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("font.name", PropValue::Null)
-                    .with("font.size", PropValue::Null)
-                    .with("superscript", PropValue::Null),
+                    .with(litchi_ops::Key::wire("font.name"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.size"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("superscript"), PropValue::Null),
             )
             .expect("null removes authored name, size and script");
         assert_eq!(cell_property(&cleared, CELL_A1, "font.name"), None);
@@ -726,9 +735,9 @@ fn font_name_size_and_script_assignments_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("font.name", PropValue::Null)
-                    .with("font.size", PropValue::Null)
-                    .with("superscript", PropValue::Null),
+                    .with(litchi_ops::Key::wire("font.name"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.size"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("superscript"), PropValue::Null),
             )
             .expect("clearing absent font properties is a no-op");
         assert_eq!(absent_clear.to_bytes().expect("absent clear bytes"), before);
@@ -743,7 +752,10 @@ fn font_name_and_size_aliases_share_canonical_assignments() {
         let original = open_owner(&bytes, eager);
         for (key, value) in [("font", "Alias & Face"), ("fontname", "Alias Name")] {
             let updated = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect("font name alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "font.name").as_deref(),
@@ -753,7 +765,10 @@ fn font_name_and_size_aliases_share_canonical_assignments() {
         }
         for (key, value) in [("size", "12pt"), ("fontsize", "18pt")] {
             let updated = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect("font size alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "font.size").as_deref(),
@@ -766,7 +781,7 @@ fn font_name_and_size_aliases_share_canonical_assignments() {
             ("font.subscript", "subscript"),
         ] {
             let updated = original
-                .set(CELL_A1, Props::new().with(key, true))
+                .set(CELL_A1, Props::new().with(litchi_ops::Key::wire(key), true))
                 .expect("script alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, canonical).as_deref(),
@@ -778,9 +793,11 @@ fn font_name_and_size_aliases_share_canonical_assignments() {
         let before = original.to_bytes().expect("original bytes");
         for properties in [
             Props::new()
-                .with("font", "first")
-                .with("font.name", "second"),
-            Props::new().with("size", "12pt").with("font.size", "13pt"),
+                .with(litchi_ops::Key::wire("font"), "first")
+                .with(litchi_ops::Key::wire("font.name"), "second"),
+            Props::new()
+                .with(litchi_ops::Key::wire("size"), "12pt")
+                .with(litchi_ops::Key::wire("font.size"), "13pt"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -802,11 +819,11 @@ fn font_name_size_and_script_ranges_replay_inverse_and_repeat_without_changes() 
             .edit(|edit| {
                 edit.set(
                     CELL_A1,
-                    props! { "value" => "mixed", "font.name" => "Mixed Face" },
+                    props! { litchi_ops::Key::wire("value") => "mixed", litchi_ops::Key::wire("font.name") => "Mixed Face" },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
-                    props! { "font.size" => "18pt", "superscript" => true },
+                    props! { litchi_ops::Key::wire("font.size") => "18pt", litchi_ops::Key::wire("superscript") => true },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -853,7 +870,7 @@ fn font_name_size_and_script_ranges_replay_inverse_and_repeat_without_changes() 
             .file()
             .set(
                 "/sheet[1]/A1:D2",
-                props! { "font.size" => "18pt", "superscript" => true },
+                props! { litchi_ops::Key::wire("font.size") => "18pt", litchi_ops::Key::wire("superscript") => true },
             )
             .expect("repeat same range formatting");
         assert_eq!(
@@ -873,24 +890,33 @@ fn invalid_font_name_size_and_script_assignments_are_atomic() {
 
         for value in ["", "bad\u{1}name"] {
             let error = original
-                .set(CELL_A1, Props::new().with("font.name", value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("font.name"), value),
+                )
                 .expect_err("empty or XML-invalid font name");
             assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property(), Some("font.name"));
+            assert_eq!(error.property_wire(), Some("font.name"));
             assert_eq!(original.to_bytes().expect("unchanged name owner"), before);
         }
 
         for value in ["0pt", "0.25pt", "409.01pt", "410pt", "1cm"] {
             let error = original
-                .set(CELL_A1, Props::new().with("font.size", value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("font.size"), value),
+                )
                 .expect_err("font size outside the XLSX facade domain");
             assert_eq!(error.code(), Code::InvalidValue, "size {value}");
-            assert_eq!(error.property(), Some("font.size"), "size {value}");
+            assert_eq!(error.property_wire(), Some("font.size"), "size {value}");
             assert_eq!(original.to_bytes().expect("unchanged size owner"), before);
         }
 
         let max_size = original
-            .set(CELL_A1, Props::new().with("font.size", "409pt"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.size"), "409pt"),
+            )
             .expect("409pt is the inclusive maximum");
         assert_eq!(
             cell_property(&max_size, CELL_A1, "font.size").as_deref(),
@@ -898,18 +924,21 @@ fn invalid_font_name_size_and_script_assignments_are_atomic() {
         );
 
         let invalid_script = original
-            .set(CELL_A1, Props::new().with("superscript", "sometimes"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("superscript"), "sometimes"),
+            )
             .expect_err("script values require booleans");
         assert_eq!(invalid_script.code(), Code::InvalidValue);
-        assert_eq!(invalid_script.property(), Some("superscript"));
+        assert_eq!(invalid_script.property_wire(), Some("superscript"));
         assert_eq!(original.to_bytes().expect("unchanged script owner"), before);
 
         let conflict = original
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("superscript", true)
-                    .with("subscript", true),
+                    .with(litchi_ops::Key::wire("superscript"), true)
+                    .with(litchi_ops::Key::wire("subscript"), true),
             )
             .expect_err("superscript and subscript share one native field");
         assert_eq!(conflict.code(), Code::InvalidArgument);
@@ -937,7 +966,10 @@ fn staged_font_name_bytes_are_checked_before_xlsx_publication() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |edit| {
-                    edit.set(CELL_A1, Props::new().with("font.name", long_name.as_str()))?;
+                    edit.set(
+                        CELL_A1,
+                        Props::new().with(litchi_ops::Key::wire("font.name"), long_name.as_str()),
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -962,7 +994,10 @@ fn font_colors_accept_named_hex_css_and_typed_values_with_exact_argb_order() {
             ("rgba(10,20,30,0.5)", "#0A141E80", r#"rgb="800A141E""#),
         ] {
             let updated = original
-                .set(CELL_A1, Props::new().with("font.color", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("font.color"), input),
+                )
                 .expect("spreadsheet color grammar");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "font.color").as_deref(),
@@ -977,10 +1012,12 @@ fn font_colors_accept_named_hex_css_and_typed_values_with_exact_argb_order() {
         let typed = original
             .set(
                 CELL_A1,
-                Props::new().with("value", "typed color").with(
-                    "font.color",
-                    PropValue::Color(Color::rgba(0x11, 0x22, 0x33, 0x44)),
-                ),
+                Props::new()
+                    .with(litchi_ops::Key::wire("value"), "typed color")
+                    .with(
+                        litchi_ops::Key::wire("font.color"),
+                        PropValue::Color(Color::rgba(0x11, 0x22, 0x33, 0x44)),
+                    ),
             )
             .expect("typed spreadsheet color");
         assert_eq!(cell_text(&typed, CELL_A1).as_deref(), Some("typed color"));
@@ -1007,7 +1044,10 @@ fn font_color_theme_tint_is_preserved_while_rgb_tint_readback_is_dropped() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let theme = original
-            .set(CELL_A1, Props::new().with("font.color", "accent1+tint40"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.color"), "accent1+tint40"),
+            )
             .expect("theme tint color");
         assert_eq!(
             cell_property(&theme, CELL_A1, "font.color").as_deref(),
@@ -1021,7 +1061,10 @@ fn font_color_theme_tint_is_preserved_while_rgb_tint_readback_is_dropped() {
         );
 
         let rgb_tinted = original
-            .set(CELL_A1, Props::new().with("font.color", "#102030+tint40"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.color"), "#102030+tint40"),
+            )
             .expect("RGB tint color");
         assert_eq!(
             cell_property(&rgb_tinted, CELL_A1, "font.color").as_deref(),
@@ -1048,12 +1091,17 @@ fn font_color_ranges_companions_replay_inverse_and_repeat_without_changes() {
             .edit(|edit| {
                 edit.set(
                     CELL_A1,
-                    Props::new().with("value", "colored").with(
-                        "font.color",
-                        PropValue::Color(Color::rgba(0x11, 0x22, 0x33, 0x44)),
-                    ),
+                    Props::new()
+                        .with(litchi_ops::Key::wire("value"), "colored")
+                        .with(
+                            litchi_ops::Key::wire("font.color"),
+                            PropValue::Color(Color::rgba(0x11, 0x22, 0x33, 0x44)),
+                        ),
                 )?;
-                edit.set("/sheet[1]/A1:D2", Props::new().with("font.color", "red"))?;
+                edit.set(
+                    "/sheet[1]/A1:D2",
+                    Props::new().with(litchi_ops::Key::wire("font.color"), "red"),
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("payload and range color edits");
@@ -1090,7 +1138,7 @@ fn font_color_ranges_companions_replay_inverse_and_repeat_without_changes() {
             .file()
             .set(
                 "/sheet[1]/A1:D2",
-                Props::new().with("font.color", "#FF0000"),
+                Props::new().with(litchi_ops::Key::wire("font.color"), "#FF0000"),
             )
             .expect("repeat color range");
         assert_eq!(
@@ -1100,7 +1148,10 @@ fn font_color_ranges_companions_replay_inverse_and_repeat_without_changes() {
 
         let cleared = commit
             .file()
-            .set(CELL_A1, Props::new().with("font.color", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.color"), PropValue::Null),
+            )
             .expect("clear font color");
         assert_eq!(cell_property(&cleared, CELL_A1, "font.color"), None);
         assert_eq!(cell_text(&cleared, CELL_A1).as_deref(), Some("colored"));
@@ -1115,7 +1166,10 @@ fn font_color_aliases_and_null_noops_are_atomic() {
         let original = open_owner(&bytes, eager);
         let before = original.to_bytes().expect("original bytes");
         let alias = original
-            .set(CELL_A1, Props::new().with("color", "red"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("color"), "red"),
+            )
             .expect("font color alias");
         assert_eq!(
             cell_property(&alias, CELL_A1, "font.color").as_deref(),
@@ -1123,14 +1177,19 @@ fn font_color_aliases_and_null_noops_are_atomic() {
         );
 
         let absent_clear = original
-            .set(CELL_A1, Props::new().with("font.color", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.color"), PropValue::Null),
+            )
             .expect("clear absent font color");
         assert_eq!(absent_clear.to_bytes().expect("absent clear bytes"), before);
 
         let duplicate = original
             .set(
                 CELL_A1,
-                Props::new().with("font.color", "red").with("color", "blue"),
+                Props::new()
+                    .with(litchi_ops::Key::wire("font.color"), "red")
+                    .with(litchi_ops::Key::wire("color"), "blue"),
             )
             .expect_err("font color aliases must share duplicate admission");
         assert_eq!(duplicate.code(), Code::InvalidArgument);
@@ -1159,10 +1218,13 @@ fn invalid_font_colors_and_context_transforms_are_rejected_atomically() {
             "#12345",
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with("font.color", value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("font.color"), value),
+                )
                 .expect_err("invalid SpreadsheetML color input");
             assert_eq!(error.code(), Code::InvalidValue, "color {value}");
-            assert_eq!(error.property(), Some("font.color"), "color {value}");
+            assert_eq!(error.property_wire(), Some("font.color"), "color {value}");
             assert_eq!(original.to_bytes().expect("unchanged color owner"), before);
         }
 
@@ -1171,11 +1233,11 @@ fn invalid_font_colors_and_context_transforms_are_rejected_atomically() {
         let error = original
             .set(
                 CELL_A1,
-                Props::new().with("font.color", typed_wrong_context),
+                Props::new().with(litchi_ops::Key::wire("font.color"), typed_wrong_context),
             )
             .expect_err("Drawing transforms must be rejected by spreadsheet color admission");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.color"));
+        assert_eq!(error.property_wire(), Some("font.color"));
         assert_eq!(
             original.to_bytes().expect("unchanged typed color owner"),
             before
@@ -1193,9 +1255,9 @@ fn strike_and_underline_assignments_preserve_payloads_and_null_clears() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "styled",
-                    "strike" => true,
-                    "underline" => "double",
+                    litchi_ops::Key::wire("value") => "styled",
+                    litchi_ops::Key::wire("strike") => true,
+                    litchi_ops::Key::wire("underline") => "double",
                 },
             )
             .expect("payload and strike/underline assignment");
@@ -1215,8 +1277,8 @@ fn strike_and_underline_assignments_preserve_payloads_and_null_clears() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("strike", PropValue::Null)
-                    .with("underline", PropValue::Null),
+                    .with(litchi_ops::Key::wire("strike"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("underline"), PropValue::Null),
             )
             .expect("clear strike and underline");
         assert_eq!(cell_property(&cleared, CELL_A1, "strike"), None);
@@ -1239,7 +1301,10 @@ fn underline_tokens_are_exact_and_explicit_none_is_preserved() {
         let original = open_owner(&bytes, eager);
         for token in tokens {
             let updated = original
-                .set(CELL_A1, Props::new().with("underline", token))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("underline"), token),
+                )
                 .expect("exact native underline token");
             if token == "none" {
                 // The ordinary cell projection deliberately omits an
@@ -1262,13 +1327,13 @@ fn underline_tokens_are_exact_and_explicit_none_is_preserved() {
         let changed = original
             .set(
                 CELL_A1,
-                props! { "strike" => true, "underline" => "double" },
+                props! { litchi_ops::Key::wire("strike") => true, litchi_ops::Key::wire("underline") => "double" },
             )
             .expect("set strike and underline");
         let repeated = changed
             .set(
                 CELL_A1,
-                props! { "strike" => true, "underline" => "double" },
+                props! { litchi_ops::Key::wire("strike") => true, litchi_ops::Key::wire("underline") => "double" },
             )
             .expect("repeat strike and underline")
             .to_bytes()
@@ -1279,8 +1344,8 @@ fn underline_tokens_are_exact_and_explicit_none_is_preserved() {
                 .set(
                     CELL_A1,
                     Props::new()
-                        .with("strike", PropValue::Null)
-                        .with("underline", PropValue::Null),
+                        .with(litchi_ops::Key::wire("strike"), PropValue::Null)
+                        .with(litchi_ops::Key::wire("underline"), PropValue::Null),
                 )
                 .expect("clear absent font properties")
                 .to_bytes()
@@ -1300,7 +1365,7 @@ fn strike_and_underline_broadcast_over_ranges_and_replay_inverse() {
             .edit(|edit| {
                 edit.set(
                     "/sheet[1]/A1:D2",
-                    props! { "strike" => true, "underline" => "singleAccounting" },
+                    props! { litchi_ops::Key::wire("strike") => true, litchi_ops::Key::wire("underline") => "singleAccounting" },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -1352,7 +1417,10 @@ fn strike_and_underline_aliases_use_the_same_native_assignments() {
             ("0", None),
         ] {
             let updated = original
-                .set(CELL_A1, Props::new().with("font.underline", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("font.underline"), input),
+                )
                 .expect("underline alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "underline").as_deref(),
@@ -1361,7 +1429,10 @@ fn strike_and_underline_aliases_use_the_same_native_assignments() {
         }
         for (value, expected) in [(true, Some("single")), (false, None)] {
             let updated = original
-                .set(CELL_A1, props! { "underline" => value })
+                .set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("underline") => value },
+                )
                 .expect("typed boolean underline alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "underline").as_deref(),
@@ -1370,14 +1441,19 @@ fn strike_and_underline_aliases_use_the_same_native_assignments() {
         }
         for key in ["strikethrough", "font.strike", "font.strikethrough"] {
             let updated = original
-                .set(CELL_A1, Props::new().with(key, true))
+                .set(CELL_A1, Props::new().with(litchi_ops::Key::wire(key), true))
                 .expect("strike alias");
             assert_eq!(
                 cell_property(&updated, CELL_A1, "strike").as_deref(),
                 Some("true")
             );
             let duplicate = original
-                .set(CELL_A1, Props::new().with(key, true).with("strike", false))
+                .set(
+                    CELL_A1,
+                    Props::new()
+                        .with(litchi_ops::Key::wire(key), true)
+                        .with(litchi_ops::Key::wire("strike"), false),
+                )
                 .expect_err("aliases share duplicate admission");
             assert_eq!(duplicate.code(), Code::InvalidArgument);
         }
@@ -1394,21 +1470,21 @@ fn invalid_and_duplicate_strike_underline_assignments_are_atomic() {
         let invalid_strike = original
             .set(
                 CELL_A1,
-                props! { "value" => "must not publish", "strike" => "sometimes" },
+                props! { litchi_ops::Key::wire("value") => "must not publish", litchi_ops::Key::wire("strike") => "sometimes" },
             )
             .expect_err("strike requires a boolean");
         assert_eq!(invalid_strike.code(), Code::InvalidValue);
-        assert_eq!(invalid_strike.property(), Some("strike"));
+        assert_eq!(invalid_strike.property_wire(), Some("strike"));
         assert_eq!(original.to_bytes().expect("after strike refusal"), before);
 
         let invalid_underline = original
             .set(
                 CELL_A1,
-                props! { "value" => "must not publish", "underline" => "wavy" },
+                props! { litchi_ops::Key::wire("value") => "must not publish", litchi_ops::Key::wire("underline") => "wavy" },
             )
             .expect_err("unknown underline tokens refuse");
         assert_eq!(invalid_underline.code(), Code::InvalidValue);
-        assert_eq!(invalid_underline.property(), Some("underline"));
+        assert_eq!(invalid_underline.property_wire(), Some("underline"));
         assert_eq!(
             original.to_bytes().expect("after underline refusal"),
             before
@@ -1418,9 +1494,9 @@ fn invalid_and_duplicate_strike_underline_assignments_are_atomic() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("value", "must not publish")
-                    .with("strike", true)
-                    .with("STRIKE", false),
+                    .with(litchi_ops::Key::wire("value"), "must not publish")
+                    .with(litchi_ops::Key::wire("strike"), true)
+                    .with(litchi_ops::Key::wire("STRIKE"), false),
             )
             .expect_err("duplicate strike keys must refuse atomically");
         assert_eq!(duplicate_strike.code(), Code::InvalidArgument);
@@ -1433,8 +1509,8 @@ fn invalid_and_duplicate_strike_underline_assignments_are_atomic() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("underline", "single")
-                    .with("UNDERLINE", "double"),
+                    .with(litchi_ops::Key::wire("underline"), "single")
+                    .with(litchi_ops::Key::wire("UNDERLINE"), "double"),
             )
             .expect_err("duplicate underline keys must refuse atomically");
         assert_eq!(duplicate_underline.code(), Code::InvalidArgument);
@@ -1461,9 +1537,9 @@ fn custom_native_styles_survive_source_eager_font_payload_range_and_inverse() {
             .edit(|transaction| {
                 transaction.set(
                     CELL_A1,
-                    props! { "value" => "custom styled", "font.bold" => true },
+                    props! { litchi_ops::Key::wire("value") => "custom styled", litchi_ops::Key::wire("font.bold") => true },
                 )?;
-                transaction.set("/sheet[1]/A1:D2", props! { "font.italic" => true })?;
+                transaction.set("/sheet[1]/A1:D2", props! { litchi_ops::Key::wire("font.italic") => true })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("commit custom style edits");
@@ -1529,7 +1605,7 @@ fn font_ranges_replay_inverse_and_repeat_without_changes() {
             .edit(|edit| {
                 edit.set(
                     "/sheet[1]/A1:D2",
-                    props! { "font.bold" => true, "font.italic" => true },
+                    props! { litchi_ops::Key::wire("font.bold") => true, litchi_ops::Key::wire("font.italic") => true },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -1560,7 +1636,7 @@ fn font_ranges_replay_inverse_and_repeat_without_changes() {
             .edit(|edit| {
                 edit.set(
                     "/sheet[1]/A1:D2",
-                    props! { "font.bold" => true, "font.italic" => true },
+                    props! { litchi_ops::Key::wire("font.bold") => true, litchi_ops::Key::wire("font.italic") => true },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -1583,17 +1659,17 @@ fn invalid_font_assignment_rejects_combined_payload_atomically() {
         let error = original
             .set(
                 CELL_A1,
-                props! { "value" => "must not publish", "font.bold" => "invalid" },
+                props! { litchi_ops::Key::wire("value") => "must not publish", litchi_ops::Key::wire("font.bold") => "invalid" },
             )
             .expect_err("invalid font flag");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.bold"));
+        assert_eq!(error.property_wire(), Some("font.bold"));
         assert_eq!(original.to_bytes().expect("original after refusal"), before);
         let empty_clear = original
             .edit(|edit| {
                 edit.set(
                     "/sheet[1]/Z9",
-                    Props::new().with("font.bold", PropValue::Null),
+                    Props::new().with(litchi_ops::Key::wire("font.bold"), PropValue::Null),
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -1613,20 +1689,20 @@ fn border_assignments_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "border payload",
-                    "font.bold" => true,
-                    "border.left" => "thin",
-                    "border.left.color" => "#102030",
-                    "border.right" => "double",
-                    "border.right.color" => "#405060",
-                    "border.top" => "medium",
-                    "border.top.color" => "#708090",
-                    "border.bottom" => "dotted",
-                    "border.bottom.color" => "#A0B0C0",
-                    "border.diagonal" => "hair",
-                    "border.diagonal.color" => "#D0E0F0",
-                    "border.diagonalUp" => true,
-                    "border.diagonalDown" => true,
+                    litchi_ops::Key::wire("value") => "border payload",
+                    litchi_ops::Key::wire("font.bold") => true,
+                    litchi_ops::Key::wire("border.left") => "thin",
+                    litchi_ops::Key::wire("border.left.color") => "#102030",
+                    litchi_ops::Key::wire("border.right") => "double",
+                    litchi_ops::Key::wire("border.right.color") => "#405060",
+                    litchi_ops::Key::wire("border.top") => "medium",
+                    litchi_ops::Key::wire("border.top.color") => "#708090",
+                    litchi_ops::Key::wire("border.bottom") => "dotted",
+                    litchi_ops::Key::wire("border.bottom.color") => "#A0B0C0",
+                    litchi_ops::Key::wire("border.diagonal") => "hair",
+                    litchi_ops::Key::wire("border.diagonal.color") => "#D0E0F0",
+                    litchi_ops::Key::wire("border.diagonalUp") => true,
+                    litchi_ops::Key::wire("border.diagonalDown") => true,
                 },
             )
             .expect("assign every facade border property with a payload");
@@ -1801,7 +1877,10 @@ fn source_borders_keep_native_typed_values_and_opaque_markup() {
         assert_eq!(border.outline, Some(false));
 
         let edited = original
-            .set(CELL_A1, Props::new().with("border.left", "thick"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("border.left"), "thick"),
+            )
             .expect("edit known source border side");
         let styles = styles_bytes(&edited);
         let styles = std::str::from_utf8(&styles).expect("edited source border XML");
@@ -1842,24 +1921,24 @@ fn border_shorthands_and_style_aliases_have_stable_side_overrides() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.all", "thin")
-                    .with("border.all.color", "#102030")
-                    .with("border.left", "double")
-                    .with("border.left.color", "#405060")
-                    .with("border.top", "dotted")
-                    .with("border.top.color", "#708090"),
+                    .with(litchi_ops::Key::wire("border.all"), "thin")
+                    .with(litchi_ops::Key::wire("border.all.color"), "#102030")
+                    .with(litchi_ops::Key::wire("border.left"), "double")
+                    .with(litchi_ops::Key::wire("border.left.color"), "#405060")
+                    .with(litchi_ops::Key::wire("border.top"), "dotted")
+                    .with(litchi_ops::Key::wire("border.top.color"), "#708090"),
             )
             .expect("border shorthand with side overrides");
         let side_first = original
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.left.style", "double")
-                    .with("border.left.color", "#405060")
-                    .with("border.top.style", "dotted")
-                    .with("border.top.color", "#708090")
-                    .with("border", "thin")
-                    .with("border.color", "#102030"),
+                    .with(litchi_ops::Key::wire("border.left.style"), "double")
+                    .with(litchi_ops::Key::wire("border.left.color"), "#405060")
+                    .with(litchi_ops::Key::wire("border.top.style"), "dotted")
+                    .with(litchi_ops::Key::wire("border.top.color"), "#708090")
+                    .with(litchi_ops::Key::wire("border"), "thin")
+                    .with(litchi_ops::Key::wire("border.color"), "#102030"),
             )
             .expect("border all aliases with side overrides");
 
@@ -1886,18 +1965,18 @@ fn border_shorthands_and_style_aliases_have_stable_side_overrides() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.all.style", "medium")
-                    .with("border.all.color", "#A0B0C0")
-                    .with("border.left.style", "double")
-                    .with("border.left.color", "#102030")
-                    .with("border.right.style", "dashed")
-                    .with("border.right.color", "#405060")
-                    .with("border.top.style", "hair")
-                    .with("border.top.color", "#708090")
-                    .with("border.bottom.style", "dashDot")
-                    .with("border.bottom.color", "#D0E0F0")
-                    .with("border.diagonal.style", "thin")
-                    .with("border.diagonal.color", "#010203"),
+                    .with(litchi_ops::Key::wire("border.all.style"), "medium")
+                    .with(litchi_ops::Key::wire("border.all.color"), "#A0B0C0")
+                    .with(litchi_ops::Key::wire("border.left.style"), "double")
+                    .with(litchi_ops::Key::wire("border.left.color"), "#102030")
+                    .with(litchi_ops::Key::wire("border.right.style"), "dashed")
+                    .with(litchi_ops::Key::wire("border.right.color"), "#405060")
+                    .with(litchi_ops::Key::wire("border.top.style"), "hair")
+                    .with(litchi_ops::Key::wire("border.top.color"), "#708090")
+                    .with(litchi_ops::Key::wire("border.bottom.style"), "dashDot")
+                    .with(litchi_ops::Key::wire("border.bottom.color"), "#D0E0F0")
+                    .with(litchi_ops::Key::wire("border.diagonal.style"), "thin")
+                    .with(litchi_ops::Key::wire("border.diagonal.color"), "#010203"),
             )
             .expect("all border style and color aliases");
         for (key, expected) in [
@@ -1943,8 +2022,8 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
                 .set(
                     CELL_A1,
                     Props::new()
-                        .with("value", "must not publish")
-                        .with(key, "#102030"),
+                        .with(litchi_ops::Key::wire("value"), "must not publish")
+                        .with(litchi_ops::Key::wire(key), "#102030"),
                 )
                 .expect_err("non-null color without a resulting line must refuse atomically");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
@@ -1967,7 +2046,10 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
             "border.diagonal.color",
         ] {
             let null_clear = original
-                .set(CELL_A1, Props::new().with(key, PropValue::Null))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), PropValue::Null),
+                )
                 .expect("null color without a line is an accepted no-op");
             assert_eq!(
                 null_clear
@@ -1986,9 +2068,9 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("value", "must not publish")
-                    .with("border.left", "none")
-                    .with("border.left.color", "#405060"),
+                    .with(litchi_ops::Key::wire("value"), "must not publish")
+                    .with(litchi_ops::Key::wire("border.left"), "none")
+                    .with(litchi_ops::Key::wire("border.left.color"), "#405060"),
             )
             .expect_err("a color cannot accompany a cleared border line");
         assert_eq!(invalid_companion.code(), Code::InvalidValue);
@@ -2000,7 +2082,10 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
         );
 
         let cleared_line = source
-            .set(CELL_A1, Props::new().with("border.left", "none"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("border.left"), "none"),
+            )
             .expect("clear source border line while retaining its color markup");
         assert_eq!(cell_property(&cleared_line, CELL_A1, "border.left"), None);
         let cleared_styles_bytes = styles_bytes(&cleared_line);
@@ -2034,7 +2119,7 @@ fn border_color_policy_is_atomic_and_clear_line_preserves_source_color() {
         let cleared_color = source
             .set(
                 CELL_A1,
-                Props::new().with("border.left.color", PropValue::Null),
+                Props::new().with(litchi_ops::Key::wire("border.left.color"), PropValue::Null),
             )
             .expect("clear source border color without clearing its line");
         assert_eq!(
@@ -2068,26 +2153,26 @@ fn border_ranges_keep_payloads_and_ordered_batches_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "border companion",
-                        "font.bold" => true,
-                        "border.left" => "thin",
-                        "border.left.color" => "#102030",
+                        litchi_ops::Key::wire("value") => "border companion",
+                        litchi_ops::Key::wire("font.bold") => true,
+                        litchi_ops::Key::wire("border.left") => "thin",
+                        litchi_ops::Key::wire("border.left.color") => "#102030",
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
                     props! {
-                        "border.top" => "medium",
-                        "border.bottom" => "double",
-                        "border.diagonal" => "hair",
-                        "border.diagonalUp" => true,
+                        litchi_ops::Key::wire("border.top") => "medium",
+                        litchi_ops::Key::wire("border.bottom") => "double",
+                        litchi_ops::Key::wire("border.diagonal") => "hair",
+                        litchi_ops::Key::wire("border.diagonalUp") => true,
                     },
                 )?;
                 edit.set(
                     CELL_B1,
                     props! {
-                        "border.right" => "dotted",
-                        "border.right.color" => "#405060",
+                        litchi_ops::Key::wire("border.right") => "dotted",
+                        litchi_ops::Key::wire("border.right.color") => "#405060",
                     },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
@@ -2158,26 +2243,26 @@ fn border_ranges_keep_payloads_and_ordered_batches_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "border companion",
-                        "font.bold" => true,
-                        "border.left" => "thin",
-                        "border.left.color" => "#102030",
+                        litchi_ops::Key::wire("value") => "border companion",
+                        litchi_ops::Key::wire("font.bold") => true,
+                        litchi_ops::Key::wire("border.left") => "thin",
+                        litchi_ops::Key::wire("border.left.color") => "#102030",
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
                     props! {
-                        "border.top" => "medium",
-                        "border.bottom" => "double",
-                        "border.diagonal" => "hair",
-                        "border.diagonalUp" => true,
+                        litchi_ops::Key::wire("border.top") => "medium",
+                        litchi_ops::Key::wire("border.bottom") => "double",
+                        litchi_ops::Key::wire("border.diagonal") => "hair",
+                        litchi_ops::Key::wire("border.diagonalUp") => true,
                     },
                 )?;
                 edit.set(
                     CELL_B1,
                     props! {
-                        "border.right" => "dotted",
-                        "border.right.color" => "#405060",
+                        litchi_ops::Key::wire("border.right") => "dotted",
+                        litchi_ops::Key::wire("border.right.color") => "#405060",
                     },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
@@ -2191,8 +2276,14 @@ fn border_ranges_keep_payloads_and_ordered_batches_replay_inverse() {
 
         let later_wins = original
             .edit(|edit| {
-                edit.set(CELL_A1, Props::new().with("border.left", "thin"))?;
-                edit.set(CELL_A1, Props::new().with("border.left", "double"))?;
+                edit.set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("border.left"), "thin"),
+                )?;
+                edit.set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("border.left"), "double"),
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("ordered same-side border batch");
@@ -2214,18 +2305,27 @@ fn border_null_noops_and_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.left", PropValue::Null)
-                    .with("border.left.color", PropValue::Null)
-                    .with("border.right", PropValue::Null)
-                    .with("border.right.color", PropValue::Null)
-                    .with("border.top", PropValue::Null)
-                    .with("border.top.color", PropValue::Null)
-                    .with("border.bottom", PropValue::Null)
-                    .with("border.bottom.color", PropValue::Null)
-                    .with("border.diagonal", PropValue::Null)
-                    .with("border.diagonal.color", PropValue::Null)
-                    .with("border.diagonalUp", PropValue::Null)
-                    .with("border.diagonalDown", PropValue::Null),
+                    .with(litchi_ops::Key::wire("border.left"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.left.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.bottom"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.bottom.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonal"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonal.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonalUp"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonalDown"),
+                        PropValue::Null,
+                    ),
             )
             .expect("clearing absent borders is a no-op");
         assert_eq!(
@@ -2237,15 +2337,15 @@ fn border_null_noops_and_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 props! {
-                    "border.left" => "thin",
-                    "border.left.color" => "#102030",
-                    "border.right" => "double",
-                    "border.right.color" => "#405060",
-                    "border.top" => "medium",
-                    "border.bottom" => "dotted",
-                    "border.diagonal" => "hair",
-                    "border.diagonalUp" => true,
-                    "border.diagonalDown" => true,
+                    litchi_ops::Key::wire("border.left") => "thin",
+                    litchi_ops::Key::wire("border.left.color") => "#102030",
+                    litchi_ops::Key::wire("border.right") => "double",
+                    litchi_ops::Key::wire("border.right.color") => "#405060",
+                    litchi_ops::Key::wire("border.top") => "medium",
+                    litchi_ops::Key::wire("border.bottom") => "dotted",
+                    litchi_ops::Key::wire("border.diagonal") => "hair",
+                    litchi_ops::Key::wire("border.diagonalUp") => true,
+                    litchi_ops::Key::wire("border.diagonalDown") => true,
                 },
             )
             .expect("assign borders before repeat");
@@ -2253,15 +2353,15 @@ fn border_null_noops_and_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 props! {
-                    "border.left" => "thin",
-                    "border.left.color" => "#102030",
-                    "border.right" => "double",
-                    "border.right.color" => "#405060",
-                    "border.top" => "medium",
-                    "border.bottom" => "dotted",
-                    "border.diagonal" => "hair",
-                    "border.diagonalUp" => true,
-                    "border.diagonalDown" => true,
+                    litchi_ops::Key::wire("border.left") => "thin",
+                    litchi_ops::Key::wire("border.left.color") => "#102030",
+                    litchi_ops::Key::wire("border.right") => "double",
+                    litchi_ops::Key::wire("border.right.color") => "#405060",
+                    litchi_ops::Key::wire("border.top") => "medium",
+                    litchi_ops::Key::wire("border.bottom") => "dotted",
+                    litchi_ops::Key::wire("border.diagonal") => "hair",
+                    litchi_ops::Key::wire("border.diagonalUp") => true,
+                    litchi_ops::Key::wire("border.diagonalDown") => true,
                 },
             )
             .expect("repeat exact borders");
@@ -2274,18 +2374,27 @@ fn border_null_noops_and_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.left", PropValue::Null)
-                    .with("border.left.color", PropValue::Null)
-                    .with("border.right", PropValue::Null)
-                    .with("border.right.color", PropValue::Null)
-                    .with("border.top", PropValue::Null)
-                    .with("border.top.color", PropValue::Null)
-                    .with("border.bottom", PropValue::Null)
-                    .with("border.bottom.color", PropValue::Null)
-                    .with("border.diagonal", PropValue::Null)
-                    .with("border.diagonal.color", PropValue::Null)
-                    .with("border.diagonalUp", PropValue::Null)
-                    .with("border.diagonalDown", PropValue::Null),
+                    .with(litchi_ops::Key::wire("border.left"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.left.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.bottom"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.bottom.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonal"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonal.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonalUp"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonalDown"),
+                        PropValue::Null,
+                    ),
             )
             .expect("clear assigned borders");
         for key in [
@@ -2308,18 +2417,27 @@ fn border_null_noops_and_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("border.left", PropValue::Null)
-                    .with("border.left.color", PropValue::Null)
-                    .with("border.right", PropValue::Null)
-                    .with("border.right.color", PropValue::Null)
-                    .with("border.top", PropValue::Null)
-                    .with("border.top.color", PropValue::Null)
-                    .with("border.bottom", PropValue::Null)
-                    .with("border.bottom.color", PropValue::Null)
-                    .with("border.diagonal", PropValue::Null)
-                    .with("border.diagonal.color", PropValue::Null)
-                    .with("border.diagonalUp", PropValue::Null)
-                    .with("border.diagonalDown", PropValue::Null),
+                    .with(litchi_ops::Key::wire("border.left"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.left.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.right.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.top.color"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("border.bottom"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.bottom.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonal"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonal.color"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("border.diagonalUp"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("border.diagonalDown"),
+                        PropValue::Null,
+                    ),
             )
             .expect("repeat border clear");
         assert_eq!(
@@ -2354,12 +2472,12 @@ fn invalid_border_values_and_companions_are_atomic() {
                 .set(
                     CELL_A1,
                     Props::new()
-                        .with("value", "must not publish")
-                        .with(key, value),
+                        .with(litchi_ops::Key::wire("value"), "must not publish")
+                        .with(litchi_ops::Key::wire(key), value),
                 )
                 .expect_err("invalid border value must refuse atomically");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(
                 original.to_bytes().expect("unchanged invalid-border owner"),
                 before,
@@ -2369,17 +2487,17 @@ fn invalid_border_values_and_companions_are_atomic() {
 
         for properties in [
             Props::new()
-                .with("border.left", "thin")
-                .with("border.left", "double"),
+                .with(litchi_ops::Key::wire("border.left"), "thin")
+                .with(litchi_ops::Key::wire("border.left"), "double"),
             Props::new()
-                .with("border.left.color", "#102030")
-                .with("border.left.color", "#405060"),
+                .with(litchi_ops::Key::wire("border.left.color"), "#102030")
+                .with(litchi_ops::Key::wire("border.left.color"), "#405060"),
             Props::new()
-                .with("border.diagonalUp", true)
-                .with("border.diagonalUp", false),
+                .with(litchi_ops::Key::wire("border.diagonalUp"), true)
+                .with(litchi_ops::Key::wire("border.diagonalUp"), false),
             Props::new()
-                .with("border.right", "thin")
-                .with("border.right.color", "not-a-color"),
+                .with(litchi_ops::Key::wire("border.right"), "thin")
+                .with(litchi_ops::Key::wire("border.right.color"), "not-a-color"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -2406,13 +2524,19 @@ fn scalar_value_formula_and_clear_work_for_source_and_eager_owners() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("publish original owner");
         let updated = original
-            .set(CELL_A1, props! { "value" => "changed" })
+            .set(
+                CELL_A1,
+                props! { litchi_ops::Key::wire("value") => "changed" },
+            )
             .expect("set text value")
-            .set(CELL_B1, props! { "value" => 7 })
+            .set(CELL_B1, props! { litchi_ops::Key::wire("value") => 7 })
             .expect("set numeric value")
-            .set(CELL_D1, props! { "value" => false })
+            .set(CELL_D1, props! { litchi_ops::Key::wire("value") => false })
             .expect("set boolean value")
-            .set(CELL_C1, props! { "formula" => "B1*2+1" })
+            .set(
+                CELL_C1,
+                props! { litchi_ops::Key::wire("formula") => "B1*2+1" },
+            )
             .expect("set formula");
 
         assert_eq!(cell_text(&updated, CELL_A1).as_deref(), Some("changed"));
@@ -2429,7 +2553,7 @@ fn scalar_value_formula_and_clear_work_for_source_and_eager_owners() {
         );
 
         let cleared = updated
-            .set(CELL_C1, props! { "clear" => true })
+            .set(CELL_C1, props! { litchi_ops::Key::wire("clear") => true })
             .expect("clear formula");
         assert_eq!(cell_text(&cleared, CELL_C1).as_deref(), Some(""));
         assert_eq!(cell_property(&cleared, CELL_C1, "formula"), None);
@@ -2455,7 +2579,7 @@ fn exact_cell_noops_preserve_bytes_and_old_owner() {
         let original_bytes = original.to_bytes().expect("publish original owner");
 
         let same_value = original
-            .set(CELL_A1, props! { "value" => "seed" })
+            .set(CELL_A1, props! { litchi_ops::Key::wire("value") => "seed" })
             .expect("repeat text value");
         assert_eq!(
             same_value.to_bytes().expect("publish value no-op"),
@@ -2464,7 +2588,10 @@ fn exact_cell_noops_preserve_bytes_and_old_owner() {
         );
 
         let same_formula = original
-            .set(CELL_C1, props! { "formula" => "B1*2" })
+            .set(
+                CELL_C1,
+                props! { litchi_ops::Key::wire("formula") => "B1*2" },
+            )
             .expect("repeat formula");
         assert_eq!(
             same_formula.to_bytes().expect("publish formula no-op"),
@@ -2486,8 +2613,11 @@ fn a_round_trip_transaction_reuses_the_exact_input_snapshot() {
         let original = open_owner(&bytes, eager);
         let commit = original
             .edit(|tx| {
-                tx.set(CELL_A1, props! { "value" => "temporary" })?;
-                tx.set(CELL_A1, props! { "value" => "seed" })?;
+                tx.set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("value") => "temporary" },
+                )?;
+                tx.set(CELL_A1, props! { litchi_ops::Key::wire("value") => "seed" })?;
                 Ok(())
             })
             .expect("round-trip edit");
@@ -2519,9 +2649,15 @@ fn null_value_and_formula_are_explicit_clears() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("publish original owner");
         let cleared = original
-            .set(CELL_A1, Props::new().with("value", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("value"), PropValue::Null),
+            )
             .expect("null value clears the cell")
-            .set(CELL_C1, Props::new().with("formula", PropValue::Null))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("formula"), PropValue::Null),
+            )
             .expect("null formula clears the cell");
 
         assert_eq!(cell_text(&cleared, CELL_A1).as_deref(), Some(""));
@@ -2549,11 +2685,14 @@ fn value_strings_remain_text_when_they_resemble_other_scalar_kinds() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let updated = original
-            .set(CELL_A1, props! { "value" => "123" })
+            .set(CELL_A1, props! { litchi_ops::Key::wire("value") => "123" })
             .expect("numeric-looking text")
-            .set(CELL_B1, props! { "value" => "true" })
+            .set(CELL_B1, props! { litchi_ops::Key::wire("value") => "true" })
             .expect("boolean-looking text")
-            .set(CELL_D1, props! { "value" => "=B1*2" })
+            .set(
+                CELL_D1,
+                props! { litchi_ops::Key::wire("value") => "=B1*2" },
+            )
             .expect("formula-looking text");
 
         assert_eq!(cell_text(&updated, CELL_A1).as_deref(), Some("123"));
@@ -2586,10 +2725,13 @@ fn invalid_xml_controls_are_rejected_before_xlsx_cell_mutation() {
         let original_bytes = original.to_bytes().expect("publish original owner");
         for (path, property) in [(CELL_A1, "value"), (CELL_C1, "formula")] {
             let error = original
-                .set(path, Props::new().with(property, "bad\u{1}text"))
+                .set(
+                    path,
+                    Props::new().with(litchi_ops::Key::wire(property), "bad\u{1}text"),
+                )
                 .expect_err("XML control characters must be refused");
             assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property(), Some(property));
+            assert_eq!(error.property_wire(), Some(property));
         }
         assert_eq!(
             original.to_bytes().expect("publish unchanged owner"),
@@ -2609,11 +2751,14 @@ fn values_outside_the_i64_scalar_range_are_rejected() {
         let error = original
             .set(
                 CELL_B1,
-                Props::new().with("value", PropValue::Unsigned(i64::MAX as u64 + 1)),
+                Props::new().with(
+                    litchi_ops::Key::wire("value"),
+                    PropValue::Unsigned(i64::MAX as u64 + 1),
+                ),
             )
             .expect_err("values outside the scalar i64 range must be refused");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("value"));
+        assert_eq!(error.property_wire(), Some("value"));
         assert_eq!(
             original.to_bytes().expect("publish unchanged owner"),
             original_bytes
@@ -2631,9 +2776,18 @@ fn xlsx_batches_are_atomic_or_best_effort_by_mode() {
         let atomic_error = original
             .batch(
                 [
-                    batch_set(CELL_A1, Props::new().with("value", "atomic")),
-                    batch_set(CELL_B1, Props::new().with("unknownCellProperty", true)),
-                    batch_set(CELL_D1, Props::new().with("value", false)),
+                    batch_set(
+                        CELL_A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "atomic"),
+                    ),
+                    batch_set(
+                        CELL_B1,
+                        Props::new().with(litchi_ops::Key::wire("unknownCellProperty"), true),
+                    ),
+                    batch_set(
+                        CELL_D1,
+                        Props::new().with(litchi_ops::Key::wire("value"), false),
+                    ),
                 ],
                 BatchMode::Atomic,
             )
@@ -2648,9 +2802,18 @@ fn xlsx_batches_are_atomic_or_best_effort_by_mode() {
         let best_effort = original
             .batch(
                 [
-                    batch_set(CELL_A1, Props::new().with("value", "best")),
-                    batch_set(CELL_B1, Props::new().with("unknownCellProperty", true)),
-                    batch_set(CELL_D1, Props::new().with("value", false)),
+                    batch_set(
+                        CELL_A1,
+                        Props::new().with(litchi_ops::Key::wire("value"), "best"),
+                    ),
+                    batch_set(
+                        CELL_B1,
+                        Props::new().with(litchi_ops::Key::wire("unknownCellProperty"), true),
+                    ),
+                    batch_set(
+                        CELL_D1,
+                        Props::new().with(litchi_ops::Key::wire("value"), false),
+                    ),
                 ],
                 BatchMode::BestEffort,
             )
@@ -2698,7 +2861,10 @@ fn xlsx_snapshot_limits_roll_back_a_failed_transaction() {
         let original_bytes = original.to_bytes().expect("publish original owner");
         let probe = original
             .edit(|transaction| {
-                transaction.set(CELL_A1, props! { "value" => "snapshot-charge" })?;
+                transaction.set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("value") => "snapshot-charge" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("measure a valid XLSX snapshot");
@@ -2714,7 +2880,10 @@ fn xlsx_snapshot_limits_roll_back_a_failed_transaction() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(CELL_A1, props! { "value" => "snapshot-charge" })?;
+                    transaction.set(
+                        CELL_A1,
+                        props! { litchi_ops::Key::wire("value") => "snapshot-charge" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -2739,9 +2908,12 @@ fn xlsx_transaction_retains_native_patch_and_inverse_endpoints() {
         let original_bytes = original.to_bytes().expect("publish original owner");
         let commit = original
             .edit(|transaction| {
-                transaction.set(CELL_A1, props! { "value" => "staged" })?;
-                transaction.set(CELL_B1, props! { "value" => 9 })?;
-                transaction.set(CELL_C1, props! { "clear" => true })?;
+                transaction.set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("value") => "staged" },
+                )?;
+                transaction.set(CELL_B1, props! { litchi_ops::Key::wire("value") => 9 })?;
+                transaction.set(CELL_C1, props! { litchi_ops::Key::wire("clear") => true })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("commit XLSX transaction");
@@ -2791,13 +2963,19 @@ fn failed_later_xlsx_set_poisons_transaction_and_discards_candidate() {
         let original_bytes = original.to_bytes().expect("publish original owner");
         let error = original
             .edit::<()>(|transaction| {
-                transaction.set(CELL_A1, props! { "value" => "staged" })?;
+                transaction.set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("value") => "staged" },
+                )?;
                 let first = transaction
-                    .set(CELL_B1, props! { "unknownCellProperty" => true })
+                    .set(
+                        CELL_B1,
+                        props! { litchi_ops::Key::wire("unknownCellProperty") => true },
+                    )
                     .expect_err("unknown property must fail");
                 assert_eq!(first.item(), Some(1));
                 let second = transaction
-                    .set(CELL_D1, props! { "value" => false })
+                    .set(CELL_D1, props! { litchi_ops::Key::wire("value") => false })
                     .expect_err("a poisoned transaction must reject later work");
                 assert_eq!(second.item(), Some(1));
                 assert_eq!(second.code(), first.code());
@@ -2823,27 +3001,30 @@ fn malformed_xlsx_cell_props_are_rejected_without_partial_writes() {
 
         assert_value_refusal(
             original
-                .set(CELL_C1, props! { "formula" => "=B1" })
+                .set(
+                    CELL_C1,
+                    props! { litchi_ops::Key::wire("formula") => "=B1" },
+                )
                 .expect_err("leading equals must be refused"),
         );
         assert_value_refusal(
             original
-                .set(CELL_C1, props! { "formula" => "" })
+                .set(CELL_C1, props! { litchi_ops::Key::wire("formula") => "" })
                 .expect_err("empty formula must be refused"),
         );
         assert_value_refusal(
             original
-                .set(CELL_A1, props! { "value" => "one", "formula" => "B1" })
+                .set(CELL_A1, props! { litchi_ops::Key::wire("value") => "one", litchi_ops::Key::wire("formula") => "B1" })
                 .expect_err("value/formula conflict must be refused"),
         );
         assert_value_refusal(
             original
-                .set(CELL_A1, props! { "clear" => true, "value" => "one" })
+                .set(CELL_A1, props! { litchi_ops::Key::wire("clear") => true, litchi_ops::Key::wire("value") => "one" })
                 .expect_err("clear/value conflict must be refused"),
         );
         assert_value_refusal(
             original
-                .set(CELL_A1, props! { "value" => "one", "VALUE" => "two" })
+                .set(CELL_A1, props! { litchi_ops::Key::wire("value") => "one", litchi_ops::Key::wire("VALUE") => "two" })
                 .expect_err("duplicate property names must be refused"),
         );
         assert_eq!(
@@ -2864,14 +3045,14 @@ fn long_tail_font_children_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "long-tail",
-                    "font.outline" => true,
-                    "font.shadow" => true,
-                    "font.condense" => true,
-                    "font.extend" => true,
-                    "font.charset" => 128,
-                    "font.family" => 2,
-                    "font.scheme" => "minor",
+                    litchi_ops::Key::wire("value") => "long-tail",
+                    litchi_ops::Key::wire("font.outline") => true,
+                    litchi_ops::Key::wire("font.shadow") => true,
+                    litchi_ops::Key::wire("font.condense") => true,
+                    litchi_ops::Key::wire("font.extend") => true,
+                    litchi_ops::Key::wire("font.charset") => 128,
+                    litchi_ops::Key::wire("font.family") => 2,
+                    litchi_ops::Key::wire("font.scheme") => "minor",
                 },
             )
             .expect("long-tail font assignment");
@@ -2989,20 +3170,20 @@ fn long_tail_font_ranges_keep_payloads_and_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "range companion",
-                        "font.scheme" => "major",
+                        litchi_ops::Key::wire("value") => "range companion",
+                        litchi_ops::Key::wire("font.scheme") => "major",
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
                     props! {
-                        "font.outline" => true,
-                        "font.shadow" => true,
-                        "font.condense" => true,
-                        "font.extend" => true,
-                        "font.charset" => 1,
-                        "font.family" => 3,
-                        "font.scheme" => "minor",
+                        litchi_ops::Key::wire("font.outline") => true,
+                        litchi_ops::Key::wire("font.shadow") => true,
+                        litchi_ops::Key::wire("font.condense") => true,
+                        litchi_ops::Key::wire("font.extend") => true,
+                        litchi_ops::Key::wire("font.charset") => 1,
+                        litchi_ops::Key::wire("font.family") => 3,
+                        litchi_ops::Key::wire("font.scheme") => "minor",
                     },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
@@ -3055,13 +3236,13 @@ fn long_tail_font_ranges_keep_payloads_and_replay_inverse() {
             .set(
                 "/sheet[1]/A1:D2",
                 props! {
-                    "font.outline" => true,
-                    "font.shadow" => true,
-                    "font.condense" => true,
-                    "font.extend" => true,
-                    "font.charset" => 1,
-                    "font.family" => 3,
-                    "font.scheme" => "minor",
+                    litchi_ops::Key::wire("font.outline") => true,
+                    litchi_ops::Key::wire("font.shadow") => true,
+                    litchi_ops::Key::wire("font.condense") => true,
+                    litchi_ops::Key::wire("font.extend") => true,
+                    litchi_ops::Key::wire("font.charset") => 1,
+                    litchi_ops::Key::wire("font.family") => 3,
+                    litchi_ops::Key::wire("font.scheme") => "minor",
                 },
             )
             .expect("repeat long-tail range");
@@ -3084,13 +3265,13 @@ fn long_tail_font_false_none_and_null_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("font.outline", PropValue::Null)
-                    .with("font.shadow", PropValue::Null)
-                    .with("font.condense", PropValue::Null)
-                    .with("font.extend", PropValue::Null)
-                    .with("font.charset", PropValue::Null)
-                    .with("font.family", PropValue::Null)
-                    .with("font.scheme", PropValue::Null),
+                    .with(litchi_ops::Key::wire("font.outline"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.shadow"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.condense"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.extend"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.charset"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.family"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.scheme"), PropValue::Null),
             )
             .expect("clear absent long-tail font children");
         assert_eq!(absent_clear.to_bytes().expect("absent clear bytes"), before);
@@ -3099,13 +3280,13 @@ fn long_tail_font_false_none_and_null_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 props! {
-                    "font.outline" => true,
-                    "font.shadow" => true,
-                    "font.condense" => true,
-                    "font.extend" => true,
-                    "font.charset" => 128,
-                    "font.family" => 2,
-                    "font.scheme" => "minor",
+                    litchi_ops::Key::wire("font.outline") => true,
+                    litchi_ops::Key::wire("font.shadow") => true,
+                    litchi_ops::Key::wire("font.condense") => true,
+                    litchi_ops::Key::wire("font.extend") => true,
+                    litchi_ops::Key::wire("font.charset") => 128,
+                    litchi_ops::Key::wire("font.family") => 2,
+                    litchi_ops::Key::wire("font.scheme") => "minor",
                 },
             )
             .expect("assign long-tail font children");
@@ -3113,13 +3294,13 @@ fn long_tail_font_false_none_and_null_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 props! {
-                    "font.outline" => false,
-                    "font.shadow" => false,
-                    "font.condense" => false,
-                    "font.extend" => false,
-                    "font.charset" => 0,
-                    "font.family" => 0,
-                    "font.scheme" => "none",
+                    litchi_ops::Key::wire("font.outline") => false,
+                    litchi_ops::Key::wire("font.shadow") => false,
+                    litchi_ops::Key::wire("font.condense") => false,
+                    litchi_ops::Key::wire("font.extend") => false,
+                    litchi_ops::Key::wire("font.charset") => 0,
+                    litchi_ops::Key::wire("font.family") => 0,
+                    litchi_ops::Key::wire("font.scheme") => "none",
                 },
             )
             .expect("author explicit false, zero and none values");
@@ -3142,13 +3323,13 @@ fn long_tail_font_false_none_and_null_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 props! {
-                    "font.outline" => false,
-                    "font.shadow" => false,
-                    "font.condense" => false,
-                    "font.extend" => false,
-                    "font.charset" => 0,
-                    "font.family" => 0,
-                    "font.scheme" => "none",
+                    litchi_ops::Key::wire("font.outline") => false,
+                    litchi_ops::Key::wire("font.shadow") => false,
+                    litchi_ops::Key::wire("font.condense") => false,
+                    litchi_ops::Key::wire("font.extend") => false,
+                    litchi_ops::Key::wire("font.charset") => 0,
+                    litchi_ops::Key::wire("font.family") => 0,
+                    litchi_ops::Key::wire("font.scheme") => "none",
                 },
             )
             .expect("repeat explicit reset");
@@ -3161,13 +3342,13 @@ fn long_tail_font_false_none_and_null_clears_keep_distinct_semantics() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("font.outline", PropValue::Null)
-                    .with("font.shadow", PropValue::Null)
-                    .with("font.condense", PropValue::Null)
-                    .with("font.extend", PropValue::Null)
-                    .with("font.charset", PropValue::Null)
-                    .with("font.family", PropValue::Null)
-                    .with("font.scheme", PropValue::Null),
+                    .with(litchi_ops::Key::wire("font.outline"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.shadow"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.condense"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.extend"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.charset"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.family"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("font.scheme"), PropValue::Null),
             )
             .expect("null clears long-tail font children");
         for key in [
@@ -3199,10 +3380,13 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
             "font.extend",
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, "sometimes"))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), "sometimes"),
+                )
                 .expect_err("font flag must be boolean");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(original.to_bytes().expect("unchanged flag owner"), before);
         }
 
@@ -3213,10 +3397,13 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
             ("font.family", 6_i32),
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect_err("font integer must stay in its XML domain");
             assert_eq!(error.code(), Code::InvalidValue, "{key}={value}");
-            assert_eq!(error.property(), Some(key), "{key}={value}");
+            assert_eq!(error.property_wire(), Some(key), "{key}={value}");
             assert_eq!(
                 original.to_bytes().expect("unchanged integer owner"),
                 before
@@ -3224,10 +3411,13 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
         }
 
         let error = original
-            .set(CELL_A1, Props::new().with("font.scheme", "body"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("font.scheme"), "body"),
+            )
             .expect_err("font scheme has a closed token domain");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.scheme"));
+        assert_eq!(error.property_wire(), Some("font.scheme"));
         assert_eq!(original.to_bytes().expect("unchanged scheme owner"), before);
 
         for key in [
@@ -3240,9 +3430,15 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
             "font.scheme",
         ] {
             let properties = match key {
-                "font.charset" | "font.family" => Props::new().with(key, 1_i32).with(key, 2_i32),
-                "font.scheme" => Props::new().with(key, "major").with(key, "minor"),
-                _ => Props::new().with(key, true).with(key, false),
+                "font.charset" | "font.family" => Props::new()
+                    .with(litchi_ops::Key::wire(key), 1_i32)
+                    .with(litchi_ops::Key::wire(key), 2_i32),
+                "font.scheme" => Props::new()
+                    .with(litchi_ops::Key::wire(key), "major")
+                    .with(litchi_ops::Key::wire(key), "minor"),
+                _ => Props::new()
+                    .with(litchi_ops::Key::wire(key), true)
+                    .with(litchi_ops::Key::wire(key), false),
             };
             let error = original
                 .set(CELL_A1, properties)
@@ -3258,7 +3454,7 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
             "outline", "shadow", "condense", "extend", "charset", "family", "scheme",
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, true))
+                .set(CELL_A1, Props::new().with(litchi_ops::Key::wire(key), true))
                 .expect_err("long-tail fields have no bare OfficeCLI aliases");
             assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
             assert_eq!(
@@ -3280,15 +3476,15 @@ fn alignment_assignments_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "aligned payload",
-                    "font.bold" => true,
-                    "alignment.horizontal" => "center",
-                    "alignment.vertical" => "bottom",
-                    "alignment.wrapText" => true,
-                    "alignment.textRotation" => 90,
-                    "alignment.indent" => 3,
-                    "alignment.shrinkToFit" => true,
-                    "alignment.readingOrder" => "rtl",
+                    litchi_ops::Key::wire("value") => "aligned payload",
+                    litchi_ops::Key::wire("font.bold") => true,
+                    litchi_ops::Key::wire("alignment.horizontal") => "center",
+                    litchi_ops::Key::wire("alignment.vertical") => "bottom",
+                    litchi_ops::Key::wire("alignment.wrapText") => true,
+                    litchi_ops::Key::wire("alignment.textRotation") => 90,
+                    litchi_ops::Key::wire("alignment.indent") => 3,
+                    litchi_ops::Key::wire("alignment.shrinkToFit") => true,
+                    litchi_ops::Key::wire("alignment.readingOrder") => "rtl",
                 },
             )
             .expect("assign all alignment children with a payload");
@@ -3366,20 +3562,20 @@ fn alignment_ranges_keep_payloads_and_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "alignment companion",
-                        "font.bold" => true,
-                        "alignment.horizontal" => "center",
+                        litchi_ops::Key::wire("value") => "alignment companion",
+                        litchi_ops::Key::wire("font.bold") => true,
+                        litchi_ops::Key::wire("alignment.horizontal") => "center",
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
                     props! {
-                        "alignment.vertical" => "center",
-                        "alignment.wrapText" => true,
-                        "alignment.textRotation" => 45,
-                        "alignment.indent" => 2,
-                        "alignment.shrinkToFit" => true,
-                        "alignment.readingOrder" => "ltr",
+                        litchi_ops::Key::wire("alignment.vertical") => "center",
+                        litchi_ops::Key::wire("alignment.wrapText") => true,
+                        litchi_ops::Key::wire("alignment.textRotation") => 45,
+                        litchi_ops::Key::wire("alignment.indent") => 2,
+                        litchi_ops::Key::wire("alignment.shrinkToFit") => true,
+                        litchi_ops::Key::wire("alignment.readingOrder") => "ltr",
                     },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
@@ -3442,12 +3638,12 @@ fn alignment_ranges_keep_payloads_and_replay_inverse() {
             .set(
                 "/sheet[1]/A1:D2",
                 props! {
-                    "alignment.vertical" => "center",
-                    "alignment.wrapText" => true,
-                    "alignment.textRotation" => 45,
-                    "alignment.indent" => 2,
-                    "alignment.shrinkToFit" => true,
-                    "alignment.readingOrder" => "ltr",
+                    litchi_ops::Key::wire("alignment.vertical") => "center",
+                    litchi_ops::Key::wire("alignment.wrapText") => true,
+                    litchi_ops::Key::wire("alignment.textRotation") => 45,
+                    litchi_ops::Key::wire("alignment.indent") => 2,
+                    litchi_ops::Key::wire("alignment.shrinkToFit") => true,
+                    litchi_ops::Key::wire("alignment.readingOrder") => "ltr",
                 },
             )
             .expect("repeat alignment range");
@@ -3566,7 +3762,10 @@ fn alignment_aliases_round_trip_and_alias_duplicates_are_atomic() {
         for eager in [false, true] {
             let original = open_owner(&bytes, eager);
             let updated = original
-                .set(CELL_A1, Props::new().with(alias, value.clone()))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(alias), value.clone()),
+                )
                 .unwrap_or_else(|error| panic!("alias {alias} should be accepted: {error:?}"));
             assert_eq!(
                 cell_property(&updated, CELL_A1, canonical).as_deref(),
@@ -3581,17 +3780,17 @@ fn alignment_aliases_round_trip_and_alias_duplicates_are_atomic() {
         let before = original.to_bytes().expect("publish original owner");
         for properties in [
             Props::new()
-                .with("align", "left")
-                .with("alignment.horizontal", "right"),
+                .with(litchi_ops::Key::wire("align"), "left")
+                .with(litchi_ops::Key::wire("alignment.horizontal"), "right"),
             Props::new()
-                .with("wrap", true)
-                .with("alignment.wrapText", false),
+                .with(litchi_ops::Key::wire("wrap"), true)
+                .with(litchi_ops::Key::wire("alignment.wrapText"), false),
             Props::new()
-                .with("rotation", 30_i32)
-                .with("textrotation", 31_i32),
+                .with(litchi_ops::Key::wire("rotation"), 30_i32)
+                .with(litchi_ops::Key::wire("textrotation"), 31_i32),
             Props::new()
-                .with("direction", "ltr")
-                .with("alignment.readingOrder", "rtl"),
+                .with(litchi_ops::Key::wire("direction"), "ltr")
+                .with(litchi_ops::Key::wire("alignment.readingOrder"), "rtl"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -3613,13 +3812,25 @@ fn alignment_explicit_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.horizontal", PropValue::Null)
-                    .with("alignment.vertical", PropValue::Null)
-                    .with("alignment.wrapText", PropValue::Null)
-                    .with("alignment.textRotation", PropValue::Null)
-                    .with("alignment.indent", PropValue::Null)
-                    .with("alignment.shrinkToFit", PropValue::Null)
-                    .with("alignment.readingOrder", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.horizontal"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.vertical"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("alignment.wrapText"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.textRotation"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.indent"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.shrinkToFit"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.readingOrder"),
+                        PropValue::Null,
+                    ),
             )
             .expect("clearing absent alignment is a no-op");
         assert_eq!(
@@ -3631,13 +3842,13 @@ fn alignment_explicit_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 props! {
-                    "alignment.horizontal" => "general",
-                    "alignment.vertical" => "top",
-                    "alignment.wrapText" => false,
-                    "alignment.textRotation" => 0,
-                    "alignment.indent" => 0,
-                    "alignment.shrinkToFit" => false,
-                    "alignment.readingOrder" => "context",
+                    litchi_ops::Key::wire("alignment.horizontal") => "general",
+                    litchi_ops::Key::wire("alignment.vertical") => "top",
+                    litchi_ops::Key::wire("alignment.wrapText") => false,
+                    litchi_ops::Key::wire("alignment.textRotation") => 0,
+                    litchi_ops::Key::wire("alignment.indent") => 0,
+                    litchi_ops::Key::wire("alignment.shrinkToFit") => false,
+                    litchi_ops::Key::wire("alignment.readingOrder") => "context",
                 },
             )
             .expect("assign explicit alignment defaults");
@@ -3666,13 +3877,13 @@ fn alignment_explicit_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 props! {
-                    "alignment.horizontal" => "general",
-                    "alignment.vertical" => "top",
-                    "alignment.wrapText" => false,
-                    "alignment.textRotation" => 0,
-                    "alignment.indent" => 0,
-                    "alignment.shrinkToFit" => false,
-                    "alignment.readingOrder" => "context",
+                    litchi_ops::Key::wire("alignment.horizontal") => "general",
+                    litchi_ops::Key::wire("alignment.vertical") => "top",
+                    litchi_ops::Key::wire("alignment.wrapText") => false,
+                    litchi_ops::Key::wire("alignment.textRotation") => 0,
+                    litchi_ops::Key::wire("alignment.indent") => 0,
+                    litchi_ops::Key::wire("alignment.shrinkToFit") => false,
+                    litchi_ops::Key::wire("alignment.readingOrder") => "context",
                 },
             )
             .expect("repeat explicit defaults");
@@ -3685,13 +3896,25 @@ fn alignment_explicit_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.horizontal", PropValue::Null)
-                    .with("alignment.vertical", PropValue::Null)
-                    .with("alignment.wrapText", PropValue::Null)
-                    .with("alignment.textRotation", PropValue::Null)
-                    .with("alignment.indent", PropValue::Null)
-                    .with("alignment.shrinkToFit", PropValue::Null)
-                    .with("alignment.readingOrder", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.horizontal"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.vertical"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("alignment.wrapText"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.textRotation"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.indent"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.shrinkToFit"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.readingOrder"),
+                        PropValue::Null,
+                    ),
             )
             .expect("null clear explicit alignment defaults");
         for key in [
@@ -3709,13 +3932,25 @@ fn alignment_explicit_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.horizontal", PropValue::Null)
-                    .with("alignment.vertical", PropValue::Null)
-                    .with("alignment.wrapText", PropValue::Null)
-                    .with("alignment.textRotation", PropValue::Null)
-                    .with("alignment.indent", PropValue::Null)
-                    .with("alignment.shrinkToFit", PropValue::Null)
-                    .with("alignment.readingOrder", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.horizontal"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.vertical"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("alignment.wrapText"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.textRotation"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("alignment.indent"), PropValue::Null)
+                    .with(
+                        litchi_ops::Key::wire("alignment.shrinkToFit"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.readingOrder"),
+                        PropValue::Null,
+                    ),
             )
             .expect("repeat null clear");
         assert_eq!(
@@ -3740,10 +3975,13 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
             ("alignment.shrinkToFit", "sometimes"),
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect_err("unknown alignment token or flag must refuse");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(
                 original.to_bytes().expect("unchanged alignment owner"),
                 before
@@ -3758,10 +3996,13 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
             ("alignment.indent", 256_i32),
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect_err("alignment integer must stay in its OfficeCLI domain");
             assert_eq!(error.code(), Code::InvalidValue, "{key}={value}");
-            assert_eq!(error.property(), Some(key), "{key}={value}");
+            assert_eq!(error.property_wire(), Some(key), "{key}={value}");
             assert_eq!(
                 original.to_bytes().expect("unchanged alignment integer"),
                 before
@@ -3772,13 +4013,13 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "must not publish",
-                    "alignment.horizontal" => "middle",
+                    litchi_ops::Key::wire("value") => "must not publish",
+                    litchi_ops::Key::wire("alignment.horizontal") => "middle",
                 },
             )
             .expect_err("invalid alignment must reject its payload atomically");
         assert_eq!(combined.code(), Code::InvalidValue);
-        assert_eq!(combined.property(), Some("alignment.horizontal"));
+        assert_eq!(combined.property_wire(), Some("alignment.horizontal"));
         assert_eq!(
             original.to_bytes().expect("unchanged combined owner"),
             before
@@ -3786,26 +4027,26 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
 
         for properties in [
             Props::new()
-                .with("alignment.horizontal", "left")
-                .with("alignment.horizontal", "right"),
+                .with(litchi_ops::Key::wire("alignment.horizontal"), "left")
+                .with(litchi_ops::Key::wire("alignment.horizontal"), "right"),
             Props::new()
-                .with("alignment.vertical", "top")
-                .with("alignment.vertical", "bottom"),
+                .with(litchi_ops::Key::wire("alignment.vertical"), "top")
+                .with(litchi_ops::Key::wire("alignment.vertical"), "bottom"),
             Props::new()
-                .with("alignment.wrapText", true)
-                .with("alignment.wrapText", false),
+                .with(litchi_ops::Key::wire("alignment.wrapText"), true)
+                .with(litchi_ops::Key::wire("alignment.wrapText"), false),
             Props::new()
-                .with("alignment.textRotation", 1_i32)
-                .with("alignment.textRotation", 2_i32),
+                .with(litchi_ops::Key::wire("alignment.textRotation"), 1_i32)
+                .with(litchi_ops::Key::wire("alignment.textRotation"), 2_i32),
             Props::new()
-                .with("alignment.indent", 1_i32)
-                .with("alignment.indent", 2_i32),
+                .with(litchi_ops::Key::wire("alignment.indent"), 1_i32)
+                .with(litchi_ops::Key::wire("alignment.indent"), 2_i32),
             Props::new()
-                .with("alignment.shrinkToFit", true)
-                .with("alignment.shrinkToFit", false),
+                .with(litchi_ops::Key::wire("alignment.shrinkToFit"), true)
+                .with(litchi_ops::Key::wire("alignment.shrinkToFit"), false),
             Props::new()
-                .with("alignment.readingOrder", "ltr")
-                .with("alignment.readingOrder", "rtl"),
+                .with(litchi_ops::Key::wire("alignment.readingOrder"), "ltr")
+                .with(litchi_ops::Key::wire("alignment.readingOrder"), "rtl"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -3844,7 +4085,10 @@ fn source_alignment_values_and_unknown_attributes_survive_known_edit() {
         }
 
         let changed = original
-            .set(CELL_A1, props! { "alignment.horizontal" => "right" })
+            .set(
+                CELL_A1,
+                props! { litchi_ops::Key::wire("alignment.horizontal") => "right" },
+            )
             .expect("change known alignment while preserving unknown attribute");
         assert_eq!(
             cell_property(&changed, CELL_A1, "alignment.horizontal").as_deref(),
@@ -3874,14 +4118,14 @@ fn alignment_protection_and_quote_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "protected payload",
-                    "font.bold" => true,
-                    "alignment.horizontal" => "center",
-                    "alignment.relativeIndent" => -2,
-                    "alignment.justifyLastLine" => true,
-                    "protection.locked" => false,
-                    "protection.hidden" => true,
-                    "quotePrefix" => true,
+                    litchi_ops::Key::wire("value") => "protected payload",
+                    litchi_ops::Key::wire("font.bold") => true,
+                    litchi_ops::Key::wire("alignment.horizontal") => "center",
+                    litchi_ops::Key::wire("alignment.relativeIndent") => -2,
+                    litchi_ops::Key::wire("alignment.justifyLastLine") => true,
+                    litchi_ops::Key::wire("protection.locked") => false,
+                    litchi_ops::Key::wire("protection.hidden") => true,
+                    litchi_ops::Key::wire("quotePrefix") => true,
                 },
             )
             .expect("assign extended alignment and cell-format properties");
@@ -3959,19 +4203,19 @@ fn extended_cell_format_ranges_keep_companions_and_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "extended companion",
-                        "font.bold" => true,
-                        "alignment.horizontal" => "center",
+                        litchi_ops::Key::wire("value") => "extended companion",
+                        litchi_ops::Key::wire("font.bold") => true,
+                        litchi_ops::Key::wire("alignment.horizontal") => "center",
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/A1:D2",
                     props! {
-                        "alignment.relativeIndent" => 4,
-                        "alignment.justifyLastLine" => true,
-                        "protection.locked" => true,
-                        "protection.hidden" => false,
-                        "quotePrefix" => true,
+                        litchi_ops::Key::wire("alignment.relativeIndent") => 4,
+                        litchi_ops::Key::wire("alignment.justifyLastLine") => true,
+                        litchi_ops::Key::wire("protection.locked") => true,
+                        litchi_ops::Key::wire("protection.hidden") => false,
+                        litchi_ops::Key::wire("quotePrefix") => true,
                     },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
@@ -4033,11 +4277,11 @@ fn extended_cell_format_ranges_keep_companions_and_replay_inverse() {
             .set(
                 "/sheet[1]/A1:D2",
                 props! {
-                    "alignment.relativeIndent" => 4,
-                    "alignment.justifyLastLine" => true,
-                    "protection.locked" => true,
-                    "protection.hidden" => false,
-                    "quotePrefix" => true,
+                    litchi_ops::Key::wire("alignment.relativeIndent") => 4,
+                    litchi_ops::Key::wire("alignment.justifyLastLine") => true,
+                    litchi_ops::Key::wire("protection.locked") => true,
+                    litchi_ops::Key::wire("protection.hidden") => false,
+                    litchi_ops::Key::wire("quotePrefix") => true,
                 },
             )
             .expect("repeat extended cell-format range");
@@ -4070,7 +4314,10 @@ fn extended_cell_format_aliases_round_trip_and_duplicate_atomically() {
         for eager in [false, true] {
             let original = open_owner(&bytes, eager);
             let updated = original
-                .set(CELL_A1, Props::new().with(alias, value.clone()))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(alias), value.clone()),
+                )
                 .unwrap_or_else(|error| panic!("alias {alias} should be accepted: {error:?}"));
             assert_eq!(
                 cell_property(&updated, CELL_A1, canonical).as_deref(),
@@ -4085,11 +4332,11 @@ fn extended_cell_format_aliases_round_trip_and_duplicate_atomically() {
         let before = original.to_bytes().expect("publish original owner");
         for properties in [
             Props::new()
-                .with("locked", true)
-                .with("protection.locked", false),
+                .with(litchi_ops::Key::wire("locked"), true)
+                .with(litchi_ops::Key::wire("protection.locked"), false),
             Props::new()
-                .with("formulahidden", true)
-                .with("protection.hidden", false),
+                .with(litchi_ops::Key::wire("formulahidden"), true)
+                .with(litchi_ops::Key::wire("protection.hidden"), false),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -4114,11 +4361,17 @@ fn extended_cell_format_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.relativeIndent", PropValue::Null)
-                    .with("alignment.justifyLastLine", PropValue::Null)
-                    .with("protection.locked", PropValue::Null)
-                    .with("protection.hidden", PropValue::Null)
-                    .with("quotePrefix", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.relativeIndent"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.justifyLastLine"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("protection.locked"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("protection.hidden"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("quotePrefix"), PropValue::Null),
             )
             .expect("clearing absent extended cell-format properties");
         assert_eq!(absent_clear.to_bytes().expect("absent clear bytes"), before);
@@ -4127,11 +4380,11 @@ fn extended_cell_format_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 props! {
-                    "alignment.relativeIndent" => 0,
-                    "alignment.justifyLastLine" => false,
-                    "protection.locked" => false,
-                    "protection.hidden" => false,
-                    "quotePrefix" => false,
+                    litchi_ops::Key::wire("alignment.relativeIndent") => 0,
+                    litchi_ops::Key::wire("alignment.justifyLastLine") => false,
+                    litchi_ops::Key::wire("protection.locked") => false,
+                    litchi_ops::Key::wire("protection.hidden") => false,
+                    litchi_ops::Key::wire("quotePrefix") => false,
                 },
             )
             .expect("assign explicit extended defaults");
@@ -4160,11 +4413,11 @@ fn extended_cell_format_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 props! {
-                    "alignment.relativeIndent" => 0,
-                    "alignment.justifyLastLine" => false,
-                    "protection.locked" => false,
-                    "protection.hidden" => false,
-                    "quotePrefix" => false,
+                    litchi_ops::Key::wire("alignment.relativeIndent") => 0,
+                    litchi_ops::Key::wire("alignment.justifyLastLine") => false,
+                    litchi_ops::Key::wire("protection.locked") => false,
+                    litchi_ops::Key::wire("protection.hidden") => false,
+                    litchi_ops::Key::wire("quotePrefix") => false,
                 },
             )
             .expect("repeat explicit extended defaults");
@@ -4177,11 +4430,17 @@ fn extended_cell_format_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.relativeIndent", PropValue::Null)
-                    .with("alignment.justifyLastLine", PropValue::Null)
-                    .with("protection.locked", PropValue::Null)
-                    .with("protection.hidden", PropValue::Null)
-                    .with("quotePrefix", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.relativeIndent"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.justifyLastLine"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("protection.locked"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("protection.hidden"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("quotePrefix"), PropValue::Null),
             )
             .expect("null clear extended defaults");
         for key in [
@@ -4197,11 +4456,17 @@ fn extended_cell_format_defaults_and_null_clears_are_stable() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("alignment.relativeIndent", PropValue::Null)
-                    .with("alignment.justifyLastLine", PropValue::Null)
-                    .with("protection.locked", PropValue::Null)
-                    .with("protection.hidden", PropValue::Null)
-                    .with("quotePrefix", PropValue::Null),
+                    .with(
+                        litchi_ops::Key::wire("alignment.relativeIndent"),
+                        PropValue::Null,
+                    )
+                    .with(
+                        litchi_ops::Key::wire("alignment.justifyLastLine"),
+                        PropValue::Null,
+                    )
+                    .with(litchi_ops::Key::wire("protection.locked"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("protection.hidden"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("quotePrefix"), PropValue::Null),
             )
             .expect("repeat null clear");
         assert_eq!(
@@ -4225,21 +4490,24 @@ fn invalid_extended_cell_format_values_are_atomic() {
             ("quotePrefix", "sometimes"),
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .expect_err("extended cell-format flag must be boolean");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(original.to_bytes().expect("unchanged flag owner"), before);
         }
         for value in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1] {
             let error = original
                 .set(
                     CELL_A1,
-                    Props::new().with("alignment.relativeIndent", value),
+                    Props::new().with(litchi_ops::Key::wire("alignment.relativeIndent"), value),
                 )
                 .expect_err("relative alignment indent must fit i32");
             assert_eq!(error.code(), Code::InvalidValue, "relative indent {value}");
-            assert_eq!(error.property(), Some("alignment.relativeIndent"));
+            assert_eq!(error.property_wire(), Some("alignment.relativeIndent"));
             assert_eq!(
                 original
                     .to_bytes()
@@ -4252,13 +4520,13 @@ fn invalid_extended_cell_format_values_are_atomic() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "must not publish",
-                    "protection.locked" => "sometimes",
+                    litchi_ops::Key::wire("value") => "must not publish",
+                    litchi_ops::Key::wire("protection.locked") => "sometimes",
                 },
             )
             .expect_err("invalid protection must reject its payload atomically");
         assert_eq!(combined.code(), Code::InvalidValue);
-        assert_eq!(combined.property(), Some("protection.locked"));
+        assert_eq!(combined.property_wire(), Some("protection.locked"));
         assert_eq!(
             original.to_bytes().expect("unchanged combined owner"),
             before
@@ -4266,20 +4534,20 @@ fn invalid_extended_cell_format_values_are_atomic() {
 
         for properties in [
             Props::new()
-                .with("alignment.relativeIndent", 1_i64)
-                .with("alignment.relativeIndent", 2_i64),
+                .with(litchi_ops::Key::wire("alignment.relativeIndent"), 1_i64)
+                .with(litchi_ops::Key::wire("alignment.relativeIndent"), 2_i64),
             Props::new()
-                .with("alignment.justifyLastLine", true)
-                .with("alignment.justifyLastLine", false),
+                .with(litchi_ops::Key::wire("alignment.justifyLastLine"), true)
+                .with(litchi_ops::Key::wire("alignment.justifyLastLine"), false),
             Props::new()
-                .with("protection.locked", true)
-                .with("protection.locked", false),
+                .with(litchi_ops::Key::wire("protection.locked"), true)
+                .with(litchi_ops::Key::wire("protection.locked"), false),
             Props::new()
-                .with("protection.hidden", true)
-                .with("protection.hidden", false),
+                .with(litchi_ops::Key::wire("protection.hidden"), true)
+                .with(litchi_ops::Key::wire("protection.hidden"), false),
             Props::new()
-                .with("quotePrefix", true)
-                .with("quotePrefix", false),
+                .with(litchi_ops::Key::wire("quotePrefix"), true)
+                .with(litchi_ops::Key::wire("quotePrefix"), false),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -4306,7 +4574,7 @@ fn number_format_aliases_and_friendly_keywords_round_trip_source_and_eager() {
         for (key, code) in aliases {
             let original = open_owner(&bytes, eager);
             let updated = original
-                .set(CELL_A1, Props::new().with(key, code))
+                .set(CELL_A1, Props::new().with(litchi_ops::Key::wire(key), code))
                 .unwrap_or_else(|error| panic!("{key} number format should write: {error:?}"));
             assert_eq!(
                 cell_property(&updated, CELL_A1, "numberformat").as_deref(),
@@ -4320,7 +4588,7 @@ fn number_format_aliases_and_friendly_keywords_round_trip_source_and_eager() {
                 "{key} read after reopen"
             );
             let repeated = updated
-                .set(CELL_A1, Props::new().with(key, code))
+                .set(CELL_A1, Props::new().with(litchi_ops::Key::wire(key), code))
                 .unwrap_or_else(|error| panic!("{key} repeat should write: {error:?}"));
             assert_eq!(
                 repeated.to_bytes().expect("repeat number-format bytes"),
@@ -4351,7 +4619,10 @@ fn number_format_aliases_and_friendly_keywords_round_trip_source_and_eager() {
         for (keyword, expected) in friendly {
             let original = open_owner(&bytes, eager);
             let updated = original
-                .set(CELL_A1, Props::new().with("numberformat", keyword))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("numberformat"), keyword),
+                )
                 .unwrap_or_else(|error| {
                     panic!("friendly format {keyword} should write: {error:?}")
                 });
@@ -4386,7 +4657,10 @@ fn number_format_builtins_custom_ranges_and_replay_inverse() {
         for (code, expected) in builtins {
             let original = open_owner(&bytes, eager);
             let updated = original
-                .set(CELL_B1, Props::new().with("numberformat", code))
+                .set(
+                    CELL_B1,
+                    Props::new().with(litchi_ops::Key::wire("numberformat"), code),
+                )
                 .unwrap_or_else(|error| panic!("built-in format {code} should write: {error:?}"));
             assert_eq!(
                 cell_property(&updated, CELL_B1, "numberformat").as_deref(),
@@ -4411,13 +4685,13 @@ fn number_format_builtins_custom_ranges_and_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "number-format payload",
-                        "numberformat" => custom,
+                        litchi_ops::Key::wire("value") => "number-format payload",
+                        litchi_ops::Key::wire("numberformat") => custom,
                     },
                 )?;
                 edit.set(
                     "/sheet[1]/B1:D2",
-                    Props::new().with("numberformat", "0.00%"),
+                    Props::new().with(litchi_ops::Key::wire("numberformat"), "0.00%"),
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -4472,7 +4746,7 @@ fn number_format_builtins_custom_ranges_and_replay_inverse() {
             .file()
             .set(
                 "/sheet[1]/B1:D2",
-                Props::new().with("numberformat", "0.00%"),
+                Props::new().with(litchi_ops::Key::wire("numberformat"), "0.00%"),
             )
             .expect("repeat range number format");
         assert_eq!(
@@ -4496,11 +4770,17 @@ fn number_format_general_and_null_clears_are_exact_noops() {
         // The fixture authors numFmtId=0. The first clear removes that
         // reference; only the subsequent clear is an absent-attribute no-op.
         let first_clear = original
-            .set(CELL_A1, Props::new().with("numberformat", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), PropValue::Null),
+            )
             .expect("clear authored default number format");
         assert_eq!(cell_property(&first_clear, CELL_A1, "numberformat"), None);
         let absent_clear = first_clear
-            .set(CELL_A1, Props::new().with("numberformat", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), PropValue::Null),
+            )
             .expect("clear absent number format");
         assert_eq!(
             absent_clear
@@ -4512,18 +4792,27 @@ fn number_format_general_and_null_clears_are_exact_noops() {
         );
 
         let custom = original
-            .set(CELL_A1, Props::new().with("numberformat", r#"0.000 "kg""#))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), r#"0.000 "kg""#),
+            )
             .expect("assign custom number format");
         assert_eq!(
             cell_property(&custom, CELL_A1, "numberformat").as_deref(),
             Some(r#"0.000 "kg""#)
         );
         let cleared = custom
-            .set(CELL_A1, Props::new().with("numberformat", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), PropValue::Null),
+            )
             .expect("clear custom number format");
         assert_eq!(cell_property(&cleared, CELL_A1, "numberformat"), None);
         let repeated_clear = cleared
-            .set(CELL_A1, Props::new().with("numberformat", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), PropValue::Null),
+            )
             .expect("repeat null number-format clear");
         assert_eq!(
             repeated_clear
@@ -4533,11 +4822,17 @@ fn number_format_general_and_null_clears_are_exact_noops() {
         );
 
         let general = custom
-            .set(CELL_A1, Props::new().with("numberformat", "general"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), "general"),
+            )
             .expect("clear custom number format with General");
         assert_eq!(cell_property(&general, CELL_A1, "numberformat"), None);
         let repeated_general = general
-            .set(CELL_A1, Props::new().with("numberformat", "General"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), "General"),
+            )
             .expect("repeat General number format");
         assert_eq!(
             repeated_general.to_bytes().expect("repeated General bytes"),
@@ -4570,7 +4865,10 @@ fn invalid_and_duplicate_number_formats_are_atomic() {
             .expect("publish original number-format owner");
         for (key, value) in &invalid {
             let error = original
-                .set(CELL_A1, Props::new().with(*key, value.as_str()))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(*key), value.as_str()),
+                )
                 .unwrap_err();
             assert_value_refusal(error);
             assert_eq!(
@@ -4586,7 +4884,10 @@ fn invalid_and_duplicate_number_formats_are_atomic() {
             format!("\"{}\"", "€".repeat(253)),
             format!("\"{}\"", "€".repeat(254)),
         ] {
-            let result = original.set(CELL_A1, Props::new().with("numberformat", value.as_str()));
+            let result = original.set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("numberformat"), value.as_str()),
+            );
             if value.chars().count() == 255 {
                 let updated = result.expect("255 Unicode scalar number-format code is valid");
                 assert_eq!(
@@ -4606,12 +4907,14 @@ fn invalid_and_duplicate_number_formats_are_atomic() {
 
         for properties in [
             Props::new()
-                .with("numberformat", "0.00")
-                .with("numfmt", "0.000"),
+                .with(litchi_ops::Key::wire("numberformat"), "0.00")
+                .with(litchi_ops::Key::wire("numfmt"), "0.000"),
             Props::new()
-                .with("numberformat", "0.00")
-                .with("format", "0.000"),
-            Props::new().with("numfmt", "0.00").with("format", "0.000"),
+                .with(litchi_ops::Key::wire("numberformat"), "0.00")
+                .with(litchi_ops::Key::wire("format"), "0.000"),
+            Props::new()
+                .with(litchi_ops::Key::wire("numfmt"), "0.00")
+                .with(litchi_ops::Key::wire("format"), "0.000"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -4629,8 +4932,8 @@ fn invalid_and_duplicate_number_formats_are_atomic() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "must not publish",
-                    "numberformat" => "[Red",
+                    litchi_ops::Key::wire("value") => "must not publish",
+                    litchi_ops::Key::wire("numberformat") => "[Red",
                 },
             )
             .expect_err("invalid number format must reject its payload atomically");
@@ -4656,7 +4959,10 @@ fn fill_colors_aliases_tints_and_null_round_trip_source_and_eager() {
             ("bg", "rgba(10,20,30,0.5)"),
         ] {
             let updated = original
-                .set(CELL_A1, Props::new().with(key, value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire(key), value),
+                )
                 .unwrap_or_else(|error| panic!("{key} fill alias should write: {error:?}"));
             let expected = match value {
                 "red" => "#FF0000",
@@ -4677,7 +4983,10 @@ fn fill_colors_aliases_tints_and_null_round_trip_source_and_eager() {
         }
 
         let theme = original
-            .set(CELL_A1, Props::new().with("fill", "accent1+tint40"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fill"), "accent1+tint40"),
+            )
             .expect("theme fill tint");
         assert_eq!(
             cell_property(&theme, CELL_A1, "fill").as_deref(),
@@ -4691,7 +5000,10 @@ fn fill_colors_aliases_tints_and_null_round_trip_source_and_eager() {
         );
 
         let rgb_tinted = original
-            .set(CELL_A1, Props::new().with("fill", "#102030+tint40"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fill"), "#102030+tint40"),
+            )
             .expect("RGB fill tint");
         assert_eq!(
             cell_property(&rgb_tinted, CELL_A1, "fill").as_deref(),
@@ -4709,7 +5021,7 @@ fn fill_colors_aliases_tints_and_null_round_trip_source_and_eager() {
             .set(
                 CELL_A1,
                 Props::new().with(
-                    "fill",
+                    litchi_ops::Key::wire("fill"),
                     PropValue::Color(Color::rgba(0x11, 0x22, 0x33, 0x44)),
                 ),
             )
@@ -4723,14 +5035,20 @@ fn fill_colors_aliases_tints_and_null_round_trip_source_and_eager() {
         assert!(typed_styles.contains(r#"<fgColor rgb="44112233"/>"#));
 
         let cleared = typed
-            .set(CELL_A1, Props::new().with("fill", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fill"), PropValue::Null),
+            )
             .expect("clear authored fill");
         assert_eq!(cell_property(&cleared, CELL_A1, "fill"), None);
         assert_eq!(cell_text(&cleared, CELL_A1).as_deref(), Some("seed"));
 
         let before = original.to_bytes().expect("original fill bytes");
         let absent_clear = original
-            .set(CELL_A1, Props::new().with("fill", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fill"), PropValue::Null),
+            )
             .expect("clear absent fill");
         assert_eq!(
             absent_clear.to_bytes().expect("absent fill clear bytes"),
@@ -4778,7 +5096,10 @@ fn fill_patterns_and_friendly_gray_aliases_round_trip_with_backgrounds() {
         let original = open_owner(&bytes, eager);
         for (input, expected) in patterns.into_iter().chain(friendly) {
             let updated = original
-                .set(CELL_A1, Props::new().with("fillPattern", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fillPattern"), input),
+                )
                 .unwrap_or_else(|error| panic!("fill pattern {input} should write: {error:?}"));
             assert_eq!(
                 cell_property(&updated, CELL_A1, "fillPattern").as_deref(),
@@ -4804,7 +5125,10 @@ fn fill_patterns_and_friendly_gray_aliases_round_trip_with_backgrounds() {
         }
 
         let solid = original
-            .set(CELL_A1, Props::new().with("fillPattern", "solid"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), "solid"),
+            )
             .expect("solid pattern token");
         assert_eq!(cell_property(&solid, CELL_A1, "fillPattern"), None);
         let solid_styles = styles_bytes(&solid);
@@ -4812,7 +5136,10 @@ fn fill_patterns_and_friendly_gray_aliases_round_trip_with_backgrounds() {
         assert!(solid_styles.contains(r#"patternType="solid""#));
 
         let none = original
-            .set(CELL_A1, Props::new().with("fillPattern", "none"))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), "none"),
+            )
             .expect("none pattern token");
         assert_eq!(cell_property(&none, CELL_A1, "fillPattern"), None);
         let none_styles = styles_bytes(&none);
@@ -4823,8 +5150,8 @@ fn fill_patterns_and_friendly_gray_aliases_round_trip_with_backgrounds() {
             .set(
                 CELL_A1,
                 Props::new()
-                    .with("fillPattern", "darkGray")
-                    .with("fillBg", "accent1+tint40"),
+                    .with(litchi_ops::Key::wire("fillPattern"), "darkGray")
+                    .with(litchi_ops::Key::wire("fillBg"), "accent1+tint40"),
             )
             .expect("background with explicit pattern should write");
         assert_eq!(
@@ -4840,9 +5167,9 @@ fn fill_patterns_and_friendly_gray_aliases_round_trip_with_backgrounds() {
             .set(
                 CELL_A1,
                 props! {
-                    "fill" => "#102030",
-                    "fillPattern" => "mediumGray",
-                    "fillBg" => "#FFEEDD",
+                    litchi_ops::Key::wire("fill") => "#102030",
+                    litchi_ops::Key::wire("fillPattern") => "mediumGray",
+                    litchi_ops::Key::wire("fillBg") => "#FFEEDD",
                 },
             )
             .expect("all fill facets in one operation");
@@ -4891,7 +5218,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     );
 
     let foreground = source
-        .set(CELL_A1, Props::new().with("fill", "#AABBCC"))
+        .set(
+            CELL_A1,
+            Props::new().with(litchi_ops::Key::wire("fill"), "#AABBCC"),
+        )
         .expect("incremental foreground fill");
     assert_eq!(
         cell_property(&foreground, CELL_A1, "fillPattern").as_deref(),
@@ -4907,7 +5237,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     assert!(foreground_styles.contains(r#"<future:fillExtension marker="keep"/>"#));
 
     let replacement = source
-        .set(CELL_A1, Props::new().with("fillPattern", "lightGray"))
+        .set(
+            CELL_A1,
+            Props::new().with(litchi_ops::Key::wire("fillPattern"), "lightGray"),
+        )
         .expect("replace source pattern");
     assert_eq!(
         cell_property(&replacement, CELL_A1, "fillPattern").as_deref(),
@@ -4922,7 +5255,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     assert!(replacement_styles.contains(r#"<future:fillExtension marker="keep"/>"#));
 
     let pattern_cleared = source
-        .set(CELL_A1, Props::new().with("fillPattern", PropValue::Null))
+        .set(
+            CELL_A1,
+            Props::new().with(litchi_ops::Key::wire("fillPattern"), PropValue::Null),
+        )
         .expect("clear authored pattern attribute");
     assert_eq!(
         cell_property(&pattern_cleared, CELL_A1, "fillPattern"),
@@ -4942,7 +5278,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     );
 
     let background_cleared = source
-        .set(CELL_A1, Props::new().with("fillBg", PropValue::Null))
+        .set(
+            CELL_A1,
+            Props::new().with(litchi_ops::Key::wire("fillBg"), PropValue::Null),
+        )
         .expect("clear authored fill background");
     assert_eq!(
         cell_property(&background_cleared, CELL_A1, "fillPattern").as_deref(),
@@ -4954,7 +5293,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     );
     assert_eq!(cell_property(&background_cleared, CELL_A1, "fillBg"), None);
     let background_cleared_again = background_cleared
-        .set(CELL_A1, Props::new().with("fillBg", PropValue::Null))
+        .set(
+            CELL_A1,
+            Props::new().with(litchi_ops::Key::wire("fillBg"), PropValue::Null),
+        )
         .expect("repeat fill background clear");
     assert_eq!(
         background_cleared_again
@@ -4968,16 +5310,22 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let background_without_pattern = original
-            .set(CELL_D1, Props::new().with("fillBg", "#112233"))
+            .set(
+                CELL_D1,
+                Props::new().with(litchi_ops::Key::wire("fillBg"), "#112233"),
+            )
             .expect_err("background-only fill requires a non-solid pattern");
         assert_eq!(
             background_without_pattern.code(),
             Code::UnsupportedCapability
         );
-        assert_eq!(background_without_pattern.property(), Some("fillBg"));
+        assert_eq!(background_without_pattern.property_wire(), Some("fillBg"));
 
         let gradient_to_solid = original
-            .set(CELL_C1, Props::new().with("fill", "#AABBCC"))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fill"), "#AABBCC"),
+            )
             .expect("gradient-to-solid replacement");
         assert_eq!(
             cell_property(&gradient_to_solid, CELL_C1, "fill").as_deref(),
@@ -4990,7 +5338,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
         );
 
         let gradient_to_pattern = original
-            .set(CELL_C1, Props::new().with("fillPattern", "darkGray"))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), "darkGray"),
+            )
             .expect("gradient-to-pattern replacement");
         assert_eq!(
             cell_property(&gradient_to_pattern, CELL_C1, "fillPattern").as_deref(),
@@ -4998,16 +5349,22 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
         );
 
         let background_on_gradient = original
-            .set(CELL_C1, Props::new().with("fillBg", "#112233"))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fillBg"), "#112233"),
+            )
             .expect_err("background-only gradient edit remains unsupported");
         assert_eq!(background_on_gradient.code(), Code::UnsupportedCapability);
-        assert_eq!(background_on_gradient.property(), Some("fillBg"));
+        assert_eq!(background_on_gradient.property_wire(), Some("fillBg"));
 
         let gradient_before_nulls = original
             .to_bytes()
             .expect("gradient bytes before null attribute clears");
         let pattern_null = original
-            .set(CELL_C1, Props::new().with("fillPattern", PropValue::Null))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), PropValue::Null),
+            )
             .expect("clearing absent gradient pattern is a no-op");
         assert_eq!(
             pattern_null
@@ -5017,7 +5374,10 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
             "null fillPattern must not remove or rewrite a gradient"
         );
         let background_null = original
-            .set(CELL_C1, Props::new().with("fillBg", PropValue::Null))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fillBg"), PropValue::Null),
+            )
             .expect("clearing absent gradient background is a no-op");
         assert_eq!(
             background_null
@@ -5126,7 +5486,10 @@ fn gradient_fill_writes_support_linear_path_aliases_angles_and_tinted_stops() {
         let original = open_owner(&bytes, eager);
         for (input, degree) in inputs {
             let updated = original
-                .set(CELL_A1, Props::new().with("fill", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), input),
+                )
                 .unwrap_or_else(|error| panic!("gradient {input} should write: {error:?}"));
             let observed =
                 cell_property(&updated, CELL_A1, "fill").expect("gradient ordinary readback");
@@ -5149,7 +5512,10 @@ fn gradient_fill_writes_support_linear_path_aliases_angles_and_tinted_stops() {
             }
 
             let repeated = updated
-                .set(CELL_A1, Props::new().with("fill", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), input),
+                )
                 .expect("repeat exact gradient assignment");
             assert_eq!(
                 repeated.to_bytes().expect("repeated exact gradient bytes"),
@@ -5161,7 +5527,10 @@ fn gradient_fill_writes_support_linear_path_aliases_angles_and_tinted_stops() {
             // Only losslessly represented gradients can replay that projection.
             if !input.starts_with("radial:") && !input.contains("tint") {
                 let repeated = updated
-                    .set(CELL_A1, Props::new().with("fill", observed.as_str()))
+                    .set(
+                        CELL_A1,
+                        Props::new().with(litchi_ops::Key::wire("fill"), observed.as_str()),
+                    )
                     .expect("repeat canonical gradient");
                 assert_eq!(
                     repeated.to_bytes().expect("repeated gradient bytes"),
@@ -5173,7 +5542,10 @@ fn gradient_fill_writes_support_linear_path_aliases_angles_and_tinted_stops() {
         let path = original
             .set(
                 CELL_A1,
-                Props::new().with("fill", "radial:#FF0000-#00FF00-#0000FF"),
+                Props::new().with(
+                    litchi_ops::Key::wire("fill"),
+                    "radial:#FF0000-#00FF00-#0000FF",
+                ),
             )
             .expect("radial path gradient");
         let path_styles = styles_bytes(&path);
@@ -5199,7 +5571,10 @@ fn gradient_fill_converts_patterns_source_and_eager_with_ordered_batches() {
             cell_property(&original, CELL_C1, "fill").expect("source gradient projection");
 
         let opaque_error = original
-            .set(CELL_A1, Props::new().with("fill", gradient.as_str()))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str()),
+            )
             .expect_err("replacing opaque source pattern must refuse loss");
         assert_eq!(opaque_error.code(), Code::UnsupportedCapability);
         assert_eq!(
@@ -5211,9 +5586,18 @@ fn gradient_fill_converts_patterns_source_and_eager_with_ordered_batches() {
 
         let commit = original
             .edit(|edit| {
-                edit.set(CELL_B1, Props::new().with("fill", gradient.as_str()))?;
-                edit.set(CELL_C1, Props::new().with("fillPattern", "darkGray"))?;
-                edit.set(CELL_B1, props! { "value" => "gradient payload" })?;
+                edit.set(
+                    CELL_B1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str()),
+                )?;
+                edit.set(
+                    CELL_C1,
+                    Props::new().with(litchi_ops::Key::wire("fillPattern"), "darkGray"),
+                )?;
+                edit.set(
+                    CELL_B1,
+                    props! { litchi_ops::Key::wire("value") => "gradient payload" },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("ordered gradient conversion");
@@ -5252,7 +5636,10 @@ fn gradient_fill_converts_patterns_source_and_eager_with_ordered_batches() {
 
         let repeat = commit
             .file()
-            .set(CELL_B1, Props::new().with("fill", gradient.as_str()))
+            .set(
+                CELL_B1,
+                Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str()),
+            )
             .expect("repeat gradient conversion");
         assert_eq!(
             repeat.to_bytes().expect("repeat gradient bytes"),
@@ -5262,8 +5649,14 @@ fn gradient_fill_converts_patterns_source_and_eager_with_ordered_batches() {
         let reverse = commit
             .file()
             .edit(|edit| {
-                edit.set(CELL_B1, Props::new().with("fillPattern", "solid"))?;
-                edit.set(CELL_B1, Props::new().with("fill", gradient.as_str()))?;
+                edit.set(
+                    CELL_B1,
+                    Props::new().with(litchi_ops::Key::wire("fillPattern"), "solid"),
+                )?;
+                edit.set(
+                    CELL_B1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), gradient.as_str()),
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("later gradient replacement wins");
@@ -5294,7 +5687,10 @@ fn invalid_gradient_values_and_companions_are_atomic() {
             .expect("original invalid-gradient bytes");
         for input in invalid {
             let error = original
-                .set(CELL_A1, Props::new().with("fill", input))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), input),
+                )
                 .expect_err("invalid gradient must refuse");
             assert_value_refusal(error);
             assert_eq!(
@@ -5308,17 +5704,17 @@ fn invalid_gradient_values_and_companions_are_atomic() {
 
         for properties in [
             Props::new()
-                .with("fill", "gradient;#FF0000;#00FF00;45")
-                .with("fillPattern", "solid"),
+                .with(litchi_ops::Key::wire("fill"), "gradient;#FF0000;#00FF00;45")
+                .with(litchi_ops::Key::wire("fillPattern"), "solid"),
             Props::new()
-                .with("fill", "gradient;#FF0000;#00FF00;45")
-                .with("fillBg", "#102030"),
+                .with(litchi_ops::Key::wire("fill"), "gradient;#FF0000;#00FF00;45")
+                .with(litchi_ops::Key::wire("fillBg"), "#102030"),
             Props::new()
-                .with("fill", "gradient;#FF0000;#00FF00;45")
-                .with("fillPattern", PropValue::Null),
+                .with(litchi_ops::Key::wire("fill"), "gradient;#FF0000;#00FF00;45")
+                .with(litchi_ops::Key::wire("fillPattern"), PropValue::Null),
             Props::new()
-                .with("fill", "gradient;#FF0000;#00FF00;45")
-                .with("fillBg", PropValue::Null),
+                .with(litchi_ops::Key::wire("fill"), "gradient;#FF0000;#00FF00;45")
+                .with(litchi_ops::Key::wire("fillBg"), PropValue::Null),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -5335,11 +5731,17 @@ fn invalid_gradient_values_and_companions_are_atomic() {
         let gradient = open_owner(&source_fill_fixture(), eager);
         let gradient_before = gradient.to_bytes().expect("gradient owner bytes");
         let cleared = gradient
-            .set(CELL_C1, Props::new().with("fill", PropValue::Null))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fill"), PropValue::Null),
+            )
             .expect("null fill clears a whole gradient");
         assert_eq!(cell_property(&cleared, CELL_C1, "fill"), None);
         let repeated = cleared
-            .set(CELL_C1, Props::new().with("fill", PropValue::Null))
+            .set(
+                CELL_C1,
+                Props::new().with(litchi_ops::Key::wire("fill"), PropValue::Null),
+            )
             .expect("repeat gradient clear");
         assert_eq!(
             repeated.to_bytes().expect("repeated gradient clear bytes"),
@@ -5355,9 +5757,9 @@ fn invalid_gradient_values_and_companions_are_atomic() {
             .set(
                 CELL_C1,
                 Props::new()
-                    .with("fill", PropValue::Null)
-                    .with("fillPattern", PropValue::Null)
-                    .with("fillBg", PropValue::Null),
+                    .with(litchi_ops::Key::wire("fill"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("fillPattern"), PropValue::Null)
+                    .with(litchi_ops::Key::wire("fillBg"), PropValue::Null),
             )
             .expect("whole-fill null may clear null gradient attributes together");
         assert_eq!(
@@ -5385,8 +5787,8 @@ fn fill_changes_preserve_non_solid_style_zero_for_new_cells_source_and_eager() {
             .set(
                 "/sheet[1]/D2",
                 props! {
-                    "value" => "inherited pattern",
-                    "fill" => "#AABBCC",
+                    litchi_ops::Key::wire("value") => "inherited pattern",
+                    litchi_ops::Key::wire("fill") => "#AABBCC",
                 },
             )
             .expect("new cell fill should preserve style-zero pattern");
@@ -5424,10 +5826,13 @@ fn fill_ranges_keep_mixed_source_patterns_payloads_and_replay_inverse() {
                 edit.set(
                     CELL_A1,
                     props! {
-                        "value" => "range payload",
+                        litchi_ops::Key::wire("value") => "range payload",
                     },
                 )?;
-                edit.set("/sheet[1]/A1:B1", Props::new().with("fill", "#AABBCC"))?;
+                edit.set(
+                    "/sheet[1]/A1:B1",
+                    Props::new().with(litchi_ops::Key::wire("fill"), "#AABBCC"),
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("mixed source pattern range edit");
@@ -5480,7 +5885,10 @@ fn fill_ranges_keep_mixed_source_patterns_payloads_and_replay_inverse() {
 
         let repeated = commit
             .file()
-            .set("/sheet[1]/A1:B1", Props::new().with("fill", "#AABBCC"))
+            .set(
+                "/sheet[1]/A1:B1",
+                Props::new().with(litchi_ops::Key::wire("fill"), "#AABBCC"),
+            )
             .expect("repeat mixed fill range");
         assert_eq!(
             repeated.to_bytes().expect("repeated mixed fill bytes"),
@@ -5507,19 +5915,29 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
             "#12345",
         ] {
             let error = original
-                .set(CELL_A1, Props::new().with("fill", value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fill"), value),
+                )
                 .expect_err("invalid fill color");
             assert_eq!(error.code(), Code::InvalidValue, "fill {value}");
-            assert_eq!(error.property(), Some("fill"), "fill {value}");
+            assert_eq!(error.property_wire(), Some("fill"), "fill {value}");
             assert_eq!(original.to_bytes().expect("unchanged fill owner"), before);
         }
 
         for value in ["diagonal", "gray60", "gray-60", "unknown", "gradient"] {
             let error = original
-                .set(CELL_A1, Props::new().with("fillPattern", value))
+                .set(
+                    CELL_A1,
+                    Props::new().with(litchi_ops::Key::wire("fillPattern"), value),
+                )
                 .expect_err("invalid fill pattern");
             assert_eq!(error.code(), Code::InvalidValue, "pattern {value}");
-            assert_eq!(error.property(), Some("fillPattern"), "pattern {value}");
+            assert_eq!(
+                error.property_wire(),
+                Some("fillPattern"),
+                "pattern {value}"
+            );
             assert_eq!(
                 original.to_bytes().expect("unchanged pattern owner"),
                 before
@@ -5527,14 +5945,24 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
         }
 
         for properties in [
-            Props::new().with("fill", "red").with("fill", "blue"),
             Props::new()
-                .with("fillPattern", "darkGray")
-                .with("fillPattern", "lightGray"),
-            Props::new().with("fill", "red").with("bgcolor", "blue"),
-            Props::new().with("fill", "red").with("bg", "blue"),
-            Props::new().with("bgcolor", "red").with("bg", "blue"),
-            Props::new().with("fillBg", "red").with("fillBg", "blue"),
+                .with(litchi_ops::Key::wire("fill"), "red")
+                .with(litchi_ops::Key::wire("fill"), "blue"),
+            Props::new()
+                .with(litchi_ops::Key::wire("fillPattern"), "darkGray")
+                .with(litchi_ops::Key::wire("fillPattern"), "lightGray"),
+            Props::new()
+                .with(litchi_ops::Key::wire("fill"), "red")
+                .with(litchi_ops::Key::wire("bgcolor"), "blue"),
+            Props::new()
+                .with(litchi_ops::Key::wire("fill"), "red")
+                .with(litchi_ops::Key::wire("bg"), "blue"),
+            Props::new()
+                .with(litchi_ops::Key::wire("bgcolor"), "red")
+                .with(litchi_ops::Key::wire("bg"), "blue"),
+            Props::new()
+                .with(litchi_ops::Key::wire("fillBg"), "red")
+                .with(litchi_ops::Key::wire("fillBg"), "blue"),
         ] {
             let error = original
                 .set(CELL_A1, properties)
@@ -5550,8 +5978,8 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
             .set(
                 CELL_A1,
                 props! {
-                    "value" => "must not publish",
-                    "fillPattern" => "gray60",
+                    litchi_ops::Key::wire("value") => "must not publish",
+                    litchi_ops::Key::wire("fillPattern") => "gray60",
                 },
             )
             .expect_err("invalid pattern must reject payload atomically");
@@ -5562,7 +5990,10 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
         );
 
         let cleared_default = original
-            .set(CELL_A1, Props::new().with("fillPattern", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), PropValue::Null),
+            )
             .expect("clear authored default pattern");
         assert_eq!(
             cell_property(&cleared_default, CELL_A1, "fillPattern"),
@@ -5570,7 +6001,10 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
             "ordinary pattern read remains absent after clearing the default token"
         );
         let repeated_clear = cleared_default
-            .set(CELL_A1, Props::new().with("fillPattern", PropValue::Null))
+            .set(
+                CELL_A1,
+                Props::new().with(litchi_ops::Key::wire("fillPattern"), PropValue::Null),
+            )
             .expect("repeat default pattern clear");
         assert_eq!(
             repeated_clear.to_bytes().expect("repeated pattern clear"),
@@ -5591,7 +6025,10 @@ fn stale_source_and_released_source_are_refused_before_cell_edit() {
     fs::write(&path, b"changed physical source").expect("change source after open");
     assert_eq!(
         source
-            .set(CELL_A1, props! { "value" => "stale" })
+            .set(
+                CELL_A1,
+                props! { litchi_ops::Key::wire("value") => "stale" }
+            )
             .expect_err("stale source must be fenced")
             .code(),
         Code::IoError
@@ -5602,7 +6039,10 @@ fn stale_source_and_released_source_are_refused_before_cell_edit() {
             .expect("open owner without retained source");
     assert_eq!(
         released
-            .set(CELL_A1, props! { "value" => "released" })
+            .set(
+                CELL_A1,
+                props! { litchi_ops::Key::wire("value") => "released" }
+            )
             .expect_err("released source must refuse mutation")
             .code(),
         Code::UnsupportedCapability
@@ -5614,7 +6054,10 @@ fn stale_source_and_released_source_are_refused_before_cell_edit() {
         litchi_ops::open_with(&origin, &OpenOptions::new().source_mode(SourceMode::Auto))
             .expect("open retained source owner");
     let changed = retained
-        .set(CELL_A1, props! { "value" => "saved" })
+        .set(
+            CELL_A1,
+            props! { litchi_ops::Key::wire("value") => "saved" },
+        )
         .expect("edit retained source owner");
     let saved = changed.save().expect("save changed source owner at origin");
     assert_eq!(saved.path, origin);
@@ -5657,7 +6100,10 @@ fn unlocked_encrypted_xlsx_refuses_cell_edit_and_transaction_admission() {
     );
     assert_eq!(
         unlocked
-            .set(CELL_A1, props! { "value" => "refused" })
+            .set(
+                CELL_A1,
+                props! { litchi_ops::Key::wire("value") => "refused" }
+            )
             .expect_err("encrypted owner must refuse cell mutation")
             .code(),
         Code::DocumentProtected

@@ -111,7 +111,7 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
 
     for file in [&source, &eager] {
         let root = file.get("/").expect("workbook root");
-        assert_eq!(root.kind(), "workbook");
+        assert_eq!(root.kind().as_str(), "workbook");
         assert_eq!(root.path().to_string(), "/");
         assert_eq!(
             child_paths(&root),
@@ -120,7 +120,7 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
         );
 
         let first = file.get("/sheet[1]/A1").expect("first string cell");
-        assert_eq!(first.kind(), "cell");
+        assert_eq!(first.kind().as_str(), "cell");
         assert_eq!(first.path().to_string(), "/sheet[1]/A1");
         assert_eq!(
             first.view().text().expect("cell text").as_deref(),
@@ -139,7 +139,7 @@ fn navigation_query_and_views_are_public_and_owner_parity_is_stable() {
         // queryable cell with the same canonical coordinate as scalar cells,
         // and both owner routes render its formula text.
         let formula = file.get("/sheet[1]/E5").expect("formula cell");
-        assert_eq!(formula.kind(), "cell");
+        assert_eq!(formula.kind().as_str(), "cell");
         assert_eq!(formula.path().to_string(), "/sheet[1]/E5");
         // The builder leaves an empty string cache and requests recalculation;
         // writing a formula does not invent a numeric result.
@@ -274,7 +274,7 @@ fn unsupported_legacy_axes_return_typed_capability_gaps() {
 fn range_views_are_bounded_before_dense_serialization() {
     let file = eager(&workbook_bytes());
     let range = file.get("/sheet[1]/A1:E5").expect("cell range");
-    assert_eq!(range.kind(), "range");
+    assert_eq!(range.kind().as_str(), "range");
     assert_eq!(range.path().to_string(), "/sheet[1]/A1:E5");
     let children = child_paths(&range);
     assert_eq!(
@@ -468,7 +468,7 @@ fn defined_names_are_readable_on_both_owner_routes() {
     let _keep_source_alive = temporary;
     for file in [&source, &eager] {
         let name = file.get("/namedrange[1]").expect("first defined name");
-        assert_eq!(name.kind(), "namedrange");
+        assert_eq!(name.kind().as_str(), "namedrange");
         assert_eq!(name.path().to_string(), "/namedrange[1]");
         assert_eq!(property_text(&name, "name").as_deref(), Some("Print_Area"));
         assert_eq!(

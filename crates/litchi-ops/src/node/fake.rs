@@ -154,7 +154,7 @@ const ITEM_PROPS: &[PropSpec] = &[
 ];
 
 static CHART_GAP: GapSpec = GapSpec {
-    subject: Subject::Element("chart"),
+    subject: Subject::ElementWire("chart"),
     code: Code::UnsupportedCapability,
     follow_up: "not supported yet",
     reason: "the fake leaf has no chart reader",
@@ -166,7 +166,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     elements: &[
         ElementSpec {
             kind: Kind::Document,
-            name: "document",
+            element: crate::vocab::kind_of("document"),
             aliases: &["document"],
             parents: &[],
             children: &[Kind::Body],
@@ -177,7 +177,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Body,
-            name: "body",
+            element: crate::vocab::kind_of("body"),
             aliases: &["body"],
             parents: &[Kind::Document],
             children: &[Kind::Paragraph],
@@ -188,7 +188,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Paragraph,
-            name: "paragraph",
+            element: crate::vocab::kind_of("paragraph"),
             aliases: &["p", "paragraph"],
             parents: &[Kind::Body],
             children: &[Kind::Run],
@@ -199,7 +199,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Run,
-            name: "run",
+            element: crate::vocab::kind_of("run"),
             aliases: &["r", "run"],
             parents: &[Kind::Paragraph],
             children: &[],
@@ -210,7 +210,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Presentation,
-            name: "presentation",
+            element: crate::vocab::kind_of("presentation"),
             aliases: &["presentation"],
             parents: &[],
             children: &[Kind::Slide],
@@ -221,7 +221,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Slide,
-            name: "slide",
+            element: crate::vocab::kind_of("slide"),
             aliases: &["slide"],
             parents: &[Kind::Presentation],
             children: &[Kind::Shape, Kind::Chart],
@@ -232,7 +232,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Shape,
-            name: "shape",
+            element: crate::vocab::kind_of("shape"),
             aliases: &["shape", "textbox", "title"],
             parents: &[Kind::Slide],
             children: &[],
@@ -243,7 +243,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Workbook,
-            name: "workbook",
+            element: crate::vocab::kind_of("workbook"),
             aliases: &["workbook"],
             parents: &[],
             children: &[Kind::Sheet],
@@ -254,7 +254,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Sheet,
-            name: "sheet",
+            element: crate::vocab::kind_of("sheet"),
             aliases: &["sheet"],
             parents: &[Kind::Workbook],
             children: &[Kind::Cell],
@@ -265,7 +265,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Cell,
-            name: "cell",
+            element: crate::vocab::kind_of("cell"),
             aliases: &["cell"],
             parents: &[Kind::Sheet],
             children: &[],
@@ -276,7 +276,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Chart,
-            name: "chart",
+            element: crate::vocab::kind_of("chart"),
             aliases: &["chart"],
             parents: &[Kind::Slide],
             children: &[],
@@ -287,7 +287,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         },
         ElementSpec {
             kind: Kind::Item,
-            name: "item",
+            element: crate::vocab::kind_of("node"),
             aliases: &["item"],
             parents: &[Kind::Item],
             children: &[Kind::Item],
@@ -337,7 +337,7 @@ enum Failure {
 #[derive(Debug, Clone)]
 pub struct Element {
     kind: Kind,
-    kind_name: Option<&'static str>,
+    kind_name: Option<crate::vocab::ElementKind>,
     path: Vec<PathStep<'static>>,
     positional: Option<Vec<PathStep<'static>>>,
     text: Option<Cow<'static, str>>,
@@ -382,7 +382,7 @@ impl Element {
 
     /// The same element reporting `name` as its `type`.
     #[must_use]
-    pub fn kind_name(mut self, name: &'static str) -> Self {
+    pub fn kind_name(mut self, name: crate::vocab::ElementKind) -> Self {
         self.kind_name = Some(name);
         self
     }
@@ -434,7 +434,7 @@ impl Element {
         let Some((index, _)) = self.kind.spec().prop(key) else {
             panic!(
                 "the fake `{}` kind has no `{key}` property",
-                self.kind.spec().name
+                self.kind.spec().name()
             );
         };
         self.values[index] = Some(value.into());
@@ -540,10 +540,10 @@ pub struct Node<'f> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
+    fn kind(&self) -> crate::vocab::ElementKind {
         self.element
             .kind_name
-            .unwrap_or(self.element.kind.spec().name)
+            .unwrap_or(self.element.kind.spec().element)
     }
 
     fn file_format(&self) -> FileFormat {

@@ -67,8 +67,8 @@
 //! let schema = litchi_ops::schema(FileFormat::Docx);
 //! assert_eq!(schema.format(), FileFormat::Docx);
 //! # #[cfg(feature = "docx")] {
-//! let run = schema.element("run").unwrap();
-//! let bold = run.property("bold").unwrap();
+//! let run = schema.element(litchi_ops::ElementKind::Run).unwrap();
+//! let bold = run.property(litchi_ops::keys::BOLD).unwrap();
 //! assert_eq!(bold.value_type().schema_type(), "bool");
 //! assert!(bold.get() && bold.set());
 //! let json = serde_json::to_value(&schema).unwrap();
@@ -144,10 +144,17 @@ impl Schema {
         self.capabilities.elements()
     }
 
-    /// The element named `name` (its OfficeCLI type or an alias).
+    /// The element of kind `kind`, when the format has it.
     #[must_use]
-    pub fn element(&self, name: &str) -> Option<Element> {
-        self.capabilities.element(name)
+    pub fn element(&self, kind: crate::vocab::ElementKind) -> Option<Element> {
+        self.capabilities.element(kind)
+    }
+
+    /// The element named `name` (its OfficeCLI type or an alias): the
+    /// wire-layer lookup of [`Schema::element`].
+    #[must_use]
+    pub fn element_named(&self, name: &str) -> Option<Element> {
+        self.capabilities.element_named(name)
     }
 
     /// Every gap of the format: element, axis, property, operation and view
@@ -590,7 +597,7 @@ impl PropertyGapsJson {
         self.schema
             .gaps()
             .filter_map(move |gap| match gap.subject() {
-                Subject::Property {
+                Subject::PropertyWire {
                     element: owner,
                     key,
                 } if owner == element => Some((key, gap)),
@@ -653,21 +660,35 @@ impl Serialize for FormatGapsJson {
         for gap in self.0.gaps() {
             let subject: Vec<(&'static str, &'static str)> = match gap.subject() {
                 // Reported with the element (`propertyGaps`).
-                Subject::Property { .. } => continue,
+                Subject::PropertyWire { .. } => continue,
                 // An element's own gap is reported with the element (`gap`);
                 // an element the table does not declare stays listed here.
-                Subject::Element(name) => {
+                Subject::ElementWire(name) => {
                     if self
                         .0
-                        .element(name)
+                        .element_named(name)
                         .is_some_and(|element| element.gap() == Some(gap))
                     {
                         continue;
                     }
                     vec![("subject", "element"), ("element", name)]
                 },
+                Subject::Element(kind) => {
+                    vec![("subject", "element"), ("element", kind.as_str())]
+                },
                 Subject::Axis(axis) => vec![("subject", "axis"), ("axis", axis)],
+                Subject::Property { .. } => continue,
                 Subject::Operation {
+                    verb,
+                    element,
+                    context,
+                } => vec![
+                    ("subject", "operation"),
+                    ("verb", verb.as_str()),
+                    ("element", element.as_str()),
+                    ("context", context),
+                ],
+                Subject::OperationWire {
                     verb,
                     element,
                     context,
@@ -677,7 +698,8 @@ impl Serialize for FormatGapsJson {
                     ("element", element),
                     ("context", context),
                 ],
-                Subject::View(mode) => vec![("subject", "view"), ("mode", mode)],
+                Subject::View(mode) => vec![("subject", "view"), ("mode", mode.name())],
+                Subject::ViewWire(mode) => vec![("subject", "view"), ("mode", mode)],
             };
             let mut entry = subject;
             entry.push(("code", gap.code().as_str()));

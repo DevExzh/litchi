@@ -47,7 +47,7 @@ fn error(code: Code, message: impl Into<String>) -> Error {
 }
 
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
-    error(Code::InvalidValue, message).with_property(key)
+    error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal as its unified code.
@@ -270,7 +270,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     for (key, value) in props.iter() {
         let (_, entry) = table
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry.prepare(operation, value, |setter, scalar| {
             Ok((setter, Arg::of(scalar)))
@@ -280,7 +280,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
                 Code::InvalidArgument,
                 "a property was assigned more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -373,7 +373,7 @@ fn unsupported_parent() -> Error {
 }
 
 fn missing(key: &'static str, message: &'static str) -> Error {
-    error(Code::MissingProperty, message).with_property(key)
+    error(Code::MissingProperty, message).with_property_wire(key)
 }
 
 /// The BIFF8 tokens of a formula (text without a leading `=`).
@@ -608,7 +608,7 @@ impl Xls {
         // Notes are numbered row-major, as `features::list` numbers them.
         let Some(index) = index else {
             return Err(error(Code::InvalidArgument, "the cell already has a note")
-                .with_property("ref")
+                .with_property_wire("ref")
                 .with_suggestion("set the existing comment instead"));
         };
         Ok((commit, feature_path(parent.sheet, "comment", Some(index))))
@@ -811,7 +811,7 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
                 Code::UnsupportedCapability,
                 "only base64 data URIs are accepted",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         if payload.len() / 4 * 3 > MAX_IMAGE_BYTES {
             return Err(invalid("src", "the image is too large"));
@@ -822,12 +822,12 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
             .map_err(|_| invalid("src", "the data URI payload is not base64"));
     }
     let length = std::fs::metadata(src)
-        .map_err(|source| Error::from(source).with_property("src"))?
+        .map_err(|source| Error::from(source).with_property_wire("src"))?
         .len();
     if length > MAX_IMAGE_BYTES as u64 {
         return Err(invalid("src", "the image is too large"));
     }
-    std::fs::read(src).map_err(|source| Error::from(source).with_property("src"))
+    std::fs::read(src).map_err(|source| Error::from(source).with_property_wire("src"))
 }
 
 /// A geometry value in cells.
@@ -1060,7 +1060,7 @@ impl Xls {
                 Code::UnsupportedCapability,
                 "the legacy drawing stores PNG and JPEG pictures",
             )
-            .with_property("src"));
+            .with_property_wire("src"));
         }
         let anchor = geometry.anchor(None, [0, 0, 5, 5])?;
         let name = match name {
@@ -1172,7 +1172,7 @@ impl Xls {
                                     Code::UnsupportedProperty,
                                     "the legacy drawing writes solid outlines",
                                 )
-                                .with_property(name_key));
+                                .with_property_wire(name_key));
                             }
                         }
                         Some((color, width))
@@ -1301,7 +1301,7 @@ impl Xls {
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property(name),
+                            .with_property_wire(name),
                     );
                 },
             }
@@ -2618,7 +2618,7 @@ impl Xls {
                 Code::InvalidArgument,
                 "the range overlaps an existing data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         let spec = state.leaf()?;
         let (commit, index) = publish!(self, limits, |edit| edit
@@ -2658,7 +2658,7 @@ impl Xls {
                 Code::InvalidArgument,
                 "the range overlaps another data validation",
             )
-            .with_property("ref"));
+            .with_property_wire("ref"));
         }
         let spec = state.leaf()?;
         let (commit, ()) = publish!(self, limits, |edit| edit
@@ -2971,7 +2971,7 @@ fn equation_input(
                 Code::LimitExceeded,
                 "the equation exceeds the staged-bytes budget",
             )
-            .with_property(name_key));
+            .with_property_wire(name_key));
         }
         let next = match key {
             EquationKey::Latex => EquationContent::Latex(value),
@@ -2995,7 +2995,7 @@ fn equation_input(
                 Code::InvalidArgument,
                 "an equation takes one of latex, omml and mtef",
             )
-            .with_property(name_key));
+            .with_property_wire(name_key));
         }
     }
     Ok((content, anchor))
@@ -3011,7 +3011,7 @@ fn refuse_losses(losses: &[String], key: &'static str) -> Result<()> {
             Code::InvalidValue,
             format!("the equation does not convert to MTEF without loss: {loss}"),
         )
-        .with_property(key)
+        .with_property_wire(key)
         .with_suggestion("write the equation as mtef")),
     }
 }
@@ -3062,7 +3062,7 @@ impl Xls {
                     column,
                     &litchi_equation::Limits::DEFAULT,
                 )
-                .map_err(|leaf| native(leaf).with_property(key))?;
+                .map_err(|leaf| native(leaf).with_property_wire(key))?;
             refuse_losses(&losses, key)?;
             let commit = edit.commit().map_err(native)?;
             Ok((
@@ -3100,7 +3100,7 @@ impl Xls {
                     content.source(),
                     &litchi_equation::Limits::DEFAULT,
                 )
-                .map_err(|leaf| native(leaf).with_property(key))?;
+                .map_err(|leaf| native(leaf).with_property_wire(key))?;
             refuse_losses(&losses, key)?;
             let commit = edit.commit().map_err(native)?;
             self.publish_features(commit, limits)
