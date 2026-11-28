@@ -2,7 +2,8 @@ use litchi_cfb::{OleWriter, SharedOleFile};
 use litchi_core::sheet::{Cell as CellTrait, CellValue, WorkbookTrait, Worksheet as _};
 use litchi_core::{
     Budget, CancellationSource, ExecutionContext, ExecutionError, ExecutionLimits, Limits,
-    OwnedSource, Position, ReadAt, SourceVersion, TextOutputError, TextOutputOptions,
+    OwnedSource, Position, ReadAt, SourceVersion, TextOutputError, TextOutputLimitKind,
+    TextOutputOptions,
 };
 use litchi_xls::{
     CellFormatDefect, Defect, FormattingDefect, Leniency, SourceBackedCell, SourceBackedError,
@@ -61,6 +62,17 @@ fn cfb_with_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
     let mut output = Vec::new();
     writer.write_to(&mut Cursor::new(&mut output)).unwrap();
     output
+}
+
+fn two_sheet_package() -> Vec<u8> {
+    let mut builder = litchi_xls::Builder::new();
+    let first = builder.add_worksheet("First").unwrap();
+    let second = builder.add_worksheet("Second").unwrap();
+    builder.write_number(first, 0, 0, 1.0).unwrap();
+    builder.write_number(second, 0, 0, 2.0).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut output).unwrap();
+    output.into_inner()
 }
 
 fn first_sheet_offset(stream: &[u8]) -> usize {
@@ -122,6 +134,24 @@ fn insert_before_worksheet_eof(stream: &[u8], extra: &[u8]) -> Vec<u8> {
         cursor += 4 + length;
     }
     output
+}
+
+fn replace_dimensions(stream: &[u8], payload: &[u8]) -> Vec<u8> {
+    let start = first_sheet_offset(stream);
+    let eof = worksheet_eof_offset(stream, start);
+    let mut output = stream.to_vec();
+    let mut cursor = start;
+    while cursor < eof {
+        let kind = u16::from_le_bytes([stream[cursor], stream[cursor + 1]]);
+        let length = usize::from(u16::from_le_bytes([stream[cursor + 2], stream[cursor + 3]]));
+        if kind == 0x0200 {
+            assert_eq!(length, payload.len());
+            output[cursor + 4..cursor + 4 + length].copy_from_slice(payload);
+            return output;
+        }
+        cursor += 4 + length;
+    }
+    panic!("fixture has no worksheet dimensions");
 }
 
 fn global_eof_offset(stream: &[u8]) -> usize {
@@ -646,6 +676,13 @@ fn number_frame(row: u16, column: u16, xf: u16, value: f64) -> Vec<u8> {
     payload.extend_from_slice(&xf.to_le_bytes());
     payload.extend_from_slice(&value.to_le_bytes());
     frame_bytes(0x0203, &payload)
+}
+
+fn legacy_dimensions_frame(last_row: u16, last_column: u16) -> Vec<u8> {
+    let mut payload = vec![0_u8; 10];
+    payload[2..4].copy_from_slice(&last_row.to_le_bytes());
+    payload[6..8].copy_from_slice(&last_column.to_le_bytes());
+    frame_bytes(0x0200, &payload)
 }
 
 fn rk_frame(row: u16, column: u16, xf: u16, value: u32) -> Vec<u8> {
@@ -2500,6 +2537,20 @@ fn deferred_projection_promotes_inflight_source_changes_for_all_reads() {
 }
 
 #[test]
+fn deferred_text_with_options_preserves_the_original_source_fence() {
+    let (source, deferred, _sheet_index, _reference, _sheet_name) = deferred_numeric_fixture();
+    source.clear_version_calls();
+    source.bump_after_observation(1);
+    assert!(matches!(
+        deferred.text_with_options(TextOutputOptions::default()),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::SourceChanged { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
 fn deferred_workbook_facade_promotes_inflight_source_changes() {
     assert_inflight_workbook_source_change(|workbook, sheet, reference, _name| {
         workbook
@@ -3616,6 +3667,172 @@ fn source_text_honors_valid_dimensions_and_retained_text_limits() {
         owner.text(),
         Err(SourceBackedError::ResourceLimit {
             resource: "text bytes",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn invalid_dimensions_do_not_expand_eager_or_source_projection() {
+    let original = workbook_stream(fixture("Simple.xls"), "Workbook");
+    let mut dimensions = vec![0_u8; 14];
+    dimensions[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    dimensions[10..12].copy_from_slice(&1_u16.to_le_bytes());
+    let modified = replace_dimensions(&original, &dimensions);
+    let bytes = cfb_with_streams(&[("Workbook", &modified)]);
+
+    let eager = Package::from_bytes(&bytes).unwrap();
+    let eager_text = eager.workbook().text().unwrap();
+    assert!(eager_text.len() < 64 * 1024);
+
+    let owner = SourceBackedWorkbook::from_read_at_with_options(
+        Arc::new(CountingSource::new(bytes)),
+        SourceBackedOptions::new().limits(
+            SourceBackedLimits::default()
+                .with_max_text_cells(4_096)
+                .with_max_text_bytes(64 * 1024),
+        ),
+    )
+    .unwrap();
+    let source_text = owner.text().unwrap();
+    assert_eq!(source_text, eager_text);
+    assert!(source_text.len() < 64 * 1024);
+}
+
+#[test]
+fn dense_extent_and_tiny_output_limits_refuse_before_text_projection() {
+    let original = workbook_stream(fixture("Simple.xls"), "Workbook");
+    let mut dimensions = vec![0_u8; 14];
+    dimensions[4..8].copy_from_slice(&65_536_u32.to_le_bytes());
+    dimensions[10..12].copy_from_slice(&256_u16.to_le_bytes());
+    let bytes = cfb_with_streams(&[("Workbook", &replace_dimensions(&original, &dimensions))]);
+
+    let eager = Package::from_bytes(&bytes).unwrap();
+    assert!(matches!(
+        eager.workbook().text(),
+        Err(PackageError::TextOutput(limit))
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        eager.workbook().text_with_options(TextOutputOptions::default().with_max_cells(1)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert!(matches!(
+        owner.text(),
+        Err(SourceBackedError::ResourceLimit {
+            resource: "text cells",
+            ..
+        })
+    ));
+
+    let ordinary = cfb_with_streams(&[("Workbook", &original)]);
+    let eager = Package::from_bytes(&ordinary).unwrap();
+    let eager_text = eager.workbook().text().unwrap();
+    let ordinary_owner =
+        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(ordinary.clone())))
+            .unwrap();
+    assert_eq!(ordinary_owner.text().unwrap(), eager_text);
+    assert!(matches!(
+        eager
+            .workbook()
+            .text_with_options(TextOutputOptions::new("\n", "\n\n", 1, 8)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::OutputBytes
+    ));
+    let owner =
+        SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(ordinary))).unwrap();
+    assert!(matches!(
+        owner.text_with_options(TextOutputOptions::new("\n", "\n\n", 1, 8)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::OutputBytes
+    ));
+}
+
+#[test]
+fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
+    let bytes = two_sheet_package();
+    let options = TextOutputOptions::default().with_max_cells(2);
+    let eager = Package::from_bytes(&bytes).unwrap();
+    let eager_text = eager.workbook().text_with_options(options).unwrap();
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert_eq!(owner.text_with_options(options).unwrap(), eager_text);
+
+    let too_small = TextOutputOptions::default().with_max_cells(1);
+    assert!(matches!(
+        eager.workbook().text_with_options(too_small),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        owner.text_with_options(too_small),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
+            ..
+        })
+    ));
+
+    let empty = Package::new().unwrap();
+    assert!(matches!(
+        empty
+            .workbook()
+            .text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    let empty_source = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(
+        empty.to_bytes().unwrap(),
+    )))
+    .unwrap();
+    assert!(matches!(
+        empty_source.text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn repeated_dimensions_and_late_cells_charge_each_extent_growth_once() {
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Growth").unwrap();
+    builder.write_number(sheet, 0, 0, 1.0).unwrap();
+    let original_package = builder.build().unwrap().to_bytes().unwrap();
+    let original = workbook_stream(original_package, "Workbook");
+    let mut extra = legacy_dimensions_frame(1, 2);
+    extra.extend_from_slice(&number_frame(2, 0, 0, 3.0));
+    extra.extend_from_slice(&legacy_dimensions_frame(3, 2));
+    let modified = insert_before_worksheet_eof(&original, &extra);
+    let bytes = cfb_with_streams(&[("Workbook", &modified)]);
+
+    let exact = TextOutputOptions::default().with_max_cells(6);
+    let eager = Package::from_bytes(&bytes).unwrap();
+    assert!(eager.workbook().text_with_options(exact).is_ok());
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
+    assert!(owner.text_with_options(exact).is_ok());
+
+    let below = TextOutputOptions::default().with_max_cells(5);
+    assert!(matches!(
+        eager.workbook().text_with_options(below),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    assert!(matches!(
+        owner.text_with_options(below),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
             ..
         })
     ));
