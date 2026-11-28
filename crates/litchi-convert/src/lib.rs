@@ -1,0 +1,45 @@
+//! Conversion between the OLE2 and OOXML Office formats: DOC and DOCX; XLS,
+//! XLSX and XLSB; PPT and PPTX.
+//!
+//! Each pair is behind a Cargo feature: `word`, `sheet` and `slide`. A
+//! converter reads the typed source package of its leaf crate and builds the
+//! target from scratch with the target crate's writer. Nothing is lost
+//! silently: every construct the target cannot hold exactly is recorded as a
+//! [`Finding`] in the [`Report`], or refused under [`OnLoss::Fail`].
+//!
+//! ```no_run
+//! use litchi_convert::{Options, convert_file};
+//!
+//! let converted = convert_file("report.doc", "report.docx", &Options::default())?;
+//! assert!(converted.report.is_lossless());
+//! # Ok::<(), litchi_convert::Error>(())
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod convert;
+mod detect;
+mod error;
+mod options;
+mod report;
+#[allow(
+    dead_code,
+    reason = "the family converters call these helpers as they land"
+)]
+mod shared;
+
+#[cfg(feature = "sheet")]
+pub mod sheet;
+#[cfg(feature = "slide")]
+pub mod slide;
+#[cfg(feature = "word")]
+pub mod word;
+
+pub use convert::{convert, convert_file, format_for_extension, is_supported};
+pub use error::{Error, LeafError, LimitKind, Result, Unsupported};
+pub use litchi_core::FileFormat;
+pub use options::{ImagePolicy, Limits, OnLoss, Options};
+pub use report::{
+    Category, Converted, Finding, ImageKind, Location, Reason, Report, Severity, ShapeContainer,
+    Story, TargetLimit,
+};

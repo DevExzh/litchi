@@ -45,6 +45,20 @@
       "litchi-ops"
     ],
     "litchi-codepage": [],
+    "litchi-convert": [
+      "litchi-cfb",
+      "litchi-core",
+      "litchi-doc",
+      "litchi-docx",
+      "litchi-equation",
+      "litchi-imgconv",
+      "litchi-opc",
+      "litchi-ppt",
+      "litchi-pptx",
+      "litchi-xls",
+      "litchi-xlsb",
+      "litchi-xlsx"
+    ],
     "litchi-core": [],
     "litchi-crypto": [
       "litchi-cfb",

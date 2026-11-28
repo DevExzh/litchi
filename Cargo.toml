@@ -94,6 +94,7 @@ itoa          = "1.0.19"
 litchi-biff         = { version = "0.0.1", path = "crates/litchi-biff" }
 litchi-cfb          = { version = "0.0.1", path = "crates/litchi-cfb" }
 litchi-codepage     = { version = "0.0.1", path = "crates/litchi-codepage" }
+litchi-convert      = { version = "0.0.1", path = "crates/litchi-convert" }
 litchi-core         = { version = "0.0.1", path = "crates/litchi-core" }
 litchi-crypto       = { version = "0.0.1", path = "crates/litchi-crypto" }
 litchi-doc          = { version = "0.0.1", path = "crates/litchi-doc" }
