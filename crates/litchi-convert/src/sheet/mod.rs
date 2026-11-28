@@ -4,11 +4,20 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+#![allow(dead_code, reason = "the converters land direction by direction")]
+
+mod formula;
+mod model;
+mod numfmt;
+mod opc;
+mod xls;
+mod xlsx;
+
 use litchi_core::FileFormat;
 
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
-use crate::report::Converted;
+use crate::report::{Converted, Recorder};
 
 /// Converts an XLS workbook into an XLSX package.
 ///
@@ -20,8 +29,12 @@ pub fn xls_to_xlsx(
     source: &litchi_xls::Package,
     options: &Options,
 ) -> Result<Converted<litchi_xlsx::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Xls, FileFormat::Xlsx))
+    let mut recorder = Recorder::new(options);
+    let workbook = xls::read::read(source, &mut recorder)?;
+    let bytes = xlsx::write::write(&workbook, &mut recorder)?;
+    let package = litchi_xlsx::Package::from_bytes(&bytes)
+        .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
+    Ok(recorder.finish(package))
 }
 
 /// Converts an XLS workbook into an XLSB package.
@@ -174,16 +187,6 @@ mod tests {
             Err(Error::Unsupported { from: f, to: t, reason: Unsupported::NotImplemented })
                 if f == from && t == to
         ));
-    }
-
-    #[test]
-    fn xls_to_xlsx_is_not_implemented_yet() {
-        let source = litchi_xls::Package::new().unwrap();
-        assert_not_implemented(
-            xls_to_xlsx(&source, &Options::new()),
-            FileFormat::Xls,
-            FileFormat::Xlsx,
-        );
     }
 
     #[test]
