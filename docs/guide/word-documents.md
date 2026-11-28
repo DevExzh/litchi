@@ -1,0 +1,87 @@
+# Word-processing documents
+
+DOC, DOCX, RTF, ODT, OTH and ODM files read through the document view. Pages
+files are covered in [Apple iWork](iwork.md).
+
+## The document view
+
+`document()` returns paragraphs, tables, or both in body order through
+`elements()`. Runs carry their direct formatting.
+
+```rust no_run
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("report.docx")?;
+    let document = file.document()?;
+
+    for paragraph in document.paragraphs()? {
+        for run in paragraph.runs()? {
+            println!("{:?} bold={:?} italic={:?}", run.text()?, run.bold()?, run.italic()?);
+        }
+    }
+
+    for table in document.tables()? {
+        for row in table.rows()? {
+            let cells: Vec<String> = row.cells()?.iter().map(|cell| cell.text()).collect::<Result<_, _>>()?;
+            println!("{}", cells.join("\t"));
+        }
+    }
+    Ok(())
+}
+```
+
+## Paragraphs and runs by path
+
+A paragraph is `/body/p[N]` and a run in it is `/body/p[N]/r[M]`, both
+one-based. Tables are `/body/tbl[N]`.
+
+```rust
+use litchi::{FileFormat, NewNode, props};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?
+        .add("/body", NewNode::new("paragraph").prop("text", "Quarterly results"))?
+        .file;
+    let file = file.set("/body/p[1]/r[1]", props! { "bold" => true, "size" => "14pt" })?;
+    let run = file.get("/body/p[1]/r[1]")?;
+    assert_eq!(run.kind(), "run");
+    Ok(())
+}
+```
+
+`capabilities()` lists the properties of paragraphs, runs, tables, cells,
+sections, styles, comments, hyperlinks and the other elements each format
+supports.
+
+## Equations
+
+With the `equation` feature, `litchi::equation` converts MathType, Equation
+Editor and Office Math (OMML) equations to LaTeX:
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let latex = litchi::equation::omml_to_latex(
+        "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>",
+        &litchi::equation::Limits::DEFAULT,
+    )?;
+    println!("{latex}");
+    Ok(())
+}
+```
+
+## DOCX specifics
+
+The `litchi::docx` module is the Word format crate, with its own builder and
+error type:
+
+```rust no_run
+use litchi::docx::Builder;
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut builder = Builder::new()?;
+    let document = builder.document()?;
+    document.add_heading("My Document", 1)?;
+    document.add_paragraph_with_text("Hello, World!");
+    builder.build()?.save("output.docx")?;
+    Ok(())
+}
+```
