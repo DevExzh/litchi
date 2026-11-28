@@ -9,6 +9,32 @@ use litchi_drawingml::color::{Argb, Scheme};
 
 const MAX_UNKNOWN_COLOR_TOKEN_CHARS: usize = 256;
 
+/// Invalid or unbounded background color input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackgroundColorError {
+    /// A color token is not six or eight hexadecimal digits.
+    InvalidHex,
+    /// A producer token is empty or exceeds the bounded retention size.
+    TokenOutOfRange,
+    /// A producer token contains an XML 1.0 forbidden character.
+    InvalidXmlCharacter,
+    /// A gradient position or angle is outside its supported domain.
+    InvalidGradientDomain,
+}
+
+impl std::fmt::Display for BackgroundColorError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::InvalidHex => "background color must be six or eight hexadecimal digits",
+            Self::TokenOutOfRange => "background color token is empty or too long",
+            Self::InvalidXmlCharacter => "background color token contains an invalid XML character",
+            Self::InvalidGradientDomain => "gradient value is outside its supported domain",
+        })
+    }
+}
+
+impl std::error::Error for BackgroundColorError {}
+
 /// A background color choice with the source element retained for unknown
 /// producer tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,9 +54,9 @@ pub enum BackgroundColor {
 pub struct UnknownColorToken(String);
 
 impl UnknownColorToken {
-    fn new(value: &str) -> Result<Self, String> {
+    fn new(value: &str) -> Result<Self, BackgroundColorError> {
         if value.is_empty() || value.chars().count() > MAX_UNKNOWN_COLOR_TOKEN_CHARS {
-            return Err("background color token is empty or too long".into());
+            return Err(BackgroundColorError::TokenOutOfRange);
         }
         if value.chars().any(|character| {
             !matches!(
@@ -38,7 +64,7 @@ impl UnknownColorToken {
                 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
             )
         }) {
-            return Err("background color token contains an invalid XML character".into());
+            return Err(BackgroundColorError::InvalidXmlCharacter);
         }
         Ok(Self(value.to_owned()))
     }
@@ -51,7 +77,7 @@ impl UnknownColorToken {
 impl BackgroundColor {
     /// Parse a convenience token, retaining unknown values as scheme tokens.
     #[must_use = "use the validated background color"]
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> Result<Self, BackgroundColorError> {
         if let Ok(color) = value.parse::<Argb>() {
             Ok(Self::Rgb(color))
         } else if let Some(scheme) = Scheme::from_token(value) {
@@ -63,7 +89,7 @@ impl BackgroundColor {
 
     /// Parse a direct sRGB token while retaining malformed producer values.
     #[must_use = "use the validated sRGB color"]
-    pub fn srgb(value: &str) -> Result<Self, String> {
+    pub fn srgb(value: &str) -> Result<Self, BackgroundColorError> {
         match value.parse::<Argb>() {
             Ok(color) => Ok(Self::Rgb(color)),
             Err(_) => UnknownColorToken::new(value).map(Self::UnknownSrgb),
@@ -72,7 +98,7 @@ impl BackgroundColor {
 
     /// Parse a scheme token while retaining future values.
     #[must_use = "use the validated scheme color"]
-    pub fn scheme(value: &str) -> Result<Self, String> {
+    pub fn scheme(value: &str) -> Result<Self, BackgroundColorError> {
         Scheme::from_token(value)
             .map(Self::Scheme)
             .map(Ok)
@@ -190,8 +216,8 @@ impl GradientStop {
     /// Construct a checked gradient stop.
     pub fn new(position: f64, color: BackgroundColor) -> crate::error::Result<Self> {
         if !position.is_finite() || !(0.0..=1.0).contains(&position) {
-            return Err(crate::error::Error::Invalid(
-                "gradient stop position must be finite and between 0 and 1".into(),
+            return Err(crate::error::Error::BackgroundColor(
+                BackgroundColorError::InvalidGradientDomain,
             ));
         }
         Ok(Self { position, color })
@@ -373,8 +399,8 @@ impl SlideBackground {
     #[must_use = "use the validated gradient background"]
     pub fn linear_gradient(angle: f64, stops: Vec<GradientStop>) -> crate::error::Result<Self> {
         if !angle.is_finite() || !(0.0..=360.0).contains(&angle) {
-            return Err(crate::error::Error::Invalid(
-                "linear gradient angle must be finite and between 0 and 360 degrees".into(),
+            return Err(crate::error::Error::BackgroundColor(
+                BackgroundColorError::InvalidGradientDomain,
             ));
         }
         Ok(SlideBackground::Gradient {

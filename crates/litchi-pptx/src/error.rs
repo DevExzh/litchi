@@ -662,6 +662,10 @@ pub enum Error {
     #[error("invalid PresentationML: {0}")]
     Invalid(String),
 
+    /// A background color or gradient value failed its typed domain check.
+    #[error("invalid PresentationML background color: {0}")]
+    BackgroundColor(#[source] crate::backgrounds::BackgroundColorError),
+
     /// A bounded PresentationML resource was exhausted.
     ///
     /// `observed` is the measured charge.  Arithmetic overflow is represented

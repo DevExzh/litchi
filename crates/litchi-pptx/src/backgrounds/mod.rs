@@ -10,5 +10,6 @@ mod model;
 mod tests;
 
 pub use model::{
-    BackgroundColor, GradientStop, GradientType, PatternType, PictureStyle, SlideBackground,
+    BackgroundColor, BackgroundColorError, GradientStop, GradientType, PatternType, PictureStyle,
+    SlideBackground, UnknownColorToken,
 };
