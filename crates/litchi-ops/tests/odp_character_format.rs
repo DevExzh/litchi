@@ -7,7 +7,7 @@
 
 #![cfg(feature = "odp")]
 
-use litchi_ops::{Code, File, props};
+use litchi_ops::{Code, File, keys, props};
 
 fn open(relative: &str) -> File {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,7 +47,7 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let changed = file
         .set(
             RUN,
-            props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
+            props! { keys::odp::run::UNDERLINE => true, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
         )
         .unwrap();
     let changed = reopen(&changed);
@@ -87,7 +87,7 @@ fn paragraph_formatting_and_no_ops() {
     let file = open("odf/corpus/impress-basic.odp");
     let title = "/slide[1]/shape[1]/p[1]";
     let changed = file
-        .set(title, props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("size") => "40pt" })
+        .set(title, props! { keys::odp::paragraph::UNDERLINE => true, litchi_ops::Key::wire("size") => "40pt" })
         .unwrap();
     assert_eq!(prop(&changed, title, "underline").as_deref(), Some("true"));
     assert_eq!(prop(&changed, title, "size").as_deref(), Some("40pt"));

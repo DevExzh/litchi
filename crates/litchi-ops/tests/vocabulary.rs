@@ -51,12 +51,15 @@ struct Registry {
     kinds: BTreeMap<String, Kind>,
     properties: BTreeMap<String, Property>,
     element_properties: BTreeMap<String, BTreeMap<String, Property>>,
+    format_element_properties: BTreeMap<String, BTreeMap<String, BTreeMap<String, Property>>>,
 }
 
 fn read_registry() -> Registry {
     let mut kinds = BTreeMap::<String, Kind>::new();
     let mut properties = BTreeMap::<String, Property>::new();
     let mut element_properties = BTreeMap::<String, BTreeMap<String, Property>>::new();
+    let mut format_element_properties =
+        BTreeMap::<String, BTreeMap<String, BTreeMap<String, Property>>>::new();
     for format in enabled_formats() {
         let json: Value = serde_json::to_value(litchi_ops::schema(format)).unwrap();
         let format = json["format"].as_str().unwrap().to_owned();
@@ -98,6 +101,23 @@ fn read_registry() -> Registry {
                 local.elements.insert(name.clone());
                 local.formats.insert(format.clone());
                 local.writable |= flag("set") || flag("add");
+
+                let format_local = format_element_properties
+                    .entry(format.clone())
+                    .or_default()
+                    .entry(name.clone())
+                    .or_default()
+                    .entry(key.clone())
+                    .or_default();
+                format_local.types.insert(ty.to_owned());
+                if let Some(values) = spec.get("values").and_then(Value::as_array) {
+                    for value in values {
+                        format_local.add_token(value.as_str().unwrap());
+                    }
+                }
+                format_local.elements.insert(name.clone());
+                format_local.formats.insert(format.clone());
+                format_local.writable |= flag("set") || flag("add");
             }
         }
     }
@@ -110,6 +130,7 @@ fn read_registry() -> Registry {
         kinds,
         properties,
         element_properties,
+        format_element_properties,
     }
 }
 
@@ -636,6 +657,70 @@ fn render_keys(registry: &Registry) -> String {
     let mut out = String::from(HEADER);
     out.push_str("use super::*;\n");
     root.render(&mut out, "", 0);
+    // A format-qualified key is emitted when one format's semantic domain
+    // differs from the merged element domain. This keeps ODP's boolean
+    // underline and XLSX's cell-count chart geometry typed without weakening
+    // the shared element key.
+    for (format, elements) in &registry.format_element_properties {
+        let mut rendered_format = false;
+        let mut format_text = String::new();
+        for (element, properties) in elements {
+            let Some(merged) = registry.element_properties.get(element) else {
+                continue;
+            };
+            let mut items = Vec::new();
+            for (name, property) in properties {
+                let Some(merged_property) = merged.get(name) else {
+                    continue;
+                };
+                let merged_type = scoped_rust_type(
+                    element,
+                    scoped_key_type(element, name, merged_property, property_enum.get(name)),
+                );
+                let format_type = scoped_rust_type(
+                    element,
+                    scoped_key_type(element, name, property, property_enum.get(name)),
+                );
+                if merged_type == format_type {
+                    continue;
+                }
+                let last = name.rsplit('.').next().unwrap();
+                items.push((name, property, format_type, screaming(last)));
+            }
+            if items.is_empty() {
+                continue;
+            }
+            if !rendered_format {
+                writeln!(format_text, "\npub mod {} {{", module_name(format)).unwrap();
+                rendered_format = true;
+            }
+            writeln!(format_text, "    pub mod {} {{", module_name(element)).unwrap();
+            writeln!(format_text, "        use super::super::*;").unwrap();
+            for (name, property, format_type, constant) in items {
+                writeln!(
+                    format_text,
+                    "        /// `{name}` in `{format}`'s `{element}` element.",
+                )
+                .unwrap();
+                writeln!(
+                    format_text,
+                    "        /// Declared by the format-qualified schema domain.",
+                )
+                .unwrap();
+                writeln!(
+                    format_text,
+                    "        pub const {constant}: PropKey<{format_type}> = PropKey::new(\"{name}\");",
+                )
+                .unwrap();
+                let _ = property;
+            }
+            format_text.push_str("    }\n");
+        }
+        if rendered_format {
+            format_text.push_str("}\n");
+            out.push_str(&format_text);
+        }
+    }
     out
 }
 
@@ -706,6 +791,22 @@ fn dynamic_keys_are_explicitly_accounted_for() {
                     allowed.contains(&name.as_str()),
                     "unaccounted dynamic scoped property {element}.{name}"
                 );
+            }
+        }
+    }
+    for (format, elements) in &registry.format_element_properties {
+        for (element, properties) in elements {
+            for (name, property) in properties {
+                let dynamic = matches!(
+                    scoped_key_type(element, name, property, property_enum.get(name)),
+                    KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
+                );
+                if dynamic {
+                    assert!(
+                        allowed.contains(&name.as_str()),
+                        "unaccounted dynamic {format}-qualified property {element}.{name}"
+                    );
+                }
             }
         }
     }

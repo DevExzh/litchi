@@ -7774,3 +7774,537 @@ pub mod workbook {
     /// Declared by xlsb, xlsx.
     pub const WORDS: PropKey<i64> = PropKey::new("extended.words");
 }
+
+pub mod doc {
+    pub mod run {
+        use super::super::*;
+        /// `strike` in `doc`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod style {
+        use super::super::*;
+        /// `id` in `doc`'s `style` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
+}
+
+pub mod docx {
+    pub mod cell {
+        use super::super::*;
+        /// `width` in `docx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Text> = PropKey::new("width");
+    }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `docx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `docx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `docx`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Text> = PropKey::new("width");
+    }
+    pub mod paragraph {
+        use super::super::*;
+        /// `highlight` in `docx`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<tokens::paragraph::Highlight> = PropKey::new("highlight");
+        /// `listStyle` in `docx`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const LIST_STYLE: PropKey<Text> = PropKey::new("listStyle");
+        /// `numId` in `docx`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_ID: PropKey<Text> = PropKey::new("numId");
+        /// `numLevel` in `docx`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const NUM_LEVEL: PropKey<Text> = PropKey::new("numLevel");
+        /// `strike` in `docx`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod row {
+        use super::super::*;
+        /// `height` in `docx`'s `row` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Text> = PropKey::new("height");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `highlight` in `docx`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<tokens::run::Highlight> = PropKey::new("highlight");
+        /// `strike` in `docx`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod style {
+        use super::super::*;
+        /// `id` in `docx`'s `style` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ID: PropKey<Text> = PropKey::new("id");
+    }
+    pub mod table {
+        use super::super::*;
+        /// `cols` in `docx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLS: PropKey<Text> = PropKey::new("cols");
+        /// `rows` in `docx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ROWS: PropKey<Text> = PropKey::new("rows");
+        /// `width` in `docx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Text> = PropKey::new("width");
+    }
+}
+
+pub mod keynote {
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `keynote`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `keynote`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+        /// `x` in `keynote`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<Length> = PropKey::new("x");
+        /// `y` in `keynote`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<Length> = PropKey::new("y");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `underline` in `keynote`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+}
+
+pub mod numbers {
+    pub mod cell {
+        use super::super::*;
+        /// `type` in `numbers`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
+    }
+}
+
+pub mod odc {
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `odc`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `odc`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+}
+
+pub mod odm {
+    pub mod cell {
+        use super::super::*;
+        /// `valign` in `odm`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const VALIGN: PropKey<Text> = PropKey::new("valign");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `odm`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+    pub mod paragraph {
+        use super::super::*;
+        /// `highlight` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `odm`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `highlight` in `odm`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `odm`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `odm`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+}
+
+pub mod odp {
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `odp`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `odp`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+        /// `x` in `odp`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<Length> = PropKey::new("x");
+        /// `y` in `odp`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<Length> = PropKey::new("y");
+    }
+    pub mod paragraph {
+        use super::super::*;
+        /// `underline` in `odp`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod placeholder {
+        use super::super::*;
+        /// `underline` in `odp`'s `placeholder` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `underline` in `odp`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `underline` in `odp`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod tc {
+        use super::super::*;
+        /// `underline` in `odp`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+}
+
+pub mod ods {
+    pub mod cell {
+        use super::super::*;
+        /// `cachedValue` in `ods`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `align` in `ods`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALIGN: PropKey<Text> = PropKey::new("align");
+        /// `anchor` in `ods`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+        /// `fill` in `ods`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+        /// `underline` in `ods`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<Text> = PropKey::new("underline");
+    }
+}
+
+pub mod odt {
+    pub mod cell {
+        use super::super::*;
+        /// `valign` in `odt`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const VALIGN: PropKey<Text> = PropKey::new("valign");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `odt`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+    pub mod paragraph {
+        use super::super::*;
+        /// `highlight` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `odt`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `highlight` in `odt`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `odt`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `odt`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+}
+
+pub mod oth {
+    pub mod cell {
+        use super::super::*;
+        /// `valign` in `oth`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const VALIGN: PropKey<Text> = PropKey::new("valign");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `oth`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    }
+    pub mod paragraph {
+        use super::super::*;
+        /// `highlight` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `oth`'s `paragraph` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `highlight` in `oth`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+        /// `strike` in `oth`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+        /// `underline` in `oth`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+}
+
+pub mod pages {
+    pub mod cell {
+        use super::super::*;
+        /// `type` in `pages`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const TYPE: PropKey<Text> = PropKey::new("type");
+    }
+}
+
+pub mod ppt {
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `ppt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `ppt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+        /// `x` in `ppt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<Length> = PropKey::new("x");
+        /// `y` in `ppt`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<Length> = PropKey::new("y");
+    }
+}
+
+pub mod pptx {
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `pptx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+        /// `width` in `pptx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<Length> = PropKey::new("width");
+        /// `x` in `pptx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<Length> = PropKey::new("x");
+        /// `y` in `pptx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<Length> = PropKey::new("y");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `highlight` in `pptx`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `fill` in `pptx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+    }
+}
+
+pub mod rtf {
+    pub mod run {
+        use super::super::*;
+        /// `strike` in `rtf`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+}
+
+pub mod xls {
+    pub mod cell {
+        use super::super::*;
+        /// `cachedValue` in `xls`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `xls`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `align` in `xls`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALIGN: PropKey<Text> = PropKey::new("align");
+        /// `anchor` in `xls`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+        /// `fill` in `xls`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+        /// `underline` in `xls`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<Text> = PropKey::new("underline");
+    }
+}
+
+pub mod xlsb {
+    pub mod cell {
+        use super::super::*;
+        /// `cachedValue` in `xlsb`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
+    }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `xlsb`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<i64> = PropKey::new("height");
+        /// `width` in `xlsb`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<i64> = PropKey::new("width");
+        /// `x` in `xlsb`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<i64> = PropKey::new("x");
+        /// `y` in `xlsb`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<i64> = PropKey::new("y");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `xlsb`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `align` in `xlsb`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALIGN: PropKey<Text> = PropKey::new("align");
+        /// `anchor` in `xlsb`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+        /// `fill` in `xlsb`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+        /// `underline` in `xlsb`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<Text> = PropKey::new("underline");
+    }
+    pub mod table {
+        use super::super::*;
+        /// `columns` in `xlsb`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLUMNS: PropKey<Text> = PropKey::new("columns");
+    }
+}
+
+pub mod xlsx {
+    pub mod cell {
+        use super::super::*;
+        /// `cachedValue` in `xlsx`'s `cell` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CACHED_VALUE: PropKey<Text> = PropKey::new("cachedValue");
+    }
+    pub mod chart {
+        use super::super::*;
+        /// `height` in `xlsx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const HEIGHT: PropKey<i64> = PropKey::new("height");
+        /// `width` in `xlsx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<i64> = PropKey::new("width");
+        /// `x` in `xlsx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const X: PropKey<i64> = PropKey::new("x");
+        /// `y` in `xlsx`'s `chart` element.
+        /// Declared by the format-qualified schema domain.
+        pub const Y: PropKey<i64> = PropKey::new("y");
+    }
+    pub mod column {
+        use super::super::*;
+        /// `width` in `xlsx`'s `column` element.
+        /// Declared by the format-qualified schema domain.
+        pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod range {
+        use super::super::*;
+        /// `fill` in `xlsx`'s `range` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `strike` in `xlsx`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod shape {
+        use super::super::*;
+        /// `align` in `xlsx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ALIGN: PropKey<Text> = PropKey::new("align");
+        /// `anchor` in `xlsx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
+        /// `fill` in `xlsx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const FILL: PropKey<Text> = PropKey::new("fill");
+        /// `underline` in `xlsx`'s `shape` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<Text> = PropKey::new("underline");
+    }
+    pub mod table {
+        use super::super::*;
+        /// `columns` in `xlsx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const COLUMNS: PropKey<Text> = PropKey::new("columns");
+    }
+}
