@@ -30,7 +30,7 @@
 //! their adapters land. These nodes are available through File navigation and
 //! lazy queries.
 
-use crate::vocab::ElementKind;
+use crate::vocab::{ElementKind, PropKey, PropType};
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
@@ -257,6 +257,33 @@ impl<'f> Node<'f> {
     #[must_use]
     pub fn kind(&self) -> ElementKind {
         Project::kind(self)
+    }
+
+    /// The typed value of property `key` in the node's `format` member, or
+    /// `None` when the node does not hold the property (or holds it with a
+    /// value of another type).
+    ///
+    /// ```
+    /// use litchi_ops::node::Node;
+    /// use litchi_ops::vocab::{OrText, keys, tokens::Align};
+    ///
+    /// fn is_bold_centered(node: &Node<'_>) -> litchi_ops::Result<bool> {
+    ///     Ok(node.get(keys::BOLD)? == Some(true)
+    ///         && node.get(keys::ALIGN)? == Some(OrText::Value(Align::Center)))
+    /// }
+    /// # let _ = is_bold_centered;
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The leaf's error when parsing the node's property set fails.
+    pub fn get<V: PropType + ?Sized>(&self, key: PropKey<V>) -> Result<Option<V::Value>> {
+        for prop in Project::format(self)? {
+            if prop.key() == key.name() {
+                return Ok(V::from_view(prop.value()));
+            }
+        }
+        Ok(None)
     }
 
     /// The format of the document the node belongs to.
