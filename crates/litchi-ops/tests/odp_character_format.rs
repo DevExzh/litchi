@@ -48,7 +48,7 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let changed = file
         .set(
             RUN,
-            props! { keys::run::UNDERLINE => Underline::Single, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
+            props! { keys::odp::run::UNDERLINE => Underline::Single, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
         )
         .unwrap();
     let changed = reopen(&changed);
@@ -61,10 +61,19 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
         Some("Liberation Serif")
     );
     assert_eq!(prop(&changed, RUN, "underline").as_deref(), Some("true"));
+    assert_eq!(
+        changed.get(RUN).unwrap().get(keys::run::UNDERLINE).unwrap(),
+        Some(Underline::Single)
+    );
     let cleared = changed
-        .set(RUN, props! { keys::run::UNDERLINE => Underline::None })
+        .set(RUN, props! { keys::odp::run::UNDERLINE => Underline::None })
         .unwrap();
+    let cleared = reopen(&cleared);
     assert_eq!(prop(&cleared, RUN, "underline").as_deref(), Some("false"));
+    assert_eq!(
+        cleared.get(RUN).unwrap().get(keys::run::UNDERLINE).unwrap(),
+        Some(Underline::None)
+    );
     let style = prop(&changed, RUN, "style").unwrap();
     assert_ne!(style, "T1");
     // The other runs that share T1 keep it, and their formatting.
@@ -93,7 +102,7 @@ fn paragraph_formatting_and_no_ops() {
     let file = open("odf/corpus/impress-basic.odp");
     let title = "/slide[1]/shape[1]/p[1]";
     let changed = file
-        .set(title, props! { keys::odp::paragraph::UNDERLINE => true, litchi_ops::Key::wire("size") => "40pt" })
+        .set(title, props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("size") => "40pt" })
         .unwrap();
     assert_eq!(prop(&changed, title, "underline").as_deref(), Some("true"));
     assert_eq!(prop(&changed, title, "size").as_deref(), Some("40pt"));

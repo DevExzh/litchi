@@ -7965,35 +7965,41 @@ pub mod odp {
         /// Declared by the format-qualified schema domain.
         pub const Y: PropKey<Length> = PropKey::new("y");
     }
+    pub mod notes {
+        use super::super::*;
+        /// `underline` in `odp`'s `notes` element.
+        /// Declared by the format-qualified schema domain.
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    }
     pub mod paragraph {
         use super::super::*;
         /// `underline` in `odp`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
     }
     pub mod placeholder {
         use super::super::*;
         /// `underline` in `odp`'s `placeholder` element.
         /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
     }
     pub mod run {
         use super::super::*;
         /// `underline` in `odp`'s `run` element.
         /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
     }
     pub mod shape {
         use super::super::*;
         /// `underline` in `odp`'s `shape` element.
         /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
     }
     pub mod tc {
         use super::super::*;
         /// `underline` in `odp`'s `tc` element.
         /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+        pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
     }
 }
 

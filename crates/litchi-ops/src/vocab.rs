@@ -354,6 +354,13 @@ pub trait TokenEnum: Copy + Eq + fmt::Debug + 'static {
             .copied()
             .find(|value| value.as_str().eq_ignore_ascii_case(text))
     }
+
+    /// Interpret a legacy boolean wire value when this token vocabulary has
+    /// the canonical `single` and `none` spellings. Other token enums refuse
+    /// the alias by returning `None`.
+    fn from_bool(value: bool) -> Option<Self> {
+        Self::from_wire(if value { "single" } else { "none" })
+    }
 }
 
 /// Parses a token enum, with a suggestion on a near miss.
@@ -842,7 +849,10 @@ impl<E: TokenEnum> PropType for E {
     type Value = E;
 
     fn from_view(value: &Value<'_>) -> Option<E> {
-        token_text(Some(value), None).and_then(E::from_wire)
+        match value {
+            Value::Bool(value) => E::from_bool(*value),
+            _ => token_text(Some(value), None).and_then(E::from_wire),
+        }
     }
 
     fn from_prop(value: &PropValue<'_>) -> Option<E> {

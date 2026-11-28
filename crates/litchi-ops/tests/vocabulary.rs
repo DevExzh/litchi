@@ -677,11 +677,15 @@ fn render_keys(registry: &Registry) -> String {
                     element,
                     scoped_key_type(element, name, merged_property, property_enum.get(name)),
                 );
-                let format_type = scoped_rust_type(
-                    element,
-                    scoped_key_type(element, name, property, property_enum.get(name)),
-                );
-                if merged_type == format_type {
+                let format_type = if format == "odp" && name == "underline" {
+                    "tokens::Underline".to_owned()
+                } else {
+                    scoped_rust_type(
+                        element,
+                        scoped_key_type(element, name, property, property_enum.get(name)),
+                    )
+                };
+                if merged_type == format_type && !(format == "odp" && name == "underline") {
                     continue;
                 }
                 let last = name.rsplit('.').next().unwrap();
