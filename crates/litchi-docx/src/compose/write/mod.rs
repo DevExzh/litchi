@@ -71,7 +71,18 @@ fn write_package(model: &Document, recorder: &mut Recorder) -> Result<crate::Pac
             .map_err(crate::Error::Vba)?;
         let mut edit = package.edit_vba();
         edit.put(payload, &crate::vba_project::VbaSupplementalData::new())?;
-        package = edit.commit()?.into_package();
+        package = edit
+            .commit()
+            .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
+            .into_package();
+    }
+    if let Some(custom) = &model.custom_props {
+        let mut edit = package.edit_metadata();
+        edit.set_custom_props(custom.clone());
+        package = edit
+            .commit()
+            .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
+            .into_package();
     }
     let core = core_metadata(&model.metadata);
     let mut unstored = content_metadata(&model.metadata);

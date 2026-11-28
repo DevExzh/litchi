@@ -32,11 +32,13 @@ litchi-docx     = { workspace = true, optional = true }
 litchi-equation = { workspace = true }
 litchi-imgconv  = { workspace = true }
 litchi-opc      = { workspace = true }
+litchi-ole-common = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+litchi-ooxml-common = { workspace = true }
 thiserror       = { workspace = true }
 
 [dev-dependencies]

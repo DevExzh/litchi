@@ -60,6 +60,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     };
     writer.styles()?;
     writer.lists()?;
+    writer.custom_properties()?;
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
@@ -291,6 +292,37 @@ fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
 }
 
 impl Writer<'_, '_, '_> {
+    fn custom_properties(&mut self) -> Result<()> {
+        let Some(properties) = &self.model.custom_props else {
+            return Ok(());
+        };
+        for (name, value) in properties.iter() {
+            let Some(value) = custom_property_value(value) else {
+                self.loss_once(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            };
+            if self
+                .builder
+                .summary_properties_mut()
+                .set_user_defined(name, value)
+                .is_err()
+            {
+                self.loss_once(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            } else {
+                self.recorder.converted(Category::Metadata, 1);
+            }
+        }
+        Ok(())
+    }
+
     fn loss_once(&mut self, category: Category, location: Location, reason: Reason) -> Result<()> {
         if self.reported.contains(&(category, reason.clone())) {
             return Ok(());
@@ -1338,6 +1370,21 @@ impl Writer<'_, '_, '_> {
                 .and_then(|position| litchi_doc::parts::chp::CharacterPosition::new(position).ok()),
             ..CharacterFormatting::default()
         })
+    }
+}
+
+fn custom_property_value(
+    value: &litchi_ooxml_common::custom::Value,
+) -> Option<litchi_ole_common::property_set::Value> {
+    use litchi_ole_common::property_set::Value as OleValue;
+    use litchi_ooxml_common::custom::Value;
+    match value {
+        Value::Text(value) => Some(OleValue::Lpwstr(value.clone())),
+        Value::I32(value) => Some(OleValue::I4(*value)),
+        Value::F32(value) => Some(OleValue::R8(f64::from(*value))),
+        Value::F64(value) => Some(OleValue::R8(*value)),
+        Value::Bool(value) => Some(OleValue::Bool(*value)),
+        Value::I64(_) | Value::Time(_) | Value::Empty => None,
     }
 }
 

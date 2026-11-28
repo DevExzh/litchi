@@ -88,6 +88,9 @@ fn read_document(package: &crate::Package, recorder: &mut Recorder) -> Result<Do
     {
         reader.model.vba_project = Some(part.blob().to_vec());
     }
+    if !package.custom_props().is_empty() {
+        reader.model.custom_props = Some(package.custom_props().clone());
+    }
     if parts.contains_key("vbaProject") {
         reader
             .recorder
