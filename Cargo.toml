@@ -199,6 +199,7 @@ xml-minifier-macros = { version = "0.1.0", path = "crates/xml-minifier-macros" }
 zerocopy      = { version = "0.8.66", features = ["std"] }
 zerocopy-derive = "0.8.66"
 zeroize       = "1.9.2"
+zip           = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = true

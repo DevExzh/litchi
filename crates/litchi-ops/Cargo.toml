@@ -216,7 +216,7 @@ litchi-opc = { workspace = true, features = ["sign"] }
 p256 = { workspace = true }
 proptest = "1.12.0" # PathArg display fixed point
 tempfile = { workspace = true }
-zip      = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip      = { workspace = true }
 
 [[test]]
 name = "path_allocations"

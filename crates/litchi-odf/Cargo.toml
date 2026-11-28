@@ -37,7 +37,7 @@ litchi-oth = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [[example]]
 name = "read_odp"
