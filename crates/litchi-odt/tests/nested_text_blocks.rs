@@ -160,6 +160,25 @@ fn flat_document_text_excludes_master_page_header_and_footer_stories() {
 }
 
 #[test]
+fn layout_whitespace_between_blocks_is_not_authored_text() {
+    let compact = content("<text:p>Alpha</text:p><text:p>Beta</text:p>");
+    let pretty = content("\n  <text:p>Alpha</text:p>\n  <text:p>Beta</text:p>\n");
+    assert_eq!(TextElements::extract_text(&compact).unwrap(), "Alpha\nBeta");
+    assert_eq!(
+        TextElements::extract_text(&pretty).unwrap(),
+        TextElements::extract_text(&compact).unwrap()
+    );
+
+    let authored = content(
+        "<text:p>Alpha <text:s text:c=\"2\"/> Beta<text:tab/>Gamma<text:line-break/>Delta</text:p>",
+    );
+    assert_eq!(
+        TextElements::extract_text(&authored).unwrap(),
+        "Alpha    Beta\tGamma\nDelta"
+    );
+}
+
+#[test]
 fn deeply_nested_frames_keep_every_level() {
     let xml = content(concat!(
         "<text:p>l0",
