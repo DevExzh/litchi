@@ -900,9 +900,10 @@ pub mod odp {
         SourceLimitsBuilder, StreamingError, StreamingLimits, XmlAuditLimits,
     };
     pub use litchi_odp::{
-        annotation, authoring, charts, codec, content, core, drawing, facade, flat, handout_master,
-        image, layout, master, metadata, model, namespace, package, page, rdf, scene, show, slide,
-        streaming, tail_append,
+        annotation, authoring, charts, codec, constants, content, core, datatype, drawing, edit,
+        embedded, facade, flat, handout_master, image, layer, layout, master, metadata, model,
+        namespace, package, page, rdf, scene, show, slide, stream_plain_slides_to, streaming,
+        tail_append, try_stream_plain_slides_to,
     };
 }
 
@@ -921,10 +922,11 @@ pub mod ods {
         StreamingCell, StreamingError, StreamingLimits, Workbook, XmlAuditLimits,
     };
     pub use litchi_ods::{
-        advanced, annotations, authoring, charts, codec, content_validation, data_pilot,
-        data_style, database_range, definitions, document, drawing, embedded, facade, flat, media,
-        metadata, metadata_graphs, model, protection, settings, sheet_metadata, source_backed,
-        source_features, streaming, styles, worksheet,
+        advanced, annotations, authoring, builder, charts, codec, content_validation, data_pilot,
+        data_style, database_range, dde, definitions, document, drawing, embedded, facade, flat,
+        media, metadata, metadata_graphs, model, names, protection, rdf, scenario, settings,
+        sheet_metadata, source_backed, source_features, stream_scalar_rows_to, streaming, styles,
+        tracked_changes, worksheet,
     };
 }
 
@@ -940,11 +942,13 @@ pub mod ods {
 #[cfg(feature = "odg")]
 pub mod odg {
     pub use litchi_odg::{
-        Builder, Contour, ContourKind, Drawing, DrawingAttribute, DrawingAttributeNamespace,
-        EnhancedGeometry, EnhancedGeometryChild, EnhancedGeometryChildKind, Error, FormControl,
-        GluePoint, ImageMap, ImageMapArea, ImageMapAreaShape, LimitKind, OpenOptions, Package,
-        SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SourceLimitKind, SourceLimits,
-        SourceLimitsBuilder, Transition, TransitionSound,
+        Builder, CanonicalizationAlgorithm, Contour, ContourKind, DigitalSignature,
+        DigitalSignatures, DocumentSigner, Drawing, DrawingAttribute, DrawingAttributeNamespace,
+        EncryptionProfile, EnhancedGeometry, EnhancedGeometryChild, EnhancedGeometryChildKind,
+        Error, FormControl, GluePoint, ImageMap, ImageMapArea, ImageMapAreaShape, LimitKind,
+        OpenOptions, Package, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder,
+        SignatureAlgorithm, SignatureValidity, SignatureVerification, SourceLimitKind,
+        SourceLimits, SourceLimitsBuilder, Transition, TransitionSound,
     };
     pub use litchi_odg::{
         auxiliary, edit, enhanced, flat, form, group, layer, metadata, page, resource, shape,
@@ -962,9 +966,10 @@ pub mod odc {
         ChartStylePropertyChange, ChartStyleValue, ChartSymbolName, ChartSymbolType, Commit,
         Conflict, DataLabelSpec, DataPointSpec, Definition, Diagnostics, DomainSpec, Edit,
         EquationSpec, Error, ExactAttribute, ExactChange, ExactTarget, ExtensionAttribute,
-        ExtensionElement, Extensions, GridSpec, History, LegendSpec, Package, PackageMerge, Patch,
-        PlotAreaSpec, RegressionSpec, Resource, ResourceChange, SeriesSpec, StyleElement,
-        StylesChange, Text,
+        ExtensionElement, Extensions, GridSpec, History, LegendSpec, LimitKind, OpenOptions,
+        Package, PackageMerge, Patch, PlotAreaSpec, RegressionSpec, Resource, ResourceChange,
+        SemanticLimitKind, SemanticLimits, SeriesSpec, SourceLimitKind, SourceLimits, StyleElement,
+        StyleTarget, StylesChange, Text, chart, validate_formula, validate_range_list,
     };
     pub use litchi_odc::{
         authoring, definition, flat, metadata, serialize_axis_fragment, serialize_content,
@@ -976,13 +981,15 @@ pub mod odc {
 #[cfg(feature = "odi")]
 pub mod odi {
     pub use litchi_odi::{
-        ArtifactKind, Builder, CapabilityState, Commit, Conflict, ConflictKind, Diagnostics, Edit,
-        Error, FrameEditor, FrameProperty, History, HistoryArtifact, Image, MetadataChange,
-        MetadataEditor, MetadataFields, MetadataProperty, OperationKey, Package, Patch,
-        ProtectionDisposition, ProtectionInventory, PublicationState, ResourceChange,
-        ResourceValue, RewriteBlocker, RewriteCapability, SecurityCapabilities, SecurityPolicy,
-        SemanticOperation, SemanticPatch, SemanticPlan, SemanticValue, StyleChange,
-        StyleDependencyState, Surface, SurfaceDisposition, SurfaceKind, SurfaceLocation,
+        ArtifactKind, Builder, CapabilityState, Commit, CommittedTransition, Conflict,
+        ConflictKind, Diagnostics, Edit, Error, FrameChange, FrameEditor, FrameProperty, History,
+        HistoryArtifact, Image, LimitKind, MetadataChange, MetadataEditor, MetadataFields,
+        MetadataProperty, OpenOptions, OperationKey, Package, Patch, ProtectionDisposition,
+        ProtectionInventory, PublicationState, ResourceChange, ResourceValue, RewriteBlocker,
+        RewriteCapability, SecurityCapabilities, SecurityPolicy, SemanticLimitKind, SemanticLimits,
+        SemanticLimitsBuilder, SemanticOperation, SemanticPatch, SemanticPlan, SemanticValue,
+        SourceLimitKind, SourceLimits, SourceLimitsBuilder, StyleChange, StyleDependencyState,
+        Surface, SurfaceDisposition, SurfaceKind, SurfaceLocation,
     };
     pub use litchi_odi::{active, flat, frame, map, metadata, resource, security, source, surface};
 }
@@ -997,27 +1004,33 @@ pub mod odb {
         ComponentDependency, ComponentDependencyInventory, ComponentDependencyKind, ComponentKind,
         ComponentLinkKind, ComponentTransferRefusal, ComponentTransferSupport, CompositionLimits,
         Connection, DataSourceSetting, DataSourceSettingType, DataType, Database, DatabaseSettings,
-        DelimiterSettings, DependencyDisposition, Diagnostics, Edit, EditPolicy,
-        EncryptionCapability, EncryptionPolicy, Error, FileDatabaseTarget, History, HistoryLimits,
-        Index, IndexColumn, JoinError, JoinedEdits, Key, KeyColumn, KeyKind, Limits, Lineage,
-        LoginSettings, MergeChoice, MergePlan, MergePlanError, OwnedCatalog, Package, Patch,
-        PreparedPackage, ProtectionCapabilities, ProtectionDecision, ProtectionOperation,
-        ProtectionRefusal, ProtectionStatus, ProtectionSupport, ProtectionTransition, Query,
-        QueryChange, QueryCommandInventory, QueryCommandSemantics, QueryDependencyReason,
-        QueryDependencySupport, QueryJoin, QueryJoinKind, QueryParameter, QueryParameterKind,
-        QueryRelation, QueryRelationRole, QueryStatementKind, QueryUpdateTarget, ReferentialAction,
-        Relation, RelationResolution, SealedPatch, ServerDatabaseAddress, ServerDatabaseTarget,
-        Settings, SignatureCapability, SignaturePolicy, SourceLimitKind, SourceLimits, SubEdit,
-        Table, TableFilter, TableKind, TableSetting, TableTypeFilter,
+        DelimiterSettings, DependencyDisposition, Diagnostics, DigitalSignature, DigitalSignatures,
+        DriverSettings, DurablePatch, Edit, EditPolicy, EncryptionCapability, EncryptionPolicy,
+        Error, FileDatabaseTarget, History, HistoryLimits, Index, IndexColumn, JoinError,
+        JoinedEdits, Key, KeyColumn, KeyKind, LimitKind, Limits, Lineage, LoginSettings,
+        MergeChoice, MergePlan, MergePlanError, OpenOptions, OwnedCatalog, Package, Patch,
+        PreparedPackage, ProducerExtension, ProtectionCapabilities, ProtectionDecision,
+        ProtectionOperation, ProtectionRefusal, ProtectionStatus, ProtectionSupport,
+        ProtectionTransition, Query, QueryChange, QueryCommandInventory, QueryCommandSemantics,
+        QueryDependencyReason, QueryDependencySupport, QueryJoin, QueryJoinKind, QueryParameter,
+        QueryParameterKind, QueryRelation, QueryRelationRole, QueryStatementKind,
+        QueryUpdateTarget, ReferentialAction, Relation, RelationResolution, SealedPatch,
+        SemanticLimitKind, SemanticLimits, ServerDatabaseAddress, ServerDatabaseTarget, Settings,
+        SignatureCapability, SignaturePolicy, SignatureValidity, SignatureVerification,
+        SourceLimitKind, SourceLimits, SubEdit, Table, TableFilter, TableKind, TableSetting,
+        TableTypeFilter,
     };
-    pub use litchi_odb::{connection, query};
+    pub use litchi_odb::{connection, metadata, query};
 }
 
 /// OpenDocument Master (`.odm`) package and semantic APIs.
 #[cfg(feature = "odm")]
 pub mod odm {
     pub use litchi_odm::{Builder, Document, Error, LimitKind, OpenOptions, Package};
-    pub use litchi_odm::{link, metadata, title, transaction};
+    pub use litchi_odm::{
+        link, metadata, resource, section, security, structure, style, subdocument, title,
+        transaction,
+    };
 }
 
 /// OpenDocument HTML template (`.oth`) package and semantic APIs.
@@ -1044,11 +1057,13 @@ pub mod oth {
 pub mod odt {
     pub use litchi_odt::{
         Bind, Builder, ContentMetadata, Document, Error, Instance, Key, LimitKind,
-        MetadataAttribute, MetadataPart, OpenOptions, Package, Policy, RdfaAttributes, RdfaHost,
-        RdfaOccurrence, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SourceLimitKind,
-        SourceLimits, SourceLimitsBuilder, Submission, SubmissionMethod, SubmissionReplace,
-        TextMeta, XFormsAttribute, XFormsExtension, XFormsModel, XFormsModelChild,
-        XFormsNamespaceBinding,
+        MetadataAttribute, MetadataPart, NumberLabel, OpenOptions, Package, Policy, RdfaAttributes,
+        RdfaHost, RdfaOccurrence, ScriptResource, ScriptResourceKind, ScriptResourceSpec,
+        SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder, SoftPageBreak,
+        SourceBackedDocument, SourceBackedDocumentCatalog, SourceLimitKind, SourceLimits,
+        SourceLimitsBuilder, Submission, SubmissionMethod, SubmissionReplace,
+        TextBlockCatalogEntry, TextMeta, XFormsAttribute, XFormsExtension, XFormsModel,
+        XFormsModelChild, XFormsNamespaceBinding,
     };
     pub use litchi_odt::{CellValue, constants, coordinates, core, datatype, namespace, rdf};
     pub use litchi_odt::{
@@ -1056,10 +1071,13 @@ pub mod odt {
         content_validation, dde_connection, detect, document_scripts, drawing,
         drawing_page_properties, elements, embedded, flat, font_face, footnote_separator, form,
         frame, generic, graphic_properties, header_footer, image_map, index, index_mark,
-        line_numbering, list_label_alignment, list_style, master_page, media, metadata, note,
-        notes_configuration, odc, outline_style, page_layout, page_sequence, parser, protection,
-        reference_mark, ruby, section, section_properties, settings, streaming, style,
-        tracked_changes, transaction, variable_declaration, xforms,
+        insert_database_field_xml, insert_dynamic_text_field_xml, line_numbering,
+        list_label_alignment, list_style, master_page, media, metadata, note, notes_configuration,
+        odc, outline_style, package, page_layout, page_sequence, parser, protection,
+        reference_mark, remove_database_field_xml, remove_dynamic_text_field_xml,
+        replace_database_field_xml, replace_dynamic_text_field_xml, ruby, ruby_family, section,
+        section_properties, settings, streaming, style, tracked_changes, transaction,
+        variable_declaration, xforms,
     };
 }
 
