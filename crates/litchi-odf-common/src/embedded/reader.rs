@@ -3,6 +3,7 @@
 use crate::drawing::{Frame, Part};
 use crate::namespace::namespaced_attribute;
 use crate::package::{PackageLookup, is_linked_href, resolve_package_path};
+use crate::value::{AnchorType, XLinkActuate, XLinkShow, XLinkType, length_or_none};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use litchi_core::{Error, Result};
@@ -77,9 +78,9 @@ struct ObjectBuilder {
     xml_id: Option<String>,
     class_id: Option<String>,
     notify_on_update_of_ranges: Option<String>,
-    link_type: Option<String>,
-    show: Option<String>,
-    actuate: Option<String>,
+    link_type: Option<XLinkType>,
+    show: Option<XLinkShow>,
+    actuate: Option<XLinkActuate>,
     code: Option<String>,
     object_name: Option<String>,
     archive: Option<String>,
@@ -694,9 +695,12 @@ fn start_object(
         xml_id: attribute(reader, element, XML_NAMESPACE, b"id")?,
         class_id,
         notify_on_update_of_ranges,
-        link_type: limited_attribute(reader, element, XLINK_NAMESPACE, b"type")?,
-        show: limited_attribute(reader, element, XLINK_NAMESPACE, b"show")?,
-        actuate: limited_attribute(reader, element, XLINK_NAMESPACE, b"actuate")?,
+        link_type: limited_attribute(reader, element, XLINK_NAMESPACE, b"type")?
+            .and_then(|value| XLinkType::parse(&value)),
+        show: limited_attribute(reader, element, XLINK_NAMESPACE, b"show")?
+            .and_then(|value| XLinkShow::parse(&value)),
+        actuate: limited_attribute(reader, element, XLINK_NAMESPACE, b"actuate")?
+            .and_then(|value| XLinkActuate::parse(&value)),
         code: limited_attribute(reader, element, DRAW_NAMESPACE, b"code")?,
         object_name: limited_attribute(reader, element, DRAW_NAMESPACE, b"object")?,
         archive: limited_attribute(reader, element, DRAW_NAMESPACE, b"archive")?,
@@ -904,11 +908,20 @@ fn parse_frame(
         xml_id: attribute(reader, element, XML_NAMESPACE, b"id")?,
         title: None,
         description: None,
-        anchor_type: attribute(reader, element, TEXT_NAMESPACE, b"anchor-type")?,
-        x: attribute(reader, element, SVG_NAMESPACE, b"x")?,
-        y: attribute(reader, element, SVG_NAMESPACE, b"y")?,
-        width: attribute(reader, element, SVG_NAMESPACE, b"width")?,
-        height: attribute(reader, element, SVG_NAMESPACE, b"height")?,
+        anchor_type: attribute(reader, element, TEXT_NAMESPACE, b"anchor-type")?
+            .and_then(|anchor| AnchorType::parse(&anchor)),
+        x: attribute(reader, element, SVG_NAMESPACE, b"x")?
+            .as_deref()
+            .and_then(length_or_none),
+        y: attribute(reader, element, SVG_NAMESPACE, b"y")?
+            .as_deref()
+            .and_then(length_or_none),
+        width: attribute(reader, element, SVG_NAMESPACE, b"width")?
+            .as_deref()
+            .and_then(length_or_none),
+        height: attribute(reader, element, SVG_NAMESPACE, b"height")?
+            .as_deref()
+            .and_then(length_or_none),
         end_cell_address: attribute(reader, element, TABLE_NAMESPACE, b"end-cell-address")?,
         page_name: pages.last().and_then(|page| page.name.clone()),
         sheet_name: sheets.last().and_then(|sheet| sheet.name.clone()),

@@ -4,14 +4,29 @@ use super::data::CachedTable;
 use super::extensions::Extensions;
 use crate::calculation::Settings;
 use crate::chart::{ChartClass, Class, Dimension, Labels, Position};
+use crate::value::Length;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+crate::odf_keyword_enum! {
+    /// `style:legend-expansion`: how a legend grows to fit its entries.
+    pub enum LegendExpansion ("style:legend-expansion") {
+        /// Grow horizontally.
+        Wide => "wide",
+        /// Grow vertically.
+        High => "high",
+        /// Grow in both directions.
+        Balanced => "balanced",
+        /// Use `style:legend-expansion-aspect-ratio`.
+        Custom => "custom",
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Text {
     pub text: String,
     pub cell_range: Option<String>,
     pub style_name: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
+    pub x: Option<Length>,
+    pub y: Option<Length>,
     pub extensions: Extensions,
 }
 
@@ -24,15 +39,15 @@ impl Text {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LegendSpec {
     pub position: Position,
     pub style_name: Option<String>,
     pub title: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
-    pub expansion: Option<String>,
-    pub expansion_aspect_ratio: Option<String>,
+    pub x: Option<Length>,
+    pub y: Option<Length>,
+    pub expansion: Option<LegendExpansion>,
+    pub expansion_aspect_ratio: Option<f64>,
     pub extensions: Extensions,
 }
 
@@ -64,16 +79,16 @@ pub struct GridSpec {
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DataLabelSpec {
     pub text: Option<String>,
     pub style_name: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
+    pub x: Option<Length>,
+    pub y: Option<Length>,
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DataPointSpec {
     pub repeated: u32,
     pub style_name: Option<String>,
@@ -98,24 +113,24 @@ pub struct DomainSpec {
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct EquationSpec {
     pub display_equation: bool,
     pub display_r_square: bool,
     pub style_name: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
+    pub x: Option<Length>,
+    pub y: Option<Length>,
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RegressionSpec {
     pub style_name: Option<String>,
     pub equation: Option<EquationSpec>,
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SeriesSpec {
     pub xml_id: Option<String>,
     pub class: Option<ChartClass>,
@@ -132,7 +147,7 @@ pub struct SeriesSpec {
     pub extensions: Extensions,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AxisSpec {
     pub dimension: Dimension,
     pub name: Option<String>,
@@ -158,15 +173,15 @@ impl AxisSpec {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlotAreaSpec {
     pub cell_range_address: Option<String>,
     pub data_source_labels: Option<Labels>,
     pub style_name: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
-    pub width: Option<String>,
-    pub height: Option<String>,
+    pub x: Option<Length>,
+    pub y: Option<Length>,
+    pub width: Option<Length>,
+    pub height: Option<Length>,
     pub axes: Vec<AxisSpec>,
     pub series: Vec<SeriesSpec>,
     pub wall: Option<StyleElement>,
@@ -181,8 +196,8 @@ pub struct PlotAreaSpec {
 pub struct Definition {
     pub class: ChartClass,
     pub style_name: Option<String>,
-    pub width: Option<String>,
-    pub height: Option<String>,
+    pub width: Option<Length>,
+    pub height: Option<Length>,
     pub title: Option<Text>,
     pub subtitle: Option<Text>,
     pub footer: Option<Text>,

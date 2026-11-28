@@ -11,6 +11,7 @@
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
+use litchi_odf_common::value::{Length as OdfLength, LineStyle, RGBColor, TabStopType};
 use litchi_odt::body::{
     Attribute, Kind as LeafKind, Location, NewNode as LeafNew, Node as LeafNode, NodeId,
     ParagraphPropertyUpdate, Placement as LeafPlacement, TextPropertyUpdate,
@@ -147,14 +148,11 @@ pub(crate) fn odf_length(length: Length) -> String {
 }
 
 /// An ODF `#rrggbb` colour from an opaque sRGB colour.
-fn odf_color(color: Color, key: &'static str) -> Result<String> {
+fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
     match color.base() {
-        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => Ok(format!(
-            "#{:02x}{:02x}{:02x}",
-            rgba.red(),
-            rgba.green(),
-            rgba.blue()
-        )),
+        Base::Rgb(rgba) if rgba.is_opaque() && color.transforms().is_empty() => {
+            Ok(RGBColor::new(rgba.red(), rgba.green(), rgba.blue()))
+        },
         _ => Err(
             refusal(Code::InvalidValue, "ODT colours are opaque #RRGGBB values")
                 .with_property_wire(key),
@@ -251,14 +249,28 @@ fn bool_of(coerced: Option<Coerced>, key: &'static str) -> Result<bool> {
     }
 }
 
-fn length_of(coerced: Option<Coerced>, key: &'static str) -> Result<String> {
+fn length_of(coerced: Option<Coerced>, key: &'static str) -> Result<OdfLength> {
+    match required(coerced, key)? {
+        Coerced::Length(length) => typed(&odf_length(length), key),
+        _ => Err(wrong(key)),
+    }
+}
+
+fn length_text_of(coerced: Option<Coerced>, key: &'static str) -> Result<String> {
     match required(coerced, key)? {
         Coerced::Length(length) => Ok(odf_length(length)),
         _ => Err(wrong(key)),
     }
 }
 
-fn color_of(coerced: Option<Coerced>, key: &'static str) -> Result<String> {
+/// Parse a unified value's ODF spelling into the leaf's typed value.
+fn typed<T: std::str::FromStr>(text: &str, key: &'static str) -> Result<T> {
+    text.parse().map_err(|_| {
+        refusal(Code::InvalidValue, "the ODT property value is invalid").with_property_wire(key)
+    })
+}
+
+fn color_of(coerced: Option<Coerced>, key: &'static str) -> Result<RGBColor> {
     match required(coerced, key)? {
         Coerced::Color(color) => odf_color(color, key),
         _ => Err(wrong(key)),
@@ -319,16 +331,20 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 }
                 staged.attributes.push((Attribute::StyleName, value));
             },
-            "align" => paragraph.align = Some(required(text_of(coerced, key)?, key)?),
+            "align" => {
+                paragraph.align = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
+            },
             "spaceBefore" => paragraph.space_before = Some(length_of(coerced, key)?),
             "spaceAfter" => paragraph.space_after = Some(length_of(coerced, key)?),
             "indent" => paragraph.indent = Some(length_of(coerced, key)?),
             "rightIndent" => paragraph.right_indent = Some(length_of(coerced, key)?),
             "firstLineIndent" => paragraph.first_line_indent = Some(length_of(coerced, key)?),
-            "lineSpacing" => paragraph.line_height = Some(required(text_of(coerced, key)?, key)?),
+            "lineSpacing" => {
+                paragraph.line_height = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
+            },
             "keepNext" => paragraph.keep_next = Some(bool_of(coerced, key)?),
             "pageBreakBefore" => paragraph.page_break_before = Some(bool_of(coerced, key)?),
-            "shading" => paragraph.shading = Some(color_of(coerced, key)?),
+            "shading" => paragraph.shading = Some(color_of(coerced, key)?.into()),
             "bold" => character.bold = Some(bool_of(coerced, key)?),
             "italic" => character.italic = Some(bool_of(coerced, key)?),
             "underline" => character.underline = Some(bool_of(coerced, key)?),
@@ -339,7 +355,7 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             "smallcaps" => character.small_caps = Some(bool_of(coerced, key)?),
             "size" => character.size = Some(length_of(coerced, key)?),
             "color" => character.color = Some(color_of(coerced, key)?),
-            "highlight" => character.highlight = Some(color_of(coerced, key)?),
+            "highlight" => character.highlight = Some(color_of(coerced, key)?.into()),
             "font" => character.font = Some(required(text_of(coerced, key)?, key)?),
             "level" => {
                 let level = match required(coerced, key)? {
@@ -385,16 +401,16 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             },
             "width" => staged
                 .attributes
-                .push((Attribute::Width, Some(length_of(coerced, key)?))),
+                .push((Attribute::Width, Some(length_text_of(coerced, key)?))),
             "height" => staged
                 .attributes
-                .push((Attribute::Height, Some(length_of(coerced, key)?))),
+                .push((Attribute::Height, Some(length_text_of(coerced, key)?))),
             "x" => staged
                 .attributes
-                .push((Attribute::X, Some(length_of(coerced, key)?))),
+                .push((Attribute::X, Some(length_text_of(coerced, key)?))),
             "y" => staged
                 .attributes
-                .push((Attribute::Y, Some(length_of(coerced, key)?))),
+                .push((Attribute::Y, Some(length_text_of(coerced, key)?))),
             "anchor" => staged.attributes.push((
                 Attribute::AnchorType,
                 Some(required(text_of(coerced, key)?, key)?),
@@ -559,32 +575,32 @@ fn tab_props(
                 // The same position keeps its spelling (an exact no-op).
                 if stop.0 != Some(i64::from(twips)) {
                     stop.0 = Some(i64::from(twips));
-                    stop.1.position = odf_length(Length::from_twips(twips));
+                    stop.1.position = typed(&odf_length(Length::from_twips(twips)), key)?;
                 }
             },
             ("val", Coerced::Token(token)) => {
                 let (kind, character) = match token {
-                    "center" => (Some("center"), None),
-                    "right" => (Some("right"), None),
-                    "decimal" => (Some("char"), Some(".")),
+                    "center" => (Some(TabStopType::Center), None),
+                    "right" => (Some(TabStopType::Right), None),
+                    "decimal" => (Some(TabStopType::Char), Some('.')),
                     _ => (None, None),
                 };
                 // A left stop keeps an explicit `left` it was written with.
-                if kind.is_some() || stop.1.kind.as_deref() != Some("left") {
-                    stop.1.kind = kind.map(str::to_owned);
+                if kind.is_some() || stop.1.kind != Some(TabStopType::Left) {
+                    stop.1.kind = kind;
                 }
-                stop.1.character = character.map(str::to_owned);
+                stop.1.character = character;
             },
             ("leader", Coerced::Token(token)) => {
                 let (style, text) = match token {
-                    "dot" => (Some("dotted"), Some(".")),
-                    "hyphen" => (Some("dash"), Some("-")),
-                    "underscore" => (Some("solid"), Some("_")),
-                    "middleDot" => (Some("dotted"), Some("·")),
+                    "dot" => (Some(LineStyle::Dotted), Some('.')),
+                    "hyphen" => (Some(LineStyle::Dash), Some('-')),
+                    "underscore" => (Some(LineStyle::Solid), Some('_')),
+                    "middleDot" => (Some(LineStyle::Dotted), Some('\u{b7}')),
                     _ => (None, None),
                 };
-                stop.1.leader_style = style.map(str::to_owned);
-                stop.1.leader_text = text.map(str::to_owned);
+                stop.1.leader_style = style;
+                stop.1.leader_text = text;
             },
             _ => return Err(wrong(key)),
         }
@@ -722,7 +738,13 @@ fn add_tab(
             "an ODT tab stop is added under a paragraph or heading",
         ));
     };
-    let mut stop = (None, litchi_odt::body::TabStopSpec::new("0pt"));
+    let mut stop = (
+        None,
+        litchi_odt::body::TabStopSpec::new(OdfLength::new(
+            0.0,
+            litchi_odf_common::value::LengthUnit::Point,
+        )),
+    );
     let operations = tab_props(props, &mut stop, true)?;
     bound(LimitKind::Operations, operations, limits.max_operations())?;
     let mut lists = Vec::new();

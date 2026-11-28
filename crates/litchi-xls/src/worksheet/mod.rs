@@ -36,6 +36,7 @@ pub struct Worksheet {
     array_formulas: Vec<Arc<ArrayFormula>>,
     max_row: u32,
     max_col: u32,
+    dimensions_declared: bool,
     /// Shared string table (Arc for zero-copy sharing across worksheets)
     shared_strings: Option<Arc<Vec<String>>>,
     /// Rich-text and phonetic metadata parallel to the shared string table.
@@ -102,6 +103,7 @@ impl Worksheet {
             array_formulas: Vec::new(),
             max_row: 0,
             max_col: 0,
+            dimensions_declared: false,
             shared_strings: None,
             shared_string_properties: None,
             merged_cells: Vec::new(),
@@ -151,6 +153,7 @@ impl Worksheet {
             array_formulas: Vec::new(),
             max_row: 0,
             max_col: 0,
+            dimensions_declared: false,
             shared_strings: Some(shared_strings),
             shared_string_properties: None,
             merged_cells: Vec::new(),
@@ -218,6 +221,7 @@ impl Worksheet {
         last_col: u32,
     ) -> Result<()> {
         self.ensure_authored("set_dimensions")?;
+        self.dimensions_declared = true;
         // Adjust max_row and max_col based on dimensions
         self.max_row = self.max_row.max(last_row.saturating_sub(1));
         self.max_col = self.max_col.max(last_col.saturating_sub(1));
@@ -244,6 +248,12 @@ impl Worksheet {
     #[must_use]
     pub fn is_source_bound(&self) -> bool {
         self.source_bound
+    }
+
+    /// Whether the source declared a worksheet Dimensions record.
+    #[must_use]
+    pub fn has_declared_dimensions(&self) -> bool {
+        self.dimensions_declared
     }
 
     pub(crate) fn mark_source_bound(&mut self) {

@@ -1,6 +1,10 @@
 use std::fs::File;
 
-use litchi_xls::{CompatibilityProfile, OpenOptions, raw::Reader};
+use litchi_xls::{
+    CompatibilityProfile, EditError, OpenOptions, Package,
+    cell_values::{Reference, Value},
+    raw::Reader,
+};
 
 #[test]
 fn parses_poi_simple_and_multirow_indexes() {
@@ -113,4 +117,19 @@ fn parses_real_sparse_and_rowless_dbcell_blocks() {
     assert!(index.blocks()[1].indexed_rows().is_empty());
     assert!(index.blocks()[1].dbcell().first_row_position().is_none());
     assert!(index.blocks()[1].dbcell().cell_offsets().is_empty());
+}
+
+#[test]
+fn empty_sheet_with_legacy_dimension_extent_reports_typed_data_error() {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/govdocs1/xls/216485.xls"
+    ));
+    let package = Package::from_bytes(bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    let error = edit
+        .set_value(0usize, Reference::new(0, 0).unwrap(), Value::Number(1.0))
+        .unwrap_err();
+    assert!(matches!(error, EditError::CellValues(_)));
+    assert!(!error.to_string().contains("XLS edit invariant failed"));
 }

@@ -55,8 +55,8 @@ fn builder_and_package_accessor() {
         writing_mode: Some(SectionWritingMode::Page),
         background_image: Some(SectionBackgroundImage {
             href: Some("Pictures/bg.png".into()),
-            xlink_type: Some("simple".into()),
-            actuate: Some("onLoad".into()),
+            xlink_type: Some(litchi_odf_common::value::XLinkType::Simple),
+            actuate: Some(litchi_odf_common::value::XLinkActuate::OnLoad),
             ..Default::default()
         }),
         ..Default::default()

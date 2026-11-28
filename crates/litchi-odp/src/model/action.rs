@@ -1,6 +1,7 @@
 //! Inert hyperlinks and event bindings attached to presentation shapes.
 
 use super::media::{validate_bounded_xml_value, validate_href, validate_ncname};
+use super::transition::KnownOrUnknown;
 use super::{Sound, Speed};
 use litchi_core::{Error, Result, xml::escape_xml};
 
@@ -111,7 +112,8 @@ impl Action {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
+    /// The ODF lexical action name used when authoring an event listener.
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::PreviousPage => "previous-page",
@@ -136,28 +138,73 @@ impl Action {
     }
 }
 
+/// Index of a schema-defined presentation effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownEffect(u16);
+
+impl KnownEffect {
+    #[must_use]
+    pub const fn index(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        PRESENTATION_EFFECTS[self.0 as usize]
+    }
+}
+
 /// Visual effect used by a presentation event action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Effect(String);
+///
+/// Unknown producer values are retained as bounded opaque values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Effect {
+    Known(KnownEffect),
+    Unknown(Box<str>),
+}
 
 impl Effect {
+    /// The no-op effect.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Known(KnownEffect(0))
+    }
+
+    /// The standard appear effect.
+    #[must_use]
+    pub const fn appear() -> Self {
+        Self::Known(KnownEffect(11))
+    }
+
     /// Create a schema-defined presentation effect.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let effect = value.into();
-        if PRESENTATION_EFFECTS.contains(&effect.as_str()) {
-            Ok(Self(effect))
-        } else {
-            Err(invalid("presentation:effect", &effect))
+        if effect.is_empty() || effect.len() > 4096 || effect.chars().any(char::is_control) {
+            return Err(invalid("presentation:effect", &effect));
         }
+        let value = PRESENTATION_EFFECTS
+            .iter()
+            .position(|candidate| *candidate == effect)
+            .map(|index| Self::Known(KnownEffect(index as u16)))
+            .unwrap_or_else(|| Self::Unknown(effect.into_boxed_str()));
+        Ok(value)
     }
 
     /// Return the ODF lexical value.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown(value) => value,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 
     /// Return every schema-defined value.
@@ -167,28 +214,74 @@ impl Effect {
     }
 }
 
+/// Index of a schema-defined presentation effect direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KnownEffectDirection(u16);
+
+impl KnownEffectDirection {
+    #[must_use]
+    pub const fn index(self) -> u16 {
+        self.0
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        PRESENTATION_DIRECTIONS[self.0 as usize]
+    }
+}
+
 /// Direction used by a presentation event effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EffectDirection(String);
+///
+/// Unknown producer values are retained as bounded opaque values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EffectDirection {
+    Known(KnownEffectDirection),
+    Unknown(Box<str>),
+}
 
 impl EffectDirection {
+    /// No directional movement.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self::Known(KnownEffectDirection(0))
+    }
+
+    /// Start the effect from the left edge.
+    #[must_use]
+    pub const fn from_left() -> Self {
+        Self::Known(KnownEffectDirection(1))
+    }
+
     /// Create a schema-defined presentation effect direction.
     ///
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let direction = value.into();
-        if PRESENTATION_DIRECTIONS.contains(&direction.as_str()) {
-            Ok(Self(direction))
-        } else {
-            Err(invalid("presentation:direction", &direction))
+        if direction.is_empty() || direction.len() > 4096 || direction.chars().any(char::is_control)
+        {
+            return Err(invalid("presentation:direction", &direction));
         }
+        let value = PRESENTATION_DIRECTIONS
+            .iter()
+            .position(|candidate| *candidate == direction)
+            .map(|index| Self::Known(KnownEffectDirection(index as u16)))
+            .unwrap_or_else(|| Self::Unknown(direction.into_boxed_str()));
+        Ok(value)
     }
 
     /// Return the ODF lexical value.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        match self {
+            Self::Known(value) => value.as_str(),
+            Self::Unknown(value) => value,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 
     /// Return every schema-defined value.
@@ -203,9 +296,11 @@ impl EffectDirection {
 pub struct EventListener {
     pub event_name: String,
     pub action: Action,
+    pub(crate) action_unknown: Option<Box<str>>,
     pub effect: Option<Effect>,
     pub direction: Option<EffectDirection>,
     pub speed: Option<Speed>,
+    pub(crate) speed_unknown: Option<Box<str>>,
     pub start_scale: Option<String>,
     /// Optional action target. Its serialized `XLink` type is always `simple`.
     pub href: Option<String>,
@@ -226,9 +321,11 @@ impl EventListener {
         Ok(Self {
             event_name: name,
             action,
+            action_unknown: None,
             effect: None,
             direction: None,
             speed: None,
+            speed_unknown: None,
             start_scale: None,
             href: None,
             show_embed: false,
@@ -236,6 +333,23 @@ impl EventListener {
             verb: None,
             sound: None,
         })
+    }
+
+    /// Distinguish a known action from an unknown producer action.
+    #[must_use]
+    pub fn action_value(&self) -> KnownOrUnknown<Action> {
+        self.action_unknown
+            .clone()
+            .map(KnownOrUnknown::Unknown)
+            .unwrap_or(KnownOrUnknown::Known(self.action))
+    }
+
+    /// Distinguish an absent speed from an unknown producer speed.
+    #[must_use]
+    pub fn speed_value(&self) -> Option<KnownOrUnknown<Speed>> {
+        self.speed
+            .map(KnownOrUnknown::Known)
+            .or_else(|| self.speed_unknown.clone().map(KnownOrUnknown::Unknown))
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -590,15 +704,26 @@ pub(crate) fn write_event_listeners(
             ShapeEventListener::Action(action) => {
                 output.push_str("<presentation:event-listener");
                 push_attribute(output, "script:event-name", &action.event_name);
-                push_attribute(output, "presentation:action", action.action.as_str());
+                push_attribute(
+                    output,
+                    "presentation:action",
+                    action
+                        .action_unknown
+                        .as_deref()
+                        .unwrap_or_else(|| action.action.as_str()),
+                );
                 if let Some(value) = &action.effect {
                     push_attribute(output, "presentation:effect", value.as_str());
                 }
                 if let Some(value) = &action.direction {
                     push_attribute(output, "presentation:direction", value.as_str());
                 }
-                if let Some(value) = action.speed {
-                    push_attribute(output, "presentation:speed", value.as_str());
+                if let Some(value) = action
+                    .speed_unknown
+                    .as_deref()
+                    .or_else(|| action.speed.map(Speed::as_str))
+                {
+                    push_attribute(output, "presentation:speed", value);
                 }
                 if let Some(value) = &action.start_scale {
                     push_attribute(output, "presentation:start-scale", value);
@@ -705,6 +830,10 @@ mod tests {
 
     #[test]
     fn exposes_all_schema_effect_values() {
+        assert_eq!(Effect::none().as_str(), "none");
+        assert_eq!(Effect::appear().as_str(), "appear");
+        assert_eq!(EffectDirection::none().as_str(), "none");
+        assert_eq!(EffectDirection::from_left().as_str(), "from-left");
         for value in Action::supported_values() {
             assert_eq!(Action::parse(value).unwrap().as_str(), *value);
         }
@@ -714,6 +843,12 @@ mod tests {
         for value in EffectDirection::supported_values() {
             assert_eq!(EffectDirection::new(*value).unwrap().as_str(), *value);
         }
+        let future_effect = Effect::new("future-effect").unwrap();
+        assert!(!future_effect.is_known());
+        assert_eq!(future_effect.as_str(), "future-effect");
+        let future_direction = EffectDirection::new("future-direction").unwrap();
+        assert!(!future_direction.is_known());
+        assert_eq!(future_direction.as_str(), "future-direction");
     }
 
     #[test]

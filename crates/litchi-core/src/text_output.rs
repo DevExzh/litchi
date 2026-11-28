@@ -8,6 +8,9 @@ use std::io::{self, Write};
 pub const DEFAULT_MAX_TEXT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 /// Conservative default ceiling for semantic objects emitted by one conversion.
 pub const DEFAULT_MAX_TEXT_OUTPUT_OBJECTS: u64 = 1_000_000;
+/// Conservative default ceiling for cells visited while projecting a dense
+/// rectangular worksheet to text.
+pub const DEFAULT_MAX_TEXT_OUTPUT_CELLS: u64 = 4_000_000;
 
 /// Separator used before each object after the first emitted object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +29,7 @@ pub struct TextOutputOptions<'a> {
     slide_separator: &'a str,
     max_output_bytes: u64,
     max_objects: u64,
+    max_cells: u64,
     include_empty_objects: bool,
 }
 
@@ -43,6 +47,7 @@ impl<'a> TextOutputOptions<'a> {
             slide_separator,
             max_output_bytes,
             max_objects,
+            max_cells: DEFAULT_MAX_TEXT_OUTPUT_CELLS,
             include_empty_objects: true,
         }
     }
@@ -76,6 +81,19 @@ impl<'a> TextOutputOptions<'a> {
     #[must_use]
     pub const fn max_objects(self) -> u64 {
         self.max_objects
+    }
+
+    /// Set the maximum number of worksheet cells a dense text projection may visit.
+    #[must_use]
+    pub const fn with_max_cells(mut self, max_cells: u64) -> Self {
+        self.max_cells = max_cells;
+        self
+    }
+
+    /// Maximum number of worksheet cells a dense text projection may visit.
+    #[must_use]
+    pub const fn max_cells(self) -> u64 {
+        self.max_cells
     }
 
     /// Whether empty semantic objects are emitted and counted.
@@ -132,6 +150,8 @@ pub enum TextOutputLimitKind {
     OutputBytes,
     /// Complete semantic objects.
     Objects,
+    /// Worksheet cells visited while projecting a dense rectangular range.
+    Cells,
 }
 
 /// One rejected output-resource observation.
@@ -143,6 +163,16 @@ pub struct TextOutputLimit {
 }
 
 impl TextOutputLimit {
+    /// Construct a typed text-output limit observation.
+    #[must_use]
+    pub const fn new(kind: TextOutputLimitKind, observed: u64, limit: u64) -> Self {
+        Self {
+            kind,
+            observed,
+            limit,
+        }
+    }
+
     /// Resource that exceeded its ceiling.
     #[must_use]
     pub const fn kind(self) -> TextOutputLimitKind {
