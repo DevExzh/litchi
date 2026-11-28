@@ -2193,7 +2193,13 @@ fn encode_reason(error: EncodeError) -> Reason {
             value,
             maximum,
         } => Reason::ExceedsTargetLimit {
-            limit,
+            limit: match limit {
+                biff8::FormulaLimit::Rows => TargetLimit::Rows,
+                biff8::FormulaLimit::Columns => TargetLimit::Columns,
+                biff8::FormulaLimit::FunctionArguments => TargetLimit::FunctionArguments,
+                biff8::FormulaLimit::Nesting => TargetLimit::FormulaDepth,
+                _ => TargetLimit::FormulaLength,
+            },
             value,
             maximum,
         },

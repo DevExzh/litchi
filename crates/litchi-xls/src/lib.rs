@@ -355,6 +355,9 @@ pub mod raw;
 /// XLS file writing
 pub mod writer;
 
+/// BIFF8 formula tokens as a typed expression tree.
+pub mod formula_expr;
+
 pub use access::{WriteAccess, WriteAccessEncoding};
 pub use alignment::{
     CellAlignment, HorizontalAlignment, ReadingOrder, TextRotation, VerticalAlignment,

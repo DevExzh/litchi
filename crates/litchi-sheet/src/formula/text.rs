@@ -22,7 +22,11 @@ pub struct ParseError {
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "formula text is not valid at character {}", self.position)
+        write!(
+            f,
+            "formula text is not valid at character {}",
+            self.position
+        )
     }
 }
 
@@ -1042,12 +1046,7 @@ fn write_target(out: &mut String, target: Target) {
 
 /// An `A1` or `A1:B2` range text of zero-based inclusive bounds.
 #[must_use]
-pub fn range_text(
-    first_row: u32,
-    first_column: u32,
-    last_row: u32,
-    last_column: u32,
-) -> String {
+pub fn range_text(first_row: u32, first_column: u32, last_row: u32, last_column: u32) -> String {
     let mut out = String::new();
     write_cell(
         out_ref(&mut out),

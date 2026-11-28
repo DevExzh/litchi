@@ -150,12 +150,7 @@ pub struct CellRef {
 impl CellRef {
     /// A reference end at `row`, `column` with the given absolute flags.
     #[must_use]
-    pub const fn new(
-        row: u32,
-        column: u32,
-        row_absolute: bool,
-        column_absolute: bool,
-    ) -> Self {
+    pub const fn new(row: u32, column: u32, row_absolute: bool, column_absolute: bool) -> Self {
         Self {
             row,
             column,

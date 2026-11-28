@@ -1,32 +1,73 @@
-//! BIFF8 formula tokens (`Ptg`, [MS-XLS] 2.5.198): decoding into an
-//! [`Expr`] and encoding an [`Expr`] back, with the operand classes Excel
-//! expects.
+//! BIFF8 formula tokens (`Ptg`, [MS-XLS] 2.5.198) as a typed expression
+//! tree: [`decode`] turns a token stream into a
+//! [`litchi_sheet::formula::Expr`], and [`encode`] turns an expression back
+//! into tokens with the operand classes Excel expects, `tAttrIf`/`tAttrGoto`
+//! jumps for `IF` and `CHOOSE`, and `tAttrVolatile` for volatile functions.
+//!
+//! The workbook tables a formula refers through (EXTERNSHEET entries,
+//! NAME records, add-in and future-function names) are supplied by the
+//! caller through [`DecodeContext`] and [`EncodeContext`], so the codec works
+//! for cell, shared, array, defined-name, validation and conditional-format
+//! formulas alike.
 
-use super::functions::{self, Biff8Function, Class};
-use super::{
+use litchi_sheet::formula::functions::{self, Biff8Function, Class};
+use litchi_sheet::formula::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, NameRef, Reference, SheetScope,
     Target, UnaryOp,
 };
-use crate::report::TargetLimit;
+
+/// A BIFF8 ceiling an expression exceeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FormulaLimit {
+    /// A referenced row is beyond row 65,536.
+    Rows,
+    /// A referenced column is beyond column IV (256).
+    Columns,
+    /// A function call has more than 30 arguments, or fewer or more than
+    /// the function accepts.
+    FunctionArguments,
+    /// Function calls nest deeper than seven levels.
+    Nesting,
+    /// The formula text is longer than 1,024 characters.
+    TextLength,
+    /// The token stream is longer than Excel accepts.
+    TokenBytes,
+    /// A string constant is longer than 255 characters.
+    StringLength,
+}
+
+impl std::fmt::Display for FormulaLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Rows => "row",
+            Self::Columns => "column",
+            Self::FunctionArguments => "function argument count",
+            Self::Nesting => "function nesting depth",
+            Self::TextLength => "formula text length",
+            Self::TokenBytes => "formula token length",
+            Self::StringLength => "string constant length",
+        })
+    }
+}
 
 /// The last BIFF8 row.
-pub(crate) const MAX_ROW: u32 = 65_535;
+pub const MAX_ROW: u32 = 65_535;
 /// The last BIFF8 column.
-pub(crate) const MAX_COLUMN: u32 = 255;
+pub const MAX_COLUMN: u32 = 255;
 /// The most arguments a BIFF8 function call takes.
-pub(crate) const MAX_ARGUMENTS: usize = 30;
+pub const MAX_ARGUMENTS: usize = 30;
 /// The deepest function nesting Excel 97-2003 accepts.
-pub(crate) const MAX_NESTING: usize = 7;
-/// The most characters a BIFF8 formula has.
-pub(crate) const MAX_FORMULA_CHARS: usize = 1024;
+pub const MAX_NESTING: usize = 7;
+/// The most characters of formula text Excel 97-2003 accepts.
+pub const MAX_FORMULA_CHARS: usize = 1024;
 /// The most bytes of tokens one formula may use.
-pub(crate) const MAX_TOKEN_BYTES: usize = 1800;
+pub const MAX_TOKEN_BYTES: usize = 1800;
 /// The most characters of a string constant.
-pub(crate) const MAX_STRING: usize = 255;
+pub const MAX_STRING: usize = 255;
 
 /// How a name operand resolves during decoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NameTarget {
+pub enum NameTarget {
     /// A defined name of this workbook; `qualified` when written with the
     /// sheet of its scope.
     Defined(NameRef),
@@ -35,7 +76,7 @@ pub(crate) enum NameTarget {
 }
 
 /// What the decoder needs from the workbook.
-pub(crate) trait DecodeContext {
+pub trait DecodeContext {
     /// The sheet scope of EXTERNSHEET entry `ixti`.
     fn scope(&self, ixti: u16) -> Option<SheetScope>;
     /// The defined name of one-based NAME index `index`.
@@ -46,7 +87,7 @@ pub(crate) trait DecodeContext {
 
 /// Why a token stream could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DecodeError {
+pub enum DecodeError {
     /// The stream is a `PtgExp` pointing at a shared or array formula
     /// anchored at `(row, column)`.
     Exp(u16, u16),
@@ -58,7 +99,7 @@ pub(crate) enum DecodeError {
 
 /// Decodes `rgce` (with `extra`, the trailing array data) of a formula on
 /// cell `origin` (used by relative `PtgRefN`/`PtgAreaN` tokens).
-pub(crate) fn decode(
+pub fn decode(
     rgce: &[u8],
     extra: &[u8],
     origin: (u32, u32),
@@ -546,9 +587,24 @@ fn area_target(first: CellRef, last: CellRef) -> Target {
     }
 }
 
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exp(row, column) => write!(
+                f,
+                "the formula refers to the shared or array formula at row {row}, column {column}"
+            ),
+            Self::Table => f.write_str("the formula is a data table"),
+            Self::Invalid => f.write_str("the formula tokens are malformed or unsupported"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
 /// How a name operand is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NameToken {
+pub enum NameToken {
     /// `PtgName` with a one-based NAME index.
     Name(u16),
     /// `PtgNameX` with an EXTERNSHEET index and a one-based name index.
@@ -556,7 +612,7 @@ pub(crate) enum NameToken {
 }
 
 /// What the encoder needs from the workbook being written.
-pub(crate) trait EncodeContext {
+pub trait EncodeContext {
     /// The EXTERNSHEET index of a sheet scope, registering it as needed.
     fn ixti(&mut self, scope: &SheetScope) -> Option<u16>;
     /// The token of a defined-name operand.
@@ -568,11 +624,14 @@ pub(crate) trait EncodeContext {
 
 /// Why an expression has no BIFF8 encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EncodeError {
+pub enum EncodeError {
     /// A ceiling of BIFF8 was exceeded.
     Limit {
-        limit: TargetLimit,
+        /// Which ceiling.
+        limit: FormulaLimit,
+        /// The value the expression needs.
         value: u64,
+        /// The largest value BIFF8 allows.
         maximum: u64,
     },
     /// A function BIFF8 cannot call.
@@ -581,9 +640,25 @@ pub(crate) enum EncodeError {
     Reference,
 }
 
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Limit {
+                limit,
+                value,
+                maximum,
+            } => write!(f, "the {limit} {value} exceeds the BIFF8 maximum {maximum}"),
+            Self::Function => f.write_str("the function cannot be called from BIFF8"),
+            Self::Reference => f.write_str("the reference, name or structure has no BIFF8 form"),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
 /// The kind of formula being encoded, which sets the class of its root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Root {
+pub enum Root {
     /// A cell formula.
     Cell,
     /// An array formula.
@@ -594,13 +669,15 @@ pub(crate) enum Root {
 
 /// The encoded token stream.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct Encoded {
-    pub(crate) rgce: Vec<u8>,
-    pub(crate) extra: Vec<u8>,
+pub struct Encoded {
+    /// The `rgce` token bytes.
+    pub rgce: Vec<u8>,
+    /// The `rgcb` data that follows them (array constants).
+    pub extra: Vec<u8>,
 }
 
 /// Encodes an expression.
-pub(crate) fn encode(
+pub fn encode(
     expr: &Expr,
     root: Root,
     context: &mut dyn EncodeContext,
@@ -608,15 +685,15 @@ pub(crate) fn encode(
     let depth = expr.call_depth();
     if depth > MAX_NESTING {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::FormulaDepth,
+            limit: FormulaLimit::Nesting,
             value: depth as u64,
             maximum: MAX_NESTING as u64,
         });
     }
-    let length = super::text::print(expr).chars().count();
+    let length = litchi_sheet::formula::text::print(expr).chars().count();
     if length > MAX_FORMULA_CHARS {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::FormulaLength,
+            limit: FormulaLimit::TextLength,
             value: length as u64,
             maximum: MAX_FORMULA_CHARS as u64,
         });
@@ -640,7 +717,7 @@ pub(crate) fn encode(
     encoder.emit(expr, class, false)?;
     if encoder.out.rgce.len() > MAX_TOKEN_BYTES {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::FormulaLength,
+            limit: FormulaLimit::TokenBytes,
             value: encoder.out.rgce.len() as u64,
             maximum: MAX_TOKEN_BYTES as u64,
         });
@@ -689,14 +766,14 @@ const fn operand_class(current: Class, desired: Class, force_array: bool) -> Cla
 fn check_cell(cell: CellRef) -> Result<(), EncodeError> {
     if cell.row > MAX_ROW {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::Rows,
+            limit: FormulaLimit::Rows,
             value: u64::from(cell.row) + 1,
             maximum: u64::from(MAX_ROW) + 1,
         });
     }
     if cell.column > MAX_COLUMN {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::Columns,
+            limit: FormulaLimit::Columns,
             value: u64::from(cell.column) + 1,
             maximum: u64::from(MAX_COLUMN) + 1,
         });
@@ -935,7 +1012,7 @@ impl Encoder<'_> {
                         let units: Vec<u16> = text.encode_utf16().collect();
                         if units.len() > MAX_STRING {
                             return Err(EncodeError::Limit {
-                                limit: TargetLimit::FormulaLength,
+                                limit: FormulaLimit::StringLength,
                                 value: units.len() as u64,
                                 maximum: MAX_STRING as u64,
                             });
@@ -973,7 +1050,7 @@ impl Encoder<'_> {
     ) -> Result<(), EncodeError> {
         if arguments.len() > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
-                limit: TargetLimit::FunctionArguments,
+                limit: FormulaLimit::FunctionArguments,
                 value: arguments.len() as u64,
                 maximum: MAX_ARGUMENTS as u64,
             });
@@ -1059,7 +1136,7 @@ impl Encoder<'_> {
     ) -> Result<(), EncodeError> {
         if arguments.len() + 1 > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
-                limit: TargetLimit::FunctionArguments,
+                limit: FormulaLimit::FunctionArguments,
                 value: arguments.len() as u64,
                 maximum: MAX_ARGUMENTS as u64 - 1,
             });
@@ -1155,7 +1232,7 @@ fn push_short_string(out: &mut Vec<u8>, text: &str) -> Result<(), EncodeError> {
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() > MAX_STRING {
         return Err(EncodeError::Limit {
-            limit: TargetLimit::FormulaLength,
+            limit: FormulaLimit::StringLength,
             value: units.len() as u64,
             maximum: MAX_STRING as u64,
         });
@@ -1166,16 +1243,16 @@ fn push_short_string(out: &mut Vec<u8>, text: &str) -> Result<(), EncodeError> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    use crate::sheet::formula::text;
+    use litchi_sheet::formula::text;
 
     /// A workbook of three sheets and two names for codec tests.
     #[derive(Default)]
-    pub(crate) struct Book {
-        pub(crate) xti: Vec<SheetScope>,
-        pub(crate) names: Vec<String>,
-        pub(crate) functions: Vec<String>,
+    struct Book {
+        xti: Vec<SheetScope>,
+        names: Vec<String>,
+        functions: Vec<String>,
     }
 
     impl DecodeContext for Book {
@@ -1236,7 +1313,7 @@ pub(crate) mod tests {
     }
 
     #[track_caller]
-    pub(crate) fn round_trip(book: &mut Book, formula: &str) -> String {
+    fn round_trip(book: &mut Book, formula: &str) -> String {
         let expr = text::parse(formula).unwrap();
         let encoded =
             encode(&expr, Root::Cell, book).unwrap_or_else(|error| panic!("{formula}: {error:?}"));
@@ -1452,7 +1529,7 @@ pub(crate) mod tests {
         assert!(matches!(
             encode(&expr, Root::Cell, &mut book),
             Err(EncodeError::Limit {
-                limit: TargetLimit::Rows,
+                limit: FormulaLimit::Rows,
                 ..
             })
         ));
@@ -1460,7 +1537,7 @@ pub(crate) mod tests {
         assert!(matches!(
             encode(&expr, Root::Cell, &mut book),
             Err(EncodeError::Limit {
-                limit: TargetLimit::Columns,
+                limit: FormulaLimit::Columns,
                 ..
             })
         ));
@@ -1468,7 +1545,7 @@ pub(crate) mod tests {
         assert!(matches!(
             encode(&text::parse(nested).unwrap(), Root::Cell, &mut book),
             Err(EncodeError::Limit {
-                limit: TargetLimit::FormulaDepth,
+                limit: FormulaLimit::Nesting,
                 ..
             })
         ));
@@ -1476,7 +1553,7 @@ pub(crate) mod tests {
         assert!(matches!(
             encode(&text::parse(&many).unwrap(), Root::Cell, &mut book),
             Err(EncodeError::Limit {
-                limit: TargetLimit::FunctionArguments,
+                limit: FormulaLimit::FunctionArguments,
                 ..
             })
         ));

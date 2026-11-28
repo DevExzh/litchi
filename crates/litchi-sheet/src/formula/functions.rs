@@ -482,7 +482,10 @@ pub fn biff8_by_name(name: &str) -> Option<&'static Biff8Function> {
 /// The BIFF8 function at Ftab `index`.
 #[must_use]
 pub fn biff8_by_index(index: u16) -> Option<&'static Biff8Function> {
-    BIFF8.iter().find(|function| function.index == index)
+    BIFF8
+        .binary_search_by_key(&index, |function| function.index)
+        .ok()
+        .and_then(|position| BIFF8.get(position))
 }
 
 /// The BIFF12 Ftab index and arity of `name` (upper case).
