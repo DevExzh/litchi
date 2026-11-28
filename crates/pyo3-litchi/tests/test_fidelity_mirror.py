@@ -27,16 +27,21 @@ Rerun: ``crates/pyo3-litchi/tests/run_tests.sh --no-build -k fidelity_mirror``.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
+from typing import Dict, List, Tuple
 
 from _support import L, TEST_DATA, rust_checklists
+from litchi_py import Edit, File
+
+Row = Dict[str, str]
 
 #: Exact no-op files replayed per format.
 PER_FORMAT = 4
 
 
-def load_rows():
+def load_rows() -> List[Row]:
     lines = rust_checklists("corpus_fidelity")["fidelity.tsv"].splitlines()
     header = lines[0].split("\t")
     rows = [dict(zip(header, line.split("\t"))) for line in lines[1:] if line]
@@ -45,25 +50,30 @@ def load_rows():
     return [row for row in rows if not (TEST_DATA / row["file"]).is_dir()]
 
 
-def sample(rows):
+def sample(rows: List[Row]) -> List[Row]:
     """The exact files to replay: the smallest per format, ties by path."""
-    by_format: dict = {}
+    by_format: Dict[str, List[Tuple[int, str, Row]]] = {}
     for row in rows:
         if row["noop"] == "exact":
             size = os.path.getsize(TEST_DATA / row["file"])
             by_format.setdefault(row["format"], []).append((size, row["file"], row))
-    picked = []
+    picked: List[Row] = []
     for fmt in sorted(by_format):
         picked.extend(row for _, _, row in sorted(by_format[fmt])[:PER_FORMAT])
     return picked
 
 
 def describe(error: BaseException) -> str:
-    code = getattr(error, "code", None)
+    code = error.code.value if isinstance(error, L.LitchiError) else None
     return f"{type(error).__name__}{f'[{code}]' if code else ''}: {str(error)[:200]}"
 
 
-def saved_bytes(file, directory: str, relative: str) -> bytes:
+def nothing(tx: Edit) -> None:
+    """An empty edit."""
+    del tx
+
+
+def saved_bytes(file: File, directory: str, relative: str) -> bytes:
     extension = relative.rsplit(".", 1)[-1].lower()
     path = os.path.join(directory, f"saved.{extension}")
     if os.path.exists(path):
@@ -79,9 +89,9 @@ def first_difference(a: bytes, b: bytes) -> str:
 
 
 class FidelityMirrorTest(unittest.TestCase):
-    def test_noop_saves_are_byte_identical(self):
+    def test_noop_saves_are_byte_identical(self) -> None:
         rows = load_rows()
-        failures: list = []
+        failures: List[str] = []
         replayed = {"exact": 0, "signed-exact": 0, "refused": 0, "locked": 0}
         targets = sample(rows) + [r for r in rows if r["noop"] in ("signed-exact", "refused", "locked")]
         with tempfile.TemporaryDirectory() as directory:
@@ -102,11 +112,13 @@ class FidelityMirrorTest(unittest.TestCase):
                         out = saved_bytes(file, directory, relative)
                     elif noop == "refused":
                         try:
-                            file.edit(lambda tx: None)
+                            file.edit(nothing)
                         except L.LitchiError as error:
                             code = row["detail"].split(": ", 2)[1] if ": " in row["detail"] else ""
-                            if code and error.code != code:
-                                failures.append(f"{label}: refused with {error.code}, Rust {code}")
+                            if code and error.code.value != code:
+                                failures.append(
+                                    f"{label}: refused with {error.code.value}, Rust {code}"
+                                )
                         else:
                             failures.append(f"{label}: the empty edit succeeds; Rust refused it")
                         # The detail is cut at 140 characters, so the
@@ -122,7 +134,7 @@ class FidelityMirrorTest(unittest.TestCase):
                             replayed[noop] += 1
                             continue
                     else:
-                        commit = file.edit(lambda tx: None)
+                        commit = file.edit(nothing)
                         out = saved_bytes(commit.file, directory, relative)
                     file.close()
                 except (KeyboardInterrupt, SystemExit):
@@ -134,8 +146,6 @@ class FidelityMirrorTest(unittest.TestCase):
                     failures.append(f"{label}: saved bytes differ ({first_difference(data, out)})")
                 replayed[noop] += 1
         if os.environ.get("LITCHI_MIRROR_VERBOSE"):
-            import sys
-
             print(f"\nfidelity mirror: replayed {replayed}", file=sys.stderr)
         if failures:
             self.fail(
