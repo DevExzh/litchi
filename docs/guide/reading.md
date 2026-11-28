@@ -80,9 +80,11 @@ fn main() -> litchi::Result<()> {
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,
-`presentation()` or `workbook()`. A view refuses a file of another family
-with the `unsupported_format` code, and `Error::detected` names the format it
-found.
+`presentation()` or `workbook()`. Every format has the view of its family:
+`document()` reads DOC, DOCX, RTF, ODT and Pages; `presentation()` reads PPT,
+PPTX, ODP and Keynote; `workbook()` reads XLS, XLSX, XLSB, ODS and Numbers. A
+view refuses a file of another family with the `unsupported_format` code, and
+`Error::detected` names the format it found.
 
 ```rust
 fn main() -> litchi::Result<()> {
@@ -147,9 +149,13 @@ and their paths carry over.
 | `Annotated` | The text with each element's path and kind. |
 | `Outline` | The structure: sections, headings, sheets or slides. |
 | `Stats` | Counts of elements. |
+| `Issues` | The findings of `validate()`: a summary line, then one line per finding. |
 
-Litchi does not render documents. The `Html`, `Svg`, `Screenshot` and `Pdf`
-modes exist so that requests for them fail with `unsupported_capability`.
+`Issues` works for every format with a structural validator (OOXML, the legacy
+binary formats, RTF and OpenDocument) and fails with `unsupported_capability`
+for iWork. Litchi does not render documents: the `Forms`, `Html`, `Svg`,
+`Screenshot` and `Pdf` modes exist so that requests for them fail with
+`unsupported_capability`.
 
 ```rust
 use litchi::view::Mode;
@@ -157,6 +163,33 @@ use litchi::view::Mode;
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
     println!("{}", file.view(Mode::Outline)?);
+    println!("{}", file.view(Mode::Issues)?);
+    Ok(())
+}
+```
+
+`view_with`, `view_json_with` and `view_to_with` take `view::Options` that
+bound a text or annotated view: a page of lines (`start`, `end`), a most
+number of lines (`max_lines`) and, for a workbook, some columns or one
+rectangle of one sheet. `Options::builder()` validates them. A bound a view
+cannot honour is refused instead of ignored: the outline and stats views take
+none, a document refuses columns and ranges, and a range naming a missing
+sheet is `not_found`.
+
+```rust
+use litchi::view::{Column, Mode, Options, SheetRange};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let page = Options::builder().start(2).end(4).build()?;
+    println!("{}", file.view_with(Mode::Text, &page)?);
+
+    let book = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
+    let cells = Options::builder()
+        .columns([Column::from_letters("A")?, Column::from_letters("C")?])
+        .range(SheetRange::parse("data!A1:C10")?)
+        .build()?;
+    println!("{}", book.view_with(Mode::Text, &cells)?);
     Ok(())
 }
 ```

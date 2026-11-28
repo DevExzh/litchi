@@ -104,7 +104,6 @@ impl Mode {
         feature = "ppt",
         feature = "ods",
         feature = "odp",
-        iwork_adapter,
         test
     ))]
     pub(crate) fn unsupported(self) -> Error {
