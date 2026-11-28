@@ -86,7 +86,7 @@ KNOWN_README_ONLY_API: frozenset = frozenset()
 def rust_checklists(target: str) -> dict[str, str]:
     """Read the Rust mirror inputs, generating them in scratch on a fresh checkout."""
     outputs = {
-        "crud_matrix": ("crud-checklist.tsv", "crud-adr0008.tsv"),
+        "crud_matrix": ("crud-checklist.tsv", "crud-transactions.tsv"),
         "corpus_fidelity": ("fidelity.tsv",),
     }[target]
     configured = os.environ.get("LITCHI_REPORT_DIR")
