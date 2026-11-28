@@ -104,12 +104,31 @@ impl Value {
     }
 }
 
+/// A verb's `props` argument: a `dict` of `str` keys to values, converted
+/// once; anything else is `invalid_argument`.
+pub(crate) struct PropsArg(pub(crate) Props<'static>);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PropsArg {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        props(&object).map(Self)
+    }
+}
+
+impl PropsArg {
+    /// The properties of an optional argument: none for `None`.
+    pub(crate) fn or_empty(props: Option<Self>) -> Props<'static> {
+        props.map_or_else(Props::new, |props| props.0)
+    }
+}
+
 /// The properties of `value`: a `dict` of `str` keys, or `None` for no
 /// properties.
-pub(crate) fn props(value: Option<&Bound<'_, PyAny>>) -> PyResult<Props<'static>> {
-    let Some(value) = value.filter(|value| !value.is_none()) else {
+fn props(value: &Bound<'_, PyAny>) -> PyResult<Props<'static>> {
+    if value.is_none() {
         return Ok(Props::new());
-    };
+    }
     let Ok(dict) = value.cast::<PyDict>() else {
         return Err(Failure::new(
             litchi::Code::InvalidArgument,

@@ -29,9 +29,10 @@ use crate::enums::{
 };
 use crate::errors::Failure;
 use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
+use crate::props::PropsArg;
 use crate::results::{AddedPart, Evaluated, PartInfo, RawSetResult, Recalculation};
 use crate::write::{self, Commit, Edit, Items, ItemsArg, Where};
-use crate::{import_eval, merge, nodes, props, pyser, refresh};
+use crate::{import_eval, merge, nodes, pyser, refresh};
 
 /// Registers `File`, `open` and `open_bytes`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -466,9 +467,9 @@ impl File {
     ///     ProtectedError: (a ValueError) If the file is encrypted or signed
     ///         (call ``unsign()`` first)
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    fn set(&self, py: Python<'_>, target: TargetLike, props: Bound<'_, PyAny>) -> PyResult<File> {
+    fn set(&self, py: Python<'_>, target: TargetLike, props: PropsArg) -> PyResult<File> {
         let file = self.handle()?;
-        let props = props::props(Some(&props))?;
+        let props = props.0;
         let next = py.detach(|| {
             file.set(target.as_str(), &props)
                 .map_err(|error| Failure::read(&error))
@@ -503,13 +504,13 @@ impl File {
         py: Python<'_>,
         parent: PathLike,
         r#type: Kind,
-        props: Option<Bound<'_, PyAny>>,
+        props: Option<PropsArg>,
         index: Option<i64>,
         after: Option<PathLike>,
         before: Option<PathLike>,
     ) -> PyResult<(File, Path)> {
         let file = self.handle()?;
-        let props = props::props(props.as_ref())?;
+        let props = PropsArg::or_empty(props);
         let place = Where {
             to: None,
             index,

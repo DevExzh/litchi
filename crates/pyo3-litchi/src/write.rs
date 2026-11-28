@@ -34,7 +34,8 @@ use pyo3::types::{PyDict, PyList};
 use crate::errors::Failure;
 use crate::file::{File, view_options};
 use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
-use crate::{nodes, props, pyde};
+use crate::props::PropsArg;
+use crate::{nodes, pyde};
 
 /// Registers `Commit`, `Patch` and `Edit`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -675,9 +676,9 @@ impl Edit {
     ///     PropertyError: (a ValueError) If props is not a dict or list
     ///     LitchiError: If the transaction already failed, was committed or
     ///         was discarded
-    fn set(&self, py: Python<'_>, target: TargetLike, props: Bound<'_, PyAny>) -> PyResult<()> {
+    fn set(&self, py: Python<'_>, target: TargetLike, props: PropsArg) -> PyResult<()> {
         let target = target.into_string();
-        let props = props::props(Some(&props))?;
+        let props = props.0;
         Ok(self.with(py, move |state| state.stage(Op::Set { target, props }))?)
     }
 
@@ -699,7 +700,7 @@ impl Edit {
         py: Python<'_>,
         parent: PathLike,
         r#type: Kind,
-        props: Option<Bound<'_, PyAny>>,
+        props: Option<PropsArg>,
         index: Option<i64>,
         after: Option<PathLike>,
         before: Option<PathLike>,
@@ -707,7 +708,7 @@ impl Edit {
         let add = AddArgs {
             parent: parent.into_string(),
             kind: r#type.as_str().to_owned(),
-            props: props::props(props.as_ref())?,
+            props: PropsArg::or_empty(props),
             place: Where {
                 to: None,
                 index,
