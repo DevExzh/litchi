@@ -1,6 +1,6 @@
 //! Date/time functions formula evaluator example.
 //!
-//! This example exercises Phase 4 date and time functions implemented in the
+//! This example exercises the date and time functions implemented in the
 //! shared formula evaluator.
 //!
 //! Run with:

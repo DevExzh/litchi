@@ -18,7 +18,7 @@
 //! | stats | paragraph, word and character counts, then the style, font and font-size distributions, empty paragraphs and consecutive spaces |
 //!
 //! Departures from OfficeCLI, all from reading local properties only
-//! (ADR 0004) or from parts the adapter does not read yet:
+//! or from parts the adapter does not read yet:
 //!
 //! - styles are style ids, not display names; run formats, fonts
 //!   and sizes are the run's own properties, not the effective ones;

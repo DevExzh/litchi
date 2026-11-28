@@ -4236,7 +4236,7 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_PUBLIC_LEAK_PREFIXES = (
 NUMBERS_TABLE_CELL_COMMENT_REPLY_METADATA_TYPES = frozenset(
     {"CommentAuthor", "CommentTimestamp"}
 )
-# ADR 0034: no prefixed root aliases; the values are
+# No prefixed root aliases; the values are
 # published by `litchi_numbers::cell::comment`.
 NUMBERS_TABLE_CELL_COMMENT_REPLY_METADATA_ROOT_ALIASES: dict[str, str] = {}
 NUMBERS_TABLE_CELL_COMMENT_REPLY_METADATA_ALLOWED_IDENTIFIERS = frozenset(
@@ -4326,7 +4326,7 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_SOURCE = Path(
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_CORPUS = Path(
     "crates/litchi/fuzz/corpus/numbers_table_cell_comment_reply"
 )
-# ADR 0034: the reply family keeps its focused
+# The reply family keeps its focused
 # `cell::comment::transaction` module and short canonical names; the
 # prefixed root aliases are deleted.
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_TYPES = (
@@ -17187,7 +17187,7 @@ def audit_numbers_table_cell_comment_reply_facade_source_topology(
                     f"metadata: {NUMBERS_TABLE_CELL_COMMENT_REPLY_SOURCE}"
                 )
 
-    # ADR 0034: the value is published by its focused
+    # The value is published by its focused
     # `cell::comment` module under its canonical name; the prefixed root
     # alias is deleted.
     comment_path = root / NUMBERS_SOURCE_ROOT / "cell" / "comment.rs"
@@ -18655,7 +18655,7 @@ def audit_numbers_chart_arrangement_owner_source_topology(
         label="litchi-numbers chart-arrangement",
         owner_source=NUMBERS_CHART_ARRANGEMENT_OWNER_SOURCE,
         package_source=NUMBERS_PACKAGE_SOURCE,
-        # ADR 0034: the family is published through the
+        # The family is published through the
         # focused `sheet::chart::arrangement` module with short names.
         public_source=NUMBERS_SOURCE_ROOT / "sheet" / "chart.rs",
         module_name=NUMBERS_CHART_ARRANGEMENT_PACKAGE_MODULE,

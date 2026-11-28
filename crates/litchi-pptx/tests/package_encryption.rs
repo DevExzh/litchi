@@ -362,8 +362,8 @@ fn raw_opc_noop_preserves_signature_and_changed_edit_requires_explicit_unsign() 
             vec![1, 2, 3],
         )));
     };
-    // A changed raw edit refuses the signed package and rolls back (ADR
-    // 0006); removing the signature inside the closure authorizes it.
+    // A changed raw edit refuses the signed package and rolls back;
+    // removing the signature inside the closure authorizes it.
     let error = package
         .edit_opc_in_place(|opc| {
             add_raw_part(opc);

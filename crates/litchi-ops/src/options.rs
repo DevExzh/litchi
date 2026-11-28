@@ -4,7 +4,7 @@
 //! common case, and every knob left unset keeps the leaf crate's own bounded
 //! default. Options never carry credentials: an encrypted input opens as
 //! [`Locked`](crate::Locked), and the password is passed to its consuming
-//! `unlock` transition instead (ADR 0006).
+//! `unlock` transition instead.
 
 use litchi_core::ExecutionContext;
 
@@ -60,7 +60,7 @@ pub struct OpenOptions {
     /// Ceiling on the physical input size. `None` keeps each route's own
     /// ceiling.
     pub(crate) max_input_bytes: Option<u64>,
-    /// Caller-supplied ADR 0031 execution context. `None` runs sequentially
+    /// Caller-supplied execution context. `None` runs sequentially
     /// under the leaf defaults; no ambient pool is created.
     pub(crate) execution: Option<ExecutionContext>,
     /// Source-backed versus eager owner selection.
@@ -150,7 +150,7 @@ impl OpenOptions {
         self
     }
 
-    /// Run open-time work under a caller-owned ADR 0031 execution context.
+    /// Run open-time work under a caller-owned execution context.
     ///
     /// In this release an open checks the context's cancellation token
     /// before and after detection and returns

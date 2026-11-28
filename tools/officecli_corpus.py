@@ -33,8 +33,8 @@ Every delta, named gap and element/property group carries a disposition from
 ``tools/officecli_capability_delta.py``): a group whose element or property
 OfficeCLI's help schema names inherits the capability delta's disposition
 for that row unless a corpus entry names the property. The file also gives
-every script a design §13 tier; the scripts of tier P0 or v1 form the
-v1-scope subset (design §14), reported green when every line passes or
+every script a priority tier; the scripts of tier P0 or v1 form the
+v1-scope subset, reported green when every line passes or
 carries only wontfix, deferred or out-of-scope classes, red otherwise.
 
 It writes the table named by ``--output`` (a working report that is not kept
@@ -986,14 +986,14 @@ def cell(resolution: Resolution | None) -> str:
 
 def render_subset(subset: Subset, calls: list[Call], dispositions) -> list[str]:
     """The v1-scope subset: its definition, its status and its open lines."""
-    out = ["", "## v1-scope subset (design §14)", ""]
+    out = ["", "## v1-scope subset", ""]
     open_lines = [line for line in subset.lines if line[1] == "open"]
     status = "green" if subset.green else "red"
     out += [
-        "Design §14 requires the v1-scope subset of the corpus green, with every remaining "
+        "The v1-scope subset of the corpus must be green, with every remaining "
         "delta recorded. The subset is every counted line of the scripts whose tier "
         f"(`corpusScripts` in `{capability_delta.DISPOSITIONS.as_posix()}`) is P0 or v1 "
-        "(design §13). A line is **accounted** when every gap class it carries (its delta, "
+        "(the dispositions file). A line is **accounted** when every gap class it carries (its delta, "
         "named gap or element/property group; each property a warned call skipped; for a "
         "cascade, the refused call it follows) is `wontfix`, `deferred-P1`, `deferred-P2` "
         "or `out-of-scope`, and **open** otherwise (a `planned` class, a bug or a class without "
@@ -1095,7 +1095,7 @@ def render(calls: list[Call], verdicts: list[Verdict], commit: str,
         "",
         "Every delta, named gap and element/property group carries a disposition "
         f"(`{capability_delta.DISPOSITIONS.as_posix()}`): `planned`, "
-        "`deferred-P1`/`deferred-P2` by design §13 tier, `wontfix` or "
+        "`deferred-P1`/`deferred-P2` by priority tier, `wontfix` or "
         "`out-of-scope`, each with a reason. A group OfficeCLI's schema names inherits the "
         "capability delta's disposition for that row (`via delta`). `--check` fails on a "
         "class without a disposition, on a P0 or v1 class that is deferred or wontfix, and "

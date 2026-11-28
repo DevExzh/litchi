@@ -1,21 +1,33 @@
 # Security Policy
 
-## Reporting a Vulnerability
+## Supported versions
 
-If you have found a potential security threat, vulnerability or exploit in this project
-or one of its upstream dependencies, please DON'T create a pull-request, DON'T
-file an issue on GitHub, DON'T mention it on Discord and DON'T create a forum thread.
+Litchi is pre-1.0 and under active development. Security fixes are made on
+the `main` branch and included in the next release; earlier releases are not
+patched.
 
-Please submit your report via the GitHub Private Vulnerability Disclosure functionality.
+## Reporting a vulnerability
 
-Find out more about the reporting process [here](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability#privately-reporting-a-security-vulnerability).
+If you have found a potential security threat, vulnerability or exploit in
+this project or one of its upstream dependencies, please do not open a pull
+request, a public issue or a discussion about it.
 
-Our team will triage your report and keep you informed about the progress.
-We may ask questions or request further guidance on reproduction of the vulnerability in the comments of the advisory, which will be publicized.
+Submit your report through GitHub's
+[private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)
+on this repository.
 
-Additionally, we may ask you to independently verify our patch, which will be available in the private advisory branch. Please do not publish your vulnerability during the process or before coordinated public disclosure from our side. We try to adhere to common standards of publication within 90-Days of disclosure.
+We will triage the report and keep you informed of progress. We may ask
+questions or request help reproducing the issue in the advisory, and may ask
+you to verify the fix in the private advisory branch. Please do not publish
+the vulnerability before the coordinated disclosure; we aim to publish within
+90 days of the report.
 
-Depending on your decision to accept or deny credit for the vulnerability, you will be publicly attributed to the vulnerability and may be mentioned in our announcements.
+Depending on whether you accept credit, you will be publicly attributed in
+the advisory and may be mentioned in announcements.
 
-At the current time we do not have the financial ability to reward bounties,
-but in extreme cases will at our discretion consider a reward.
+We do not currently offer bug bounties.
+
+## Security model
+
+What Litchi guarantees when it reads untrusted files is described in the
+[security model](docs/guide/security.md).

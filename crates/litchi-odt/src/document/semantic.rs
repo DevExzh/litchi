@@ -60,8 +60,9 @@ impl Document {
     ///
     /// Headings are paragraph-like objects. Formatting is omitted, inline
     /// `text:line-break` controls remain `\n`, and separators come from
-    /// `options`. Tracked-change definitions, note bodies, and ruby
-    /// pronunciation runs are excluded from visible text. The ODT parser
+    /// `options`. Tracked-change definitions, note citations, and ruby
+    /// pronunciation runs are excluded from visible text; the paragraphs of a
+    /// note body follow the paragraph that carries the note. The ODT parser
     /// applies a hard 64 MiB decoded-text ceiling in addition to the shared
     /// output limits in `options`.
     ///
@@ -179,6 +180,13 @@ impl Document {
     /// in the order they appear in the document. This provides a more efficient way to
     /// iterate through document content than calling `paragraphs()` and `tables()` separately,
     /// and preserves the exact document order.
+    ///
+    /// Footnotes and endnotes: inside a top-level paragraph or heading, the
+    /// note citation is left out of the paragraph text and the paragraphs of
+    /// the note body follow the carrying paragraph as elements of their own.
+    /// Inside a list item or table cell, where the element tree is kept for
+    /// saving edits, the note stays in place, so the item or cell text still
+    /// contains the citation and the note body.
     ///
     /// # Returns
     ///

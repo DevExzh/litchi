@@ -567,7 +567,10 @@ impl Presentation {
 
     /// Extract all text content from the presentation.
     ///
-    /// Returns text from all slides, separated by double newlines.
+    /// Returns the text of every slide ([`Slide::all_text`]: title, body and
+    /// shape text), separated by blank lines. Speaker notes
+    /// (`presentation:notes`) are not slide content and are left out; read
+    /// them per slide with [`Slide::notes`].
     ///
     /// # Errors
     /// Returns an error when a package part is missing, malformed, or exceeds a configured limit.
@@ -586,6 +589,7 @@ impl Presentation {
     }
 
     /// Stream one semantic text object per slide into `output` in document order.
+    /// Speaker notes are left out, as in [`Self::text`].
     ///
     /// The output may be partial when parsing, limits, or the sink fail. This
     /// method does not flush or roll back the sink and provides no cancellation

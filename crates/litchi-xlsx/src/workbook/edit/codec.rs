@@ -69,7 +69,7 @@ pub(super) fn compose_part_optional(
 ///
 /// This is decided from the part's name and content type, never from its
 /// bytes, so a metadata pass can answer it without decoding a deferred
-/// payload (ADR 0030).
+/// payload.
 pub(super) fn reference_part_named(partname: &PackURI, content_type: &str) -> bool {
     let uri = partname.as_str();
     if uri.starts_with("/xl/externalLinks/")

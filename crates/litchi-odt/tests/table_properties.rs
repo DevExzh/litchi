@@ -168,3 +168,15 @@ fn rejects_malformed() {
         assert!(table::parse(&x).is_err(), "accepted {x}");
     }
 }
+
+#[test]
+fn embedded_binary_data_keeps_character_references() {
+    let embedded = wrap(
+        r#"<s:default-style s:family="table"><s:table-properties><s:background-image><o:binary-data>AQID</o:binary-data></s:background-image></s:table-properties></s:default-style>"#,
+    );
+    let expected = table::parse(&embedded).unwrap();
+    let embedded = wrap(
+        r#"<s:default-style s:family="table"><s:table-properties><s:background-image><o:binary-data>AQ&#73;D&#10;</o:binary-data></s:background-image></s:table-properties></s:default-style>"#,
+    );
+    assert_eq!(table::parse(&embedded).unwrap(), expected);
+}

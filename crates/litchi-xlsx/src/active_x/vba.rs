@@ -111,7 +111,7 @@ pub fn discover(package: &OpcPackage, source: &dyn Part) -> Result<Option<Projec
 /// graph.
 ///
 /// Storing always republishes the graph, so a signed package is refused with
-/// [`crate::Error::Signed`] before it is changed (ADR 0006): remove the
+/// [`crate::Error::Signed`] before it is changed: remove the
 /// signature explicitly first, with [`crate::Package::unsign`].
 ///
 /// # Errors
@@ -141,7 +141,7 @@ pub(crate) fn store(
 ///
 /// An absent graph returns `Ok(false)` and keeps a signed package's
 /// signature; removing a present graph from a signed package is refused with
-/// [`crate::Error::Signed`] (ADR 0006): remove the signature explicitly first,
+/// [`crate::Error::Signed`]: remove the signature explicitly first,
 /// with [`crate::Package::unsign`].
 ///
 /// # Errors

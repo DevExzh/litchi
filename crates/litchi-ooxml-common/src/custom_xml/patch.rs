@@ -51,8 +51,8 @@ impl Patch {
     /// unchanged.
     ///
     /// An exact no-op publishes `package` itself, so a signed package keeps
-    /// its signature; a changed patch is refused for a signed package (ADR
-    /// 0006): remove the signature explicitly first, with
+    /// its signature; a changed patch is refused for a signed package:
+    /// remove the signature explicitly first, with
     /// [`OpcPackage::unsign`] or the format facade's `unsign`.
     /// # Errors
     ///

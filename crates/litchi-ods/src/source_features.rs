@@ -122,7 +122,8 @@ impl Snapshot {
 
     /// Inspect a canonical content part under an explicit resource budget.
     ///
-    /// DTDs and general entity references are rejected. Only the canonical
+    /// DTDs and undeclared entity references are rejected; predefined entities
+    /// and character references are character data. Only the canonical
     /// `office:document-content` -> `office:body` -> `office:spreadsheet`
     /// envelope is accepted; namespace prefixes themselves are unrestricted.
     ///
@@ -276,10 +277,28 @@ impl Snapshot {
                         "ODS feature inspection rejects DTD declarations".to_string(),
                     ));
                 },
-                Event::GeneralRef(_) => {
-                    return Err(CoreError::InvalidFormat(
-                        "ODS feature inspection rejects general entity references".to_string(),
-                    ));
+                Event::GeneralRef(reference) => {
+                    // `&amp;`, `&lt;`, `&#233;` and the like are character
+                    // data; only an undeclared entity is an error.
+                    let character = litchi_odf_common::core::xml::decode_reference(&reference)?;
+                    if let Some(Element::Hyperlink {
+                        text: hyperlink, ..
+                    }) = stack
+                        .iter_mut()
+                        .rev()
+                        .find(|element| matches!(element, Element::Hyperlink { .. }))
+                    {
+                        let mut encoded = [0_u8; 4];
+                        append_text(
+                            std::borrow::Cow::Borrowed(character.encode_utf8(&mut encoded)),
+                            hyperlink,
+                            limits,
+                        )?;
+                    } else if stack.is_empty() && !character.is_whitespace() {
+                        return Err(CoreError::InvalidFormat(
+                            "ODS feature XML has text outside its document root".to_string(),
+                        ));
+                    }
                 },
                 Event::Eof => break,
                 Event::Comment(_) | Event::Decl(_) | Event::PI(_) => {},
@@ -761,6 +780,17 @@ mod tests {
     }
 
     #[test]
+    fn hyperlink_text_keeps_references_and_undeclared_entities_fail() {
+        let xml = XML.replace(">Link</text:a>", ">Fish &amp; chips caf&#233;</text:a>");
+        let snapshot = Snapshot::parse(&xml).expect("references are character data");
+        let sheet = snapshot.sheet("Sheet 1").expect("sheet");
+        assert_eq!(sheet.hyperlinks()[0].text(), "Fish & chips café");
+
+        let undeclared = XML.replace(">Link</text:a>", ">a&nbsp;b</text:a>");
+        assert!(Snapshot::parse(&undeclared).is_err());
+    }
+
+    #[test]
     fn rejects_dtd_wrong_envelopes_and_budget_excesses() {
         assert!(Snapshot::parse("<!DOCTYPE x><office:document-content/>").is_err());
         assert!(Snapshot::parse("<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"/>").is_err());
@@ -887,8 +917,8 @@ mod tests {
                 "DOCTYPE after root => Core(InvalidFormat(\"ODS feature inspection rejects DTD declarations\"))",
                 "top-level CDATA => Core(InvalidFormat(\"ODS feature XML has CDATA outside a hyperlink\"))",
                 "CDATA after root => Core(InvalidFormat(\"ODS feature XML has CDATA outside a hyperlink\"))",
-                "entity reference before root => Core(InvalidFormat(\"ODS feature inspection rejects general entity references\"))",
-                "entity reference after root => Core(InvalidFormat(\"ODS feature inspection rejects general entity references\"))",
+                "entity reference before root => Core(InvalidFormat(\"ODS feature XML has text outside its document root\"))",
+                "entity reference after root => Core(InvalidFormat(\"ODS feature XML has text outside its document root\"))",
             ],
             |xml| match Snapshot::parse(xml) {
                 Ok(value) => format!("Ok(sheets={})", value.sheets().len()),

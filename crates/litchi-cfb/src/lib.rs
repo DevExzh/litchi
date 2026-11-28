@@ -6,6 +6,7 @@
 //!
 //! See `[MS-CFB]: Compound File Binary File Format` for the format spec.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(
     non_ascii_idents,
     reason = "zerocopy's RawDirectoryEntry derive expansion emits internal identifiers outside this crate's source"

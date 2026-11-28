@@ -367,7 +367,7 @@ pub struct SerializedPart {
     /// The eager reader adopts the archive reader's shared decompression
     /// allocation, so passing this value onward does not clone the payload.
     /// An owned-source open instead records a deferred payload that inflates
-    /// from the retained archive on first access (ADR 0030).
+    /// from the retained archive on first access.
     pub(crate) payload: PartPayload,
 
     /// Serialized relationships from this part
@@ -1514,7 +1514,7 @@ impl PackageReader {
     /// every refusal that fires before the bulk read still fires here, at the
     /// same point, with the same value. Only the bulk read and the
     /// **actual**-size charge that follows it move: they become the first
-    /// access to each part (ADR 0030).
+    /// access to each part.
     fn load_parts_deferred<A>(
         archive: &A,
         content_types_member: &str,

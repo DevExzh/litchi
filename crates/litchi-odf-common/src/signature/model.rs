@@ -279,8 +279,22 @@ pub(crate) fn parse_signature_container(xml: &[u8]) -> Result<Vec<DigitalSignatu
                     phase = RootPhase::Closed;
                 }
             },
-            Event::GeneralRef(_) | Event::DocType(_) | Event::PI(_) => {
-                return invalid("entities, DTDs, and processing instructions are prohibited");
+            Event::GeneralRef(ref reference) => {
+                // Predefined entities and character references (signers often
+                // write `&#13;` in base64 values) are character data; an
+                // undeclared entity is refused by the decoder.
+                let character = crate::core::xml::decode_reference(reference)
+                    .map_err(|error| format_error(format!("invalid signature text: {error}")))?;
+                let mut encoded = [0_u8; 4];
+                let text = character.encode_utf8(&mut encoded);
+                if let Some(target) = text_target.as_mut() {
+                    append_bounded(&mut target.value, text, MAX_BASE64_BYTES)?;
+                } else if signature.is_none() && !character.is_whitespace() {
+                    return invalid("text is not allowed outside an ODF signature");
+                }
+            },
+            Event::DocType(_) | Event::PI(_) => {
+                return invalid("DTDs and processing instructions are prohibited");
             },
             Event::Decl(_) | Event::Comment(_) => {},
             Event::Eof => break,
@@ -674,6 +688,24 @@ mod tests {
     }
 
     #[test]
+    fn signature_values_keep_character_references() {
+        let xml = concat!(
+            r#"<document-signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0">"#,
+            r#"<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo>"#,
+            r#"<CanonicalizationMethod Algorithm="c"/><SignatureMethod Algorithm="s"/>"#,
+            r#"<Reference URI="content.xml"><DigestMethod Algorithm="d"/><DigestValue>AA&#65;A</DigestValue></Reference>"#,
+            r#"</SignedInfo><SignatureValue>AAAA&#13;&#10;&#x42;BBB</SignatureValue></Signature>"#,
+            "</document-signatures>",
+        );
+        let signatures = parse_signature_container(xml.as_bytes())
+            .unwrap_or_else(|error| panic!("character references must parse: {error}"));
+        assert_eq!(signatures[0].signature_value, "AAAABBBB");
+        assert_eq!(signatures[0].references[0].digest_value, "AAAA");
+        let undeclared = xml.replace("&#65;", "&nbsp;");
+        assert!(parse_signature_container(undeclared.as_bytes()).is_err());
+    }
+
+    #[test]
     fn rejects_spoofed_incomplete_and_active_signature_xml() {
         let valid_start = concat!(
             r#"<document-signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0">"#,
@@ -775,7 +807,7 @@ mod tests {
                 "declaration, whitespace, root => Ok(signatures=1)",
                 "root then whitespace => Ok(signatures=1)",
                 "root then comment => Ok(signatures=1)",
-                "root then PI => InvalidFormat(\"entities, DTDs, and processing instructions are prohibited\")",
+                "root then PI => InvalidFormat(\"DTDs and processing instructions are prohibited\")",
                 "root then text => InvalidFormat(\"text is not allowed outside an ODF signature\")",
                 "root then second root => InvalidFormat(\"ODF signature XML contains content after its root element\")",
                 "root then foreign start => InvalidFormat(\"ODF signature XML contains content after its root element\")",
@@ -788,7 +820,7 @@ mod tests {
                 "text before root => InvalidFormat(\"text is not allowed outside an ODF signature\")",
                 "unterminated root => InvalidFormat(\"incomplete ODF signature XML\")",
                 "stray end tag => InvalidFormat(\"invalid ODF signature XML: ill-formed document: close tag `</stray>` does not match any open tag\")",
-                "DOCTYPE => InvalidFormat(\"entities, DTDs, and processing instructions are prohibited\")",
+                "DOCTYPE => InvalidFormat(\"DTDs and processing instructions are prohibited\")",
                 "top-level CDATA => InvalidFormat(\"unexpected CDATA in ODF signature XML\")",
             ],
             |xml| match parse_signature_container(xml.as_bytes()) {

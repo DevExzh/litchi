@@ -11,6 +11,41 @@
 - **Briefly describe changes in commit messages.** Do not create verification
   documents or append implementation/test narratives to feature matrices.
 
+## Documentation placement
+
+- **`README.md` files stay concise.** The root README and each crate's
+  README say what the project or crate is, its status, the supported formats
+  (root only), one install snippet, links to the documentation and the
+  license. Never put implementation details (architecture, crate ownership,
+  data structures, limit internals, performance internals), API usage (code
+  examples, method lists, CLI invocations), progress or "current status"
+  narratives, or unmeasured performance claims in a README.
+- **User documentation lives under `docs/`.** Usage and API examples go in
+  `docs/getting-started.md`, `docs/guide/`, `docs/cli.md` and
+  `docs/python.md`; feature flags in `docs/features.md`. API details go in
+  rustdoc. Every identifier and example in these documents must exist in the
+  code. The Rust examples in `docs/getting-started.md` and `docs/guide/` are
+  compiled, and where they open a fixture from `test-data/` run, by
+  `cargo test --doc -p litchi --all-features`; a new guide page must be added
+  to the `user_guide` module in `crates/litchi/src/lib.rs`.
+- **Crate READMEs link with absolute repository URLs**
+  (`https://github.com/DevExzh/litchi/blob/main/...`), because crates.io
+  renders them outside the repository.
+- **No design records, reviews or internal process documents.** Do not add
+  architecture decision records, design consensus documents, review notes,
+  scenario checklists, migration narratives or test-disposition notes.
+- **`README.md` files exist only** at the repository root, in a crate's root,
+  in a crate's `fuzz/` package and as indexes under `docs/`. A fuzz README
+  lists the target names, each with a one-line plain-language purpose, and
+  the single generic `cargo +nightly fuzz run <target>` command; it names no
+  internal API or type and carries no narrative.
+- **Fixture and asset notes are `PROVENANCE.md` files** carrying provenance
+  only: what the file is (one line), source project, upstream path and
+  license.
+- `python3 tools/check_docs_policy.py` enforces the README, feature-matrix,
+  link, record-number and guide-registration rules, and the absence of
+  `docs/adr/` and the evidence trees.
+
 ## No internal record numbers
 
 Code, strings, comments and documents must make sense without any record
@@ -25,9 +60,16 @@ outside the repository.
   the constraint itself; an error message tells the user what is wrong and
   what to do.
 - **Do not name new identifiers, files or fixtures after a record number.**
+- This includes architecture decision record and design-document citations
+  (`ADR 0034`, `design §12`) and milestone or priority labels (`P0`,
+  `Phase 2`). Design records are not kept in the repository.
 - Still allowed: file-format record numbers (`BIFF record 0x0809`),
-  specification citations (`[MS-XLS] 2.4.21`, `ECMA-376 §17.3`), ADR numbers
-  under `docs/adr/`, and upstream issue ids.
+  specification citations (`[MS-XLS] 2.4.21`, `ECMA-376 §17.3`; a bare `§N`
+  must name its specification nearby), upstream issue ids, and the OfficeCLI
+  priority-tier data values (`P0`, `v1`, `P1`, `P2`, `deferred-P1`,
+  `deferred-P2`) used in `tools/officecli_dispositions.json` and the tools
+  that read it. Milestone wording such as `Phase 2 (P1)` or "the P0 set" is
+  not allowed.
 
 ## Repository size restrictions
 

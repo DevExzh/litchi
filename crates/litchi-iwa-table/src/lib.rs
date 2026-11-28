@@ -10,8 +10,7 @@
 //! publication (ZIP reassembly, candidate reopen, previews) and its public
 //! transaction vocabulary.
 //!
-//! This crate is a private implementation layer of those owners (ADR
-//! 0024). It is never re-exported by a facade: its signatures name
+//! This crate is a private implementation layer of those owners. It is never re-exported by a facade: its signatures name
 //! native archive structures and resolved object positions, which the
 //! supported APIs do not expose.
 

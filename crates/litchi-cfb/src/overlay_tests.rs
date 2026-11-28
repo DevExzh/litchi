@@ -1899,7 +1899,7 @@ fn caller_bracketed_identity_is_the_empty_splice_digest_in_one_scan() {
 
 #[test]
 fn caller_bracketed_identity_still_reopens_the_composed_candidate() {
-    // The composed reopen is ADR 0003's proof that the candidate parses. A
+    // The composed reopen is the proof that the candidate parses. A
     // mutation of the CFB header after the planning scan must still be
     // reported by it, as `Ole`, and not silently accepted.
     let source = Arc::new(MutableSource::new(sample_bytes()));

@@ -258,7 +258,7 @@ pub mod raw {
     ///
     /// An identical graph publishes nothing and keeps a signature; a different
     /// one is refused on a signed package with
-    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006)
+    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
     /// until [`litchi_opc::OpcPackage::unsign`] removes it.
     ///
     /// # Errors
@@ -272,7 +272,7 @@ pub mod raw {
     ///
     /// Absence is a signature-preserving no-op; removing a graph from a signed
     /// package is refused with
-    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006)
+    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
     /// until [`litchi_opc::OpcPackage::unsign`] removes the signature.
     ///
     /// # Errors

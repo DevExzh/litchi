@@ -1,4 +1,4 @@
-//! The CRUD checklist (design §14 layer 2).
+//! The CRUD checklist.
 //!
 //! For every claimed format, every
 //! element kind its capability report
@@ -17,11 +17,12 @@
 //! element: their cells record what the first sibling pair observed.
 //!
 //! Set `LITCHI_REPORT_DIR` to a scratch directory outside the repository to
-//! emit the optional checklist. Capability coverage is asserted directly. A
+//! write the cell and transaction-row TSVs that the Python binding's mirror
+//! tests replay. Capability coverage is asserted directly. A
 //! claimed-supported cell that fails is a bug: [`KNOWN_FAILURES`] lists the
 //! ones still open, each with its cause, and the test fails on any other.
 //!
-//! The ADR 0008 rows, one of each per format, are built from
+//! The transaction rows, one of each per format, are built from
 //! the format's successful changing `set` cells: **atomic failure** (a
 //! batch whose item 1 fails is refused naming item 1 and leaves the
 //! snapshot, its file and refused save destinations byte-identical),
@@ -30,7 +31,7 @@
 //! another artifact) and **composition** (two sets made on two threads from
 //! one snapshot compose in either order to one result holding both values,
 //! and each edit's patch is refused on the other's result). They are
-//! asserted directly; [`ADR_NOT_APPLICABLE`] lists the
+//! asserted directly; [`TRANSACTION_NOT_APPLICABLE`] lists the
 //! rows a format cannot support, with the typed reason (none today).
 
 #![cfg(all(
@@ -1926,8 +1927,8 @@ struct Report {
     order: Vec<String>,
     cells: BTreeMap<(String, &'static str), Cell>,
     notes: Vec<String>,
-    /// The ADR 0008 rows, in [`ADR_ROWS`] order.
-    adr: Vec<AdrObserved>,
+    /// The transaction rows, in [`TRANSACTION_ROWS`] order.
+    transactions: Vec<TransactionObserved>,
 }
 
 fn run_format(spec: &Spec) -> Report {
@@ -1979,7 +1980,7 @@ fn run_format(spec: &Spec) -> Report {
         order: Vec::new(),
         cells: BTreeMap::new(),
         notes: Vec::new(),
-        adr: Vec::new(),
+        transactions: Vec::new(),
     };
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut found_by_element: Vec<Vec<Instance>> = Vec::new();
@@ -2290,7 +2291,7 @@ fn run_format(spec: &Spec) -> Report {
             (false, Err(error)) => format!("{} gap ({})", mode.name(), code_of(&error)),
         });
     }
-    report.adr = adr_rows(spec, &fixtures, &candidates, &mut |a: &Candidate| {
+    report.transactions = transaction_rows(spec, &fixtures, &candidates, &mut |a: &Candidate| {
         let mut errors = Errors::default();
         let mut more = Vec::new();
         for instance in found_by_element[a.element].iter().take(10) {
@@ -2332,13 +2333,13 @@ fn run_format(spec: &Spec) -> Report {
     report
 }
 
-/// The ADR 0008 rows of the checklist, in column order.
-const ADR_ROWS: [&str; 3] = ["atomic failure", "patch inverse", "composition"];
+/// The transaction rows of the checklist, in column order.
+const TRANSACTION_ROWS: [&str; 3] = ["atomic failure", "patch inverse", "composition"];
 
-/// ADR 0008 rows a format cannot support, with the reason:
+/// transaction rows a format cannot support, with the reason:
 /// `(format, row, reason)`. A listed row that fails with a typed error is
 /// reported `n/a`; one that passes fails the test (remove it).
-const ADR_NOT_APPLICABLE: &[(&str, &str, &str)] = &[];
+const TRANSACTION_NOT_APPLICABLE: &[(&str, &str, &str)] = &[];
 
 /// One successful, changing `set` of the checklist: the fixture, the path
 /// and the property it wrote.
@@ -2361,10 +2362,10 @@ impl Candidate {
     }
 }
 
-/// What one ADR 0008 row observed: its evidence fields for the TSV (the
+/// What one transaction row observed: its evidence fields for the TSV (the
 /// Python mirror replays them: fixture, path, props, second path, second
 /// props, typed code) and its note, or why it failed.
-enum AdrObserved {
+enum TransactionObserved {
     Ok { fields: Vec<String>, note: String },
     Failed(String),
 }
@@ -2419,7 +2420,11 @@ fn input_bytes(label: &str) -> Option<Vec<u8>> {
 /// Atomic failure: a batch whose item 1 names nothing, after a valid set
 /// at item 0, is refused naming item 1, and leaves the snapshot, its file
 /// on disk and two refused save destinations byte-identical.
-fn adr_atomic(spec: &Spec, fixtures: &[Fixture], candidate: &Candidate) -> AdrObserved {
+fn transaction_atomic(
+    spec: &Spec,
+    fixtures: &[Fixture],
+    candidate: &Candidate,
+) -> TransactionObserved {
     let fixture = &fixtures[candidate.fixture];
     let run = || -> Result<(String, &'static str), String> {
         let before = guarded(|| fixture.file.to_bytes())?;
@@ -2513,7 +2518,7 @@ fn adr_atomic(spec: &Spec, fixtures: &[Fixture], candidate: &Candidate) -> AdrOb
         Ok((missing, code))
     };
     match run() {
-        Ok((missing, code)) => AdrObserved::Ok {
+        Ok((missing, code)) => TransactionObserved::Ok {
             note: format!(
                 "`{}` batch [set {} {}, set {missing}] refused `{code}` naming item 1; snapshot, its file and two refused save destinations unchanged",
                 fixture.label,
@@ -2530,7 +2535,7 @@ fn adr_atomic(spec: &Spec, fixtures: &[Fixture], candidate: &Candidate) -> AdrOb
             ],
         },
         Err(error) => {
-            AdrObserved::Failed(format!("`{}` {}: {error}", fixture.label, candidate.path))
+            TransactionObserved::Failed(format!("`{}` {}: {error}", fixture.label, candidate.path))
         },
     }
 }
@@ -2539,7 +2544,10 @@ fn adr_atomic(spec: &Spec, fixtures: &[Fixture], candidate: &Candidate) -> AdrOb
 /// restores the exact source bytes, the patch refuses another artifact
 /// (typed), and a separately opened, byte-identical copy of the source takes
 /// it (content identity).
-fn adr_inverse(fixtures: &[Fixture], candidate: &Candidate) -> Result<AdrObserved, String> {
+fn transaction_inverse(
+    fixtures: &[Fixture],
+    candidate: &Candidate,
+) -> Result<TransactionObserved, String> {
     let fixture = &fixtures[candidate.fixture];
     let before = guarded(|| fixture.file.to_bytes())?;
     let props = candidate.props();
@@ -2586,7 +2594,7 @@ fn adr_inverse(fixtures: &[Fixture], candidate: &Candidate) -> Result<AdrObserve
         Ok((before.len(), code, input, copy))
     };
     Ok(match run() {
-        Ok((bytes, code, input, copy)) => AdrObserved::Ok {
+        Ok((bytes, code, input, copy)) => TransactionObserved::Ok {
             note: format!(
                 "`{}` set {} {}: the patch replays onto its source, the inverse restores the exact {bytes} source bytes{}, the patch on its own result refuses `{code}`; a byte-identical reopened copy {copy}",
                 fixture.label,
@@ -2608,7 +2616,7 @@ fn adr_inverse(fixtures: &[Fixture], candidate: &Candidate) -> Result<AdrObserve
             ],
         },
         Err(error) => {
-            AdrObserved::Failed(format!("`{}` {}: {error}", fixture.label, candidate.path))
+            TransactionObserved::Failed(format!("`{}` {}: {error}", fixture.label, candidate.path))
         },
     })
 }
@@ -2616,7 +2624,11 @@ fn adr_inverse(fixtures: &[Fixture], candidate: &Candidate) -> Result<AdrObserve
 /// Composition: two edits prepared on two threads from one snapshot each
 /// compose with the other in either order to the same bytes holding both
 /// values, and either edit's patch refuses (typed) the other's result.
-fn adr_compose(fixtures: &[Fixture], a: &Candidate, b: &Candidate) -> Result<AdrObserved, String> {
+fn transaction_compose(
+    fixtures: &[Fixture],
+    a: &Candidate,
+    b: &Candidate,
+) -> Result<TransactionObserved, String> {
     let fixture = &fixtures[a.fixture];
     let file = &fixture.file;
     let (props_a, props_b) = (a.props(), b.props());
@@ -2685,7 +2697,7 @@ fn adr_compose(fixtures: &[Fixture], a: &Candidate, b: &Candidate) -> Result<Adr
         Ok((same, stale_a, stale_b))
     };
     Ok(match run() {
-        Ok((same, stale_a, stale_b)) => AdrObserved::Ok {
+        Ok((same, stale_a, stale_b)) => TransactionObserved::Ok {
             note: format!(
                 "`{}` set {} {} and set {} {} on two threads: both orders hold both values and give {same}; each patch on the other's result refuses `{stale_a}`/`{stale_b}`",
                 fixture.label,
@@ -2703,7 +2715,7 @@ fn adr_compose(fixtures: &[Fixture], a: &Candidate, b: &Candidate) -> Result<Adr
                 format!("{stale_a}/{stale_b}"),
             ],
         },
-        Err(error) => AdrObserved::Failed(format!(
+        Err(error) => TransactionObserved::Failed(format!(
             "`{}` {} and {}: {error}",
             fixture.label, a.path, b.path
         )),
@@ -2734,29 +2746,29 @@ fn independent(a: &Candidate, b: &Candidate) -> bool {
     !nested(&a.path, &b.path) && !nested(&b.path, &a.path)
 }
 
-/// The three ADR 0008 rows of one format, from its changing sets (and, for
+/// The three transaction rows of one format, from its changing sets (and, for
 /// composition, a second set found on another instance when the checklist
 /// holds no independent pair).
-fn adr_rows(
+fn transaction_rows(
     spec: &Spec,
     fixtures: &[Fixture],
     candidates: &[Candidate],
     extra: &mut dyn FnMut(&Candidate) -> Vec<Candidate>,
-) -> Vec<AdrObserved> {
+) -> Vec<TransactionObserved> {
     // Node sets before document-root sets, so item 1 of the atomic batch
     // names a missing sibling of a real node.
     let mut ordered: Vec<Candidate> = candidates.to_vec();
     ordered.sort_by_key(|candidate| candidate.path == "/");
     let candidates = ordered.as_slice();
-    let none = |what: &str| AdrObserved::Failed(format!("no changing set {what}"));
+    let none = |what: &str| TransactionObserved::Failed(format!("no changing set {what}"));
     let atomic = candidates.first().map_or_else(
         || none("to batch"),
-        |candidate| adr_atomic(spec, fixtures, candidate),
+        |candidate| transaction_atomic(spec, fixtures, candidate),
     );
     let mut inverse = None;
     let mut skipped = Errors::default();
     for candidate in candidates.iter().take(12) {
-        match adr_inverse(fixtures, candidate) {
+        match transaction_inverse(fixtures, candidate) {
             Ok(observed) => {
                 inverse = Some(observed);
                 break;
@@ -2765,7 +2777,7 @@ fn adr_rows(
         }
     }
     let inverse = inverse.unwrap_or_else(|| {
-        AdrObserved::Failed(format!(
+        TransactionObserved::Failed(format!(
             "no candidate edit: {}",
             skipped.joined("no changing set")
         ))
@@ -2793,7 +2805,7 @@ fn adr_rows(
     across.sort_by_key(|(a, b)| a.path == b.path);
     pairs.extend(across);
     for (a, b) in pairs.iter().take(12) {
-        match adr_compose(fixtures, a, b) {
+        match transaction_compose(fixtures, a, b) {
             Ok(observed) => {
                 compose = Some(observed);
                 break;
@@ -2802,30 +2814,12 @@ fn adr_rows(
         }
     }
     let compose = compose.unwrap_or_else(|| {
-        AdrObserved::Failed(format!(
+        TransactionObserved::Failed(format!(
             "no independent pair: {}",
             skipped.joined("no two independent changing sets")
         ))
     });
     vec![atomic, inverse, compose]
-}
-
-fn short(claim: &Claim, observed: &Observed) -> &'static str {
-    match (claim, observed) {
-        (Claim::Supported, Observed::Ok(_)) => "ok",
-        (Claim::Supported, Observed::Failed(_)) => "FAIL",
-        (Claim::Supported, Observed::Unreached) => "unreached",
-        (Claim::Supported, Observed::Refused(_)) => "refused",
-        (Claim::Supported, Observed::Skipped) => "-",
-        (Claim::FormatVerb, Observed::Ok(_)) => "ok",
-        (Claim::FormatVerb, Observed::Refused(_)) => "refused",
-        (Claim::FormatVerb, Observed::Failed(_)) => "FAIL",
-        (Claim::FormatVerb, _) => "no pair",
-        (Claim::Gap(_), Observed::Ok(_)) => "gap (works)",
-        (Claim::Gap(_), _) => "gap",
-        (Claim::OutOfScope(_), Observed::Ok(_)) => "n/a (works)",
-        (Claim::OutOfScope(_), _) => "n/a",
-    }
 }
 
 fn detail(observed: &Observed) -> String {
@@ -2852,78 +2846,44 @@ fn clean(text: &str) -> String {
 
 #[test]
 fn crud_checklist_per_format() {
-    let mut markdown = String::from(
-        "# CRUD checklist (generated)\n\n\
-         Generated by `crates/litchi-ops/tests/crud_matrix.rs`; rewrite with\n\
-         `LITCHI_REPORT_DIR=/path/to/scratch cargo test -p litchi-ops --all-features --test crud_matrix`.\n\n\
-         Cells: `ok` claimed and exercised; `FAIL` claimed but failed (a bug);\n\
-         `unreached` claimed but no fixture instance; `-` claimed, not exercised\n\
-         (no successful `set` to replay); `gap` typed gap with a follow-up (TSV);\n\
-         `n/a` not offered and no follow-up declared; `(works)` the report\n\
-         understates. `move`/`swap` are format verbs, not declared per element:\n\
-         `ok` the first sibling pair moved and swapped, `refused` a typed\n\
-         refusal for that element kind (not a failure), `no pair` no two siblings.\n\
-         Claimed cells count the per-element `get`/`find`/`query`/`view`/`set`/\n\
-         `add`/`remove`/`edit`/`batch` claims plus `create`/`save` per row.\n\n\
-         ADR 0008 rows, one per format: `atomic failure` a\n\
-         batch whose item 1 names nothing, after a valid set, is refused naming\n\
-         item 1 and leaves the snapshot, its file on disk and two refused save\n\
-         destinations byte-identical; `patch inverse` an edit's patch replays\n\
-         onto its source, its inverse restores the exact source bytes and the\n\
-         patch on its own result is refused (typed), and whether a\n\
-         byte-identical reopened copy takes it is reported; `composition` two\n\
-         sets made on two threads from one snapshot compose in either order\n\
-         (each repeatable) to the same bytes, or to the same document where a\n\
-         format writes new strings, links or records in edit order, holding\n\
-         both values, and each edit's patch on the other's result is refused\n\
-         (typed). `n/a` a typed reason the format cannot support the row.\n\
-         Evidence: `crud-adr0008.tsv`.\n\n",
-    );
-    let mut summary = String::from(
-        "| format | elements | claimed cells | ok | FAIL | unreached | gap | n/a | move/swap ok | move/swap refused | atomic failure | patch inverse | composition |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-    );
-    let mut adr_tsv =
+    let mut transaction_tsv =
         String::from("format\trow\tstatus\tfixture\tpath\tprops\tpath2\tprops2\tcode\tnote\n");
-    let mut adr_failures: Vec<String> = Vec::new();
-    let mut adr_listed: Vec<(&str, &str)> = Vec::new();
+    let mut transaction_failures: Vec<String> = Vec::new();
+    let mut transaction_listed: Vec<(&str, &str)> = Vec::new();
     let mut tsv = String::from("format\telement\tverb\tclaim\tfollow_up\tobserved\n");
     let mut failures: Vec<(&str, String, &str, String)> = Vec::new();
     let mut unreached = Vec::new();
-    let mut body = String::new();
     for spec in SPECS {
         let report = run_format(spec);
-        let mut counts = [0usize; 8];
-        let _ = writeln!(body, "## {}\n", spec.name);
         for note in &report.notes {
-            let _ = writeln!(body, "- {note}");
+            eprintln!("{}: {note}", spec.name);
         }
-        let mut adr_short = Vec::new();
-        for (row, observed) in ADR_ROWS.iter().zip(&report.adr) {
-            let not_applicable = ADR_NOT_APPLICABLE
+        for (row, observed) in TRANSACTION_ROWS.iter().zip(&report.transactions) {
+            let not_applicable = TRANSACTION_NOT_APPLICABLE
                 .iter()
                 .find(|(format, listed, _)| *format == spec.name && listed == row);
             let (status, fields, note) = match (observed, not_applicable) {
-                (AdrObserved::Ok { fields, note }, None) => ("ok", fields.clone(), note.clone()),
-                (AdrObserved::Ok { .. }, Some(_)) => {
-                    adr_failures.push(format!("{} {row}: listed n/a but passes", spec.name));
+                (TransactionObserved::Ok { fields, note }, None) => {
+                    ("ok", fields.clone(), note.clone())
+                },
+                (TransactionObserved::Ok { .. }, Some(_)) => {
+                    transaction_failures
+                        .push(format!("{} {row}: listed n/a but passes", spec.name));
                     ("ok", Vec::new(), "listed n/a but passes".to_owned())
                 },
-                (AdrObserved::Failed(error), Some((_, _, reason))) => {
-                    adr_listed.push((spec.name, row));
+                (TransactionObserved::Failed(error), Some((_, _, reason))) => {
+                    transaction_listed.push((spec.name, row));
                     ("n/a", Vec::new(), format!("{reason} ({})", clean(error)))
                 },
-                (AdrObserved::Failed(error), None) => {
-                    adr_failures.push(format!("{} {row}: {error}", spec.name));
+                (TransactionObserved::Failed(error), None) => {
+                    transaction_failures.push(format!("{} {row}: {error}", spec.name));
                     ("FAIL", Vec::new(), clean(error))
                 },
             };
-            adr_short.push(status);
-            let _ = writeln!(body, "- ADR 0008 {row}: {status}, {note}");
             let mut fields = fields;
             fields.resize(6, String::new());
             let _ = writeln!(
-                adr_tsv,
+                transaction_tsv,
                 "{}\t{row}\t{status}\t{}\t{}",
                 spec.name,
                 fields
@@ -2934,17 +2894,7 @@ fn crud_checklist_per_format() {
                 note.replace(['\t', '\n'], " ")
             );
         }
-        let _ = writeln!(body, "\n| element | {} |", VERBS.join(" | "));
-        let _ = writeln!(body, "|---|{}", "---|".repeat(VERBS.len()));
         for element in &report.order {
-            let row: Vec<&str> = VERBS
-                .iter()
-                .map(|verb| {
-                    let cell = &report.cells[&(element.clone(), *verb)];
-                    short(&cell.claim, &cell.observed)
-                })
-                .collect();
-            let _ = writeln!(body, "| {element} | {} |", row.join(" | "));
             for verb in VERBS {
                 let cell = &report.cells[&(element.clone(), verb)];
                 let (claim, follow_up) = match &cell.claim {
@@ -2966,61 +2916,22 @@ fn crud_checklist_per_format() {
                     }
                 );
                 match (&cell.claim, &cell.observed) {
-                    (Claim::Supported, observed) => {
-                        counts[0] += 1;
-                        match observed {
-                            Observed::Ok(_) => counts[1] += 1,
-                            Observed::Failed(error) => {
-                                counts[2] += 1;
-                                failures.push((spec.name, element.clone(), verb, clean(error)));
-                            },
-                            Observed::Unreached => {
-                                counts[3] += 1;
-                                if !matches!(verb, "move" | "swap") {
-                                    unreached.push(format!("{} {element} {verb}", spec.name));
-                                }
-                            },
-                            _ => {},
-                        }
+                    (Claim::Supported, Observed::Failed(error))
+                    | (Claim::FormatVerb, Observed::Failed(error)) => {
+                        failures.push((spec.name, element.clone(), verb, clean(error)));
                     },
-                    (Claim::FormatVerb, observed) => match observed {
-                        Observed::Ok(_) => counts[6] += 1,
-                        Observed::Refused(_) => counts[7] += 1,
-                        Observed::Failed(error) => {
-                            failures.push((spec.name, element.clone(), verb, clean(error)));
-                        },
-                        _ => {},
+                    (Claim::Supported, Observed::Unreached) if !matches!(verb, "move" | "swap") => {
+                        unreached.push(format!("{} {element} {verb}", spec.name));
                     },
-                    (Claim::Gap(_), _) => counts[4] += 1,
-                    (Claim::OutOfScope(_), _) => counts[5] += 1,
+                    _ => {},
                 }
             }
         }
-        body.push('\n');
-        let _ = writeln!(
-            summary,
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-            spec.name,
-            report.order.len(),
-            counts[0],
-            counts[1],
-            counts[2],
-            counts[3],
-            counts[4],
-            counts[5],
-            counts[6],
-            counts[7],
-            adr_short.join(" | ")
-        );
     }
-    markdown.push_str(&summary);
-    markdown.push('\n');
-    markdown.push_str(&body);
     if let Some(output) = std::env::var_os("LITCHI_REPORT_DIR").map(PathBuf::from) {
         std::fs::create_dir_all(&output).unwrap();
-        std::fs::write(output.join("crud-checklist.md"), &markdown).unwrap();
         std::fs::write(output.join("crud-checklist.tsv"), &tsv).unwrap();
-        std::fs::write(output.join("crud-adr0008.tsv"), &adr_tsv).unwrap();
+        std::fs::write(output.join("crud-transactions.tsv"), &transaction_tsv).unwrap();
     }
     let unexpected: Vec<String> = failures
         .iter()
@@ -3056,18 +2967,18 @@ fn crud_checklist_per_format() {
         "known failures now pass; remove them: {fixed:?}"
     );
     assert!(
-        adr_failures.is_empty(),
-        "ADR 0008 rows failed ({}):\n{}",
-        adr_failures.len(),
-        adr_failures.join("\n")
+        transaction_failures.is_empty(),
+        "transaction rows failed ({}):\n{}",
+        transaction_failures.len(),
+        transaction_failures.join("\n")
     );
-    let stale: Vec<_> = ADR_NOT_APPLICABLE
+    let stale: Vec<_> = TRANSACTION_NOT_APPLICABLE
         .iter()
-        .filter(|(format, row, _)| !adr_listed.contains(&(*format, *row)))
+        .filter(|(format, row, _)| !transaction_listed.contains(&(*format, *row)))
         .collect();
     assert!(
         stale.is_empty(),
-        "ADR 0008 n/a rows not observed: {stale:?}"
+        "transaction n/a rows not observed: {stale:?}"
     );
     assert!(
         unreached.is_empty(),

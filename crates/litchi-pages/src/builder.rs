@@ -1,5 +1,5 @@
 //! Fresh Pages documents: [`Package::new`] and the option-bearing
-//! [`Builder`] (ADR 0034 §4 and §9).
+//! [`Builder`].
 //!
 //! [`Package::new`] returns the minimal valid Pages document: one empty body
 //! section in US Letter geometry. It is deterministic: every call publishes

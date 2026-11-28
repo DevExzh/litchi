@@ -45,7 +45,7 @@ impl Staged {
     }
 
     /// The published package, its exact patch and its diagnostics. A
-    /// changed commit of a signed package is refused (ADR 0006): remove the
+    /// changed commit of a signed package is refused: remove the
     /// signature explicitly with [`Package::unsign`] first.
     pub(crate) fn commit(self) -> Result<(Package, GraphPatch, Diagnostics)> {
         let patch = GraphPatch::between(&self.source.opc, &self.working.opc)?;
@@ -59,8 +59,8 @@ impl Staged {
 
 impl Package {
     /// Replay a family's graph patch onto this package: the package must hold
-    /// the patch's before state. A changed patch refuses a signed package
-    /// (ADR 0006); an exact no-op returns this package unchanged.
+    /// the patch's before state. A changed patch refuses a signed package;
+    /// an exact no-op returns this package unchanged.
     pub(crate) fn apply_graph_patch(
         &self,
         patch: &GraphPatch,

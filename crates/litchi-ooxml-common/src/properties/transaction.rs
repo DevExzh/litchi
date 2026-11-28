@@ -29,9 +29,9 @@
 //! is refused with [`Error::Refused`], never dropped. A field left
 //! unchanged keeps its exact lexical form, and an exact no-op commits an
 //! empty patch that publishes the package unchanged, a signed one included.
-//! A changed patch refuses a signed package ([`Error::Signed`], ADR 0006).
+//! A changed patch refuses a signed package ([`Error::Signed`]).
 //! Nothing stamps `modified`, `lastModifiedBy` or a revision unless the
-//! caller sets it (ADR 0006, determinism).
+//! caller sets it (determinism).
 
 use std::collections::BTreeSet;
 use std::mem::size_of;
@@ -2243,7 +2243,7 @@ impl Edit {
     ///
     /// An exact no-op publishes the source package itself, so a signed
     /// package keeps every byte; a changed edit of a signed package is
-    /// refused with [`Error::Signed`] (ADR 0006).
+    /// refused with [`Error::Signed`].
     ///
     /// # Errors
     ///
@@ -2583,7 +2583,7 @@ impl Patch {
     ///
     /// An empty patch changes nothing, so a signed package keeps its
     /// signature. A changed patch refuses a signed package before anything is
-    /// mutated (ADR 0006). The source package is unchanged.
+    /// mutated. The source package is unchanged.
     ///
     /// # Errors
     ///
@@ -2797,7 +2797,7 @@ impl Patch {
     /// The package is checked first ([`Self::check_source_backed`]). An empty
     /// patch prepares the exact-source no-op topology, so a signed package
     /// keeps its signature; a changed patch refuses a package that carries
-    /// signature infrastructure (ADR 0006).
+    /// signature infrastructure.
     ///
     /// # Errors
     ///

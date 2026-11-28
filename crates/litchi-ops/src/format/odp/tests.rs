@@ -204,3 +204,27 @@ fn broken_package(mimetype: &str) -> Vec<u8> {
     writer.write_all(b"<office:document-content>").unwrap();
     writer.finish().unwrap().into_inner()
 }
+
+/// Speaker notes stay apart from slide text through the unified layer.
+#[test]
+fn speaker_notes_are_a_node_and_not_slide_text() {
+    let content = concat!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:presentation>"#,
+        r#"<draw:page draw:name="page1"><draw:frame presentation:class="title"><draw:text-box><text:p>Title &amp; more</text:p></draw:text-box></draw:frame>"#,
+        r#"<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes &lt;here&gt;</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>"#,
+        r#"</office:presentation></office:body></office:document-content>"#,
+    );
+    let mut writer =
+        litchi_odp::core::PackageWriter::new(litchi_odp::core::StreamingArchiveLimits::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.presentation")
+        .unwrap();
+    writer.add_file("content.xml", content.as_bytes()).unwrap();
+    let file = crate::open_bytes(writer.finish_to_bytes().unwrap()).expect("open");
+    assert_eq!(file.text().expect("text"), "Title & more");
+    let notes = file.get("/slide[1]/notes").expect("notes node");
+    assert_eq!(
+        notes.view().text().unwrap().as_deref(),
+        Some("Speaker notes <here>")
+    );
+}

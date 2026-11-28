@@ -9,8 +9,8 @@
 //! unified API grows its node view.
 //!
 //! **Every item in this module is scheduled for deletion**, when the
-//! generic node view and the per-format ADR 0007 vocabulary replace these
-//! wrapper enums (design §16.1). New code should not build on them.
+//! generic node view and the typed per-format vocabulary replace these
+//! wrapper enums. New code should not build on them.
 
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 pub mod word;

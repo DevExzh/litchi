@@ -1,5 +1,5 @@
 //! The [`Signed`] state of [`File`]: a readable input whose signature must
-//! be consumed explicitly before it is edited (ADR 0006 `Signed<T>`).
+//! be consumed explicitly before it is edited.
 
 use std::fmt;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub enum SignatureOrigin {
 /// [`Signed::file`] returns it for format-specific reads. Opening verifies
 /// nothing; the signature is only detected, from package metadata.
 ///
-/// Changed editing must consume the signature explicitly (ADR 0006), so that
+/// Changed editing must consume the signature explicitly, so that
 /// no edit can strip a signature silently:
 ///
 /// - An empty or exact no-op edit may commit and preserves the signed
@@ -129,7 +129,7 @@ impl Signed {
         &self.0.file
     }
 
-    /// Consume the signature explicitly (ADR 0006) and return the file.
+    /// Consume the signature explicitly and return the file.
     ///
     /// Nothing is read or rewritten here. The returned file reads the same
     /// content, and [`File::is_signed`] is `false` for it. Its first write

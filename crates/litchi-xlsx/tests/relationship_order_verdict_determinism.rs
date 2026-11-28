@@ -15,9 +15,9 @@
 //!
 //! The exact no-op used below is the sharpest form of the defect: nothing about
 //! the document changed, the patch stages no edit, and the refusal is a coin
-//! flip. ADR 0006 requires serialization to be deterministic unless a `Clock`,
+//! flip. Serialization must be deterministic unless a `Clock`,
 //! actor identity, or cryptographic RNG is explicitly supplied, and none of the
-//! three reaches this path; ADR 0003's source-checked patches must fail on a
+//! three reaches this path; source-checked patches must fail on a
 //! real overlap, not on a hash seed.
 //!
 //! Each `Relationships::new()` builds a fresh `HashMap`, whose `RandomState` is

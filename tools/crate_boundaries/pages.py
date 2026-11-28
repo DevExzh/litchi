@@ -90,7 +90,7 @@ PAGES_FOOTNOTE_LIFECYCLE_SEMANTIC_TYPES = (
     "Position",
     "Selector",
 )
-# ADR 0034: canonical short names defined by the owner and re-exported
+# Canonical short names defined by the owner and re-exported
 # only by ``litchi_pages::footnote::body::transaction``.  The deleted prefixed
 # spellings stay focused markers and alias targets; the ``body_footnote`` owner
 # path marks
@@ -232,10 +232,9 @@ PAGES_DOCUMENT_PUBLIC_API_SOURCES = (
 PAGES_DOCUMENT_DEDICATED_PUBLIC_API_SOURCES = frozenset(
     {PAGES_SOURCE_ROOT / "document.rs"}
 )
-# ADR 0034 replaced the ``DocumentSourceLimits`` /
-# ``ReadError`` ingress family with the root ``OpenOptions``, ``SourceLimits``
-# and ``SemanticLimits`` profiles (defined in the private ``limits`` module and
-# re-exported from ``lib.rs``).
+# The ``DocumentSourceLimits`` / ``ReadError`` ingress family was replaced by
+# the root ``OpenOptions``, ``SourceLimits`` and ``SemanticLimits`` profiles
+# (defined in the private ``limits`` module and re-exported from ``lib.rs``).
 PAGES_DOCUMENT_PUBLIC_MARKERS = frozenset(
     {
         "Body",
@@ -362,7 +361,7 @@ PAGES_PAGE_LAYOUT_EXPORT_SOURCES = (
     PAGES_SOURCE_ROOT / "lib.rs",
     PAGES_SOURCE_ROOT / "package.rs",
 )
-# ADR 0034 deleted these prefixed spellings (the owner now defines the
+# These prefixed spellings were removed (the owner now defines the
 # short names, published by ``page_layout::transaction``).  They stay markers
 # so a reintroduced root export is still inspected; the ``page_layout`` path
 # test in ``_is_pages_page_layout_public_declaration`` marks the canonical
@@ -390,7 +389,7 @@ PAGES_TABLE_LOCK_EXPORT_SOURCES = (
     PAGES_TABLE_LOCK_PACKAGE_EXPORT_SOURCE,
     PAGES_SOURCE_ROOT / "table" / "mod.rs",
 )
-# ADR 0034: ``table::lock`` publishes ``State`` plus the owner's canonical
+# ``table::lock`` publishes ``State`` plus the owner's canonical
 # short transaction names; the ``BodyTableLockState`` root alias and the
 # prefixed ``BodyTableLock*`` spellings are deleted (rejected by the shared
 # family helper).  The legacy spellings remain focused markers and alias
@@ -530,7 +529,7 @@ PAGES_TABLE_TITLE_EXPORT_SOURCES = (
 )
 PAGES_TABLE_TITLE_SELECTOR_SOURCE = PAGES_SOURCE_ROOT / "selector.rs"
 PAGES_TABLE_TITLE_SEMANTIC_TYPES = ("Settings",)
-# ADR 0034: the owner defines these canonical short names and only
+# The owner defines these canonical short names and only
 # ``litchi_pages::table::title`` re-exports them (checked by the shared
 # family helper).  The deleted prefixed spellings stay focused markers
 # and alias targets: the short names are too common in ``lib.rs`` and
@@ -677,7 +676,7 @@ PAGES_TABLE_HEADERS_EXPORT_SOURCES = (
 )
 PAGES_TABLE_HEADERS_SELECTOR_SOURCE = PAGES_SOURCE_ROOT / "selector.rs"
 PAGES_TABLE_HEADERS_SEMANTIC_TYPES = ("Count", "Error", "Settings")
-# ADR 0034: the owner defines these canonical short names and only
+# The owner defines these canonical short names and only
 # ``litchi_pages::table::headers::transaction`` re-exports them (checked by the shared
 # family helper).  The deleted prefixed spellings stay focused markers
 # and alias targets: the short names are too common in ``lib.rs`` and
@@ -816,7 +815,7 @@ PAGES_TABLE_DIMENSION_EXPORT_SOURCES = (
 )
 PAGES_TABLE_DIMENSION_SELECTOR_SOURCE = PAGES_SOURCE_ROOT / "selector.rs"
 PAGES_TABLE_DIMENSION_SEMANTIC_TYPES = ("Dimension", "Points", "Size")
-# ADR 0034: the owner defines these canonical short names and only
+# The owner defines these canonical short names and only
 # ``litchi_pages::table::dimension::transaction`` re-exports them (checked by the shared
 # family helper).  The deleted prefixed spellings stay focused markers
 # and alias targets: the short names are too common in ``lib.rs`` and
@@ -961,7 +960,7 @@ PAGES_TABLE_SORT_TRANSACTION_TYPES = (
     "Error",
     "LimitKind",
 )
-# ADR 0034: the owner defines these canonical short names and only
+# The owner defines these canonical short names and only
 # ``litchi_pages::table::sort::transaction`` re-exports them (checked by the shared
 # family helper).  The deleted prefixed spellings stay focused markers
 # and alias targets: the short names are too common in ``lib.rs`` and
@@ -1177,7 +1176,7 @@ PAGES_HEADER_FOOTER_EXPORT_SOURCES = (
 PAGES_HEADER_FOOTER_SELECTOR_SOURCE = PAGES_HEADER_FOOTER_SEMANTIC_SOURCE
 PAGES_HEADER_FOOTER_SEMANTIC_TYPES = ("HeaderFooter", "Template", "Kind")
 PAGES_HEADER_FOOTER_SELECTOR_TYPES = ("HeaderFooterSelector",)
-# ADR 0034: the owner defines the canonical short names and only
+# The owner defines the canonical short names and only
 # ``litchi_pages::header_footer::text`` re-exports them.  The deleted prefixed
 # spellings stay in the focused-marker and alias-target sets below, so a
 # declaration that reintroduces one outside the owner is still inspected; the
@@ -1315,7 +1314,7 @@ PAGES_SECTION_TEXT_EXPORT_SOURCES = (
 )
 PAGES_SECTION_TEXT_SELECTOR_SOURCE = PAGES_SECTION_TEXT_SEMANTIC_SOURCE
 PAGES_SECTION_TEXT_SEMANTIC_TYPES = ("SectionSelector",)
-# ADR 0034: canonical short names defined by the owner and re-exported
+# Canonical short names defined by the owner and re-exported
 # only by ``litchi_pages::section::text``.  The deleted prefixed spellings
 # remain focused markers/alias targets (they are also flat aliases below); the
 # ``section_text`` owner path marks the canonical re-export.
@@ -1509,7 +1508,7 @@ PAGES_TABLE_APPEARANCE_TRANSACTION_TYPES = (
     "LimitKind",
     "Path",
 )
-# ADR 0034: the owner defines the canonical short names (identical to the
+# The owner defines the canonical short names (identical to the
 # ``transaction`` re-export set) and only
 # ``litchi_pages::table::appearance::transaction`` publishes them.  The
 # deleted prefixed spellings stay focused markers and alias targets.
@@ -1682,7 +1681,7 @@ PAGES_TABLE_APPEARANCE_OWNER_MARKER_GROUPS = {
     "metadata ownership": ("MetadataFacts", "inspect_package_metadata_with_visitor", "uuid_additions", "SaveTokenBatch", "external_additions"),
     "prepared execution accounting": ("model_requirements", "stylesheet_requirements", "execution_requirements", "execute"),
     "package reassembly": ("prepare_reassembly_with_deletions", "EntryEdit", "execute"),
-    # ADR 0034: the owner's patch is the canonical short ``Patch``.
+    # The owner's patch is the canonical short ``Patch``.
     "exact artifacts and inverse": ("impl Patch", "source_fingerprint", "inverse", "is_noop", "PatchConflict"),
     "candidate reopen and locality": ("candidate", "Package::from_source_with_options", "verify_candidate_locality", "full_reparse_performed"),
     "preview preservation": ("deleted_previews", "root_preview_deletions"),
@@ -1818,7 +1817,7 @@ PAGES_TABLE_HIDDEN_AXES_TRANSACTION_TYPES = (
     "LimitKind",
     "Path",
 )
-# ADR 0034: the owner defines the canonical short names (identical to the
+# The owner defines the canonical short names (identical to the
 # ``transaction`` re-export set) and only
 # ``litchi_pages::table::hidden_axes::transaction`` publishes them.  The
 # deleted prefixed spellings stay focused markers and alias targets.
@@ -3460,7 +3459,7 @@ def audit_pages_table_sort_facade_source_topology(root: Path = ROOT) -> list[str
                     or "body_table_sort" in target_identifiers
                     or "sort" in target_identifiers
                 ) and alias and alias != target:
-                    # ADR 0034: no rename of the owner's short names and no
+                    # No rename of the owner's short names and no
                     # prefixed root alias.
                     violations.append(
                         "focused litchi-pages table-sort public API retains "
@@ -5108,7 +5107,7 @@ def audit_pages_body_chart_arrangement_owner_source_topology(
         },
         owner_markers=PAGES_BODY_CHART_ARRANGEMENT_OWNER_MARKERS,
         lazy_codec_markers=PAGES_BODY_CHART_ARRANGEMENT_LAZY_CODEC_MARKERS,
-        # ADR 0034: the canonical short names are published only by
+        # The canonical short names are published only by
         # ``litchi_pages::chart::arrangement``; the shared family check below
         # verifies the owner definitions and that exact re-export.
         canonical_types=(),
@@ -5672,7 +5671,7 @@ def audit_pages_table_title_facade_source_topology(root: Path = ROOT) -> list[st
                     target in PAGES_TABLE_TITLE_ALIAS_TARGETS
                     or "body_table_title" in target_identifiers
                 ) and alias and alias != target:
-                    # ADR 0034: ``table::title`` re-exports the owner's
+                    # ``table::title`` re-exports the owner's
                     # short names directly, so no rename is permitted here.
                     violations.append(
                         "focused litchi-pages table-title public API retains "
@@ -5956,8 +5955,8 @@ def audit_pages_table_headers_facade_source_topology(root: Path = ROOT) -> list[
                     or "body_table_headers" in target_identifiers
                     or "headers" in target_identifiers
                 ) and alias and alias != target:
-                    # ADR 0034 deleted the ``BodyTableHeaderSettings`` and
-                    # prefixed aliases; the short names are re-exported as-is.
+                    # The ``BodyTableHeaderSettings`` and prefixed aliases
+                    # were removed; the short names are re-exported as-is.
                     violations.append(
                         "focused litchi-pages table-headers public API retains "
                         f"alternate alias {alias} for {target}: "
@@ -6230,7 +6229,7 @@ def audit_pages_table_dimension_facade_source_topology(
                     or "body_table_dimension" in target_identifiers
                     or "dimension" in target_identifiers
                 ) and alias and alias != target:
-                    # ADR 0034: no rename of the owner's short names.
+                    # No rename of the owner's short names.
                     violations.append(
                         "focused litchi-pages table-dimension public API retains "
                         f"alternate alias {alias} for {target}: {path.relative_to(root)}:{line_number}"
@@ -7440,7 +7439,7 @@ IWA_PAGES_BODY_TABLE_DELETION_PACKAGE_SOURCE = Path(
 IWA_PAGES_BODY_TABLE_DELETION_LIBRARY_SOURCE = Path(
     "crates/litchi-pages/src/lib.rs"
 )
-# ADR 0034: the owner defines these canonical short names and only
+# The owner defines these canonical short names and only
 # ``litchi_pages::table::deletion`` re-exports them; the removed table is the
 # ``table::catalog::Snapshot`` value.
 IWA_PAGES_BODY_TABLE_DELETION_CANONICAL_TYPES = frozenset(
@@ -7738,7 +7737,7 @@ def _audit_pages_body_table_deletion_public_surface(
     # Public re-exports are checked independently from the owner methods: a
     # future facade alias must not reintroduce a physical type through a
     # declaration that never appears in the transaction child itself.  After
-    # ADR 0034 the family is published only by ``table::deletion``; the
+    # The family is published only by ``table::deletion``; the
     # short names are too common to filter ``package.rs``/``lib.rs``
     # declarations, so the scan covers that public module's scope.
     public_file, public_scope, _ = _pages_public_module_scope(
@@ -8136,7 +8135,7 @@ def audit_pages_table_cells_source_topology(root: Path = ROOT) -> list[str]:
 
 
 def audit_pages_transaction_family_source_topology(root: Path = ROOT) -> list[str]:
-    """Keep the ADR 0034 Pages transaction modules canonical.
+    """Keep the Pages transaction modules canonical.
 
     Every family in ``PAGES_TRANSACTION_FAMILIES`` is checked by
     ``_pages_transaction_family_violations``.  Crate-wide, this audit also

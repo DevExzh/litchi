@@ -1,6 +1,6 @@
 # Excel BIFF8 (.xls) Feature Matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Package, workbook, and core BIFF
 
@@ -74,7 +74,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 ## Explicit gaps
 
-| Feature family exposed by [MS-XLS] | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | Threaded comments, persons, mentions, and modern comment threads | ❌ | ❌ | ❌ |
 | Slicers and timelines | ❌ | ❌ | ❌ |

@@ -562,7 +562,7 @@ impl Snapshot {
         &self.anchors
     }
 
-    /// Alias matching the package vocabulary used by the design note.
+    /// Alias in the package vocabulary.
     #[must_use]
     pub fn action_anchors(&self) -> &[ActionAnchor] {
         self.anchors()
