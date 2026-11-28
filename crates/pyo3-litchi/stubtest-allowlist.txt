@@ -1,0 +1,15 @@
+# mypy.stubtest allowlist for litchi_py. Every entry states why it is not a
+# real difference between the stubs and the runtime.
+
+# typing_extensions.TypedDict classes carry PEP 728 / PEP 705 bookkeeping
+# attributes at runtime (__closed__, __extra_items__, __readonly_keys__,
+# __mutable_keys__) that typeshed's TypedDict model does not declare. They
+# are implementation details of the TypedDict machinery, not API.
+litchi_py\.(types|vocabulary)\.\w+\.__(closed|extra_items|readonly_keys|mutable_keys)__
+
+# A Literal of several members is a union of literal types to mypy, but at
+# runtime it is one typing.Literal object; stubtest's alias check only knows
+# typing.Union objects. The members themselves are checked by
+# tests/test_conformance.py and tests/test_vocabulary_sync.py.
+litchi_py\.types\.(ColorContext|CompatibilityImpact|ErrorCodeName|FileStateName|FormatName|GapSubject|IssueSeverity|PropertyTypeName|Unit|VerbName|ViewModeName)
+litchi_py\.vocabulary\.(ElementKindName|PropertyKey)

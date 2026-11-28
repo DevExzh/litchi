@@ -16,6 +16,7 @@ members are the wire spellings; the matching ``enum.Enum`` classes
 
 from __future__ import annotations
 
+import os
 from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
@@ -106,6 +107,13 @@ JsonInput: TypeAlias = Union[
 ]
 """A value ``json.dumps`` can write: what ``File.merge`` takes as a record."""
 
+StrPath: TypeAlias = Union[str, "os.PathLike[str]"]
+"""A filesystem path: text or an ``os.PathLike`` (``pathlib.Path``)."""
+
+CellValue: TypeAlias = Union[None, bool, float, str]
+"""A workbook cell's value: None (empty), a bool, a number, or text (an error
+value is its spelling, "#DIV/0!")."""
+
 PathLike: TypeAlias = Union[Path, str]
 """A path argument: a ``Path``, or path text, which is parsed exactly as
 ``Path.parse`` parses it (``"/body/p[3]"``, ``"Sheet1!B2"``)."""
@@ -141,7 +149,7 @@ writes. Lengths and colours are text, as OfficeCLI writes them ("2.54cm",
 # Wire vocabularies
 # ---------------------------------------------------------------------------
 
-ErrorCodeName = Literal[
+ErrorCodeName: TypeAlias = Literal[
     "not_found",
     "path_not_found",
     "zero_matches",
@@ -184,7 +192,7 @@ ErrorCodeName = Literal[
 ]
 """The wire spelling of an error code: ``ErrorCode``'s values."""
 
-FormatName = Literal[
+FormatName: TypeAlias = Literal[
     "doc",
     "docx",
     "ppt",
@@ -209,12 +217,12 @@ FormatName = Literal[
 ]
 """A format's short name: ``FileFormat``'s values."""
 
-ViewModeName = Literal[
+ViewModeName: TypeAlias = Literal[
     "text", "annotated", "outline", "stats", "issues", "forms", "html", "svg", "screenshot", "pdf"
 ]
 """A view mode's name: ``ViewMode``'s values."""
 
-VerbName = Literal[
+VerbName: TypeAlias = Literal[
     "get",
     "find",
     "query",
@@ -241,22 +249,22 @@ VerbName = Literal[
 ]
 """A verb the capability report and the gaps name."""
 
-FileStateName = Literal["open", "signed", "locked"]
+FileStateName: TypeAlias = Literal["open", "signed", "locked"]
 """The state of a File: readable and writable, signed (writes refuse until
 ``unsign()``), or encrypted and locked."""
 
-PropertyTypeName = Literal[
+PropertyTypeName: TypeAlias = Literal[
     "bool", "color", "enum", "font-size", "int", "length", "list", "number", "scalar", "string"
 ]
 """A property's value type in the registry."""
 
-Unit = Literal["emu", "pt", "twip"]
+Unit: TypeAlias = Literal["emu", "pt", "twip"]
 """The unit a bare length number is read in."""
 
-ColorContext = Literal["drawing", "spreadsheet", "word"]
+ColorContext: TypeAlias = Literal["drawing", "spreadsheet", "word"]
 """The colour grammar a colour property reads."""
 
-GapSubject = Literal["element", "operation", "property", "view"]
+GapSubject: TypeAlias = Literal["element", "operation", "property", "view"]
 """What a gap is about."""
 
 # ---------------------------------------------------------------------------
@@ -539,10 +547,10 @@ class Metadata(TypedDict, total=False):
 # Validation
 # ---------------------------------------------------------------------------
 
-IssueSeverity = Literal["info", "warning", "error", "fatal"]
+IssueSeverity: TypeAlias = Literal["info", "warning", "error", "fatal"]
 """How serious a validation finding is."""
 
-CompatibilityImpact = Literal[
+CompatibilityImpact: TypeAlias = Literal[
     "none", "application_specific", "interoperability", "data_loss", "security"
 ]
 """What a validation finding means for other applications."""

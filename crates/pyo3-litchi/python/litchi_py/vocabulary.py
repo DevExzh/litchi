@@ -19,7 +19,7 @@ from __future__ import annotations
 import enum
 from typing import Literal, Union
 
-from typing_extensions import TypedDict
+from typing_extensions import TypeAlias, TypedDict
 
 from ._native import Length, RGBColor
 
@@ -124,7 +124,7 @@ class ElementKind(enum.Enum):
     Zoom = "zoom"
 
 
-ElementKindName = Literal[
+ElementKindName: TypeAlias = Literal[
     "abstractNum",
     "animation",
     "audio",
@@ -222,7 +222,7 @@ ElementKindName = Literal[
 ]
 """An element kind's name: ``ElementKind``'s values."""
 
-PropertyKey = Literal[
+PropertyKey: TypeAlias = Literal[
     "aboveAverage",
     "abstractNumCount",
     "abstractNumId",

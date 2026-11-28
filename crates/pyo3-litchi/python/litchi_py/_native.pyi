@@ -8,8 +8,7 @@ written by ``scripts/generate_vocabulary.py``.
 """
 
 import datetime
-import os
-from types import TracebackType
+from types import GenericAlias, TracebackType
 from typing import (
     Callable,
     Dict,
@@ -23,10 +22,9 @@ from typing import (
     Type,
     TypeVar,
     Union,
+    final,
     overload,
 )
-
-from typing_extensions import TypeAlias
 
 from ._enums import (
     BatchMode,
@@ -46,6 +44,8 @@ from ._enums import (
 from . import vocabulary as _v
 from .types import (
     AnnotatedView,
+    CellValue,
+    StrPath,
     BatchItem,
     Capabilities,
     JsonInput,
@@ -66,12 +66,45 @@ from .vocabulary import ElementKind
 
 _T = TypeVar("_T")
 
-StrPath: TypeAlias = Union[str, "os.PathLike[str]"]
-"""A filesystem path: text or an ``os.PathLike`` (``pathlib.Path``)."""
+__all__ = [
+    "_vocabularies",
+    "Path",
+    "Selector",
+    "ItemResult",
+    "PartInfo",
+    "AddedPart",
+    "RawSetResult",
+    "Evaluated",
+    "RecalculatedCell",
+    "Recalculation",
+    "ImportSummary",
+    "MergeSummary",
+    "RefreshField",
+    "RefreshSummary",
+    "RGBColor",
+    "Length",
+    "detect_file_format",
+    "detect_file_format_from_bytes",
+    "Document",
+    "Paragraph",
+    "Run",
+    "Table",
+    "TableRow",
+    "TableCell",
+    "Presentation",
+    "Slide",
+    "Workbook",
+    "Worksheet",
+    "File",
+    "open",
+    "open_bytes",
+    "create",
+    "schema",
+    "Commit",
+    "Patch",
+    "Edit",
+]
 
-CellValue: TypeAlias = Union[None, bool, float, str]
-"""A workbook cell's value: None (empty), a bool, a number, or text (an error
-value is its spelling, "#DIV/0!")."""
 
 def _vocabularies() -> Dict[str, List[str]]:
     """The Rust side of every enumeration, by class name (private: the
@@ -80,13 +113,14 @@ def _vocabularies() -> Dict[str, List[str]]:
 
 # Formats and values
 
+@final
 class RGBColor:
     """RGB color representation
     
     Represents a color in RGB format with values from 0-255.
     """
     
-    def __init__(self, r: int, g: int, b: int) -> None:
+    def __new__(cls, r: int, g: int, b: int) -> RGBColor:
         """Create a new RGB color
         
         Args:
@@ -110,9 +144,10 @@ class RGBColor:
     def b(self) -> int:
         """Blue component (0-255)"""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
+@final
 class Length:
     """Length with units
     
@@ -157,7 +192,7 @@ class Length:
     def to_inches(self) -> float:
         """Convert to inches"""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
 def detect_file_format(path: StrPath) -> Optional[FileFormat]:
@@ -189,6 +224,7 @@ def detect_file_format_from_bytes(data: bytes) -> Optional[FileFormat]:
 
 # Document API
 
+@final
 class Run:
     """A run of text with consistent formatting
     
@@ -227,6 +263,7 @@ class Run:
         """
         ...
 
+@final
 class Paragraph:
     """A paragraph in a document
     
@@ -248,6 +285,7 @@ class Paragraph:
         """
         ...
 
+@final
 class TableCell:
     """A cell in a table
     
@@ -258,6 +296,7 @@ class TableCell:
         """Extract text from the cell"""
         ...
 
+@final
 class TableRow:
     """A row in a table
     
@@ -268,6 +307,7 @@ class TableRow:
         """Get all cells in the row"""
         ...
 
+@final
 class Table:
     """A table in a document
     
@@ -282,6 +322,7 @@ class Table:
         """Get all rows in the table"""
         ...
 
+@final
 class Document:
     """Unified Word document interface
 
@@ -357,6 +398,7 @@ class Document:
 
 # Presentation API
 
+@final
 class Slide:
     """A slide in a presentation
     
@@ -367,6 +409,7 @@ class Slide:
         """Extract all text from the slide"""
         ...
 
+@final
 class Presentation:
     """Unified PowerPoint presentation interface
 
@@ -433,6 +476,7 @@ class Presentation:
 
 # Sheet API
 
+@final
 class Worksheet:
     """A worksheet in a workbook
 
@@ -442,6 +486,7 @@ class Worksheet:
     """
     pass
 
+@final
 class Workbook:
     """Excel workbook interface
 
@@ -511,6 +556,7 @@ class Workbook:
 
 # Paths and selectors
 
+@final
 class Path:
     """An OfficeCLI path: the address of one element (``/body/p[3]``,
     ``/Sheet1/B2``, ``/slide[1]/shape[2]``).
@@ -559,9 +605,10 @@ class Path:
     def text(self) -> str:
         """The canonical text."""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
+@final
 class Selector:
     """An OfficeCLI selector: the elements a query matches
     (``paragraph[style=Heading1]``, ``Sheet1!row[Amount>5000]``).
@@ -600,7 +647,7 @@ class Selector:
     def text(self) -> str:
         """The canonical text."""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
 
 # Unified API
@@ -650,6 +697,7 @@ def schema(format: FileFormat) -> Schema:
     no elements and a ``pending`` entry."""
     ...
 
+@final
 class File:
     """An open document, workbook or presentation: the unified API.
 
@@ -1662,6 +1710,7 @@ class File:
         traceback: Optional[TracebackType],
     ) -> bool: ...
 
+@final
 class Commit(Generic[_T]):
     """The result of a write verb that commits: the new File and what the
     change did. ``value`` is the verb's own result, typed by ``T``: what
@@ -1669,6 +1718,7 @@ class Commit(Generic[_T]):
     and ``refresh``, the ``AddedPart`` or ``RawSetResult`` of the raw verbs,
     and None for ``batch``, ``apply`` and ``Edit.commit``."""
 
+    def __class_getitem__(cls, key: object) -> GenericAlias: ...
     @property
     def file(self) -> File:
         """The new File; the File the change started from is unchanged."""
@@ -1696,6 +1746,7 @@ class Commit(Generic[_T]):
         ``raw_set``, which are not transaction steps."""
         ...
 
+@final
 class Patch:
     """The reversible record of one change: ``Commit.patch``. ``apply(file)``
     replays it; ``inverse()`` is the Patch that undoes it. A Patch lives only
@@ -1715,6 +1766,7 @@ class Patch:
         """
         ...
 
+@final
 class Edit:
     """A transaction: operations that apply together or not at all.
 
@@ -2389,6 +2441,7 @@ class Edit:
 
 # Result records
 
+@final
 class ItemResult:
     """One batch item's result: OfficeCLI's ``BatchResult``. A successful
     item has ``changed`` (and ``path`` for an add, ``matched`` for a set
@@ -2411,8 +2464,9 @@ class ItemResult:
     def error(self) -> Optional[str]: ...
     @property
     def suggestion(self) -> Optional[str]: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class PartInfo:
     """One package part of ``File.parts()``."""
 
@@ -2424,8 +2478,9 @@ class PartInfo:
     def content_type(self) -> str:
         """The part's content type; empty when the package declares none."""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class AddedPart:
     """``File.add_part``'s ``Commit.value``."""
 
@@ -2433,8 +2488,9 @@ class AddedPart:
     def part(self) -> str: ...
     @property
     def relationship_id(self) -> str: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class RawSetResult:
     """``File.raw_set``'s ``Commit.value``."""
 
@@ -2442,8 +2498,9 @@ class RawSetResult:
     def matched(self) -> int:
         """How many elements the XPath matched (each was edited)."""
         ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class Evaluated:
     """``File.evaluate``'s result."""
 
@@ -2451,8 +2508,9 @@ class Evaluated:
     def value(self) -> CellValue: ...
     @property
     def origin(self) -> ValueOrigin: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class RecalculatedCell:
     """One formula of ``Recalculation.cells`` (zero-based coordinates)."""
 
@@ -2474,8 +2532,9 @@ class RecalculatedCell:
         ...
     @property
     def status(self) -> FormulaStatus: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class Recalculation:
     """``File.recalculate``'s result: the counts and one record per formula."""
 
@@ -2494,6 +2553,7 @@ class Recalculation:
     @property
     def cells(self) -> List[RecalculatedCell]: ...
 
+@final
 class ImportSummary:
     """``File.import_csv``'s ``Commit.value``: content-free facts."""
 
@@ -2523,8 +2583,9 @@ class ImportSummary:
     def formulas(self) -> int: ...
     @property
     def empty(self) -> int: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class MergeSummary:
     """``File.merge``'s ``Commit.value``."""
 
@@ -2538,8 +2599,9 @@ class MergeSummary:
     def keys(self) -> List[str]: ...
     @property
     def unresolved(self) -> List[str]: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class RefreshField:
     """One field of ``RefreshSummary.fields``."""
 
@@ -2553,8 +2615,9 @@ class RefreshField:
     def status(self) -> RefreshStatus: ...
     @property
     def reason(self) -> Optional[str]: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class RefreshSummary:
     """``File.refresh``'s ``Commit.value``."""
 
@@ -2566,4 +2629,4 @@ class RefreshSummary:
     def missing_page_numbers(self) -> int: ...
     @property
     def fields(self) -> List[RefreshField]: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...

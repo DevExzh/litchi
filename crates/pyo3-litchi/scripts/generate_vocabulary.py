@@ -139,7 +139,7 @@ def props_name(kind: str) -> str:
 
 
 def literal_block(name: str, values: Iterable[str], doc: str) -> List[str]:
-    lines = [f"{name} = Literal["]
+    lines = [f"{name}: TypeAlias = Literal["]
     lines += [f"    {json.dumps(value)}," for value in sorted(values)]
     lines += ["]", f'"""{doc}"""', ""]
     return lines
@@ -166,7 +166,7 @@ from __future__ import annotations
 import enum
 from typing import Literal, Union{sequence}
 
-from typing_extensions import TypedDict
+from typing_extensions import TypeAlias, TypedDict
 
 from ._native import Length, RGBColor
 
