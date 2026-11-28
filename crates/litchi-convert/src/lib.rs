@@ -38,7 +38,7 @@ pub mod word;
 pub use convert::{convert, convert_file, format_for_extension, is_supported};
 pub use error::{Error, LeafError, LimitKind, Result, Unsupported};
 pub use litchi_core::FileFormat;
-pub use options::{ImagePolicy, Limits, OnLoss, Options};
+pub use options::{ImagePolicy, Limits, OnLoss, Options, ReopenLimits};
 pub use report::{
     Category, Converted, Finding, ImageKind, Location, Reason, Report, Severity, ShapeContainer,
     Story, TargetLimit,

@@ -261,3 +261,24 @@ fn xml_attribute_budget_is_applied_to_generated_xlsx() {
     let error = convert(&fixture.source_bytes(), FileFormat::Xlsx, &options).unwrap_err();
     assert!(matches!(error, Error::Write { .. }), "{error}");
 }
+
+#[test]
+fn reopen_entry_budget_reaches_each_sheet_reader() {
+    let options =
+        Options::new().reopen_limits(litchi_convert::ReopenLimits::new().max_entry_bytes(1));
+    for (source, target) in [
+        (FileFormat::Xls, FileFormat::Xlsx),
+        (FileFormat::Xlsx, FileFormat::Xls),
+        (FileFormat::Xlsb, FileFormat::Xlsx),
+    ] {
+        let fixture = fixtures(source)
+            .into_iter()
+            .next()
+            .expect("a sheet fixture");
+        let error = convert(&fixture.source_bytes(), target, &options).unwrap_err();
+        assert!(
+            matches!(error, Error::Read { format, .. } if format == source),
+            "{source:?} -> {target:?}: {error}"
+        );
+    }
+}

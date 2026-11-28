@@ -19,6 +19,58 @@ use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
+fn opc_source_limits(
+    options: &Options,
+) -> std::result::Result<litchi_opc::SourceLimits, litchi_opc::OpcError> {
+    let limits = &options.reopen_limits;
+    litchi_opc::SourceLimits::builder()
+        .max_input_bytes(limits.max_input_bytes)?
+        .max_entry_bytes(limits.max_entry_bytes)?
+        .max_aggregate_bytes(limits.max_aggregate_bytes)?
+        .build()
+}
+
+fn bounded_usize(value: u64, format: FileFormat) -> Result<usize> {
+    usize::try_from(value).map_err(|_| {
+        Error::read(
+            format,
+            litchi_core::Error::from(std::io::Error::other(
+                "reopen limit exceeds the platform addressable range",
+            )),
+        )
+    })
+}
+
+fn xls_open_options(options: &Options) -> Result<litchi_xls::OpenOptions<'static>> {
+    let limits = &options.reopen_limits;
+    let source_limits = litchi_xls::SourceLimits::builder()
+        .max_input_bytes(bounded_usize(limits.max_input_bytes, FileFormat::Xls)?)
+        .map_err(|error| Error::read(FileFormat::Xls, error))?
+        .max_entry_bytes(bounded_usize(limits.max_entry_bytes, FileFormat::Xls)?)
+        .map_err(|error| Error::read(FileFormat::Xls, error))?
+        .max_aggregate_bytes(bounded_usize(limits.max_aggregate_bytes, FileFormat::Xls)?)
+        .map_err(|error| Error::read(FileFormat::Xls, error))?
+        .build()
+        .map_err(|error| Error::read(FileFormat::Xls, error))?;
+    Ok(litchi_xls::OpenOptions::new().source_limits(source_limits))
+}
+
+fn xlsx_open_options(options: &Options) -> Result<litchi_xlsx::OpenOptions> {
+    let source_limits = opc_source_limits(options)
+        .map_err(|error| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(error)))?;
+    Ok(litchi_xlsx::OpenOptions::new().source_limits(source_limits))
+}
+
+fn xlsb_open_options(options: &Options) -> Result<litchi_xlsb::OpenOptions> {
+    let source_limits = opc_source_limits(options).map_err(|error| {
+        Error::read(
+            FileFormat::Xlsb,
+            litchi_xlsb::package::error::Error::from(error),
+        )
+    })?;
+    Ok(litchi_xlsb::OpenOptions::new().source_limits(source_limits))
+}
+
 /// Converts an XLS workbook into an XLSX package.
 ///
 /// # Errors
@@ -118,8 +170,11 @@ fn finish_xlsx(
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xlsx::Package>> {
     let bytes = xlsx::write::write(&workbook, &mut recorder)?;
-    let package = litchi_xlsx::Package::from_bytes(&bytes)
-        .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
+    let package = litchi_xlsx::Package::from_bytes_with_options(
+        &bytes,
+        xlsx_open_options(recorder.options())?,
+    )
+    .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
     Ok(recorder.finish(package))
 }
 
@@ -129,18 +184,19 @@ fn finish_xls(
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xls::Package>> {
     let (bytes, features) = xls::write::write(&workbook, &mut recorder)?;
-    let package = litchi_xls::Package::from_bytes(&bytes)
-        .map_err(|error| Error::write(FileFormat::Xls, error))?;
+    let package =
+        litchi_xls::Package::from_bytes_with_options(&bytes, xls_open_options(recorder.options())?)
+            .map_err(|error| Error::write(FileFormat::Xls, error))?;
     let package = xls::write::apply_features(package, &workbook, features, &mut recorder)?;
     Ok(recorder.finish(package))
 }
 
 /// Opens an XLS source, tolerating the defects Excel itself tolerates
 /// (the converter re-encodes every record it keeps).
-fn read_xls(input: &[u8]) -> Result<litchi_xls::Package> {
+fn read_xls(input: &[u8], options: &Options) -> Result<litchi_xls::Package> {
     litchi_xls::Package::from_bytes_with_options(
         input,
-        litchi_xls::OpenOptions::new().leniency(litchi_xls::Leniency::TolerateAllDefects),
+        xls_open_options(options)?.leniency(litchi_xls::Leniency::TolerateAllDefects),
     )
     .map_err(|error| Error::read(FileFormat::Xls, error))
 }
@@ -154,7 +210,7 @@ pub(crate) fn convert_bytes(
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
         (FileFormat::Xls, FileFormat::Xlsx) => {
-            let package = read_xls(input)?;
+            let package = read_xls(input, options)?;
             xls_to_xlsx(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -162,7 +218,7 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xls, FileFormat::Xlsb) => {
-            let package = read_xls(input)?;
+            let package = read_xls(input, options)?;
             xls_to_xlsb(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -170,8 +226,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xlsx, FileFormat::Xls) => {
-            let package = litchi_xlsx::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_xlsx::Package::from_bytes_with_options(input, xlsx_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             xlsx_to_xls(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -179,8 +236,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xlsb, FileFormat::Xls) => {
-            let package = litchi_xlsb::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_xlsb::Package::from_bytes_with_options(input, xlsb_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             xlsb_to_xls(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -188,8 +246,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xlsx, FileFormat::Xlsb) => {
-            let package = litchi_xlsx::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_xlsx::Package::from_bytes_with_options(input, xlsx_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             xlsx_to_xlsb(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -197,8 +256,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xlsb, FileFormat::Xlsx) => {
-            let package = litchi_xlsb::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_xlsb::Package::from_bytes_with_options(input, xlsb_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             xlsb_to_xlsx(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()

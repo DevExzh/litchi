@@ -103,6 +103,68 @@ impl Default for Limits {
     }
 }
 
+/// Finite ceilings applied when a converter reopens its generated package.
+///
+/// The three dimensions are shared by OLE and OPC readers. Format crates
+/// retain their other parser ceilings at their standard defaults while these
+/// common byte ceilings are forwarded to the leaf open options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ReopenLimits {
+    /// Maximum complete source package size, in bytes.
+    pub max_input_bytes: u64,
+    /// Maximum declared size of one OLE stream or ZIP member, in bytes.
+    pub max_entry_bytes: u64,
+    /// Maximum aggregate declared stream or member size, in bytes.
+    pub max_aggregate_bytes: u64,
+}
+
+impl ReopenLimits {
+    /// Default complete package ceiling: 512 MiB.
+    pub const DEFAULT_MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+    /// Default per-entry ceiling: 512 MiB.
+    pub const DEFAULT_MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+    /// Default aggregate entry ceiling: 2 GiB.
+    pub const DEFAULT_MAX_AGGREGATE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+    /// The standard finite reopen ceilings.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            max_input_bytes: Self::DEFAULT_MAX_INPUT_BYTES,
+            max_entry_bytes: Self::DEFAULT_MAX_ENTRY_BYTES,
+            max_aggregate_bytes: Self::DEFAULT_MAX_AGGREGATE_BYTES,
+        }
+    }
+
+    /// Sets the complete package ceiling.
+    #[must_use]
+    pub const fn max_input_bytes(mut self, bytes: u64) -> Self {
+        self.max_input_bytes = bytes;
+        self
+    }
+
+    /// Sets the per-entry ceiling.
+    #[must_use]
+    pub const fn max_entry_bytes(mut self, bytes: u64) -> Self {
+        self.max_entry_bytes = bytes;
+        self
+    }
+
+    /// Sets the aggregate entry ceiling.
+    #[must_use]
+    pub const fn max_aggregate_bytes(mut self, bytes: u64) -> Self {
+        self.max_aggregate_bytes = bytes;
+        self
+    }
+}
+
+impl Default for ReopenLimits {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Options of a conversion.
 ///
 /// Each field has a consuming setter of the same name.
@@ -125,6 +187,8 @@ pub struct Options {
     pub images: ImagePolicy,
     /// The conversion ceilings.
     pub limits: Limits,
+    /// The ceilings used when a family converter reopens a generated package.
+    pub reopen_limits: ReopenLimits,
     /// The ceilings for decoding and rendering one picture.
     pub image_limits: litchi_imgconv::Limits,
     /// The ceilings for translating one equation.
@@ -160,6 +224,13 @@ impl Options {
     #[must_use]
     pub fn limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    /// Sets [`Self::reopen_limits`].
+    #[must_use]
+    pub fn reopen_limits(mut self, limits: ReopenLimits) -> Self {
+        self.reopen_limits = limits;
         self
     }
 
