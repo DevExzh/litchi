@@ -15,6 +15,9 @@ pub struct Builder {
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
     /// Tables in the document
     pub(in crate::writer::core) tables: Vec<WritableTable>,
+    /// Tables placed in the paragraph flow: (paragraphs before the table,
+    /// table index).
+    pub(in crate::writer::core) flow_tables: Vec<(usize, usize)>,
     /// Header/footer paragraphs (`None` means the story is not set).
     /// Indices map to plcfHdd entries (following Apache POI `HeaderStories` indexing):
     /// 0..5: footnote/endnote separators (unused here)

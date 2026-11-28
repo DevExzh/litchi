@@ -283,3 +283,68 @@ fn tables_round_trip_through_both_output_paths() {
     assert_document(package.document().unwrap());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn flow_tables_keep_their_place_among_paragraphs() {
+    let mut writer = Builder::new();
+    writer.add_paragraph("Before").unwrap();
+    let table = writer.add_table_in_flow(1, 2).unwrap();
+    writer.set_table_cell_text(table, 0, 0, "Cell").unwrap();
+    writer.add_paragraph("After").unwrap();
+    let package = writer.build().unwrap();
+    let package = crate::Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
+    let document = package.document();
+    let kinds: Vec<_> = document
+        .body_blocks()
+        .unwrap()
+        .iter()
+        .map(|block| block.kind())
+        .collect();
+    assert_eq!(
+        &kinds[..3],
+        &[
+            crate::StoryBlockKind::Paragraph,
+            crate::StoryBlockKind::Table,
+            crate::StoryBlockKind::Paragraph,
+        ]
+    );
+    let texts: Vec<String> = document
+        .body_paragraphs()
+        .map(|text| text.unwrap().to_owned())
+        .filter(|text| !text.is_empty())
+        .collect();
+    assert_eq!(texts, ["Before", "After"]);
+}
+
+#[test]
+fn extended_character_formatting_round_trips() {
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![(
+                "text".to_string(),
+                CharacterFormatting {
+                    underline_style: Some(crate::parts::chp::UnderlineStyle::Double),
+                    highlight: Some(crate::parts::chp::HighlightColor::Yellow),
+                    east_asian_font: Some("MS Mincho".to_string()),
+                    language: Some(0x0409),
+                    spacing: Some(20),
+                    ..CharacterFormatting::default()
+                },
+            )],
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let package = writer.build().unwrap();
+    let package = crate::Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
+    let document = package.document();
+    let paragraph = document.body_paragraph(litchi_core::Position::new(0)).unwrap().unwrap();
+    let run = &paragraph.runs().unwrap()[0];
+    let chp = run.properties();
+    assert_eq!(chp.underline, crate::parts::chp::UnderlineStyle::Double);
+    assert_eq!(chp.highlight, Some(crate::parts::chp::HighlightColor::Yellow));
+    assert_eq!(chp.language_id, Some(0x0409));
+    assert_eq!(chp.char_spacing, Some(20));
+    let font = chp.font_index_fe.and_then(|index| document.font_name(index).unwrap());
+    assert_eq!(font, Some("MS Mincho"));
+}

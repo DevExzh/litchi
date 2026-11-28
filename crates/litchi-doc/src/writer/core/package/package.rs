@@ -306,7 +306,25 @@ impl Builder {
         let mut comment_actual_cps: Vec<(usize, u32)> = Vec::new();
         let mut reference_inject_idx: usize = 0;
 
-        for paragraph in &self.paragraphs {
+        let mut next_flow_table = 0usize;
+        for (paragraph_index, paragraph) in self.paragraphs.iter().enumerate() {
+            while let Some(&(anchor, table)) = self.flow_tables.get(next_flow_table)
+                && anchor <= paragraph_index
+            {
+                self.append_table_to_main_story(
+                    &self.tables[table],
+                    text_fc_start,
+                    &mut text_stream,
+                    &mut current_cp,
+                    &mut pieces,
+                    &mut chpx_entries,
+                    &mut papx_entries,
+                    &mut field_char_cps,
+                    &mut font_builder,
+                    revision_data.as_ref(),
+                )?;
+                next_flow_table += 1;
+            }
             let fc_para_start = text_fc_start + text_stream.text_len() as u32;
             let mut para_chars: u32 = 0;
             let mut last_run_index_for_para: Option<usize> = None;
@@ -441,6 +459,21 @@ impl Builder {
             current_cp += para_chars + 1;
         }
 
+        while let Some(&(_, table)) = self.flow_tables.get(next_flow_table) {
+            self.append_table_to_main_story(
+                &self.tables[table],
+                text_fc_start,
+                &mut text_stream,
+                &mut current_cp,
+                &mut pieces,
+                &mut chpx_entries,
+                &mut papx_entries,
+                &mut field_char_cps,
+                &mut font_builder,
+                revision_data.as_ref(),
+            )?;
+            next_flow_table += 1;
+        }
         self.append_tables_to_main_story(
             text_fc_start,
             &mut text_stream,

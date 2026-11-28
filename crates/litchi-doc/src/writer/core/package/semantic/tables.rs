@@ -20,7 +20,41 @@ impl Builder {
         font_builder: &mut FontTableBuilder,
         revision_data: Option<&RevisionWriterData>,
     ) -> Result<(), WriteError> {
-        for table in &self.tables {
+        for (index, table) in self.tables.iter().enumerate() {
+            if self.flow_tables.iter().any(|(_, flow)| *flow == index) {
+                continue;
+            }
+            self.append_table_to_main_story(
+                table,
+                text_fc_start,
+                text_stream,
+                current_cp,
+                pieces,
+                chpx_entries,
+                papx_entries,
+                field_char_cps,
+                font_builder,
+                revision_data,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Appends one table, followed by the paragraph that ends it.
+    pub(in crate::writer::core::package) fn append_table_to_main_story(
+        &self,
+        table: &crate::writer::core::model::WritableTable,
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        {
             let mut encountered_body_row = false;
             let mut vertical_merges = table
                 .rows

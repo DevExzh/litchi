@@ -23,6 +23,7 @@ impl Builder {
         Self {
             paragraphs: Vec::new(),
             tables: Vec::new(),
+            flow_tables: Vec::new(),
             header_even: None,
             header_odd: None,
             header_first: None,
@@ -862,6 +863,22 @@ impl Builder {
     ///
     /// The legacy writer currently emits one section spanning the document, so
     /// this revision applies to that complete section.
+    /// Adds a table with `rows` rows and `cols` columns at the current end
+    /// of the paragraph flow: after every paragraph added so far and before
+    /// every paragraph added later. Each such table is followed by an empty
+    /// paragraph that ends it.
+    ///
+    /// Returns the table index for the `set_table_*` methods.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::add_table`].
+    pub fn add_table_in_flow(&mut self, rows: usize, cols: usize) -> Result<usize, WriteError> {
+        let index = self.add_table(rows, cols)?;
+        self.flow_tables.push((self.paragraphs.len(), index));
+        Ok(index)
+    }
+
     pub fn set_section_formatting_revision(&mut self, revision: FormattingRevision) {
         self.section_formatting_revision = Some(revision);
     }
