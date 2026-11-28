@@ -136,10 +136,10 @@ fn test_odf_metadata_from_xml_dates() {
 </office:document-meta>"#;
 
     let meta = Metadata::from_xml(xml, XmlStreamLimits::default()).unwrap();
-    assert_eq!(meta.creation_date, Some("2024-01-15T10:30:00Z".to_string()));
+    assert_eq!(meta.creation_date, Some(timestamp("2024-01-15T10:30:00Z")));
     assert_eq!(
         meta.modification_date,
-        Some("2024-03-20T14:45:00Z".to_string())
+        Some(timestamp("2024-03-20T14:45:00Z"))
     );
 }
 
@@ -177,13 +177,13 @@ fn test_odf_metadata_from_xml_statistics() {
 
     let meta = Metadata::from_xml(xml, XmlStreamLimits::default()).unwrap();
     // The statistics parsing happens on Start event with attributes
-    assert_eq!(meta.statistics.page_count.as_deref(), Some("5"));
-    assert_eq!(meta.statistics.paragraph_count.as_deref(), Some("42"));
-    assert_eq!(meta.statistics.word_count.as_deref(), Some("350"));
-    assert_eq!(meta.statistics.character_count.as_deref(), Some("2100"));
-    assert_eq!(meta.statistics.table_count.as_deref(), Some("3"));
-    assert_eq!(meta.statistics.image_count.as_deref(), Some("2"));
-    assert_eq!(meta.statistics.object_count.as_deref(), Some("1"));
+    assert_eq!(meta.statistics.page_count, Some(5));
+    assert_eq!(meta.statistics.paragraph_count, Some(42));
+    assert_eq!(meta.statistics.word_count, Some(350));
+    assert_eq!(meta.statistics.character_count, Some(2100));
+    assert_eq!(meta.statistics.table_count, Some(3));
+    assert_eq!(meta.statistics.image_count, Some(2));
+    assert_eq!(meta.statistics.object_count, Some(1));
 }
 
 #[test]
@@ -234,14 +234,14 @@ fn test_odf_metadata_from_xml_full() {
     assert_eq!(meta.subject, Some("Testing".to_string()));
     assert_eq!(meta.creator, Some("Test Author".to_string()));
     assert_eq!(meta.language, Some("en".to_string()));
-    assert_eq!(meta.creation_date, Some("2024-01-01T00:00:00Z".to_string()));
+    assert_eq!(meta.creation_date, Some(timestamp("2024-01-01T00:00:00Z")));
     assert_eq!(
         meta.modification_date,
-        Some("2024-06-01T00:00:00Z".to_string())
+        Some(timestamp("2024-06-01T00:00:00Z"))
     );
     assert_eq!(meta.generator, Some("Test Generator".to_string()));
     assert_eq!(meta.keywords, vec!["test"]);
-    assert_eq!(meta.statistics.page_count.as_deref(), Some("10"));
+    assert_eq!(meta.statistics.page_count, Some(10));
 }
 
 #[test]
@@ -279,44 +279,46 @@ fn parses_namespaces_entities_and_complete_metadata_without_annotation_leakage()
     assert_eq!(metadata.creator.as_deref(), Some("Last Editor"));
     assert_eq!(metadata.initial_creator.as_deref(), Some("Original Author"));
     assert_eq!(metadata.printed_by.as_deref(), Some("Print Operator"));
+    assert_eq!(metadata.editing_cycles, Some(7));
     assert_eq!(
-        metadata.editing_cycles.as_deref(),
-        Some("0000000000000000000000007")
-    );
-    assert_eq!(
-        metadata.editing_duration.as_deref(),
+        metadata
+            .editing_duration
+            .as_ref()
+            .map(crate::datatype::DurationValue::as_str),
         Some("PT1H2M3.0000000001S")
     );
 
     let template = metadata.template.as_ref().unwrap();
     assert_eq!(template.href.as_deref(), Some("Templates/A&B.ott"));
     assert_eq!(template.title.as_deref(), Some("A & B"));
-    assert_eq!(template.actuate.as_deref(), Some("onRequest"));
+    assert_eq!(
+        template.actuate,
+        Some(crate::value::XLinkActuate::OnRequest)
+    );
+    assert_eq!(template.date, Some(timestamp("2024-01-02T03:04:05")));
     let auto_reload = metadata.auto_reload.as_ref().unwrap();
     assert_eq!(auto_reload.href.as_deref(), Some("next.fodt"));
-    assert_eq!(auto_reload.delay.as_deref(), Some("PT5M"));
+    assert_eq!(
+        auto_reload
+            .delay
+            .as_ref()
+            .map(crate::datatype::DurationValue::as_str),
+        Some("PT5M")
+    );
+    assert_eq!(auto_reload.show, Some(crate::value::XLinkShow::Replace));
     let hyperlink = metadata.hyperlink_behaviour.as_ref().unwrap();
     assert_eq!(hyperlink.target_frame_name.as_deref(), Some("_blank"));
-    assert_eq!(hyperlink.show.as_deref(), Some("new"));
+    assert_eq!(hyperlink.show, Some(crate::value::XLinkShow::New));
 
-    assert_eq!(
-        metadata.statistics.page_count.as_deref(),
-        Some("184467440737095516160")
-    );
-    assert_eq!(metadata.statistics.draw_count.as_deref(), Some("2"));
-    assert_eq!(metadata.statistics.ole_object_count.as_deref(), Some("4"));
-    assert_eq!(metadata.statistics.frame_count.as_deref(), Some("9"));
-    assert_eq!(metadata.statistics.sentence_count.as_deref(), Some("10"));
-    assert_eq!(metadata.statistics.syllable_count.as_deref(), Some("11"));
-    assert_eq!(
-        metadata
-            .statistics
-            .non_whitespace_character_count
-            .as_deref(),
-        Some("12")
-    );
-    assert_eq!(metadata.statistics.row_count.as_deref(), Some("13"));
-    assert_eq!(metadata.statistics.cell_count.as_deref(), Some("14"));
+    assert_eq!(metadata.statistics.page_count, Some(u64::MAX));
+    assert_eq!(metadata.statistics.draw_count, Some(2));
+    assert_eq!(metadata.statistics.ole_object_count, Some(4));
+    assert_eq!(metadata.statistics.frame_count, Some(9));
+    assert_eq!(metadata.statistics.sentence_count, Some(10));
+    assert_eq!(metadata.statistics.syllable_count, Some(11));
+    assert_eq!(metadata.statistics.non_whitespace_character_count, Some(12));
+    assert_eq!(metadata.statistics.row_count, Some(13));
+    assert_eq!(metadata.statistics.cell_count, Some(14));
 
     assert_eq!(metadata.user_defined.len(), 2);
     assert_eq!(
@@ -338,10 +340,7 @@ fn parses_namespaces_entities_and_complete_metadata_without_annotation_leakage()
     assert_eq!(common.author.as_deref(), Some("Original Author"));
     assert_eq!(common.last_modified_by.as_deref(), Some("Last Editor"));
     assert_eq!(common.template.as_deref(), Some("Templates/A&B.ott"));
-    assert_eq!(
-        common.revision.as_deref(),
-        Some("0000000000000000000000007")
-    );
+    assert_eq!(common.revision.as_deref(), Some("7"));
     assert_eq!(common.page_count, None);
     assert!(common.last_printed.is_some());
 }
@@ -373,27 +372,26 @@ fn test_document_statistics_default() {
 }
 
 #[test]
-fn test_parse_date_iso8601() {
-    let date = Metadata::parse_date(Some("2024-03-15T14:30:00Z".to_string()));
-    assert!(date.is_some());
-}
-
-#[test]
-fn test_parse_date_rfc3339() {
-    let date = Metadata::parse_date(Some("2024-03-15T00:00:00+00:00".to_string()));
-    assert!(date.is_some());
-}
-
-#[test]
-fn test_parse_date_none() {
-    let date = Metadata::parse_date(None);
-    assert!(date.is_none());
-}
-
-#[test]
-fn test_parse_date_invalid() {
-    let date = Metadata::parse_date(Some("not-a-date".to_string()));
-    assert!(date.is_none());
+fn malformed_dates_and_counts_are_read_as_absent() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+  xmlns:xlink="http://www.w3.org/1999/xlink">
+  <office:meta>
+    <meta:creation-date>not-a-date</meta:creation-date>
+    <meta:editing-cycles>many</meta:editing-cycles>
+    <meta:editing-duration>soon</meta:editing-duration>
+    <meta:auto-reload xlink:href="next.odt" xlink:show="sideways" xlink:actuate="later"/>
+  </office:meta>
+</office:document-meta>"#;
+    let metadata = Metadata::from_xml(xml, XmlStreamLimits::default()).unwrap();
+    assert!(metadata.creation_date.is_none());
+    assert!(metadata.editing_cycles.is_none());
+    assert!(metadata.editing_duration.is_none());
+    let auto_reload = metadata.auto_reload.unwrap();
+    assert_eq!(auto_reload.href.as_deref(), Some("next.odt"));
+    assert!(auto_reload.show.is_none());
+    assert!(auto_reload.actuate.is_none());
 }
 
 #[test]
@@ -413,13 +411,13 @@ fn test_into_metadata_with_data() {
         subject: Some("Subject".to_string()),
         keywords: vec!["a".to_string(), "b".to_string()],
         description: Some("Desc".to_string()),
-        creation_date: Some("2024-01-01T00:00:00Z".to_string()),
-        modification_date: Some("2024-06-01T00:00:00Z".to_string()),
+        creation_date: Some(timestamp("2024-01-01T00:00:00Z")),
+        modification_date: Some(timestamp("2024-06-01T00:00:00Z")),
         generator: Some("App".to_string()),
         statistics: DocumentStatistics {
-            page_count: Some("5".to_string()),
-            word_count: Some("100".to_string()),
-            character_count: Some("500".to_string()),
+            page_count: Some(5),
+            word_count: Some(100),
+            character_count: Some(500),
             ..Default::default()
         },
         ..Default::default()
@@ -528,4 +526,8 @@ fn metadata_patch_admits_output_before_cloning_values() {
         litchi_core::Error::ResourceLimit(limit)
             if limit.resource == litchi_core::Resource::OutputBytes
     ));
+}
+
+fn timestamp(text: &str) -> litchi_core::metadata::Timestamp {
+    crate::value::parse_date_time(text).expect("test timestamp")
 }

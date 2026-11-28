@@ -19,7 +19,7 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use super::kept::Kept;
-use super::properties::{ParagraphPropertyUpdate, TextPropertyUpdate, check_length};
+use super::properties::{ParagraphPropertyUpdate, TextPropertyUpdate, check_length_text};
 use super::xml::{self, Ns, Prefixes};
 use super::{Attribute, AutomaticInsert, Body, Kind, Node, NodeId, Style};
 use crate::Document;
@@ -64,7 +64,7 @@ impl Location {
 }
 
 /// A node an insertion creates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum NewNode {
     /// A paragraph (`text:p`) with plain text and an optional style.
@@ -1163,7 +1163,7 @@ fn validate_attribute(body: Body<'_>, attribute: Attribute, value: Option<&str>)
         },
         Attribute::Width | Attribute::Height | Attribute::X | Attribute::Y => {
             let value = value.ok_or_else(required)?;
-            check_length(
+            check_length_text(
                 value,
                 "frame geometry",
                 matches!(attribute, Attribute::X | Attribute::Y),

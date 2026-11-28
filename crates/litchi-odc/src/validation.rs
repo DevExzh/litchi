@@ -205,14 +205,8 @@ pub(crate) fn validate_range_list_with_limits(
 fn validate_definition_scalars(definition: &Definition, max_bytes: usize) -> Result<()> {
     for value in [
         definition.style_name.as_deref(),
-        definition.width.as_deref(),
-        definition.height.as_deref(),
         definition.plot_area.cell_range_address.as_deref(),
         definition.plot_area.style_name.as_deref(),
-        definition.plot_area.x.as_deref(),
-        definition.plot_area.y.as_deref(),
-        definition.plot_area.width.as_deref(),
-        definition.plot_area.height.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -227,8 +221,6 @@ fn validate_definition_scalars(definition: &Definition, max_bytes: usize) -> Res
             Some(text.text.as_str()),
             text.cell_range.as_deref(),
             text.style_name.as_deref(),
-            text.x.as_deref(),
-            text.y.as_deref(),
         ]
         .into_iter()
         .flatten()
@@ -237,16 +229,9 @@ fn validate_definition_scalars(definition: &Definition, max_bytes: usize) -> Res
         }
     }
     if let Some(legend) = &definition.legend {
-        for value in [
-            legend.style_name.as_deref(),
-            legend.title.as_deref(),
-            legend.x.as_deref(),
-            legend.y.as_deref(),
-            legend.expansion.as_deref(),
-            legend.expansion_aspect_ratio.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
+        for value in [legend.style_name.as_deref(), legend.title.as_deref()]
+            .into_iter()
+            .flatten()
         {
             validate_scalar_bytes(value, max_bytes)?;
         }

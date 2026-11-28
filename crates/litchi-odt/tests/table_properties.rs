@@ -20,6 +20,20 @@ fn complete_round_trip_and_lossless_mutation() {
     let set = table::parse(&xml).unwrap();
     let style = set.get("Table").unwrap();
     let p = style.properties.as_ref().unwrap();
+    assert!((p.width.as_ref().unwrap().value() - 6.5).abs() < f64::EPSILON);
+    assert_eq!(
+        p.width.as_ref().unwrap().unit(),
+        litchi_odf_common::value::LengthUnit::Centimeter
+    );
+    assert!((p.relative_width.as_ref().unwrap().value() - 80.0).abs() < f64::EPSILON);
+    assert!(
+        (match p.margin_left.as_ref().unwrap() {
+            table::Measure::Length(length) => length.value(),
+            table::Measure::Percent(_) => panic!("expected a physical length"),
+        } + 1.0)
+            .abs()
+            < f64::EPSILON
+    );
     assert_eq!(p.align, Some(table::Alignment::Margins));
     assert_eq!(p.page_number, Some(table::PageNumber::Number(4)));
     assert_eq!(p.writing_mode, Some(table::WritingMode::RlTb));

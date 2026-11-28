@@ -12,8 +12,12 @@ pub enum Part {
     FlatDocument,
 }
 
+use crate::value::{AnchorType, Length};
+
 /// Drawing-frame context for an image or embedded-object occurrence.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Malformed or out-of-vocabulary attribute values are read as absent.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     /// The optional `draw:name` value.
     pub name: Option<String>,
@@ -24,15 +28,15 @@ pub struct Frame {
     /// Prose alternative description from a direct `svg:desc` child.
     pub description: Option<String>,
     /// The optional `text:anchor-type` value.
-    pub anchor_type: Option<String>,
+    pub anchor_type: Option<AnchorType>,
     /// The optional `svg:x` value.
-    pub x: Option<String>,
+    pub x: Option<Length>,
     /// The optional `svg:y` value.
-    pub y: Option<String>,
+    pub y: Option<Length>,
     /// The optional `svg:width` value.
-    pub width: Option<String>,
+    pub width: Option<Length>,
     /// The optional `svg:height` value.
-    pub height: Option<String>,
+    pub height: Option<Length>,
     /// Cell address anchoring the frame's bottom-right corner
     /// (`table:end-cell-address`, spreadsheets only).
     pub end_cell_address: Option<String>,

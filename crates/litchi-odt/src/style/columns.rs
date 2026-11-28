@@ -7,6 +7,7 @@ use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::str::FromStr;
 
 const STYLE_NS: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:style:1.0";
@@ -18,23 +19,68 @@ const MAX_VALUE_BYTES: usize = 4_096;
 const MAX_AGGREGATE_BYTES: usize = 16 * 1_048_576;
 pub const MAX_COLUMNS: usize = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Length(String);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthUnit {
+    Cm,
+    Mm,
+    In,
+    Pt,
+    Pc,
+    Px,
+}
+
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Cm => "cm",
+            Self::Mm => "mm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Px => "px",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialOrd)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits() && self.unit == other.unit
+    }
+}
+impl Eq for Length {}
+impl Hash for Length {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.to_bits().hash(state);
+        self.unit.hash(state);
+    }
+}
 
 impl Length {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        validate_length(&value)?;
-        Ok(Self(value))
+        let (value, unit) = parse_length(&value)?;
+        Ok(Self { value, unit })
     }
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn value(self) -> f64 {
+        self.value
+    }
+    pub fn unit(self) -> LengthUnit {
+        self.unit
+    }
+    pub fn as_str(&self) -> String {
+        self.to_string()
     }
 }
 
 impl fmt::Display for Length {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{}{}", self.value, self.unit.suffix())
     }
 }
 
@@ -80,7 +126,7 @@ impl Column {
         .into_iter()
         .flatten()
         {
-            validate_length(value.as_str())?;
+            validate_length(&value.as_str())?;
         }
         Ok(())
     }
@@ -144,7 +190,7 @@ impl Separator {
         }
     }
     pub fn validate(&self) -> Result<()> {
-        validate_length(self.width.as_str())?;
+        validate_length(&self.width.as_str())?;
         if self.height_percent.is_some_and(|value| value > 100) {
             return invalid("style:column-sep height exceeds 100%");
         }
@@ -205,7 +251,7 @@ impl Columns {
             return invalid("style:columns exceeds 64 explicit columns");
         }
         if let Some(gap) = &self.column_gap {
-            validate_length(gap.as_str())?;
+            validate_length(&gap.as_str())?;
         }
         if let Some(separator) = &self.separator {
             separator.validate()?;
@@ -219,7 +265,7 @@ impl Columns {
         );
         attr(&mut xml, "fo:column-count", &self.column_count.to_string());
         if let Some(gap) = &self.column_gap {
-            attr(&mut xml, "fo:column-gap", gap.as_str());
+            attr(&mut xml, "fo:column-gap", &gap.as_str());
         }
         xml.push('>');
         if let Some(separator) = &self.separator {
@@ -240,22 +286,22 @@ impl Columns {
             if let Some(alignment) = separator.vertical_alignment {
                 attr(&mut xml, "style:vertical-align", alignment.as_str());
             }
-            attr(&mut xml, "style:width", separator.width.as_str());
+            attr(&mut xml, "style:width", &separator.width.as_str());
             xml.push_str("/>");
         }
         for column in &self.columns {
             xml.push_str("<style:column");
             if let Some(value) = &column.end_indent {
-                attr(&mut xml, "fo:end-indent", value.as_str());
+                attr(&mut xml, "fo:end-indent", &value.as_str());
             }
             if let Some(value) = &column.space_after {
-                attr(&mut xml, "fo:space-after", value.as_str());
+                attr(&mut xml, "fo:space-after", &value.as_str());
             }
             if let Some(value) = &column.space_before {
-                attr(&mut xml, "fo:space-before", value.as_str());
+                attr(&mut xml, "fo:space-before", &value.as_str());
             }
             if let Some(value) = &column.start_indent {
-                attr(&mut xml, "fo:start-indent", value.as_str());
+                attr(&mut xml, "fo:start-indent", &value.as_str());
             }
             attr(
                 &mut xml,
@@ -713,6 +759,30 @@ fn validate_length(value: &str) -> Result<()> {
         return invalid(format!("invalid ODF length '{value}'"));
     }
     Ok(())
+}
+
+fn parse_length(value: &str) -> Result<(f64, LengthUnit)> {
+    validate_length(value)?;
+    let (suffix, unit) = [
+        ("cm", LengthUnit::Cm),
+        ("mm", LengthUnit::Mm),
+        ("in", LengthUnit::In),
+        ("pt", LengthUnit::Pt),
+        ("pc", LengthUnit::Pc),
+        ("px", LengthUnit::Px),
+    ]
+    .into_iter()
+    .find(|(suffix, _)| value.ends_with(suffix))
+    .ok_or_else(|| make_error("invalid ODF length"))?;
+    let number = value
+        .strip_suffix(suffix)
+        .ok_or_else(|| make_error("invalid ODF length"))?
+        .parse::<f64>()
+        .map_err(|_| make_error("invalid ODF length"))?;
+    if !number.is_finite() {
+        return invalid("invalid ODF length");
+    }
+    Ok((number, unit))
 }
 fn validate_name(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_VALUE_BYTES || value.chars().any(char::is_control) {

@@ -13482,11 +13482,20 @@ fn frame(
         xml_id: attribute(reader, element, XML, b"id")?,
         title: None,
         description: None,
-        anchor_type: attribute(reader, element, TEXT, b"anchor-type")?,
-        x: attribute(reader, element, SVG, b"x")?,
-        y: attribute(reader, element, SVG, b"y")?,
-        width: attribute(reader, element, SVG, b"width")?,
-        height: attribute(reader, element, SVG, b"height")?,
+        anchor_type: attribute(reader, element, TEXT, b"anchor-type")?
+            .and_then(|anchor| litchi_odf_common::value::AnchorType::parse(&anchor)),
+        x: attribute(reader, element, SVG, b"x")?
+            .as_deref()
+            .and_then(litchi_odf_common::value::length_or_none),
+        y: attribute(reader, element, SVG, b"y")?
+            .as_deref()
+            .and_then(litchi_odf_common::value::length_or_none),
+        width: attribute(reader, element, SVG, b"width")?
+            .as_deref()
+            .and_then(litchi_odf_common::value::length_or_none),
+        height: attribute(reader, element, SVG, b"height")?
+            .as_deref()
+            .and_then(litchi_odf_common::value::length_or_none),
         end_cell_address: None,
         page_name,
         sheet_name: None,

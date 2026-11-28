@@ -6,7 +6,9 @@ use crate::{
     SeriesSpec, StyleElement, Text,
 };
 use litchi_core::{Error, Result};
+use litchi_odf_common::chart::authoring::LegendExpansion;
 use litchi_odf_common::chart::{Element, Kind};
+use litchi_odf_common::value::Length;
 
 const CHART: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -18,8 +20,8 @@ pub(crate) fn definition(chart: &crate::Chart) -> Result<Definition> {
     let root = chart.chart();
     let mut value = Definition::new(root.chart_class()?);
     value.style_name = attribute(root, CHART, "style-name");
-    value.width = attribute(root, SVG, "width");
-    value.height = attribute(root, SVG, "height");
+    value.width = length(root, "width");
+    value.height = length(root, "height");
     value.title = child(root, Kind::Title).map(text);
     value.subtitle = child(root, Kind::Subtitle).map(text);
     value.footer = child(root, Kind::Footer).map(text);
@@ -51,8 +53,8 @@ fn text(element: &Element) -> Text {
         text: element.all_text(),
         cell_range: attribute(element, TABLE, "cell-range"),
         style_name: attribute(element, CHART, "style-name"),
-        x: attribute(element, SVG, "x"),
-        y: attribute(element, SVG, "y"),
+        x: length(element, "x"),
+        y: length(element, "y"),
         ..Text::default()
     }
 }
@@ -67,10 +69,13 @@ fn legend(value: litchi_odf_common::chart::Legend<'_>) -> Result<LegendSpec> {
             .iter()
             .find(|child| child.local_name() == "p")
             .map(Element::all_text),
-        x: attribute(element, SVG, "x"),
-        y: attribute(element, SVG, "y"),
-        expansion: attribute(element, STYLE, "legend-expansion"),
-        expansion_aspect_ratio: attribute(element, STYLE, "legend-expansion-aspect-ratio"),
+        x: length(element, "x"),
+        y: length(element, "y"),
+        expansion: attribute(element, STYLE, "legend-expansion")
+            .and_then(|expansion| LegendExpansion::parse(&expansion)),
+        expansion_aspect_ratio: attribute(element, STYLE, "legend-expansion-aspect-ratio")
+            .and_then(|ratio| ratio.parse().ok())
+            .filter(|ratio: &f64| ratio.is_finite()),
         ..LegendSpec::default()
     })
 }
@@ -84,10 +89,10 @@ fn plot_area(value: litchi_odf_common::chart::PlotArea<'_>) -> Result<crate::Plo
             .map(|_| value.data_source_labels())
             .transpose()?,
         style_name: attribute(element, CHART, "style-name"),
-        x: attribute(element, SVG, "x"),
-        y: attribute(element, SVG, "y"),
-        width: attribute(element, SVG, "width"),
-        height: attribute(element, SVG, "height"),
+        x: length(element, "x"),
+        y: length(element, "y"),
+        width: length(element, "width"),
+        height: length(element, "height"),
         ..crate::PlotAreaSpec::default()
     };
     plot.axes = value.axes().map(axis).collect::<Result<Vec<_>>>()?;
@@ -169,8 +174,8 @@ fn data_label(element: &Element) -> DataLabelSpec {
     DataLabelSpec {
         text: (!text.is_empty()).then_some(text),
         style_name: attribute(element, CHART, "style-name"),
-        x: attribute(element, SVG, "x"),
-        y: attribute(element, SVG, "y"),
+        x: length(element, "x"),
+        y: length(element, "y"),
         ..DataLabelSpec::default()
     }
 }
@@ -182,8 +187,8 @@ fn regression(element: &Element) -> RegressionSpec {
             display_equation: boolean(equation, "display-equation"),
             display_r_square: boolean(equation, "display-r-square"),
             style_name: attribute(equation, CHART, "style-name"),
-            x: attribute(equation, SVG, "x"),
-            y: attribute(equation, SVG, "y"),
+            x: length(equation, "x"),
+            y: length(equation, "y"),
             ..EquationSpec::default()
         }),
         ..RegressionSpec::default()
@@ -308,6 +313,13 @@ fn child(element: &Element, kind: Kind) -> Option<&Element> {
 
 fn attribute(element: &Element, namespace: &str, local: &str) -> Option<String> {
     element.attribute(Some(namespace), local).map(str::to_owned)
+}
+
+/// An `svg:` length attribute; a malformed value is read as absent.
+fn length(element: &Element, local: &str) -> Option<Length> {
+    element
+        .attribute(Some(SVG), local)
+        .and_then(litchi_odf_common::value::length_or_none)
 }
 
 fn required_attribute(element: &Element, namespace: &str, local: &str) -> Result<String> {

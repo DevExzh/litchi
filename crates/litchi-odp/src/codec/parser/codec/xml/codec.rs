@@ -15,6 +15,15 @@ use litchi_odf_common::leniency::{ContentDefect, DefectLocation, ToleranceReport
 use quick_xml::name::ResolveResult;
 use std::io::{BufRead, Write};
 
+fn preserve_wire(value: &str) -> Result<Box<str>> {
+    if value.is_empty() || value.len() > 4096 || value.chars().any(char::is_control) {
+        return Err(Error::InvalidFormat(
+            "ODP wire value exceeds its lexical limit".into(),
+        ));
+    }
+    Ok(value.into())
+}
+
 impl Parser {
     pub(super) fn parse_animation_node<R: BufRead>(
         reader: &mut NsReader<R>,
@@ -461,13 +470,17 @@ impl Parser {
         let mut attributes = ElementAttrs::new(element);
         let event_name =
             attributes.required(reader, SCRIPT_NAMESPACE, b"event-name", "script:event-name")?;
-        let action = Action::parse(&attributes.required(
+        let action_value = attributes.required(
             reader,
             PRESENTATION_NAMESPACE,
             b"action",
             "presentation:action",
-        )?)?;
+        )?;
+        let action = Action::parse(&action_value).unwrap_or(Action::None);
         let mut listener = EventListener::new(event_name, action)?;
+        if Action::parse(&action_value).is_err() {
+            listener.action_unknown = Some(preserve_wire(&action_value)?);
+        }
         listener.effect = attributes
             .get(reader, PRESENTATION_NAMESPACE, b"effect")?
             .map(Effect::new)
@@ -476,10 +489,12 @@ impl Parser {
             .get(reader, PRESENTATION_NAMESPACE, b"direction")?
             .map(EffectDirection::new)
             .transpose()?;
-        listener.speed = attributes
-            .get(reader, PRESENTATION_NAMESPACE, b"speed")?
-            .map(|value| Speed::parse(&value))
-            .transpose()?;
+        if let Some(value) = attributes.get(reader, PRESENTATION_NAMESPACE, b"speed")? {
+            match Speed::parse(&value) {
+                Ok(parsed) => listener.speed = Some(parsed),
+                Err(_) => listener.speed_unknown = Some(preserve_wire(&value)?),
+            }
+        }
         listener.start_scale = attributes.get(reader, PRESENTATION_NAMESPACE, b"start-scale")?;
         listener.href = attributes.get(reader, XLINK_NAMESPACE, b"href")?;
         let link_type = attributes.get(reader, XLINK_NAMESPACE, b"type")?;

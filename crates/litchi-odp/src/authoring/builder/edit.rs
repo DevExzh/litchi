@@ -82,7 +82,11 @@ mod tests {
             .set_transition_type(Some(Type::Automatic))
             .set_style(Some(Style::new("fade-from-left").unwrap()))
             .set_speed(Some(Speed::Fast));
-        transition.set_duration(Some("PT2S")).unwrap();
+        transition
+            .set_duration(Some(
+                litchi_odf_common::datatype::Duration::decode_exact("PT2S").unwrap(),
+            ))
+            .unwrap();
 
         builder
             .set_slide_transition(0, Some(transition.clone()))
