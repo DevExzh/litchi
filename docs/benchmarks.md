@@ -79,6 +79,11 @@ indexed counter and verifies the final slide inventory once per affected slide.
 On the pinned CPU-0 run, 100 operations fell from 63.7 ms to 21.1 ms and 1,000
 operations fell from 3.19 s to 862 ms. The n=1000 case was not run because the
 generated document exceeded its semantic limit.
+
+DOC paragraph replacements use the same native edit and now apply deferred
+text changes in descending paragraph order. The paired run moved from 19.2 ms
+to 17.6 ms at n=100 and from 1.135 s to 1.095 s at n=1000, with 100 property
+sets in each case. The remaining cost is native piece-table publication.
 The DOC n=1000 structural case was also refused by its operation limit. These
 refusals are reported by the benchmark runner instead of being timed as
 successful operations.
