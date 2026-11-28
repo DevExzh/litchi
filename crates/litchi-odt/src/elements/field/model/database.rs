@@ -59,7 +59,7 @@ pub struct DatabaseSource {
 
 /// Canonical, bounded XML Schema `nonNegativeInteger` without arithmetic semantics.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NonNegativeInteger(String);
+pub struct NonNegativeInteger(Box<str>);
 
 impl NonNegativeInteger {
     pub fn new(lexical: &str) -> Result<Self> {
@@ -86,7 +86,7 @@ impl NonNegativeInteger {
         }
         let canonical = digits.trim_start_matches('0');
         Ok(Self(
-            if canonical.is_empty() { "0" } else { canonical }.to_string(),
+            if canonical.is_empty() { "0" } else { canonical }.into(),
         ))
     }
 

@@ -34,7 +34,7 @@ pub struct Duration;
 /// without a reference date. This type retains every component and its exact
 /// lexical representation, including arbitrary-width integers and fractional
 /// seconds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DurationValue {
     pub(super) lexical: String,
     pub(super) negative: bool,
