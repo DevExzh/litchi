@@ -1,15 +1,12 @@
-//! Writes the neutral model as a PPTX package.
+//! Writes the authoring model as a PPTX package.
 //!
-//! The PresentationML parts are serialized here and assembled into an OPC
-//! package with `litchi-opc`; the result is reopened by `litchi-pptx`, which
-//! validates the part graph. `litchi-pptx`'s authoring builder covers only
-//! text boxes and simple shapes, so the shape trees, masters, layouts and
-//! themes are written directly.
+//! Every part is serialized in schema order and assembled into an OPC
+//! package with `litchi-opc`; the package is then reopened, which validates
+//! the part graph.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use litchi_core::FileFormat;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
 
@@ -19,19 +16,15 @@ use super::model::{
     Numbering, ParaProps, Paragraph, PathCommand, PlaceholderKind, Run, RunProps, SchemeSlot,
     Shape, ShapeKind, Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
-use super::xml::escape;
-use crate::error::{Error, Result};
-use crate::report::{Category, ImageKind, Location, Reason, Recorder};
+use super::tree::escape;
+use crate::{Error, Result};
 
 const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main""#;
 const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const FIRST_MASTER_ID: u64 = 2_147_483_648;
 
 fn write_error(message: impl Into<String>) -> Error {
-    Error::write(
-        FileFormat::Pptx,
-        litchi_pptx::Error::Invalid(message.into()),
-    )
+    Error::Invalid(message.into())
 }
 
 fn uri(name: &str) -> Result<PackURI> {
@@ -71,10 +64,19 @@ impl PartDraft {
 }
 
 /// Writes `deck` as a PPTX package.
-pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_pptx::Package> {
+///
+/// Pictures whose [`PictureFormat`](super::PictureFormat) a PPTX package
+/// cannot hold are left out with the shapes showing them; convert them
+/// beforehand. Document properties are not written: set them with
+/// [`Package::edit_metadata`](crate::Package::edit_metadata).
+///
+/// # Errors
+///
+/// Returns an error when the assembled package cannot be serialized or
+/// reopened.
+pub fn write(deck: &Deck) -> Result<crate::Package> {
     let mut writer = Writer {
         deck,
-        recorder,
         media: HashMap::new(),
         media_parts: Vec::new(),
         next_media: 1,
@@ -107,64 +109,18 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
-    let package = litchi_pptx::Package::from_bytes(&bytes)
-        .map_err(|error| Error::write(FileFormat::Pptx, error))?;
-    let Some(metadata) = &deck.metadata else {
-        return Ok(package);
-    };
-    let apply = |metadata: litchi_core::Metadata| -> Option<litchi_pptx::Package> {
-        let mut edit = package.edit_metadata().ok()?;
-        edit.set(metadata);
-        edit.commit().ok().map(|commit| commit.into_package())
-    };
-    if let Some(done) = apply(metadata.clone()) {
-        return Ok(done);
-    }
-    // The OOXML core and extended properties hold fewer fields than the OLE
-    // property sets; keep the core ones.
-    let core = litchi_core::Metadata {
-        title: metadata.title.clone(),
-        subject: metadata.subject.clone(),
-        author: metadata.author.clone(),
-        keywords: metadata.keywords.clone(),
-        description: metadata.description.clone(),
-        last_modified_by: metadata.last_modified_by.clone(),
-        revision: metadata.revision.clone(),
-        created: metadata.created,
-        modified: metadata.modified,
-        category: metadata.category.clone(),
-        ..litchi_core::Metadata::default()
-    };
-    match apply(core) {
-        Some(done) => {
-            writer.recorder.degraded(
-                Category::Metadata,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            Ok(done)
-        },
-        None => {
-            writer.recorder.dropped(
-                Category::Metadata,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            Ok(package)
-        },
-    }
+    crate::Package::from_bytes(&bytes)
 }
 
-struct Writer<'d, 'r, 'o> {
+struct Writer<'d> {
     deck: &'d Deck,
-    recorder: &'r mut Recorder<'o>,
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, &'static str, Vec<u8>)>,
     next_media: usize,
 }
 
-impl Writer<'_, '_, '_> {
+impl Writer<'_> {
     fn parts(&mut self) -> Result<Vec<PartDraft>> {
         let deck = self.deck;
         let mut parts = Vec::new();
@@ -213,11 +169,7 @@ impl Writer<'_, '_, '_> {
                     format!("../slideMasters/slideMaster{number}.xml"),
                     false,
                 );
-                let tree = self.tree(
-                    &layout.shapes,
-                    &mut part,
-                    Location::Layout { index: names.len() },
-                )?;
+                let tree = self.tree(&layout.shapes, &mut part)?;
                 let background = self.background(layout.background.as_ref(), &mut part)?;
                 part.body = format!(
                     "{DECL}<p:sldLayout {NS} type=\"{}\" preserve=\"1\"><p:cSld name=\"{}\">{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
@@ -240,7 +192,7 @@ impl Writer<'_, '_, '_> {
                 parts.push(part);
             }
             master_part.relate(rt::THEME, format!("../theme/theme{number}.xml"), false);
-            let tree = self.tree(&master.shapes, &mut master_part, Location::Master { index })?;
+            let tree = self.tree(&master.shapes, &mut master_part)?;
             let background = match self.background(master.background.as_ref(), &mut master_part)? {
                 text if text.is_empty() => {
                     "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>"
@@ -327,7 +279,7 @@ impl Writer<'_, '_, '_> {
                 ),
                 false,
             );
-            let tree = self.tree(&slide.shapes, &mut part, Location::Slide { slide: index })?;
+            let tree = self.tree(&slide.shapes, &mut part)?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
             let transition = slide.transition.map(transition_xml).unwrap_or_default();
             if let Some(notes) = &slide.notes {
@@ -471,21 +423,6 @@ impl Writer<'_, '_, '_> {
         )
         .into_bytes();
         parts.insert(0, presentation);
-        if deck.width < 914_400
-            || deck.height < 914_400
-            || deck.width > 51_206_400
-            || deck.height > 51_206_400
-        {
-            self.recorder.degraded(
-                Category::SlideSize,
-                Location::Document,
-                Reason::ExceedsTargetLimit {
-                    limit: crate::report::TargetLimit::NumericRange,
-                    value: u64::try_from(deck.width.max(deck.height)).unwrap_or(0),
-                    maximum: 51_206_400,
-                },
-            )?;
-        }
         Ok(parts)
     }
 
@@ -500,59 +437,37 @@ impl Writer<'_, '_, '_> {
         Ok(format!("<p:bg><p:bgPr>{xml}<a:effectLst/></p:bgPr></p:bg>"))
     }
 
-    fn tree(
-        &mut self,
-        shapes: &[Shape],
-        part: &mut PartDraft,
-        location: Location,
-    ) -> Result<String> {
+    fn tree(&mut self, shapes: &[Shape], part: &mut PartDraft) -> Result<String> {
         let mut xml = String::new();
         let mut ids = IdAllocator::default();
         for shape in shapes {
-            self.shape(shape, part, location, &mut ids, &mut xml)?;
+            self.shape(shape, part, &mut ids, &mut xml)?;
         }
         Ok(xml)
     }
 
-    fn media(&mut self, image: usize, location: Location) -> Result<Option<String>> {
+    fn media(&mut self, image: usize) -> Option<String> {
         if let Some(known) = self.media.get(&image) {
-            return Ok(known.clone());
+            return known.clone();
         }
-        let Some(Image { bytes, kind }) = self.deck.images.get(image) else {
-            return Ok(None);
-        };
-        let prepared =
-            crate::shared::image::prepare(bytes, *kind, FileFormat::Pptx, location, self.recorder)?;
-        let name = prepared.map(|picture| {
-            let (extension, content_type) = match picture.kind {
-                ImageKind::Png => ("png", ct::PNG),
-                ImageKind::Jpeg => ("jpeg", ct::JPEG),
-                ImageKind::Gif => ("gif", ct::GIF),
-                ImageKind::Bmp => ("bmp", ct::BMP),
-                ImageKind::Tiff => ("tiff", ct::TIFF),
-                ImageKind::Emf => ("emf", ct::X_EMF),
-                ImageKind::Wmf => ("wmf", ct::X_WMF),
-                ImageKind::Svg => ("svg", "image/svg+xml"),
-                _ => ("bin", "application/octet-stream"),
-            };
-            let name = format!("/ppt/media/image{}.{extension}", self.next_media);
-            self.next_media += 1;
-            self.media_parts
-                .push((name.clone(), content_type, picture.bytes.into_owned()));
-            name
-        });
+        let Image { bytes, kind } = self.deck.images.get(image)?;
+        let name = kind
+            .part()
+            .filter(|_| !bytes.is_empty())
+            .map(|(extension, content_type)| {
+                let name = format!("/ppt/media/image{}.{extension}", self.next_media);
+                self.next_media += 1;
+                self.media_parts
+                    .push((name.clone(), content_type, bytes.clone()));
+                name
+            });
         self.media.insert(image, name.clone());
-        Ok(name)
+        name
     }
 
-    fn image_rel(
-        &mut self,
-        image: usize,
-        part: &mut PartDraft,
-        location: Location,
-    ) -> Result<Option<String>> {
+    fn image_rel(&mut self, image: usize, part: &mut PartDraft) -> Result<Option<String>> {
         Ok(self
-            .media(image, location)?
+            .media(image)
             .map(|name| part.relate(rt::IMAGE, format!("../media/{}", file_name(&name)), false)))
     }
 
@@ -561,7 +476,6 @@ impl Writer<'_, '_, '_> {
         &mut self,
         shape: &Shape,
         part: &mut PartDraft,
-        location: Location,
         ids: &mut IdAllocator,
         xml: &mut String,
     ) -> Result<()> {
@@ -603,15 +517,9 @@ impl Writer<'_, '_, '_> {
                     xml,
                     "<p:cxnSp><p:nvCxnSpPr>{c_nv_pr}<p:cNvCxnSpPr/>{nv_pr}</p:nvCxnSpPr>{sp_pr}</p:cxnSp>"
                 );
-                if let Some(body) = &shape.text
-                    && !body.is_empty()
-                {
-                    self.recorder
-                        .dropped(Category::Text, location, Reason::NotRepresentable)?;
-                }
             },
             ShapeKind::Picture { image, crop } => {
-                let Some(rel) = self.image_rel(image.0, part, location)? else {
+                let Some(rel) = self.image_rel(image.0, part)? else {
                     return Ok(());
                 };
                 let src = if *crop == super::model::Crop::default() {
@@ -625,7 +533,7 @@ impl Writer<'_, '_, '_> {
                 let mut pic = shape.clone();
                 if pic.geometry.is_none() {
                     pic.geometry = Some(Geometry::Preset {
-                        preset: super::presets::Preset::RECT,
+                        preset: super::model::Preset::Rect,
                         adjust: Vec::new(),
                     });
                 }
@@ -639,7 +547,7 @@ impl Writer<'_, '_, '_> {
                 let xfrm = shape.xfrm.unwrap_or_default();
                 let mut inner = String::new();
                 for child_shape in children {
-                    self.shape(child_shape, part, location, ids, &mut inner)?;
+                    self.shape(child_shape, part, ids, &mut inner)?;
                 }
                 let _ = write!(
                     xml,
@@ -666,23 +574,16 @@ impl Writer<'_, '_, '_> {
                     xfrm.cx.max(0),
                     xfrm.cy.max(0)
                 );
-                self.recorder.converted(Category::Tables, 1);
             },
-            ShapeKind::Opaque { what, fallback } => {
-                let category = opaque_category(*what);
-                match fallback {
-                    Some(image) => {
-                        let mut picture = shape.clone();
-                        picture.kind = ShapeKind::Picture {
-                            image: *image,
-                            crop: super::model::Crop::default(),
-                        };
-                        picture.placeholder = None;
-                        self.shape(&picture, part, location, ids, xml)?;
-                    },
-                    None => self
-                        .recorder
-                        .dropped(category, location, Reason::NotYetSupported)?,
+            ShapeKind::Opaque { fallback, .. } => {
+                if let Some(image) = fallback {
+                    let mut picture = shape.clone();
+                    picture.kind = ShapeKind::Picture {
+                        image: *image,
+                        crop: super::model::Crop::default(),
+                    };
+                    picture.placeholder = None;
+                    self.shape(&picture, part, ids, xml)?;
                 }
             },
         }
@@ -787,13 +688,11 @@ impl Writer<'_, '_, '_> {
                 color_xml(*foreground, 100_000),
                 color_xml(*background, 100_000)
             ),
-            Fill::Picture(image) => {
-                match self.image_rel(image.0, part, Location::Image { index: image.0 })? {
-                    Some(rel) => format!(
-                        "<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"{rel}\"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"
-                    ),
-                    None => "<a:noFill/>".to_owned(),
-                }
+            Fill::Picture(image) => match self.image_rel(image.0, part)? {
+                Some(rel) => format!(
+                    "<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"{rel}\"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"
+                ),
+                None => "<a:noFill/>".to_owned(),
             },
         })
     }
@@ -967,7 +866,7 @@ fn layout_type(role: LayoutRole) -> &'static str {
         LayoutRole::ContentWithCaption => "objTx",
         LayoutRole::PictureWithCaption => "picTx",
         LayoutRole::VerticalTitleAndText => "vertTitleAndTx",
-        LayoutRole::Custom => "cust",
+        _ => "cust",
     }
 }
 
@@ -1041,10 +940,7 @@ fn color_xml(color: Color, alpha: u32) -> String {
         String::new()
     };
     match color {
-        Color::Rgb(rgb) => format!(
-            "<a:srgbClr val=\"{}\">{alpha}</a:srgbClr>",
-            crate::shared::color::rgb_hex(rgb)
-        ),
+        Color::Rgb(rgb) => format!("<a:srgbClr val=\"{}\">{alpha}</a:srgbClr>", rgb_hex(rgb)),
         Color::Scheme(slot, _) => format!(
             "<a:schemeClr val=\"{}\">{alpha}</a:schemeClr>",
             scheme_name(slot)
@@ -1539,20 +1435,10 @@ fn transition_xml(transition: Transition) -> String {
     format!("<p:transition{attributes}>{effect}</p:transition>")
 }
 
-fn opaque_category(what: super::model::Opaque) -> Category {
-    match what {
-        super::model::Opaque::Chart => Category::Charts,
-        super::model::Opaque::Diagram => Category::Diagrams,
-        super::model::Opaque::OleObject => Category::EmbeddedObjects,
-        super::model::Opaque::Media => Category::Media,
-        super::model::Opaque::Other => Category::Other,
-    }
-}
-
 /// A theme part for `theme`.
 pub(super) fn theme_xml(theme: &Theme) -> String {
     let colors = &theme.colors;
-    let hex = crate::shared::color::rgb_hex;
+    let hex = rgb_hex;
     let mut accents = String::new();
     for (index, accent) in colors.accent.iter().enumerate() {
         let _ = write!(
@@ -1576,4 +1462,9 @@ pub(super) fn theme_xml(theme: &Theme) -> String {
         hex(colors.hyperlink),
         hex(colors.followed_hyperlink),
     )
+}
+
+/// `RRGGBB`, upper case.
+fn rgb_hex(color: litchi_core::RGBColor) -> String {
+    format!("{:02X}{:02X}{:02X}", color.r, color.g, color.b)
 }

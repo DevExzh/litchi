@@ -21,11 +21,13 @@ use litchi_ppt::writer::{
     TextRun as PptTextRun,
 };
 
+use super::model::Preset;
 use super::model::{
     Align, Anchor, Arrow, ArrowSize, Autofit, Bullet, Color, Dash, Deck, Direction, Fill, Geometry,
     Line, Link, PathCommand, PlaceholderKind, Run, Shape, ShapeKind, Spacing, Speed, TextBody,
     TransitionEffect, Xfrm,
 };
+use super::presets;
 use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, ShapeContainer};
 
@@ -357,7 +359,7 @@ impl Writer<'_, '_, '_> {
         // An SVG never reaches here: the reader keeps the PNG fallback.
         let prepared = crate::shared::image::prepare(
             &source.bytes,
-            source.kind,
+            super::pptx::image_kind(source.kind),
             FileFormat::Ppt,
             location,
             self.recorder,
@@ -659,18 +661,18 @@ impl Writer<'_, '_, '_> {
             },
             None => Ok(false),
             Some(Geometry::Preset { preset, adjust }) => {
-                if text_box && *preset == super::presets::Preset::RECT {
+                if text_box && *preset == Preset::Rect {
                     properties.shape_type = ShapeType::TextBox;
                     return Ok(false);
                 }
-                let spt = preset.nearest_officeart();
-                if preset.officeart().is_none() {
+                let spt = presets::nearest_officeart(*preset);
+                if presets::officeart(*preset).is_none() {
                     self.recorder
                         .degraded(Category::Shapes, location, Reason::Approximated)?;
                 }
                 *options = std::mem::take(options).officeart_type(Native::from_raw(spt));
                 if let Some((_, value)) = adjust.first() {
-                    if *preset == super::presets::Preset::ROUND_RECT {
+                    if *preset == Preset::RoundRect {
                         properties.adjust_values =
                             vec![i32::try_from(value * 21_600 / 100_000).unwrap_or(3600)];
                     } else {
@@ -678,7 +680,7 @@ impl Writer<'_, '_, '_> {
                             .degraded(Category::Shapes, location, Reason::Approximated)?;
                     }
                 }
-                Ok(preset.is_linear())
+                Ok(presets::is_linear(*preset))
             },
             Some(Geometry::Custom(paths)) => {
                 let (width, height) = paths.first().map_or((21_600, 21_600), |path| {

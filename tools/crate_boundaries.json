@@ -55,6 +55,7 @@
       "litchi-opc",
       "litchi-ppt",
       "litchi-pptx",
+      "litchi-slide",
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx"
@@ -371,6 +372,7 @@
       "litchi-fonts",
       "litchi-ooxml-common",
       "litchi-opc",
+      "litchi-slide",
       "soapberry-zip"
     ],
     "litchi-py": [

@@ -1,74 +1,61 @@
 //! Preset shape geometry: OfficeArt shape types (`MSOSPT`, [MS-ODRAW]
 //! 2.4.6) and DrawingML presets (`ST_ShapeType`, ECMA-376 §20.1.10.56).
 
-/// A DrawingML preset geometry, one of the `ST_ShapeType` tokens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Preset(&'static str);
+use std::str::FromStr as _;
 
-impl Preset {
-    /// The rectangle.
-    pub(crate) const RECT: Self = Self("rect");
-    /// The rounded rectangle.
-    pub(crate) const ROUND_RECT: Self = Self("roundRect");
+use super::model::Preset;
 
-    /// The preset named by `token`, if it is a schema token.
-    pub(crate) fn from_token(token: &str) -> Option<Self> {
-        TOKENS
-            .iter()
-            .find(|known| **known == token)
-            .map(|known| Self(known))
+/// The DrawingML preset named by an `ST_ShapeType` token.
+fn preset(token: &str) -> Option<Preset> {
+    Preset::from_str(token).ok()
+}
+
+/// The OfficeArt shape type drawing `preset`, if one exists.
+pub(crate) fn officeart(preset: Preset) -> Option<u16> {
+    let token = preset.token();
+    MAP.iter()
+        .find(|(_, mapped)| *mapped == token)
+        .map(|(spt, _)| *spt)
+}
+
+/// The preset an OfficeArt shape type draws, if one exists.
+pub(crate) fn from_officeart(spt: u16) -> Option<Preset> {
+    match spt {
+        TEXT_BOX | PICTURE_FRAME => return Some(Preset::Rect),
+        // Balloon, seal and thick arrow have no preset of their own.
+        17 => return preset("wedgeRoundRectCallout"),
+        18 => return preset("irregularSeal1"),
+        14 => return preset("rightArrow"),
+        _ => {},
     }
+    MAP.iter()
+        .find(|(code, _)| *code == spt)
+        .and_then(|(_, token)| preset(token))
+}
 
-    /// The schema token.
-    pub(crate) const fn token(self) -> &'static str {
-        self.0
+/// The nearest shape type OfficeArt can draw, for a preset it cannot.
+pub(crate) fn nearest_officeart(preset: Preset) -> u16 {
+    if let Some(spt) = officeart(preset) {
+        return spt;
     }
+    let token = preset.token();
+    if token.starts_with("round") || token.starts_with("snip") {
+        2
+    } else if matches!(token, "pie" | "chord" | "teardrop" | "pieWedge" | "cloud") {
+        3
+    } else if token.starts_with("star") {
+        12
+    } else if token.contains("Connector") {
+        32
+    } else {
+        1
+    }
+}
 
-    /// The OfficeArt shape type drawing this preset, if one exists.
-    pub(crate) fn officeart(self) -> Option<u16> {
-        MAP.iter()
-            .find(|(_, token)| *token == self.0)
-            .map(|(spt, _)| *spt)
-    }
-
-    /// The preset an OfficeArt shape type draws, if one exists.
-    pub(crate) fn from_officeart(spt: u16) -> Option<Self> {
-        match spt {
-            TEXT_BOX | PICTURE_FRAME => return Some(Self::RECT),
-            // Balloon and seal have no preset of their own.
-            17 => return Some(Self("wedgeRoundRectCallout")),
-            18 => return Some(Self("irregularSeal1")),
-            14 => return Some(Self("rightArrow")),
-            _ => {},
-        }
-        MAP.iter()
-            .find(|(code, _)| *code == spt)
-            .map(|(_, token)| Self(token))
-    }
-
-    /// The nearest preset OfficeArt can draw, for a preset it cannot.
-    pub(crate) fn nearest_officeart(self) -> u16 {
-        if let Some(spt) = self.officeart() {
-            return spt;
-        }
-        let token = self.0;
-        if token.starts_with("round") || token.starts_with("snip") {
-            2
-        } else if matches!(token, "pie" | "chord" | "teardrop" | "pieWedge" | "cloud") {
-            3
-        } else if token.starts_with("star") {
-            12
-        } else if token.contains("Connector") {
-            32
-        } else {
-            1
-        }
-    }
-
-    /// Whether the preset is a line or connector, drawn without a fill.
-    pub(crate) fn is_linear(self) -> bool {
-        matches!(self.0, "line" | "lineInv") || self.0.contains("Connector")
-    }
+/// Whether the preset is a line or connector, drawn without a fill.
+pub(crate) fn is_linear(preset: Preset) -> bool {
+    let token = preset.token();
+    matches!(token, "line" | "lineInv") || token.contains("Connector")
 }
 
 /// The OfficeArt text-box shape type.
@@ -225,197 +212,6 @@ const MAP: &[(u16, &str)] = &[
     (200, "actionButtonMovie"),
 ];
 
-/// Every `ST_ShapeType` token.
-const TOKENS: &[&str] = &[
-    "line",
-    "lineInv",
-    "triangle",
-    "rtTriangle",
-    "rect",
-    "diamond",
-    "parallelogram",
-    "trapezoid",
-    "nonIsoscelesTrapezoid",
-    "pentagon",
-    "hexagon",
-    "heptagon",
-    "octagon",
-    "decagon",
-    "dodecagon",
-    "star4",
-    "star5",
-    "star6",
-    "star7",
-    "star8",
-    "star10",
-    "star12",
-    "star16",
-    "star24",
-    "star32",
-    "roundRect",
-    "round1Rect",
-    "round2SameRect",
-    "round2DiagRect",
-    "snipRoundRect",
-    "snip1Rect",
-    "snip2SameRect",
-    "snip2DiagRect",
-    "plaque",
-    "ellipse",
-    "teardrop",
-    "homePlate",
-    "chevron",
-    "pieWedge",
-    "pie",
-    "blockArc",
-    "donut",
-    "noSmoking",
-    "rightArrow",
-    "leftArrow",
-    "upArrow",
-    "downArrow",
-    "stripedRightArrow",
-    "notchedRightArrow",
-    "bentUpArrow",
-    "leftRightArrow",
-    "upDownArrow",
-    "leftUpArrow",
-    "leftRightUpArrow",
-    "quadArrow",
-    "leftArrowCallout",
-    "rightArrowCallout",
-    "upArrowCallout",
-    "downArrowCallout",
-    "leftRightArrowCallout",
-    "upDownArrowCallout",
-    "quadArrowCallout",
-    "bentArrow",
-    "uturnArrow",
-    "circularArrow",
-    "leftCircularArrow",
-    "leftRightCircularArrow",
-    "curvedRightArrow",
-    "curvedLeftArrow",
-    "curvedUpArrow",
-    "curvedDownArrow",
-    "swooshArrow",
-    "cube",
-    "can",
-    "lightningBolt",
-    "heart",
-    "sun",
-    "moon",
-    "smileyFace",
-    "irregularSeal1",
-    "irregularSeal2",
-    "foldedCorner",
-    "bevel",
-    "frame",
-    "halfFrame",
-    "corner",
-    "diagStripe",
-    "chord",
-    "arc",
-    "leftBracket",
-    "rightBracket",
-    "leftBrace",
-    "rightBrace",
-    "bracketPair",
-    "bracePair",
-    "straightConnector1",
-    "bentConnector2",
-    "bentConnector3",
-    "bentConnector4",
-    "bentConnector5",
-    "curvedConnector2",
-    "curvedConnector3",
-    "curvedConnector4",
-    "curvedConnector5",
-    "callout1",
-    "callout2",
-    "callout3",
-    "accentCallout1",
-    "accentCallout2",
-    "accentCallout3",
-    "borderCallout1",
-    "borderCallout2",
-    "borderCallout3",
-    "accentBorderCallout1",
-    "accentBorderCallout2",
-    "accentBorderCallout3",
-    "wedgeRectCallout",
-    "wedgeRoundRectCallout",
-    "wedgeEllipseCallout",
-    "cloudCallout",
-    "cloud",
-    "ribbon",
-    "ribbon2",
-    "ellipseRibbon",
-    "ellipseRibbon2",
-    "leftRightRibbon",
-    "verticalScroll",
-    "horizontalScroll",
-    "wave",
-    "doubleWave",
-    "plus",
-    "flowChartProcess",
-    "flowChartDecision",
-    "flowChartInputOutput",
-    "flowChartPredefinedProcess",
-    "flowChartInternalStorage",
-    "flowChartDocument",
-    "flowChartMultidocument",
-    "flowChartTerminator",
-    "flowChartPreparation",
-    "flowChartManualInput",
-    "flowChartManualOperation",
-    "flowChartConnector",
-    "flowChartPunchedCard",
-    "flowChartPunchedTape",
-    "flowChartSummingJunction",
-    "flowChartOr",
-    "flowChartCollate",
-    "flowChartSort",
-    "flowChartExtract",
-    "flowChartMerge",
-    "flowChartOfflineStorage",
-    "flowChartOnlineStorage",
-    "flowChartMagneticTape",
-    "flowChartMagneticDisk",
-    "flowChartMagneticDrum",
-    "flowChartDisplay",
-    "flowChartDelay",
-    "flowChartAlternateProcess",
-    "flowChartOffpageConnector",
-    "actionButtonBlank",
-    "actionButtonHome",
-    "actionButtonHelp",
-    "actionButtonInformation",
-    "actionButtonForwardNext",
-    "actionButtonBackPrevious",
-    "actionButtonEnd",
-    "actionButtonBeginning",
-    "actionButtonReturn",
-    "actionButtonDocument",
-    "actionButtonSound",
-    "actionButtonMovie",
-    "gear6",
-    "gear9",
-    "funnel",
-    "mathPlus",
-    "mathMinus",
-    "mathMultiply",
-    "mathDivide",
-    "mathEqual",
-    "mathNotEqual",
-    "cornerTabs",
-    "squareTabs",
-    "plaqueTabs",
-    "chartX",
-    "chartStar",
-    "chartPlus",
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,23 +219,19 @@ mod tests {
     #[test]
     fn every_mapped_token_is_a_schema_token() {
         for (_, token) in MAP {
-            assert!(Preset::from_token(token).is_some(), "{token}");
+            assert!(preset(token).is_some(), "{token}");
         }
-        assert_eq!(TOKENS.len(), 187);
     }
 
     #[test]
     fn common_shapes_round_trip() {
         for spt in [1u16, 2, 3, 4, 5, 13, 20, 32, 109, 183] {
-            let preset = Preset::from_officeart(spt).unwrap();
-            assert_eq!(preset.officeart(), Some(spt));
+            let preset = from_officeart(spt).unwrap();
+            assert_eq!(officeart(preset), Some(spt));
         }
-        assert_eq!(Preset::from_officeart(TEXT_BOX), Some(Preset::RECT));
-        assert_eq!(Preset::from_token("gear6").unwrap().officeart(), None);
-        assert_eq!(
-            Preset::from_token("snip1Rect").unwrap().nearest_officeart(),
-            2
-        );
-        assert!(Preset::from_token("bentConnector3").unwrap().is_linear());
+        assert_eq!(from_officeart(TEXT_BOX), Some(Preset::Rect));
+        assert_eq!(officeart(preset("gear6").unwrap()), None);
+        assert_eq!(nearest_officeart(preset("snip1Rect").unwrap()), 2);
+        assert!(is_linear(preset("bentConnector3").unwrap()));
     }
 }

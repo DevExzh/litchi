@@ -1,27 +1,25 @@
-//! Reads a PPTX package into the neutral model.
+//! Reads a PPTX package into the authoring model.
 //!
 //! The part graph is walked through the package's OPC relationships;
 //! every part is read as a bounded element tree. Placeholder geometry and
-//! text formatting are resolved against the layout and master, because the
-//! PPT writer has no layout part and only default master styles.
+//! text formatting are resolved against the layout and master, so a
+//! consumer without layouts sees what each slide shows.
 
 use std::collections::HashMap;
 
-use litchi_core::{FileFormat, RGBColor};
+use litchi_core::RGBColor;
 use litchi_opc::{OpcPackage, PackURI};
 
 use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
-    ColorScheme, Comment, Crop, CustomShow, Dash, Deck, Direction, FieldKind, Fill, Geometry,
-    Image, ImageRef, Layout, LayoutRole, Line, Link, ListStyle, Master, Numbering, Opaque,
-    ParaProps, Paragraph, Path, PathCommand, Placeholder, PlaceholderKind, Run, RunProps,
-    SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table, TextBody, Theme, Transition,
-    TransitionEffect, Xfrm,
+    ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
+    Fill, Geometry, Image, ImageRef, Issue, Layout, LayoutRole, Line, Link, ListStyle, Location,
+    Master, Numbering, Opaque, ParaProps, Paragraph, Path, PathCommand, PictureFormat, Placeholder,
+    PlaceholderKind, Preset, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed,
+    Subject, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
-use super::presets::Preset;
-use super::xml::Element;
-use crate::error::{Error, Result};
-use crate::report::{Category, ImageKind, Location, Reason, Recorder, ShapeContainer};
+use super::tree::Element;
+use crate::{Error, Result};
 
 const REL_LAYOUT: &str = "/slideLayout";
 const REL_THEME: &str = "/theme";
@@ -29,20 +27,26 @@ const REL_NOTES: &str = "/notesSlide";
 const REL_COMMENTS: &str = "/comments";
 
 fn read_error(message: impl Into<String>) -> Error {
-    Error::read(
-        FileFormat::Pptx,
-        litchi_pptx::Error::Invalid(message.into()),
-    )
+    Error::Invalid(message.into())
 }
 
-/// Reads `package` into a [`Deck`].
-pub(crate) fn read(package: &litchi_pptx::Package, recorder: &mut Recorder<'_>) -> Result<Deck> {
-    let opc = package
-        .opc()
-        .map_err(|error| Error::read(FileFormat::Pptx, error))?;
+/// Reads `package` into a [`Deck`]: slides with their shape trees, the
+/// masters, layouts and themes they follow, notes, comments, transitions,
+/// custom shows and document properties.
+///
+/// Placeholder geometry and text formatting are resolved against the
+/// layout and master, so every shape states its position and its text the
+/// formatting it shows. What the model does not hold is listed in
+/// [`Deck::issues`].
+///
+/// # Errors
+///
+/// Returns an error when the presentation part cannot be read.
+pub fn read(package: &crate::Package) -> Result<Deck> {
+    let opc = package.opc()?;
     let mut reader = Reader {
         opc,
-        recorder,
+        issues: Vec::new(),
         images: HashMap::new(),
         deck_images: Vec::new(),
         theme: Theme::default(),
@@ -50,10 +54,8 @@ pub(crate) fn read(package: &litchi_pptx::Package, recorder: &mut Recorder<'_>) 
     };
     let mut deck = reader.deck()?;
     deck.images = std::mem::take(&mut reader.deck_images);
-    if let Ok(metadata) = package.metadata() {
-        deck.metadata = Some(metadata);
-        reader.recorder.converted(Category::Metadata, 1);
-    }
+    deck.issues = std::mem::take(&mut reader.issues);
+    deck.metadata = package.metadata().ok();
     Ok(deck)
 }
 
@@ -109,16 +111,24 @@ struct MasterContext {
     other: ListStyle,
 }
 
-struct Reader<'p, 'r, 'o> {
+struct Reader<'p> {
     opc: &'p OpcPackage,
-    recorder: &'r mut Recorder<'o>,
+    issues: Vec<Issue>,
     images: HashMap<String, Option<ImageRef>>,
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,
 }
 
-impl Reader<'_, '_, '_> {
+impl Reader<'_> {
+    fn issue(&mut self, subject: Subject, effect: Effect, location: Location) {
+        self.issues.push(Issue {
+            subject,
+            effect,
+            location,
+        });
+    }
+
     fn load(&self, name: &PackURI) -> Option<Loaded> {
         let part = self.opc.get_part(name).ok()?;
         let root = Element::parse(part.blob()).ok()?;
@@ -180,7 +190,6 @@ impl Reader<'_, '_, '_> {
                 .unwrap_or(1),
             ..Deck::default()
         };
-        self.recorder.converted(Category::SlideSize, 1);
 
         // Slides in order.
         let slide_names: Vec<PackURI> = root
@@ -214,11 +223,11 @@ impl Reader<'_, '_, '_> {
         let mut contexts: Vec<MasterContext> = Vec::new();
         for (index, name) in master_names.iter().enumerate() {
             let Some(master) = self.load(name) else {
-                self.recorder.dropped(
-                    Category::MastersLayouts,
+                self.issue(
+                    Subject::MastersLayouts,
+                    Effect::Unreadable,
                     Location::Master { index },
-                    Reason::UnreadableSource,
-                )?;
+                );
                 continue;
             };
             let theme = self
@@ -229,7 +238,6 @@ impl Reader<'_, '_, '_> {
                 .unwrap_or_default();
             if index == 0 {
                 deck.theme = theme.clone();
-                self.recorder.converted(Category::Themes, 1);
             }
             self.theme = theme.clone();
             let styles = master.root.child("txStyles");
@@ -254,13 +262,9 @@ impl Reader<'_, '_, '_> {
                 other,
             };
             let shapes = match tree {
-                Some(tree) => self.tree(
-                    tree,
-                    &master.name,
-                    ShapeContainer::Master(index),
-                    None,
-                    &context,
-                )?,
+                Some(tree) => {
+                    self.tree(tree, &master.name, Container::Master(index), None, &context)?
+                },
                 None => Vec::new(),
             };
             let background = self.background(&master.root, &master.name);
@@ -295,7 +299,7 @@ impl Reader<'_, '_, '_> {
                     Some(tree) => self.tree(
                         tree,
                         &layout.name,
-                        ShapeContainer::Layout(layout_number),
+                        Container::Layout(layout_number),
                         Some(&context.inherited),
                         &context,
                     )?,
@@ -313,7 +317,6 @@ impl Reader<'_, '_, '_> {
                     shapes,
                     background,
                 });
-                self.recorder.converted(Category::MastersLayouts, 1);
                 layout_index.insert(
                     layout_name.as_str().to_owned(),
                     (deck.masters.len(), converted.layouts.len() - 1, inherited),
@@ -321,7 +324,6 @@ impl Reader<'_, '_, '_> {
             }
             deck.masters.push(converted);
             contexts.push(context);
-            self.recorder.converted(Category::MastersLayouts, 1);
         }
         if deck.masters.is_empty() {
             deck.masters.push(Master::default());
@@ -336,11 +338,11 @@ impl Reader<'_, '_, '_> {
         let authors = self.comment_authors(&main_name);
         for (index, name) in slide_names.iter().enumerate() {
             let Some(slide) = self.load(name) else {
-                self.recorder.dropped(
-                    Category::Text,
+                self.issue(
+                    Subject::Text,
+                    Effect::Unreadable,
                     Location::Slide { slide: index },
-                    Reason::UnreadableSource,
-                )?;
+                );
                 continue;
             };
             let layout = self.related(name, REL_LAYOUT).into_iter().next();
@@ -360,7 +362,7 @@ impl Reader<'_, '_, '_> {
                 Some(tree) => self.tree(
                     tree,
                     name,
-                    ShapeContainer::Slide(index),
+                    Container::Slide(index),
                     Some(&inherited),
                     context,
                 )?,
@@ -368,9 +370,6 @@ impl Reader<'_, '_, '_> {
             };
             let background = self.background(&slide.root, name);
             let notes = self.notes(name);
-            if notes.is_some() {
-                self.recorder.converted(Category::SpeakerNotes, 1);
-            }
             let transition = match slide.root.child("transition") {
                 Some(element) => self.transition(element, index)?,
                 None => None,
@@ -380,11 +379,11 @@ impl Reader<'_, '_, '_> {
                 .child("timing")
                 .is_some_and(|timing| timing.descendant("par").is_some())
             {
-                self.recorder.dropped(
-                    Category::Animations,
+                self.issue(
+                    Subject::Animations,
+                    Effect::NotRead,
                     Location::Slide { slide: index },
-                    Reason::NotYetSupported,
-                )?;
+                );
             }
             let comments = self.comments(name, &authors, index)?;
             if self
@@ -393,11 +392,11 @@ impl Reader<'_, '_, '_> {
                 .is_ok_and(|part| contains(part.blob(), b"<a14:m"))
             {
                 // Office Math keeps only its fallback picture.
-                self.recorder.degraded(
-                    Category::Equations,
+                self.issue(
+                    Subject::Equations,
+                    Effect::PreviewOnly,
                     Location::Slide { slide: index },
-                    Reason::ReplacedByPicture,
-                )?;
+                );
             }
             deck.slides.push(Slide {
                 hidden: slide.root.attr_bool("show") == Some(false),
@@ -429,26 +428,20 @@ impl Reader<'_, '_, '_> {
                     name: show.attr("name").unwrap_or_default().to_owned(),
                     slides,
                 });
-                self.recorder.converted(Category::SlideShows, 1);
             }
         }
         if !self.related(&main_name, "/handoutMaster").is_empty() {
-            self.recorder.dropped(
-                Category::Handouts,
+            self.issue(
+                Subject::Handouts,
+                Effect::NotRepresentable,
                 Location::Document,
-                Reason::NotRepresentable,
-            )?;
+            );
         }
         if root.child("embeddedFontLst").is_some() {
-            self.recorder
-                .dropped(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
+            self.issue(Subject::Fonts, Effect::NotRead, Location::Document);
         }
         if !self.related(&main_name, "/vbaProject").is_empty() {
-            self.recorder.dropped(
-                Category::Macros,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
+            self.issue(Subject::Macros, Effect::NotRead, Location::Document);
         }
         Ok(deck)
     }
@@ -536,20 +529,18 @@ impl Reader<'_, '_, '_> {
                 });
                 if modern {
                     // Threads, replies and status have no legacy equivalent.
-                    self.recorder.degraded(
-                        Category::Comments,
+                    self.issue(
+                        Subject::Comments,
+                        Effect::Approximated,
                         Location::Slide { slide: index },
-                        Reason::Approximated,
-                    )?;
+                    );
                     if comment.child("replyLst").is_some() {
-                        self.recorder.dropped(
-                            Category::Comments,
+                        self.issue(
+                            Subject::Comments,
+                            Effect::NotRepresentable,
                             Location::Slide { slide: index },
-                            Reason::NotRepresentable,
-                        )?;
+                        );
                     }
-                } else {
-                    self.recorder.converted(Category::Comments, 1);
                 }
             }
         }
@@ -582,7 +573,6 @@ impl Reader<'_, '_, '_> {
             })
         };
         let fill = fill?;
-        self.recorder.converted(Category::Backgrounds, 1);
         Some(fill)
     }
 
@@ -614,7 +604,7 @@ impl Reader<'_, '_, '_> {
         &mut self,
         tree: &Element,
         owner: &PackURI,
-        container: ShapeContainer,
+        container: Container,
         inherited: Option<&Inherited>,
         context: &MasterContext,
     ) -> Result<Vec<Shape>> {
@@ -642,8 +632,7 @@ impl Reader<'_, '_, '_> {
         depth: usize,
     ) -> Result<Option<Shape>> {
         if depth > 32 {
-            self.recorder
-                .dropped(Category::Shapes, location, Reason::UnreadableSource)?;
+            self.issue(Subject::Shapes, Effect::Unreadable, location);
             return Ok(None);
         }
         let nv = element
@@ -689,8 +678,7 @@ impl Reader<'_, '_, '_> {
                         || nv_pr.descendant("media").is_some()
                 });
                 if is_media {
-                    self.recorder
-                        .degraded(Category::Media, location, Reason::ReplacedByPicture)?;
+                    self.issue(Subject::Media, Effect::PreviewOnly, location);
                 }
                 let crop =
                     element
@@ -738,19 +726,16 @@ impl Reader<'_, '_, '_> {
                 let mut group = Shape::new(id, ShapeKind::Group { children, child });
                 group.xfrm = xfrm.and_then(xfrm_of);
                 group.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
-                self.recorder.converted(Category::Shapes, 1);
                 return Ok(Some(group));
             },
             "graphicFrame" => return self.graphic_frame(element, owner, location, id, context),
             "contentPart" => {
-                self.recorder
-                    .dropped(Category::Ink, location, Reason::NotYetSupported)?;
+                self.issue(Subject::Ink, Effect::NotRead, location);
                 return Ok(None);
             },
             "nvGrpSpPr" | "grpSpPr" | "extLst" => return Ok(None),
             _ => {
-                self.recorder
-                    .dropped(Category::Other, location, Reason::NotYetSupported)?;
+                self.issue(Subject::Other, Effect::NotRead, location);
                 return Ok(None);
             },
         };
@@ -760,9 +745,6 @@ impl Reader<'_, '_, '_> {
         shape.click = c_nv_pr
             .and_then(|c| c.child("hlinkClick"))
             .and_then(|link| self.link(link, owner));
-        if shape.click.is_some() {
-            self.recorder.converted(Category::Hyperlinks, 1);
-        }
         let properties = element.child("spPr");
         shape.xfrm = properties
             .and_then(|p| p.child("xfrm"))
@@ -811,7 +793,6 @@ impl Reader<'_, '_, '_> {
                 kind: placeholder_kind(kind, ph.and_then(|ph| ph.attr("orient")) == Some("vert")),
                 index: ph_index.unwrap_or(0),
             });
-            self.recorder.converted(Category::Placeholders, 1);
         }
         if let Some(body) = element.child("txBody") {
             let level_style = self.effective_style(ph_type.as_deref(), from.as_ref(), context);
@@ -824,12 +805,8 @@ impl Reader<'_, '_, '_> {
                     text.props = entry.4;
                 }
             }
-            if !text.is_empty() {
-                self.recorder.converted(Category::Text, 1);
-            }
             shape.text = Some(text);
         }
-        self.recorder.converted(Category::Shapes, 1);
         Ok(Some(shape))
     }
 
@@ -918,13 +895,11 @@ impl Reader<'_, '_, '_> {
                 .is_some_and(|p| p.child("tableStyleId").is_some())
             {
                 // Table styles are not resolved into explicit cell formatting.
-                self.recorder
-                    .degraded(Category::Tables, location, Reason::Approximated)?;
+                self.issue(Subject::Tables, Effect::Approximated, location);
             }
             let mut shape = Shape::new(id, ShapeKind::Table(converted));
             shape.xfrm = xfrm;
             shape.name = name;
-            self.recorder.converted(Category::Shapes, 1);
             return Ok(Some(shape));
         }
         let what = if uri.ends_with("/chart") || uri.contains("chartex") {
@@ -949,8 +924,7 @@ impl Reader<'_, '_, '_> {
         };
         if what == Opaque::Diagram {
             if let Some(shapes) = self.diagram_drawing(owner, data, location, context)? {
-                self.recorder
-                    .degraded(Category::Diagrams, location, Reason::FlattenedToText)?;
+                self.issue(Subject::Diagrams, Effect::Flattened, location);
                 let mut group = Shape::new(
                     id,
                     ShapeKind::Group {
@@ -963,19 +937,19 @@ impl Reader<'_, '_, '_> {
                 return Ok(Some(group));
             }
         }
-        let category = match what {
-            Opaque::Chart => Category::Charts,
-            Opaque::Diagram => Category::Diagrams,
-            Opaque::OleObject => Category::EmbeddedObjects,
-            _ => Category::Other,
+        let subject = match what {
+            Opaque::Chart => Subject::Charts,
+            Opaque::Diagram => Subject::Diagrams,
+            Opaque::OleObject => Subject::EmbeddedObjects,
+            Opaque::Media => Subject::Media,
+            Opaque::Other => Subject::Other,
         };
-        if fallback.is_some() {
-            self.recorder
-                .degraded(category, location, Reason::ReplacedByPicture)?;
+        let effect = if fallback.is_some() {
+            Effect::PreviewOnly
         } else {
-            self.recorder
-                .dropped(category, location, Reason::NotYetSupported)?;
-        }
+            Effect::NotRead
+        };
+        self.issue(subject, effect, location);
         let mut shape = Shape::new(id, ShapeKind::Opaque { what, fallback });
         shape.xfrm = xfrm;
         shape.name = name;
@@ -1022,13 +996,11 @@ impl Reader<'_, '_, '_> {
 
     fn image(&mut self, owner: &PackURI, id: &str, location: Location) -> Result<Option<ImageRef>> {
         let Some((target, external, _)) = self.target(owner, id) else {
-            self.recorder
-                .dropped(Category::Images, location, Reason::UnreadableSource)?;
+            self.issue(Subject::Images, Effect::Unreadable, location);
             return Ok(None);
         };
         if external {
-            self.recorder
-                .dropped(Category::Images, location, Reason::NotYetSupported)?;
+            self.issue(Subject::Images, Effect::NotRead, location);
             return Ok(None);
         }
         if let Some(known) = self.images.get(&target) {
@@ -1040,16 +1012,15 @@ impl Reader<'_, '_, '_> {
             .map(|part| part.blob().to_vec());
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
-                let mut kind = crate::shared::image::sniff(&bytes);
-                if kind == ImageKind::Other && target.to_ascii_lowercase().ends_with(".pct") {
-                    kind = ImageKind::Pict;
+                let mut kind = PictureFormat::sniff(&bytes);
+                if kind == PictureFormat::Other && target.to_ascii_lowercase().ends_with(".pct") {
+                    kind = PictureFormat::Pict;
                 }
                 self.deck_images.push(Image { bytes, kind });
                 Some(ImageRef(self.deck_images.len() - 1))
             },
             _ => {
-                self.recorder
-                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
+                self.issue(Subject::Images, Effect::Unreadable, location);
                 None
             },
         };
@@ -1087,12 +1058,10 @@ impl Reader<'_, '_, '_> {
     fn geometry(&mut self, properties: &Element, location: Location) -> Option<Geometry> {
         if let Some(preset) = properties.child("prstGeom") {
             let token = preset.attr("prst").unwrap_or("rect");
-            let Some(preset_value) = Preset::from_token(token) else {
-                let _ = self
-                    .recorder
-                    .degraded(Category::Shapes, location, Reason::Approximated);
+            let Some(preset_value) = token.parse::<Preset>().ok() else {
+                self.issue(Subject::Shapes, Effect::Approximated, location);
                 return Some(Geometry::Preset {
-                    preset: Preset::RECT,
+                    preset: Preset::Rect,
                     adjust: Vec::new(),
                 });
             };
@@ -1162,11 +1131,7 @@ impl Reader<'_, '_, '_> {
                     },
                     "close" => commands.push(PathCommand::Close),
                     _ => {
-                        let _ = self.recorder.degraded(
-                            Category::Shapes,
-                            location,
-                            Reason::Approximated,
-                        );
+                        self.issue(Subject::Shapes, Effect::Approximated, location);
                     },
                 }
             }
@@ -1332,10 +1297,8 @@ impl Reader<'_, '_, '_> {
 
     fn color_element(&self, element: &Element) -> Option<Color> {
         let base = match element.name.as_str() {
-            "srgbClr" => Color::Rgb(crate::shared::color::parse_hex(element.attr("val")?)?),
-            "sysClr" => Color::Rgb(crate::shared::color::parse_hex(
-                element.attr("lastClr").unwrap_or("000000"),
-            )?),
+            "srgbClr" => Color::Rgb(parse_hex(element.attr("val")?)?),
+            "sysClr" => Color::Rgb(parse_hex(element.attr("lastClr").unwrap_or("000000"))?),
             "prstClr" => Color::Rgb(match element.attr("val")? {
                 "white" => RGBColor::new(0xFF, 0xFF, 0xFF),
                 "red" => RGBColor::new(0xFF, 0, 0),
@@ -1669,13 +1632,12 @@ impl Reader<'_, '_, '_> {
             },
         };
         if exact {
-            self.recorder.converted(Category::Transitions, 1);
         } else {
-            self.recorder.degraded(
-                Category::Transitions,
+            self.issue(
+                Subject::Transitions,
+                Effect::Approximated,
                 Location::Slide { slide },
-                Reason::Approximated,
-            )?;
+            );
         }
         Ok(Some(Transition {
             effect,
@@ -1925,7 +1887,7 @@ fn theme_from(root: &Element) -> Theme {
                     .and_then(|c| c.attr("val"))
                     .or_else(|| slot.child("sysClr").and_then(|c| c.attr("lastClr")))
             })
-            .and_then(crate::shared::color::parse_hex)
+            .and_then(parse_hex)
             .unwrap_or(default)
     };
     let defaults = ColorScheme::OFFICE;
@@ -2002,6 +1964,21 @@ fn placeholder_kind(token: &str, vertical: bool) -> PlaceholderKind {
         ("sldImg", _) => PlaceholderKind::SlideImage,
         _ => PlaceholderKind::Object,
     }
+}
+
+/// Parses `RRGGBB` or `AARRGGBB`, ignoring the alpha byte.
+fn parse_hex(hex: &str) -> Option<RGBColor> {
+    let rgb = match hex.len() {
+        6 => hex,
+        8 => hex.get(2..)?,
+        _ => return None,
+    };
+    let value = u32::from_str_radix(rgb, 16).ok()?;
+    Some(RGBColor::new(
+        (value >> 16) as u8,
+        (value >> 8) as u8,
+        value as u8,
+    ))
 }
 
 #[cfg(test)]

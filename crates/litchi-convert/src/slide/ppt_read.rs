@@ -22,9 +22,10 @@ use super::model::{
     PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table,
     TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
-use super::presets::{self, Preset};
+use super::model::{PictureFormat, Preset};
+use super::presets;
 use crate::error::{Error, Result};
-use crate::report::{Category, ImageKind, Location, Reason, Recorder, ShapeContainer};
+use crate::report::{Category, Location, Reason, Recorder, ShapeContainer};
 
 /// EMUs per PPT master unit, times two (one master unit is 1587.5 EMUs).
 const EMU_PER_MASTER_X2: i64 = 3175;
@@ -944,13 +945,13 @@ impl Reader<'_, '_, '_> {
             .map(<[u8]>::to_vec);
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
-                let mut kind = crate::shared::image::sniff(&bytes);
-                if kind == ImageKind::Other {
+                let mut kind = PictureFormat::sniff(&bytes);
+                if kind == PictureFormat::Other {
                     kind = file
                         .as_ref()
                         .and_then(|file| file.blip().ok())
                         .map(|blip| blip.kind())
-                        .map_or(ImageKind::Other, image_kind);
+                        .map_or(PictureFormat::Other, image_kind);
                 }
                 let index = self.deck_images.len();
                 self.deck_images.push(Image { bytes, kind });
@@ -976,7 +977,7 @@ impl Reader<'_, '_, '_> {
         if spt == presets::NOT_PRIMITIVE {
             let Ok(Some(geometry)) = shape.geometry() else {
                 return Ok(Some(Geometry::Preset {
-                    preset: Preset::RECT,
+                    preset: Preset::Rect,
                     adjust: Vec::new(),
                 }));
             };
@@ -1077,24 +1078,24 @@ impl Reader<'_, '_, '_> {
             }
             if paths.is_empty() {
                 return Ok(Some(Geometry::Preset {
-                    preset: Preset::RECT,
+                    preset: Preset::Rect,
                     adjust: Vec::new(),
                 }));
             }
             return Ok(Some(Geometry::Custom(paths)));
         }
-        let Some(preset) = Preset::from_officeart(spt) else {
+        let Some(preset) = presets::from_officeart(spt) else {
             self.recorder
                 .degraded(Category::Shapes, location, Reason::Approximated)?;
             return Ok(Some(Geometry::Preset {
-                preset: Preset::RECT,
+                preset: Preset::Rect,
                 adjust: Vec::new(),
             }));
         };
         let mut adjust = Vec::new();
         let first = props.get_int(Id::AdjustValue);
         if let Some(value) = first {
-            if preset == Preset::ROUND_RECT {
+            if preset == Preset::RoundRect {
                 adjust.push((
                     "adj".to_owned(),
                     (i64::from(value) * 100_000 / 21_600).clamp(0, 50_000),
@@ -1903,17 +1904,17 @@ fn odraw_name(shape: &odraw::Shape<'_>) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn image_kind(kind: litchi_ppt::writer::PictureKind) -> ImageKind {
+fn image_kind(kind: litchi_ppt::writer::PictureKind) -> PictureFormat {
     use litchi_ppt::writer::PictureKind;
     match kind {
-        PictureKind::Emf => ImageKind::Emf,
-        PictureKind::Wmf => ImageKind::Wmf,
-        PictureKind::Pict => ImageKind::Pict,
-        PictureKind::Jpeg | PictureKind::CmykJpeg => ImageKind::Jpeg,
-        PictureKind::Png => ImageKind::Png,
-        PictureKind::Dib => ImageKind::Bmp,
-        PictureKind::Tiff => ImageKind::Tiff,
-        _ => ImageKind::Other,
+        PictureKind::Emf => PictureFormat::Emf,
+        PictureKind::Wmf => PictureFormat::Wmf,
+        PictureKind::Pict => PictureFormat::Pict,
+        PictureKind::Jpeg | PictureKind::CmykJpeg => PictureFormat::Jpeg,
+        PictureKind::Png => PictureFormat::Png,
+        PictureKind::Dib => PictureFormat::Bmp,
+        PictureKind::Tiff => PictureFormat::Tiff,
+        _ => PictureFormat::Other,
     }
 }
 
@@ -1984,7 +1985,7 @@ pub(super) const fn role_name(role: LayoutRole) -> &'static str {
         LayoutRole::ContentWithCaption => "Content with Caption",
         LayoutRole::PictureWithCaption => "Picture with Caption",
         LayoutRole::VerticalTitleAndText => "Vertical Title and Text",
-        LayoutRole::Custom => "Custom Layout",
+        _ => "Custom Layout",
     }
 }
 

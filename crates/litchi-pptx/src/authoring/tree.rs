@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
@@ -254,7 +255,7 @@ fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
         None => (String::new(), qualified),
     };
     let mut attributes = Vec::new();
-    for attribute in start.attributes() {
+    for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| TreeError)?;
         let key = std::str::from_utf8(attribute.key.as_ref())
             .map_err(|_| TreeError)?

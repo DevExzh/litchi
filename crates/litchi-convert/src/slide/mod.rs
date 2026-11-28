@@ -7,10 +7,8 @@
 mod model;
 mod ppt_read;
 mod ppt_write;
-mod pptx_read;
-mod pptx_write;
+mod pptx;
 mod presets;
-mod xml;
 
 use litchi_core::FileFormat;
 
@@ -30,7 +28,7 @@ pub fn ppt_to_pptx(
 ) -> Result<Converted<litchi_pptx::Package>> {
     let mut recorder = Recorder::new(options);
     let deck = ppt_read::read(source, &mut recorder)?;
-    let output = pptx_write::write(&deck, &mut recorder)?;
+    let output = pptx::write(deck, &mut recorder)?;
     Ok(recorder.finish(output))
 }
 
@@ -45,7 +43,7 @@ pub fn pptx_to_ppt(
     options: &Options,
 ) -> Result<Converted<litchi_ppt::Package>> {
     let mut recorder = Recorder::new(options);
-    let deck = pptx_read::read(source, &mut recorder)?;
+    let deck = pptx::read(source, &mut recorder)?;
     let output = ppt_write::write(&deck, &mut recorder)?;
     Ok(recorder.finish(output))
 }
