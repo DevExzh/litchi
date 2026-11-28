@@ -46,6 +46,7 @@ impl Builder {
             section_right_to_left: false,
             section_text_flow: crate::TextFlow::default(),
             section_page_borders: None,
+            section_breaks: Vec::new(),
             numbering: NumberingWriter::new(),
             styles: Vec::new(),
             pictures: Vec::new(),
@@ -1009,6 +1010,22 @@ impl Builder {
     /// Remove all explicit page-border edges and placement controls.
     pub fn clear_section_page_borders(&mut self) {
         self.section_page_borders = None;
+    }
+
+    /// Start a new section at the main-story character position `cp`.
+    ///
+    /// The position must be after the first character and greater than every
+    /// earlier section boundary. The section initially inherits the writer's
+    /// default page setup and can be changed through the package edit API
+    /// after the package is built.
+    pub fn add_section_break_at_cp(&mut self, cp: u32) -> Result<(), WriteError> {
+        if cp == 0 || self.section_breaks.last().is_some_and(|last| *last >= cp) {
+            return Err(WriteError::InvalidData(
+                "DOC section boundaries must be increasing and non-zero".to_owned(),
+            ));
+        }
+        self.section_breaks.push(cp);
+        Ok(())
     }
 
     /// Set text in a table cell

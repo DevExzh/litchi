@@ -5,6 +5,8 @@
 //! paragraph and run; the style names and hierarchy are kept as user
 //! styles. What the writer cannot hold is reported.
 
+use std::collections::HashMap;
+
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::SectionValue;
 use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
@@ -30,7 +32,7 @@ use crate::shared::image;
 use crate::word::bridge;
 use crate::word::model::{
     Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
-    LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionStart,
+    LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
     SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader, Table, Underline,
     VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
@@ -54,6 +56,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
         pictures: vec![None; model.images.len()],
         reported: Vec::new(),
         pending_equations: Vec::new(),
+        comment_ranges: HashMap::new(),
     };
     writer.styles()?;
     writer.lists();
@@ -148,17 +151,56 @@ fn apply_section(
     model: &Document,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_doc::Package> {
-    let Some(section) = model.sections.first() else {
+    if model.sections.is_empty() {
         return Ok(package);
-    };
-    if model.sections.len() > 1 {
-        recorder.degraded(
-            Category::Sections,
-            Location::Section { index: 1 },
-            Reason::NotYetSupported,
-        )?;
     }
-    let props = &section.props;
+    let mut edit = match package.edit() {
+        Ok(edit) => edit,
+        Err(error) => {
+            recorder.degraded(
+                Category::Sections,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+            return Err(Error::write(
+                FileFormat::Doc,
+                litchi_doc::Error::InvalidFormat(error.to_string()),
+            ));
+        },
+    };
+    for (index, section) in model.sections.iter().enumerate() {
+        let values = section_values(&section.props);
+        if let Err(error) = edit.set_section_values(Position::new(index), &values) {
+            recorder.degraded(
+                Category::Sections,
+                Location::Section { index },
+                Reason::NotRepresentable,
+            )?;
+            return Err(Error::write(
+                FileFormat::Doc,
+                litchi_doc::Error::InvalidFormat(error.to_string()),
+            ));
+        }
+        if !section.props.columns.explicit.is_empty() || section.props.columns.separator {
+            recorder.degraded(
+                Category::Sections,
+                Location::Section { index },
+                Reason::Approximated,
+            )?;
+        }
+        recorder.converted(Category::Sections, 1);
+    }
+    edit.commit()
+        .map(|commit| commit.into_package())
+        .map_err(|error| {
+            Error::write(
+                FileFormat::Doc,
+                litchi_doc::Error::InvalidFormat(error.to_string()),
+            )
+        })
+}
+
+fn section_values(props: &SectionProps) -> Vec<SectionValue> {
     let clamp = |value: u32| u16::try_from(value).unwrap_or(u16::MAX);
     let signed = |value: i32| i16::try_from(value).unwrap_or(i16::MAX);
     let mut values = vec![
@@ -191,32 +233,7 @@ fn apply_section(
             SectionStart::NewPage => litchi_doc::section::BreakKind::NewPage,
         }));
     }
-    if !props.columns.explicit.is_empty() || props.columns.separator {
-        recorder.degraded(
-            Category::Sections,
-            Location::Section { index: 0 },
-            Reason::Approximated,
-        )?;
-    }
-    let edited = (|| {
-        let mut edit = package.edit().ok()?;
-        edit.set_section_values(Position::new(0), &values).ok()?;
-        Some(edit.commit().ok()?.into_package())
-    })();
-    match edited {
-        Some(package) => {
-            recorder.converted(Category::Sections, 1);
-            Ok(package)
-        },
-        None => {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index: 0 },
-                Reason::NotRepresentable,
-            )?;
-            Ok(package)
-        },
-    }
+    values
 }
 
 struct Writer<'m, 'r, 'o> {
@@ -233,6 +250,7 @@ struct Writer<'m, 'r, 'o> {
     pictures: Vec<Option<Option<DocPicture>>>,
     reported: Vec<(Category, Reason)>,
     pending_equations: Vec<PendingEquation>,
+    comment_ranges: HashMap<usize, (u32, u32)>,
 }
 
 /// Overlays `over` on `base`: every property `over` sets wins.
@@ -437,10 +455,22 @@ impl Writer<'_, '_, '_> {
 
     fn body(&mut self) -> Result<()> {
         let model = self.model;
+        let mut next_section = 0usize;
         for (index, block) in model.body.iter().enumerate() {
             match block {
                 Block::Paragraph(paragraph) => self.main_paragraph(paragraph, index)?,
                 Block::Table(table) => self.table(table, index)?,
+            }
+            while next_section + 1 < model.sections.len()
+                && model
+                    .sections
+                    .get(next_section)
+                    .is_some_and(|section| section.end <= index + 1)
+            {
+                self.builder
+                    .add_section_break_at_cp(self.cp)
+                    .map_err(write_error)?;
+                next_section += 1;
             }
         }
         // Bookmarks still open end with the story.
@@ -594,9 +624,27 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
-                Inline::NoteMark { .. }
-                | Inline::CommentStart { .. }
-                | Inline::CommentEnd { .. } => {
+                Inline::NoteMark { .. } => {
+                    continue;
+                },
+                Inline::CommentStart { index } => {
+                    if main {
+                        let cp = self.cp;
+                        self.comment_ranges
+                            .entry(*index)
+                            .and_modify(|range| range.0 = cp)
+                            .or_insert((cp, cp));
+                    }
+                    continue;
+                },
+                Inline::CommentEnd { index } => {
+                    if main {
+                        let cp = self.cp;
+                        self.comment_ranges
+                            .entry(*index)
+                            .and_modify(|range| range.1 = cp)
+                            .or_insert((cp, cp));
+                    }
                     continue;
                 },
                 Inline::CommentReference { index, .. } => {
@@ -750,7 +798,10 @@ impl Writer<'_, '_, '_> {
             comment.author.clone(),
             comment.initials.clone(),
         );
-        entry.range = None;
+        entry.range = self
+            .comment_ranges
+            .get(&index)
+            .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
         self.builder.add_comment(entry);
         self.cp += 1;
         self.recorder.converted(Category::Comments, 1);

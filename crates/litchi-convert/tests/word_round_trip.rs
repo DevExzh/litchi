@@ -227,3 +227,14 @@ fn equations_are_carried_from_docx_to_doc() {
             })
     );
 }
+
+#[test]
+fn docx_to_doc_preserves_multiple_sections() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-tables-layout")
+        .expect("multi-section fixture pair");
+    let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&converted.output).expect("DOC reopens");
+    assert!(package.document().sections().len() >= 2);
+}

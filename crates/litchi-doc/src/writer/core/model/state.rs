@@ -61,6 +61,8 @@ pub struct Builder {
     pub(in crate::writer::core) section_text_flow: crate::TextFlow,
     /// Explicit page-border edges and placement for the single section.
     pub(in crate::writer::core) section_page_borders: Option<crate::section::borders::Borders>,
+    /// Main-story CPs at which a new section starts.
+    pub(in crate::writer::core) section_breaks: Vec<u32>,
     /// Numbering writer for list tables
     pub(in crate::writer::core) numbering: NumberingWriter,
     /// User-defined styles appended after the fifteen fixed style slots

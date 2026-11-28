@@ -957,7 +957,6 @@ impl Builder {
         table_stream.extend_from_slice(&papx_bin_table);
 
         // Write SEPX to WordDocument stream (after text and FKPs)
-        let sepx_offset = sepx_start as u32;
         let mut grpf_ihdt: u8 = 0;
         if self.header_even.is_some() {
             grpf_ihdt |= 0x01;
@@ -1002,7 +1001,24 @@ impl Builder {
         )
         .map_err(|error| WriteError::InvalidData(error.clone()))?;
 
-        let word_document_len = sepx_start + sepx_data.len();
+        let total_cp = current_cp;
+        let mut section_ends = self
+            .section_breaks
+            .iter()
+            .copied()
+            .filter(|cp| *cp > 0 && *cp < total_cp)
+            .collect::<Vec<_>>();
+        section_ends.sort_unstable();
+        section_ends.dedup();
+        section_ends.push(total_cp);
+        let section_count = section_ends.len();
+        let mut sepx_offsets = Vec::with_capacity(section_count);
+        for index in 0..section_count {
+            sepx_offsets.push(u32::try_from(sepx_start + index * sepx_data.len()).map_err(
+                |_| WriteError::InvalidData("DOC section properties exceed 32-bit FC space".into()),
+            )?);
+        }
+        let word_document_len = sepx_start + sepx_data.len() * section_count;
         let mut word_document_stream = text_stream.into_stream();
         // Within the capacity reserved up front unless the estimate was short.
         word_document_stream.reserve_exact(
@@ -1014,12 +1030,17 @@ impl Builder {
         for page in chpx_pages.pages.iter().chain(&papx_pages.pages) {
             word_document_stream.extend_from_slice(page);
         }
-        word_document_stream.extend_from_slice(&sepx_data);
+        for _ in 0..section_count {
+            word_document_stream.extend_from_slice(&sepx_data);
+        }
         debug_assert_eq!(word_document_stream.len(), word_document_len);
 
         // Write section table to table stream
-        let total_cp = current_cp;
-        let section_table = crate::writer::section::generate_section_table(total_cp, sepx_offset);
+        let section_table = crate::writer::section::generate_section_table_with_sepx(
+            total_cp,
+            &section_ends,
+            &sepx_offsets,
+        );
         table_offset = table_stream.len() as u32;
         fib.set_plcfsed(table_offset, section_table.len() as u32);
         table_stream.extend_from_slice(&section_table);
