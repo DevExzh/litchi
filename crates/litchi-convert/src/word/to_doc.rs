@@ -1238,6 +1238,23 @@ impl Writer<'_, '_, '_> {
         table: &Table,
         location: Location,
     ) -> Result<()> {
+        let root = litchi_doc::writer::Builder::table_path(parent_table);
+        self.nested_table_path(&root, parent_row, parent_column, table, location, 1)
+    }
+
+    fn nested_table_path(
+        &mut self,
+        parent: &litchi_doc::writer::TablePath,
+        parent_row: usize,
+        parent_column: usize,
+        table: &Table,
+        location: Location,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > 8 {
+            self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
+            return Ok(());
+        }
         let columns = table
             .rows
             .iter()
@@ -1342,59 +1359,69 @@ impl Writer<'_, '_, '_> {
                         Block::Table(_) => None,
                     })
                     .collect::<Vec<_>>();
-                if cell
+                let child_tables = cell
                     .blocks
                     .iter()
-                    .any(|block| matches!(block, Block::Table(_)))
-                {
-                    self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
-                }
+                    .filter_map(|block| match block {
+                        Block::Table(table) => Some(table),
+                        Block::Paragraph(_) => None,
+                    })
+                    .collect::<Vec<_>>();
                 let mut prepared_paragraphs = Vec::new();
                 for paragraph in paragraphs {
                     let (runs, paragraph_formatting) =
                         self.story_runs(paragraph, Story::Main, parent_row + row_index)?;
                     prepared_paragraphs.push((runs, paragraph_formatting));
                 }
-                prepared_cells.push((column, prepared_paragraphs));
+                prepared_cells.push((column, prepared_paragraphs, child_tables));
                 column += span;
             }
             prepared.push((row_formatting, prepared_cells));
         }
-        {
-            let mut nested = self
-                .builder
-                .add_nested_table_in_cell(
-                    parent_table,
-                    parent_row,
-                    parent_column,
-                    table.rows.len(),
-                    columns,
-                )
+        let current = self
+            .builder
+            .add_nested_table_path_in_cell(
+                parent,
+                parent_row,
+                parent_column,
+                table.rows.len(),
+                columns,
+            )
+            .map_err(write_error)?;
+        for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
+            self.builder
+                .set_table_path_row_formatting(&current, row_index, formatting)
                 .map_err(write_error)?;
-            for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
-                nested
-                    .set_row_formatting(row_index, formatting)
-                    .map_err(write_error)?;
-                for (column, paragraphs) in cells {
-                    for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate()
-                    {
-                        let result = if number == 0 {
-                            nested.set_cell_paragraph_runs(
-                                row_index,
-                                column,
-                                runs,
-                                paragraph_formatting,
-                            )
-                        } else {
-                            nested.append_cell_paragraph_runs(
-                                row_index,
-                                column,
-                                runs,
-                                paragraph_formatting,
-                            )
-                        };
-                        result.map_err(write_error)?;
-                    }
+            for (column, paragraphs, children) in cells {
+                for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
+                    let result = if number == 0 {
+                        self.builder.set_table_path_cell_paragraph_runs(
+                            &current,
+                            row_index,
+                            column,
+                            runs,
+                            paragraph_formatting,
+                        )
+                    } else {
+                        self.builder.append_table_path_cell_paragraph_runs(
+                            &current,
+                            row_index,
+                            column,
+                            runs,
+                            paragraph_formatting,
+                        )
+                    };
+                    result.map_err(write_error)?;
+                }
+                for child in children {
+                    self.nested_table_path(
+                        &current,
+                        row_index,
+                        column,
+                        child,
+                        location,
+                        depth + 1,
+                    )?;
                 }
             }
         }

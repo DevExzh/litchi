@@ -104,7 +104,7 @@ pub use bookmarks::BookmarkEntry;
 pub use comments::CommentEntry;
 pub use core::{
     Builder, CharacterFormatting, HeaderFooterParagraph, LineSpacing, NestedTable,
-    ParagraphFormatting, ParagraphItem, WriteError,
+    ParagraphFormatting, ParagraphItem, TablePath, WriteError,
 };
 pub use core::{HeaderKind, SectionHeaderFooterKind};
 pub use fib::FibBuilder;

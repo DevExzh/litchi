@@ -81,7 +81,7 @@ mod tests;
 
 pub use model::{
     Builder, CharacterFormatting, HeaderFooterParagraph, HeaderKind, LineSpacing, NestedTable,
-    ParagraphFormatting, ParagraphItem, SectionHeaderFooterKind, WriteError,
+    ParagraphFormatting, ParagraphItem, SectionHeaderFooterKind, TablePath, WriteError,
 };
 
 pub(super) use model::pack_dttm;

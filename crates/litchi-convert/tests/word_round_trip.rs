@@ -315,6 +315,39 @@ fn doc_builder_preserves_a_nested_table_in_a_cell() {
 }
 
 #[test]
+fn doc_builder_preserves_multiple_nested_table_levels() {
+    let mut builder = litchi_doc::Builder::new();
+    let outer = builder.add_table_in_flow(1, 1).unwrap();
+    let root = litchi_doc::writer::Builder::table_path(outer);
+    let level_one = builder
+        .add_nested_table_path_in_cell(&root, 0, 0, 1, 1)
+        .unwrap();
+    let level_two = builder
+        .add_nested_table_path_in_cell(&level_one, 0, 0, 1, 1)
+        .unwrap();
+    let level_three = builder
+        .add_nested_table_path_in_cell(&level_two, 0, 0, 1, 1)
+        .unwrap();
+    builder
+        .set_table_path_cell_paragraph_runs(
+            &level_three,
+            0,
+            0,
+            vec![("deep".to_owned(), Default::default())],
+            Default::default(),
+        )
+        .unwrap();
+    let document = builder.build().unwrap().document();
+    let deep = document
+        .paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text().unwrap() == "deep")
+        .expect("deep nested paragraph");
+    assert_eq!(deep.properties().table_depth(), 4);
+}
+
+#[test]
 fn doc_builder_preserves_formatted_note_runs() {
     let mut builder = litchi_doc::Builder::new();
     builder.add_paragraph("body").unwrap();

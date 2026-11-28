@@ -18,6 +18,15 @@ use super::{
 /// CP of each text box and the total story length (a ccp value).
 
 impl Builder {
+    /// Start a typed path at a top-level table.
+    #[must_use]
+    pub const fn table_path(table_idx: usize) -> TablePath {
+        TablePath {
+            root: table_idx,
+            locations: Vec::new(),
+        }
+    }
+
     /// Create a new DOC writer
     #[must_use]
     pub fn new() -> Self {
@@ -1005,6 +1014,133 @@ impl Builder {
             .ok_or_else(|| WriteError::InvalidData("Nested table not found".to_string()))
     }
 
+    /// Add a nested table below a previously returned table path.
+    pub fn add_nested_table_path_in_cell(
+        &mut self,
+        parent: &TablePath,
+        row: usize,
+        col: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<TablePath, WriteError> {
+        if rows == 0 || cols == 0 || cols > 63 {
+            return Err(WriteError::InvalidData(
+                "Nested table dimensions are outside the supported range".to_string(),
+            ));
+        }
+        let mut table = WritableTable { rows: Vec::new() };
+        for _ in 0..rows {
+            let mut row_data = TableRow {
+                cells: Vec::with_capacity(cols),
+                formatting: crate::writer::tap::TableRow {
+                    cells: Vec::with_capacity(cols),
+                    ..crate::writer::tap::TableRow::default()
+                },
+            };
+            for column in 0..cols {
+                row_data.cells.push(TableCell {
+                    paragraphs: vec![WritableParagraph {
+                        runs: vec![TextRun {
+                            text: String::new(),
+                            formatting: CharacterFormatting::default(),
+                            picture_index: None,
+                            shape_index: None,
+                        }],
+                        formatting: ParagraphFormatting::default(),
+                    }],
+                    nested_tables: Vec::new(),
+                });
+                let left = 8640_u32 * column as u32 / cols as u32;
+                let right = 8640_u32 * (column + 1) as u32 / cols as u32;
+                row_data
+                    .formatting
+                    .cells
+                    .push(crate::writer::tap::TableCell {
+                        width: (right - left) as u16,
+                        merged: false,
+                        ..crate::writer::tap::TableCell::default()
+                    });
+            }
+            table.rows.push(row_data);
+        }
+        let current = self.table_path_mut(parent)?;
+        let cell = current
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        let nested_index = cell.nested_tables.len();
+        cell.nested_tables.push(table);
+        let mut path = parent.clone();
+        path.locations.push(NestedLocation {
+            row,
+            col,
+            nested_index,
+        });
+        Ok(path)
+    }
+
+    pub fn set_table_path_cell_paragraph_runs(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs = vec![writable_paragraph_from_runs(runs, formatting)];
+        Ok(())
+    }
+
+    pub fn append_table_path_cell_paragraph_runs(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        runs: Vec<(String, CharacterFormatting)>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs
+            .push(writable_paragraph_from_runs(runs, formatting));
+        Ok(())
+    }
+
+    pub fn set_table_path_row_formatting(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        formatting: crate::writer::tap::TableRow,
+    ) -> Result<(), WriteError> {
+        crate::writer::tap::generate_row_sprms(&formatting)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        self.table_path_mut(path)?
+            .rows
+            .get_mut(row)
+            .ok_or_else(|| WriteError::InvalidData("Nested table row not found".to_string()))?
+            .formatting = formatting;
+        Ok(())
+    }
+
+    fn table_path_mut(&mut self, path: &TablePath) -> Result<&mut WritableTable, WriteError> {
+        let table = self
+            .tables
+            .get_mut(path.root)
+            .ok_or_else(|| WriteError::InvalidData("Table path root not found".to_string()))?;
+        table_path_mut(table, &path.locations)
+    }
+
     pub fn add_table(&mut self, rows: usize, cols: usize) -> Result<usize, WriteError> {
         if rows == 0 || cols == 0 {
             return Err(WriteError::InvalidData(
@@ -1321,6 +1457,36 @@ impl Builder {
     ) -> &mut litchi_ole_common::property_set::SummaryProperties {
         &mut self.properties
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NestedLocation {
+    row: usize,
+    col: usize,
+    nested_index: usize,
+}
+
+/// A stable typed path to a nested DOC table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TablePath {
+    root: usize,
+    locations: Vec<NestedLocation>,
+}
+
+fn table_path_mut<'a>(
+    table: &'a mut WritableTable,
+    locations: &[NestedLocation],
+) -> Result<&'a mut WritableTable, WriteError> {
+    let Some(location) = locations.first() else {
+        return Ok(table);
+    };
+    let nested = table
+        .rows
+        .get_mut(location.row)
+        .and_then(|row| row.cells.get_mut(location.col))
+        .and_then(|cell| cell.nested_tables.get_mut(location.nested_index))
+        .ok_or_else(|| WriteError::InvalidData("Nested table path not found".to_string()))?;
+    table_path_mut(nested, &locations[1..])
 }
 
 /// A handle used to populate a table nested in one document-table cell.
