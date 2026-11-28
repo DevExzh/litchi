@@ -10,6 +10,13 @@ rust-version.workspace = true
 publish     = false
 
 [dependencies]
+criterion = { workspace = true }
+litchi = { path = "../litchi", version = "0.0.1", features = ["docx"] }
+litchi-docx = { workspace = true }
+
+[[bench]]
+name = "matched_docx"
+harness = false
 
 [lints]
 workspace = true

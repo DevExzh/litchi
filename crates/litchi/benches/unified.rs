@@ -8,7 +8,8 @@
 //! cargo bench -p litchi --features all-formats --bench unified
 //! # one format, smaller sweep, quick mode:
 //! LITCHI_BENCH_FORMATS=docx,xlsx LITCHI_BENCH_SIZES=100,1000 \
-//!   cargo bench -p litchi --features docx,xlsx --bench unified -- --quick
+//!   cargo bench -p litchi --features docx,xlsx --bench unified -- \
+//!   --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
 //! ```
 //!
 //! Environment:

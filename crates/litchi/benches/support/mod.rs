@@ -239,7 +239,18 @@ fn node(spec: &Spec, i: usize) -> Option<(&'static str, NewNode<'static>)> {
         Grow::Named { parent, kind, keys } => Some((
             parent,
             NewNode::new(kind)
-                .prop(keys[0].0, format!("{}{}", keys[0].1, i % 50 + 2))
+                .prop(
+                    keys[0].0,
+                    format!(
+                        "{}{}",
+                        keys[0].1,
+                        if kind.eq_ignore_ascii_case("query") {
+                            i
+                        } else {
+                            i % 50 + 2
+                        }
+                    ),
+                )
                 .prop(keys[1].0, format!("{}{}", keys[1].1, i)),
         )),
         Grow::Cells { .. } => None,

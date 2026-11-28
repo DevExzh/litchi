@@ -12,7 +12,9 @@ use std::io::{Cursor, Read};
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::{Capabilities, Verb};
-use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, Placement, create, open_bytes, props};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, ItemResult, NewNode, Placement, create, open_bytes, props,
+};
 
 /// A 2 x 3 RGB PNG as a data URI.
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEUlEQVR4nGP4z8AARGACTgMAPtYF+1iCz0YAAAAASUVORK5CYII=";
@@ -797,6 +799,31 @@ fn consecutive_new_slides_and_drawables_coalesce() {
         titles(&reopened)[..3],
         ["Copy", "Litchi multi-slide fixture", "Agenda"]
     );
+}
+
+#[test]
+fn atomic_batch_drawable_additions_coalesce() {
+    let file = read("multi-slide.key");
+    let items = (0..40).map(|index| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/slide[1]".into());
+        item.kind = Some("shape".into());
+        item.props = Some(litchi_ops::Props::new().with("text", format!("batch shape {index}")));
+        item
+    });
+    let batch = file
+        .batch(items, BatchMode::Atomic)
+        .expect("drawable additions");
+    assert_eq!(batch.diagnostics().operations(), 40);
+    assert_eq!(batch.diagnostics().commits(), 1);
+    let reopened = reopen(batch.file());
+    for (index, result) in batch.value().iter().enumerate() {
+        let ItemResult::Applied(applied) = result else {
+            panic!("drawable add {index} failed")
+        };
+        let path = applied.path.as_ref().expect("created path").to_string();
+        assert_eq!(text(&reopened, &path), Some(format!("batch shape {index}")));
+    }
 }
 
 #[test]
