@@ -124,6 +124,12 @@ fn rich_deck() -> Deck {
         on_click: true,
         after_ms: Some(2000),
     });
+    let mut timing = crate::animations::Sequence::new();
+    timing.add(crate::animations::EffectInstance::new(
+        2,
+        crate::animations::Effect::Fade,
+    ));
+    slide.timing = Some(timing);
     slide.comments.push(Comment {
         author: "Ann".to_owned(),
         initials: "A".to_owned(),
@@ -177,6 +183,10 @@ fn a_written_deck_reads_back_typed() {
     assert_eq!(transition.effect, TransitionEffect::Push);
     assert_eq!(transition.direction, Some(Direction::Up));
     assert_eq!(transition.after_ms, Some(2000));
+    let timing = slide.timing.as_ref().expect("timing");
+    assert_eq!(timing.len(), 1);
+    assert_eq!(timing.animations[0].shape_id, 2);
+    assert_eq!(timing.animations[0].effect, crate::animations::Effect::Fade);
     assert_eq!(deck.custom_shows[0].slides, vec![0]);
     assert_eq!(deck.masters[0].layouts[0].role, LayoutRole::TitleOnly);
 

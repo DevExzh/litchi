@@ -386,17 +386,38 @@ impl Reader<'_> {
                     Location::Slide { slide: index },
                 );
             }
-            if slide
+            let timing = if slide
                 .root
                 .child("timing")
                 .is_some_and(|timing| timing.descendant("par").is_some())
             {
-                self.issue(
-                    Subject::Animations,
-                    Effect::NotRead,
-                    Location::Slide { slide: index },
-                );
-            }
+                // The animation owner validates the complete timing tree,
+                // including target identifiers and typed build lists. Keep
+                // a valid sequence in the authoring model so a write can
+                // preserve or regenerate the timing XML.
+                let parsed = self
+                    .opc
+                    .get_part(name)
+                    .ok()
+                    .and_then(|part| {
+                        crate::animations::Sequence::parse_slide_xml(
+                            part.blob(),
+                            crate::animations::Limits::from_source(self.opc.read_limits()),
+                        )
+                        .ok()
+                    })
+                    .filter(|sequence| !sequence.is_empty());
+                if parsed.is_none() {
+                    self.issue(
+                        Subject::Animations,
+                        Effect::NotRead,
+                        Location::Slide { slide: index },
+                    );
+                }
+                parsed
+            } else {
+                None
+            };
             let comments = self.comments(name, &authors, index)?;
             if self
                 .opc
@@ -418,6 +439,7 @@ impl Reader<'_> {
                 background,
                 notes,
                 transition,
+                timing,
                 comments,
             });
         }

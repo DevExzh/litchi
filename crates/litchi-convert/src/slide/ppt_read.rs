@@ -472,6 +472,7 @@ impl Reader<'_, '_, '_> {
                 background,
                 notes,
                 transition,
+                timing: None,
                 comments,
             });
         }

@@ -228,6 +228,19 @@ fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
         if slide.transition.is_some() {
             recorder.converted(Category::Transitions, 1);
         }
+        if slide
+            .timing
+            .as_ref()
+            .is_some_and(|timing| !timing.is_empty())
+        {
+            recorder.converted(
+                Category::Animations,
+                slide
+                    .timing
+                    .as_ref()
+                    .map_or(0, |timing| timing.len() as u64),
+            );
+        }
         if slide.background.is_some() {
             recorder.converted(Category::Backgrounds, 1);
         }

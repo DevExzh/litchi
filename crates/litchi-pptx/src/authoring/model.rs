@@ -829,6 +829,12 @@ pub struct Slide {
     pub background: Option<Fill>,
     pub notes: Option<TextBody>,
     pub transition: Option<Transition>,
+    /// Typed PresentationML timing and build sequence for this slide.
+    ///
+    /// The sequence is kept separately from the shape tree so animation
+    /// targets remain shape identifiers rather than being flattened into
+    /// visual effects. A missing sequence means the slide has no timing.
+    pub timing: Option<crate::animations::Sequence>,
     pub comments: Vec<Comment>,
 }
 

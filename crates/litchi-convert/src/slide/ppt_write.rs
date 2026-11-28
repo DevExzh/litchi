@@ -183,6 +183,14 @@ impl Writer<'_, '_, '_> {
             if let Some(transition) = slide.transition {
                 self.transition(number, transition, location)?;
             }
+            if slide
+                .timing
+                .as_ref()
+                .is_some_and(|timing| !timing.is_empty())
+            {
+                self.recorder
+                    .dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            }
             if slide.hidden {
                 let timing = SlideTiming {
                     hidden: true,

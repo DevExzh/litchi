@@ -283,6 +283,16 @@ impl Writer<'_> {
             let tree = self.tree(&slide.shapes, &mut part)?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
             let transition = slide.transition.map(transition_xml).unwrap_or_default();
+            let timing = slide
+                .timing
+                .as_ref()
+                .map(|sequence| {
+                    sequence
+                        .to_xml(crate::animations::Limits::DEFAULT)
+                        .map_err(|error| write_error(error.to_string()))
+                })
+                .transpose()?
+                .unwrap_or_default();
             if let Some(notes) = &slide.notes {
                 let notes_name = format!("/ppt/notesSlides/notesSlide{number}.xml");
                 let mut notes_part = PartDraft::new(notes_name, ct::PML_NOTES_SLIDE);
@@ -338,7 +348,7 @@ impl Writer<'_> {
                 );
             }
             part.body = format!(
-                "{DECL}<p:sld {NS}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>",
+                "{DECL}<p:sld {NS}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>",
                 if slide.hidden { " show=\"0\"" } else { "" },
                 group_header(),
             )

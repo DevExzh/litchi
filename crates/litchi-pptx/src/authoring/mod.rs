@@ -3,7 +3,8 @@
 //!
 //! [`Deck`] holds slides with full shape trees (preset and custom geometry,
 //! groups, fills, outlines, rich text, placeholders, pictures, tables),
-//! notes, comments and transitions, and the masters, layouts and themes
+//! notes, comments, transitions and typed timing sequences, and the masters,
+//! layouts and themes
 //! they follow. [`write`] serializes a deck as a new package; [`read`]
 //! reads any package into a deck, resolving placeholder inheritance, and
 //! lists what it approximated in [`Deck::issues`].
