@@ -941,6 +941,7 @@ impl Reader<'_, '_, '_> {
                             ShapeKind::Opaque {
                                 what: Opaque::OleObject,
                                 fallback: image,
+                                payload: None,
                             },
                         )
                     },
@@ -955,6 +956,7 @@ impl Reader<'_, '_, '_> {
                             ShapeKind::Opaque {
                                 what: Opaque::Media,
                                 fallback: image,
+                                payload: None,
                             },
                         )
                     },

@@ -654,6 +654,15 @@ pub enum Opaque {
     Other,
 }
 
+/// An inert embedded package payload associated with an opaque object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpaquePayload {
+    /// OPC content type of the embedded part.
+    pub content_type: String,
+    /// Encoded payload bytes.
+    pub bytes: Vec<u8>,
+}
+
 /// The variant part of a shape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShapeKind {
@@ -675,6 +684,7 @@ pub enum ShapeKind {
     Opaque {
         what: Opaque,
         fallback: Option<ImageRef>,
+        payload: Option<OpaquePayload>,
     },
 }
 

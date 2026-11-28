@@ -180,6 +180,13 @@ fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
     fn shapes(list: &[Shape], recorder: &mut Recorder<'_>) {
         for shape in list {
             match &shape.kind {
+                ShapeKind::Opaque {
+                    what: super::model::Opaque::OleObject,
+                    payload: Some(_),
+                    ..
+                } => {
+                    recorder.converted(Category::EmbeddedObjects, 1);
+                },
                 ShapeKind::Opaque { .. } => {},
                 ShapeKind::Group { children, .. } => {
                     recorder.converted(Category::Shapes, 1);

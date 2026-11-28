@@ -14,9 +14,10 @@ use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
     ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
     Fill, Geometry, Image, ImageRef, Issue, Layout, LayoutRole, Line, Link, ListStyle, Location,
-    Master, Numbering, Opaque, ParaProps, Paragraph, Path, PathCommand, PictureFormat, Placeholder,
-    PlaceholderKind, Preset, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed,
-    Subject, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
+    Master, Numbering, Opaque, OpaquePayload, ParaProps, Paragraph, Path, PathCommand,
+    PictureFormat, Placeholder, PlaceholderKind, Preset, Run, RunProps, SchemeSlot, Shape,
+    ShapeKind, Slide, Spacing, Speed, Subject, Table, TextBody, Theme, Transition,
+    TransitionEffect, Xfrm,
 };
 use super::tree::Element;
 use crate::{Error, Result};
@@ -940,7 +941,7 @@ impl Reader<'_> {
             Opaque::Chart
         } else if uri.ends_with("/diagram") {
             Opaque::Diagram
-        } else if uri.ends_with("/ole") {
+        } else if uri.ends_with("/ole") || uri.contains("/oleObject") {
             Opaque::OleObject
         } else {
             Opaque::Other
@@ -978,13 +979,36 @@ impl Reader<'_> {
             Opaque::Media => Subject::Media,
             Opaque::Other => Subject::Other,
         };
-        let effect = if fallback.is_some() {
-            Effect::PreviewOnly
+        let payload = if what == Opaque::OleObject {
+            data.descendant("oleObj")
+                .and_then(|object| object.attr("r:id"))
+                .and_then(|relationship| self.target(owner, relationship))
+                .filter(|(_, external, ..)| !external)
+                .and_then(|(target, ..)| PackURI::new(target).ok())
+                .and_then(|part_name| self.opc.get_part(&part_name).ok())
+                .map(|part| OpaquePayload {
+                    content_type: part.content_type().to_owned(),
+                    bytes: part.blob().to_vec(),
+                })
         } else {
-            Effect::NotRead
+            None
         };
-        self.issue(subject, effect, location);
-        let mut shape = Shape::new(id, ShapeKind::Opaque { what, fallback });
+        if payload.is_none() {
+            let effect = if fallback.is_some() {
+                Effect::PreviewOnly
+            } else {
+                Effect::NotRead
+            };
+            self.issue(subject, effect, location);
+        }
+        let mut shape = Shape::new(
+            id,
+            ShapeKind::Opaque {
+                what,
+                fallback,
+                payload,
+            },
+        );
         shape.xfrm = xfrm;
         shape.name = name;
         Ok(Some(shape))

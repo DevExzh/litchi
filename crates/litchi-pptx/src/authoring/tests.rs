@@ -270,6 +270,39 @@ fn pictures_a_package_cannot_hold_are_left_out() {
 }
 
 #[test]
+fn opaque_ole_payload_round_trips_as_an_inert_package_part() {
+    let mut deck = Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        ..Deck::default()
+    };
+    let mut object = Shape::new(
+        9,
+        ShapeKind::Opaque {
+            what: Opaque::OleObject,
+            fallback: None,
+            payload: Some(OpaquePayload {
+                content_type: "application/vnd.openxmlformats-officedocument.oleObject".into(),
+                bytes: b"inert embedded bytes".to_vec(),
+            }),
+        },
+    );
+    object.xfrm = frame(914_400, 914_400, 1_828_800, 914_400);
+    deck.slides.push(Slide::new(vec![object]));
+    let package = write(&deck).expect("writes");
+    let reopened = read(&package).expect("reads");
+    let ShapeKind::Opaque {
+        what: Opaque::OleObject,
+        payload: Some(payload),
+        ..
+    } = &reopened.slides[0].shapes[0].kind
+    else {
+        panic!("opaque OLE payload expected");
+    };
+    assert_eq!(payload.bytes, b"inert embedded bytes");
+}
+
+#[test]
 fn unreadable_constructs_become_issues() {
     let bytes = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -80,7 +80,9 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
         deck,
         media: HashMap::new(),
         media_parts: Vec::new(),
+        embedded_parts: Vec::new(),
         next_media: 1,
+        next_embedded: 1,
     };
     let parts = writer.parts()?;
     let mut opc = OpcPackage::new();
@@ -94,12 +96,12 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
             .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.media_parts) {
-        opc.try_add_part(Box::new(BlobPart::new(
-            uri(&name)?,
-            content_type.to_owned(),
-            bytes,
-        )))
-        .map_err(|error| write_error(error.to_string()))?;
+        opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
+            .map_err(|error| write_error(error.to_string()))?;
+    }
+    for (name, content_type, bytes) in std::mem::take(&mut writer.embedded_parts) {
+        opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type, bytes)))
+            .map_err(|error| write_error(error.to_string()))?;
     }
     opc.rels_mut().add_relationship(
         rt::OFFICE_DOCUMENT.to_owned(),
@@ -117,8 +119,10 @@ struct Writer<'d> {
     deck: &'d Deck,
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
-    media_parts: Vec<(String, &'static str, Vec<u8>)>,
+    media_parts: Vec<(String, String, Vec<u8>)>,
+    embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
+    next_embedded: usize,
 }
 
 impl Writer<'_> {
@@ -469,11 +473,30 @@ impl Writer<'_> {
                 let name = format!("/ppt/media/image{}.{extension}", self.next_media);
                 self.next_media += 1;
                 self.media_parts
-                    .push((name.clone(), content_type, bytes.clone()));
+                    .push((name.clone(), content_type.to_owned(), bytes.clone()));
                 name
             });
         self.media.insert(image, name.clone());
         name
+    }
+
+    fn embedded_rel(
+        &mut self,
+        payload: &super::model::OpaquePayload,
+        part: &mut PartDraft,
+    ) -> String {
+        let name = format!("/ppt/embeddings/oleObject{}.bin", self.next_embedded);
+        self.next_embedded += 1;
+        self.embedded_parts.push((
+            name.clone(),
+            payload.content_type.clone(),
+            payload.bytes.clone(),
+        ));
+        part.relate(
+            rt::OLE_OBJECT,
+            format!("../embeddings/{}", file_name(&name)),
+            false,
+        )
     }
 
     fn image_rel(&mut self, image: usize, part: &mut PartDraft) -> Result<Option<String>> {
@@ -586,7 +609,26 @@ impl Writer<'_> {
                     xfrm.cy.max(0)
                 );
             },
-            ShapeKind::Opaque { fallback, .. } => {
+            ShapeKind::Opaque {
+                what,
+                fallback,
+                payload,
+            } => {
+                if *what == super::model::Opaque::OleObject {
+                    if let Some(payload) = payload {
+                        let xfrm = shape.xfrm.unwrap_or_default();
+                        let rel = self.embedded_rel(payload, part);
+                        let _ = write!(
+                            xml,
+                            "<p:graphicFrame><p:nvGraphicFramePr>{c_nv_pr}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>{nv_pr}</p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/presentationml/2006/oleObject\"><p:oleObj r:id=\"{rel}\"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>",
+                            xfrm.x,
+                            xfrm.y,
+                            xfrm.cx.max(0),
+                            xfrm.cy.max(0)
+                        );
+                        return Ok(());
+                    }
+                }
                 if let Some(image) = fallback {
                     let mut picture = shape.clone();
                     picture.kind = ShapeKind::Picture {
