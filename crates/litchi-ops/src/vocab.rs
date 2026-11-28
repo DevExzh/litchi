@@ -888,10 +888,7 @@ mod tests {
         }
         let error = "paragrph".parse::<ElementKind>().unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(
-            error.suggestion().as_deref(),
-            Some("did you mean 'paragraph'?")
-        );
+        assert_eq!(error.suggestion(), Some("did you mean 'paragraph'?"));
     }
 
     #[test]

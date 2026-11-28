@@ -14,7 +14,12 @@ fn facade_exposes_bounded_edit_results_and_reversible_patches() {
     let commit: Commit<_> = file
         .edit_with_options(
             litchi::EditOptions::new().semantic_limits(limits),
-            |edit: &mut Edit| edit.add("/body", NewNode::wire("paragraph").prop("text", "facade")),
+            |edit: &mut Edit| {
+                edit.add(
+                    "/body",
+                    NewNode::new(litchi::ElementKind::Paragraph).prop("text", "facade"),
+                )
+            },
         )
         .unwrap();
     assert!(
