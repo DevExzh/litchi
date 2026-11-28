@@ -1294,7 +1294,12 @@ impl Builder {
                         encryption.password.as_str().to_owned(),
                     ))
                 });
-        crate::Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Package)
+        let package = if self.protection.is_some() {
+            crate::Package::from_owned_bytes_for_writer(output.into_inner(), options)
+        } else {
+            crate::Package::from_owned_bytes(output.into_inner(), options)
+        };
+        package.map_err(WriteError::Package)
     }
 
     // Helper methods for DOC writer:
