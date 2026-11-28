@@ -61,7 +61,7 @@ __all__ = [
     "ObjectStatsView",
     "Operations",
     "OutlineView",
-    "PathLike",
+    "PathArg",
     "PlainOutlineView",
     "PropValue",
     "PropertyTypeName",
@@ -70,7 +70,7 @@ __all__ = [
     "Schema",
     "SchemaProperty",
     "SchemaElement",
-    "SelectorLike",
+    "SelectorArg",
     "SetKeyword",
     "SetKeywords",
     "SheetsOutlineView",
@@ -82,7 +82,7 @@ __all__ = [
     "SpecCitation",
     "StatsView",
     "Support",
-    "TargetLike",
+    "TargetArg",
     "TextOutlineView",
     "TextStatsView",
     "TextView",
@@ -117,15 +117,15 @@ CellValue: TypeAlias = Union[None, bool, float, str]
 """A workbook cell's value: None (empty), a bool, a number, or text (an error
 value is its spelling, "#DIV/0!")."""
 
-PathLike: TypeAlias = Union[Path, str]
+PathArg: TypeAlias = Union[Path, str]
 """A path argument: a ``Path``, or path text, which is parsed exactly as
 ``Path.parse`` parses it (``"/body/p[3]"``, ``"Sheet1!B2"``)."""
 
-SelectorLike: TypeAlias = Union[Selector, str]
+SelectorArg: TypeAlias = Union[Selector, str]
 """A selector argument: a ``Selector``, or selector text, which is parsed
 exactly as ``Selector.parse`` parses it (``"paragraph[style=Heading1]"``)."""
 
-TargetLike: TypeAlias = Union[Path, Selector, str]
+TargetArg: TypeAlias = Union[Path, Selector, str]
 """What a write verb targets: one element (a ``Path``), the elements a
 selector scoped to a path matches (a ``Selector``), or the text of either."""
 

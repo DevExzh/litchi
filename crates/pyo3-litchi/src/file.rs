@@ -28,6 +28,7 @@ use crate::enums::{
     BatchMode, CsvEncoding, FileFormat, MissingPolicy, PageNumbers, PartType, RawAction, ViewMode,
 };
 use crate::errors::Failure;
+use crate::ints::Int;
 use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
 use crate::props::PropsArg;
 use crate::results::{AddedPart, Evaluated, PartInfo, RawSetResult, Recalculation};
@@ -251,17 +252,20 @@ impl File {
     ///     PropertyError: (a ValueError) If an argument is negative
     ///     LitchiError: If the view exceeds max_nodes ("output_too_large")
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
+    )]
     fn get<'py>(
         &self,
         py: Python<'py>,
         path: PathLike,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let file = self.handle()?;
-        let options = view_options(depth, max_nodes, dense)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
         nodes::get(py, &file, path.as_str(), options)
     }
 
@@ -280,17 +284,20 @@ impl File {
     ///
     /// Returns:
     ///     The node view, or None
-    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
+    )]
     fn find<'py>(
         &self,
         py: Python<'py>,
         path: PathLike,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let file = self.handle()?;
-        let options = view_options(depth, max_nodes, dense)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
         nodes::find(py, &file, path.as_str(), options)
     }
 
@@ -326,19 +333,22 @@ impl File {
     ///     LitchiError: If more than max_nodes nodes match
     ///         ("output_too_large"); pass a limit
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    #[pyo3(signature = (selector, limit = None, depth = 0, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (selector, limit = None, depth = Int(0), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, selector, limit=None, depth=0, *, max_nodes=100000, dense=None)"
+    )]
     fn query<'py>(
         &self,
         py: Python<'py>,
         selector: SelectorLike,
-        limit: Option<i64>,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        limit: Option<Int<i64>>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Bound<'py, PyList>> {
         let file = self.handle()?;
-        let options = view_options(depth, max_nodes, dense)?;
-        let limit = limit_of(limit)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
+        let limit = limit_of(Int::opt(limit))?;
         nodes::query(py, &file, selector.as_str(), limit, options)
     }
 
@@ -505,7 +515,7 @@ impl File {
         parent: PathLike,
         r#type: Kind,
         props: Option<PropsArg>,
-        index: Option<i64>,
+        index: Option<Int<i64>>,
         after: Option<PathLike>,
         before: Option<PathLike>,
     ) -> PyResult<(File, Path)> {
@@ -513,7 +523,7 @@ impl File {
         let props = PropsArg::or_empty(props);
         let place = Where {
             to: None,
-            index,
+            index: Int::opt(index),
             after: after.map(PathLike::into_string),
             before: before.map(PathLike::into_string),
         };
@@ -524,6 +534,30 @@ impl File {
         })?;
         let path = Path::from_text(&added.path.to_string())?;
         Ok((Self::new(added.file), path))
+    }
+
+    /// ``add`` for a kind known only at run time: the same verb, with
+    /// ``props`` typed as any element's properties instead of the kind's
+    /// own ``TypedDict``. Prefer ``add`` with a literal kind, which the type
+    /// checkers verify per kind.
+    ///
+    /// Returns:
+    ///     A tuple (new File, the new element's canonical path)
+    ///
+    /// Raises:
+    ///     As ``set``
+    #[pyo3(signature = (parent, r#type, props = None, *, index = None, after = None, before = None))]
+    fn add_dynamic(
+        &self,
+        py: Python<'_>,
+        parent: PathLike,
+        r#type: Kind,
+        props: Option<PropsArg>,
+        index: Option<Int<i64>>,
+        after: Option<PathLike>,
+        before: Option<PathLike>,
+    ) -> PyResult<(File, Path)> {
+        self.add(py, parent, r#type, props, index, after, before)
     }
 
     /// Remove the element(s) ``target`` names; return the new File.
@@ -570,14 +604,14 @@ impl File {
         py: Python<'_>,
         path: PathLike,
         to: Option<PathLike>,
-        index: Option<i64>,
+        index: Option<Int<i64>>,
         after: Option<PathLike>,
         before: Option<PathLike>,
     ) -> PyResult<File> {
         let file = self.handle()?;
         let place = Where {
             to: to.map(PathLike::into_string),
-            index,
+            index: Int::opt(index),
             after: after.map(PathLike::into_string),
             before: before.map(PathLike::into_string),
         };
@@ -774,13 +808,20 @@ impl File {
         encoding: CsvEncoding,
         infer: bool,
         formulas: bool,
-        max_cells: Option<usize>,
-        max_bytes: Option<usize>,
+        max_cells: Option<Int<usize>>,
+        max_bytes: Option<Int<usize>>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
         let data = data.bytes();
         let (options, limits) = import_eval::options(
-            delimiter, quote, header, encoding, infer, formulas, max_cells, max_bytes,
+            delimiter,
+            quote,
+            header,
+            encoding,
+            infer,
+            formulas,
+            Int::opt(max_cells),
+            Int::opt(max_bytes),
         )?;
         let commit = py.detach(|| {
             file.import_with_options(
@@ -840,12 +881,17 @@ impl File {
         data: merge::Data<'_>,
         missing: MissingPolicy,
         fields: bool,
-        max_replacements: Option<usize>,
-        max_bytes: Option<usize>,
+        max_replacements: Option<Int<usize>>,
+        max_bytes: Option<Int<usize>>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
         let source = data.json_text()?;
-        let (options, limits) = merge::options(missing, fields, max_replacements, max_bytes)?;
+        let (options, limits) = merge::options(
+            missing,
+            fields,
+            Int::opt(max_replacements),
+            Int::opt(max_bytes),
+        )?;
         let commit = py.detach(|| {
             let record = merge::record(&source, &limits)?;
             file.merge_with_options(
@@ -911,18 +957,18 @@ impl File {
         write_cache: bool,
         page_numbers: PageNumbers,
         mark_dirty: bool,
-        max_changes: Option<usize>,
-        max_bytes: Option<usize>,
+        max_changes: Option<Int<usize>>,
+        max_bytes: Option<Int<usize>>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let clock = clock.map(refresh::ClockArg::text).transpose()?;
+        let clock = clock.map(|clock| clock.text(py)).transpose()?;
         let (options, limits) = refresh::options(
             clock.as_deref(),
             write_cache,
             page_numbers,
             mark_dirty,
-            max_changes,
-            max_bytes,
+            Int::opt(max_changes),
+            Int::opt(max_bytes),
         )?;
         let commit = py.detach(|| {
             file.refresh_with_options(&options, litchi::EditOptions::new().semantic_limits(limits))

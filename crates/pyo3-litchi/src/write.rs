@@ -33,6 +33,7 @@ use pyo3::types::{PyDict, PyList};
 
 use crate::errors::Failure;
 use crate::file::{File, view_options};
+use crate::ints::Int;
 use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
 use crate::props::PropsArg;
 use crate::{nodes, pyde};
@@ -724,7 +725,7 @@ impl Edit {
         parent: PathLike,
         r#type: Kind,
         props: Option<PropsArg>,
-        index: Option<i64>,
+        index: Option<Int<i64>>,
         after: Option<PathLike>,
         before: Option<PathLike>,
     ) -> PyResult<Path> {
@@ -734,7 +735,7 @@ impl Edit {
             props: PropsArg::or_empty(props),
             place: Where {
                 to: None,
-                index,
+                index: Int::opt(index),
                 after: after.map(PathLike::into_string),
                 before: before.map(PathLike::into_string),
             },
@@ -744,6 +745,21 @@ impl Edit {
         let path =
             path.ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path"))?;
         Ok(Path::from_text(&path)?)
+    }
+
+    /// ``add`` for a kind known only at run time, as ``File.add_dynamic``.
+    #[pyo3(signature = (parent, r#type, props = None, *, index = None, after = None, before = None))]
+    fn add_dynamic(
+        &self,
+        py: Python<'_>,
+        parent: PathLike,
+        r#type: Kind,
+        props: Option<PropsArg>,
+        index: Option<Int<i64>>,
+        after: Option<PathLike>,
+        before: Option<PathLike>,
+    ) -> PyResult<Path> {
+        self.add(py, parent, r#type, props, index, after, before)
     }
 
     /// Stage removing the element(s) ``target`` names.
@@ -766,14 +782,14 @@ impl Edit {
         py: Python<'_>,
         path: PathLike,
         to: Option<PathLike>,
-        index: Option<i64>,
+        index: Option<Int<i64>>,
         after: Option<PathLike>,
         before: Option<PathLike>,
     ) -> PyResult<()> {
         let path = path.into_string();
         let place = Where {
             to: to.map(PathLike::into_string),
-            index,
+            index: Int::opt(index),
             after: after.map(PathLike::into_string),
             before: before.map(PathLike::into_string),
         };
@@ -790,49 +806,58 @@ impl Edit {
 
     /// The node view at ``path`` in the transaction's current state, as
     /// ``File.get``.
-    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
+    )]
     fn get<'py>(
         &self,
         py: Python<'py>,
         path: PathLike,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let options = view_options(depth, max_nodes, dense)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
         let file = self.snapshot(py)?;
         nodes::get(py, &file, path.as_str(), options)
     }
 
     /// As ``get``, or None when nothing is there.
-    #[pyo3(signature = (path, depth = 1, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (path, depth = Int(1), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, path, depth=1, *, max_nodes=100000, dense=None)"
+    )]
     fn find<'py>(
         &self,
         py: Python<'py>,
         path: PathLike,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
-        let options = view_options(depth, max_nodes, dense)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
         let file = self.snapshot(py)?;
         nodes::find(py, &file, path.as_str(), options)
     }
 
     /// The node views ``selector`` matches in the transaction's current
     /// state, as ``File.query``.
-    #[pyo3(signature = (selector, limit = None, depth = 0, *, max_nodes = 100_000, dense = None))]
+    #[pyo3(
+        signature = (selector, limit = None, depth = Int(0), *, max_nodes = Int(100_000), dense = None),
+        text_signature = "($self, selector, limit=None, depth=0, *, max_nodes=100000, dense=None)"
+    )]
     fn query<'py>(
         &self,
         py: Python<'py>,
         selector: SelectorLike,
-        limit: Option<i64>,
-        depth: i64,
-        max_nodes: i64,
-        dense: Option<i64>,
+        limit: Option<Int<i64>>,
+        depth: Int<i64>,
+        max_nodes: Int<i64>,
+        dense: Option<Int<i64>>,
     ) -> PyResult<Bound<'py, PyList>> {
-        let options = view_options(depth, max_nodes, dense)?;
-        let limit = crate::file::limit_of(limit)?;
+        let options = view_options(depth.0, max_nodes.0, Int::opt(dense))?;
+        let limit = crate::file::limit_of(Int::opt(limit))?;
         let file = self.snapshot(py)?;
         nodes::query(py, &file, selector.as_str(), limit, options)
     }

@@ -168,8 +168,9 @@ class RGBColorTests(unittest.TestCase):
 
     def test_rejects_out_of_range_and_non_integers(self) -> None:
         for components in ((256, 0, 0), (0, -1, 0)):
-            with self.assertRaises(OverflowError):
+            with self.assertRaises(L.PropertyError) as caught:
                 L.RGBColor(*components)
+            self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
         wrong: tuple[tuple[object, int, int], ...] = ((1.5, 0, 0), ("1", 0, 0))
         for mistyped in wrong:
             with self.assertRaises(TypeError):
@@ -202,8 +203,9 @@ class LengthTests(unittest.TestCase):
     def test_argument_types(self) -> None:
         with self.assertRaises(TypeError):
             L.Length.from_emus(cast(int, 1.5))
-        with self.assertRaises(OverflowError):
+        with self.assertRaises(L.PropertyError) as caught:
             L.Length.from_emus(2**63)
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
 
 
 if __name__ == "__main__":

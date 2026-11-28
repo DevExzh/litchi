@@ -339,5 +339,30 @@ class MessageSnapshotTests(unittest.TestCase):
                 self.assertTrue(str(caught.exception).startswith(prefix), str(caught.exception))
 
 
+class IntegerRangeTests(unittest.TestCase):
+    """An ``int`` outside the Rust parameter's range is ``PropertyError``
+    (``invalid_argument``), as other bad argument values are, never the
+    built-in ``OverflowError``."""
+
+    def test_out_of_range_integers_are_property_errors(self) -> None:
+        file = L.create(L.FileFormat.Docx)
+        body = L.Path.root().child(L.ElementKind.Body)
+        calls: List[Callable[[], object]] = [
+            lambda: L.RGBColor(256, 0, 0),
+            lambda: L.RGBColor(-1, 0, 0),
+            lambda: L.Length.from_emus(2**63),
+            lambda: body.child(L.ElementKind.Paragraph, -1),
+            lambda: body.child(L.ElementKind.Paragraph, 2**63),
+            lambda: file.get("/", max_nodes=2**70),
+            lambda: file.query("paragraph", limit=2**70),
+            lambda: file.move("/body/p[1]", index=2**70),
+        ]
+        for index, call in enumerate(calls):
+            with self.subTest(call=index), self.assertRaises(L.PropertyError) as caught:
+                call()
+            self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+            self.assertNotIsInstance(caught.exception, OverflowError)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -73,7 +73,7 @@ import tempfile
 import typing
 import unittest
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Protocol, Set, Tuple, TypeVar, Union, cast
+from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar, Union, cast
 
 from _support import L, TEST_DATA, rust_checklists
 from litchi_py import BatchMode, Commit, ElementKind, Edit, File, FileFormat, Path
@@ -223,25 +223,6 @@ def props_of(text: str) -> JsonProps:
     return props
 
 
-def add_any(
-    file: File, parent: str, kind: ElementKind, props: JsonProps, index: Optional[int] = None
-) -> Tuple[File, Path]:
-    """``File.add`` with a kind only known at run time (the TSV's): the
-    overloads tie each literal kind to its props type, so the call goes
-    through one explicit cast."""
-    add = cast(_DynamicAdd, file.add)
-    return add(parent, kind, props, index=index)
-
-
-class _DynamicAdd(Protocol):
-    """``File.add`` with the kind as a run-time value: the union of its
-    literal overloads, which no single overload states."""
-
-    def __call__(
-        self, parent: str, type: ElementKind, props: JsonProps, *, index: Optional[int] = None
-    ) -> Tuple[File, Path]: ...
-
-
 def set_in(path: str, props: JsonProps) -> Callable[[Edit], None]:
     """An edit callable that sets ``props`` on ``path``."""
 
@@ -286,7 +267,7 @@ class Checklist:
             file = self.fixture(fmt, "create()")
             for step in SEEDS[fmt]:
                 if isinstance(step, AddStep):
-                    file, _ = add_any(file, step.parent, step.kind, step.props)
+                    file, _ = file.add_dynamic(step.parent, step.kind, step.props)
                 else:
                     file = file.set(step.path, step.props)
             return file
@@ -326,7 +307,9 @@ class Checklist:
 
     @staticmethod
     def _add(file: File, element: str, add: AddEvidence) -> Tuple[File, Path]:
-        return add_any(file, add.parent, ElementKind(element), add.props, 0 if add.start else None)
+        return file.add_dynamic(
+            add.parent, ElementKind(element), add.props, index=0 if add.start else None
+        )
 
     def replay_add(self, fmt: str, element: str, add: AddEvidence) -> File:
         """The add cell's result, checked against its recorded path."""

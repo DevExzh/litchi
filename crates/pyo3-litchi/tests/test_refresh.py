@@ -61,6 +61,16 @@ class RefreshTests(unittest.TestCase):
         self.assertFalse(doc.refresh(clock=datetime.date(2026, 10, 14)).changed)
         self.assertFalse(doc.refresh(clock="2026-10-14T09:30").changed)
 
+    def test_a_date_that_cannot_format_is_an_argument_error(self) -> None:
+        class Broken(datetime.date):
+            def strftime(self, format: str) -> str:
+                raise ValueError("cannot format")
+
+        file = L.create(L.FileFormat.Docx)
+        with self.assertRaises(L.PropertyError) as caught:
+            file.refresh(clock=Broken(2024, 1, 2))
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+
     def test_options_are_checked(self) -> None:
         doc = L.create(FileFormat.Docx)
         with self.assertRaises(L.PropertyError):

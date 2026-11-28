@@ -37,20 +37,24 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ClockArg {
 
 impl ClockArg {
     /// The clock text `Clock::parse` reads.
-    pub(crate) fn text(self) -> PyResult<String> {
-        match self {
-            Self::Text(text) => Ok(text),
-            Self::Date(date) => Python::attach(|py| {
-                static DATETIME: PyOnceLock<Py<PyType>> = PyOnceLock::new();
-                let date = date.bind(py);
-                let pattern = if date.is_instance(DATETIME.import(py, "datetime", "datetime")?)? {
-                    "%Y-%m-%dT%H:%M:%S"
-                } else {
-                    "%Y-%m-%d"
-                };
-                date.call_method1("strftime", (pattern,))?.extract()
-            }),
-        }
+    pub(crate) fn text(self, py: Python<'_>) -> PyResult<String> {
+        static DATETIME: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        let date = match self {
+            Self::Text(text) => return Ok(text),
+            Self::Date(date) => date,
+        };
+        let date = date.bind(py);
+        let pattern = if date.is_instance(DATETIME.import(py, "datetime", "datetime")?)? {
+            "%Y-%m-%dT%H:%M:%S"
+        } else {
+            "%Y-%m-%d"
+        };
+        date.call_method1("strftime", (pattern,))
+            .and_then(|text| text.extract())
+            .map_err(|_| {
+                Failure::argument("clock must be a str, a datetime.datetime or a datetime.date")
+                    .into()
+            })
     }
 }
 

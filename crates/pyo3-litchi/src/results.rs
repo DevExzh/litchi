@@ -244,14 +244,23 @@ impl<'py> IntoPyObject<'py> for &CellValue {
 }
 
 impl CellValue {
-    pub(crate) fn of(value: Option<&Value>) -> Self {
-        match value {
+    /// The value of a cell, or `Empty` for none (a formula the engine
+    /// cannot evaluate). A kind of value these bindings do not know is an
+    /// `internal_error`, never a silent `None`.
+    pub(crate) fn of(value: Option<&Value>) -> Result<Self, Failure> {
+        Ok(match value {
+            None | Some(Value::Empty) => Self::Empty,
             Some(Value::Bool(value)) => Self::Bool(*value),
             Some(Value::Number(number)) => Self::Number(*number),
             Some(Value::Text(text)) => Self::Text(text.to_string()),
             Some(Value::Error(error)) => Self::Text(error.as_str().to_owned()),
-            _ => Self::Empty,
-        }
+            Some(_) => {
+                return Err(Failure::new(
+                    litchi::Code::InternalError,
+                    "Litchi reported a kind of cell value these bindings do not know",
+                ));
+            },
+        })
     }
 
     fn repr(&self) -> String {
@@ -289,7 +298,7 @@ impl Evaluated {
             },
         };
         Ok(Self {
-            value: CellValue::of(Some(evaluated.value())),
+            value: CellValue::of(Some(evaluated.value()))?,
             origin,
         })
     }
@@ -379,8 +388,8 @@ impl Recalculation {
                 row: formula.row(),
                 column: formula.column(),
                 formula: formula.text().to_owned(),
-                cached_value: CellValue::of(formula.cached()),
-                computed_value: CellValue::of(formula.computed()),
+                cached_value: CellValue::of(formula.cached())?,
+                computed_value: CellValue::of(formula.computed())?,
                 status,
             });
         }
@@ -558,27 +567,20 @@ pub struct RefreshSummary {
 
 impl RefreshSummary {
     pub(crate) fn of(summary: &litchi::refresh::Summary) -> Result<Self, Failure> {
-        use litchi::refresh::Status;
         let fields = summary
             .fields()
             .iter()
             .map(|field| {
-                let status = match field.status() {
-                    Status::Refreshed => RefreshStatus::Refreshed,
-                    Status::Unchanged => RefreshStatus::Unchanged,
-                    Status::Stale => RefreshStatus::Stale,
-                    Status::NeedsLayout => RefreshStatus::NeedsLayout,
-                    Status::NeedsClock => RefreshStatus::NeedsClock,
-                    Status::Locked => RefreshStatus::Locked,
-                    Status::Unresolved => RefreshStatus::Unresolved,
-                    Status::Unsupported => RefreshStatus::Unsupported,
-                    _ => {
-                        return Err(Failure::new(
+                let status = RefreshStatus::ALL
+                    .iter()
+                    .copied()
+                    .find(|status| status.to_core() == field.status())
+                    .ok_or_else(|| {
+                        Failure::new(
                             litchi::Code::InternalError,
                             "Litchi reported a refresh status these bindings do not know",
-                        ));
-                    },
-                };
+                        )
+                    })?;
                 Ok(RefreshField {
                     r#type: field.kind().to_owned(),
                     path: field.location().map(str::to_owned),

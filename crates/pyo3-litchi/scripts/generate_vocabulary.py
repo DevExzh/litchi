@@ -235,13 +235,13 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
             "    @overload",
             "    def add(",
             "        self,",
-            "        parent: PathLike,",
+            "        parent: PathArg,",
             f"        type: Literal[ElementKind.{member_name(kind)}],",
             f"        props: Optional[_v.{props_name(kind)}] = None,",
             "        *,",
             "        index: Optional[int] = None,",
-            "        after: Optional[PathLike] = None,",
-            "        before: Optional[PathLike] = None,",
+            "        after: Optional[PathArg] = None,",
+            "        before: Optional[PathArg] = None,",
         ]
         if index < len(kinds) - 1:
             lines.append(f"    ) -> {returns}: ...")

@@ -29,7 +29,7 @@ import os
 import pickle
 import tempfile
 import unittest
-from typing import Callable, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, TypeVar, cast
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Type, TypeVar, cast
 
 from _support import L, fixture
 from litchi_py import (
@@ -91,11 +91,11 @@ SIGNED_SUGGESTION = (
     "remove the signature explicitly with File.unsign() before editing; "
     "the first write then publishes the document without it"
 )
-#: Text boxes are added as ``ElementKind.Textbox``, which the registry marks
-#: as not addable (its ``operations.add`` is false in every format), so the
-#: generated ``add`` overloads have none for it; the runtime adds one. The
-#: kind is passed under the shape overload, whose props a text box shares.
-TEXTBOX = cast("Literal[ElementKind.Shape]", K.Textbox)
+#: Text boxes are added as ``ElementKind.Textbox`` through ``add_dynamic``:
+#: the registry marks textbox as not addable (its ``operations.add`` flag is
+#: false in every format), so the generated ``add`` overloads have none for
+#: it, yet the runtime adds one. The registry flag is the cause.
+TEXTBOX = K.Textbox
 
 
 def raised(call: Callable[[], object]) -> LitchiError:
@@ -251,7 +251,7 @@ class CreateTests(WriteAssertions):
         self.assertEqual(swapped.get("/slide[1]/placeholder[title]", 0).get("text"), "Agenda")
         moved = swapped.move("/slide[1]", index=1)
         self.assertEqual(moved.get("/slide[2]/placeholder[title]", 0).get("text"), "Agenda")
-        boxed, box = deck.add("/slide[1]", TEXTBOX, {"text": "From Python", "x": "1in"})
+        boxed, box = deck.add_dynamic("/slide[1]", TEXTBOX, {"text": "From Python", "x": "1in"})
         self.assertEqual(str(box), "/slide[1]/shape[2]")
         self.assertEqual(L.open_bytes(boxed.to_bytes()).get(box, 0).get("text"), "From Python")
         body = "/slide[2]/placeholder[body]"
@@ -308,7 +308,7 @@ class CreateTests(WriteAssertions):
         written = tables.set("/body/tbl[1]/tr[1]/tc[1]", {"text": "From Python"})
         self.assertEqual(L.open_bytes(written.to_bytes()).get("/body/tbl[1]/tr[1]/tc[1]", 0).get("text"), "From Python")
         deck = L.open(fixture("iwork/keynote/multi-slide.key"))
-        boxed, box = deck.add("/slide[1]", TEXTBOX, {"text": "Styled"})
+        boxed, box = deck.add_dynamic("/slide[1]", TEXTBOX, {"text": "Styled"})
         run = str(box) + "/p[1]/run[1]"
         styled = L.open_bytes(boxed.set(run, {"bold": True, "color": "C80000"}).to_bytes())
         self.assertTrue(styled.get(run, 0)["format"]["bold"])
@@ -674,7 +674,7 @@ class OdpVerbTests(WriteAssertions):
         changed = file.set("/slide[1]/shape[1]", {"text": "Retitled", "width": "20cm"})
         view = changed.get("/slide[1]/shape[1]", 0)
         self.assertEqual((view.get("text"), view["format"]["width"]), ("Retitled", "20cm"))
-        added, path = changed.add("/slide[2]", TEXTBOX, {"text": "Box", "width": "4cm", "height": "2cm"})
+        added, path = changed.add_dynamic("/slide[2]", TEXTBOX, {"text": "Box", "width": "4cm", "height": "2cm"})
         self.assertEqual(str(path), "/slide[2]/shape[2]")
         order = slide_previews
         self.assertEqual(order(file.swap("/slide[1]", "/slide[2]"))[:2], [titles[1], titles[0]])

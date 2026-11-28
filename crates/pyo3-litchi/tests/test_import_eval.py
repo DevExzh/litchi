@@ -24,12 +24,12 @@ from litchi_py import (
     Recalculation,
     ValueOrigin,
 )
-from litchi_py.types import PathLike
+from litchi_py.types import PathArg
 
 WORKBOOKS = (FileFormat.Xlsx, FileFormat.Xlsb, FileFormat.Xls, FileFormat.Ods)
 
 
-def cell_text(file: File, path: PathLike) -> str | None:
+def cell_text(file: File, path: PathArg) -> str | None:
     return file.get(path, depth=0).get("text")
 
 

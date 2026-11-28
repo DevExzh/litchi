@@ -45,7 +45,9 @@ def generator() -> ModuleType:
 class EnumSyncTests(unittest.TestCase):
     def test_every_enum_equals_its_rust_table(self) -> None:
         tables = L._native._vocabularies()
-        self.assertEqual(set(tables), {vocabulary.__name__ for vocabulary in _enums.ENUMS})
+        self.assertEqual(
+            set(tables) - {"VerbName"}, {vocabulary.__name__ for vocabulary in _enums.ENUMS}
+        )
         for vocabulary in _enums.ENUMS:
             with self.subTest(enum=vocabulary.__name__):
                 values = [member.value for member in vocabulary]
@@ -57,6 +59,10 @@ class EnumSyncTests(unittest.TestCase):
         spellings = re.findall(r'Self::\w+ => "(\w+)"', body)
         self.assertGreater(len(spellings), 30)
         self.assertEqual([code.value for code in L.ErrorCode], spellings)
+
+    def test_verb_names_equal_the_rust_verbs(self) -> None:
+        verbs = L._native._vocabularies()["VerbName"]
+        self.assertEqual(sorted(typing.get_args(types.VerbName)), sorted(verbs))
 
     def test_wire_literals_equal_their_enums(self) -> None:
         pairs: tuple[tuple[object, type[enum.Enum]], ...] = (

@@ -52,12 +52,12 @@ from .types import (
     Metadata,
     NodeView,
     OutlineView,
-    PathLike,
+    PathArg,
     Props,
     Schema,
-    SelectorLike,
+    SelectorArg,
     StatsView,
-    TargetLike,
+    TargetArg,
     TextView,
     Validation,
     ViewJson,
@@ -566,7 +566,7 @@ class Path:
     A Path holds its canonical text (``str(path)``): Excel notation is
     rewritten (``Path.parse("Sheet1!B2")`` is ``/Sheet1/B2``). Paths compare
     and hash by that text. Every verb that takes a path takes a Path or path
-    text (``PathLike``).
+    text (``PathArg``).
     """
 
     @staticmethod
@@ -734,7 +734,7 @@ class File:
         nothing. False after ``close()``."""
         ...
     def get(
-        self, path: PathLike, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
+        self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
     ) -> NodeView:
         """The node view of the element at ``path``, ``depth`` levels of
         children down (at most 64); ``max_nodes`` bounds the nodes the result
@@ -753,13 +753,13 @@ class File:
         """
         ...
     def find(
-        self, path: PathLike, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
+        self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
     ) -> Optional[NodeView]:
         """As ``get``, but None when nothing is there."""
         ...
     def query(
         self,
-        selector: SelectorLike,
+        selector: SelectorArg,
         limit: Optional[int] = None,
         depth: int = 0,
         *,
@@ -818,7 +818,7 @@ class File:
         """The document properties that are set, or None when the format
         reports none."""
         ...
-    def set(self, target: TargetLike, props: Props) -> File:
+    def set(self, target: TargetArg, props: Props) -> File:
         """Set properties on the element(s) ``target`` names; return the
         changed File. The File this is called on is unchanged.
 
@@ -838,607 +838,607 @@ class File:
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.AbstractNum],
         props: Optional[_v.AbstractNumProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Audio],
         props: Optional[_v.AudioProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Autofilter],
         props: Optional[_v.AutofilterProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Axis],
         props: Optional[_v.AxisProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Bookmark],
         props: Optional[_v.BookmarkProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Break],
         props: Optional[_v.BreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Cell],
         props: Optional[_v.CellProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Chart],
         props: Optional[_v.ChartProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Col],
         props: Optional[_v.ColProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Colbreak],
         props: Optional[_v.ColbreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Column],
         props: Optional[_v.ColumnProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Comment],
         props: Optional[_v.CommentProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ConditionalFormatting],
         props: Optional[_v.ConditionalFormattingProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.DataValidation],
         props: Optional[_v.DataValidationProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Element],
         props: Optional[_v.ElementProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Endnote],
         props: Optional[_v.EndnoteProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Equation],
         props: Optional[_v.EquationProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Field],
         props: Optional[_v.FieldProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Footer],
         props: Optional[_v.FooterProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Footnote],
         props: Optional[_v.FootnoteProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Header],
         props: Optional[_v.HeaderProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Heading],
         props: Optional[_v.HeadingProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Hyperlink],
         props: Optional[_v.HyperlinkProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Legend],
         props: Optional[_v.LegendProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Level],
         props: Optional[_v.LevelProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Linebreak],
         props: Optional[_v.LinebreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.List],
         props: Optional[_v.ListProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ListItem],
         props: Optional[_v.ListItemProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Media],
         props: Optional[_v.MediaProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.MergeCell],
         props: Optional[_v.MergeCellProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ModernComment],
         props: Optional[_v.ModernCommentProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Namedrange],
         props: Optional[_v.NamedrangeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Node],
         props: Optional[_v.NodeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Notes],
         props: Optional[_v.NotesProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Num],
         props: Optional[_v.NumProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Page],
         props: Optional[_v.PageProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Paragraph],
         props: Optional[_v.ParagraphProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Picture],
         props: Optional[_v.PictureProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Placeholder],
         props: Optional[_v.PlaceholderProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Query],
         props: Optional[_v.QueryProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Row],
         props: Optional[_v.RowProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Rowbreak],
         props: Optional[_v.RowbreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Run],
         props: Optional[_v.RunProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Section],
         props: Optional[_v.SectionProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Series],
         props: Optional[_v.SeriesProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Shape],
         props: Optional[_v.ShapeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Sheet],
         props: Optional[_v.SheetProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Slide],
         props: Optional[_v.SlideProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Smartart],
         props: Optional[_v.SmartartProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Style],
         props: Optional[_v.StyleProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Tab],
         props: Optional[_v.TabProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Table],
         props: Optional[_v.TableProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Toc],
         props: Optional[_v.TocProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Tr],
         props: Optional[_v.TrProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Video],
         props: Optional[_v.VideoProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Tuple[File, Path]:
         """Add an element of kind ``type`` under ``parent``; return the new
         File and the new element's canonical path.
@@ -1452,17 +1452,32 @@ class File:
         """
         ...
     # END GENERATED File.add
-    def remove(self, target: TargetLike) -> File:
+    def add_dynamic(
+        self,
+        parent: PathArg,
+        type: ElementKind,
+        props: Optional[Props] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]:
+        """``add`` for a kind known only at run time: the same verb, with
+        ``props`` typed as any element's properties (``Props``) instead of the
+        kind's own ``TypedDict``. Prefer ``add`` with a literal kind, which
+        the type checkers verify per kind."""
+        ...
+    def remove(self, target: TargetArg) -> File:
         """Remove the element(s) ``target`` names; return the new File."""
         ...
     def move(
         self,
-        path: PathLike,
-        to: Optional[PathLike] = None,
+        path: PathArg,
+        to: Optional[PathArg] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> File:
         """Move the element at ``path``; return the new File.
 
@@ -1472,7 +1487,7 @@ class File:
         or at ``index``. Positions count after the element is taken out.
         """
         ...
-    def swap(self, path: PathLike, path2: PathLike) -> File:
+    def swap(self, path: PathArg, path2: PathArg) -> File:
         """Swap the elements at ``path`` and ``path2``; return the new File."""
         ...
     @overload
@@ -1511,7 +1526,7 @@ class File:
         ...
     def import_csv(
         self,
-        target: PathLike,
+        target: PathArg,
         data: Union[bytes, str],
         *,
         delimiter: Optional[str] = None,
@@ -1589,7 +1604,7 @@ class File:
                 ("refresh_failed") or a limit is exceeded ("limit_exceeded")
         """
         ...
-    def evaluate(self, path: PathLike, *, recalculate: bool = False) -> Evaluated:
+    def evaluate(self, path: PathArg, *, recalculate: bool = False) -> Evaluated:
         """Evaluate one workbook cell: a value cell's value, a formula's
         cached result, or (without a cache, or with ``recalculate``) its
         computed result. The file is unchanged."""
@@ -1646,7 +1661,7 @@ class File:
     @overload
     def add_part(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: PartType,
         *,
         content_type: None = None,
@@ -1657,7 +1672,7 @@ class File:
     @overload
     def add_part(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: None = None,
         *,
         content_type: str,
@@ -1777,648 +1792,660 @@ class Edit:
     zero-based index as ``item``; the first failure ends the transaction.
     """
 
-    def set(self, target: TargetLike, props: Props) -> None:
+    def set(self, target: TargetArg, props: Props) -> None:
         """Stage setting ``props`` on the element(s) ``target`` names."""
         ...
     # BEGIN GENERATED Edit.add
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.AbstractNum],
         props: Optional[_v.AbstractNumProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Audio],
         props: Optional[_v.AudioProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Autofilter],
         props: Optional[_v.AutofilterProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Axis],
         props: Optional[_v.AxisProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Bookmark],
         props: Optional[_v.BookmarkProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Break],
         props: Optional[_v.BreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Cell],
         props: Optional[_v.CellProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Chart],
         props: Optional[_v.ChartProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Col],
         props: Optional[_v.ColProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Colbreak],
         props: Optional[_v.ColbreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Column],
         props: Optional[_v.ColumnProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Comment],
         props: Optional[_v.CommentProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ConditionalFormatting],
         props: Optional[_v.ConditionalFormattingProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.DataValidation],
         props: Optional[_v.DataValidationProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Element],
         props: Optional[_v.ElementProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Endnote],
         props: Optional[_v.EndnoteProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Equation],
         props: Optional[_v.EquationProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Field],
         props: Optional[_v.FieldProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Footer],
         props: Optional[_v.FooterProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Footnote],
         props: Optional[_v.FootnoteProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Header],
         props: Optional[_v.HeaderProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Heading],
         props: Optional[_v.HeadingProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Hyperlink],
         props: Optional[_v.HyperlinkProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Legend],
         props: Optional[_v.LegendProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Level],
         props: Optional[_v.LevelProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Linebreak],
         props: Optional[_v.LinebreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.List],
         props: Optional[_v.ListProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ListItem],
         props: Optional[_v.ListItemProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Media],
         props: Optional[_v.MediaProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.MergeCell],
         props: Optional[_v.MergeCellProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.ModernComment],
         props: Optional[_v.ModernCommentProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Namedrange],
         props: Optional[_v.NamedrangeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Node],
         props: Optional[_v.NodeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Notes],
         props: Optional[_v.NotesProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Num],
         props: Optional[_v.NumProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Page],
         props: Optional[_v.PageProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Paragraph],
         props: Optional[_v.ParagraphProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Picture],
         props: Optional[_v.PictureProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Placeholder],
         props: Optional[_v.PlaceholderProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Query],
         props: Optional[_v.QueryProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Row],
         props: Optional[_v.RowProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Rowbreak],
         props: Optional[_v.RowbreakProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Run],
         props: Optional[_v.RunProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Section],
         props: Optional[_v.SectionProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Series],
         props: Optional[_v.SeriesProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Shape],
         props: Optional[_v.ShapeProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Sheet],
         props: Optional[_v.SheetProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Slide],
         props: Optional[_v.SlideProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Smartart],
         props: Optional[_v.SmartartProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Style],
         props: Optional[_v.StyleProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Tab],
         props: Optional[_v.TabProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Table],
         props: Optional[_v.TableProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Toc],
         props: Optional[_v.TocProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Tr],
         props: Optional[_v.TrProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path: ...
     @overload
     def add(
         self,
-        parent: PathLike,
+        parent: PathArg,
         type: Literal[ElementKind.Video],
         props: Optional[_v.VideoProps] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> Path:
         """Run what is staged, then add an element; return its path."""
         ...
     # END GENERATED Edit.add
-    def remove(self, target: TargetLike) -> None:
+    def add_dynamic(
+        self,
+        parent: PathArg,
+        type: ElementKind,
+        props: Optional[Props] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path:
+        """``add`` for a kind known only at run time, as ``File.add_dynamic``."""
+        ...
+    def remove(self, target: TargetArg) -> None:
         """Stage removing the element(s) ``target`` names."""
         ...
     def move(
         self,
-        path: PathLike,
-        to: Optional[PathLike] = None,
+        path: PathArg,
+        to: Optional[PathArg] = None,
         *,
         index: Optional[int] = None,
-        after: Optional[PathLike] = None,
-        before: Optional[PathLike] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
     ) -> None:
         """Stage moving the element at ``path``."""
         ...
-    def swap(self, path: PathLike, path2: PathLike) -> None:
+    def swap(self, path: PathArg, path2: PathArg) -> None:
         """Stage swapping the elements at ``path`` and ``path2``."""
         ...
     def get(
-        self, path: PathLike, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
+        self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
     ) -> NodeView:
         """The node view at ``path`` in the transaction's current state."""
         ...
     def find(
-        self, path: PathLike, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
+        self, path: PathArg, depth: int = 1, *, max_nodes: int = 100000, dense: Optional[int] = None
     ) -> Optional[NodeView]:
         """As ``get``, or None when nothing is there."""
         ...
     def query(
         self,
-        selector: SelectorLike,
+        selector: SelectorArg,
         limit: Optional[int] = None,
         depth: int = 0,
         *,

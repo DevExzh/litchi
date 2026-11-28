@@ -384,6 +384,23 @@ py_enum! {
     }
 }
 
+impl RefreshStatus {
+    /// The core status (exhaustive over the Python members).
+    pub(crate) const fn to_core(self) -> litchi::refresh::Status {
+        use litchi::refresh::Status;
+        match self {
+            Self::Refreshed => Status::Refreshed,
+            Self::Unchanged => Status::Unchanged,
+            Self::Stale => Status::Stale,
+            Self::NeedsLayout => Status::NeedsLayout,
+            Self::NeedsClock => Status::NeedsClock,
+            Self::Locked => Status::Locked,
+            Self::Unresolved => Status::Unresolved,
+            Self::Unsupported => Status::Unsupported,
+        }
+    }
+}
+
 py_enum! {
     /// `litchi_py.RefreshStatus`.
     pub(crate) enum RefreshStatus = "RefreshStatus" {
@@ -480,6 +497,14 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         values(FormulaStatus::ALL.iter().map(|v| v.value())),
     )?;
     tables.set_item(
+        "VerbName",
+        values(
+            litchi::capabilities::Verb::ALL
+                .iter()
+                .map(|verb| verb.as_str()),
+        ),
+    )?;
+    tables.set_item(
         "RefreshStatus",
         values(RefreshStatus::ALL.iter().map(|v| v.value())),
     )?;
@@ -510,11 +535,35 @@ mod tests {
         assert_eq!(ViewMode::ALL.len(), litchi::view::Mode::ALL.len());
     }
 
-    /// The Python spellings are Rust's.
+    /// The Python spellings are Rust's, for every enum whose core type
+    /// spells itself (the core enums are `#[non_exhaustive]` and, but for
+    /// `Code`, `Mode` and `Verb`, have no `ALL` to compare member lists).
     #[test]
     fn spellings_match_rust() {
         for action in RawAction::ALL {
             assert_eq!(action.value(), action.to_core().as_str());
+        }
+        for status in RefreshStatus::ALL {
+            assert_eq!(status.value(), status.to_core().as_str());
+        }
+        use litchi::path::CompareOp;
+        let ops = [
+            CompareOp::Eq,
+            CompareOp::Ne,
+            CompareOp::Contains,
+            CompareOp::Gt,
+            CompareOp::Lt,
+            CompareOp::Ge,
+            CompareOp::Le,
+        ];
+        let spelled: Vec<&str> = ops.iter().map(|op| op.as_str()).collect();
+        let ours: Vec<&str> = Comparison::ALL.iter().map(|op| op.value()).collect();
+        assert_eq!(spelled, ours);
+        for encoding in CsvEncoding::ALL {
+            assert_eq!(
+                litchi::import::Encoding::parse(encoding.value()),
+                Some(encoding.to_core())
+            );
         }
     }
 }

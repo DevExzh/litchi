@@ -18,6 +18,7 @@ use pyo3::types::PyType;
 
 use crate::enums::Comparison;
 use crate::errors::Failure;
+use crate::ints::Int;
 
 /// Registers `Path` and `Selector`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -143,9 +144,9 @@ impl Path {
     /// Raises:
     ///     PathError: (a LookupError) If ``ordinal`` is below 1
     #[pyo3(signature = (kind, ordinal = None))]
-    fn child(&self, kind: Kind, ordinal: Option<u32>) -> PyResult<Self> {
+    fn child(&self, kind: Kind, ordinal: Option<Int<u32>>) -> PyResult<Self> {
         let mut step = kind.as_str().to_owned();
-        if let Some(ordinal) = ordinal {
+        if let Some(Int(ordinal)) = ordinal {
             // Writing into a `String` cannot fail.
             let _ = write!(step, "[{ordinal}]");
         }

@@ -11,6 +11,7 @@ authors = [
     { name = "Ryker Zhu" }
 ]
 license = "Apache-2.0"
+license-files = ["../../LICENSE"]
 keywords = ["office", "docx", "xlsx", "pptx", "parser"]
 classifiers = [
     "Development Status :: 4 - Beta",
