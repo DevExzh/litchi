@@ -54,27 +54,6 @@ fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static 
     }
 }
 
-/// Dumps the differences of every native pair without failing; run with
-/// `--ignored --nocapture` to survey them.
-#[test]
-#[ignore = "survey helper"]
-fn survey_native_twins() {
-    for (from, to) in [
-        (FileFormat::Xls, FileFormat::Xlsx),
-        (FileFormat::Xlsx, FileFormat::Xlsb),
-    ] {
-        for pair in common::pairs(from, to) {
-            let left = book(&pair.source_bytes(), from);
-            let right = book(&pair.twin_bytes(), to);
-            let differences = left.differences(&right);
-            println!("== {} {from:?} vs {to:?}: {}", pair.stem, differences.len());
-            for line in differences.iter().take(20) {
-                println!("  {line}");
-            }
-        }
-    }
-}
-
 fn check_direction(from: FileFormat, to: FileFormat) {
     let pairs = common::pairs(from, to);
     assert!(!pairs.is_empty(), "{from:?} -> {to:?} has native twins");
