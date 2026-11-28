@@ -64,7 +64,15 @@ fn write_package(model: &Document, recorder: &mut Recorder) -> Result<crate::Pac
     };
     writer.write_parts()?;
     let package = writer.assemble()?;
-    let package = crate::Package::from_opc_package(package)?;
+    let mut package = crate::Package::from_opc_package(package)?;
+    #[cfg(feature = "vba-inspection")]
+    if let Some(bytes) = &model.vba_project {
+        let payload = litchi_vba::Payload::read(bytes.clone(), &litchi_vba::Limits::default())
+            .map_err(crate::Error::Vba)?;
+        let mut edit = package.edit_vba();
+        edit.put(payload, &crate::vba_project::VbaSupplementalData::new())?;
+        package = edit.commit()?.into_package();
+    }
     let core = core_metadata(&model.metadata);
     let mut unstored = content_metadata(&model.metadata);
     unstored.template = None;

@@ -82,6 +82,12 @@ fn read_document(package: &crate::Package, recorder: &mut Recorder) -> Result<Do
         reader.read_comments(comments)?;
     }
     reader.read_body(&main)?;
+    #[cfg(feature = "vba-inspection")]
+    if let Ok(Some(project)) = package.vba()
+        && let Ok(part) = opc.get_part(project.project_part_name())
+    {
+        reader.model.vba_project = Some(part.blob().to_vec());
+    }
     if parts.contains_key("vbaProject") {
         reader
             .recorder

@@ -16,6 +16,7 @@ word = [
     "dep:litchi-docx",
     "litchi-doc/equation",
     "litchi-docx/equation",
+    "litchi-docx/vba-inspection",
 ]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
 sheet = ["dep:litchi-xls", "dep:litchi-xlsx", "dep:litchi-xlsb"]
