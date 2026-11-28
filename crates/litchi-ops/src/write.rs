@@ -46,7 +46,7 @@ impl File {
     /// # {
     /// use litchi_ops::{NewNode, open};
     /// let file = open("report.docx")?;
-    /// let added = file.add("/body", NewNode::wire("paragraph").prop("text", "Hello"))?;
+    /// let added = file.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "Hello"))?;
     /// let paragraph = added.file.get(&added.path)?;
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
@@ -496,7 +496,7 @@ impl File {
     /// use litchi_ops::{NewNode, create, props};
     /// let file = create(FileFormat::Docx)?;
     /// let file = file
-    ///     .add("/body", NewNode::wire("paragraph").prop("text", "draft one, draft two"))?
+    ///     .add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "draft one, draft two"))?
     ///     .file;
     /// let file = file.set("/", props! { "find" => "draft", "replace" => "final" })?;
     /// let text = file.get("/body/p[1]")?.view().text()?.unwrap_or_default().into_owned();
@@ -516,7 +516,7 @@ impl File {
     /// # {
     /// use litchi_ops::{open, props};
     /// let original = open("report.docx")?;
-    /// let updated = original.set("/body/p[1]", props! { "text" => "Revised text" })?;
+    /// let updated = original.set("/body/p[1]", props! { litchi_ops::keys::TEXT => "Revised text" })?;
     /// assert_eq!(updated.format(), original.format());
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())

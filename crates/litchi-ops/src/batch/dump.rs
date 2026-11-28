@@ -37,9 +37,9 @@ use crate::{Code, Error, File, PropValue, Props, Result};
 /// use litchi_ops::{BatchMode, props};
 ///
 /// let file = litchi_ops::create(FileFormat::Docx)?;
-/// let file = file.add("/body", litchi_ops::NewNode::wire("paragraph"))?.file;
+/// let file = file.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph))?.file;
 /// let file = file
-///     .add("/body/p[1]", litchi_ops::NewNode::wire("run").with_props(props! { "text" => "Hi", "bold" => true })?)?
+///     .add("/body/p[1]", litchi_ops::NewNode::new(litchi_ops::ElementKind::Run).with_props(props! { litchi_ops::keys::TEXT => "Hi", litchi_ops::keys::BOLD => true })?)?
 ///     .file;
 /// let dump = file.dump()?;
 /// assert!(dump.warnings().is_empty());

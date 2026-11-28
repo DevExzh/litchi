@@ -42,7 +42,7 @@ impl Applied {
     /// use litchi_ops::{BatchItem, Props, create};
     ///
     /// let file = create(FileFormat::Xlsx)?;
-    /// let file = file.set("/Sheet1/A1", litchi_ops::props! { "value" => "draft one, draft two" })?;
+    /// let file = file.set("/Sheet1/A1", litchi_ops::props! { litchi_ops::keys::VALUE => "draft one, draft two" })?;
     /// let mut item = BatchItem::new("set");
     /// item.path = Some("/Sheet1".into());
     /// item.props = Some(Props::new().with("find", "draft").with("replace", "final"));

@@ -1025,7 +1025,7 @@ impl<'s, 'a> IntoIterator for &'s Props<'a> {
 ///
 /// | Form | Example |
 /// |---|---|
-/// | the [`props!`](crate::props!) macro: an array on the stack | `props!{"font.bold" => true, "size" => Length::from_points(12)}` |
+/// | the [`props!`](crate::props!) macro: an array on the stack | `props!{keys::font::BOLD => true, keys::font::SIZE => Length::from_points(12)}`, or wire keys `props!{"font.bold" => true}` |
 /// | an array, slice or vector of `(key, value)` pairs, `K: Into<Key>` and `V: Into<PropValue>` | `[("font.bold", true)]`, `&[("text", "Hi")][..]`, `vec![(name, value)]` |
 /// | OfficeCLI's string form, `key=value`, split at the first `=` | `["bold=true", "size=12pt"]`, `&args[..]` of `String`s |
 /// | a [`Props`] list, by value or borrowed | `props`, `&props` |

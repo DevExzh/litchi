@@ -17,7 +17,7 @@
 //! use litchi_ops::{NewNode, create};
 //!
 //! let template = create(FileFormat::Docx)?
-//!     .add("/body", NewNode::wire("paragraph").prop("text", "Dear {{name}}, {{ total }} due."))?
+//!     .add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "Dear {{name}}, {{ total }} due."))?
 //!     .into_file();
 //! let data = Data::from_json(
 //!     br#"[{"name": "Ada", "total": 5200.00}, {"name": "Grace"}]"#,
