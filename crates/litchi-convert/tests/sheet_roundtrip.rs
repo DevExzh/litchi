@@ -49,7 +49,6 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
             // by the XLSB writer.
             ": dv ",
             ": cf ",
-            ": link ",
             ": header ",
             ": footer ",
             "break ",

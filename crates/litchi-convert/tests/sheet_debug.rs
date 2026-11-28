@@ -82,26 +82,3 @@ fn convert_listed_files() {
         }
     }
 }
-
-#[test]
-#[ignore = "debug helper"]
-fn dump_xls_features() {
-    let stem = std::env::var("STEM").unwrap_or_default();
-    let path = common::corpus_root()
-        .join("excel")
-        .join(format!("{stem}.xls"));
-    let package = litchi_xls::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap();
-    let features = package
-        .sheet_features(0, litchi_xls::sheet_features::FeatureSet::ALL)
-        .unwrap();
-    for format in &features.formats {
-        println!(
-            "{:?} {:?}",
-            format.ranges,
-            format
-                .rule
-                .as_ref()
-                .map(|rule| (&rule.rule_type, &rule.formulas, rule.template))
-        );
-    }
-}

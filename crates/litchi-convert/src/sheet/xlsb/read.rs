@@ -326,7 +326,11 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 sheet.rows.insert(row.row, info);
             }
         }
-        for link in worksheet.hyperlinks() {
+        let resolved = package
+            .edit_hyperlinks()
+            .and_then(|edit| edit.hyperlinks(index))
+            .unwrap_or_else(|_| worksheet.hyperlinks().to_vec());
+        for link in &resolved {
             sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
                 range: Range::new(link.row_first, link.col_first, link.row_last, link.col_last),
                 target: link.target.clone(),

@@ -373,10 +373,45 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             recorder.dropped(Category::SheetViews, location, Reason::NotYetSupported)?;
         }
         if sheet.protection.protected {
-            recorder.dropped(Category::Protection, location, Reason::NotYetSupported)?;
+            let mut protection = litchi_xlsb::builder::SheetProtection::default();
+            protection.password_hash = sheet.protection.password_hash;
+            protection.objects = Some(sheet.protection.objects);
+            protection.scenarios = Some(sheet.protection.scenarios);
+            target.set_sheet_protection(Some(protection));
+            recorder.converted(Category::Protection, 1);
         }
-        if !sheet.hyperlinks.is_empty() {
-            recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+        for link in &sheet.hyperlinks {
+            let range = link.range;
+            let hyperlink = match (&link.target, &link.location) {
+                (Some(url), _) => litchi_xlsb::hyperlinks::Hyperlink::new_external(
+                    range.first_row,
+                    range.last_row,
+                    range.first_column,
+                    range.last_column,
+                    url.clone(),
+                ),
+                (None, Some(place)) => litchi_xlsb::hyperlinks::Hyperlink::new_internal(
+                    range.first_row,
+                    range.last_row,
+                    range.first_column,
+                    range.last_column,
+                    place.clone(),
+                ),
+                (None, None) => continue,
+            };
+            let hyperlink = match (&link.tooltip, &link.display) {
+                (Some(tooltip), Some(display)) => hyperlink
+                    .with_tooltip(tooltip.clone())
+                    .with_display(display.clone()),
+                (Some(tooltip), None) => hyperlink.with_tooltip(tooltip.clone()),
+                (None, Some(display)) => hyperlink.with_display(display.clone()),
+                (None, None) => hyperlink,
+            };
+            if link.target.is_some() && link.location.is_some() {
+                recorder.degraded(Category::Hyperlinks, location, Reason::Approximated)?;
+            }
+            target.add_hyperlink(hyperlink);
+            recorder.converted(Category::Hyperlinks, 1);
         }
         if !sheet.validations.is_empty() {
             recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
