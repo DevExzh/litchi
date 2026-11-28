@@ -147,6 +147,16 @@ pub enum Inline {
     },
     /// A picture.
     Picture(Picture),
+    /// An Office Math equation represented as LaTeX.
+    ///
+    /// The composition model keeps equations in a notation that both
+    /// WordprocessingML and legacy Word writers can consume. Readers decode
+    /// OMML or MTEF before constructing this value, and writers translate it
+    /// to the target's native equation representation.
+    Equation {
+        latex: String,
+        props: RunProps,
+    },
 }
 
 /// A break kind.

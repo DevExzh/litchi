@@ -275,8 +275,36 @@ impl StoryWriter<'_, '_, '_> {
                 })?;
             },
             Inline::Picture(picture) => self.picture(xml, picture)?,
+            Inline::Equation { latex, props } => self.equation(xml, latex, props)?,
         }
         Ok(())
+    }
+
+    fn equation(&mut self, xml: &mut Xml, latex: &str, props: &RunProps) -> Result<()> {
+        #[cfg(feature = "equation")]
+        {
+            if let Ok(omml) = litchi_equation::latex_to_omml(
+                latex,
+                litchi_equation::OmmlHost::WordprocessingMl,
+                &litchi_equation::Limits::DEFAULT,
+            ) {
+                if !omml.losses().is_empty() {
+                    self.writer.recorder.degraded(
+                        crate::compose::Aspect::Equations,
+                        self.location(),
+                        crate::compose::Cause::Approximated,
+                    )?;
+                }
+                xml.raw(omml.xml());
+                return Ok(());
+            }
+        }
+        self.writer.recorder.dropped(
+            crate::compose::Aspect::Equations,
+            self.location(),
+            crate::compose::Cause::NotRepresentable,
+        )?;
+        self.simple_run(xml, props, &|xml| xml.element("w:t", &[], latex))
     }
 
     fn picture(&mut self, xml: &mut Xml, picture: &Picture) -> Result<()> {
@@ -486,7 +514,8 @@ fn hyperlink_at(inlines: &[Inline], start: usize) -> Option<(HyperlinkTarget, &[
             | Inline::NoBreakHyphen(_)
             | Inline::SoftHyphen(_)
             | Inline::Symbol { .. }
-            | Inline::Picture(_) => end += 1,
+            | Inline::Picture(_)
+            | Inline::Equation { .. } => end += 1,
             _ => return None,
         }
     }

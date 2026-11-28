@@ -405,7 +405,9 @@ impl Reader<'_, '_, '_> {
                 },
                 0x01 if special => {
                     flush(&mut pending, inlines, false);
-                    self.inline_picture(run, &props, location, inlines)?;
+                    if !self.inline_equation(run, &props, location, inlines)? {
+                        self.inline_picture(run, &props, location, inlines)?;
+                    }
                 },
                 0x08 if special => {
                     flush(&mut pending, inlines, false);
@@ -498,6 +500,47 @@ impl Reader<'_, '_, '_> {
         flush(&mut pending, inlines, fields.in_code());
         self.recorder.converted(Category::CharacterFormatting, 1);
         Ok(())
+    }
+
+    /// Converts an embedded MTEF equation to the model's LaTeX form.
+    fn inline_equation(
+        &mut self,
+        run: &DocRun,
+        props: &RunProps,
+        location: Location,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<bool> {
+        if !run.has_mtef_equation() {
+            return Ok(false);
+        }
+        let Some(storage_id) = run.properties().pic_offset else {
+            self.recorder
+                .dropped(Category::Equations, location, Reason::UnreadableSource)?;
+            return Ok(false);
+        };
+        let Some(native) = self.document.equation_native(storage_id) else {
+            self.recorder
+                .dropped(Category::Equations, location, Reason::UnreadableSource)?;
+            return Ok(false);
+        };
+        match litchi_equation::mtef_to_latex(native, &self.recorder.options().equation_limits) {
+            Ok(latex) => {
+                inlines.push(Inline::Equation {
+                    latex,
+                    props: props.clone(),
+                });
+                self.recorder.converted(Category::Equations, 1);
+                Ok(true)
+            },
+            Err(_) => {
+                self.recorder.dropped(
+                    Category::Equations,
+                    location,
+                    Reason::EquationConversionFailed,
+                )?;
+                Ok(false)
+            },
+        }
     }
 
     /// The model image index of a DOC picture, reading it once.

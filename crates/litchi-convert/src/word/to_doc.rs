@@ -53,6 +53,7 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
         reported: Vec::new(),
+        pending_equations: Vec::new(),
     };
     writer.styles()?;
     writer.lists();
@@ -68,9 +69,75 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
             Reason::NotRepresentable,
         )?;
     }
-    let Writer { mut builder, .. } = writer;
+    let Writer {
+        mut builder,
+        pending_equations,
+        ..
+    } = writer;
     let package = builder.build().map_err(write_error)?;
+    let package = apply_equations(package, &pending_equations, recorder)?;
     let package = apply_section(package, model, recorder)?;
+    Ok(package)
+}
+
+#[derive(Debug, Clone)]
+struct PendingEquation {
+    paragraph: usize,
+    offset: u32,
+    latex: String,
+    location: Location,
+}
+
+fn apply_equations(
+    mut package: litchi_doc::Package,
+    equations: &[PendingEquation],
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_doc::Package> {
+    for equation in equations.iter().rev() {
+        let target = litchi_equation::MtefTarget::MathType;
+        let limits = recorder.options().equation_limits;
+        let font_size = 12.0;
+        let Ok((content, losses)) =
+            litchi_doc::EquationContent::from_latex(&equation.latex, &target, font_size, &limits)
+        else {
+            recorder.dropped(
+                Category::Equations,
+                equation.location,
+                Reason::EquationConversionFailed,
+            )?;
+            continue;
+        };
+        if !losses.is_empty() {
+            recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
+        }
+        let mut edit = package.edit().map_err(|error| {
+            Error::write(
+                FileFormat::Doc,
+                litchi_doc::Error::InvalidFormat(error.to_string()),
+            )
+        })?;
+        edit.insert_equation(
+            Position::new(equation.paragraph),
+            equation.offset,
+            litchi_doc::EquationKind::MathType,
+            &content,
+        )
+        .map_err(|error| {
+            Error::write(
+                FileFormat::Doc,
+                litchi_doc::Error::InvalidFormat(error.to_string()),
+            )
+        })?;
+        package = edit
+            .commit()
+            .map_err(|error| {
+                Error::write(
+                    FileFormat::Doc,
+                    litchi_doc::Error::InvalidFormat(error.to_string()),
+                )
+            })?
+            .into_package();
+    }
     Ok(package)
 }
 
@@ -165,6 +232,7 @@ struct Writer<'m, 'r, 'o> {
     /// The writer picture of each model image, once prepared.
     pictures: Vec<Option<Option<DocPicture>>>,
     reported: Vec<(Category, Reason)>,
+    pending_equations: Vec<PendingEquation>,
 }
 
 /// Overlays `over` on `base`: every property `over` sets wins.
@@ -447,12 +515,16 @@ impl Writer<'_, '_, '_> {
             )?;
         }
         let mut items = Vec::new();
+        let mut paragraph_offset = 0u32;
         let count = paragraph.inlines.len();
         for (position, inline) in paragraph.inlines.iter().enumerate() {
             let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
                 !matches!(
                     rest,
-                    Inline::Text { .. } | Inline::Tab(_) | Inline::Picture(_)
+                    Inline::Text { .. }
+                        | Inline::Tab(_)
+                        | Inline::Picture(_)
+                        | Inline::Equation { .. }
                 )
             });
             let _ = count;
@@ -489,6 +561,7 @@ impl Writer<'_, '_, '_> {
                     let text = "(".to_owned();
                     if main {
                         self.cp += utf16_len(&text);
+                        paragraph_offset = paragraph_offset.saturating_add(utf16_len(&text));
                     }
                     items.push(ParagraphItem::Text(text, formatting));
                     continue;
@@ -546,6 +619,7 @@ impl Writer<'_, '_, '_> {
                         self.character_formatting(paragraph.props.style, &picture.props, location)?;
                     if main {
                         self.cp += 1;
+                        paragraph_offset = paragraph_offset.saturating_add(1);
                     }
                     match &picture.floating {
                         None => items.push(ParagraphItem::Picture(doc, formatting)),
@@ -594,6 +668,20 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
+                Inline::Equation { latex, .. } => {
+                    if main {
+                        self.pending_equations.push(PendingEquation {
+                            paragraph: index,
+                            offset: paragraph_offset,
+                            latex: latex.clone(),
+                            location,
+                        });
+                    } else {
+                        self.loss_once(Category::Equations, location, Reason::NotYetSupported)?;
+                    }
+                    paragraph_offset = paragraph_offset.saturating_add(1);
+                    continue;
+                },
             };
             if text.is_empty() {
                 continue;
@@ -606,7 +694,9 @@ impl Writer<'_, '_, '_> {
                 formatting.field_vanish = None;
             }
             if main {
-                self.cp += utf16_len(&text);
+                let length = utf16_len(&text);
+                self.cp += length;
+                paragraph_offset = paragraph_offset.saturating_add(length);
             }
             items.push(ParagraphItem::Text(text, formatting));
         }
@@ -1240,6 +1330,9 @@ fn collect_text(blocks: &[Block], out: &mut Vec<String>) {
                         },
                         Inline::Text { text: run, .. } if !in_code.iter().any(|code| *code) => {
                             text.push_str(run);
+                        },
+                        Inline::Equation { latex, .. } if !in_code.iter().any(|code| *code) => {
+                            text.push_str(latex)
                         },
                         Inline::Tab(_) if !in_code.iter().any(|code| *code) => text.push('\t'),
                         _ => {},

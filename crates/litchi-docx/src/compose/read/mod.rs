@@ -779,8 +779,21 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    /// Office Math: the target cannot hold OMML, so its text is kept.
+    /// Office Math is lowered to the neutral LaTeX equation representation.
     fn math(&mut self, node: &Node, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
+        #[cfg(feature = "equation")]
+        {
+            let source = node.find("oMath").unwrap_or(node).xml_fragment();
+            if let Ok(latex) =
+                litchi_equation::omml_to_latex(&source, &litchi_equation::Limits::DEFAULT)
+            {
+                inlines.push(Inline::Equation {
+                    latex,
+                    props: RunProps::default(),
+                });
+                return Ok(());
+            }
+        }
         let mut text = String::new();
         collect_math_text(node, &mut text);
         self.recorder

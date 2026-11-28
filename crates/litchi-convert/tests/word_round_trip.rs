@@ -195,3 +195,35 @@ fn doc_macros_are_reported_for_docx() {
         converted.report.findings()
     );
 }
+
+#[test]
+fn equations_are_carried_from_docx_to_doc() {
+    let doc_pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-math-navigation")
+        .expect("equation fixture pair");
+    let doc = convert(&doc_pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    assert!(
+        doc.report.converted(Category::Equations) > 0,
+        "{:?}",
+        doc.report
+    );
+    let package = litchi_doc::Package::from_bytes(&doc.output).expect("DOC reopens");
+    let document = package.document();
+    assert!(
+        document
+            .body_blocks()
+            .expect("DOC blocks")
+            .elements()
+            .expect("DOC elements")
+            .into_iter()
+            .any(|element| match element {
+                litchi_doc::Element::Paragraph(paragraph) => paragraph
+                    .runs()
+                    .expect("DOC runs")
+                    .iter()
+                    .any(litchi_doc::Run::has_mtef_equation),
+                litchi_doc::Element::Table(_) => false,
+            })
+    );
+}

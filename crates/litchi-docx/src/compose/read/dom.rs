@@ -84,6 +84,78 @@ impl Node {
         }
         None
     }
+
+    /// Serialize this bounded subtree as an OMML fragment.
+    ///
+    /// The document walker intentionally keeps only local names. Math
+    /// elements are therefore given the canonical `m:` prefix when this
+    /// method is used to hand a subtree to the equation codec.
+    pub(super) fn xml_fragment(&self) -> String {
+        let mut output = String::new();
+        write_xml(self, &mut output, true);
+        output
+    }
+}
+
+fn write_xml(node: &Node, output: &mut String, root: bool) {
+    let name = if node.name.contains(':') {
+        node.name.clone()
+    } else if matches!(
+        node.name.as_str(),
+        "rPr" | "rFonts" | "color" | "sz" | "vertAlign"
+    ) {
+        format!("w:{}", node.name)
+    } else {
+        format!("m:{}", node.name)
+    };
+    output.push('<');
+    output.push_str(&name);
+    if root {
+        output.push_str(" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"");
+    }
+    for (key, value) in &node.attributes {
+        output.push(' ');
+        output.push_str(
+            if key.contains(':') {
+                key.clone()
+            } else if node.name == "rFonts" {
+                format!("w:{key}")
+            } else {
+                format!("m:{key}")
+            }
+            .as_str(),
+        );
+        output.push_str("=\"");
+        escape_xml(output, value, true);
+        output.push('"');
+    }
+    if node.children.is_empty() {
+        output.push_str("/>");
+        return;
+    }
+    output.push('>');
+    for child in &node.children {
+        match child {
+            Child::Element(child) => write_xml(child, output, false),
+            Child::Text(text) => escape_xml(output, text, false),
+        }
+    }
+    output.push_str("</");
+    output.push_str(&name);
+    output.push('>');
+}
+
+fn escape_xml(output: &mut String, value: &str, attribute: bool) {
+    for character in value.chars() {
+        match character {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '"' if attribute => output.push_str("&quot;"),
+            '\'' if attribute => output.push_str("&apos;"),
+            character => output.push(character),
+        }
+    }
 }
 
 fn local(name: &[u8]) -> String {
