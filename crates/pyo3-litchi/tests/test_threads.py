@@ -99,7 +99,7 @@ worker.join()
 print(repr(opened["document"].text()))
 print([p.text() for p in opened["paragraphs"]])
 print(opened["workbook"].worksheet_names())
-print(opened["error"].code)
+print(opened["error"].code.value)
 '''
 
 
@@ -118,13 +118,13 @@ def snapshot():
         docx.get("/body/tbl[1]", 2),
         docx.find("/body/p[999]"),
         docx.query("paragraph", 25),
-        docx.view("text"),
-        docx.view("stats", json=True),
+        docx.view(L.ViewMode.Text),
+        docx.view(L.ViewMode.Stats, json=True),
         docx.capabilities(),
         docx.text(),
         xlsx.get("/", 2),
         xlsx.query("cell"),
-        xlsx.view("outline", json=True),
+        xlsx.view(L.ViewMode.Outline, json=True),
         xlsx.capabilities(),
         xlsx.metadata(),
         signed.get("/body", 2),
@@ -169,7 +169,7 @@ worker.join()
 # The file, a view and an exception made on the worker, used here.
 print(made["file"].get("/Sheet1/row[1]") == made["view"])
 print([cell["path"] for cell in made["view"]["children"]])
-print(made["error"].code, made["file"].view("stats", json=True)["totalCells"])
+print(made["error"].code.value, made["file"].view(L.ViewMode.Stats, json=True)["totalCells"])
 '''
 
 CLOSE_WHILE_READING = '''
@@ -187,7 +187,7 @@ def read():
         try:
             key = "same" if file.get("/body", 1, max_nodes=10_000) == expected else "different"
         except L.IoError as error:
-            key = "closed" if error.code == "file_required" else repr(error)
+            key = "closed" if error.code is L.ErrorCode.FileRequired else repr(error)
         except BaseException as error:
             key = repr(error)
         with lock:
@@ -247,8 +247,8 @@ ticker.start()
 time.sleep(0.02)
 reads = {{
     "text": lambda file: file.text(),
-    "view": lambda file: file.view("text"),
-    "view_json": lambda file: file.view("text", json=True),
+    "view": lambda file: file.view(L.ViewMode.Text),
+    "view_json": lambda file: file.view(L.ViewMode.Text, json=True),
     "get": lambda file: file.get("/sheet[1]/A1:J7577", max_nodes=10**6),
     "query": lambda file: file.query("cell"),
     "zz control: json.loads": lambda file: json.loads(control),
@@ -260,12 +260,12 @@ print(sorted(results.items()))
 
 
 class FileThreadTests(unittest.TestCase):
-    def test_shared_files_read_the_same_values_on_every_thread(self):
+    def test_shared_files_read_the_same_values_on_every_thread(self) -> None:
         result = run_isolated(SHARED_FILES.format(root=str(TEST_DATA), rounds=3, threads=8), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "24 True []", result.stderr)
 
-    def test_a_file_opened_on_a_worker_is_read_on_the_main_thread(self):
+    def test_a_file_opened_on_a_worker_is_read_on_the_main_thread(self) -> None:
         result = run_isolated(FILE_FROM_A_WORKER.format(root=str(TEST_DATA)))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
@@ -273,14 +273,14 @@ class FileThreadTests(unittest.TestCase):
             ["True", str(["/sheet[1]/A1", "/sheet[1]/C1"]), "invalid_path 19"],
         )
 
-    def test_close_while_other_threads_read(self):
+    def test_close_while_other_threads_read(self) -> None:
         # Reads in progress finish on their own reference; later ones raise
         # IoError (file_required). Nothing else happens.
         result = run_isolated(CLOSE_WHILE_READING.format(root=str(TEST_DATA), threads=4), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "['closed', 'same'] 4 True", result.stderr)
 
-    def test_long_reads_release_the_gil(self):
+    def test_long_reads_release_the_gil(self) -> None:
         result = run_isolated(GIL_RELEASE.format(root=str(TEST_DATA)), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
@@ -306,7 +306,7 @@ SHARED_WRITES = '''
 import threading
 import litchi_py as L
 
-base = L.create("xlsx")
+base = L.create(L.FileFormat.Xlsx)
 base = base.set("/sheet[1]/A1", {{"value": "base"}})
 before = base.to_bytes()
 results, failures = {{}}, []
@@ -346,7 +346,7 @@ SHARED_EDIT = '''
 import threading
 import litchi_py as L
 
-base = L.create("xlsx")
+base = L.create(L.FileFormat.Xlsx)
 tx = base.edit()
 failures = []
 
@@ -419,18 +419,18 @@ print(sorted(results.items()))
 
 
 class WriteThreadTests(unittest.TestCase):
-    def test_writes_on_a_shared_file_are_independent(self):
+    def test_writes_on_a_shared_file_are_independent(self) -> None:
         result = run_isolated(SHARED_WRITES.format(rounds=3, threads=8), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "8 True True []", result.stderr)
 
-    def test_a_shared_edit_serializes_its_calls(self):
+    def test_a_shared_edit_serializes_its_calls(self) -> None:
         result = run_isolated(SHARED_EDIT.format(rows=25, threads=8), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         # 8 × 25 staged sets; the shared base File is unchanged.
         self.assertEqual(result.stdout.strip(), "200 200 True [] (empty)", result.stderr)
 
-    def test_long_writes_release_the_gil(self):
+    def test_long_writes_release_the_gil(self) -> None:
         result = run_isolated(GIL_RELEASE_WRITES.format(root=str(TEST_DATA)), timeout=600)
         self.assertEqual(result.returncode, 0, result.stderr)
         results = dict(ast.literal_eval(result.stdout.strip()))
@@ -445,12 +445,12 @@ class WriteThreadTests(unittest.TestCase):
 
 
 class CrossThreadTests(unittest.TestCase):
-    def test_shared_handles_read_the_same_values_on_every_thread(self):
+    def test_shared_handles_read_the_same_values_on_every_thread(self) -> None:
         result = run_isolated(SHARED_READS.format(root=str(TEST_DATA), rounds=5, threads=8))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "40 True []", result.stderr)
 
-    def test_handles_opened_on_a_worker_are_read_on_the_main_thread(self):
+    def test_handles_opened_on_a_worker_are_read_on_the_main_thread(self) -> None:
         result = run_isolated(OPEN_IN_A_WORKER.format(root=str(TEST_DATA)))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(

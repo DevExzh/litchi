@@ -1,6 +1,6 @@
 //! Smart format detection — opens files via the per-format crates to disambiguate.
 //!
-//! The coordinator lives in `litchi_ops::detect` (ADR 0033). This module
+//! The coordinator lives in `litchi_ops::detect`. This module
 //! keeps the facade's detection API and paths unchanged and adds the iWork
 //! arms, which `litchi-ops` may not own because it must stay iWork-free
 //! (`tools/non_iwork_gate.py`). iWork is the last ZIP candidate: each

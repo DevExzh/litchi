@@ -25,7 +25,7 @@ use crate::column::{OutlineAt, State as ColumnState, WidthAt};
 ///
 /// The family currently reports the crate error; its limit failures use
 /// [`Error::Limit`] with a [`LimitKind`]. The per-module split of the crate
-/// error is staged with later ADR 0034 waves.
+/// error is planned but not done yet.
 pub use crate::error::Error;
 use crate::error::{EditBlock, RemoveBlock, Result, TabEditBlock, allocation, invalid};
 use crate::layout;

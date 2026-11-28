@@ -1,0 +1,112 @@
+name: Python binding CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'crates/**'
+      - 'test-data/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/python.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'crates/**'
+      - 'test-data/**'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/python.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  pytest:
+    name: maturin build + pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The wheel is abi3 for Python 3.10 and later (requires-python in
+        # crates/pyo3-litchi/pyproject.toml): the oldest and the newest.
+        python: ['3.10', '3.13']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler pkg-config
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: python-binding
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Python tooling
+        run: python -m pip install 'maturin>=1.9,<2' pytest 'mypy>=1.19' 'pyright>=1.1.400'
+
+      - name: Build the wheel
+        run: maturin build --manifest-path crates/pyo3-litchi/Cargo.toml --out dist
+
+      - name: Install the wheel
+        run: python -m pip install dist/*.whl
+
+      - name: Run the test-suite against the installed wheel
+        run: python -m pytest crates/pyo3-litchi/tests -p no:cacheprovider
+
+      # The configuration (strict mode, the paths, Python 3.10) is in
+      # crates/pyo3-litchi/pyproject.toml: the package sources and stubs,
+      # the test-suite and the generator script.
+      - name: Type-check package, stubs and tests (mypy --strict)
+        working-directory: crates/pyo3-litchi
+        run: mypy
+
+      - name: Type-check package, stubs and tests (pyright, strict)
+        working-directory: crates/pyo3-litchi
+        run: pyright
+
+      - name: Compare the stubs with the installed extension (stubtest)
+        working-directory: crates/pyo3-litchi
+        run: python -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml
+
+      - name: Check the generated vocabulary against the registry
+        run: python crates/pyo3-litchi/scripts/generate_vocabulary.py --check
+
+      # Outside the source tree, so only the installed wheel can supply the
+      # types: an untyped wheel fails here.
+      - name: Type-check and run a client of the installed package
+        run: |
+          mkdir -p "$RUNNER_TEMP/client"
+          cp crates/pyo3-litchi/tests/typing/client.py "$RUNNER_TEMP/client/"
+          cd "$RUNNER_TEMP/client"
+          mypy --strict --python-version 3.10 client.py
+          pyright --pythonpath "$(command -v python)" --pythonversion 3.10 client.py
+          python client.py

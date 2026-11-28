@@ -1,5 +1,4 @@
-//! The facade's unified entry point: `litchi::open` and `litchi::File`
-//! (ADR 0033).
+//! The facade's unified entry point: `litchi::open` and `litchi::File`.
 //!
 //! The root names the `litchi-ops` API; `open` and `open_bytes` open Apple
 //! iWork packages as `File` variants and refuse an iWork package directory

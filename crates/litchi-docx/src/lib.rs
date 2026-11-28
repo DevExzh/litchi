@@ -3,6 +3,7 @@
 //! The concise modules own format semantics while [`litchi_opc`] remains the
 //! explicit low-level package graph.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).

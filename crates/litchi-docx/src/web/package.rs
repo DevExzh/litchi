@@ -82,7 +82,7 @@ pub fn load_snapshot(package: &OpcPackage, limits: &super::Limits) -> Result<Opt
 /// A patch that leaves the part's bytes as they are publishes nothing, so a
 /// signed package keeps its signature byte for byte. Any other patch changes
 /// the package, so a signed package is refused with
-/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006):
+/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
 /// remove the signature explicitly first ([`OpcPackage::unsign`]).
 ///
 /// # Errors
@@ -122,7 +122,7 @@ pub(crate) fn apply_patch(package: &mut OpcPackage, patch: &Patch) -> Result<Sna
 /// requested conformance is rejected before mutation. A real semantic edit
 /// writes canonical modeled XML; ignored or unknown extension markup is not
 /// retained source-surgically. A real edit of a signed package is refused with
-/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006):
+/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
 /// remove the signature explicitly first ([`OpcPackage::unsign`]).
 ///
 /// # Errors
@@ -208,7 +208,7 @@ pub(crate) fn put_encoded(
 /// A part shared by another relationship is rejected rather than silently
 /// detached or deleted. Absence is an exact, signature-preserving no-op.
 /// Removing a part from a signed package is refused with
-/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006):
+/// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
 /// remove the signature explicitly first ([`OpcPackage::unsign`]).
 ///
 /// # Errors

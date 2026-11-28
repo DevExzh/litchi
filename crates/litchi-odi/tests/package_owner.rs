@@ -1,4 +1,4 @@
-//! The immutable ODI `Package` owner (ADR 0034): atomic save, typed
+//! The immutable ODI `Package` owner: atomic save, typed
 //! caller-selected limits, deterministic fresh creation and exact no-op
 //! publication.
 

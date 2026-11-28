@@ -1,4 +1,4 @@
-//! The signature policy of changed package-level publications (ADR 0006).
+//! The signature policy of changed package-level publications.
 //!
 //! A change to a signed package invalidates every package signature, so
 //! removing the signature is an explicit operation and never a side effect of

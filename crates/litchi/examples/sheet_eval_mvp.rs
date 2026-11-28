@@ -4,7 +4,7 @@
 //! then reopens it with `litchi::open` and evaluates a few simple
 //! formulas on its workbook view with `FormulaEvaluator`.
 //!
-//! It demonstrates Phase 1 capabilities:
+//! It demonstrates:
 //! - Prefer cached results when present (not exercised here, formulas have no cache).
 //! - Evaluate literal formulas without cached values:
 //!   - Numeric: `42`

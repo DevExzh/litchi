@@ -1,9 +1,9 @@
 //! Smart format detection — opens files via the per-format crates to disambiguate.
 //!
-//! The root coordinator composes the leaf probes (ADR 0010): the CFB
+//! The root coordinator composes the leaf probes: the CFB
 //! substrate with OLE stream-name classification, OPC content types for the
-//! standalone OOXML owners, `litchi_odf_common::detect` for OpenDocument
-//! (ADR 0009), and the RTF transport probe. Format-specific detectors stay in
+//! standalone OOXML owners, `litchi_odf_common::detect` for OpenDocument,
+//! and the RTF transport probe. Format-specific detectors stay in
 //! their owning leaf crates.
 //!
 //! The iWork arms are not here. iWork is the last ZIP candidate, and

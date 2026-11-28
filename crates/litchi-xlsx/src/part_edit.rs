@@ -13,7 +13,7 @@
 //! The families built on it ([`crate::conditional_formatting::edit`],
 //! [`crate::data_validation::edit`], [`crate::auto_filter::edit`],
 //! [`crate::workbook::comments::edit`], [`crate::drawing::edit`],
-//! [`crate::opc`] and the package-level families) expose the ADR 0034 shape
+//! [`crate::opc`] and the package-level families) expose the shared transaction-family shape
 //! through [`family!`]; the families whose replay payload is their own record
 //! patch use [`record_family!`].
 
@@ -1006,7 +1006,7 @@ impl Staged {
 
     /// Capture the patch and publish the staged package; an unchanged
     /// staging returns the source package. A changed staging of a signed
-    /// package is refused with [`Error::Signed`] (ADR 0006).
+    /// package is refused with [`Error::Signed`].
     pub(crate) fn commit(self) -> Result<(Package, PartPatch)> {
         let Some(staged) = self.staged else {
             return Ok((self.source, PartPatch::default()));
@@ -1711,7 +1711,7 @@ fn position(reader: &quick_xml::Reader<&[u8]>) -> Result<usize> {
 }
 
 /// The `Patch`, `Commit` and `Diagnostics` types of one family, and its
-/// `Error` re-export (ADR 0034 §3).
+/// `Error` re-export.
 macro_rules! family {
     ($what:literal) => {
         pub use crate::Error;

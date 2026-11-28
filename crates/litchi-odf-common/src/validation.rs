@@ -1461,15 +1461,12 @@ fn inspect_xml(
     }
 }
 
+/// Whether a general reference is one an ODF part may contain: a predefined
+/// entity or a character reference to an XML 1.0 character. This shares the
+/// rules of [`crate::core::xml::decode_reference`], so validation and text
+/// decoding cannot disagree.
 pub(crate) fn valid_xml_reference(reference: &BytesRef<'_>) -> bool {
-    let bytes: &[u8] = reference;
-    matches!(bytes, b"amp" | b"lt" | b"gt" | b"apos" | b"quot")
-        || (reference.is_char_ref()
-            && reference
-                .resolve_char_ref()
-                .ok()
-                .flatten()
-                .is_some_and(xml10_character))
+    crate::core::xml::decode_reference(reference).is_ok()
 }
 
 fn inspect_attributes(

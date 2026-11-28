@@ -837,6 +837,14 @@ pub fn parse(xml: &str) -> Result<Vec<ContentValidation>> {
                 })?;
                 active_message(&mut message)?.push_text(&decoded);
             },
+            Event::GeneralRef(reference) if message.is_some() => {
+                let character = litchi_odf_common::core::xml::decode_reference(&reference)
+                    .map_err(|error| {
+                        Error::InvalidFormat(format!("invalid validation message text: {error}"))
+                    })?;
+                let mut encoded = [0_u8; 4];
+                active_message(&mut message)?.push_text(character.encode_utf8(&mut encoded));
+            },
             Event::End(element)
                 if is_namespace(&namespace, TEXT_NAMESPACE)
                     && element.local_name().as_ref() == b"p"
@@ -1458,6 +1466,20 @@ mod tests {
         assert_eq!(parse(&format!(
             r#"<office:spreadsheet xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">{encoded}</office:spreadsheet>"#
         )).expect("test fixture or operation should succeed"), parsed);
+    }
+
+    #[test]
+    fn message_text_keeps_entity_and_character_references() {
+        let xml = r#"<t:content-validations xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:content-validation t:name="v"><t:help-message t:display="true"><x:p>5 &lt; 6 &amp; caf&#233; &#x41;</x:p></t:help-message></t:content-validation></t:content-validations>"#;
+        let parsed = parse(xml).expect("references decode");
+        assert_eq!(
+            parsed[0]
+                .help_message
+                .as_ref()
+                .expect("help message")
+                .paragraphs,
+            ["5 < 6 & café A"]
+        );
     }
 
     #[test]

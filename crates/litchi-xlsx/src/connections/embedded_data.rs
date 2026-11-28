@@ -102,7 +102,7 @@ impl Bindings {
             .filter(|part| part.content_type() == CONNECTIONS_CONTENT_TYPE)
         {
             // Only a connections part's payload is read, so only it is
-            // decoded (ADR 0030).
+            // decoded.
             parse_with_limits(package.get_part(part.partname())?.blob(), limits)?;
         }
         // Validate the complete workbook connection/query-table graph before
@@ -143,8 +143,7 @@ impl Bindings {
                 "connections owner must target the internal connections part",
             ));
         }
-        // The connections payload is read below, so it is decoded here
-        // (ADR 0030).
+        // The connections payload is read below, so it is decoded here.
         let part = package.get_part(part.partname())?;
         // The lightweight scanner below only projects embeddedDataId slots;
         // the complete graph and typed connection catalog were validated

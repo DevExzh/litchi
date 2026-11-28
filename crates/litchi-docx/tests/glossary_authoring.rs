@@ -317,7 +317,7 @@ fn graph_noop_preserves_signature_and_real_change_requires_explicit_unsign() {
     assert!(package.opc_package().contains_part(&signature_origin));
 
     // A real change used to remove the signature as a side effect; it is
-    // refused until the signature is removed explicitly (ADR 0006).
+    // refused until the signature is removed explicitly.
     let mut changed = package.glossary_graph().unwrap().unwrap();
     changed.catalog.add(entry("Changed", None)).unwrap();
     let error = {

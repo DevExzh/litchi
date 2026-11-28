@@ -2,7 +2,7 @@
 
 Every assertion here is a stable fact of a real fixture under test-data/
 (counts, exact short strings, sheet names, run formatting). They must stay
-green: the Python read API stays source-compatible (design §7) while the
+green: the Python read API stays source-compatible while the
 bindings move onto ``litchi::File``. ``ReprSnapshotTests`` is the one snapshot
 class: its strings may change, but only deliberately and on the record.
 
@@ -22,6 +22,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import List
 
 from _support import (
     TEST_DATA,
@@ -37,7 +38,7 @@ from _support import (
 )
 
 
-def assert_in_order(test: unittest.TestCase, text: str, parts: list) -> None:
+def assert_in_order(test: unittest.TestCase, text: str, parts: List[str]) -> None:
     """Assert that each part occurs in ``text``, in order, without overlap."""
     position = 0
     for part in parts:
@@ -60,7 +61,7 @@ class DocxReadTests(unittest.TestCase):
         ["Quisque", "faucibus", "ex"],
     ]
 
-    def test_open_accepts_str_pathlib_and_keyword(self):
+    def test_open_accepts_str_pathlib_and_keyword(self) -> None:
         path = fixture(self.HYPERLINK)
         for document in (
             L.Document.open(path),
@@ -72,14 +73,14 @@ class DocxReadTests(unittest.TestCase):
                 paragraph_texts(document), ["Following is a hyperlink.", "EricWhite.com"]
             )
 
-    def test_text_holds_every_paragraph_in_order(self):
+    def test_text_holds_every_paragraph_in_order(self) -> None:
         # The separator between paragraphs is pinned by bug B3 (test_known_drift)
         # and test_text_is_one_line_per_paragraph.
         for relative in (self.HYPERLINK, self.TABLES):
             document = L.Document.open(fixture(relative))
             assert_in_order(self, document.text(), paragraph_texts(document))
 
-    def test_text_is_one_line_per_paragraph(self):
+    def test_text_is_one_line_per_paragraph(self) -> None:
         # Bug B3: File::text() joins the paragraph texts with "\n", empty
         # and table-cell paragraphs included.
         self.assertEqual(
@@ -90,7 +91,7 @@ class DocxReadTests(unittest.TestCase):
             document = L.Document.open(fixture(relative))
             self.assertEqual(document.text().split("\n"), paragraph_texts(document))
 
-    def test_paragraphs_and_runs(self):
+    def test_paragraphs_and_runs(self) -> None:
         paragraphs = L.Document.open(fixture(self.HYPERLINK)).paragraphs()
         self.assertEqual(len(paragraphs), 2)
         self.assertEqual(
@@ -98,7 +99,7 @@ class DocxReadTests(unittest.TestCase):
             [[("Following is a hyperlink.", None, None)], [("EricWhite.com", None, None)]],
         )
 
-    def test_run_formatting_is_tri_state(self):
+    def test_run_formatting_is_tri_state(self) -> None:
         paragraphs = L.Document.open(fixture(self.TABLES)).paragraphs()
         self.assertEqual(run_facts(paragraphs[0]), [("Loren", True, None)])
         self.assertEqual(run_facts(paragraphs[3]), [("Amet", None, None)])
@@ -107,7 +108,7 @@ class DocxReadTests(unittest.TestCase):
             [("Cons", None, None), ("ectet", True, True), ("ur", None, None)],
         )
 
-    def test_tables_rows_and_cells(self):
+    def test_tables_rows_and_cells(self) -> None:
         document = L.Document.open(fixture(self.TABLES))
         tables = document.tables()
         self.assertEqual(len(tables), 6)
@@ -116,7 +117,7 @@ class DocxReadTests(unittest.TestCase):
             self.assertEqual(table_grid(table), self.GRID)
         self.assertEqual(L.Document.open(fixture(self.HYPERLINK)).tables(), [])
 
-    def test_paragraphs_include_table_cell_paragraphs(self):
+    def test_paragraphs_include_table_cell_paragraphs(self) -> None:
         texts = paragraph_texts(L.Document.open(fixture(self.TABLES)))
         self.assertEqual(len(texts), 60)
         self.assertEqual(
@@ -132,13 +133,13 @@ class DocReadTests(unittest.TestCase):
     TABLE = "ole/doc/commented-table.doc"
     PROPERTIES = "ole/doc/documentProperties.doc"
 
-    def test_text_keeps_word_paragraph_marks(self):
+    def test_text_keeps_word_paragraph_marks(self) -> None:
         # Legacy Word text keeps the raw paragraph mark (\r) after each paragraph.
         document = L.Document.open(fixture(self.PROPERTIES))
         self.assertEqual(document.text(), "This is document text\r")
         self.assertEqual(paragraph_texts(document), ["This is document text"])
 
-    def test_paragraphs(self):
+    def test_paragraphs(self) -> None:
         document = L.Document.open(fixture(self.NO_HEAD_FOOT))
         texts = paragraph_texts(document)
         self.assertEqual(len(texts), 10)
@@ -152,12 +153,12 @@ class DocReadTests(unittest.TestCase):
         self.assertEqual(texts[9], "This is page two. It also lacks headers and footers.")
         self.assertEqual(document.tables(), [])
 
-    def test_run_formatting(self):
+    def test_run_formatting(self) -> None:
         paragraphs = L.Document.open(fixture(self.NO_HEAD_FOOT)).paragraphs()
         self.assertEqual(run_facts(paragraphs[2]), [("HEADING TEXT", True, None)])
         self.assertEqual(run_facts(paragraphs[4]), [("More on page one", None, None)])
 
-    def test_unicode_text_and_formatting(self):
+    def test_unicode_text_and_formatting(self) -> None:
         document = L.Document.open(fixture(self.UNICODE))
         paragraphs = document.paragraphs()
         self.assertEqual(len(paragraphs), 34)
@@ -176,7 +177,7 @@ class DocReadTests(unittest.TestCase):
         for expected in ("GBP - £", "EUR - €", "Molière", "L'Avare ou l'École du mensonge"):
             self.assertIn(expected, text)
 
-    def test_table(self):
+    def test_table(self) -> None:
         document = L.Document.open(fixture(self.TABLE))
         tables = document.tables()
         self.assertEqual(len(tables), 1)
@@ -195,17 +196,17 @@ class RtfReadTests(unittest.TestCase):
         "Test 6 - Arial 12.", "Test 7 - Calibri 11.",
     ]
 
-    def test_text(self):
+    def test_text(self) -> None:
         self.assertEqual(L.Document.open(fixture(self.HELLO)).text(), "Hello!\n")
         text = L.Document.open(fixture(self.STYLES)).text()
         self.assertTrue(text.startswith("\n".join(self.STYLE_LINES) + "\n"), repr(text))
 
-    def test_paragraphs_and_runs(self):
+    def test_paragraphs_and_runs(self) -> None:
         paragraphs = L.Document.open(fixture(self.HELLO)).paragraphs()
         self.assertEqual([p.text() for p in paragraphs], ["Hello!"])
         self.assertEqual(run_facts(paragraphs[0]), [("Hello", False, False), ("!", False, False)])
 
-    def test_run_formatting_reports_explicit_false(self):
+    def test_run_formatting_reports_explicit_false(self) -> None:
         # RTF answers False (not None) where the source has no bold/italic.
         paragraphs = L.Document.open(fixture(self.STYLES)).paragraphs()
         # Preserve the native empty paragraph after the final paragraph break.
@@ -214,7 +215,7 @@ class RtfReadTests(unittest.TestCase):
         self.assertEqual(run_facts(paragraphs[1]), [("Test 2 - italic.", False, True)])
         self.assertEqual(run_facts(paragraphs[2]), [("Test 3 - bold.", True, False)])
 
-    def test_table(self):
+    def test_table(self) -> None:
         document = L.Document.open(fixture(self.TABLE))
         tables = document.tables()
         self.assertEqual(len(tables), 1)
@@ -229,13 +230,13 @@ class OdtReadTests(unittest.TestCase):
     STYLES = "odf/corpus/writer-paragraph-styles.odt"
     SPANS = "odf/odt/table-cell-column-span.odt"
 
-    def test_text(self):
+    def test_text(self) -> None:
         self.assertEqual(
             L.Document.open(fixture(self.TABLE)).text(),
             "Cell 1\nCell 2\nCell 3 (bold)\nCell 4 (italic)\n",
         )
 
-    def test_paragraphs(self):
+    def test_paragraphs(self) -> None:
         self.assertEqual(
             paragraph_texts(L.Document.open(fixture(self.STYLES))),
             [
@@ -245,13 +246,13 @@ class OdtReadTests(unittest.TestCase):
             ],
         )
 
-    def test_paragraphs_expose_no_runs(self):
+    def test_paragraphs_expose_no_runs(self) -> None:
         # Today ODT paragraphs return no runs, even for styled text.
         for relative in (self.TABLE, self.STYLES):
             for paragraph in L.Document.open(fixture(relative)).paragraphs():
                 self.assertEqual(paragraph.runs(), [], paragraph.text())
 
-    def test_table(self):
+    def test_table(self) -> None:
         document = L.Document.open(fixture(self.TABLE))
         tables = document.tables()
         self.assertEqual(len(tables), 1)
@@ -263,7 +264,7 @@ class OdtReadTests(unittest.TestCase):
             paragraph_texts(document), ["Cell 1", "Cell 2", "Cell 3 (bold)", "Cell 4 (italic)", ""]
         )
 
-    def test_column_spanned_cells(self):
+    def test_column_spanned_cells(self) -> None:
         tables = L.Document.open(fixture(self.SPANS)).tables()
         self.assertEqual(len(tables), 1)
         self.assertEqual(tables[0].row_count(), 5)
@@ -280,14 +281,14 @@ class PagesReadTests(unittest.TestCase):
     TABLES = "iwork/pages/body-table-cells-native.pages"
     BASIC_TEXT = "Litchi native Pages fixture\nBuffa lazy-view migration verification\n2026-08-07"
 
-    def test_text(self):
+    def test_text(self) -> None:
         self.assertEqual(L.Document.open(fixture(self.BASIC)).text(), self.BASIC_TEXT)
         self.assertEqual(
             L.Document.open(fixture(self.UNICODE)).text(),
             "Pages borrowed body 😀\nFirst section marker.\nSecond section marker — end.",
         )
 
-    def test_one_paragraph_per_text_storage(self):
+    def test_one_paragraph_per_text_storage(self) -> None:
         paragraphs = L.Document.open(fixture(self.BASIC)).paragraphs()
         self.assertEqual([p.text() for p in paragraphs], [self.BASIC_TEXT])
         runs = paragraphs[0].runs()
@@ -300,7 +301,7 @@ class PagesReadTests(unittest.TestCase):
             ["Pages borrowed body 😀\nFirst section marker.", "Second section marker — end."],
         )
 
-    def test_tables_are_not_exposed(self):
+    def test_tables_are_not_exposed(self) -> None:
         # The fixture holds two native tables (its receipt lists "Alpha",
         # "Beta", "Café", "北京" cells). The Python Document exposes no table,
         # and text() carries one U+FFFC object placeholder per table.
@@ -325,7 +326,7 @@ class PptxReadTests(unittest.TestCase):
         "Lorem ipsum dolor sit amet\nLorem\nipsum\ndolor\nsit\namet",
     ]
 
-    def test_open_accepts_str_pathlib_and_keyword(self):
+    def test_open_accepts_str_pathlib_and_keyword(self) -> None:
         path = fixture(self.SAMPLE)
         for presentation in (
             L.Presentation.open(path),
@@ -335,16 +336,16 @@ class PptxReadTests(unittest.TestCase):
             self.assertIsInstance(presentation, L.Presentation)
             self.assertEqual(presentation.slide_count(), 2)
 
-    def test_slides(self):
+    def test_slides(self) -> None:
         presentation = L.Presentation.open(fixture(self.SAMPLE))
         self.assertEqual(presentation.slide_count(), 2)
         self.assertEqual(slide_texts(presentation), self.SAMPLE_SLIDES)
 
-    def test_text_joins_slides_with_a_blank_line(self):
+    def test_text_joins_slides_with_a_blank_line(self) -> None:
         presentation = L.Presentation.open(fixture(self.SAMPLE))
         self.assertEqual(presentation.text(), "\n\n".join(self.SAMPLE_SLIDES))
 
-    def test_shape_text_includes_tables_and_skips_empty_slides(self):
+    def test_shape_text_includes_tables_and_skips_empty_slides(self) -> None:
         presentation = L.Presentation.open(fixture(self.SHAPES))
         texts = slide_texts(presentation)
         self.assertEqual(presentation.slide_count(), 6)
@@ -363,7 +364,7 @@ class PptReadTests(unittest.TestCase):
     SHAPES = "ole/ppt/text_shapes.ppt"
     SAMPLE = "ole/ppt/SampleShow.ppt"
 
-    def test_slides_and_text(self):
+    def test_slides_and_text(self) -> None:
         presentation = L.Presentation.open(fixture(self.SHAPES))
         self.assertEqual(presentation.slide_count(), 1)
         # The title placeholder's text lives in the slide list.
@@ -375,7 +376,7 @@ class PptReadTests(unittest.TestCase):
             presentation.text(), "Title Placeholder\nText in a TextBox\nRectangle\nEllipse\nOctagon"
         )
 
-    def test_text_joins_slides_with_a_blank_line(self):
+    def test_text_joins_slides_with_a_blank_line(self) -> None:
         presentation = L.Presentation.open(fixture(self.SAMPLE))
         texts = slide_texts(presentation)
         self.assertEqual(presentation.slide_count(), 2)
@@ -390,19 +391,19 @@ class OdpReadTests(unittest.TestCase):
     LAYOUTS = "odf/corpus/impress-master-layouts.odp"
     TABLE = "odf/odp/tdf105502.odp"
 
-    def test_slides_and_text(self):
+    def test_slides_and_text(self) -> None:
         presentation = L.Presentation.open(fixture(self.LINKS))
         expected = ["Link to BMP File", "Link to PDF File", "Link to Text"]
         self.assertEqual(presentation.slide_count(), 3)
         self.assertEqual(slide_texts(presentation), expected)
         self.assertEqual(presentation.text(), "\n\n".join(expected))
 
-    def test_many_slides(self):
+    def test_many_slides(self) -> None:
         presentation = L.Presentation.open(fixture(self.LAYOUTS))
         self.assertEqual(presentation.slide_count(), 5)
         self.assertEqual(slide_texts(presentation), ["1", "2", "3", "4", "5"])
 
-    def test_table_shape_text(self):
+    def test_table_shape_text(self) -> None:
         presentation = L.Presentation.open(fixture(self.TABLE))
         self.assertEqual(presentation.slide_count(), 1)
         self.assertEqual(slide_texts(presentation), ["A1\nB1\nA2\nB2"])
@@ -415,13 +416,13 @@ class KeynoteReadTests(unittest.TestCase):
     TABLE = "iwork/keynote/slide-table-read-native.key"
     TEXT = "Litchi native Keynote fixture\nBuffa lazy-view migration verification\n2026-08-07"
 
-    def test_slides_and_text(self):
+    def test_slides_and_text(self) -> None:
         presentation = L.Presentation.open(fixture(self.BASIC))
         self.assertEqual(presentation.slide_count(), 1)
         self.assertEqual(slide_texts(presentation), [self.TEXT])
         self.assertEqual(presentation.text(), self.TEXT)
 
-    def test_table_cells_are_not_in_slide_text(self):
+    def test_table_cells_are_not_in_slide_text(self) -> None:
         # The slide holds a native table whose receipt lists A1 "Buffa
         # discovery" and A2 "Café 北京"; slide text leaves table cells out.
         presentation = L.Presentation.open(fixture(self.TABLE))
@@ -439,7 +440,7 @@ class XlsxReadTests(unittest.TestCase):
     NORMAL = "ooxml/xlsx/SimpleNormal.xlsx"
     INLINE = "ooxml/xlsx/InlineStrings.xlsx"
 
-    def test_open_accepts_str_pathlib_and_keyword(self):
+    def test_open_accepts_str_pathlib_and_keyword(self) -> None:
         path = fixture(self.NORMAL)
         for workbook in (
             L.Workbook.open(path),
@@ -449,12 +450,12 @@ class XlsxReadTests(unittest.TestCase):
             self.assertIsInstance(workbook, L.Workbook)
             self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet Number 2"])
 
-    def test_worksheet_names_and_count(self):
+    def test_worksheet_names_and_count(self) -> None:
         workbook = L.Workbook.open(fixture(self.NORMAL))
         self.assertEqual(workbook.worksheet_count(), 2)
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet Number 2"])
 
-    def test_text_rows_are_tab_separated_cell_values(self):
+    def test_text_rows_are_tab_separated_cell_values(self) -> None:
         lines = text_lines(L.Workbook.open(fixture(self.INLINE)))
         for row in (
             "Numbers\tStrings\tInline Strings\tFormulas",
@@ -464,7 +465,7 @@ class XlsxReadTests(unittest.TestCase):
         ):
             self.assertIn(row, lines)
 
-    def test_text_covers_every_sheet(self):
+    def test_text_covers_every_sheet(self) -> None:
         lines = text_lines(L.Workbook.open(fixture(self.NORMAL)))
         self.assertIn("test\t\t1", lines)
         self.assertIn("test 2\t\t2", lines)
@@ -476,12 +477,12 @@ class XlsbReadTests(unittest.TestCase):
     VALUES = "ooxml/xlsb/bug66682.xlsb"
     SIMPLE = "ooxml/xlsb/Simple.xlsb"
 
-    def test_worksheet_names_and_count(self):
+    def test_worksheet_names_and_count(self) -> None:
         workbook = L.Workbook.open(fixture(self.SAMPLE))
         self.assertEqual(workbook.worksheet_count(), 3)
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "rich test", "Sheet3"])
 
-    def test_text_rows(self):
+    def test_text_rows(self) -> None:
         lines = text_lines(L.Workbook.open(fixture(self.SAMPLE)))
         for row in ("Lorem\t111", "amet\t555", "Nunc\t999", "at\t4995"):
             self.assertIn(row, lines)
@@ -489,7 +490,7 @@ class XlsbReadTests(unittest.TestCase):
             any(line.startswith("The quick brown fox jumps over the lazy dog") for line in lines)
         )
 
-    def test_boolean_and_error_values(self):
+    def test_boolean_and_error_values(self) -> None:
         workbook = L.Workbook.open(fixture(self.VALUES))
         self.assertEqual(workbook.worksheet_names(), ["test2"])
         lines = text_lines(workbook)
@@ -504,7 +505,7 @@ class XlsbReadTests(unittest.TestCase):
         ):
             self.assertIn(row, lines)
 
-    def test_single_text_cell(self):
+    def test_single_text_cell(self) -> None:
         workbook = L.Workbook.open(fixture(self.SIMPLE))
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet2", "Sheet3"])
         self.assertIn(
@@ -519,13 +520,13 @@ class XlsReadTests(unittest.TestCase):
     SIMPLE = "ole/xls/Simple.xls"
     MULTI = "ole/xls/SimpleMultiCell.xls"
 
-    def test_worksheet_names_and_count(self):
+    def test_worksheet_names_and_count(self) -> None:
         workbook = L.Workbook.open(fixture(self.SIMPLE))
         self.assertEqual(workbook.worksheet_count(), 3)
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet2", "Sheet3"])
         self.assertEqual(text_lines(workbook)[0], "replaceMe")
 
-    def test_text_rows_are_tab_separated_cell_values(self):
+    def test_text_rows_are_tab_separated_cell_values(self) -> None:
         lines = text_lines(L.Workbook.open(fixture(self.MULTI)))
         for row in ("1\t\t\t\t", "2\t3\t\t\t", "7\t8\t9\t10\t", "11\t12\t13\t14\t15"):
             self.assertIn(row, lines)
@@ -536,7 +537,7 @@ class OdsReadTests(unittest.TestCase):
     CHINESE = "odf/corpus/calc-unicode-chinese.ods"
     FORMULAS = "odf/corpus/calc-formulas.ods"
 
-    def test_worksheet_names_and_rows(self):
+    def test_worksheet_names_and_rows(self) -> None:
         workbook = L.Workbook.open(fixture(self.TWO_SHEETS))
         self.assertEqual(workbook.worksheet_count(), 2)
         self.assertEqual(workbook.worksheet_names(), ["sheet1", "sheet2"])
@@ -544,12 +545,12 @@ class OdsReadTests(unittest.TestCase):
         for row in ("col A\tcol B\tcol C", "1\t2\t3", "a text\t\tanother"):
             self.assertIn(row, lines)
 
-    def test_unicode_sheet_name(self):
+    def test_unicode_sheet_name(self) -> None:
         workbook = L.Workbook.open(fixture(self.CHINESE))
         self.assertEqual(workbook.worksheet_names(), ["工作表1"])
         self.assertEqual(workbook.text(), "test\ttest\ttest")
 
-    def test_formula_values(self):
+    def test_formula_values(self) -> None:
         workbook = L.Workbook.open(fixture(self.FORMULAS))
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet2", "Sheet3"])
         self.assertEqual(text_lines(workbook)[:4], ["3", "4", "5", "7"])
@@ -566,13 +567,13 @@ class NumbersReadTests(unittest.TestCase):
     TWO_SHEETS = "iwork/numbers/table-relocation-native.numbers"
     VALUES = "iwork/numbers/cell-value-native.numbers"
 
-    def test_worksheet_names_and_text(self):
+    def test_worksheet_names_and_text(self) -> None:
         workbook = L.Workbook.open(fixture(self.BASIC))
         self.assertEqual(workbook.worksheet_count(), 1)
         self.assertEqual(workbook.worksheet_names(), ["Sheet 1"])
         self.assertEqual(workbook.text(), "Sheet 1\nTable 1\nLitchi native Numbers fixture\n42")
 
-    def test_multiple_sheets(self):
+    def test_multiple_sheets(self) -> None:
         workbook = L.Workbook.open(fixture(self.TWO_SHEETS))
         self.assertEqual(workbook.worksheet_names(), ["Sheet 1", "Sheet 2"])
         self.assertEqual(
@@ -581,7 +582,7 @@ class NumbersReadTests(unittest.TestCase):
             "Sheet 2\nDestination table\nDestination stays",
         )
 
-    def test_cell_values_one_per_line(self):
+    def test_cell_values_one_per_line(self) -> None:
         workbook = L.Workbook.open(fixture(self.VALUES))
         self.assertEqual(workbook.worksheet_names(), ["Sheet 1"])
         self.assertEqual(
@@ -611,7 +612,7 @@ class IworkPackageDirectoryTests(unittest.TestCase):
 
     ROOT = TEST_DATA / "iwork" / "directory"
 
-    def test_package_directories_open(self):
+    def test_package_directories_open(self) -> None:
         for path in (
             self.ROOT / "pages" / "basic.pages",
             self.ROOT / "keynote" / "basic.key",
@@ -626,7 +627,7 @@ class IworkPackageDirectoryTests(unittest.TestCase):
         self.assertEqual(workbook.worksheet_names(), ["Sheet 1"])
         self.assertEqual(workbook.text(), "Sheet 1\nTable 1\nLitchi native Numbers fixture\n42")
 
-    def test_wrong_opener_names_the_directory_format(self):
+    def test_wrong_opener_names_the_directory_format(self) -> None:
         with self.assertRaises(L.UnsupportedError) as caught:
             L.Workbook.open(self.ROOT / "pages" / "basic.pages")
         self.assertIn("pages", str(caught.exception).lower())
@@ -640,17 +641,17 @@ class IworkPackageDirectoryTests(unittest.TestCase):
 class SignedPackageReadTests(unittest.TestCase):
     """Signed OOXML reads normally."""
 
-    def test_signed_docx(self):
+    def test_signed_docx(self) -> None:
         document = L.Document.open(fixture("poi/test-data/xmldsign/hello-world-signed.docx"))
         self.assertEqual(document.text().strip(), "Hello world")
         self.assertEqual(paragraph_texts(document), ["Hello world", ""])
 
-    def test_signed_pptx(self):
+    def test_signed_pptx(self) -> None:
         presentation = L.Presentation.open(fixture("poi/test-data/xmldsign/hello-world-signed.pptx"))
         self.assertEqual(presentation.slide_count(), 1)
         self.assertEqual(presentation.text(), "Hello\nWorld")
 
-    def test_signed_xlsx(self):
+    def test_signed_xlsx(self) -> None:
         workbook = L.Workbook.open(fixture("poi/test-data/xmldsign/hello-world-signed.xlsx"))
         self.assertEqual(workbook.worksheet_names(), ["Sheet1", "Sheet2", "Sheet3"])
         self.assertEqual(workbook.text(), "Hello\t123\n")
@@ -659,7 +660,7 @@ class SignedPackageReadTests(unittest.TestCase):
 class ContentBasedDispatchTests(unittest.TestCase):
     """Openers classify by content; the file name's extension does not matter."""
 
-    def test_extension_is_ignored(self):
+    def test_extension_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             docx_as_xlsx = copy_fixture("ooxml/docx/Hyperlink.docx", directory, "doc.xlsx")
             docx_no_ext = copy_fixture("ooxml/docx/Hyperlink.docx", directory, "noextension")
@@ -685,30 +686,30 @@ class ContentBasedDispatchTests(unittest.TestCase):
 class HandleSemanticsTests(unittest.TestCase):
     """Handle-level guarantees: list returns, lifetimes, idempotence, snapshots."""
 
-    def test_collections_are_lists_of_typed_handles(self):
+    def test_collections_are_lists_of_typed_handles(self) -> None:
         document = L.Document.open(fixture(DocxReadTests.TABLES))
         paragraphs = document.paragraphs()
         tables = document.tables()
         self.assertIs(type(paragraphs), list)
         self.assertIs(type(tables), list)
-        self.assertTrue(all(isinstance(p, L.Paragraph) for p in paragraphs))
-        self.assertTrue(all(isinstance(r, L.Run) for p in paragraphs for r in p.runs()))
+        self.assertTrue(all(type(p) is L.Paragraph for p in paragraphs))
+        self.assertTrue(all(type(r) is L.Run for p in paragraphs for r in p.runs()))
         self.assertIs(type(paragraphs[0].runs()), list)
-        self.assertTrue(all(isinstance(t, L.Table) for t in tables))
+        self.assertTrue(all(type(t) is L.Table for t in tables))
         rows = tables[0].rows()
         self.assertIs(type(rows), list)
-        self.assertTrue(all(isinstance(r, L.TableRow) for r in rows))
+        self.assertTrue(all(type(r) is L.TableRow for r in rows))
         cells = rows[0].cells()
         self.assertIs(type(cells), list)
-        self.assertTrue(all(isinstance(c, L.TableCell) for c in cells))
+        self.assertTrue(all(type(c) is L.TableCell for c in cells))
         slides = L.Presentation.open(fixture(PptxReadTests.SAMPLE)).slides()
         self.assertIs(type(slides), list)
-        self.assertTrue(all(isinstance(s, L.Slide) for s in slides))
+        self.assertTrue(all(type(s) is L.Slide for s in slides))
         names = L.Workbook.open(fixture(XlsxReadTests.NORMAL)).worksheet_names()
         self.assertIs(type(names), list)
         self.assertTrue(all(type(n) is str for n in names))
 
-    def test_counts_agree_with_collections(self):
+    def test_counts_agree_with_collections(self) -> None:
         for relative in (
             DocxReadTests.TABLES, DocReadTests.TABLE, OdtReadTests.SPANS, RtfReadTests.TABLE
         ):
@@ -728,7 +729,7 @@ class HandleSemanticsTests(unittest.TestCase):
                 workbook.worksheet_count(), len(workbook.worksheet_names()), relative
             )
 
-    def test_children_outlive_their_parent_handle(self):
+    def test_children_outlive_their_parent_handle(self) -> None:
         paragraphs = L.Document.open(fixture(DocxReadTests.TABLES)).paragraphs()
         tables = L.Document.open(fixture(DocxReadTests.TABLES)).tables()
         slides = L.Presentation.open(fixture(PptxReadTests.SAMPLE)).slides()
@@ -737,7 +738,7 @@ class HandleSemanticsTests(unittest.TestCase):
         self.assertEqual(table_grid(tables[5]), DocxReadTests.GRID)
         self.assertEqual([s.text() for s in slides], PptxReadTests.SAMPLE_SLIDES)
 
-    def test_reads_are_repeatable(self):
+    def test_reads_are_repeatable(self) -> None:
         document = L.Document.open(fixture(DocReadTests.UNICODE))
         self.assertEqual(document.text(), document.text())
         self.assertEqual(paragraph_texts(document), paragraph_texts(document))
@@ -746,7 +747,7 @@ class HandleSemanticsTests(unittest.TestCase):
         workbook = L.Workbook.open(fixture(XlsbReadTests.SAMPLE))
         self.assertEqual(workbook.text(), workbook.text())
 
-    def test_handles_keep_reading_what_they_opened(self):
+    def test_handles_keep_reading_what_they_opened(self) -> None:
         # Source-backed handles pin the opened file: replacing the path with a
         # new file, or unlinking it, does not change what an open handle reads.
         cases = (
@@ -782,7 +783,7 @@ class ReprSnapshotTests(unittest.TestCase):
     covered by test_multibyte_previews_are_cut_by_character.
     """
 
-    def test_handle_reprs(self):
+    def test_handle_reprs(self) -> None:
         self.assertEqual(repr(L.Document.open(fixture(DocxReadTests.HYPERLINK))), "<Document>")
         self.assertEqual(
             repr(L.Presentation.open(fixture(PptxReadTests.SAMPLE))), "<Presentation: 2 slides>"
@@ -795,7 +796,7 @@ class ReprSnapshotTests(unittest.TestCase):
         self.assertEqual(repr(table.rows()[0]), "<TableRow: 3 cells>")
         self.assertEqual(repr(table.rows()[0].cells()[0]), "<TableCell: 'Loren'>")
 
-    def test_text_previews(self):
+    def test_text_previews(self) -> None:
         paragraphs = L.Document.open(fixture(DocxReadTests.HYPERLINK)).paragraphs()
         self.assertEqual(repr(paragraphs[0]), "<Paragraph: 'Following is a hyperlink.'>")
         self.assertEqual(repr(paragraphs[0].runs()[0]), "<Run: 'Following is a hyperlink.'>")
@@ -804,7 +805,7 @@ class ReprSnapshotTests(unittest.TestCase):
             "<Slide: 'Link to BMP File'>",
         )
 
-    def test_previews_truncate_long_text(self):
+    def test_previews_truncate_long_text(self) -> None:
         # Paragraph and Slide previews keep 50 characters, Run and TableCell 30.
         paragraph = L.Document.open(fixture(DocReadTests.NO_HEAD_FOOT)).paragraphs()[0]
         text = paragraph.text()
@@ -813,7 +814,7 @@ class ReprSnapshotTests(unittest.TestCase):
         slide = L.Presentation.open(fixture(PptxReadTests.SAMPLE)).slides()[0]
         self.assertEqual(repr(slide), f"<Slide: '{slide.text()[:50]}...'>")
 
-    def test_multibyte_previews_are_cut_by_character(self):
+    def test_multibyte_previews_are_cut_by_character(self) -> None:
         # drawing.docx holds Russian text, where a cut at byte 50 or 30 used to
         # fall inside a letter and panic (bug B2).
         document = L.Document.open(fixture("ooxml/docx/drawing.docx"))

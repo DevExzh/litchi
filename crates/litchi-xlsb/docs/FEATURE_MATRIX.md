@@ -1,6 +1,6 @@
 # Excel Binary Workbook (.xlsb) Feature Matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Package, BIFF12, workbook, and core data
 
@@ -67,7 +67,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
-| External workbook links | ✅ | ✅ | 🟡 |
+| External workbook links | 🟡 | ✅ | 🟡 |
 | External formulas and cached values | 🟡 | ✅ | 🟡 |
 | DDE and OLE links | 🟡 | ✅ | 🟡 |
 | External data connections | 🟡 | ✅ | 🟡 |
@@ -82,7 +82,7 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 
 ## Explicit gaps
 
-| Feature family exposed by [MS-XLSB] | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | Complete Excel formula evaluation and recalculation | ❌ | ❌ | ❌ |
 | Rich values, rich-data metadata, and modern data types | ❌ | ❌ | ❌ |

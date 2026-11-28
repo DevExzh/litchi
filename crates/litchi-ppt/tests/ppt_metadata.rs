@@ -1,5 +1,5 @@
 //! PPT metadata: fresh authoring through `Builder::set_metadata` and the
-//! opened-package `metadata` transaction family (ADR 0034 §7).
+//! opened-package `metadata` transaction family.
 
 use std::io::Cursor;
 
