@@ -310,7 +310,7 @@ with open("presentation.pptx", "rb") as f:
 - **`File.get(path, depth=1)`**: The node view of the element at a path (`PathError` when nothing is there)
 - **`File.find(path, depth=1)`**: The node view at a path, or `None`
 - **`File.query(selector, limit=None, depth=0)`**: The node views of every match, in document order
-- **`File.view(mode, json=False)`**: The `ViewMode.Text`, `Annotated`, `Outline` or `Stats` view, as text or as a typed dict
+- **`File.view(mode, json=False)`**: The `ViewMode.Text`, `Annotated`, `Outline` or `Stats` view, or `Issues` when the format has a validator, as text or as a typed dict
 - **`File.capabilities()`**: What the file's format answers (OfficeCLI's help schema), as a typed dict
 - **`File.text()`**: Extract all text
 - **`File.metadata()`**: The document properties, as a dict

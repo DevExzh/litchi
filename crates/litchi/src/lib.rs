@@ -432,7 +432,7 @@ pub use litchi_ops::{
     PropKey, PropValue, Props, Result, SaveOptions, SaveTo, Saved, SignatureOrigin, Signed,
     SourceMode, TargetArg, batch, capabilities, create, create_with, error, format, import, keys,
     merge, new_node, node, path, placement, props, query, raw, refresh, schema, target, tokens,
-    transaction, view, vocab, wire_props,
+    transaction, value, view, vocab, wire_props,
 };
 #[cfg(all(
     any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"),

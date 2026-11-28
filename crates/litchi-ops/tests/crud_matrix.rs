@@ -1889,7 +1889,7 @@ fn element_claim(caps: &Capabilities, element: &Element, verb: &str) -> Claim {
             matches!(
                 gap.subject(),
                 litchi_ops::capabilities::Subject::Operation { verb: gap_verb, element: gap_element, .. }
-                    if gap_verb == verb && element.name().eq_ignore_ascii_case(gap_element)
+                    if gap_verb == format_verb(verb) && element.kind() == gap_element
             )
         })
     };

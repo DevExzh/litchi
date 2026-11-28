@@ -33,17 +33,18 @@ A slide is `/slide[N]` and a shape on it is `/slide[N]/shape[M]`, both
 one-based.
 
 ```rust
+use litchi::value::Length;
 use litchi::{FileFormat, NewNode};
 
 fn main() -> litchi::Result<()> {
     let deck = litchi::create(FileFormat::Pptx)?;
-    let deck = deck.add("/", NewNode::new(litchi::ElementKind::Slide).prop(litchi::keys::LAYOUT, "Blank"))?.file;
+    let deck = deck.add("/", NewNode::new(litchi::ElementKind::Slide).prop(litchi::keys::slide::LAYOUT, "Blank"))?.file;
     let text_box = NewNode::new(litchi::ElementKind::Shape)
         .prop(litchi::keys::TEXT, "Welcome")
-        .prop(litchi::keys::X, "1cm")
-        .prop(litchi::keys::Y, "1cm")
-        .prop(litchi::keys::WIDTH, "10cm")
-        .prop(litchi::keys::HEIGHT, "2cm");
+        .prop(litchi::keys::shape::X, Length::from_emu(360_000))
+        .prop(litchi::keys::shape::Y, Length::from_emu(360_000))
+        .prop(litchi::keys::shape::WIDTH, Length::from_emu(3_600_000))
+        .prop(litchi::keys::shape::HEIGHT, Length::from_emu(720_000));
     let deck = deck.add("/slide[1]", text_box)?.file;
     assert_eq!(deck.presentation()?.slide_count()?, 1);
     assert!(deck.text()?.contains("Welcome"));

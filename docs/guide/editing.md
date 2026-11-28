@@ -157,13 +157,13 @@ record; the template is unchanged. It works on DOC, DOCX, RTF, ODT, OTH, ODM,
 PPT, PPTX, ODP, XLS, XLSX, XLSB and ODS.
 
 ```rust
-use litchi::merge::{Options, Record};
+use litchi::merge::{FieldName, Options, Record};
 use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let template = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { litchi::keys::VALUE => "Invoice for {{client}}" })?;
-    let record: Record = [("client", "Acme")].into_iter().collect();
+        .set("/Sheet1/A1", props! { litchi::keys::cell::VALUE => "Invoice for {{client}}" })?;
+    let record: Record = [(FieldName::wire("client"), "Acme")].into_iter().collect();
     let commit = template.merge(&record, &Options::new())?;
     assert_eq!(commit.value().replacements(), 1);
     Ok(())

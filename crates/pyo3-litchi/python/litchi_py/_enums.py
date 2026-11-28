@@ -124,9 +124,10 @@ class FileFormat(enum.Enum):
 class ViewMode(enum.Enum):
     """One of OfficeCLI's semantic views (``File.view``).
 
-    Litchi renders ``Text``, ``Annotated``, ``Outline`` and ``Stats``; the
-    other modes are refused with ``UnsupportedError``
-    (``unsupported_capability``), as ``File.capabilities()["views"]`` reports.
+    Litchi renders ``Text``, ``Annotated``, ``Outline`` and ``Stats``. It
+    renders ``Issues`` for formats with a structural validator; the other
+    modes are refused with ``UnsupportedError`` (``unsupported_capability``),
+    as ``File.capabilities()["views"]`` reports.
     """
 
     Text = "text"
@@ -138,7 +139,7 @@ class ViewMode(enum.Enum):
     Stats = "stats"
     """Counts and distributions."""
     Issues = "issues"
-    """Validation findings (not rendered)."""
+    """Validation findings, when the format has a structural validator."""
     Forms = "forms"
     """Form fields (not rendered)."""
     Html = "html"

@@ -997,7 +997,7 @@ StatsView: TypeAlias = Union[
 ]
 """``File.view(ViewMode.Stats, json=True)``."""
 
-ViewJson: TypeAlias = Union[TextView, AnnotatedView, OutlineView, StatsView]
+ViewJson: TypeAlias = Union[Validation, TextView, AnnotatedView, OutlineView, StatsView]
 """Any view's JSON form."""
 
 # ---------------------------------------------------------------------------

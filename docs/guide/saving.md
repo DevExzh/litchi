@@ -69,7 +69,7 @@ use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?;
-    let book = book.set("/Sheet1/A1", props! { litchi::keys::VALUE => 42 })?;
+    let book = book.set("/Sheet1/A1", props! { litchi::keys::cell::VALUE => 42 })?;
     let bytes = book.to_bytes()?;
 
     let reopened = litchi::open_bytes(bytes)?;
