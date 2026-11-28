@@ -5,48 +5,48 @@ use litchi_opc::Part as _;
 
 /// One relationship of a part or of the package.
 #[derive(Debug, Clone)]
-pub(crate) struct Rel {
-    pub(crate) id: String,
-    pub(crate) kind: &'static str,
-    pub(crate) target: String,
-    pub(crate) external: bool,
+pub(super) struct Rel {
+    pub(super) id: String,
+    pub(super) kind: &'static str,
+    pub(super) target: String,
+    pub(super) external: bool,
 }
 
 /// One authored part.
 #[derive(Debug, Clone)]
-pub(crate) struct PartSpec {
+pub(super) struct PartSpec {
     /// The absolute part name, such as `/xl/workbook.xml`.
-    pub(crate) name: String,
-    pub(crate) content_type: &'static str,
-    pub(crate) data: Vec<u8>,
-    pub(crate) rels: Vec<Rel>,
+    pub(super) name: String,
+    pub(super) content_type: &'static str,
+    pub(super) data: Vec<u8>,
+    pub(super) rels: Vec<Rel>,
 }
 
-pub(crate) const REL_OFFICE_DOCUMENT: &str =
+pub(super) const REL_OFFICE_DOCUMENT: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-pub(crate) const REL_CORE: &str =
+pub(super) const REL_CORE: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
-pub(crate) const REL_APP: &str =
+pub(super) const REL_APP: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
-pub(crate) const REL_WORKSHEET: &str =
+pub(super) const REL_WORKSHEET: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
-pub(crate) const REL_STYLES: &str =
+pub(super) const REL_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-pub(crate) const REL_SHARED_STRINGS: &str =
+pub(super) const REL_SHARED_STRINGS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
-pub(crate) const REL_HYPERLINK: &str =
+pub(super) const REL_HYPERLINK: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
-pub(crate) const REL_EXTERNAL_LINK: &str =
+pub(super) const REL_EXTERNAL_LINK: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink";
-pub(crate) const REL_EXTERNAL_LINK_PATH: &str =
+pub(super) const REL_EXTERNAL_LINK_PATH: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath";
-pub(crate) const REL_COMMENTS: &str =
+pub(super) const REL_COMMENTS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
-pub(crate) const REL_VML_DRAWING: &str =
+pub(super) const REL_VML_DRAWING: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
 
-pub(crate) const CT_CORE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
-pub(crate) const CT_APP: &str =
+pub(super) const CT_CORE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
+pub(super) const CT_APP: &str =
     "application/vnd.openxmlformats-officedocument.extended-properties+xml";
 
 /// Builds the package bytes through the typed OPC package writer.
@@ -55,7 +55,7 @@ pub(crate) const CT_APP: &str =
 /// same relationship, content-type, ZIP and XML validation path as every
 /// other OOXML writer. The result is reopened by the target leaf crate, which
 /// validates the format-specific graph.
-pub(crate) fn build(
+pub(super) fn build(
     parts: Vec<PartSpec>,
     package_rels: &[Rel],
     audit_limits: xml_minifier::audit::Limits,
@@ -105,7 +105,7 @@ pub(crate) fn build(
 /// Escapes text for an XML element or attribute, dropping characters XML
 /// 1.0 cannot hold and writing the rest as `_xHHHH_` escapes where
 /// SpreadsheetML expects them.
-pub(crate) fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -124,7 +124,7 @@ pub(crate) fn escape(text: &str) -> String {
 }
 
 /// A number as SpreadsheetML writes a cell value.
-pub(crate) fn number(value: f64) -> String {
+pub(super) fn number(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude != 0.0 && !(1e-6..1e16).contains(&magnitude) {
         format!("{value:E}")
@@ -134,7 +134,7 @@ pub(crate) fn number(value: f64) -> String {
 }
 
 /// Core properties XML of `metadata`.
-pub(crate) fn core_xml(metadata: &litchi_core::Metadata) -> String {
+pub(super) fn core_xml(metadata: &litchi_core::Metadata) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties \
          xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
@@ -175,7 +175,7 @@ pub(crate) fn core_xml(metadata: &litchi_core::Metadata) -> String {
 }
 
 /// Extended (application) properties XML.
-pub(crate) fn app_xml(metadata: &litchi_core::Metadata) -> String {
+pub(super) fn app_xml(metadata: &litchi_core::Metadata) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Properties \
          xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" \

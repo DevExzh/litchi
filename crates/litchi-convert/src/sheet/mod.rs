@@ -8,7 +8,6 @@ mod formula;
 mod model;
 mod names;
 mod numfmt;
-mod opc;
 mod xls;
 mod xlsb;
 mod xlsx;

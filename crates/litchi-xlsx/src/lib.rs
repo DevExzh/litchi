@@ -28,6 +28,7 @@ extern crate self as litchi_xlsx;
 mod pinned_rows;
 
 pub mod active_x;
+pub mod authoring;
 pub mod auto_filter;
 pub mod builder;
 pub mod calculation_properties;

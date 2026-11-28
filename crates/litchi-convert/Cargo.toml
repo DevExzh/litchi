@@ -43,7 +43,9 @@ thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }
 
 [dev-dependencies]
+litchi-eval = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
