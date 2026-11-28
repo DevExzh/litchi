@@ -19,6 +19,11 @@ fn complete_round_trip_and_mutation() {
     let style = set.get("Col").unwrap();
     let props = style.properties.as_ref().unwrap();
     assert_eq!(props.column_width.as_ref().unwrap().as_str(), "2.5cm");
+    assert!((props.column_width.as_ref().unwrap().value() - 2.5).abs() < f64::EPSILON);
+    assert_eq!(
+        props.column_width.as_ref().unwrap().unit(),
+        litchi_odf_common::value::LengthUnit::Centimeter
+    );
     assert_eq!(props.rel_column_width.as_ref().unwrap().as_str(), "12*");
     assert_eq!(props.use_optimal_column_width, Some(true));
     assert_eq!(props.break_before, Some(row::Break::Page));

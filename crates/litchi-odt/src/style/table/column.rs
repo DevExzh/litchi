@@ -8,6 +8,7 @@
 use super::row::Break;
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{LengthUnit, parse_length};
 use quick_xml::{
     XmlVersion,
     events::{BytesStart, Event},
@@ -39,41 +40,50 @@ fn safe(x: &str, name: &str, empty: bool) -> Result<()> {
 }
 
 /// A positive ODF physical length used by `style:column-width`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(Box<str>);
+#[derive(Debug, Clone)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Length {}
+
 impl Length {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         if x.len() > MAX_VALUE {
             return Err(bad("style:column-width is too large"));
         }
-        let Some(number) = ["cm", "mm", "in", "pt", "pc", "px"]
-            .iter()
-            .find_map(|unit| x.strip_suffix(unit))
-        else {
-            return Err(bad("style:column-width must use an ODF physical unit"));
-        };
-        if number.starts_with(['+', '-']) {
-            return Err(bad("style:column-width cannot be signed"));
-        }
-        let mut parts = number.split('.');
-        let whole = parts.next().unwrap_or_default();
-        let fraction = parts.next();
-        if parts.next().is_some()
-            || whole.is_empty()
-            || !whole.bytes().all(|c| c.is_ascii_digit())
-            || fraction
-                .is_some_and(|part| part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()))
-        {
-            return Err(bad("invalid style:column-width"));
-        }
-        if !number.bytes().any(|c| c.is_ascii_digit() && c != b'0') {
+        let parsed = parse_length(&x)
+            .map_err(|_| bad("style:column-width must use an ODF physical unit"))?;
+        if parsed.value() <= 0.0 {
             return Err(bad("style:column-width must be positive"));
         }
-        Ok(Self(x.into()))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: x.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    /// The numeric magnitude of this column width.
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    /// The physical unit used by this column width.
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 
