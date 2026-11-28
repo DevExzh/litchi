@@ -139,7 +139,7 @@ fn batch_remove(path: &'static str) -> BatchItem<'static> {
     item
 }
 
-fn batch_move(path: &'static str, index: i32) -> BatchItem<'static> {
+fn batch_move(path: &'static str, index: u32) -> BatchItem<'static> {
     let mut item = BatchItem::new("move");
     item.path = Some(path.into());
     item.index = Some(index);

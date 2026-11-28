@@ -1,7 +1,10 @@
 //! Strict command admission over the shared immutable coordinator.
 
+use super::Command as BatchCommand;
 use super::{BatchItem, BatchMode, Options, Unsupported};
 use crate::path::Path;
+use crate::path::PathArg;
+use crate::target::TargetArg;
 use crate::transaction::{
     Commit, Diagnostics, Edit, EditOptions, Error as TransactionError, LimitKind, Patch,
 };
@@ -483,55 +486,122 @@ enum Verb {
 
 impl Verb {
     fn of(item: &BatchItem<'_>) -> Self {
-        const VERBS: [(&str, Verb); 14] = [
-            ("set", Verb::Set),
-            ("add", Verb::Add),
-            ("remove", Verb::Remove),
-            ("move", Verb::Move),
-            ("swap", Verb::Swap),
-            ("meta", Verb::Meta),
-            ("get", Verb::ReadOnly),
-            ("query", Verb::ReadOnly),
-            ("view", Verb::ReadOnly),
-            ("raw", Verb::ReadOnly),
-            ("raw-set", Verb::ReadOnly),
-            ("add-part", Verb::ReadOnly),
-            ("validate", Verb::ReadOnly),
-            ("import", Verb::ReadOnly),
-        ];
-        VERBS
-            .iter()
-            .find(|(name, _)| item.command.eq_ignore_ascii_case(name))
-            .map_or(Self::Unknown, |&(_, verb)| verb)
+        match item.command.command() {
+            Some(BatchCommand::Set) => Self::Set,
+            Some(BatchCommand::Add) => Self::Add,
+            Some(BatchCommand::Remove) => Self::Remove,
+            Some(BatchCommand::Move) => Self::Move,
+            Some(BatchCommand::Swap) => Self::Swap,
+            Some(BatchCommand::Meta) => Self::Meta,
+            Some(_) => Self::ReadOnly,
+            None => Self::Unknown,
+        }
     }
 }
 
-/// An admitted command: a [`Verb`] with exactly the fields it takes, every
-/// envelope requirement already checked ([`admit`]).
-enum Command<'i> {
-    /// A `dumpVersion: 2` declaration.
-    Meta,
+/// One typed edit of the command channel: what a [`BatchItem`] means once
+/// its envelope is checked, and what [`Edit::apply`] runs.
+///
+/// A wire item converts into one with [`BatchOp::try_from`], which checks
+/// the envelope the way batch execution does (required, exclusive and
+/// refused fields, in wire order) and parses its paths.
+///
+/// ```
+/// use litchi_ops::batch::{BatchOp, Command};
+/// use litchi_ops::{BatchItem, Props, keys};
+///
+/// let mut item = BatchItem::new(Command::Set);
+/// item.path = Some("/body/p[1]".into());
+/// item.props = Some(Props::new().with(keys::BOLD, true));
+/// let op = BatchOp::try_from(&item)?;
+/// assert!(matches!(op, BatchOp::Set { .. }));
+///
+/// let mut item = BatchItem::new(Command::Swap);
+/// item.path = Some("/body/p[1]".into());
+/// assert_eq!(BatchOp::try_from(&item).unwrap_err().code(), litchi_ops::Code::MissingArgument);
+/// # Ok::<(), litchi_ops::Error>(())
+/// ```
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum BatchOp<'a> {
+    /// A dump version 2 declaration: no edit.
+    DumpVersion,
+    /// Set properties on the target.
     Set {
-        path: &'i str,
-        props: &'i Props<'i>,
+        /// The element path or scoped selector.
+        target: TargetArg<'a>,
+        /// The assignments.
+        props: std::borrow::Cow<'a, Props<'a>>,
     },
+    /// Add an element under `parent`.
     Add {
-        parent: &'i str,
-        kind: &'i str,
-        props: Option<std::borrow::Cow<'i, Props<'i>>>,
-        at: Placement<'i>,
+        /// The parent path.
+        parent: PathArg<'a>,
+        /// The element, its assignments and placement.
+        node: NewNode<'a>,
     },
+    /// Remove the target.
     Remove {
-        path: &'i str,
+        /// The element path or scoped selector.
+        target: TargetArg<'a>,
     },
+    /// Move an element.
     Move {
-        path: &'i str,
-        to: Placement<'i>,
+        /// The element.
+        path: PathArg<'a>,
+        /// Where it goes.
+        to: Placement<'a>,
     },
+    /// Swap two elements.
     Swap {
-        first: &'i str,
-        second: &'i str,
+        /// The first element.
+        first: PathArg<'a>,
+        /// The second element.
+        second: PathArg<'a>,
     },
+}
+
+impl fmt::Debug for BatchOp<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Paths and values are authored input; name only the operation.
+        let name = match self {
+            Self::DumpVersion => "DumpVersion",
+            Self::Set { .. } => "Set",
+            Self::Add { .. } => "Add",
+            Self::Remove { .. } => "Remove",
+            Self::Move { .. } => "Move",
+            Self::Swap { .. } => "Swap",
+        };
+        formatter.debug_struct(name).finish_non_exhaustive()
+    }
+}
+
+impl<'a> TryFrom<&'a BatchItem<'_>> for BatchOp<'a> {
+    type Error = Error;
+
+    fn try_from(item: &'a BatchItem<'_>) -> Result<Self> {
+        admit(Verb::of(item), item)
+    }
+}
+
+impl Edit {
+    /// Applies one typed operation; an `add` returns the new element's
+    /// canonical path.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the verb the operation runs.
+    pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
+        match op {
+            BatchOp::DumpVersion => {},
+            BatchOp::Set { target, props } => self.set_command(target, props.as_ref())?,
+            BatchOp::Add { parent, node } => return self.add_command(parent, node).map(Some),
+            BatchOp::Remove { target } => self.remove(target)?,
+            BatchOp::Move { path, to } => self.move_to(path, to)?,
+            BatchOp::Swap { first, second } => self.swap(first, second)?,
+        }
+        Ok(None)
+    }
 }
 
 fn apply_item(
@@ -641,32 +711,13 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
 }
 
 fn dispatch(edit: &mut Edit, verb: Verb, item: &BatchItem<'_>) -> Result<Option<Path<'static>>> {
-    match admit(verb, item)? {
-        Command::Meta => {},
-        Command::Set { path, props } => edit.set_command(path, props)?,
-        Command::Add {
-            parent,
-            kind,
-            props,
-            at,
-        } => {
-            let node = NewNode::wire(kind);
-            let node = match &props {
-                Some(props) => node.with_props(props.as_ref())?,
-                None => node,
-            };
-            return edit.add_command(parent, node.at(at)).map(Some);
-        },
-        Command::Remove { path } => edit.remove(path)?,
-        Command::Move { path, to } => edit.move_to(path, to)?,
-        Command::Swap { first, second } => edit.swap(first, second)?,
-    }
-    Ok(None)
+    let op = admit(verb, item)?;
+    edit.apply(op)
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<Command<'a>> {
+fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
     item.validate()?;
     match verb {
         Verb::Meta => {
@@ -676,11 +727,14 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<Command<'a>> {
                     "batch dump versions other than explicit v2 are not integrated",
                 ));
             }
-            Ok(Command::Meta)
+            Ok(BatchOp::DumpVersion)
         },
         Verb::Set => {
             let (path, props) = set_fields(item)?;
-            Ok(Command::Set { path, props })
+            Ok(BatchOp::Set {
+                target: TargetArg::parse(path)?,
+                props: std::borrow::Cow::Borrowed(props),
+            })
         },
         Verb::Add => {
             fields(
@@ -706,24 +760,31 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<Command<'a>> {
                 Some(props) => Some(add_text_props(kind, props)?),
                 None => None,
             };
-            Ok(Command::Add {
-                parent,
-                kind,
-                props,
-                at: placement(item, false)?,
+            let at = placement(item, false)?;
+            let node = NewNode::wire(kind);
+            let node = match &props {
+                Some(std::borrow::Cow::Borrowed(props)) => node.with_props(*props)?,
+                Some(std::borrow::Cow::Owned(props)) => node.with_props(props.clone())?,
+                None => node,
+            };
+            Ok(BatchOp::Add {
+                parent: PathArg::parse(parent)?,
+                node: node.at(at),
             })
         },
-        Verb::Remove => Ok(Command::Remove {
-            path: remove_fields(item)?,
+        Verb::Remove => Ok(BatchOp::Remove {
+            target: TargetArg::parse(remove_fields(item)?)?,
         }),
         Verb::Move => {
             fields(item, &["path", "to", "index", "after", "before", "props"])?;
             if item.props.is_some() {
                 return Err(pending("move-time property assignments are not integrated"));
             }
-            Ok(Command::Move {
-                path: required(item.path.as_deref(), "move requires path")?,
-                to: placement(item, true)?,
+            let path = required(item.path.as_deref(), "move requires path")?;
+            let to = placement(item, true)?;
+            Ok(BatchOp::Move {
+                path: PathArg::parse(path)?,
+                to,
             })
         },
         Verb::Swap => {
@@ -733,9 +794,11 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<Command<'a>> {
                 item.to.as_deref(),
                 "swap accepts either path2 or to",
             )?;
-            Ok(Command::Swap {
-                first: required(item.path.as_deref(), "swap requires path")?,
-                second: required(second, "swap requires path2 or to")?,
+            let first = required(item.path.as_deref(), "swap requires path")?;
+            let second = required(second, "swap requires path2 or to")?;
+            Ok(BatchOp::Swap {
+                first: PathArg::parse(first)?,
+                second: PathArg::parse(second)?,
             })
         },
         Verb::ReadOnly => Err(pending(
@@ -775,7 +838,7 @@ fn placement<'a>(item: &'a BatchItem<'_>, moving: bool) -> Result<Placement<'a>>
         .map(|index| {
             usize::try_from(index)
                 .map(Position::new)
-                .map_err(|_| invalid("index must be nonnegative"))
+                .map_err(|_| invalid("index does not fit this platform"))
         })
         .transpose()?;
     if moving {

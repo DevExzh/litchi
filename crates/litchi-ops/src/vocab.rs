@@ -31,14 +31,15 @@
 //! ```
 //! use litchi_ops::props::Props;
 //! use litchi_ops::value::Length;
-//! use litchi_ops::vocab::{ElementKind, keys, tokens};
+//! use litchi_ops::vocab::{ElementKind, OrText, keys, tokens};
 //!
 //! let props = Props::new()
 //!     .with(keys::BOLD, true)
 //!     .with(keys::SIZE, Length::from_points(12))
 //!     .with(keys::ALIGN, tokens::Align::Center);
 //! assert_eq!(props.value(keys::BOLD), Some(true));
-//! assert_eq!(props.value(keys::SIZE), Some(Length::from_points(12)));
+//! // `size` is free text in one format, so its key takes `OrText<Length>`.
+//! assert_eq!(props.value(keys::SIZE), Some(OrText::Value(Length::from_points(12))));
 //! assert_eq!("paragraph".parse::<ElementKind>()?, ElementKind::Paragraph);
 //! assert_eq!(ElementKind::Paragraph.as_str(), "paragraph");
 //! # Ok::<(), litchi_ops::Error>(())

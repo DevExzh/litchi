@@ -19,7 +19,7 @@ mod execute;
 pub use decode::{Error, SourceLimitKind, SourceLimits, SourceLimitsBuilder, from_bytes};
 pub use dump::Dump;
 pub(crate) use dump::support as dump_support;
-pub use execute::{Applied, BatchCommit, ItemResult};
+pub use execute::{Applied, BatchCommit, BatchOp, ItemResult};
 
 use crate::transaction::EditOptions;
 #[cfg(feature = "docx")]
@@ -130,6 +130,232 @@ impl Options {
     }
 }
 
+/// An OfficeCLI batch command: the closed vocabulary of a [`BatchItem`]'s
+/// `command` (wire alias `op`).
+///
+/// ```
+/// use litchi_ops::batch::Command;
+///
+/// assert_eq!("Raw-Set".parse::<Command>()?, Command::RawSet);
+/// assert_eq!(Command::AddPart.as_str(), "add-part");
+/// # Ok::<(), litchi_ops::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Command {
+    /// `set`
+    Set,
+    /// `add`
+    Add,
+    /// `remove`
+    Remove,
+    /// `move`
+    Move,
+    /// `swap`
+    Swap,
+    /// `meta`: a dump version declaration.
+    Meta,
+    /// `get`
+    Get,
+    /// `query`
+    Query,
+    /// `view`
+    View,
+    /// `raw`
+    Raw,
+    /// `raw-set`
+    RawSet,
+    /// `add-part`
+    AddPart,
+    /// `validate`
+    Validate,
+    /// `import`
+    Import,
+}
+
+impl Command {
+    /// Every command.
+    pub const ALL: &'static [Self] = &[
+        Self::Set,
+        Self::Add,
+        Self::Remove,
+        Self::Move,
+        Self::Swap,
+        Self::Meta,
+        Self::Get,
+        Self::Query,
+        Self::View,
+        Self::Raw,
+        Self::RawSet,
+        Self::AddPart,
+        Self::Validate,
+        Self::Import,
+    ];
+
+    /// The wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Set => "set",
+            Self::Add => "add",
+            Self::Remove => "remove",
+            Self::Move => "move",
+            Self::Swap => "swap",
+            Self::Meta => "meta",
+            Self::Get => "get",
+            Self::Query => "query",
+            Self::View => "view",
+            Self::Raw => "raw",
+            Self::RawSet => "raw-set",
+            Self::AddPart => "add-part",
+            Self::Validate => "validate",
+            Self::Import => "import",
+        }
+    }
+
+    /// The command spelled `text`, ASCII case-insensitively (no trimming).
+    #[must_use]
+    pub fn from_wire(text: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|command| command.as_str().eq_ignore_ascii_case(text))
+    }
+}
+
+impl fmt::Display for Command {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Command {
+    type Err = OpsError;
+
+    fn from_str(text: &str) -> Result<Self> {
+        Self::from_wire(text)
+            .ok_or_else(|| OpsError::new(Code::UnsupportedCommand, "unknown batch command"))
+    }
+}
+
+/// A [`BatchItem`]'s `command`: a known [`Command`], or the wire text of a
+/// command this build does not know, kept so that dispatch reports
+/// `unsupported_command` for it.
+///
+/// ```
+/// use litchi_ops::batch::{Command, CommandName};
+///
+/// assert_eq!(CommandName::from("SET"), CommandName::Known(Command::Set));
+/// assert_eq!(CommandName::from("frobnicate").command(), None);
+/// assert_eq!(CommandName::from(Command::Swap), "swap");
+/// ```
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum CommandName<'a> {
+    /// A known command.
+    Known(Command),
+    /// Unknown wire text.
+    Other(Cow<'a, str>),
+}
+
+impl CommandName<'_> {
+    /// The known command, if this is one.
+    #[must_use]
+    pub const fn command(&self) -> Option<Command> {
+        match self {
+            Self::Known(command) => Some(*command),
+            Self::Other(_) => None,
+        }
+    }
+
+    /// The wire spelling.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Known(command) => command.as_str(),
+            Self::Other(text) => text,
+        }
+    }
+
+    /// The same name, owning its text.
+    #[must_use]
+    pub fn into_owned(self) -> CommandName<'static> {
+        match self {
+            Self::Known(command) => CommandName::Known(command),
+            Self::Other(text) => CommandName::Other(Cow::Owned(text.into_owned())),
+        }
+    }
+}
+
+impl Default for CommandName<'_> {
+    fn default() -> Self {
+        Self::Other(Cow::Borrowed(""))
+    }
+}
+
+impl From<Command> for CommandName<'_> {
+    fn from(command: Command) -> Self {
+        Self::Known(command)
+    }
+}
+
+impl<'a> From<Cow<'a, str>> for CommandName<'a> {
+    fn from(text: Cow<'a, str>) -> Self {
+        Command::from_wire(&text).map_or(Self::Other(text), Self::Known)
+    }
+}
+
+impl<'a> From<&'a str> for CommandName<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::from(Cow::Borrowed(text))
+    }
+}
+
+impl From<String> for CommandName<'_> {
+    fn from(text: String) -> Self {
+        Self::from(Cow::<str>::Owned(text))
+    }
+}
+
+impl PartialEq<str> for CommandName<'_> {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for CommandName<'_> {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<Command> for CommandName<'_> {
+    fn eq(&self, other: &Command) -> bool {
+        self.command() == Some(*other)
+    }
+}
+
+impl fmt::Display for CommandName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for CommandName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Known(command) => command.fmt(formatter),
+            // Unknown text is authored input; keep it out of logs.
+            Self::Other(_) => formatter.write_str("Other(..)"),
+        }
+    }
+}
+
+impl Serialize for CommandName<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// One OfficeCLI command payload, borrowing unescaped text when possible.
 ///
 /// All 21 wire keys (including the `op` alias for `command`) are accepted,
@@ -144,10 +370,11 @@ impl Options {
 /// decoding alone does not claim support for a command, dump version, raw
 /// operation, numeric range, or format property.
 ///
-/// The signed 32-bit numeric fields preserve OfficeCLI's wire representation;
-/// non-integers and integers outside that range are malformed transport.
-/// Negative integers are retained for command-specific range admission.
-/// The executor converts positions to checked typed coordinates. Callers
+/// The closed fields are typed: `command` is a [`CommandName`], `mode` a
+/// [`view::Mode`](crate::view::Mode) and `action` a
+/// [`raw::Action`](crate::raw::Action), each read from its wire spelling;
+/// `index`, `depth` and `dumpVersion` are unsigned 32-bit integers, so a
+/// negative, fractional or out-of-range number is malformed transport. Callers
 /// decoding untrusted input choose the [`SourceLimits`] that [`from_bytes`]
 /// requires, which bound the bytes and item count before retaining decoded
 /// payloads.
@@ -157,19 +384,22 @@ impl Options {
 /// ```
 /// use litchi_ops::{BatchItem, Props};
 ///
-/// let mut item = BatchItem::new("set");
+/// use litchi_ops::batch::Command;
+/// use litchi_ops::keys;
+///
+/// let mut item = BatchItem::new(Command::Set);
 /// item.path = Some("/body/p[1]/r[1]".into());
-/// item.props = Some(Props::new().with("font.bold", true));
+/// item.props = Some(Props::new().with(keys::font::BOLD, true));
 /// item.validate()?;
 /// let owned: BatchItem<'static> = item.into_owned();
-/// assert_eq!(owned.command, "set");
+/// assert_eq!(owned.command, Command::Set);
 /// # Ok::<(), litchi_ops::Error>(())
 /// ```
 #[derive(Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct BatchItem<'a> {
     /// Command name. `op` is accepted as a wire alias, never emitted.
-    pub command: Cow<'a, str>,
+    pub command: CommandName<'a>,
     /// Element path or mutation target.
     pub path: Option<Cow<'a, str>>,
     /// Second element of a swap.
@@ -182,22 +412,22 @@ pub struct BatchItem<'a> {
     pub from: Option<Cow<'a, str>>,
     /// Destination of a move, or the legacy second swap path.
     pub to: Option<Cow<'a, str>>,
-    /// Zero-based wire position; checked when the command is admitted.
-    pub index: Option<i32>,
+    /// Zero-based position among the siblings.
+    pub index: Option<u32>,
     /// Insert immediately after this element.
     pub after: Option<Cow<'a, str>>,
     /// Insert immediately before this element.
     pub before: Option<Cow<'a, str>>,
-    /// Command-specific mode.
-    pub mode: Option<Cow<'a, str>>,
+    /// The view mode of a `view` command.
+    pub mode: Option<crate::view::Mode>,
     /// Requested projection depth; command admission interprets its range.
-    pub depth: Option<i32>,
+    pub depth: Option<u32>,
     /// Part addressed by a raw command.
     pub part: Option<Cow<'a, str>>,
     /// Raw XML selector.
     pub xpath: Option<Cow<'a, str>>,
     /// Raw edit action.
-    pub action: Option<Cow<'a, str>>,
+    pub action: Option<crate::raw::Action>,
     /// Raw replacement XML.
     pub xml: Option<Cow<'a, str>>,
     /// Ordered property assignments, preserving scalar types and repeated keys.
@@ -207,13 +437,13 @@ pub struct BatchItem<'a> {
     /// Command-specific text.
     pub text: Option<Cow<'a, str>>,
     /// Dump newline-semantics version; retained without implicit text rewriting.
-    pub dump_version: Option<i32>,
+    pub dump_version: Option<u32>,
 }
 
 impl<'a> BatchItem<'a> {
     /// Construct a payload with this command and no optional fields.
     #[must_use]
-    pub fn new(command: impl Into<Cow<'a, str>>) -> Self {
+    pub fn new(command: impl Into<CommandName<'a>>) -> Self {
         Self {
             command: command.into(),
             ..Self::default()
@@ -226,7 +456,7 @@ impl<'a> BatchItem<'a> {
     /// Returns [`Code::CorruptBatch`] if the required command is empty or
     /// whitespace-only. Command-specific requirements belong to dispatch.
     pub fn validate(&self) -> Result<()> {
-        if self.command.trim().is_empty() {
+        if self.command.as_str().trim().is_empty() {
             return Err(OpsError::new(
                 Code::CorruptBatch,
                 "a batch item requires a command",
@@ -239,7 +469,7 @@ impl<'a> BatchItem<'a> {
     #[must_use]
     pub fn into_owned(self) -> BatchItem<'static> {
         BatchItem {
-            command: Cow::Owned(self.command.into_owned()),
+            command: self.command.into_owned(),
             path: self.path.map(|value| Cow::Owned(value.into_owned())),
             path2: self.path2.map(|value| Cow::Owned(value.into_owned())),
             parent: self.parent.map(|value| Cow::Owned(value.into_owned())),
@@ -249,11 +479,11 @@ impl<'a> BatchItem<'a> {
             index: self.index,
             after: self.after.map(|value| Cow::Owned(value.into_owned())),
             before: self.before.map(|value| Cow::Owned(value.into_owned())),
-            mode: self.mode.map(|value| Cow::Owned(value.into_owned())),
+            mode: self.mode,
             depth: self.depth,
             part: self.part.map(|value| Cow::Owned(value.into_owned())),
             xpath: self.xpath.map(|value| Cow::Owned(value.into_owned())),
-            action: self.action.map(|value| Cow::Owned(value.into_owned())),
+            action: self.action,
             xml: self.xml.map(|value| Cow::Owned(value.into_owned())),
             props: self.props.map(Props::into_owned),
             selector: self.selector.map(|value| Cow::Owned(value.into_owned())),
@@ -309,7 +539,7 @@ impl Serialize for BatchItem<'_> {
             map.serialize_entry("before", value)?;
         }
         if let Some(value) = &self.mode {
-            map.serialize_entry("mode", value)?;
+            map.serialize_entry("mode", value.name())?;
         }
         if let Some(value) = &self.depth {
             map.serialize_entry("depth", value)?;
@@ -321,7 +551,7 @@ impl Serialize for BatchItem<'_> {
             map.serialize_entry("xpath", value)?;
         }
         if let Some(value) = &self.action {
-            map.serialize_entry("action", value)?;
+            map.serialize_entry("action", value.as_str())?;
         }
         if let Some(value) = &self.xml {
             map.serialize_entry("xml", value)?;
@@ -377,7 +607,7 @@ impl<'de> Visitor<'de> for ItemVisitor {
             }
             seen |= bit;
             match field {
-                0 => item.command = map.next_value::<Text<'de>>()?.0,
+                0 => item.command = CommandName::from(map.next_value::<Text<'de>>()?.0),
                 1 => item.path = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 2 => item.path2 = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 3 => item.parent = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
@@ -387,11 +617,27 @@ impl<'de> Visitor<'de> for ItemVisitor {
                 7 => item.index = map.next_value()?,
                 8 => item.after = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 9 => item.before = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
-                10 => item.mode = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
+                10 => {
+                    item.mode = match map.next_value::<Option<Text<'de>>>()? {
+                        Some(Text(text)) => Some(
+                            crate::view::Mode::parse(&text)
+                                .ok_or_else(|| de::Error::custom("unknown view mode"))?,
+                        ),
+                        None => None,
+                    };
+                },
                 11 => item.depth = map.next_value()?,
                 12 => item.part = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 13 => item.xpath = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
-                14 => item.action = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
+                14 => {
+                    item.action = match map.next_value::<Option<Text<'de>>>()? {
+                        Some(Text(text)) => Some(
+                            text.parse()
+                                .map_err(|_| de::Error::custom("unknown raw-set action"))?,
+                        ),
+                        None => None,
+                    };
+                },
                 15 => item.xml = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),
                 16 => item.props = map.next_value()?,
                 17 => item.selector = map.next_value::<Option<Text<'de>>>()?.map(|value| value.0),

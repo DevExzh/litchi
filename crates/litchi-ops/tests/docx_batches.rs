@@ -251,7 +251,6 @@ fn strict_fields_aliases_and_placement_conflicts_never_drop_data() {
         r#"[{"command":"move","path":"/body/p[1]","before":"/body/p[2]","after":"/body/p[2]"}]"#,
         r#"[{"command":"swap","path":"/body/p[1]","path2":"/body/p[2]","to":"/body/p[2]"}]"#,
         r#"[{"command":"set","path":"/body/p[1]","props":{}}]"#,
-        r#"[{"command":"move","path":"/body/p[1]","index":-1}]"#,
     ] {
         let error = file.batch(items(json), BatchMode::Atomic).unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{json}");
@@ -332,7 +331,7 @@ fn metadata_outcomes_preserve_indices_and_unsupported_versions_abort_both_modes(
     assert_eq!(commit.value().len(), 2);
     assert_eq!(commit.diagnostics().operations(), 0);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        for version in [None, Some(-1), Some(0), Some(1), Some(3)] {
+        for version in [None, Some(0), Some(1), Some(3)] {
             let mut input =
                 items(r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"text":"staged"}}]"#);
             let mut meta = BatchItem::new("meta");
@@ -1922,17 +1921,12 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "only one of index, after or before is allowed",
     ),
     (
-        r#"{"command":"add","parent":"/body","type":"paragraph","index":-1}"#,
-        Code::InvalidArgument,
-        "index must be nonnegative",
-    ),
-    (
         r#"{"command":"add","parent":"/body","type":"paragraph","to":"/body","from":"/body/p[1]"}"#,
         Code::InvalidArgument,
         "this batch command does not accept the to field",
     ),
     (
-        r#"{"command":"add","parent":"/body","type":"table","props":{"text":"a\nb"},"index":-1}"#,
+        r#"{"command":"add","parent":"/body","type":"table","props":{"text":"a\nb"},"index":0}"#,
         Code::UnsupportedCapability,
         "OfficeCLI text controls are not integrated for this command target",
     ),
@@ -1963,7 +1957,7 @@ const MALFORMED: &[(&str, Code, &str)] = &[
         "only one of index, after or before is allowed",
     ),
     (
-        r#"{"command":"move","index":-1}"#,
+        r#"{"command":"move","index":0}"#,
         Code::MissingArgument,
         "move requires path",
     ),
@@ -2023,7 +2017,7 @@ fn malformed_commands_keep_their_refusal_on_every_route() {
         };
         let single = format!("[{json}]");
         let item = items(&single).remove(0);
-        let meta = item.command.eq_ignore_ascii_case("meta");
+        let meta = item.command == litchi_ops::batch::Command::Meta;
 
         // A single command.
         for unsupported in policies {
