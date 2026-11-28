@@ -185,15 +185,8 @@ fn plain_text_converts_losslessly_both_ways() {
 fn doc_macros_are_reported_for_docx() {
     let path = common::corpus_root().join("word/word-recorded-macro.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
-    assert!(
-        converted
-            .report
-            .findings_in(Category::Macros)
-            .next()
-            .is_some(),
-        "{:?}",
-        converted.report.findings()
-    );
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    assert!(package.vba().unwrap().is_some(), "{:?}", converted.report);
 }
 
 #[test]

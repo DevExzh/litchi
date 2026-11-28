@@ -6,6 +6,7 @@ mod styles;
 mod tables;
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Cursor;
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::Story as DocStory;
@@ -30,8 +31,52 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
     reader.read_body()?;
     reader.read_sections()?;
     reader.read_settings();
+    if let Some(vba) = vba_payload(package)? {
+        reader.model.vba_project = Some(vba);
+    }
     reader.report_unsupported(package)?;
     Ok(reader.model)
+}
+
+/// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
+/// payload. The stream bytes are copied without interpreting or executing VBA.
+fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
+    let bytes = package.to_bytes().map_err(read_error)?;
+    let reader = litchi_doc::raw::Reader::from_bytes(&bytes).map_err(read_error)?;
+    let Some(storage) = reader.vba_project_storage() else {
+        return Ok(None);
+    };
+    let root = storage.project_root_path().to_vec();
+    let mut ole = reader.into_ole_file();
+    let streams = ole.list_streams();
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    for path in streams {
+        if path.len() <= root.len() || path[..root.len()] != root[..] {
+            continue;
+        }
+        let relative = &path[root.len()..];
+        if relative.is_empty() {
+            continue;
+        }
+        let source_refs = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let relative_refs = relative.iter().map(String::as_str).collect::<Vec<_>>();
+        for depth in 1..relative_refs.len() {
+            writer
+                .create_storage(&relative_refs[..depth])
+                .map_err(|error| Error::read(FileFormat::Doc, litchi_doc::Error::from(error)))?;
+        }
+        let data = ole
+            .open_stream(&source_refs)
+            .map_err(|error| Error::read(FileFormat::Doc, litchi_doc::Error::from(error)))?;
+        writer
+            .create_stream(&relative_refs, &data)
+            .map_err(|error| Error::read(FileFormat::Doc, litchi_doc::Error::from(error)))?;
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer
+        .write_to(&mut output)
+        .map_err(|error| Error::read(FileFormat::Doc, litchi_doc::Error::from(error)))?;
+    Ok(Some(output.into_inner()))
 }
 
 /// Converts a `litchi_doc` read error.
@@ -325,7 +370,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             .ok()
             .and_then(|bytes| litchi_doc::raw::Reader::from_bytes(&bytes).ok())
             .is_some_and(|reader| reader.vba_project_storage().is_some());
-        if has_macros {
+        if has_macros && self.model.vba_project.is_none() {
             // A macro-free DOCX cannot hold a VBA project.
             self.recorder.dropped(
                 Category::Macros,
