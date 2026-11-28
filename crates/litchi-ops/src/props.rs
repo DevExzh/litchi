@@ -1187,7 +1187,7 @@ fn check_entries<'e>(entries: impl IntoIterator<Item = &'e str>) -> Result<()> {
 fn entry_pair(entry: &str) -> (Key<'_>, PropValue<'_>) {
     // `check_entries` ran first, so every entry splits.
     let (key, value) = split_entry(entry).unwrap_or((entry, ""));
-    (Key::new(key), PropValue::Text(Cow::Borrowed(value)))
+    (Key::wire(key), PropValue::Text(Cow::Borrowed(value)))
 }
 
 impl<'a> IntoProps<'a> for WireEntries<&[&'a str]> {

@@ -5,8 +5,7 @@
 //! follows the same public source used by clients and schema consumers.
 //!
 //! Regenerate with `LITCHI_BLESS=1 cargo test -p litchi-ops --all-features
-//! --test registry --test vocabulary` after a spec change (the registry
-//! goldens first, then this vocabulary). A new element kind must be in
+//! --test registry --test vocabulary` after a spec change. A new element kind must be in
 //! `src/vocab/kinds.rs` before the spec table that names it compiles: add
 //! its `Variant => "name",` line by hand, then bless, which rewrites the file
 //! in its canonical form.
@@ -644,7 +643,7 @@ fn check(path: &Path, actual: &str) {
 }
 
 #[test]
-fn vocabulary_is_generated_from_the_registry_goldens() {
+fn vocabulary_is_generated_from_the_schema_export() {
     let registry = read_registry();
     let (enums, _) = token_enums(&registry);
     let dir = manifest().join("src/vocab");

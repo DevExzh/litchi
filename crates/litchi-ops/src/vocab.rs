@@ -16,6 +16,15 @@
 //!   (`font.latin` is [`keys::font::LATIN`]).
 //! - [`tokens`] holds one enum per closed vocabulary.
 //!
+//! A small set of names remains intentionally dynamic because one wire name
+//! spans unrelated value domains across elements. The flat compatibility
+//! keys are `cachedValue`, `col`, `height`, `highlight`, `hyperlink`,
+//! `indent`, `merge`, `outline`, `value`, `width`, `x` and `y`; the scoped
+//! keys carry the concrete type where the element declares one. `AnyScalar`
+//! also remains for the scalar wire fields `cachedValue`, `col`, `merge` and
+//! `value`. `OrText<T>` is retained where a format explicitly admits free
+//! text alongside `T`.
+//!
 //! A property name whose value type differs between formats or elements
 //! takes a union: integers and numbers widen to `f64`; a type that is free
 //! text in another format is [`OrText`] (`OrText<Length>`,
