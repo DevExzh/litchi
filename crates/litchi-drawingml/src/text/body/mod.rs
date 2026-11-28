@@ -14,7 +14,7 @@ pub mod writer;
 mod tests;
 
 pub use model::{
-    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Insets, Paragraph,
-    ParagraphProperties, Picture, Properties, Run, RunKind, RunProperties, Spacing, TabStop,
-    TextFill,
+    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Insets, Panose,
+    Paragraph, ParagraphProperties, Picture, Properties, Run, RunKind, RunProperties, Spacing,
+    TabStop, TextFill,
 };
