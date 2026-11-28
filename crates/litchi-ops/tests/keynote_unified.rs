@@ -998,7 +998,7 @@ fn slide_table_cell_comments_round_trip_through_the_unified_route() {
 #[test]
 fn keynote_cell_comment_schema_is_clearable() {
     let property = litchi_ops::schema(FileFormat::Keynote)
-        .element(litchi_ops::ElementKind::Cell)
+        .element(litchi_ops::ElementKind::Tc)
         .expect("cell schema")
         .property("comment")
         .expect("comment schema");
