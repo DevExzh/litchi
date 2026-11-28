@@ -259,8 +259,8 @@ pub mod numbers {
     // Keep the format facade explicit: a leaf-package glob would silently
     // publish any future package, generated, or physical helper module.
     // The package owner, its read-only `Workbook` projection, the ingress
-    // profiles and the focused transaction modules keep their ADR 0034
-    // names.
+    // profiles and the focused transaction modules keep their canonical
+    // short names.
     pub use litchi_numbers::{
         AddressError, Area, At, Builder, Cell, ColumnDeletion, CoordinateError, Dimension,
         Dimensions, Error, Grid, GridBudget, Identity, InsertError, InsertResult, LimitKind,

@@ -198,7 +198,7 @@ impl NumberFormat {
     ///
     /// Real files may declare format codes the authoring API rejects
     /// (ECMA-376 §18.8.30 marks unlisted IDs as implementation-defined);
-    /// ADR-0006 requires reading to preserve such content rather than newly
+    /// reading must preserve such content rather than newly
     /// fail, so this constructor stays crate-private and the writer echoes
     /// the stored values verbatim.
     pub(crate) fn from_raw(id: u32, code: String) -> Self {

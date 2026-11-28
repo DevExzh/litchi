@@ -1,5 +1,5 @@
 //! The [`Signed`] state of [`File`]: a readable input whose signature must
-//! be consumed explicitly before it is edited (ADR 0006 `Signed<T>`).
+//! be consumed explicitly before it is edited.
 
 use std::fmt;
 use std::sync::Arc;

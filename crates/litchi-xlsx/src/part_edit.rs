@@ -13,7 +13,7 @@
 //! The families built on it ([`crate::conditional_formatting::edit`],
 //! [`crate::data_validation::edit`], [`crate::auto_filter::edit`],
 //! [`crate::workbook::comments::edit`], [`crate::drawing::edit`],
-//! [`crate::opc`] and the package-level families) expose the ADR 0034 shape
+//! [`crate::opc`] and the package-level families) expose the shared transaction-family shape
 //! through [`family!`]; the families whose replay payload is their own record
 //! patch use [`record_family!`].
 

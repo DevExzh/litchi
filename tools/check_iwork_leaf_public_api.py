@@ -6,7 +6,7 @@ whole-crate dependency scan would therefore reject the package boundary (for
 example its caller-selected archive limits) and would also classify semantic
 names such as ``identifier`` as native IDs.  This gate starts at each crate's
 public semantic projection module -- ``document`` for Numbers and Pages,
-``presentation`` for Keynote (ADR 0034 deck noun) -- or at the
+``presentation`` for Keynote (the deck noun) -- or at the
 crate-root re-exports when that implementation module is private, follows the semantic types reachable from that module,
 and checks the resulting rustdoc surface instead.
 
@@ -42,8 +42,8 @@ LEAF_PACKAGES = (
 LEAF_CRATE_NAMES = {package: package.replace("-", "_") for package in LEAF_PACKAGES}
 
 
-# The family-named semantic projection module of each leaf crate (ADR 0034
-# §2): `workbook` for Numbers, `document` for Pages and
+# The family-named semantic projection module of each leaf crate:
+# `workbook` for Numbers, `document` for Pages and
 # `presentation` for Keynote.
 SEMANTIC_MODULES = {
     "litchi_numbers": "workbook",

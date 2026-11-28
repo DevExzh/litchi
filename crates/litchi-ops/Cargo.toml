@@ -13,7 +13,7 @@ default = []
 
 # Format features mirror the `litchi` facade's per-format features. Each one
 # gains its `dep:` leaf edge, and the matching `tools/crate_boundaries.json`
-# entry, in the change that first uses it (ADR 0033). The error
+# entry, in the change that first uses it. The error
 # module wires the leaf errors of the tier 1-2 formats and RTF;
 # the `OpenOptions` sub-options name OOXML, DOC, PPT and ODF limit
 # types; detection needs the OLE, OPC, ODF and RTF probes and owners;

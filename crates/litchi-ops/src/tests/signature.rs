@@ -1,5 +1,5 @@
 //! The signature policy audit: every signed input a `File` opens follows
-//! ADR 0006's explicit policy, on every open route.
+//! the explicit signature policy, on every open route.
 //!
 //! For each signed fixture and each route:
 //!

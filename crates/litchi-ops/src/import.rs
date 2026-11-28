@@ -1,4 +1,4 @@
-//! CSV and TSV import into a worksheet (design §13).
+//! CSV and TSV import into a worksheet.
 //!
 //! [`File::import`](crate::File::import) decodes delimited text, infers each
 //! field's type, and writes the fields into a worksheet of an XLSX, XLSB,

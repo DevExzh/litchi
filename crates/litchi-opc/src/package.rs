@@ -2620,7 +2620,7 @@ impl OpcPackage {
             .is_some_and(|source| {
                 if part.decoded_blob().is_none() {
                     // A still-deferred original member has never exposed its
-                    // payload for replacement; ADR 0030 permits raw passthrough.
+                    // payload for replacement; a never-decoded part may pass through raw.
                     return true;
                 }
                 // Keep the allocation provenance. Equal replacement bytes must

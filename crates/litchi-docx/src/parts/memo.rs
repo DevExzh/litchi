@@ -8,8 +8,8 @@
 //! itself, and a value is only ever reused for the generation it was computed
 //! from.
 //!
-//! The memos follow the weighted clean-value rules of ADR 0005 and of the
-//! paragraph index memo:
+//! The memos follow the weighted clean-value rules of the paragraph index
+//! memo:
 //!
 //! - an entry is clean while only the memo holds its value; a live view pins
 //!   it, and dropping an entry never frees a pinned value;

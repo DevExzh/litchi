@@ -9,7 +9,7 @@
 //!
 //! Both profiles are built with consuming builders whose `max_<dimension>`
 //! setters accept `1..=MAXIMUM`; a value outside that range is this
-//! module's [`Error::InvalidLimit`] (ADR 0034 folds it into the owning
+//! module's [`Error::InvalidLimit`] (folded into the owning
 //! module's error type). An exceeded ceiling at ingress is a typed limit
 //! error naming the dimension.
 //!

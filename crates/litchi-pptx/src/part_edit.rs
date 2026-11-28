@@ -8,7 +8,7 @@
 //! unchanged staging publishes the source package itself, so an exact no-op
 //! keeps every byte and every signature. The source package never changes.
 //!
-//! The families built on it expose the ADR 0034 shape through [`family!`]:
+//! The families built on it expose the shared transaction-family shape through [`family!`]:
 //! `x::{Edit, Patch, Commit, Diagnostics, Error, LimitKind}`,
 //! `Package::edit_x()` and `Package::apply_x(&Patch)`.
 

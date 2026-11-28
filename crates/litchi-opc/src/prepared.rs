@@ -6,7 +6,7 @@
 //! second time.
 //!
 //! [`PreparedOoxmlSource`] is the OOXML analogue of the accepted opaque
-//! prepared-source shape recorded in ADR 0010: it owns exactly one classified
+//! prepared-source shape: it owns exactly one classified
 //! immutable package snapshot and is consumed by exactly one format adapter.
 //! It is deliberately opaque — no archive reader, physical member identity,
 //! cache lock, or execution handle appears on its public surface. The only

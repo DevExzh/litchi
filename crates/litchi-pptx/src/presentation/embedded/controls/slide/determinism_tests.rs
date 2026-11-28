@@ -19,10 +19,10 @@
 //!   with "descriptor relationship lifecycle does not match the patch target"
 //!   or "ActiveX binary part relationships are stale".
 //!
-//! ADR 0006 requires serialization to be deterministic unless a `Clock`, actor
-//! identity, or cryptographic RNG is explicitly supplied; a snapshot revision
-//! that a caller may persist and compare is exactly such an output. ADR 0003's
-//! source-checked patches must conflict on a real overlap, not on a seed.
+//! Serialization must be deterministic unless a `Clock`, actor identity, or
+//! cryptographic RNG is explicitly supplied; a snapshot revision that a caller
+//! may persist and compare is exactly such an output. Source-checked patches
+//! must conflict on a real overlap, not on a seed.
 //!
 //! Each `Relationships::new()` builds a fresh `HashMap`, whose `RandomState` is
 //! seeded from a per-thread counter that advances on every construction, so

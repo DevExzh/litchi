@@ -2,7 +2,7 @@
 //!
 //! The fixtures in this file are intentionally synthetic OPC packages.  They
 //! exercise the semantic cache/field selectors, the exact extension owner,
-//! and the two model-connection routes recorded in the design document.  The
+//! and the two model-connection routes.  The
 //! `cacheField` host contains schema-valid `sharedItems`; there is deliberately
 //! no invented `cacheField/items` element and these tests make no native
 //! Office interoperability claim.

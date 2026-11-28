@@ -1,5 +1,4 @@
-//! The flat [`File`] enum and its format-neutral read surface (design
-//! section 4).
+//! The flat [`File`] enum and its format-neutral read surface.
 
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;

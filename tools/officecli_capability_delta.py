@@ -34,7 +34,7 @@ the table in memory, writes nothing, and fails when the inputs need triage.
 
 Every gap row carries a disposition from the curated
 ``tools/officecli_dispositions.json``: ``planned``,
-``deferred-P1``/``deferred-P2`` (by design §13 tier), ``wontfix`` or
+``deferred-P1``/``deferred-P2`` (by priority tier), ``wontfix`` or
 ``out-of-scope``, each with a reason. The property tables are
 long, so each format's sits in its own page under
 ``officecli-capability-delta/`` next to the main table. ``--check`` fails on
@@ -151,8 +151,8 @@ UNMATCHED: dict[str, set[str]] = {
 
 # OfficeCLI elements outside the unified read surface, with the reason.
 OUT_OF_SCOPE: dict[str, str] = {
-    "raw": "the raw XML layer: the `raw`, `raw-set`, `add-part` and `validate` commands, not an element (design §12)",
-    "sort": "a set-only action that reorders rows, not an element (design §13 P1: sort)",
+    "raw": "the raw XML layer: the `raw`, `raw-set`, `add-part` and `validate` commands, not an element",
+    "sort": "a set-only action that reorders rows, not an element (priority tier P1: sort)",
     "markdown": "an add-time import format, not an element of the document",
 }
 
@@ -208,7 +208,7 @@ DISPOSITION_VALUES = ("planned", "deferred-P1", "deferred-P2", "wontfix", "out-o
 # `deferred` in the file resolves to the row's tier (`deferred-P1`/`-P2`).
 DISPOSITION_INPUTS = (*DISPOSITION_VALUES, "deferred")
 TIER_VALUES = ("P0", "v1", "P1", "P2")
-# Tiers design §13 puts in v1: never deferred and never wontfix.
+# Tiers inside the v1 scope: never deferred and never wontfix.
 V1_TIERS = ("P0", "v1")
 # Dispositions that account for a gap in the v1-scope corpus subset.
 ACCOUNTED = ("wontfix", "deferred-P1", "deferred-P2", "out-of-scope")
@@ -324,7 +324,7 @@ NONE = Resolution(None, "")
 
 
 class Dispositions:
-    """The curated dispositions file: design §13 tiers by OfficeCLI element
+    """The curated dispositions file: priority tiers by OfficeCLI element
     and property, and the disposition entries keyed by row."""
 
     def __init__(self, data: dict, origin: str = str(DISPOSITIONS)):
@@ -899,7 +899,7 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
             )
             litchi_spec = target.properties[hit] if hit is not None else None
             if (reference_format(fmt), schema.name, key) in {("docx", "paragraph", "paraId"), ("docx", "sdt", "id"), ("xlsx", "cell", "numFmtId")}:
-                row_status, row_follow = "raw-only", "ADR 0034: native selection requires explicit raw admission"
+                row_status, row_follow = "raw-only", "native selection requires explicit raw admission"
             elif target.gap:
                 row_status, row_follow = "element gap", follow(target.gap)
             elif hit is not None:
@@ -1019,7 +1019,7 @@ def render(
         "| folded | an OfficeCLI element Litchi models inside another element (named in the follow-up) |",
         "| pending | the format's adapter has not landed (the follow-up names the step that lands it) |",
         "| write-only | not read: OfficeCLI has no `get`, or Litchi registers it for add/set only; see the write status |",
-        "| raw-only | native selection metadata excluded from ordinary APIs by ADR 0034 |",
+        "| raw-only | native selection metadata excluded from ordinary APIs |",
         "| operation gap | an element operation refused for a particular selection or leaf context; listed in the contextual gap table |",
         "| missing | OfficeCLI reads it and Litchi neither reads nor lists it, and no disposition classifies it: untriaged (`--check` fails) |",
         "| unlisted | OfficeCLI reads it and Litchi neither reads nor lists it in `capabilities()`; its disposition records the decision |",
@@ -1137,12 +1137,12 @@ def render_disposition_summary(deltas: list[FormatDelta], dispositions: Disposit
         "| Disposition | Meaning |",
         "|---|---|",
         "| planned | to be closed, with the reason |",
-        "| deferred-P1 | after v1: design §13 tier P1 (or a P0/v1 feature of a format outside the v1 boundary) |",
-        "| deferred-P2 | explicitly later: design §13 tier P2 |",
+        "| deferred-P1 | after v1: priority tier P1 (or a P0/v1 feature of a format outside the v1 boundary) |",
+        "| deferred-P2 | explicitly later: priority tier P2 |",
         "| wontfix | a deliberate difference from OfficeCLI, with the reason |",
         "| out-of-scope | not part of the unified surface (rendering, raw markup, an add-time format), with the reason |",
         "",
-        "Tiers come from the same file (design §13, keyed by OfficeCLI element and property). "
+        "Tiers come from the same file (keyed by OfficeCLI element and property). "
         f"The v1 boundary binds {', '.join(f'`{fmt}`' for fmt in dispositions.p0_formats)} "
         "(the goal's definition of done: \"docx/xlsx/pptx additionally cover the P0 surface\"); "
         "in the other formats a P0 or v1 feature is P1. A property of a P0 or v1 element "

@@ -2,7 +2,7 @@
 //!
 //! Legacy Excel compares tab names without regard to case, and Litchi
 //! registers one canonical caseless identity for workbook sheet names
-//! (`docs/API_GLOSSARY.md` "Name identity policy"): Unicode
+//! across formats: Unicode
 //! NFD, default case folding, then NFD again — the same key XLSX uses.  The
 //! reader's duplicate-name check, selector lookups, renames and tab
 //! insertion all use this one rule.

@@ -1,6 +1,5 @@
 //! The [`Locked`] state of [`File`](crate::File): an encrypted input that
-//! is neither readable nor editable until it is unlocked (ADR 0006
-//! `Locked<T>`).
+//! is neither readable nor editable until it is unlocked.
 
 use std::fmt;
 use std::sync::Arc;
@@ -42,7 +41,7 @@ pub enum EncryptionKind {
 }
 
 /// An encrypted input: recognized, but neither readable nor editable until
-/// it is unlocked with its password (ADR 0006 `Locked<T>`).
+/// it is unlocked with its password.
 ///
 /// Reads and family views of a [`File::Locked`](crate::File::Locked) return
 /// [`Code::DocumentProtected`](crate::Code::DocumentProtected). The handle

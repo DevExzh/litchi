@@ -1370,7 +1370,7 @@ fn optional_xml_member_size(bytes: &[u8]) -> usize {
 /// Borrow a present part whose payload the closure needs.
 ///
 /// Presence is decided first with [`OpcPackage::part_metadata`], which never
-/// decodes. Under ADR 0030 `get_part` decodes the payload on first access, so
+/// decodes. Parts decode lazily: `get_part` decodes the payload on first access, so
 /// an error here is a present part that failed to decode, never an absence.
 fn decoded_part<'package>(
     package: &'package OpcPackage,

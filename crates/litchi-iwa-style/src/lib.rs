@@ -1,7 +1,7 @@
 //! Shared drawing-style and media engines of the iWork owners.
 //!
 //! The Pages, Numbers and Keynote packages consume this crate privately; no
-//! facade re-exports it (ADR 0028's rule for focused low-level crates). It
+//! facade re-exports it, as with every focused low-level crate. It
 //! joins the archive-free values of `litchi-iwa-common` with the bounded
 //! wire codecs of `litchi-iwa-protos` and the IWA objects of
 //! `litchi-iwa-core`:

@@ -1370,8 +1370,8 @@ impl PackageWriter {
     /// contract in debug builds only.
     ///
     /// The manifest and the relationship members are serialized here, so their
-    /// spelling is this repository's own and `docs/CRUD_Scenario_Checklist.md`'s
-    /// "every generated XML part is byte-minimal" applies to them. Publication
+    /// spelling is this repository's own and the rule that every generated XML
+    /// part is byte-minimal applies to them. Publication
     /// no longer refuses a member for breaking it; the debug assertion keeps
     /// every test run and every debug build checking it, so a serializer that
     /// regresses is caught where it is written rather than where a caller's

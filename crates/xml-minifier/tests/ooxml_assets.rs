@@ -382,7 +382,7 @@ fn registry_covers_every_checked_in_generated_xml_asset() {
     let discovered = generated_asset_paths();
     assert_eq!(
         discovered, registered,
-        "every checked-in resources/generated XML output must have an ADR-0017 parity entry"
+        "every checked-in resources/generated XML output must have a parity entry"
     );
 }
 

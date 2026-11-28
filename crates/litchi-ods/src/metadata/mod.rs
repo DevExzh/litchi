@@ -1,4 +1,4 @@
-//! Contextual ODS document metadata, and the ADR 0034 §7 metadata
+//! Contextual ODS document metadata, and the metadata
 //! transaction of an opened [`Package`](crate::Package).
 //!
 //! The Dublin Core/ODF value model and retained-source patcher stay owned by

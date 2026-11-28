@@ -21,7 +21,7 @@
 //! [`crate::auto_filter::edit`], [`crate::hyperlinks::edit`],
 //! [`crate::data_validation::edit`], [`crate::conditional_formatting::edit`],
 //! [`crate::comments::edit`], [`crate::drawing::edit`], [`crate::opc`] and the
-//! package-level families) expose the ADR 0034 transaction shape through
+//! package-level families) expose the shared transaction-family shape through
 //! [`family!`].
 
 use std::collections::{BTreeSet, HashSet};
