@@ -175,8 +175,18 @@ pub fn parse_data_styles_xml(
                     .ok_or_else(|| bad("data-style node stack underflow"))?;
                 add_text(&mut node.text, &decoded, &mut aggregate)?;
             },
-            Event::GeneralRef(_) if !nodes.is_empty() => {
-                return invalid("entity references are prohibited in data styles");
+            Event::GeneralRef(ref reference) if !nodes.is_empty() => {
+                let character = crate::core::xml::decode_reference(reference)
+                    .map_err(|error| bad(format!("invalid data-style entity: {error}")))?;
+                let mut encoded = [0_u8; 4];
+                let node = nodes
+                    .last_mut()
+                    .ok_or_else(|| bad("data-style node stack underflow"))?;
+                add_text(
+                    &mut node.text,
+                    character.encode_utf8(&mut encoded),
+                    &mut aggregate,
+                )?;
             },
             Event::End(_) => {
                 let end = byte_offset(reader.buffer_position(), "data-style XML")?;

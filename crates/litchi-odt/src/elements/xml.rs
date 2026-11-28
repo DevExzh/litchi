@@ -228,22 +228,11 @@ fn ensure_text_capacity(output: &mut String, additional: usize) -> Result<()> {
 }
 
 pub(crate) fn decode_reference(reference: &BytesRef<'_>, context: &str) -> Result<String> {
-    if let Some(character) = reference.resolve_char_ref().map_err(|error| {
-        Error::InvalidFormat(format!("invalid {context} character reference: {error}"))
-    })? {
-        return Ok(character.to_string());
-    }
-    let name = reference
-        .decode()
-        .map_err(|error| Error::InvalidFormat(format!("invalid {context} entity: {error}")))?;
-    match name.as_ref() {
-        "amp" => Ok("&".to_string()),
-        "lt" => Ok("<".to_string()),
-        "gt" => Ok(">".to_string()),
-        "quot" => Ok("\"".to_string()),
-        "apos" => Ok("'".to_string()),
-        _ => Err(Error::InvalidFormat(format!(
-            "unsupported {context} entity '&{name};'"
-        ))),
-    }
+    let character = litchi_odf_common::core::xml::decode_reference(reference)
+        .map_err(|error| Error::InvalidFormat(format!("invalid {context} reference: {error}")))?;
+    let mut encoded = [0_u8; 4];
+    try_owned_string(
+        character.encode_utf8(&mut encoded),
+        "ODT character reference",
+    )
 }

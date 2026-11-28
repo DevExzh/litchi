@@ -223,8 +223,15 @@ pub(super) fn parse(path: &str, xml: &str) -> Result<GraphParse> {
                     root_close = Some(start);
                 }
             },
-            Event::DocType(_) | Event::GeneralRef(_) => {
-                return invalid("DTDs and entity references are prohibited in RDF/XML");
+            Event::DocType(_) => {
+                return invalid("DTDs are prohibited in RDF/XML");
+            },
+            Event::GeneralRef(ref reference) => {
+                // Character data, like `Event::Text`; only an undeclared entity
+                // is refused.
+                if crate::core::xml::decode_reference(reference).is_err() {
+                    return invalid("undeclared entity references are prohibited in RDF/XML");
+                }
             },
             Event::PI(_) => return invalid("processing instructions are prohibited in RDF/XML"),
             Event::Eof => break,
