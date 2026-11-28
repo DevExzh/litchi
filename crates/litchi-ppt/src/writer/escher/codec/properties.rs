@@ -18,6 +18,10 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
         ));
     }
 
+    for (id, value) in &shape.extra_properties {
+        props.push(Property::new(*id, *value));
+    }
+
     // Picture shapes have special handling - BLIP reference only, no fill/line.
     if let Some(picture_index) = shape.picture_index {
         props.push(Property::new(0x007F, 0x0080_0080));

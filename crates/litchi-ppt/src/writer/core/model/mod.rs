@@ -270,6 +270,8 @@ pub(super) struct WritableShape {
     pub(super) properties: ShapeProperties,
     /// Animation info for this shape
     pub(super) animation_info: Option<AnimationInfo>,
+    /// Shape type override, placeholder role and text layout.
+    pub(super) options: super::super::shape_options::ShapeOptions,
 }
 
 impl Default for ShapeProperties {

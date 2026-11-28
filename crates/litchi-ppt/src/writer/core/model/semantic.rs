@@ -26,6 +26,7 @@ use crate::writer::custom_shows::CustomShow;
 use crate::writer::escher::FreeformGeometry;
 use crate::writer::hyperlink::Hyperlink;
 use crate::writer::notes::NotesPage;
+use crate::writer::shape_options::ShapeOptions;
 use crate::writer::shape_style::{ArrowStyle, FillStyle, LineStyleConfig, ShapeStyle};
 use crate::writer::slide_timing::SlideTiming;
 use crate::writer::smart_tags::{SmartTagDefinition, SmartTagIndex};
@@ -556,6 +557,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -604,6 +606,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -705,6 +708,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         });
         Ok(())
     }
@@ -752,6 +756,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -801,6 +806,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -853,6 +859,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -884,6 +891,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -936,9 +944,51 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
+        Ok(())
+    }
+
+    /// Add a shape with EMU-precise properties and the settings
+    /// [`ShapeProperties`] cannot express: any `OfficeArt` shape type, a
+    /// placeholder role and the text-body layout.
+    ///
+    /// Unlike the point-based helpers, the position and size in
+    /// `properties` are used as given, in EMUs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slide does not exist, a freeform shape has
+    /// no valid geometry, or a dimension is negative.
+    pub fn add_shape_with(
+        &mut self,
+        slide: usize,
+        properties: ShapeProperties,
+        options: ShapeOptions,
+    ) -> Result<(), WriteError> {
+        if properties.width < 0 || properties.height < 0 {
+            return Err(WriteError::InvalidData(
+                "shape dimensions must not be negative".to_string(),
+            ));
+        }
+        if let Some(geometry) = &properties.freeform_geometry {
+            geometry.validate()?;
+        } else if properties.shape_type == ShapeType::Freeform {
+            return Err(WriteError::InvalidData(
+                "freeform shapes require explicit geometry".to_string(),
+            ));
+        }
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.shapes.push(WritableShape {
+            properties,
+            animation_info: None,
+            options,
+        });
         Ok(())
     }
 
@@ -1093,6 +1143,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);
@@ -1138,6 +1189,7 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
         slide_data.shapes.push(shape);

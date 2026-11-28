@@ -329,7 +329,10 @@ pub(super) fn convert_shape_to_escher_with_sound_mapping(
     }
 
     UserShapeData {
-        shape_type: shape_type_to_escher(props.shape_type),
+        shape_type: shape
+            .options
+            .officeart_type
+            .map_or_else(|| shape_type_to_escher(props.shape_type), |native| native.raw()),
         x: props.x,
         y: props.y,
         width: props.width,
@@ -356,8 +359,11 @@ pub(super) fn convert_shape_to_escher_with_sound_mapping(
         text,
         paragraphs,
         smart_tag_runs,
-        text_type: 4,           // OTHER for regular shapes
-        placeholder_type: None, // Not a placeholder for regular shapes
+        text_type: shape
+            .options
+            .placeholder
+            .map_or(4, super::super::shape_options::PlaceholderRole::text_type),
+        placeholder_type: shape.options.placeholder.map(|role| role.kind as u8),
         has_shadow,
         flip_h: props.flip_h,
         flip_v: props.flip_v,
@@ -377,6 +383,7 @@ pub(super) fn convert_shape_to_escher_with_sound_mapping(
         shadow_offset_y,
         shadow_opacity,
         shadow_type,
+        extra_properties: shape.options.text_properties(),
     }
 }
 
