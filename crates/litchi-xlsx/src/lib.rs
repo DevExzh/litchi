@@ -221,9 +221,10 @@ pub use page_margins::{
     Margins, PageMargin, parse_page_margins, replace_page_margins, write_page_margins,
 };
 pub use page_setup::{
-    Comments, Copies, Dpi, ErrorMode, FirstPage, Fit, LexicalError, Measure, Order, Orientation,
-    Paper, RangeError, RelId, Scale, Setup, Unit, parse_worksheet_page_setup,
-    parse_worksheet_page_setup_relationship_id,
+    Comments, Copies, Dpi, ErrorMode, FirstPage, Fit, LexicalError, Measure,
+    OptionalPageSetupDefect, Order, Orientation, Paper, RangeError, RelId, Scale, Setup, Unit,
+    parse_worksheet_page_setup, parse_worksheet_page_setup_relationship_id,
+    parse_worksheet_page_setup_tolerant,
 };
 pub use phonetic_properties::{
     PhoneticAlignment, PhoneticProperties, PhoneticType, parse_phonetic_properties,

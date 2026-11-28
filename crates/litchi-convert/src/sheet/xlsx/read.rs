@@ -1064,7 +1064,20 @@ fn read_features(
             margins.footer().inches(),
         ]);
     }
-    if let Some(page) = worksheet.page_setup()? {
+    let (page, page_defects) = worksheet.page_setup_tolerant()?;
+    for defect in page_defects {
+        let (field, value) = match defect {
+            litchi_xlsx::OptionalPageSetupDefect::PaperSizeZero => ("paperSize", 0),
+            litchi_xlsx::OptionalPageSetupDefect::CopiesZero => ("copies", 0),
+            litchi_xlsx::OptionalPageSetupDefect::FirstPageNumberZero => ("firstPageNumber", 0),
+        };
+        recorder.degraded(
+            Category::PrintSettings,
+            location,
+            Reason::ProducerOptionalValueIgnored { field, value },
+        )?;
+    }
+    if let Some(page) = page {
         setup.paper_size = page.paper.and_then(|paper| u16::try_from(paper.get()).ok());
         setup.scale = page
             .scale
