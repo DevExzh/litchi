@@ -44,18 +44,23 @@ pub(crate) const REL_COMMENTS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
 pub(crate) const REL_VML_DRAWING: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing";
-pub(crate) const REL_THEME: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
 
 pub(crate) const CT_CORE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
 pub(crate) const CT_APP: &str =
     "application/vnd.openxmlformats-officedocument.extended-properties+xml";
 
 /// Builds the package bytes.
-pub(crate) fn build(parts: Vec<PartSpec>, package_rels: &[Rel]) -> Result<Vec<u8>, litchi_opc::OpcError> {
+pub(crate) fn build(
+    parts: Vec<PartSpec>,
+    package_rels: &[Rel],
+) -> Result<Vec<u8>, litchi_opc::OpcError> {
     let mut package = OpcPackage::new();
     for spec in parts {
-        let mut part = BlobPart::new(PackURI::new(spec.name).map_err(litchi_opc::OpcError::InvalidPackUri)?, spec.content_type.to_owned(), spec.data);
+        let mut part = BlobPart::new(
+            PackURI::new(spec.name).map_err(litchi_opc::OpcError::InvalidPackUri)?,
+            spec.content_type.to_owned(),
+            spec.data,
+        );
         for rel in spec.rels {
             part.rels_mut()
                 .add_relationship(rel.kind.to_owned(), rel.target, rel.id, rel.external);

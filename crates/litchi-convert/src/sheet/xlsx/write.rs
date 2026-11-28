@@ -8,8 +8,7 @@ use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::text;
 use crate::sheet::model::{
     Border, Cell, Color, Fill, Font, FormulaKind, Line, LineStyle, NameScope, Pane, Pattern,
-    RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook,
-    Xf,
+    RichText, Script, Sheet, SheetKind, Styles, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
 use crate::sheet::opc::{self, PartSpec, Rel, escape};
 use litchi_core::FileFormat;
@@ -18,13 +17,17 @@ const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main
 const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 
-const CT_WORKBOOK: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
-const CT_WORKSHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+const CT_WORKBOOK: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+const CT_WORKSHEET: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 const CT_STYLES: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
-const CT_SST: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
+const CT_SST: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
 const CT_EXTERNAL_LINK: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml";
-const CT_COMMENTS: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
+const CT_COMMENTS: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const CT_VML: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 
 /// Writes `workbook` as XLSX package bytes.
@@ -221,7 +224,10 @@ fn rich_text_xml(xml: &mut String, text: &RichText, styles: &Styles) {
         let first = runs.first().map_or(0, |run| run.start as usize);
         if first > 0 {
             xml.push_str("<r>");
-            push_t(xml, &String::from_utf16_lossy(&units[..first.min(units.len())]));
+            push_t(
+                xml,
+                &String::from_utf16_lossy(&units[..first.min(units.len())]),
+            );
             xml.push_str("</r>");
         }
         for (index, run) in runs.iter().enumerate() {
@@ -546,7 +552,11 @@ fn styles_xml(styles: &Styles, palette: Option<&[litchi_core::RGBColor]>) -> Str
     if !styles.number_formats.is_empty() {
         let _ = write!(xml, "<numFmts count=\"{}\">", styles.number_formats.len());
         for (id, code) in &styles.number_formats {
-            let _ = write!(xml, "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>", escape(code));
+            let _ = write!(
+                xml,
+                "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+                escape(code)
+            );
         }
         xml.push_str("</numFmts>");
     }
@@ -564,17 +574,34 @@ fn styles_xml(styles: &Styles, palette: Option<&[litchi_core::RGBColor]>) -> Str
     for border in &styles.borders {
         border_xml(&mut xml, border);
     }
-    let _ = write!(xml, "</borders><cellStyleXfs count=\"{}\">", styles.style_xfs.len());
+    let _ = write!(
+        xml,
+        "</borders><cellStyleXfs count=\"{}\">",
+        styles.style_xfs.len()
+    );
     for xf in &styles.style_xfs {
         xf_xml(&mut xml, xf, false);
     }
-    let _ = write!(xml, "</cellStyleXfs><cellXfs count=\"{}\">", styles.cell_xfs.len());
+    let _ = write!(
+        xml,
+        "</cellStyleXfs><cellXfs count=\"{}\">",
+        styles.cell_xfs.len()
+    );
     for xf in &styles.cell_xfs {
         xf_xml(&mut xml, xf, true);
     }
-    let _ = write!(xml, "</cellXfs><cellStyles count=\"{}\">", styles.cell_styles.len());
+    let _ = write!(
+        xml,
+        "</cellXfs><cellStyles count=\"{}\">",
+        styles.cell_styles.len()
+    );
     for style in &styles.cell_styles {
-        let _ = write!(xml, "<cellStyle name=\"{}\" xfId=\"{}\"", escape(&style.name), style.xf);
+        let _ = write!(
+            xml,
+            "<cellStyle name=\"{}\" xfId=\"{}\"",
+            escape(&style.name),
+            style.xf
+        );
         if let Some((id, level)) = style.builtin {
             let _ = write!(xml, " builtinId=\"{id}\"");
             if id == 1 || id == 2 {
@@ -648,7 +675,11 @@ fn dxf_xml(xml: &mut String, dxf: &crate::sheet::model::Dxf) {
         xml.push_str("</font>");
     }
     if let Some((id, code)) = &dxf.number_format {
-        let _ = write!(xml, "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>", escape(code));
+        let _ = write!(
+            xml,
+            "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+            escape(code)
+        );
     }
     if let Some(fill) = &dxf.fill {
         xml.push_str("<fill>");
@@ -699,7 +730,9 @@ fn sheet_xml(
         }
         xml.push_str("</sheetPr>");
     }
-    let dimension = sheet.extent().map_or_else(|| "A1".to_owned(), |range| range.text());
+    let dimension = sheet
+        .extent()
+        .map_or_else(|| "A1".to_owned(), |range| range.text());
     let _ = write!(xml, "<dimension ref=\"{dimension}\"/>");
     sheet_view_xml(&mut xml, sheet, index == workbook.active_sheet);
     let row_height = f64::from(sheet.default_row_height.unwrap_or(300)) / 20.0;
@@ -707,8 +740,18 @@ fn sheet_xml(
     if let Some(width) = sheet.default_column_width {
         let _ = write!(xml, " baseColWidth=\"{width}\"");
     }
-    let max_row_outline = sheet.rows.values().map(|row| row.outline).max().unwrap_or(0);
-    let max_column_outline = sheet.columns.iter().map(|column| column.outline).max().unwrap_or(0);
+    let max_row_outline = sheet
+        .rows
+        .values()
+        .map(|row| row.outline)
+        .max()
+        .unwrap_or(0);
+    let max_column_outline = sheet
+        .columns
+        .iter()
+        .map(|column| column.outline)
+        .max()
+        .unwrap_or(0);
     if max_row_outline > 0 {
         let _ = write!(xml, " outlineLevelRow=\"{max_row_outline}\"");
     }
@@ -840,7 +883,11 @@ fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {
         let _ = write!(xml, " zoomScale=\"{zoom}\"");
     }
     if view.top_row != 0 || view.left_column != 0 {
-        let _ = write!(xml, " topLeftCell=\"{}\"", cell_ref(view.top_row, view.left_column));
+        let _ = write!(
+            xml,
+            " topLeftCell=\"{}\"",
+            cell_ref(view.top_row, view.left_column)
+        );
     }
     xml.push_str(" workbookViewId=\"0\">");
     let mut active_pane = None;
@@ -917,7 +964,12 @@ fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {
     xml.push_str("</sheetView></sheetViews>");
 }
 
-fn sheet_data_xml(xml: &mut String, workbook: &Workbook, sheet: &Sheet, strings: &mut SharedStrings) {
+fn sheet_data_xml(
+    xml: &mut String,
+    workbook: &Workbook,
+    sheet: &Sheet,
+    strings: &mut SharedStrings,
+) {
     xml.push_str("<sheetData>");
     let mut rows = sheet.rows.iter().peekable();
     let mut cells = sheet.cells.iter().peekable();
@@ -938,7 +990,11 @@ fn sheet_data_xml(xml: &mut String, workbook: &Workbook, sheet: &Sheet, strings:
         let _ = write!(xml, "<row r=\"{}\"", row + 1);
         if let Some(info) = info {
             if let Some(height) = info.height {
-                let _ = write!(xml, " ht=\"{}\" customHeight=\"1\"", f64::from(height) / 20.0);
+                let _ = write!(
+                    xml,
+                    " ht=\"{}\" customHeight=\"1\"",
+                    f64::from(height) / 20.0
+                );
             }
             if info.hidden {
                 xml.push_str(" hidden=\"1\"");
@@ -1016,7 +1072,10 @@ fn cell_xml(xml: &mut String, workbook: &Workbook, cell: &Cell, strings: &mut Sh
 
 fn page_setup_xml(xml: &mut String, sheet: &Sheet) {
     let setup = &sheet.page_setup;
-    if setup.print_gridlines || setup.print_headings || setup.center_horizontally || setup.center_vertically
+    if setup.print_gridlines
+        || setup.print_headings
+        || setup.center_horizontally
+        || setup.center_vertically
     {
         xml.push_str("<printOptions");
         if setup.center_horizontally {

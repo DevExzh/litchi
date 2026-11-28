@@ -20,7 +20,7 @@ use crate::sheet::model::{
 /// Formula text the XLSB compiler accepts: whole rows and columns become
 /// explicit areas.
 fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
-    use crate::sheet::formula::{CellRef, Expr, Target, MAX_COLUMN, MAX_ROW};
+    use crate::sheet::formula::{CellRef, Expr, MAX_COLUMN, MAX_ROW, Target};
     let mut expr = expr.clone();
     expr.walk_mut(&mut |node| {
         if let Expr::Reference(reference) = node {
@@ -57,7 +57,12 @@ fn argb(workbook: &Workbook, color: &Color) -> Option<u32> {
             workbook
                 .palette
                 .as_ref()
-                .and_then(|palette| index.checked_sub(8).and_then(|slot| palette.get(slot)).copied())
+                .and_then(|palette| {
+                    index
+                        .checked_sub(8)
+                        .and_then(|slot| palette.get(slot))
+                        .copied()
+                })
                 .or_else(|| crate::sheet::numfmt::default_color(index))?
         },
         Color::Theme { slot, tint } => {
@@ -86,9 +91,21 @@ fn border_line(workbook: &Workbook, line: &Line) -> Option<BorderLine> {
 /// The cell format of an XF, and whether it lost anything.
 fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     let styles = &workbook.styles;
-    let font = styles.fonts.get(xf.font as usize).cloned().unwrap_or_default();
-    let fill = styles.fills.get(xf.fill as usize).cloned().unwrap_or_default();
-    let border = styles.borders.get(xf.border as usize).copied().unwrap_or_default();
+    let font = styles
+        .fonts
+        .get(xf.font as usize)
+        .cloned()
+        .unwrap_or_default();
+    let fill = styles
+        .fills
+        .get(xf.fill as usize)
+        .cloned()
+        .unwrap_or_default();
+    let border = styles
+        .borders
+        .get(xf.border as usize)
+        .copied()
+        .unwrap_or_default();
     let mut lossy = font.outline
         || font.shadow
         || font.script != crate::sheet::model::Script::Baseline
@@ -120,8 +137,12 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         lossy |= format.number_format.is_none();
     }
     let alignment = &xf.alignment;
-    format.horizontal = Some(litchi_xlsb::styles::HorizontalAlignment::from_u8(alignment.horizontal.code()));
-    format.vertical = Some(litchi_xlsb::styles::VerticalAlignment::from_u8(alignment.vertical.code()));
+    format.horizontal = Some(litchi_xlsb::styles::HorizontalAlignment::from_u8(
+        alignment.horizontal.code(),
+    ));
+    format.vertical = Some(litchi_xlsb::styles::VerticalAlignment::from_u8(
+        alignment.vertical.code(),
+    ));
     format.wrap_text = Some(alignment.wrap);
     format.rotation = Some(alignment.rotation);
     format.indent = Some(alignment.indent);
@@ -147,14 +168,20 @@ fn cached(workbook: &Workbook, value: &Value) -> Option<Box<CellValue>> {
 
 /// Writes `workbook` as an XLSB package.
 pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<Package> {
-    let names: Vec<String> = workbook.sheets.iter().map(|sheet| sheet.name.clone()).collect();
+    let names: Vec<String> = workbook
+        .sheets
+        .iter()
+        .map(|sheet| sheet.name.clone())
+        .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
     let mut definitions = Vec::new();
     for (index, name) in workbook.names.iter().enumerate() {
-        let Some(formula) = &name.formula else { continue };
+        let Some(formula) = &name.formula else {
+            continue;
+        };
         let display = match name.builtin {
             Some(builtin) => format!("_xlnm.{}", builtin.name()),
             None => name.name.clone(),
@@ -192,7 +219,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     let mut styled: Vec<Vec<(u32, u32, u32)>> = Vec::new();
     for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
-            recorder.degraded(Category::SheetKinds, Location::Sheet { sheet: sheet_index }, Reason::NotYetSupported)?;
+            recorder.degraded(
+                Category::SheetKinds,
+                Location::Sheet { sheet: sheet_index },
+                Reason::NotYetSupported,
+            )?;
         }
         let mut target = Worksheet::new(sheet.name.clone());
         let mut cells_styled = Vec::new();
@@ -207,7 +238,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
                 if context.compile(&text, current).is_err() {
-                    recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+                    recorder.degraded(
+                        Category::Formulas,
+                        location,
+                        Reason::FormulaNotTranslatable,
+                    )?;
                     target.set_cell(cell.row, cell.column, plain);
                 } else {
                     match &formula.kind {
@@ -225,13 +260,27 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                             if !matches!(cell.value, Value::Blank | Value::Number(0.0)) {
                                 // The builder writes array formulas without
                                 // their cached results.
-                                recorder.degraded(Category::Calculation, location, Reason::Approximated)?;
+                                recorder.degraded(
+                                    Category::Calculation,
+                                    location,
+                                    Reason::Approximated,
+                                )?;
                             }
                             if target
-                                .set_array_formula(range.first_row, range.first_column, range.last_row, range.last_column, &text)
+                                .set_array_formula(
+                                    range.first_row,
+                                    range.first_column,
+                                    range.last_row,
+                                    range.last_column,
+                                    &text,
+                                )
                                 .is_err()
                             {
-                                recorder.degraded(Category::Formulas, location, Reason::FormulaNotTranslatable)?;
+                                recorder.degraded(
+                                    Category::Formulas,
+                                    location,
+                                    Reason::FormulaNotTranslatable,
+                                )?;
                                 target.set_cell(cell.row, cell.column, plain);
                             }
                         },
@@ -240,9 +289,16 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 }
             } else if !matches!(cell.value, Value::Blank) {
                 if let Value::Text(index) = cell.value
-                    && workbook.strings.get(index as usize).is_some_and(|text| !text.runs.is_empty())
+                    && workbook
+                        .strings
+                        .get(index as usize)
+                        .is_some_and(|text| !text.runs.is_empty())
                 {
-                    recorder.degraded(Category::CharacterFormatting, location, Reason::NotYetSupported)?;
+                    recorder.degraded(
+                        Category::CharacterFormatting,
+                        location,
+                        Reason::NotYetSupported,
+                    )?;
                 }
                 target.set_cell(cell.row, cell.column, plain);
             } else if cell.xf != 0 {
@@ -271,7 +327,14 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 }
             }
             if column.outline > 0 || column.xf.is_some() {
-                recorder.degraded(Category::Dimensions, Location::Column { sheet: sheet_index, column: column.first }, Reason::NotYetSupported)?;
+                recorder.degraded(
+                    Category::Dimensions,
+                    Location::Column {
+                        sheet: sheet_index,
+                        column: column.first,
+                    },
+                    Reason::NotYetSupported,
+                )?;
             }
         }
         for (row, info) in &sheet.rows {
@@ -282,14 +345,25 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 target.set_row_hidden(*row, true);
             }
             if info.outline > 0 || info.xf.is_some() {
-                recorder.degraded(Category::Dimensions, Location::Row { sheet: sheet_index, row: *row }, Reason::NotYetSupported)?;
+                recorder.degraded(
+                    Category::Dimensions,
+                    Location::Row {
+                        sheet: sheet_index,
+                        row: *row,
+                    },
+                    Reason::NotYetSupported,
+                )?;
             }
         }
         if let Some(Pane::Frozen { rows, columns, .. }) = sheet.view.pane
             && (rows > 0 || columns > 0)
             && target.freeze_panes(rows, columns).is_err()
         {
-            recorder.degraded(Category::SheetViews, Location::Sheet { sheet: sheet_index }, Reason::NotYetSupported)?;
+            recorder.degraded(
+                Category::SheetViews,
+                Location::Sheet { sheet: sheet_index },
+                Reason::NotYetSupported,
+            )?;
         }
         let location = Location::Sheet { sheet: sheet_index };
         if sheet.tab_color.is_some() {
@@ -314,7 +388,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         styled.push(cells_styled);
     }
     if workbook.protection.structure || workbook.protection.windows {
-        recorder.dropped(Category::Protection, Location::Document, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::Protection,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     let mut package = builder.build().map_err(write_error)?;
     // Cell formats.
@@ -330,7 +408,8 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             continue;
         };
         let mut lossy_reported = false;
-        let mut cache: std::collections::HashMap<u32, (Format, bool)> = std::collections::HashMap::new();
+        let mut cache: std::collections::HashMap<u32, (Format, bool)> =
+            std::collections::HashMap::new();
         for (row, column, xf) in cells {
             let (cell_format, lossy) = cache
                 .entry(*xf)
@@ -344,13 +423,21 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 .clone();
             if lossy && !lossy_reported {
                 lossy_reported = true;
-                recorder.degraded(Category::CellStyles, Location::Sheet { sheet: sheet_index }, Reason::Approximated)?;
+                recorder.degraded(
+                    Category::CellStyles,
+                    Location::Sheet { sheet: sheet_index },
+                    Reason::Approximated,
+                )?;
             }
             let reference = Reference::new(*row, *column).map_err(write_error)?;
             if edit.set_format(reference, &cell_format).is_err() {
                 recorder.degraded(
                     Category::CellStyles,
-                    Location::Cell { sheet: sheet_index, row: *row, column: *column },
+                    Location::Cell {
+                        sheet: sheet_index,
+                        row: *row,
+                        column: *column,
+                    },
                     Reason::NotYetSupported,
                 )?;
             }
@@ -358,7 +445,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         package = edit.commit().map_err(write_error)?.into_package();
     }
     // Sheet states.
-    if workbook.sheets.iter().any(|sheet| sheet.visibility != Visibility::Visible) {
+    if workbook
+        .sheets
+        .iter()
+        .any(|sheet| sheet.visibility != Visibility::Visible)
+    {
         let mut edit = package.edit().map_err(write_error)?;
         for (index, sheet) in workbook.sheets.iter().enumerate() {
             let state = match sheet.visibility {
@@ -371,7 +462,11 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         package = edit.commit().map_err(write_error)?.into_package();
     }
     if workbook.active_sheet != 0 {
-        recorder.degraded(Category::SheetViews, Location::Document, Reason::NotYetSupported)?;
+        recorder.degraded(
+            Category::SheetViews,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     Ok(package)
 }

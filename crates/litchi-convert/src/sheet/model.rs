@@ -18,7 +18,12 @@ pub(crate) struct Range {
 }
 
 impl Range {
-    pub(crate) const fn new(first_row: u32, first_column: u32, last_row: u32, last_column: u32) -> Self {
+    pub(crate) const fn new(
+        first_row: u32,
+        first_column: u32,
+        last_row: u32,
+        last_column: u32,
+    ) -> Self {
         Self {
             first_row,
             first_column,
@@ -213,13 +218,6 @@ impl Pattern {
             Self::Gray125 => "gray125",
             Self::Gray0625 => "gray0625",
         }
-    }
-
-    pub(crate) fn from_xml(text: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|pattern| pattern.xml() == text)
-            .unwrap_or(Self::None)
     }
 }
 
@@ -1008,13 +1006,6 @@ pub(crate) struct Workbook {
 }
 
 impl Workbook {
-    /// Adds a string and returns its index.
-    pub(crate) fn intern(&mut self, text: RichText) -> u32 {
-        let index = u32::try_from(self.strings.len()).unwrap_or(u32::MAX);
-        self.strings.push(text);
-        index
-    }
-
     /// The index of the sheet named `name`, compared case-insensitively.
     pub(crate) fn sheet_index(&self, name: &str) -> Option<usize> {
         self.sheets

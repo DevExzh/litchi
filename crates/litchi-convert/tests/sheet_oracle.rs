@@ -18,18 +18,26 @@ fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static 
         // the converter keeps the cached value and reports the formula.
         ("excel-formula-owners", FileFormat::Xlsx, FileFormat::Xls) => &["Sheet2!F4: formula"],
         // Structured table references need the table model (reported).
-        ("excel-values-formulas-chart", FileFormat::Xlsx, FileFormat::Xls) => &["Sheet2!B4: formula"],
+        ("excel-values-formulas-chart", FileFormat::Xlsx, FileFormat::Xls) => {
+            &["Sheet2!B4: formula"]
+        },
         // XLSB targets: the builder writes array formulas without cached
         // results (reported), compiles no union or external references
         // (reported), and its reader renders whole-line names as `#REF!`.
         ("excel-formula-owners", _, FileFormat::Xlsb) => &["Sheet1!C4: value"],
         ("excel-interaction-print", _, FileFormat::Xlsb) => &["name (\"PrintTitles\""],
         ("excel-date1904-breaks", _, FileFormat::Xlsb) => &["name (\"Z_1340DBFB"],
-        ("excel-links-objects", _, FileFormat::Xlsb) => &["Sheet1!B2: formula", "Sheet1!B3: formula"],
+        ("excel-links-objects", _, FileFormat::Xlsb) => {
+            &["Sheet1!B2: formula", "Sheet1!B3: formula"]
+        },
         ("excel-values-formulas-chart", _, FileFormat::Xlsb) => &["Sheet2!B4: formula"],
-        ("excel-values-formulas-chart", FileFormat::Xlsb, FileFormat::Xls) => &["Sheet2!B4: formula"],
+        ("excel-values-formulas-chart", FileFormat::Xlsb, FileFormat::Xls) => {
+            &["Sheet2!B4: formula"]
+        },
         // The XLSB reader renders no external references.
-        ("excel-links-objects", FileFormat::Xlsb, _) => &["Sheet1!B2: formula", "Sheet1!B3: formula"],
+        ("excel-links-objects", FileFormat::Xlsb, _) => {
+            &["Sheet1!B2: formula", "Sheet1!B3: formula"]
+        },
         _ => &[],
     }
 }
@@ -39,7 +47,10 @@ fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static 
 #[test]
 #[ignore = "survey helper"]
 fn survey_native_twins() {
-    for (from, to) in [(FileFormat::Xls, FileFormat::Xlsx), (FileFormat::Xlsx, FileFormat::Xlsb)] {
+    for (from, to) in [
+        (FileFormat::Xls, FileFormat::Xlsx),
+        (FileFormat::Xlsx, FileFormat::Xlsb),
+    ] {
         for pair in common::pairs(from, to) {
             let left = book(&pair.source_bytes(), from);
             let right = book(&pair.twin_bytes(), to);
@@ -85,7 +96,12 @@ fn check_direction(from: FileFormat, to: FileFormat) {
                 "{} {from:?}->{to:?}: {} difference(s)\n  {}",
                 pair.stem,
                 lines.len(),
-                lines.iter().take(15).cloned().collect::<Vec<_>>().join("\n  ")
+                lines
+                    .iter()
+                    .take(15)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n  ")
             ));
         }
     }

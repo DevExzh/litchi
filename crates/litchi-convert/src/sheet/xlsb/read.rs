@@ -9,8 +9,8 @@ use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{ErrorValue, text};
 use crate::sheet::model::{
     Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
-    FormulaKind, HAlign, Line, LineStyle, NameScope, Pattern, Range, RichText, RowInfo, Run,
-    Sheet, SheetKind, Underline, VAlign, Value, Visibility, Workbook, Xf,
+    FormulaKind, HAlign, Line, LineStyle, NameScope, Pattern, Range, RichText, RowInfo, Run, Sheet,
+    SheetKind, Underline, VAlign, Value, Visibility, Workbook, Xf,
 };
 
 fn argb(color: Option<u32>) -> Color {
@@ -21,10 +21,13 @@ fn argb(color: Option<u32>) -> Color {
 }
 
 fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
-    let index = table.iter().position(|held| *held == value).unwrap_or_else(|| {
-        table.push(value);
-        table.len() - 1
-    });
+    let index = table
+        .iter()
+        .position(|held| *held == value)
+        .unwrap_or_else(|| {
+            table.push(value);
+            table.len() - 1
+        });
     u32::try_from(index).unwrap_or(0)
 }
 
@@ -76,32 +79,44 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     workbook.styles.number_formats.sort();
     workbook.styles.cell_xfs.clear();
     for xf in &styles.cell_xfs {
-        let fill = styles.fills.get(xf.fill_id as usize).map_or(Fill::default(), |fill| Fill {
-            pattern: Pattern::from_code(fill.pattern_type),
-            foreground: argb(fill.fg_color),
-            background: argb(fill.bg_color),
-            gradient: false,
-        });
-        let border = styles.borders.get(xf.border_id as usize).map_or(Border::default(), |border| Border {
-            left: line(border.left.as_ref()),
-            right: line(border.right.as_ref()),
-            top: line(border.top.as_ref()),
-            bottom: line(border.bottom.as_ref()),
-            diagonal: line(border.diagonal.as_ref()),
-            diagonal_up: border.diagonal_up,
-            diagonal_down: border.diagonal_down,
-        });
-        let alignment = xf.alignment.as_ref().map_or(Alignment::default(), |alignment| Alignment {
-            horizontal: HAlign::from_code(alignment.horizontal as u32),
-            vertical: VAlign::from_code(alignment.vertical as u32),
-            wrap: alignment.wrap_text,
-            shrink: alignment.shrink_to_fit,
-            rotation: alignment.rotation,
-            indent: alignment.indent,
-            reading_order: alignment.text_direction,
-        });
+        let fill = styles
+            .fills
+            .get(xf.fill_id as usize)
+            .map_or(Fill::default(), |fill| Fill {
+                pattern: Pattern::from_code(fill.pattern_type),
+                foreground: argb(fill.fg_color),
+                background: argb(fill.bg_color),
+                gradient: false,
+            });
+        let border =
+            styles
+                .borders
+                .get(xf.border_id as usize)
+                .map_or(Border::default(), |border| Border {
+                    left: line(border.left.as_ref()),
+                    right: line(border.right.as_ref()),
+                    top: line(border.top.as_ref()),
+                    bottom: line(border.bottom.as_ref()),
+                    diagonal: line(border.diagonal.as_ref()),
+                    diagonal_up: border.diagonal_up,
+                    diagonal_down: border.diagonal_down,
+                });
+        let alignment = xf
+            .alignment
+            .as_ref()
+            .map_or(Alignment::default(), |alignment| Alignment {
+                horizontal: HAlign::from_code(alignment.horizontal as u32),
+                vertical: VAlign::from_code(alignment.vertical as u32),
+                wrap: alignment.wrap_text,
+                shrink: alignment.shrink_to_fit,
+                rotation: alignment.rotation,
+                indent: alignment.indent,
+                reading_order: alignment.text_direction,
+            });
         let model = Xf {
-            font: xf.font_id.min(u32::try_from(workbook.styles.fonts.len() - 1).unwrap_or(0)),
+            font: xf
+                .font_id
+                .min(u32::try_from(workbook.styles.fonts.len() - 1).unwrap_or(0)),
             number_format: u16::try_from(xf.num_fmt_id).unwrap_or(0),
             fill: intern(&mut workbook.styles.fills, fill),
             border: intern(&mut workbook.styles.borders, border),
@@ -126,7 +141,9 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         sheet.kind = match tab.kind() {
             litchi_xlsb::sheet::Kind::Chart => SheetKind::Chart,
             litchi_xlsb::sheet::Kind::Dialog => SheetKind::Dialog,
-            litchi_xlsb::sheet::Kind::Macro | litchi_xlsb::sheet::Kind::IntlMacro => SheetKind::Macro,
+            litchi_xlsb::sheet::Kind::Macro | litchi_xlsb::sheet::Kind::IntlMacro => {
+                SheetKind::Macro
+            },
             _ => SheetKind::Worksheet,
         };
         let grid = tab
@@ -134,7 +151,11 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             .and_then(|_| source.grid(index).ok().flatten());
         let Some(grid) = grid else {
             if sheet.kind != SheetKind::Worksheet {
-                recorder.dropped(Category::SheetKinds, Location::Sheet { sheet: index }, Reason::NotYetSupported)?;
+                recorder.dropped(
+                    Category::SheetKinds,
+                    Location::Sheet { sheet: index },
+                    Reason::NotYetSupported,
+                )?;
             }
             workbook.sheets.push(sheet);
             continue;
@@ -142,7 +163,11 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         let worksheet = grid.worksheet();
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
-                recorder.dropped(Category::Cells, Location::Sheet { sheet: index }, Reason::UnreadableSource)?;
+                recorder.dropped(
+                    Category::Cells,
+                    Location::Sheet { sheet: index },
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             };
             let row = cell.row() - 1;
@@ -160,7 +185,9 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                     strings.push(RichText::plain(text.clone()));
                     Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
                 },
-                CellValue::Error(text) => ErrorValue::from_text(text).map_or(Value::Blank, Value::Error),
+                CellValue::Error(text) => {
+                    ErrorValue::from_text(text).map_or(Value::Blank, Value::Error)
+                },
             };
             let (value, formula) = match cell.value() {
                 CellValue::Formula {
@@ -173,7 +200,8 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                         .as_deref()
                         .map_or(Value::Blank, |cached| plain(cached, &mut workbook.strings));
                     let range = array_range.as_deref().and_then(Range::parse);
-                    let anchor = range.is_none_or(|range| (range.first_row, range.first_column) == (row, column));
+                    let anchor = range
+                        .is_none_or(|range| (range.first_row, range.first_column) == (row, column));
                     let kind = match (is_array, range) {
                         (true, Some(range)) => FormulaKind::Array(range),
                         (true, None) => FormulaKind::Array(Range::cell(row, column)),
@@ -189,7 +217,11 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                         if parsed.is_none() {
                             recorder.degraded(
                                 Category::Formulas,
-                                Location::Cell { sheet: index, row, column },
+                                Location::Cell {
+                                    sheet: index,
+                                    row,
+                                    column,
+                                },
                                 Reason::CachedValueOnly,
                             )?;
                         }
@@ -216,14 +248,21 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                         ),
                         None,
                     ),
-                    _ => (push_text(RichText::plain(text.clone()), &mut workbook.strings), None),
+                    _ => (
+                        push_text(RichText::plain(text.clone()), &mut workbook.strings),
+                        None,
+                    ),
                 },
                 other => {
                     let value = plain(other, &mut workbook.strings);
                     if cell.formula_resolution_status().is_some() {
                         recorder.degraded(
                             Category::Formulas,
-                            Location::Cell { sheet: index, row, column },
+                            Location::Cell {
+                                sheet: index,
+                                row,
+                                column,
+                            },
                             Reason::CachedValueOnly,
                         )?;
                     }
@@ -242,7 +281,14 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         sheet.merges = worksheet
             .merged_cells()
             .iter()
-            .map(|merge| Range::new(merge.row_first, merge.col_first, merge.row_last, merge.col_last))
+            .map(|merge| {
+                Range::new(
+                    merge.row_first,
+                    merge.col_first,
+                    merge.row_last,
+                    merge.col_last,
+                )
+            })
             .collect();
         for column in worksheet.column_infos() {
             sheet.columns.push(ColumnInfo {
@@ -261,7 +307,10 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 hidden: row.hidden,
                 outline: row.outline_level,
                 collapsed: row.collapsed,
-                xf: row.style_id.filter(|style| *style != 0).map(|style| style.min(xf_count - 1)),
+                xf: row
+                    .style_id
+                    .filter(|style| *style != 0)
+                    .map(|style| style.min(xf_count - 1)),
             };
             if info != RowInfo::default() {
                 sheet.rows.insert(row.row, info);
@@ -283,12 +332,17 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 .and_then(|formula| text::parse(formula).ok())
                 .map(|expr| text::clean_rendered(expr).whole_lines());
             if formula.is_none() {
-                recorder.dropped(Category::DefinedNames, Location::DefinedName { index }, Reason::UnreadableSource)?;
+                recorder.dropped(
+                    Category::DefinedNames,
+                    Location::DefinedName { index },
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             }
             let builtin = BuiltinName::from_name(&entry.name);
             workbook.names.push(DefinedName {
-                name: builtin.map_or_else(|| entry.name.clone(), |builtin| builtin.name().to_owned()),
+                name: builtin
+                    .map_or_else(|| entry.name.clone(), |builtin| builtin.name().to_owned()),
                 builtin,
                 scope: entry.scope.map_or(NameScope::Workbook, NameScope::Sheet),
                 hidden: entry.hidden,

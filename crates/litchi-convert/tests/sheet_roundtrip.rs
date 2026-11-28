@@ -6,9 +6,7 @@
 mod common;
 
 use common::sheet::book;
-use litchi_convert::{
-    Category, Error, FileFormat, OnLoss, Options, Reason, TargetLimit, convert,
-};
+use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, Reason, TargetLimit, convert};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb];
 
@@ -104,13 +102,22 @@ fn round_trips_keep_the_source_content() {
                 let lines: Vec<String> = book(&back, from)
                     .differences(&book(&source, from))
                     .into_iter()
-                    .filter(|line| !expected(from, via).iter().any(|pattern| line.contains(pattern)))
+                    .filter(|line| {
+                        !expected(from, via)
+                            .iter()
+                            .any(|pattern| line.contains(pattern))
+                    })
                     .collect();
                 if !lines.is_empty() {
                     failures.push(format!(
                         "{} {from:?}->{via:?}->{from:?}:\n  {}",
                         fixture.stem,
-                        lines.iter().take(10).cloned().collect::<Vec<_>>().join("\n  ")
+                        lines
+                            .iter()
+                            .take(10)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join("\n  ")
                     ));
                 }
             }
@@ -132,19 +139,30 @@ fn outputs_reopen_without_tolerance_warnings() {
                     .output;
                 match to {
                     FileFormat::Xls => {
-                        let package = litchi_xls::Package::from_bytes(&output).expect("XLS reopens");
-                        let report = package.workbook().tolerance_report().expect("tolerance report");
-                        assert!(report.is_clean(), "{} {from:?}->{to:?}: {report:?}", fixture.stem);
+                        let package =
+                            litchi_xls::Package::from_bytes(&output).expect("XLS reopens");
+                        let report = package
+                            .workbook()
+                            .tolerance_report()
+                            .expect("tolerance report");
+                        assert!(
+                            report.is_clean(),
+                            "{} {from:?}->{to:?}: {report:?}",
+                            fixture.stem
+                        );
                     },
                     FileFormat::Xlsx => {
                         litchi_xlsx::Package::from_bytes(&output).expect("XLSX reopens");
                     },
                     _ => {
-                        let package = litchi_xlsb::Package::from_bytes(&output).expect("XLSB reopens");
+                        let package =
+                            litchi_xlsb::Package::from_bytes(&output).expect("XLSB reopens");
                         let workbook = package.workbook().expect("XLSB workbook");
                         for tab in workbook.sheets() {
                             if tab.worksheet_position().is_some() {
-                                workbook.grid(tab.position().get()).expect("XLSB sheet reads");
+                                workbook
+                                    .grid(tab.position().get())
+                                    .expect("XLSB sheet reads");
                             }
                         }
                     },
@@ -170,10 +188,30 @@ fn oversized_xlsx() -> Vec<u8> {
 fn biff8_limits_are_reported() {
     let converted = convert(&oversized_xlsx(), FileFormat::Xls, &Options::new()).unwrap();
     let findings = converted.report.findings();
-    assert!(findings.iter().any(|finding| finding.category == Category::Cells
-        && matches!(finding.reason, Reason::ExceedsTargetLimit { limit: TargetLimit::Rows, .. })));
-    assert!(findings.iter().any(|finding| finding.category == Category::Cells
-        && matches!(finding.reason, Reason::ExceedsTargetLimit { limit: TargetLimit::Rows | TargetLimit::Columns, .. })));
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.category == Category::Cells
+                && matches!(
+                    finding.reason,
+                    Reason::ExceedsTargetLimit {
+                        limit: TargetLimit::Rows,
+                        ..
+                    }
+                ))
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.category == Category::Cells
+                && matches!(
+                    finding.reason,
+                    Reason::ExceedsTargetLimit {
+                        limit: TargetLimit::Rows | TargetLimit::Columns,
+                        ..
+                    }
+                ))
+    );
     let output = book(&converted.output, FileFormat::Xls);
     let sheet = &output.sheets[0];
     assert_eq!(sheet.cells[&(0, 0)].value, "s:kept");
@@ -191,5 +229,9 @@ fn fail_policy_refuses_the_first_loss() {
     edit.sheet(0_usize).unwrap().unwrap().set("A1", 42).unwrap();
     let small = edit.commit().unwrap().into_package().to_bytes().unwrap();
     let converted = convert(&small, FileFormat::Xls, &options).unwrap();
-    assert!(converted.report.is_lossless(), "{:?}", converted.report.findings());
+    assert!(
+        converted.report.is_lossless(),
+        "{:?}",
+        converted.report.findings()
+    );
 }

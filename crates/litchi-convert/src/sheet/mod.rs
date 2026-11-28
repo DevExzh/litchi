@@ -4,8 +4,6 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
-#![allow(dead_code, reason = "the converters land direction by direction")]
-
 mod formula;
 mod model;
 mod numfmt;
@@ -113,7 +111,10 @@ pub fn xlsb_to_xlsx(
 }
 
 /// Writes `workbook` as XLSX and reopens it with `litchi-xlsx`.
-fn finish_xlsx(workbook: model::Workbook, mut recorder: Recorder<'_>) -> Result<Converted<litchi_xlsx::Package>> {
+fn finish_xlsx(
+    workbook: model::Workbook,
+    mut recorder: Recorder<'_>,
+) -> Result<Converted<litchi_xlsx::Package>> {
     let bytes = xlsx::write::write(&workbook, &mut recorder)?;
     let package = litchi_xlsx::Package::from_bytes(&bytes)
         .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
@@ -121,7 +122,10 @@ fn finish_xlsx(workbook: model::Workbook, mut recorder: Recorder<'_>) -> Result<
 }
 
 /// Writes `workbook` as XLS and reopens it with `litchi-xls`.
-fn finish_xls(workbook: model::Workbook, mut recorder: Recorder<'_>) -> Result<Converted<litchi_xls::Package>> {
+fn finish_xls(
+    workbook: model::Workbook,
+    mut recorder: Recorder<'_>,
+) -> Result<Converted<litchi_xls::Package>> {
     let bytes = xls::write::write(&workbook, &mut recorder)?;
     let package = litchi_xls::Package::from_bytes(&bytes)
         .map_err(|error| Error::write(FileFormat::Xls, error))?;
@@ -197,4 +201,3 @@ pub(crate) fn convert_bytes(
         }),
     }
 }
-

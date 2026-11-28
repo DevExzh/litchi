@@ -475,18 +475,6 @@ pub(crate) fn biff12_by_name(name: &str) -> Option<(u16, u8, u8)> {
         })
 }
 
-/// The name and arity of BIFF12 Ftab `index`.
-pub(crate) fn biff12_by_index(index: u16) -> Option<(&'static str, u8, u8)> {
-    biff8_by_index(index)
-        .map(|function| (function.name, function.min, function.max))
-        .or_else(|| {
-            BIFF12_ONLY
-                .iter()
-                .find(|function| function.index == index)
-                .map(|function| (function.name, function.min, function.max))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,7 +485,9 @@ mod tests {
             assert!(function.min <= function.max, "{}", function.name);
             assert_eq!(biff8_by_index(function.index), Some(function));
             assert!(
-                BIFF8[..position].iter().all(|other| other.name != function.name),
+                BIFF8[..position]
+                    .iter()
+                    .all(|other| other.name != function.name),
                 "{} twice",
                 function.name
             );
@@ -505,6 +495,9 @@ mod tests {
         assert_eq!(biff8_by_name("SUM").map(|f| f.index), Some(4));
         assert_eq!(biff12_by_name("IFERROR"), Some((480, 2, 2)));
         assert!(biff8_by_name("IFERROR").is_none());
-        assert_eq!(biff8_by_name("VLOOKUP").map(|f| f.param(0)), Some(Class::Value));
+        assert_eq!(
+            biff8_by_name("VLOOKUP").map(|f| f.param(0)),
+            Some(Class::Value)
+        );
     }
 }

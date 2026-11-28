@@ -42,7 +42,8 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
     let stream = writer.workbook_stream()?;
     let mut ole = litchi_cfb::writer::OleWriter::new();
     let write_error = |error| Error::write(FileFormat::Xls, LeafError::Cfb(error));
-    ole.create_stream_owned(&["Workbook"], stream).map_err(write_error)?;
+    ole.create_stream_owned(&["Workbook"], stream)
+        .map_err(write_error)?;
     match litchi_ole_common::property_set::summary_properties::SummaryProperties::from_metadata(
         &workbook.properties,
     ) {
@@ -126,8 +127,14 @@ fn short_string(out: &mut Vec<u8>, text: &str) {
 #[derive(Debug, Clone, PartialEq)]
 enum Book {
     Internal,
-    External { model: u32, sheets: Vec<String>, names: Vec<String> },
-    AddIn { names: Vec<String> },
+    External {
+        model: u32,
+        sheets: Vec<String>,
+        names: Vec<String>,
+    },
+    AddIn {
+        names: Vec<String>,
+    },
 }
 
 /// The workbook-wide link tables formulas are encoded against.
@@ -166,10 +173,15 @@ impl Links<'_> {
     }
 
     fn xti(&mut self, entry: (u16, i16, i16)) -> u16 {
-        u16_of(self.xti.iter().position(|held| *held == entry).unwrap_or_else(|| {
-            self.xti.push(entry);
-            self.xti.len() - 1
-        }))
+        u16_of(
+            self.xti
+                .iter()
+                .position(|held| *held == entry)
+                .unwrap_or_else(|| {
+                    self.xti.push(entry);
+                    self.xti.len() - 1
+                }),
+        )
     }
 
     fn sheet(&self, name: &str) -> Option<i16> {
@@ -182,15 +194,21 @@ impl Links<'_> {
         let Some(Book::External { sheets, .. }) = self.books.get_mut(usize::from(book)) else {
             return -2;
         };
-        let index = sheets.iter().position(|held| held == sheet).unwrap_or_else(|| {
-            sheets.push(sheet.to_owned());
-            sheets.len() - 1
-        });
+        let index = sheets
+            .iter()
+            .position(|held| held == sheet)
+            .unwrap_or_else(|| {
+                sheets.push(sheet.to_owned());
+                sheets.len() - 1
+            });
         i16::try_from(index).unwrap_or(-2)
     }
 
     fn external_book(&mut self, model: u32) -> Option<u16> {
-        let book = self.workbook.external_books.get(usize::try_from(model).ok()?.checked_sub(1)?)?;
+        let book = self
+            .workbook
+            .external_books
+            .get(usize::try_from(model).ok()?.checked_sub(1)?)?;
         Some(self.book_index(Book::External {
             model,
             sheets: book.sheets.clone(),
@@ -219,7 +237,9 @@ impl EncodeContext for Links<'_> {
             },
             SheetScope::External { book, first, last } => {
                 let index = self.external_book(*book)?;
-                let first_index = first.as_deref().map_or(-2, |name| self.external_sheet(index, name));
+                let first_index = first
+                    .as_deref()
+                    .map_or(-2, |name| self.external_sheet(index, name));
                 let last_index = last
                     .as_deref()
                     .map_or(first_index, |name| self.external_sheet(index, name));
@@ -247,21 +267,26 @@ impl EncodeContext for Links<'_> {
             SheetScope::Sheet(sheet) => {
                 let sheet_index = self.workbook.sheet_index(sheet)?;
                 let index = self.names.iter().position(|record| {
-                    record.scope == Some(sheet_index) && record.name.eq_ignore_ascii_case(&name.name)
+                    record.scope == Some(sheet_index)
+                        && record.name.eq_ignore_ascii_case(&name.name)
                 })?;
                 let ixti = self.ixti(&name.scope)?;
                 Some(NameToken::NameX(ixti, u16_of(index + 1)))
             },
             SheetScope::External { book, .. } => {
                 let book_index = self.external_book(*book)?;
-                let Some(Book::External { names, .. }) = self.books.get_mut(usize::from(book_index))
+                let Some(Book::External { names, .. }) =
+                    self.books.get_mut(usize::from(book_index))
                 else {
                     return None;
                 };
-                let index = names.iter().position(|held| *held == name.name).unwrap_or_else(|| {
-                    names.push(name.name.clone());
-                    names.len() - 1
-                });
+                let index = names
+                    .iter()
+                    .position(|held| *held == name.name)
+                    .unwrap_or_else(|| {
+                        names.push(name.name.clone());
+                        names.len() - 1
+                    });
                 let ixti = self.xti((book_index, -2, -2));
                 Some(NameToken::NameX(ixti, u16_of(index + 1)))
             },
@@ -326,10 +351,13 @@ impl Links<'_> {
         let Some(Book::AddIn { names }) = self.books.get_mut(usize::from(book)) else {
             return None;
         };
-        let index = names.iter().position(|held| held == name).unwrap_or_else(|| {
-            names.push(name.to_owned());
-            names.len() - 1
-        });
+        let index = names
+            .iter()
+            .position(|held| held == name)
+            .unwrap_or_else(|| {
+                names.push(name.to_owned());
+                names.len() - 1
+            });
         let ixti = self.xti((book, -2, -2));
         Some(NameToken::NameX(ixti, u16_of(index + 1)))
     }
@@ -423,9 +451,16 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 )?;
                 name = truncate_units(&name, MAX_SHEET_NAME);
                 let mut suffix = 1;
-                while self.sheet_names.iter().any(|held| held.eq_ignore_ascii_case(&name)) {
+                while self
+                    .sheet_names
+                    .iter()
+                    .any(|held| held.eq_ignore_ascii_case(&name))
+                {
                     let tag = format!("~{suffix}");
-                    name = format!("{}{tag}", truncate_units(&sheet.name, MAX_SHEET_NAME - tag.len()));
+                    name = format!(
+                        "{}{tag}",
+                        truncate_units(&sheet.name, MAX_SHEET_NAME - tag.len())
+                    );
                     suffix += 1;
                 }
             }
@@ -479,6 +514,10 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         let styles = &self.workbook.styles;
         let mut order: Vec<(Xf, bool)> = Vec::new();
         let mut style = vec![0u16; styles.style_xfs.len()];
+        #[allow(
+            clippy::needless_range_loop,
+            reason = "slots past the model's style formats are padding"
+        )]
         for slot in 0..15 {
             let model = styles.style_xfs.get(slot).or(styles.style_xfs.first());
             let xf = model.cloned().unwrap_or(Xf {
@@ -719,11 +758,10 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
 
     fn fonts(&mut self, records: &mut Records) -> Result<()> {
         let fonts = &self.workbook.styles.fonts;
-        let mut written = 0usize;
         let mut index_of = Vec::with_capacity(fonts.len());
         let default_font = fonts.first().cloned().unwrap_or_default();
         let total = fonts.len().max(4);
-        for position in 0..total {
+        for (written, position) in (0..total).enumerate() {
             if position >= MAX_FONTS {
                 self.recorder.degraded(
                     Category::Fonts,
@@ -778,7 +816,6 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 // BIFF8 has no font index 4.
                 index_of.push(u16_of(if written >= 4 { written + 1 } else { written }));
             }
-            written += 1;
         }
         self.font_index = index_of;
         Ok(())
@@ -822,13 +859,17 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
 
     fn xf_payload(&mut self, xf: &Xf, is_style: bool) -> Result<Vec<u8>> {
         let styles: &Styles = &self.workbook.styles;
-        let font = self
-            .font_index
-            .get(xf.font as usize)
+        let font = self.font_index.get(xf.font as usize).copied().unwrap_or(0);
+        let fill = styles
+            .fills
+            .get(xf.fill as usize)
+            .cloned()
+            .unwrap_or_default();
+        let border: Border = styles
+            .borders
+            .get(xf.border as usize)
             .copied()
-            .unwrap_or(0);
-        let fill = styles.fills.get(xf.fill as usize).cloned().unwrap_or_default();
-        let border: Border = styles.borders.get(xf.border as usize).copied().unwrap_or_default();
+            .unwrap_or_default();
         let mut payload = Vec::with_capacity(20);
         payload.extend_from_slice(&font.to_le_bytes());
         payload.extend_from_slice(&xf.number_format.to_le_bytes());
@@ -902,8 +943,11 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             second |= line(border.diagonal.style) << 21;
         }
         if fill.gradient {
-            self.recorder
-                .degraded(Category::CellStyles, Location::Document, Reason::Approximated)?;
+            self.recorder.degraded(
+                Category::CellStyles,
+                Location::Document,
+                Reason::Approximated,
+            )?;
         }
         let pattern = u32::from(fill.pattern.code() & 0x3F);
         second |= pattern << 26;
@@ -971,7 +1015,11 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                         records.push(0x0023, &payload);
                     }
                 },
-                Book::External { model, sheets, names } => {
+                Book::External {
+                    model,
+                    sheets,
+                    names,
+                } => {
                     let target = self
                         .workbook
                         .external_books
@@ -1083,7 +1131,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             }
             // A string header never splits across records.
             if current.len() + header.len() + 1 > MAX_RECORD {
-                chunks.last_mut().map(|last| last.extend_from_slice(&current));
+                if let Some(last) = chunks.last_mut() {
+                    last.extend_from_slice(&current);
+                }
                 current = Vec::new();
                 chunks.push(Vec::new());
             }
@@ -1096,7 +1146,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             while !remaining.is_empty() {
                 let room = (MAX_RECORD - current.len()) / width;
                 if room == 0 {
-                    chunks.last_mut().map(|last| last.extend_from_slice(&current));
+                    if let Some(last) = chunks.last_mut() {
+                        last.extend_from_slice(&current);
+                    }
                     current = vec![u8::from(wide)];
                     chunks.push(Vec::new());
                     continue;
@@ -1113,7 +1165,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             }
             for (start, font) in runs {
                 if current.len() + 4 > MAX_RECORD {
-                    chunks.last_mut().map(|last| last.extend_from_slice(&current));
+                    if let Some(last) = chunks.last_mut() {
+                        last.extend_from_slice(&current);
+                    }
                     current = Vec::new();
                     chunks.push(Vec::new());
                 }
@@ -1121,7 +1175,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 current.extend_from_slice(&font.to_le_bytes());
             }
         }
-        chunks.last_mut().map(|last| last.extend_from_slice(&current));
+        if let Some(last) = chunks.last_mut() {
+            last.extend_from_slice(&current);
+        }
         for (index, chunk) in chunks.iter().enumerate() {
             records.header(if index == 0 { 0x00FC } else { 0x003C }, chunk.len());
             records.data.extend_from_slice(chunk);
@@ -1138,7 +1194,10 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         self.xfs.cell.get(xf as usize).copied().unwrap_or(15)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one worksheet substream in record order")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worksheet substream in record order"
+    )]
     fn sheet_stream(&mut self, index: usize) -> Result<Vec<u8>> {
         let workbook = self.workbook;
         let sheet: &Sheet = &workbook.sheets[index];
@@ -1161,14 +1220,41 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         records.push(0x002A, &u16::from(setup.print_headings).to_le_bytes());
         records.push(0x002B, &u16::from(setup.print_gridlines).to_le_bytes());
         records.push(0x0082, &1_u16.to_le_bytes());
-        let row_levels = sheet.rows.values().map(|row| row.outline).max().unwrap_or(0).min(7);
-        let column_levels = sheet.columns.iter().map(|column| column.outline).max().unwrap_or(0).min(7);
+        let row_levels = sheet
+            .rows
+            .values()
+            .map(|row| row.outline)
+            .max()
+            .unwrap_or(0)
+            .min(7);
+        let column_levels = sheet
+            .columns
+            .iter()
+            .map(|column| column.outline)
+            .max()
+            .unwrap_or(0)
+            .min(7);
         let mut guts = Vec::new();
-        let gutter = |levels: u8| if levels == 0 { 0u16 } else { 13 * u16::from(levels) + 16 };
+        let gutter = |levels: u8| {
+            if levels == 0 {
+                0u16
+            } else {
+                13 * u16::from(levels) + 16
+            }
+        };
         guts.extend_from_slice(&gutter(row_levels).to_le_bytes());
         guts.extend_from_slice(&gutter(column_levels).to_le_bytes());
-        guts.extend_from_slice(&u16::from(if row_levels > 0 { row_levels + 1 } else { 0 }).to_le_bytes());
-        guts.extend_from_slice(&u16::from(if column_levels > 0 { column_levels + 1 } else { 0 }).to_le_bytes());
+        guts.extend_from_slice(
+            &u16::from(if row_levels > 0 { row_levels + 1 } else { 0 }).to_le_bytes(),
+        );
+        guts.extend_from_slice(
+            &u16::from(if column_levels > 0 {
+                column_levels + 1
+            } else {
+                0
+            })
+            .to_le_bytes(),
+        );
         records.push(0x0080, &guts);
         let mut default_height = Vec::new();
         default_height.extend_from_slice(&0_u16.to_le_bytes());
@@ -1195,7 +1281,11 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 records.push(0x0013, &hash.to_le_bytes());
             }
         }
-        let default_width = sheet.default_column_width.unwrap_or(8.0).round().clamp(0.0, 255.0) as u16;
+        let default_width = sheet
+            .default_column_width
+            .unwrap_or(8.0)
+            .round()
+            .clamp(0.0, 255.0) as u16;
         records.push(0x0055, &default_width.to_le_bytes());
         for column in &sheet.columns {
             if column.first > MAX_COLUMN {
@@ -1252,9 +1342,17 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             .collect();
         if dropped_cells > 0 {
             let (limit, value, maximum) = if largest.0 > MAX_ROW {
-                (TargetLimit::Rows, u64::from(largest.0) + 1, u64::from(MAX_ROW) + 1)
+                (
+                    TargetLimit::Rows,
+                    u64::from(largest.0) + 1,
+                    u64::from(MAX_ROW) + 1,
+                )
             } else {
-                (TargetLimit::Columns, u64::from(largest.1) + 1, u64::from(MAX_COLUMN) + 1)
+                (
+                    TargetLimit::Columns,
+                    u64::from(largest.1) + 1,
+                    u64::from(MAX_COLUMN) + 1,
+                )
             };
             self.recorder.dropped(
                 Category::Cells,
@@ -1280,7 +1378,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         dimensions.extend_from_slice(&first_row.to_le_bytes());
         dimensions.extend_from_slice(&(if empty { 0 } else { last_row + 1 }).to_le_bytes());
         dimensions.extend_from_slice(&u16_of(first_column as usize).to_le_bytes());
-        dimensions.extend_from_slice(&u16_of(if empty { 0 } else { last_column as usize + 1 }).to_le_bytes());
+        dimensions.extend_from_slice(
+            &u16_of(if empty { 0 } else { last_column as usize + 1 }).to_le_bytes(),
+        );
         dimensions.extend_from_slice(&[0, 0]);
         records.push(0x0200, &dimensions);
         self.rows_and_cells(&mut records, index, sheet, &cells)?;
@@ -1296,13 +1396,16 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         }
         let location = Location::Sheet { sheet: index };
         if !sheet.hyperlinks.is_empty() {
-            self.recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
         }
         if !sheet.comments.is_empty() {
-            self.recorder.dropped(Category::Comments, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::Comments, location, Reason::NotYetSupported)?;
         }
         if sheet.autofilter.is_some() {
-            self.recorder.dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::AutoFilters, location, Reason::NotYetSupported)?;
         }
         let merges: Vec<&Range> = sheet
             .merges
@@ -1335,7 +1438,8 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 },
             )?;
         } else {
-            self.recorder.converted(Category::Merges, merges.len() as u64);
+            self.recorder
+                .converted(Category::Merges, merges.len() as u64);
         }
         records.push(0x000A, &[]);
         Ok(records.data)
@@ -1353,7 +1457,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             }
             payload
         };
-        let rows: Vec<u32> = setup.row_breaks.iter().copied().filter(|row| *row <= MAX_ROW).collect();
+        let rows: Vec<u32> = setup
+            .row_breaks
+            .iter()
+            .copied()
+            .filter(|row| *row <= MAX_ROW)
+            .collect();
         if !rows.is_empty() {
             records.push(0x001B, &breaks(&rows, 255));
         }
@@ -1415,10 +1524,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         // Array formula ranges, for the PtgExp of their member cells.
         let arrays: Vec<Range> = cells
             .iter()
-            .filter_map(|cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
-                Some(FormulaKind::Array(range)) => Some(*range),
-                _ => None,
-            })
+            .filter_map(
+                |cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
+                    Some(FormulaKind::Array(range)) => Some(*range),
+                    _ => None,
+                },
+            )
             .collect();
         let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
         rows.extend(sheet.rows.keys().copied().filter(|row| *row <= MAX_ROW));
@@ -1594,7 +1705,9 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                     string = Some(text.text);
                 }
             },
-            Value::Bool(flag) => payload.extend_from_slice(&[1, 0, u8::from(*flag), 0, 0, 0, 0xFF, 0xFF]),
+            Value::Bool(flag) => {
+                payload.extend_from_slice(&[1, 0, u8::from(*flag), 0, 0, 0, 0xFF, 0xFF])
+            },
             Value::Error(error) => {
                 payload.extend_from_slice(&[2, 0, biff8_error(*error), 0, 0, 0, 0xFF, 0xFF]);
             },
@@ -1707,8 +1820,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 let mut payload = Vec::new();
                 payload.extend_from_slice(&u16_of(columns.min(MAX_COLUMN) as usize).to_le_bytes());
                 payload.extend_from_slice(&u16_of(rows.min(MAX_ROW) as usize).to_le_bytes());
-                payload.extend_from_slice(&u16_of(top_row.max(rows).min(MAX_ROW) as usize).to_le_bytes());
-                payload.extend_from_slice(&u16_of(left_column.max(columns).min(MAX_COLUMN) as usize).to_le_bytes());
+                payload.extend_from_slice(
+                    &u16_of(top_row.max(rows).min(MAX_ROW) as usize).to_le_bytes(),
+                );
+                payload.extend_from_slice(
+                    &u16_of(left_column.max(columns).min(MAX_COLUMN) as usize).to_le_bytes(),
+                );
                 payload.push(active_pane);
                 payload.push(0);
                 records.push(0x0041, &payload);
@@ -1728,7 +1845,8 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 payload.extend_from_slice(&(x.clamp(0.0, 65_535.0) as u16).to_le_bytes());
                 payload.extend_from_slice(&(y.clamp(0.0, 65_535.0) as u16).to_le_bytes());
                 payload.extend_from_slice(&u16_of(top_row.min(MAX_ROW) as usize).to_le_bytes());
-                payload.extend_from_slice(&u16_of(left_column.min(MAX_COLUMN) as usize).to_le_bytes());
+                payload
+                    .extend_from_slice(&u16_of(left_column.min(MAX_COLUMN) as usize).to_le_bytes());
                 payload.push(active_pane);
                 payload.push(0);
                 records.push(0x0041, &payload);
@@ -1748,8 +1866,11 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             payload.extend_from_slice(&0_u16.to_le_bytes());
             payload.extend_from_slice(&u16_of(ranges.len()).to_le_bytes());
             for range in ranges {
-                payload.extend_from_slice(&u16_of(range.first_row.min(MAX_ROW) as usize).to_le_bytes());
-                payload.extend_from_slice(&u16_of(range.last_row.min(MAX_ROW) as usize).to_le_bytes());
+                payload.extend_from_slice(
+                    &u16_of(range.first_row.min(MAX_ROW) as usize).to_le_bytes(),
+                );
+                payload
+                    .extend_from_slice(&u16_of(range.last_row.min(MAX_ROW) as usize).to_le_bytes());
                 payload.push(u8::try_from(range.first_column.min(MAX_COLUMN)).unwrap_or(255));
                 payload.push(u8::try_from(range.last_column.min(MAX_COLUMN)).unwrap_or(255));
             }
@@ -1838,7 +1959,10 @@ fn truncate_units(text: &str, units: usize) -> String {
 /// Encodes a path or URL as a BIFF8 virtual path ([MS-XLS] 2.5.277).
 fn encode_virtual_path(target: &str) -> String {
     if target.contains("://") {
-        return format!("\u{1}\u{5}{}{target}", char::from(u8::try_from(target.len().min(255)).unwrap_or(255)));
+        return format!(
+            "\u{1}\u{5}{}{target}",
+            char::from(u8::try_from(target.len().min(255)).unwrap_or(255))
+        );
     }
     let mut out = String::from("\u{1}");
     let mut rest = target;
@@ -1850,7 +1974,10 @@ fn encode_virtual_path(target: &str) -> String {
         out.push(char::from(rest.as_bytes()[0]));
         rest = rest.get(3..).unwrap_or("");
     }
-    while let Some(stripped) = rest.strip_prefix("..\\").or_else(|| rest.strip_prefix("../")) {
+    while let Some(stripped) = rest
+        .strip_prefix("..\\")
+        .or_else(|| rest.strip_prefix("../"))
+    {
         out.push('\u{4}');
         rest = stripped;
     }
@@ -1888,7 +2015,13 @@ mod tests {
     #[test]
     fn virtual_paths_encode() {
         assert_eq!(encode_virtual_path("book.xlsx"), "\u{1}book.xlsx");
-        assert_eq!(encode_virtual_path("C:\\a\\b.xls"), "\u{1}\u{1}Ca\u{3}b.xls");
-        assert_eq!(super::super::read::decode_virtual_path("\u{1}\u{1}Ca\u{3}b.xls"), "C:\\a\\b.xls");
+        assert_eq!(
+            encode_virtual_path("C:\\a\\b.xls"),
+            "\u{1}\u{1}Ca\u{3}b.xls"
+        );
+        assert_eq!(
+            super::super::read::decode_virtual_path("\u{1}\u{1}Ca\u{3}b.xls"),
+            "C:\\a\\b.xls"
+        );
     }
 }

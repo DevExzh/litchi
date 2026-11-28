@@ -93,12 +93,8 @@ impl Parser {
     }
 
     /// Precedence climbing over binary operators of at least `minimum`
-    /// strength. `in_union` is false inside function arguments and array
+    /// strength. `union` is false inside function arguments and array
     /// rows, where a comma separates instead of joining.
-    fn expression(&mut self, minimum: u8) -> Result<Expr, ParseError> {
-        self.expression_with(minimum, false)
-    }
-
     fn expression_with(&mut self, minimum: u8, union: bool) -> Result<Expr, ParseError> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -110,9 +106,9 @@ impl Parser {
             let spaced = self.skip_spaces();
             let Some((operator, width)) = self.binary_operator(union) else {
                 // Whitespace between two operands is the intersection.
-                if spaced && minimum <= BinaryOp::Intersect.precedence() && self.starts_operand()
-                {
-                    let right = self.expression_with(BinaryOp::Intersect.precedence() + 1, union)?;
+                if spaced && minimum <= BinaryOp::Intersect.precedence() && self.starts_operand() {
+                    let right =
+                        self.expression_with(BinaryOp::Intersect.precedence() + 1, union)?;
                     left = Expr::Binary(BinaryOp::Intersect, Box::new(left), Box::new(right));
                     continue;
                 }
@@ -353,9 +349,7 @@ impl Parser {
             },
             Some(c) if c.is_ascii_digit() || c == '.' => {
                 let text = self.number_text();
-                text.parse()
-                    .map(Constant::Number)
-                    .map_err(|_| self.error())
+                text.parse().map(Constant::Number).map_err(|_| self.error())
             },
             _ => {
                 let word = self.identifier();
@@ -660,7 +654,12 @@ impl Parser {
             if row_absolute {
                 return None;
             }
-            return Some(Part::Column(CellRef::new(0, column, false, column_absolute)));
+            return Some(Part::Column(CellRef::new(
+                0,
+                column,
+                false,
+                column_absolute,
+            )));
         }
         let row = self.digits()?;
         Some(Part::Cell(CellRef::new(
@@ -752,7 +751,9 @@ pub(crate) fn clean_rendered(expr: Expr) -> Expr {
         match expr {
             Expr::Paren(inner) => match *inner {
                 Expr::Paren(written) => Expr::Paren(Box::new(clean(*written))),
-                Expr::Binary(..) | Expr::Reference(_) | Expr::Name(_) | Expr::Number(_) => clean(*inner),
+                Expr::Binary(..) | Expr::Reference(_) | Expr::Name(_) | Expr::Number(_) => {
+                    clean(*inner)
+                },
                 other => Expr::Paren(Box::new(clean(other))),
             },
             Expr::Binary(operator, left, right) => {
@@ -796,7 +797,9 @@ fn write_expr(out: &mut String, expr: &Expr) {
                     match value {
                         Constant::Number(value) => out.push_str(&number(*value)),
                         Constant::Text(value) => write_string(out, value),
-                        Constant::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
+                        Constant::Bool(value) => {
+                            out.push_str(if *value { "TRUE" } else { "FALSE" })
+                        },
                         Constant::Error(error) => out.push_str(error.text()),
                         Constant::Empty => {},
                     }
@@ -1023,9 +1026,17 @@ fn write_target(out: &mut String, target: Target) {
 }
 
 /// An `A1` or `A1:B2` range text of zero-based inclusive bounds.
-pub(crate) fn range_text(first_row: u32, first_column: u32, last_row: u32, last_column: u32) -> String {
+pub(crate) fn range_text(
+    first_row: u32,
+    first_column: u32,
+    last_row: u32,
+    last_column: u32,
+) -> String {
     let mut out = String::new();
-    write_cell(out_ref(&mut out), CellRef::new(first_row, first_column, false, false));
+    write_cell(
+        out_ref(&mut out),
+        CellRef::new(first_row, first_column, false, false),
+    );
     if (first_row, first_column) != (last_row, last_column) {
         out.push(':');
         write_cell(&mut out, CellRef::new(last_row, last_column, false, false));

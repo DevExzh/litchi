@@ -1,5 +1,10 @@
 //! Reads a `litchi_xlsx::Package` into the neutral model.
 
+#![allow(
+    clippy::mutable_key_type,
+    reason = "a style handle hashes and compares by its immutable format index"
+)]
+
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, RGBColor};
@@ -11,9 +16,9 @@ use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{ErrorValue, text};
 use crate::sheet::model::{
     Alignment, Border, BuiltinName, Cell, Color, ColumnInfo, DefinedName, Fill, Font, Formula,
-    FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText, RowInfo,
-    Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility,
-    Workbook, Xf,
+    FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range, RichText, RowInfo, Run,
+    Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value, Visibility, Workbook,
+    Xf,
 };
 
 /// Reads `package` into a workbook.
@@ -36,7 +41,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         workbook.protection.structure = protection.structure_locked();
         workbook.protection.windows = protection.windows_locked();
     }
-    let mut styles = StyleReader::default();
+    let mut styles = StyleReader;
     let positions = styles.read(&source, &mut workbook.styles);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
@@ -96,7 +101,11 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         if package.chart_count(index).unwrap_or(0) > 0 {
             recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
         }
-        if !package.drawing_elements(index).unwrap_or_default().is_empty() {
+        if !package
+            .drawing_elements(index)
+            .unwrap_or_default()
+            .is_empty()
+        {
             recorder.dropped(Category::Shapes, location, Reason::NotYetSupported)?;
         }
     }
@@ -104,10 +113,18 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         source.flavor(),
         litchi_xlsx::Flavor::MacroWorkbook | litchi_xlsx::Flavor::MacroTemplate
     ) {
-        recorder.dropped(Category::Macros, Location::Document, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     if !source.pivot_caches().is_empty() {
-        recorder.dropped(Category::Pivots, Location::Document, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::Pivots,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     if let Ok(mut links) = package.edit_external_links()
         && let Ok(entries) = links.entries()
@@ -116,13 +133,23 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         entries.sort_by_key(|entry| entry.index);
         for entry in entries {
             let book = match &entry.link {
-                litchi_xlsx::external_links::Link::Workbook(book) => crate::sheet::model::ExternalBook {
-                    target: book.target.target.clone(),
-                    sheets: book.sheet_names.clone(),
-                    names: book.defined_names.iter().map(|name| name.name.clone()).collect(),
+                litchi_xlsx::external_links::Link::Workbook(book) => {
+                    crate::sheet::model::ExternalBook {
+                        target: book.target.target.clone(),
+                        sheets: book.sheet_names.clone(),
+                        names: book
+                            .defined_names
+                            .iter()
+                            .map(|name| name.name.clone())
+                            .collect(),
+                    }
                 },
                 _ => {
-                    recorder.dropped(Category::ExternalLinks, Location::Document, Reason::NotYetSupported)?;
+                    recorder.dropped(
+                        Category::ExternalLinks,
+                        Location::Document,
+                        Reason::NotYetSupported,
+                    )?;
                     crate::sheet::model::ExternalBook::default()
                 },
             };
@@ -151,7 +178,9 @@ impl From<Error> for ReadError {
 
 pub(crate) fn color(color: &cf::Color) -> Color {
     let tint = |tint: &Option<cf::Tint>| {
-        tint.map_or(0, |tint| (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16)
+        tint.map_or(0, |tint| {
+            (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16
+        })
     };
     match color {
         cf::Color::Default { .. } => Color::Auto,
@@ -175,9 +204,9 @@ pub(crate) fn color(color: &cf::Color) -> Color {
 
 fn font_color(color: &litchi_xlsx::style::stylesheet::font::FontColor) -> Color {
     use litchi_xlsx::style::stylesheet::font::FontColorKind as K;
-    let tint = color
-        .tint()
-        .map_or(0, |tint| (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16);
+    let tint = color.tint().map_or(0, |tint| {
+        (tint.get() * 1000.0).round().clamp(-1000.0, 1000.0) as i16
+    });
     match color.kind() {
         K::Default | K::Auto(_) => Color::Auto,
         K::Rgb(rgb) => {
@@ -226,8 +255,14 @@ fn cell_font(font: &cf::Font) -> Font {
         underline: underline(font.underline()),
         script: script(font.script()),
         color: font.color().map_or(Color::Auto, |value| color(&value)),
-        family: font.family().and_then(|family| u8::try_from(family).ok()).unwrap_or(0),
-        charset: font.charset().and_then(|charset| u8::try_from(charset).ok()).unwrap_or(0),
+        family: font
+            .family()
+            .and_then(|family| u8::try_from(family).ok())
+            .unwrap_or(0),
+        charset: font
+            .charset()
+            .and_then(|charset| u8::try_from(charset).ok())
+            .unwrap_or(0),
     }
 }
 
@@ -243,8 +278,14 @@ fn run_font(font: &litchi_xlsx::style::stylesheet::font::Font) -> Font {
         underline: underline(font.underline),
         script: script(font.script),
         color: font.color.as_ref().map_or(Color::Auto, font_color),
-        family: font.family.and_then(|family| u8::try_from(family).ok()).unwrap_or(0),
-        charset: font.charset.and_then(|charset| u8::try_from(charset).ok()).unwrap_or(0),
+        family: font
+            .family
+            .and_then(|family| u8::try_from(family).ok())
+            .unwrap_or(0),
+        charset: font
+            .charset
+            .and_then(|charset| u8::try_from(charset).ok())
+            .unwrap_or(0),
     }
 }
 
@@ -285,8 +326,12 @@ fn fill(fill: &cf::Fill) -> Fill {
             let pattern = pattern(pattern_fill.pattern());
             Fill {
                 pattern,
-                foreground: pattern_fill.foreground().map_or(Color::Auto, |value| color(&value)),
-                background: pattern_fill.background().map_or(Color::Auto, |value| color(&value)),
+                foreground: pattern_fill
+                    .foreground()
+                    .map_or(Color::Auto, |value| color(&value)),
+                background: pattern_fill
+                    .background()
+                    .map_or(Color::Auto, |value| color(&value)),
                 gradient: false,
             }
         },
@@ -324,10 +369,13 @@ fn alignment(alignment: Option<&cf::Alignment>) -> Alignment {
 }
 
 fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
-    let index = table.iter().position(|held| *held == value).unwrap_or_else(|| {
-        table.push(value);
-        table.len() - 1
-    });
+    let index = table
+        .iter()
+        .position(|held| *held == value)
+        .unwrap_or_else(|| {
+            table.push(value);
+            table.len() - 1
+        });
     u32::try_from(index).unwrap_or(0)
 }
 
@@ -363,7 +411,9 @@ impl StyleReader {
             let xf = Xf {
                 font: intern(&mut styles.fonts, font),
                 number_format: id,
-                fill: format.fill().map_or(0, |value| intern(&mut styles.fills, fill(value))),
+                fill: format
+                    .fill()
+                    .map_or(0, |value| intern(&mut styles.fills, fill(value))),
                 border: format
                     .border()
                     .map_or(0, |value| intern(&mut styles.borders, border(value))),
@@ -373,7 +423,10 @@ impl StyleReader {
                 quote_prefix: format.quote_prefix(),
                 parent: Some(0),
             };
-            map.insert(u32::try_from(index).unwrap_or(0), u32::try_from(styles.cell_xfs.len()).unwrap_or(0));
+            map.insert(
+                u32::try_from(index).unwrap_or(0),
+                u32::try_from(styles.cell_xfs.len()).unwrap_or(0),
+            );
             styles.cell_xfs.push(xf);
         }
         if styles.fonts.is_empty() {
@@ -454,7 +507,7 @@ fn read_sheet(
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
             let column = at.column().get();
-            let xf = reader.style_index(worksheet, &style_handles, at);
+            let xf = reader.style_index(worksheet, style_handles, at);
             let (cell_value, formula) = match cell {
                 XCell::Empty => (Value::Blank, None),
                 XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
@@ -463,7 +516,10 @@ fn read_sheet(
                         .map(|rich| rich_text(&rich, styles))
                         .unwrap_or_else(|| RichText::plain(text.as_str()));
                     strings.push(rich);
-                    (Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0)), None)
+                    (
+                        Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0)),
+                        None,
+                    )
                 },
                 XCell::Value(source) => (value(source, strings), None),
                 XCell::Formula(source) => {
@@ -552,7 +608,10 @@ fn read_sheet(
         let info = RowInfo {
             height: row
                 .custom_height()
-                .then(|| row.height().map(|height| (height.get() * 20.0).round() as u16))
+                .then(|| {
+                    row.height()
+                        .map(|height| (height.get() * 20.0).round() as u16)
+                })
                 .flatten(),
             hidden: row.hidden(),
             outline: row.outline().get(),
@@ -638,8 +697,16 @@ fn read_sheet(
     if worksheet.threaded_comments().ok().flatten().is_some() {
         recorder.degraded(Category::Comments, location, Reason::FlattenedToText)?;
     }
-    if !worksheet.conditional_formattings().unwrap_or_default().is_empty() {
-        recorder.dropped(Category::ConditionalFormatting, location, Reason::NotYetSupported)?;
+    if !worksheet
+        .conditional_formattings()
+        .unwrap_or_default()
+        .is_empty()
+    {
+        recorder.dropped(
+            Category::ConditionalFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     if !worksheet.data_validations().unwrap_or_default().is_empty() {
         recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
@@ -650,7 +717,9 @@ fn read_sheet(
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    if worksheet.header_footer().ok().flatten().is_some() || worksheet.page_setup().ok().flatten().is_some() {
+    if worksheet.header_footer().ok().flatten().is_some()
+        || worksheet.page_setup().ok().flatten().is_some()
+    {
         recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
     }
     let protection = worksheet.protection()?;
@@ -775,9 +844,9 @@ fn read_names(
         workbook.names.push(DefinedName {
             name: builtin.map_or_else(|| name.name.clone(), |builtin| builtin.name().to_owned()),
             builtin,
-            scope: name
-                .local_sheet_id
-                .map_or(NameScope::Workbook, |sheet| NameScope::Sheet(sheet as usize)),
+            scope: name.local_sheet_id.map_or(NameScope::Workbook, |sheet| {
+                NameScope::Sheet(sheet as usize)
+            }),
             hidden: name.hidden,
             function: name.function,
             comment: name.comment.clone(),

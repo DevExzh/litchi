@@ -81,9 +81,9 @@ mod tests {
         // PtgRef3d with ixti 3 (sheet 1 + 2).
         assert_eq!(parsed.rgce[0] & 0x1F, 0x1A);
         assert_eq!(u16::from_le_bytes([parsed.rgce[1], parsed.rgce[2]]), 3);
-        for text in ["Data!$J$1:$J$1048576", "(Data!$A$1:$A$1048576,Data!$A$1:$XFD$1)", "Data!$A$1:$A$1048576,Data!$A$1:$XFD$1"] {
-            eprintln!("{text}: {:?}", context.compile(text, 0).map(|p| p.rgce));
-        }
+        // Whole-column areas compile; unions do not.
+        assert!(context.compile("Data!$J$1:$J$1048576", 0).is_ok());
+        assert!(context.compile("(Data!$A$1:$A$2,Data!$B$1)", 0).is_err());
         assert!(context.compile("Missing!A1", 0).is_err());
         assert!(context.compile("SUM(Data:Calc!A1)", 0).is_err());
     }

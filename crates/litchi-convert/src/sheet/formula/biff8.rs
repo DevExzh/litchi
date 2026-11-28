@@ -322,7 +322,11 @@ impl Decoder<'_> {
     fn cell(&mut self, relative_origin: bool) -> Result<Target, DecodeError> {
         let row = self.u16()?;
         let column = self.u16()?;
-        Ok(Target::Cell(self.reference_field(row, column, relative_origin)))
+        Ok(Target::Cell(self.reference_field(
+            row,
+            column,
+            relative_origin,
+        )))
     }
 
     fn area(&mut self, relative_origin: bool) -> Result<Target, DecodeError> {
@@ -514,7 +518,9 @@ impl Decoder<'_> {
                     },
                     0x10 => {
                         let bytes = self.extra_bytes(8)?;
-                        Constant::Error(ErrorValue::from_code(bytes[0]).ok_or(DecodeError::Invalid)?)
+                        Constant::Error(
+                            ErrorValue::from_code(bytes[0]).ok_or(DecodeError::Invalid)?,
+                        )
                     },
                     _ => return Err(DecodeError::Invalid),
                 };
@@ -621,7 +627,10 @@ pub(crate) fn encode(
     };
     let volatile = is_volatile(expr);
     if volatile {
-        encoder.out.rgce.extend_from_slice(&[0x19, 0x01, 0x00, 0x00]);
+        encoder
+            .out
+            .rgce
+            .extend_from_slice(&[0x19, 0x01, 0x00, 0x00]);
     }
     let class = match root {
         Root::Cell => Class::Value,
@@ -746,7 +755,7 @@ impl Encoder<'_> {
             Expr::Missing => self.push(0x16),
             Expr::Array(rows) => {
                 let class = operand_class(Class::Array, desired, force_array);
-                self.push(0x00 | class_bits(class));
+                self.push(class_bits(class));
                 self.out.rgce.extend_from_slice(&[0; 7]);
                 self.array_data(rows)?;
             },
@@ -756,7 +765,9 @@ impl Encoder<'_> {
                 match self.context.name(name).ok_or(EncodeError::Reference)? {
                     NameToken::Name(index) => {
                         self.push(0x03 | class_bits(class));
-                        self.out.rgce.extend_from_slice(&u32::from(index).to_le_bytes());
+                        self.out
+                            .rgce
+                            .extend_from_slice(&u32::from(index).to_le_bytes());
                     },
                     NameToken::NameX(ixti, index) => {
                         self.push(0x19 | class_bits(class));
@@ -820,7 +831,12 @@ impl Encoder<'_> {
     }
 
     /// An operand of a value operator: a reference parent becomes value.
-    fn operator_operand(&mut self, operand: &Expr, desired: Class, force_array: bool) -> Result<(), EncodeError> {
+    fn operator_operand(
+        &mut self,
+        operand: &Expr,
+        desired: Class,
+        force_array: bool,
+    ) -> Result<(), EncodeError> {
         let local = if desired == Class::Reference {
             Class::Value
         } else {
@@ -829,7 +845,12 @@ impl Encoder<'_> {
         self.emit(operand, local, force_array)
     }
 
-    fn reference(&mut self, reference: &Reference, desired: Class, force_array: bool) -> Result<(), EncodeError> {
+    fn reference(
+        &mut self,
+        reference: &Reference,
+        desired: Class,
+        force_array: bool,
+    ) -> Result<(), EncodeError> {
         let class = operand_class(Class::Reference, desired, force_array);
         let bits = class_bits(class);
         let three_d = match &reference.scope {
@@ -841,7 +862,12 @@ impl Encoder<'_> {
             Target::Area(first, last) => (first, Some(last)),
             Target::Columns(first, last) => (
                 CellRef::new(0, first.column, true, first.column_absolute),
-                Some(CellRef::new(MAX_ROW, last.column, true, last.column_absolute)),
+                Some(CellRef::new(
+                    MAX_ROW,
+                    last.column,
+                    true,
+                    last.column_absolute,
+                )),
             ),
             Target::Rows(first, last) => (
                 CellRef::new(first.row, 0, first.row_absolute, true),
@@ -878,7 +904,9 @@ impl Encoder<'_> {
         }
         match last {
             None => push_cell_fields(&mut self.out.rgce, [first.row, 0], &[first]),
-            Some(last) => push_cell_fields(&mut self.out.rgce, [first.row, last.row], &[first, last]),
+            Some(last) => {
+                push_cell_fields(&mut self.out.rgce, [first.row, last.row], &[first, last])
+            },
         }
         Ok(())
     }
@@ -912,7 +940,9 @@ impl Encoder<'_> {
                                 maximum: MAX_STRING as u64,
                             });
                         }
-                        extra.extend_from_slice(&u16::try_from(units.len()).unwrap_or(0).to_le_bytes());
+                        extra.extend_from_slice(
+                            &u16::try_from(units.len()).unwrap_or(0).to_le_bytes(),
+                        );
                         push_units(extra, &units);
                     },
                     Constant::Bool(flag) => {
@@ -955,7 +985,8 @@ impl Encoder<'_> {
         let Some(builtin) = builtin else {
             return self.custom_call(function, arguments, desired, force_array);
         };
-        if arguments.len() < usize::from(builtin.min) || arguments.len() > usize::from(builtin.max) {
+        if arguments.len() < usize::from(builtin.min) || arguments.len() > usize::from(builtin.max)
+        {
             return Err(EncodeError::Function);
         }
         let (class, local_force) = function_class(builtin, arguments.len(), desired, force_array);
@@ -976,7 +1007,9 @@ impl Encoder<'_> {
             self.push(0x02 | class_bits(class));
             self.push(u8::try_from(count).unwrap_or(0));
         }
-        self.out.rgce.extend_from_slice(&function.index.to_le_bytes());
+        self.out
+            .rgce
+            .extend_from_slice(&function.index.to_le_bytes());
     }
 
     /// `IF` with the `tAttrIf` and `tAttrGoto` jumps Excel writes.
@@ -1031,11 +1064,16 @@ impl Encoder<'_> {
                 maximum: MAX_ARGUMENTS as u64 - 1,
             });
         }
-        let token = self.context.function(function).ok_or(EncodeError::Function)?;
+        let token = self
+            .context
+            .function(function)
+            .ok_or(EncodeError::Function)?;
         match token {
             NameToken::Name(index) => {
                 self.push(0x23);
-                self.out.rgce.extend_from_slice(&u32::from(index).to_le_bytes());
+                self.out
+                    .rgce
+                    .extend_from_slice(&u32::from(index).to_le_bytes());
             },
             NameToken::NameX(ixti, index) => {
                 self.push(0x39);
@@ -1061,7 +1099,12 @@ impl Encoder<'_> {
 
 /// The class a function token takes and whether its arguments are forced
 /// into array class (Apache POI's `transformFunctionNode`).
-fn function_class(function: &Biff8Function, count: usize, desired: Class, force_array: bool) -> (Class, bool) {
+fn function_class(
+    function: &Biff8Function,
+    count: usize,
+    desired: Class,
+    force_array: bool,
+) -> (Class, bool) {
     let simple_value = function.returns == Class::Value
         && (0..count).all(|index| function.param(index) == Class::Value);
     if simple_value {
@@ -1195,7 +1238,8 @@ pub(crate) mod tests {
     #[track_caller]
     pub(crate) fn round_trip(book: &mut Book, formula: &str) -> String {
         let expr = text::parse(formula).unwrap();
-        let encoded = encode(&expr, Root::Cell, book).unwrap_or_else(|error| panic!("{formula}: {error:?}"));
+        let encoded =
+            encode(&expr, Root::Cell, book).unwrap_or_else(|error| panic!("{formula}: {error:?}"));
         let decoded = decode(&encoded.rgce, &encoded.extra, (0, 0), book)
             .unwrap_or_else(|error| panic!("{formula}: {error:?} {:02X?}", encoded.rgce));
         text::print(&decoded)
@@ -1206,7 +1250,12 @@ pub(crate) mod tests {
         let mut book = Book::default();
         let encoded = encode(&text::parse("A1+1").unwrap(), Root::Cell, &mut book).unwrap();
         assert_eq!(encoded.rgce, [0x44, 0, 0, 0, 0xC0, 0x1E, 1, 0, 0x03]);
-        let encoded = encode(&text::parse("SUM($A$1:$B$2)").unwrap(), Root::Cell, &mut book).unwrap();
+        let encoded = encode(
+            &text::parse("SUM($A$1:$B$2)").unwrap(),
+            Root::Cell,
+            &mut book,
+        )
+        .unwrap();
         assert_eq!(encoded.rgce, [0x25, 0, 0, 1, 0, 0, 0, 1, 0, 0x42, 1, 4, 0]);
         let encoded = encode(&text::parse("ABS(A1)").unwrap(), Root::Cell, &mut book).unwrap();
         assert_eq!(encoded.rgce, [0x44, 0, 0, 0, 0xC0, 0x41, 24, 0]);
@@ -1270,22 +1319,34 @@ pub(crate) mod tests {
         let expr = text::parse("A65537").unwrap();
         assert!(matches!(
             encode(&expr, Root::Cell, &mut book),
-            Err(EncodeError::Limit { limit: TargetLimit::Rows, .. })
+            Err(EncodeError::Limit {
+                limit: TargetLimit::Rows,
+                ..
+            })
         ));
         let expr = text::parse("IV1+IW1").unwrap();
         assert!(matches!(
             encode(&expr, Root::Cell, &mut book),
-            Err(EncodeError::Limit { limit: TargetLimit::Columns, .. })
+            Err(EncodeError::Limit {
+                limit: TargetLimit::Columns,
+                ..
+            })
         ));
         let nested = "ABS(ABS(ABS(ABS(ABS(ABS(ABS(ABS(1))))))))";
         assert!(matches!(
             encode(&text::parse(nested).unwrap(), Root::Cell, &mut book),
-            Err(EncodeError::Limit { limit: TargetLimit::FormulaDepth, .. })
+            Err(EncodeError::Limit {
+                limit: TargetLimit::FormulaDepth,
+                ..
+            })
         ));
         let many = format!("SUM({})", vec!["1"; 31].join(","));
         assert!(matches!(
             encode(&text::parse(&many).unwrap(), Root::Cell, &mut book),
-            Err(EncodeError::Limit { limit: TargetLimit::FunctionArguments, .. })
+            Err(EncodeError::Limit {
+                limit: TargetLimit::FunctionArguments,
+                ..
+            })
         ));
         assert_eq!(
             encode(&text::parse("Table1[Col]").unwrap(), Root::Cell, &mut book),
@@ -1304,7 +1365,13 @@ pub(crate) mod tests {
         let rgce = [0x4C, 0xFF, 0xFF, 0x01, 0xC0];
         let expr = decode(&rgce, &[], (5, 2), &book).unwrap();
         assert_eq!(text::print(&expr), "D5");
-        assert_eq!(decode(&[0x01, 1, 0, 2, 0], &[], (0, 0), &book), Err(DecodeError::Exp(1, 2)));
-        assert_eq!(decode(&[0x99], &[], (0, 0), &book), Err(DecodeError::Invalid));
+        assert_eq!(
+            decode(&[0x01, 1, 0, 2, 0], &[], (0, 0), &book),
+            Err(DecodeError::Exp(1, 2))
+        );
+        assert_eq!(
+            decode(&[0x99], &[], (0, 0), &book),
+            Err(DecodeError::Invalid)
+        );
     }
 }

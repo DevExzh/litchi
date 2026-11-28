@@ -144,9 +144,11 @@ const MAX_STREAM: u64 = 1 << 31;
 
 /// Scans the Workbook stream of an XLS compound file.
 pub(crate) fn scan(compound: &[u8]) -> Option<RawWorkbook> {
-    let mut file =
-        litchi_cfb::OleFile::open(std::io::Cursor::new(compound), litchi_cfb::OleFileLimits::default())
-            .ok()?;
+    let mut file = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(compound),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .ok()?;
     let path: &[&str] = if file.exists(&["Workbook"]) {
         &["Workbook"]
     } else {
@@ -174,7 +176,8 @@ fn records(stream: &[u8]) -> impl Iterator<Item = Record<'_>> + '_ {
         let kind = u16::from_le_bytes([header[0], header[1]]);
         let length = usize::from(u16::from_le_bytes([header[2], header[3]]));
         let offset = position;
-        let mut payload = std::borrow::Cow::Borrowed(stream.get(position + 4..position + 4 + length)?);
+        let mut payload =
+            std::borrow::Cow::Borrowed(stream.get(position + 4..position + 4 + length)?);
         position += 4 + length;
         while let Some(next) = stream.get(position..position + 4) {
             if u16::from_le_bytes([next[0], next[1]]) != CONTINUE || kind == BOF {
@@ -196,11 +199,16 @@ fn records(stream: &[u8]) -> impl Iterator<Item = Record<'_>> + '_ {
 }
 
 fn u16_at(data: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_le_bytes([*data.get(offset)?, *data.get(offset + 1)?]))
+    Some(u16::from_le_bytes([
+        *data.get(offset)?,
+        *data.get(offset + 1)?,
+    ]))
 }
 
 fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?))
+    Some(u32::from_le_bytes(
+        data.get(offset..offset + 4)?.try_into().ok()?,
+    ))
 }
 
 /// Reads `count` characters stored compressed (one byte each) or as
@@ -256,7 +264,9 @@ fn scan_stream(stream: &[u8]) -> Option<RawWorkbook> {
                 workbook.extern_names.push(Vec::new());
             },
             EXTERNNAME => {
-                let name = short_string(data, 6).map(|(text, _)| text).unwrap_or_default();
+                let name = short_string(data, 6)
+                    .map(|(text, _)| text)
+                    .unwrap_or_default();
                 if let Some(names) = workbook.extern_names.last_mut() {
                     names.push(name);
                 }
@@ -265,9 +275,11 @@ fn scan_stream(stream: &[u8]) -> Option<RawWorkbook> {
                 let count = usize::from(u16_at(data, 0)?);
                 for index in 0..count {
                     let base = 2 + index * 6;
-                    let (Some(sup_book), Some(first), Some(last)) =
-                        (u16_at(data, base), u16_at(data, base + 2), u16_at(data, base + 4))
-                    else {
+                    let (Some(sup_book), Some(first), Some(last)) = (
+                        u16_at(data, base),
+                        u16_at(data, base + 2),
+                        u16_at(data, base + 4),
+                    ) else {
                         break;
                     };
                     workbook.xti.push(Xti {
@@ -398,7 +410,11 @@ fn scan_sheet(stream: &[u8]) -> Option<RawSheet> {
                 let last_row = u16_at(data, 2)?;
                 let first_column = u16::from(*data.get(4)?);
                 let last_column = u16::from(*data.get(5)?);
-                let (cce_at, start) = if record.kind == SHRFMLA { (8, 10) } else { (12, 14) };
+                let (cce_at, start) = if record.kind == SHRFMLA {
+                    (8, 10)
+                } else {
+                    (12, 14)
+                };
                 let cce = usize::from(u16_at(data, cce_at)?);
                 let bytes = data.get(start..)?.to_vec();
                 if bytes.len() < cce {

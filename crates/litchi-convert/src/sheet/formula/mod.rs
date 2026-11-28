@@ -124,7 +124,12 @@ pub(crate) struct CellRef {
 }
 
 impl CellRef {
-    pub(crate) const fn new(row: u32, column: u32, row_absolute: bool, column_absolute: bool) -> Self {
+    pub(crate) const fn new(
+        row: u32,
+        column: u32,
+        row_absolute: bool,
+        column_absolute: bool,
+    ) -> Self {
         Self {
             row,
             column,
@@ -319,26 +324,6 @@ impl Expr {
         visit(self);
     }
 
-    /// The formula moved by `rows` and `columns`, as a shared formula is
-    /// filled from its anchor: relative parts move, absolute parts stay.
-    /// A part moved off the sheet becomes `#REF!`.
-    pub(crate) fn shifted(&self, rows: i64, columns: i64) -> Self {
-        let mut moved = self.clone();
-        if rows == 0 && columns == 0 {
-            return moved;
-        }
-        moved.walk_mut(&mut |node| {
-            if let Self::Reference(reference) = node
-                && let Some(target) = shift_target(reference.target, rows, columns)
-            {
-                reference.target = target;
-            } else if let Self::Reference(reference) = node {
-                reference.target = Target::Error;
-            }
-        });
-        moved
-    }
-
     /// Rewrites areas spanning every row (or column) of the Excel 2007+
     /// grid as whole-column (or whole-row) references.
     pub(crate) fn whole_lines(mut self) -> Self {
@@ -371,52 +356,9 @@ impl Expr {
     }
 }
 
-fn shift_part(value: u32, absolute: bool, delta: i64, maximum: u32) -> Option<u32> {
-    if absolute {
-        return Some(value);
-    }
-    let moved = i64::from(value).checked_add(delta)?;
-    u32::try_from(moved).ok().filter(|moved| *moved <= maximum)
-}
-
-fn shift_cell(cell: CellRef, rows: i64, columns: i64) -> Option<CellRef> {
-    Some(CellRef {
-        row: shift_part(cell.row, cell.row_absolute, rows, MAX_ROW)?,
-        column: shift_part(cell.column, cell.column_absolute, columns, MAX_COLUMN)?,
-        ..cell
-    })
-}
-
-fn shift_target(target: Target, rows: i64, columns: i64) -> Option<Target> {
-    Some(match target {
-        Target::Cell(cell) => Target::Cell(shift_cell(cell, rows, columns)?),
-        Target::Area(first, last) => Target::Area(
-            shift_cell(first, rows, columns)?,
-            shift_cell(last, rows, columns)?,
-        ),
-        Target::Columns(first, last) => Target::Columns(
-            shift_cell(first, 0, columns)?,
-            shift_cell(last, 0, columns)?,
-        ),
-        Target::Rows(first, last) => {
-            Target::Rows(shift_cell(first, rows, 0)?, shift_cell(last, rows, 0)?)
-        },
-        Target::Error => Target::Error,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shifting_moves_relative_parts_only() {
-        let formula = text::parse("A1+$B2+C$3+$D$4").unwrap();
-        let moved = formula.shifted(1, 2);
-        assert_eq!(text::print(&moved), "C2+$B3+E$3+$D$4");
-        let off = text::parse("A1").unwrap().shifted(-1, 0);
-        assert_eq!(text::print(&off), "#REF!");
-    }
 
     #[test]
     fn error_codes_round_trip() {

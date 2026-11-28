@@ -10,12 +10,12 @@ use super::raw::{self, RawWorkbook, SupBook};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::biff8::{self, DecodeContext, DecodeError, NameTarget};
-use crate::sheet::formula::{Expr, Function, NameRef, SheetScope, functions, text};
+use crate::sheet::formula::{Function, NameRef, SheetScope, functions, text};
 use crate::sheet::model::{
-    Alignment, Border, BuiltinName, Cell, CellStyle, Color, ColumnInfo, DefinedName,
-    ExternalBook, Fill, Font, Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane,
-    Pattern, Range, RichText, RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles,
-    Underline, VAlign, Value, Visibility, Workbook, Xf,
+    Alignment, Border, BuiltinName, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook,
+    Fill, Font, Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range,
+    RichText, RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
+    Visibility, Workbook, Xf,
 };
 use litchi_core::FileFormat;
 
@@ -26,7 +26,10 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
-    let raw = package.source_bytes().ok().and_then(|bytes| raw::scan(&bytes));
+    let raw = package
+        .source_bytes()
+        .ok()
+        .and_then(|bytes| raw::scan(&bytes));
     let mut workbook = Workbook::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
@@ -99,22 +102,38 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     }
     read_names(reader, &context, &mut workbook, recorder)?;
     for (index, _) in tabs.iter().enumerate() {
-        if let Ok(features) = package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::DRAWINGS)
+        if let Ok(features) =
+            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::DRAWINGS)
             && !features.drawings.is_empty()
         {
-            recorder.dropped(Category::Shapes, Location::Sheet { sheet: index }, Reason::NotYetSupported)?;
+            recorder.dropped(
+                Category::Shapes,
+                Location::Sheet { sheet: index },
+                Reason::NotYetSupported,
+            )?;
         }
     }
     if let Ok(mut charts) = package.edit_charts()
         && charts.charts().map(|charts| charts.len()).unwrap_or(0) > 0
     {
-        recorder.dropped(Category::Charts, Location::Document, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::Charts,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     if package.source_bytes().is_ok_and(|bytes| {
-        litchi_cfb::OleFile::open(std::io::Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
-            .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
+        litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
     }) {
-        recorder.dropped(Category::Macros, Location::Document, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     workbook.external_books = context.books.clone();
     Ok(workbook)
@@ -184,7 +203,9 @@ impl Context {
                     sheets: sheets.clone(),
                     names: context.extern_names.get(index).cloned().unwrap_or_default(),
                 });
-                context.book_of.push(u32::try_from(context.books.len()).ok());
+                context
+                    .book_of
+                    .push(u32::try_from(context.books.len()).ok());
             } else {
                 context.book_of.push(None);
             }
@@ -321,11 +342,17 @@ impl DecodeContext for Context {
                 Some(name_target(name, scope))
             },
             SupBook::AddIn => {
-                let name = self.extern_names.get(sup_book)?.get(usize::from(index).checked_sub(1)?)?;
+                let name = self
+                    .extern_names
+                    .get(sup_book)?
+                    .get(usize::from(index).checked_sub(1)?)?;
                 Some(NameTarget::Function(function_name(name)))
             },
             SupBook::External { .. } => {
-                let name = self.extern_names.get(sup_book)?.get(usize::from(index).checked_sub(1)?)?;
+                let name = self
+                    .extern_names
+                    .get(sup_book)?
+                    .get(usize::from(index).checked_sub(1)?)?;
                 let book = (*self.book_of.get(sup_book)?)?;
                 Some(NameTarget::Defined(NameRef {
                     scope: SheetScope::External {
@@ -497,7 +524,9 @@ fn fill(fill: &litchi_xls::CellFill) -> Fill {
 }
 
 fn alignment(alignment: &litchi_xls::CellAlignment) -> Alignment {
-    use litchi_xls::{HorizontalAlignment as H, ReadingOrder as R, TextRotation as T, VerticalAlignment as V};
+    use litchi_xls::{
+        HorizontalAlignment as H, ReadingOrder as R, TextRotation as T, VerticalAlignment as V,
+    };
     Alignment {
         horizontal: match alignment.horizontal() {
             H::General => HAlign::General,
@@ -534,10 +563,13 @@ fn alignment(alignment: &litchi_xls::CellAlignment) -> Alignment {
 }
 
 fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
-    let index = table.iter().position(|held| *held == value).unwrap_or_else(|| {
-        table.push(value);
-        table.len() - 1
-    });
+    let index = table
+        .iter()
+        .position(|held| *held == value)
+        .unwrap_or_else(|| {
+            table.push(value);
+            table.len() - 1
+        });
     u32::try_from(index).unwrap_or(0)
 }
 
@@ -571,7 +603,9 @@ fn read_styles(reader: &Reader, raw: Option<&RawWorkbook>, styles: &mut Styles) 
     styles.number_formats = reader
         .number_formats()
         .iter()
-        .filter(|format| !crate::sheet::numfmt::is_builtin_id(format.id()) || format.is_builtin_override())
+        .filter(|format| {
+            !crate::sheet::numfmt::is_builtin_id(format.id()) || format.is_builtin_override()
+        })
         .map(|format| (format.id(), format.code().to_owned()))
         .collect();
     styles.style_xfs.clear();
@@ -650,7 +684,11 @@ fn read_styles(reader: &Reader, raw: Option<&RawWorkbook>, styles: &mut Styles) 
             hidden: false,
         });
     }
-    if !styles.cell_styles.iter().any(|style| style.builtin == Some((0, 0))) {
+    if !styles
+        .cell_styles
+        .iter()
+        .any(|style| style.builtin == Some((0, 0)))
+    {
         styles.cell_styles.insert(
             0,
             CellStyle {
@@ -830,12 +868,19 @@ fn read_sheet(
             column: u32::from(comment.column()),
             author: comment.author().to_owned(),
             text: comment.text().to_owned(),
-            visible: matches!(comment.visibility(), litchi_xls::comments::Visibility::Visible),
+            visible: matches!(
+                comment.visibility(),
+                litchi_xls::comments::Visibility::Visible
+            ),
         });
     }
     let location = Location::Sheet { sheet: sheet_index };
     if !worksheet.conditional_formattings().is_empty() {
-        recorder.dropped(Category::ConditionalFormatting, location, Reason::NotYetSupported)?;
+        recorder.dropped(
+            Category::ConditionalFormatting,
+            location,
+            Reason::NotYetSupported,
+        )?;
     }
     if !worksheet.data_validations().is_empty() {
         recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;
@@ -963,7 +1008,8 @@ fn read_formula(
                             kind: FormulaKind::Array(range),
                         });
                     }
-                } else if let Some(shared) = raw.shared_at(row16, column16, (anchor_row, anchor_column))
+                } else if let Some(shared) =
+                    raw.shared_at(row16, column16, (anchor_row, anchor_column))
                     && let Ok(expr) =
                         biff8::decode(shared.tokens.rgce(), shared.tokens.extra(), origin, context)
                 {
@@ -1003,21 +1049,6 @@ fn read_formula(
         }),
         None => FormulaRead::Unreadable,
     }
-}
-
-/// The typed reader wraps every binary operation in parentheses; drop
-/// the ones the text does not need.
-fn strip_redundant(expr: Expr) -> Expr {
-    let mut expr = expr;
-    expr.walk_mut(&mut |node| {
-        if let Expr::Paren(inner) = node
-            && matches!(**inner, Expr::Binary(..))
-        {
-            let inner = std::mem::replace(&mut **inner, Expr::Missing);
-            *node = inner;
-        }
-    });
-    expr
 }
 
 fn read_names(

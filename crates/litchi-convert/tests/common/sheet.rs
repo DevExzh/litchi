@@ -49,8 +49,16 @@ impl Book {
         if self.date1904 != other.date1904 {
             out.push(format!("date1904: {} != {}", self.date1904, other.date1904));
         }
-        let left: Vec<&str> = self.sheets.iter().map(|sheet| sheet.name.as_str()).collect();
-        let right: Vec<&str> = other.sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+        let left: Vec<&str> = self
+            .sheets
+            .iter()
+            .map(|sheet| sheet.name.as_str())
+            .collect();
+        let right: Vec<&str> = other
+            .sheets
+            .iter()
+            .map(|sheet| sheet.name.as_str())
+            .collect();
         if left != right {
             out.push(format!("sheets: {left:?} != {right:?}"));
         }
@@ -237,7 +245,13 @@ fn cell_at(chars: &[char]) -> Option<(String, String, String, String, usize)> {
         return None;
     }
     let row: String = chars[start..index].iter().collect();
-    Some((column_dollar.to_owned(), column, row_dollar.to_owned(), row, index))
+    Some((
+        column_dollar.to_owned(),
+        column,
+        row_dollar.to_owned(),
+        row,
+        index,
+    ))
 }
 
 fn area_at(chars: &[char]) -> Option<(String, usize)> {
@@ -252,7 +266,10 @@ fn area_at(chars: &[char]) -> Option<(String, usize)> {
         return None;
     }
     if first_row == "1" && (last_row == "65536" || last_row == "1048576") {
-        return Some((format!("{first_cd}{first_column}:{last_cd}{last_column}"), length));
+        return Some((
+            format!("{first_cd}{first_column}:{last_cd}{last_column}"),
+            length,
+        ));
     }
     if first_column == "A" && (last_column == "IV" || last_column == "XFD") {
         return Some((format!("{first_rd}{first_row}:{last_rd}{last_row}"), length));
@@ -378,7 +395,10 @@ fn xls(bytes: &[u8]) -> Book {
         book.names.insert((
             canonical_name(&display),
             scope,
-            name.formula.as_deref().map(normalize_formula).unwrap_or_default(),
+            name.formula
+                .as_deref()
+                .map(normalize_formula)
+                .unwrap_or_default(),
         ));
     }
     book
@@ -544,9 +564,10 @@ fn xlsb(bytes: &[u8]) -> Book {
             if value.is_empty() && formula.is_none() {
                 continue;
             }
-            sheet
-                .cells
-                .insert((cell.row() - 1, cell.column() - 1), CellSnap { value, formula });
+            sheet.cells.insert(
+                (cell.row() - 1, cell.column() - 1),
+                CellSnap { value, formula },
+            );
         }
         for merge in worksheet.merged_cells() {
             sheet.merges.insert((
@@ -566,7 +587,11 @@ fn xlsb(bytes: &[u8]) -> Book {
             book.names.insert((
                 canonical_name(&entry.name),
                 entry.scope,
-                entry.formula.as_deref().map(normalize_formula).unwrap_or_default(),
+                entry
+                    .formula
+                    .as_deref()
+                    .map(normalize_formula)
+                    .unwrap_or_default(),
             ));
         }
     }
