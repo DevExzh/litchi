@@ -417,6 +417,13 @@ impl Writer<'_, '_, '_> {
         let location = Location::Paragraph { story, index };
         let props = self.effective_paragraph(&paragraph.props);
         let formatting = self.paragraph_formatting(&props, &paragraph.props);
+        if props.tabs.len() > MAX_TABS {
+            self.loss_once(Category::ParagraphFormatting, location, Reason::ExceedsTargetLimit {
+                limit: crate::report::TargetLimit::RecordSize,
+                value: props.tabs.len() as u64,
+                maximum: MAX_TABS as u64,
+            })?;
+        }
         let mut items = Vec::new();
         let count = paragraph.inlines.len();
         for (position, inline) in paragraph.inlines.iter().enumerate() {
@@ -657,6 +664,21 @@ impl Writer<'_, '_, '_> {
         if table.rows.is_empty() {
             return Ok(());
         }
+        if columns > MAX_TABLE_COLUMNS {
+            // A row this wide does not fit one PAPX page of the DOC writer:
+            // keep its cell text as paragraphs.
+            self.loss_once(Category::Tables, location, Reason::ExceedsTargetLimit {
+                limit: crate::report::TargetLimit::TableColumns,
+                value: columns as u64,
+                maximum: MAX_TABLE_COLUMNS as u64,
+            })?;
+            let mut number = index;
+            for paragraph in self.cell_paragraphs(&table.rows.iter().flat_map(|row| row.cells.iter().flat_map(|cell| cell.blocks.iter().cloned())).collect::<Vec<_>>(), location)?.into_iter().cloned().collect::<Vec<_>>() {
+                self.main_paragraph(&paragraph, number)?;
+                number += 1;
+            }
+            return Ok(());
+        }
         let table_index = self
             .builder
             .add_table_in_flow(table.rows.len(), columns)
@@ -671,9 +693,12 @@ impl Writer<'_, '_, '_> {
                     .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
             })
             .collect();
+        let mut header_prefix = true;
+        let mut merging = vec![false; columns];
         for (row_index, row) in table.rows.iter().enumerate() {
             let mut formatting = litchi_doc::writer::TableRow::default();
-            formatting.is_header = row.props.header;
+            header_prefix &= row.props.header;
+            formatting.is_header = header_prefix;
             formatting.allow_break = !row.props.cant_split;
             formatting.height = match row.props.height {
                 Some(crate::word::model::RowHeight::AtLeast(value)) => i16::try_from(value).unwrap_or(i16::MAX),
@@ -692,12 +717,22 @@ impl Writer<'_, '_, '_> {
                         merged: part > 0,
                         ..Default::default()
                     };
+                    doc_cell.vertical_merge = match cell.props.vertical_merge {
+                        Some(VerticalMerge::Restart) => {
+                            merging[column] = true;
+                            VerticalMergeStatus::First
+                        },
+                        Some(VerticalMerge::Continue) if merging[column] => VerticalMergeStatus::Merged,
+                        Some(VerticalMerge::Continue) => {
+                            merging[column] = true;
+                            VerticalMergeStatus::First
+                        },
+                        None => {
+                            merging[column] = false;
+                            VerticalMergeStatus::None
+                        },
+                    };
                     if part == 0 {
-                        doc_cell.vertical_merge = match cell.props.vertical_merge {
-                            Some(VerticalMerge::Restart) => VerticalMergeStatus::First,
-                            Some(VerticalMerge::Continue) => VerticalMergeStatus::Merged,
-                            None => VerticalMergeStatus::None,
-                        };
                         doc_cell.vertical_alignment = match cell.props.vertical_align {
                             Some(crate::word::model::CellVerticalAlign::Center) => VerticalAlignment::Center,
                             Some(crate::word::model::CellVerticalAlign::Bottom) => VerticalAlignment::Bottom,
@@ -722,10 +757,30 @@ impl Writer<'_, '_, '_> {
                 }
             }
             while formatting.cells.len() < columns {
+                merging[formatting.cells.len()] = false;
                 formatting.cells.push(litchi_doc::writer::TableCell {
                     width: widths[formatting.cells.len()],
                     ..Default::default()
                 });
+            }
+            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+                for cell in &mut formatting.cells {
+                    cell.borders = CellBorders::default();
+                }
+                self.loss_once(Category::Tables, location, Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::RecordSize,
+                    value: columns as u64,
+                    maximum: MAX_ROW_PROPERTY_BYTES as u64,
+                })?;
+            }
+            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+                for cell in &mut formatting.cells {
+                    cell.shading = None;
+                    cell.padding_top = None;
+                    cell.padding_left = None;
+                    cell.padding_bottom = None;
+                    cell.padding_right = None;
+                }
             }
             if self
                 .builder
@@ -833,7 +888,10 @@ impl Writer<'_, '_, '_> {
 
     fn paragraph_formatting(&self, props: &ParaProps, direct: &ParaProps) -> ParagraphFormatting {
         let mut formatting = ParagraphFormatting {
-            style_index: props.style.and_then(|style| self.style_slots.get(style).copied().flatten()),
+            style_index: props
+                .style
+                .filter(|style| self.model.styles.get(*style).is_some_and(|style| style.kind == StyleKind::Paragraph))
+                .and_then(|style| self.style_slots.get(style).copied().flatten()),
             alignment: props.alignment.map(|alignment| match alignment {
                 Alignment::Left => 0,
                 Alignment::Center => 1,
@@ -886,6 +944,7 @@ impl Writer<'_, '_, '_> {
             .tabs
             .iter()
             .filter(|tab| tab.alignment != TabAlignment::Clear)
+            .take(MAX_TABS)
             .map(|tab| DocTabStop {
                 position: tab.position,
                 alignment: match tab.alignment {
@@ -929,7 +988,16 @@ impl Writer<'_, '_, '_> {
             });
         }
         Ok(CharacterFormatting {
-            style_index: props.style.and_then(|style| self.style_slots.get(style).copied().flatten()),
+            style_index: props
+                .style
+                .filter(|style| {
+                    self.model.styles.get(*style).is_some_and(|style| {
+                        style.kind == StyleKind::Character
+                            && style.builtin != Some(crate::word::model::BuiltinStyle::DefaultParagraphFont)
+                    })
+                })
+                .and_then(|style| self.style_slots.get(style).copied().flatten())
+                .filter(|slot| *slot >= 15),
             bold: props.bold,
             italic: props.italic,
             underline: props.underline.map(|underline| underline != Underline::None),
@@ -970,6 +1038,16 @@ impl Writer<'_, '_, '_> {
         })
     }
 }
+
+/// The largest row property set kept with its cell borders; a row-end
+/// PAPX must fit one FKP page.
+const MAX_ROW_PROPERTY_BYTES: usize = 400;
+
+/// The widest table the DOC writer's row properties hold.
+const MAX_TABLE_COLUMNS: usize = 20;
+
+/// The most tab stops written per paragraph; a PAPX must fit one FKP page.
+const MAX_TABS: usize = 32;
 
 fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)

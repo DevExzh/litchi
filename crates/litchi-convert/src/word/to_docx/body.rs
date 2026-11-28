@@ -76,8 +76,18 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
         section: Option<&str>,
     ) -> Result<()> {
         xml.open("w:p", &[]);
+        let default_style = self
+            .writer
+            .model
+            .styles
+            .iter()
+            .position(|style| style.kind == crate::word::model::StyleKind::Paragraph && style.is_default);
+        let mut paragraph_props = std::borrow::Cow::Borrowed(&paragraph.props);
+        if paragraph.props.style.is_some() && paragraph.props.style == default_style {
+            paragraph_props.to_mut().style = None;
+        }
         let mut context = self.context();
-        props::paragraph(xml, &paragraph.props, &paragraph.mark, section, &mut context)?;
+        props::paragraph(xml, &paragraph_props, &paragraph.mark, section, &mut context)?;
         for inline in &paragraph.inlines {
             self.inline(xml, inline)?;
         }
@@ -140,8 +150,17 @@ impl<'o> StoryWriter<'_, '_, '_, 'o> {
                     } else {
                         "w:t"
                     };
+                    let preserve = text.starts_with(' ')
+                        || text.ends_with(' ')
+                        || text.contains("  ")
+                        || text.contains(['\t', '\n']);
+                    let attributes: &[(&str, &str)] = if preserve {
+                        &[("xml:space", "preserve")]
+                    } else {
+                        &[]
+                    };
                     self.simple_run(xml, props, &|xml| {
-                        xml.element(element, &[("xml:space", "preserve")], text);
+                        xml.element(element, attributes, text);
                     })?;
                 }
             },

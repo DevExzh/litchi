@@ -295,6 +295,7 @@ impl Reader<'_, '_, '_> {
                 }
             }
         }
+        merge_text(&mut inlines);
         // Unbalanced fields would leave the target malformed.
         for _ in fields.open.drain(..) {
             inlines.push(Inline::FieldEnd(RunProps::default()));
@@ -749,4 +750,25 @@ fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
                 minute: date.minute,
             }),
     })
+}
+
+/// Joins adjacent text items of one formatting.
+fn merge_text(inlines: &mut Vec<Inline>) {
+    let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
+    for inline in inlines.drain(..) {
+        if let (
+            Some(Inline::Text { text, props }),
+            Inline::Text {
+                text: next,
+                props: next_props,
+            },
+        ) = (merged.last_mut(), &inline)
+            && props == next_props
+        {
+            text.push_str(next);
+            continue;
+        }
+        merged.push(inline);
+    }
+    *inlines = merged;
 }
