@@ -346,7 +346,7 @@ fn refusals_name_the_property() {
     for (props, code, property) in cases {
         let error = file.set("/", props).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
-        assert_eq!(error.property(), Some(property), "{error}");
+        assert_eq!(error.property_wire(), Some(property), "{error}");
     }
     let error = file
         .set("/body/p[1]", props! { litchi_ops::Key::wire("find") => "x", litchi_ops::Key::wire("replace") => "y\n" })

@@ -222,7 +222,7 @@ fn bad_equations_are_refused_with_typed_errors() {
             )
             .unwrap_err();
         assert_eq!(malformed.code(), Code::InvalidValue);
-        assert_eq!(malformed.property(), Some("latex"));
+        assert_eq!(malformed.property_wire(), Some("latex"));
         let not_base64 = file
             .set(EQUATION, props! { litchi_ops::Key::wire("mtef") => "%%" })
             .unwrap_err();

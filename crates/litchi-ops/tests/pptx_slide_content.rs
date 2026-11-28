@@ -324,5 +324,5 @@ fn comments_are_added_and_set() {
         panic!("an invalid comment date is refused");
     };
     assert_eq!(error.code(), Code::InvalidValue, "{error:?}");
-    assert_eq!(error.property(), Some("date"));
+    assert_eq!(error.property_wire(), Some("date"));
 }

@@ -276,7 +276,7 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
         let key = props[0].0.as_str();
         let error = source.set("/body/p[1]/r[2]", props.clone()).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some(key));
+        assert_eq!(error.property_wire(), Some(key));
         assert_eq!(error.format(), Some(litchi_core::FileFormat::Rtf));
     }
     let half_point = source

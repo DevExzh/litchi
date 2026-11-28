@@ -541,7 +541,7 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
             .set(SECOND, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect_err("duplicate worksheet name");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
 
         let duplicate_key = original
             .set(
@@ -552,7 +552,7 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
             )
             .expect_err("duplicate worksheet property key");
         assert_eq!(duplicate_key.code(), Code::InvalidArgument);
-        assert_eq!(duplicate_key.property(), Some("name"));
+        assert_eq!(duplicate_key.property_wire(), Some("name"));
 
         let invalid_char = original
             .set(
@@ -561,7 +561,7 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
             )
             .expect_err("slash in worksheet name");
         assert_eq!(invalid_char.code(), Code::InvalidValue);
-        assert_eq!(invalid_char.property(), Some("name"));
+        assert_eq!(invalid_char.property_wire(), Some("name"));
 
         let control = original
             .set(
@@ -570,7 +570,7 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
             )
             .expect_err("control character in worksheet name");
         assert_eq!(control.code(), Code::InvalidValue);
-        assert_eq!(control.property(), Some("name"));
+        assert_eq!(control.property_wire(), Some("name"));
 
         let too_long = "x".repeat(32);
         let length = original
@@ -580,7 +580,7 @@ fn worksheet_name_validation_is_atomic_for_duplicates_keys_controls_and_length()
             )
             .expect_err("worksheet name over the XLSB limit");
         assert_eq!(length.code(), Code::InvalidValue);
-        assert_eq!(length.property(), Some("name"));
+        assert_eq!(length.property_wire(), Some("name"));
 
         assert_eq!(original.to_bytes().unwrap(), before);
     }
@@ -602,7 +602,7 @@ fn worksheet_names_use_unicode_caseless_duplicate_detection() {
             )
             .expect_err("canonically equivalent worksheet name must be refused");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
         assert_eq!(
             sheet_property(&composed, FIRST, "name").as_deref(),
             Some("Café")
@@ -628,7 +628,7 @@ fn multi_match_sheet_name_set_refuses_before_any_native_mutation() {
             )
             .expect_err("renaming multiple sheets is ambiguous");
         assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(original.to_bytes().unwrap(), before);
         assert_eq!(
             sheet_property(&original, FIRST, "name").as_deref(),
@@ -652,7 +652,7 @@ fn unsupported_sheet_properties_are_rejected_before_editor_admission() {
             .set(FIRST, props! { litchi_ops::Key::wire("zoom") => 125 })
             .expect_err("unsupported XLSB sheet property");
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property(), Some("zoom"));
+        assert_eq!(error.property_wire(), Some("zoom"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
@@ -809,7 +809,7 @@ fn worksheet_names_cannot_collide_with_chart_tabs() {
             )
             .expect_err("complete tab names are unique");
         assert_eq!(error.code(), Code::DuplicateName);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(file.to_bytes().unwrap(), before);
     }
 }

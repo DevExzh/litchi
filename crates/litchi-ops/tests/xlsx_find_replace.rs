@@ -194,7 +194,7 @@ fn formatting_and_bare_finds_are_refused() {
     )
     .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("bold"));
+    assert_eq!(error.property_wire(), Some("bold"));
     let error = find(
         &file,
         "/",

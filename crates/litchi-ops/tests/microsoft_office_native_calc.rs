@@ -260,7 +260,7 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
                 )
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property(), Some("formula"));
+            assert_eq!(error.property_wire(), Some("formula"));
             assert_eq!(
                 error.message(),
                 "the XLS formula expression cannot be encoded as BIFF8 tokens"

@@ -55,7 +55,7 @@ fn creation_authors_initial_metadata() {
         .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{format:?}");
         assert_eq!(error.format(), Some(format));
-        assert_eq!(error.property(), Some("identifier"));
+        assert_eq!(error.property_wire(), Some("identifier"));
     }
 }
 

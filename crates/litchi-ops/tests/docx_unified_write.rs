@@ -1015,7 +1015,7 @@ fn paragraph_text_fanout_late_leaf_refusal_keeps_the_original_archive() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(error.property(), Some("text"));
+        assert_eq!(error.property_wire(), Some("text"));
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }

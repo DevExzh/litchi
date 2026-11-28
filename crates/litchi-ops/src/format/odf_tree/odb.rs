@@ -283,7 +283,7 @@ pub(crate) fn set(
                         Code::UnsupportedCapability,
                         "the ODB leaf has no query rename; remove and add the query instead",
                     )
-                    .with_property("name".to_owned()));
+                    .with_property_wire("name".to_owned()));
                 },
                 ("table" | "column" | "query", other) => return Err(key_refusal(node, other)),
                 _ => return Err(element_refusal("set", node)),
@@ -361,7 +361,7 @@ pub(crate) fn add(
                     Code::UnsupportedProperty,
                     format!("`{other}` is not a property `add` accepts for an ODB query"),
                 )
-                .with_property(other.to_owned()));
+                .with_property_wire(other.to_owned()));
             },
         }
     }

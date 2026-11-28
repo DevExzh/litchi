@@ -471,7 +471,7 @@ fn chart_font_size(value: &PropValue<'_>) -> Result<litchi_pages::chart::font::T
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned())
+        .with_property_wire("font.size".to_owned())
     })
 }
 
@@ -760,7 +760,7 @@ fn paragraph_text(value: &PropValue<'_>) -> Result<String> {
             Code::InvalidValue,
             "a paragraph's text cannot contain a newline, which separates Pages paragraphs",
         )
-        .with_property("text".to_owned())
+        .with_property_wire("text".to_owned())
         .with_suggestion("add each paragraph separately, or set the section's `text`"));
     }
     Ok(value)
@@ -1240,7 +1240,7 @@ fn set_metadata(
                     Code::InvalidValue,
                     "the keywords take a list, or text separated by ';' or ','",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
             })?;
             edit.set_keywords(&keywords).map_err(error)?;
             continue;
@@ -1249,7 +1249,7 @@ fn set_metadata(
             PropValue::Null => None,
             other => Some(other.as_text().ok_or_else(|| {
                 refusal(Code::InvalidValue, "a metadata value must be text or null")
-                    .with_property(name.to_owned())
+                    .with_property_wire(name.to_owned())
             })?),
         };
         match name.to_ascii_lowercase().as_str() {
@@ -1265,7 +1265,7 @@ fn set_metadata(
                     Code::UnsupportedCapability,
                     "Pages stores title, author, keywords and description",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
                 .with_suggestion("set title, author, keywords or description"));
             },
             _ => {
@@ -1273,7 +1273,7 @@ fn set_metadata(
                     Code::UnsupportedProperty,
                     "the metadata key is not a Pages document property",
                 )
-                .with_property(name.to_owned())
+                .with_property_wire(name.to_owned())
                 .with_suggestion("use title, author, keywords or description"));
             },
         }

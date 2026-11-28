@@ -153,7 +153,7 @@ pub(crate) fn apply(
                 Code::UnsupportedProperty,
                 "the metadata key is not supported by OLE property sets",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(format)
             .with_suggestion("use a root-metadata key such as `title`, or `custom.<name>`"));
         };
@@ -198,7 +198,7 @@ fn apply_keywords(
                 Code::InvalidValue,
                 "a keyword holds ';' or ',' or surrounding whitespace, which the OLE keyword string cannot keep",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(format)
         })?;
         properties.set("keywords", &text)
@@ -260,7 +260,7 @@ fn scalar_text(value: &PropValue<'_>) -> Option<String> {
 
 fn wrong_kind(key: &str, format: FileFormat) -> Error {
     Error::new(Code::InvalidValue, "the metadata property requires text")
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
         .with_format(format)
 }
 
@@ -269,7 +269,7 @@ fn invalid(key: &str, format: FileFormat) -> Error {
         Code::InvalidValue,
         "the metadata value is not representable in OLE property sets",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format)
 }
 
@@ -280,14 +280,14 @@ pub(crate) fn metadata_error(error: &MetadataError, format: FileFormat) -> Error
             Code::UnsupportedCapability,
             "the metadata field cannot be stored in OLE property sets",
         )
-        .with_property(*field)
+        .with_property_wire(*field)
         .with_format(format)
         .with_suggestion("leave the field unset for legacy binary formats"),
         _ => Error::new(
             Code::InvalidValue,
             "the metadata value is not representable in OLE property sets",
         )
-        .with_property(error.field())
+        .with_property_wire(error.field())
         .with_format(format),
     }
 }

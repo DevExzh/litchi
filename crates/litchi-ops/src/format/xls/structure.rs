@@ -108,7 +108,7 @@ pub(crate) fn add_sheet(
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Xls)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         })?;
         let entry = *entry;
         entry
@@ -119,14 +119,14 @@ pub(crate) fn add_sheet(
                             Code::InvalidArgument,
                             "the same XLS sheet property was supplied more than once",
                         )
-                        .with_property("name"));
+                        .with_property_wire("name"));
                     }
                     let Some(Scalar::Text(value)) = value else {
                         return Err(refusal(
                             Code::InvalidValue,
                             "an XLS worksheet name requires text",
                         )
-                        .with_property("name"));
+                        .with_property_wire("name"));
                     };
                     name = Some(value.to_owned());
                     Ok(())
@@ -183,7 +183,7 @@ fn add_position(file: &Xls, count: usize, placement: Option<&Placement<'_>>) -> 
 pub(crate) fn validate_sheet_name(file: &Xls, except: Option<usize>, name: &str) -> Result<()> {
     if !litchi_xls::sheet_name::is_valid(name) {
         return Err(
-            refusal(Code::InvalidValue, "the XLS sheet name is invalid").with_property("name")
+            refusal(Code::InvalidValue, "the XLS sheet name is invalid").with_property_wire("name")
         );
     }
     let workbook = file.owner().workbook();
@@ -197,7 +197,7 @@ pub(crate) fn validate_sheet_name(file: &Xls, except: Option<usize>, name: &str)
         {
             return Err(
                 refusal(Code::DuplicateName, "a sheet name is already in use")
-                    .with_property("name"),
+                    .with_property_wire("name"),
             );
         }
     }

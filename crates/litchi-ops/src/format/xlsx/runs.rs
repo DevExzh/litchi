@@ -298,14 +298,14 @@ pub(super) fn admit(props: &Props<'_>, operation: Operation) -> Result<RunAssign
     for (key, value) in props.iter() {
         let (index, entry) = RUN_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let name = entry.spec.name;
         if std::mem::replace(&mut seen[index], true) {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "the same XLSX run property was supplied more than once",
             )
-            .with_property(name));
+            .with_property_wire(name));
         }
         entry.prepare(operation, value, |setter, scalar| {
             let flag = |scalar: Option<Scalar<'_>>| match scalar {
@@ -337,7 +337,7 @@ pub(super) fn admit(props: &Props<'_>, operation: Operation) -> Result<RunAssign
                             Code::InvalidArgument,
                             "superscript and subscript cannot be supplied together",
                         )
-                        .with_property(name));
+                        .with_property_wire(name));
                     }
                     let shifted = if setter == RunSetter::Superscript {
                         xlsx::style::Script::Superscript
@@ -394,7 +394,7 @@ fn underline(token: &str, name: &'static str) -> Result<xlsx::style::Underline> 
 
 fn invalid(name: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
-        .with_property(name)
+        .with_property_wire(name)
         .with_format(FileFormat::Xlsx)
 }
 
@@ -403,7 +403,7 @@ fn invalid(name: &'static str, message: &'static str) -> Error {
 pub(super) fn parse_runs(value: &str, key: &str) -> Result<xlsx::RichText> {
     let refused = |message: String| {
         Error::new(Code::InvalidValue, message)
-            .with_property(key.to_owned())
+            .with_property_wire(key.to_owned())
             .with_format(FileFormat::Xlsx)
     };
     let parsed: serde_json::Value = serde_json::from_str(value)
@@ -442,7 +442,7 @@ pub(super) fn parse_runs(value: &str, key: &str) -> Result<xlsx::RichText> {
             props.push(crate::Key::wire(name.as_str()), value);
         }
         let assignments = admit(&props, Operation::Add).map_err(|error| {
-            let inner = error.property().unwrap_or_default().to_owned();
+            let inner = error.property_wire().unwrap_or_default().to_owned();
             refused(format!("run key `{inner}` in `runs`: {}", error.message()))
         })?;
         runs.push(assignments.run()?);

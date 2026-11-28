@@ -13,7 +13,7 @@ use std::io::{Cursor, Read as _, Write as _};
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::{Capabilities, Verb};
-use litchi_ops::merge::{Data, Missing, Options, Record};
+use litchi_ops::merge::{Data, FieldName, Missing, Options, Record};
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
@@ -124,7 +124,10 @@ fn property(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 fn record(pairs: &[(&str, &str)]) -> Record {
-    pairs.iter().copied().collect()
+    pairs
+        .iter()
+        .map(|&(key, value)| (FieldName::wire(key), value))
+        .collect()
 }
 
 #[test]

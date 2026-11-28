@@ -101,7 +101,7 @@ fn access_coercion_and_constraints_run_before_staging() {
             })
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("fontSize"));
+        assert_eq!(error.property_wire(), Some("fontSize"));
         assert!(!format!("{error:?}").contains("secret-invalid-value"));
     }
     size.prepare(Operation::Set, &PropValue::Null, |_, value| {
@@ -143,7 +143,7 @@ fn errors_distinguish_unknown_read_only_and_leaf_gaps() {
         read_only
             .prepare(Operation::Set, &"private".into(), |_, _| Ok(()))
             .unwrap_err()
-            .property(),
+            .property_wire(),
         Some("id")
     );
     let (_, gap) = TABLE.resolve("fill").unwrap();

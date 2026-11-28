@@ -446,7 +446,7 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
         assert_eq!(error.code(), Code::InvalidValue, "{omml}: {error}");
         // The reason is in the message the caller sees.
         assert!(error.to_string().contains("Office Math"), "{error}");
-        assert_eq!(error.property(), Some("omml"));
+        assert_eq!(error.property_wire(), Some("omml"));
     }
     // The element name chooses the kind of math.
     let error = file

@@ -249,7 +249,7 @@ fn invalid_values_and_read_only_resources_do_not_publish_partial_text() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
-    assert_eq!(error.property(), Some("text"));
+    assert_eq!(error.property_wire(), Some("text"));
     assert_eq!(error.format(), Some(litchi_core::FileFormat::Rtf));
     for props in [
         Props::new()

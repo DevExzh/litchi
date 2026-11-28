@@ -124,13 +124,41 @@ mod tests;
 /// The fixed staging charge of one replacement, beside its text.
 const REPLACEMENT_CHARGE: usize = 64;
 
+/// A merge-field name. Names are user-defined, so the wire constructor keeps
+/// the authored spelling while making the dynamic boundary explicit.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldName(String);
+
+impl FieldName {
+    /// A field name received from JSON, CSV or another external source.
+    #[must_use]
+    pub fn wire(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    /// The authored field spelling.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for FieldName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("FieldName(..)")
+    }
+}
+
 /// One data record: keys and their text values.
 ///
 /// ```
-/// use litchi_ops::merge::Record;
+/// use litchi_ops::merge::{FieldName, Record};
 ///
-/// let record: Record = [("name", "Ada"), ("city", "London")].into_iter().collect();
-/// assert_eq!(record.get("name"), Some("Ada"));
+/// let record: Record = [
+///     (FieldName::wire("name"), "Ada"),
+///     (FieldName::wire("city"), "London"),
+/// ].into_iter().collect();
+/// assert_eq!(record.get_wire("name"), Some("Ada"));
 /// assert_eq!(record.len(), 2);
 /// ```
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -145,14 +173,29 @@ impl Record {
         Self::default()
     }
 
-    /// Set `key` to `value`, returning the previous value.
-    pub fn insert(&mut self, key: impl Into<String>, value: impl Into<String>) -> Option<String> {
-        self.entries.insert(key.into(), value.into())
+    /// Set a typed field name to `value`, returning the previous value.
+    pub fn insert(&mut self, key: FieldName, value: impl Into<String>) -> Option<String> {
+        self.entries.insert(key.0, value.into())
     }
 
-    /// The value of `key`.
+    /// Set a field name received from a wire source.
+    pub fn insert_wire(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Option<String> {
+        self.insert(FieldName::wire(key), value)
+    }
+
+    /// The value of a typed field name.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&str> {
+    pub fn get(&self, key: &FieldName) -> Option<&str> {
+        self.entries.get(key.as_str()).map(String::as_str)
+    }
+
+    /// The value of a field name received from a wire source.
+    #[must_use]
+    pub fn get_wire(&self, key: &str) -> Option<&str> {
         self.entries.get(key).map(String::as_str)
     }
 
@@ -250,12 +293,12 @@ impl Record {
     }
 }
 
-impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for Record {
-    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+impl<V: Into<String>> FromIterator<(FieldName, V)> for Record {
+    fn from_iter<I: IntoIterator<Item = (FieldName, V)>>(iter: I) -> Self {
         Self {
             entries: iter
                 .into_iter()
-                .map(|(key, value)| (key.into(), value.into()))
+                .map(|(key, value)| (key.0, value.into()))
                 .collect(),
         }
     }
@@ -289,9 +332,9 @@ impl Data {
     ///     &SemanticLimits::default(),
     /// )?;
     /// let record = &data.records()[0];
-    /// assert_eq!(record.get("client.name"), Some("Acme"));
-    /// assert_eq!(record.get("items[1]"), Some("2.50"));
-    /// assert_eq!(record.get("paid"), Some("true"));
+    /// assert_eq!(record.get_wire("client.name"), Some("Acme"));
+    /// assert_eq!(record.get_wire("items[1]"), Some("2.50"));
+    /// assert_eq!(record.get_wire("paid"), Some("true"));
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
     ///
@@ -339,8 +382,8 @@ impl Data {
     ///     &SemanticLimits::default(),
     /// )?;
     /// assert_eq!(data.len(), 2);
-    /// assert_eq!(data.records()[0].get("total"), Some("5,200"));
-    /// assert_eq!(data.records()[1].get("total"), Some(""));
+    /// assert_eq!(data.records()[0].get_wire("total"), Some("5,200"));
+    /// assert_eq!(data.records()[1].get_wire("total"), Some(""));
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
     ///
@@ -384,7 +427,7 @@ impl Data {
                 records.push((
                     keys.iter()
                         .flatten()
-                        .map(|key| (key.clone(), String::new()))
+                        .map(|key| (FieldName::wire(key.clone()), String::new()))
                         .collect(),
                     false,
                 ));
@@ -392,7 +435,7 @@ impl Data {
             let (record, filled) = &mut records[row];
             *filled |= !text.is_empty();
             if let Some(Some(key)) = keys.get(column) {
-                record.insert(key.clone(), text);
+                record.insert_wire(key.clone(), text);
             }
         }
         let data = Self {

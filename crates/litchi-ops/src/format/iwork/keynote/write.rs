@@ -430,7 +430,7 @@ fn run_refusal(key: &str) -> Error {
         Code::UnsupportedCapability,
         "a Keynote run writes its character properties (bold, italic, underline, size, color, font.latin)",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_suggestion("set the paragraph's or the shape's text to change the characters")
 }
 
@@ -441,7 +441,7 @@ fn run_style(style: &mut Style, key: &str, value: &PropValue<'_>) -> Result<()> 
             Code::InvalidValue,
             "a run's character property cannot be cleared",
         )
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
     };
     match key {
         "bold" => style.bold = Some(super::super::write::boolean(value, "bold")?),
@@ -459,12 +459,12 @@ fn run_style(style: &mut Style, key: &str, value: &PropValue<'_>) -> Result<()> 
                         _ => None,
                     }))
                 })
-                .map_err(|error| error.with_property("size"))?
+                .map_err(|error| error.with_property_wire("size"))?
                 .ok_or_else(cleared)?;
             let points = points as f32;
             if !points.is_finite() || points <= 0.0 {
                 return Err(refusal(Code::InvalidValue, "a font size must be positive")
-                    .with_property("size".to_owned()));
+                    .with_property_wire("size".to_owned()));
             }
             style.font_size = Some(points);
         },
@@ -483,7 +483,7 @@ fn run_style(style: &mut Style, key: &str, value: &PropValue<'_>) -> Result<()> 
                         _ => None,
                     }))
                 })
-                .map_err(|error| error.with_property("color"))?
+                .map_err(|error| error.with_property_wire("color"))?
                 .ok_or_else(cleared)?;
             style.color = Some(color);
         },
@@ -509,10 +509,10 @@ fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> Result<f32>
                 _ => None,
             }))
         })
-        .map_err(|error| error.with_property(key))?
+        .map_err(|error| error.with_property_wire(key))?
         .ok_or_else(|| {
             refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
         })?;
     let points = points as f32;
     if !points.is_finite() || (extent && points <= 0.0) {
@@ -520,7 +520,7 @@ fn points(value: &PropValue<'_>, key: &'static str, extent: bool) -> Result<f32>
             Code::InvalidValue,
             "a frame needs finite coordinates and a positive size",
         )
-        .with_property(key.to_owned()));
+        .with_property_wire(key.to_owned()));
     }
     Ok(points)
 }
@@ -535,15 +535,15 @@ fn degrees(value: &PropValue<'_>) -> Result<f32> {
                 _ => None,
             }))
         })
-        .map_err(|error| error.with_property("rotation"))?
+        .map_err(|error| error.with_property_wire("rotation"))?
         .ok_or_else(|| {
             refusal(Code::InvalidValue, "a frame property cannot be cleared")
-                .with_property("rotation".to_owned())
+                .with_property_wire("rotation".to_owned())
         })?;
     let degrees = degrees as f32;
     if !degrees.is_finite() {
         return Err(refusal(Code::InvalidValue, "the rotation must be finite")
-            .with_property("rotation".to_owned()));
+            .with_property_wire("rotation".to_owned()));
     }
     Ok(degrees)
 }
@@ -556,7 +556,7 @@ fn paragraph_text(value: &PropValue<'_>) -> Result<String> {
             Code::InvalidValue,
             "a paragraph's text cannot contain a newline, which separates Keynote paragraphs",
         )
-        .with_property("text".to_owned())
+        .with_property_wire("text".to_owned())
         .with_suggestion("add each paragraph separately, or set the whole text"));
     }
     Ok(value)
@@ -571,7 +571,7 @@ fn chart_font_size(
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned())
+        .with_property_wire("font.size".to_owned())
     })
 }
 
@@ -867,7 +867,7 @@ impl Pending {
                 Code::UnsupportedCapability,
                 "character properties are written on runs of text boxes, shapes, title and body placeholders and speaker notes",
             )
-            .with_property(key.to_owned())
+            .with_property_wire(key.to_owned())
         };
         let notes = container == NOTES;
         if !notes && (container != DRAWABLE || drawable == NONE) {
@@ -913,7 +913,7 @@ impl Pending {
                 Code::InvalidArgument,
                 "set a text and its runs' character properties in separate writes",
             )
-            .with_property(key.to_owned()));
+            .with_property_wire(key.to_owned()));
         }
         let of_kind = |parent, kind: &str| -> Vec<super::super::At> {
             file.kids(parent)
@@ -1074,13 +1074,13 @@ impl Pending {
                         Code::UnsupportedCapability,
                         "this placeholder has no frame on its slide",
                     )
-                    .with_property(key.to_owned()));
+                    .with_property_wire(key.to_owned()));
                 }
                 let current = match self.frames.get(&(slide, drawable)) {
                     Some((geometry, _)) => *geometry,
                     None => frame_of(node).ok_or_else(|| {
                         refusal(Code::UnsupportedCapability, "the drawable records no frame")
-                            .with_property(key.to_owned())
+                            .with_property_wire(key.to_owned())
                     })?,
                 };
                 let mut geometry = current;
@@ -1695,7 +1695,7 @@ pub(super) fn drawable_request(
                             Code::InvalidValue,
                             "a Keynote shape preset is rect, roundRect or ellipse",
                         )
-                        .with_property("preset".to_owned()));
+                        .with_property_wire("preset".to_owned()));
                     },
                 });
             },
@@ -1713,7 +1713,8 @@ pub(super) fn drawable_request(
     }
     if picture {
         let src = src.ok_or_else(|| {
-            refusal(Code::MissingProperty, "pictures require a src").with_property("src".to_owned())
+            refusal(Code::MissingProperty, "pictures require a src")
+                .with_property_wire("src".to_owned())
         })?;
         let bytes = super::source::read(&src, limits.max_staged_bytes())?;
         let name = name
@@ -1828,8 +1829,8 @@ pub(super) fn slide_request(node: &NewNode<'_>) -> Result<(Option<LayoutChoice>,
 pub(super) fn slide_position(file: &Iwork, from: &str) -> Result<usize> {
     let path = from
         .into_path()
-        .map_err(|error| error.with_property("from"))?;
-    slide_at(file, &path).map_err(|error| error.with_property("from"))
+        .map_err(|error| error.with_property_wire("from"))?;
+    slide_at(file, &path).map_err(|error| error.with_property_wire("from"))
 }
 
 /// The position of the slide at `path` in `file`.

@@ -128,7 +128,7 @@ pub(crate) fn text_only<'s>(spec: &'s Spec<'_>, format: FileFormat, why: &str) -
             Code::UnsupportedProperty,
             format!("this find replaces text and applies no formatting: {why}"),
         )
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
         .with_format(format)
         .with_suggestion(
             "drop the format properties, or set them on the matched runs afterwards",
@@ -139,7 +139,7 @@ pub(crate) fn text_only<'s>(spec: &'s Spec<'_>, format: FileFormat, why: &str) -
             Code::MissingProperty,
             "this find needs `replace` (format-only finds need a native run split)",
         )
-        .with_property(super::REPLACE)
+        .with_property_wire(super::REPLACE)
         .with_format(format)
     })
 }
@@ -181,7 +181,7 @@ pub(crate) fn find(
                 Code::UnsupportedCapability,
                 "a match touches text the format cannot rewrite in place (a field, or markup inside the run)",
             )
-            .with_property(super::FIND)
+            .with_property_wire(super::FIND)
             .with_format(format)
             .with_suggestion("narrow the find's target to text outside fields and nested markup"));
         }
@@ -357,7 +357,7 @@ fn allocation(source: std::collections::TryReserveError) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::merge::{Options, Record};
+    use crate::merge::{FieldName, Options, Record};
     use crate::props::Props;
 
     fn spec<'a>(find: &'a str, replace: &'a str) -> Props<'a> {
@@ -421,7 +421,12 @@ mod tests {
             Run::new("{{name}}", 1).editable(false),
             Run::new("{{city}}", 2),
         ];
-        let record: Record = [("name", "Ada"), ("city", "A\r\nB")].into_iter().collect();
+        let record: Record = [
+            (FieldName::wire("name"), "Ada"),
+            (FieldName::wire("city"), "A\r\nB"),
+        ]
+        .into_iter()
+        .collect();
         let limits = SemanticLimits::default();
         let mut planner = Planner::new(&record, &Options::new(), &limits);
         let changes = merge(&runs, &mut planner, true, FileFormat::Odt, &limits).expect("merge");

@@ -339,7 +339,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             )
             .expect_err("an explicit null sheet name is invalid");
         assert_eq!(explicit_null.code(), Code::InvalidValue);
-        assert_eq!(explicit_null.property(), Some("name"));
+        assert_eq!(explicit_null.property_wire(), Some("name"));
 
         let empty_name = original
             .add(
@@ -348,7 +348,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             )
             .expect_err("an empty sheet name is invalid");
         assert_eq!(empty_name.code(), Code::InvalidValue);
-        assert_eq!(empty_name.property(), Some("name"));
+        assert_eq!(empty_name.property_wire(), Some("name"));
 
         let duplicate = original
             .add(
@@ -357,7 +357,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             )
             .expect_err("duplicate worksheet names must be refused");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
 
         let invalid = original
             .add(
@@ -366,19 +366,19 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             )
             .expect_err("invalid worksheet names must be refused");
         assert_eq!(invalid.code(), Code::InvalidValue);
-        assert_eq!(invalid.property(), Some("name"));
+        assert_eq!(invalid.property_wire(), Some("name"));
 
         let last_visible = original
             .set(SHEET1, props! { litchi_ops::Key::wire("hidden") => true })
             .expect_err("the last visible worksheet cannot be hidden");
         assert_eq!(last_visible.code(), Code::InvalidArgument);
-        assert_eq!(last_visible.property(), Some("hidden"));
+        assert_eq!(last_visible.property_wire(), Some("hidden"));
 
         let last_visible_remove = original
             .remove(SHEET1)
             .expect_err("the last visible worksheet cannot be removed");
         assert_eq!(last_visible_remove.code(), Code::InvalidArgument);
-        assert_eq!(last_visible_remove.property(), None);
+        assert_eq!(last_visible_remove.property_wire(), None);
 
         let with_hidden = original
             .add(
@@ -393,7 +393,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
             .remove(SHEET1)
             .expect_err("a hidden remainder cannot replace the visible tab");
         assert_eq!(sole_visible_remove.code(), Code::InvalidArgument);
-        assert_eq!(sole_visible_remove.property(), None);
+        assert_eq!(sole_visible_remove.property_wire(), None);
 
         assert_eq!(
             original.to_bytes().expect("source remains unchanged"),

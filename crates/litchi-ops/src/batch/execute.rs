@@ -187,7 +187,7 @@ impl File {
     /// let commit = file.apply_with(&item, &Options::new().unsupported(Unsupported::Warn))?;
     /// assert!(commit.diagnostics().changed());
     /// assert_eq!(commit.value().warnings.len(), 1);
-    /// assert_eq!(commit.value().warnings[0].property(), Some("sparkle"));
+    /// assert_eq!(commit.value().warnings[0].property_wire(), Some("sparkle"));
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
@@ -694,7 +694,7 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
     if error.code() != Code::UnsupportedProperty {
         return None;
     }
-    let refused = error.property()?;
+    let refused = error.property_wire()?;
     let skipped = |key: &crate::Key<'_>| key.as_str().eq_ignore_ascii_case(refused);
     if !props.iter().any(|(key, _)| skipped(key)) {
         // The refusal names a canonical property the caller spelled with an

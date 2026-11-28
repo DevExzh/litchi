@@ -92,5 +92,5 @@ fn formatting_is_refused() {
     )
     .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("bold"));
+    assert_eq!(error.property_wire(), Some("bold"));
 }

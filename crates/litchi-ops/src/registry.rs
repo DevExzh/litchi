@@ -194,12 +194,12 @@ impl<S: Copy> Entry<S> {
             | (Access::SetAndAdd(setter), _) => Ok(setter),
             (Access::Gap(gap), _) => Err(Error::new(gap.code, gap.reason)
                 .with_suggestion(gap.follow_up)
-                .with_property(self.spec.name)),
+                .with_property_wire(self.spec.name)),
             _ => Err(Error::new(
                 Code::UnsupportedProperty,
                 "the property is not writable by this operation",
             )
-            .with_property(self.spec.name)),
+            .with_property_wire(self.spec.name)),
         }
     }
 
@@ -216,7 +216,7 @@ impl<S: Copy> Entry<S> {
             } else {
                 Err(
                     Error::new(Code::InvalidValue, "the property cannot be cleared")
-                        .with_property(self.spec.name),
+                        .with_property_wire(self.spec.name),
                 )
             };
         }
@@ -230,10 +230,10 @@ impl<S: Copy> Entry<S> {
                 })?;
                 self.constraint
                     .check(value)
-                    .map_err(|error| error.with_property(self.spec.name))?;
+                    .map_err(|error| error.with_property_wire(self.spec.name))?;
                 stage(setter, Some(value))
             })
-            .map_err(|error| error.with_property(self.spec.name))
+            .map_err(|error| error.with_property_wire(self.spec.name))
     }
 }
 

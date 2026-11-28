@@ -439,7 +439,7 @@ fn dimension_values_outside_native_domains_are_invalid() {
                 .set(path, properties)
                 .expect_err("out-of-domain dimension value");
             assert_eq!(error.code(), Code::InvalidValue, "{property}");
-            assert_eq!(error.property(), Some(property), "{property}");
+            assert_eq!(error.property_wire(), Some(property), "{property}");
             assert_eq!(
                 original.to_bytes().expect("serialize after invalid value"),
                 original_bytes,

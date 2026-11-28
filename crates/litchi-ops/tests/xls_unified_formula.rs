@@ -252,7 +252,7 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(error.property(), Some("formula"));
+    assert_eq!(error.property_wire(), Some("formula"));
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
 

@@ -195,13 +195,13 @@ fn clones_share_the_leaf_error() {
 fn attribution_metadata_defaults_and_round_trips() {
     let plain = Error::new(Code::InvalidPath, "bad path");
     assert_eq!(plain.item(), None);
-    assert_eq!(plain.property(), None);
+    assert_eq!(plain.property_wire(), None);
 
     let error = plain
         .with_item(17)
-        .with_property(String::from("font.bolld"));
+        .with_property_wire(String::from("font.bolld"));
     assert_eq!(error.item(), Some(17));
-    assert_eq!(error.property(), Some("font.bolld"));
+    assert_eq!(error.property_wire(), Some("font.bolld"));
     assert_eq!(
         error.to_string(),
         "invalid_path: bad path (property: font.bolld) (item: 17)"
@@ -211,20 +211,23 @@ fn attribution_metadata_defaults_and_round_trips() {
 #[test]
 fn typed_property_keys_can_attribute_an_error() {
     let error = Error::new(Code::InvalidValue, "bad value").with_property_key(crate::keys::BOLD);
-    assert_eq!(error.property(), Some("bold"));
+    assert_eq!(
+        error.property().as_ref().map(crate::Key::as_str),
+        Some("bold")
+    );
 }
 
 #[test]
 fn attribution_metadata_preserves_classification_source_and_clone() {
     let error = Error::from(litchi_core::Error::ResourceLimit(resource_limit()))
         .with_item(usize::MAX)
-        .with_property("worksheet.cells");
+        .with_property_wire("worksheet.cells");
     let clone = error.clone();
 
     assert_eq!(error.code(), Code::LimitExceeded);
     assert_eq!(clone.code(), Code::LimitExceeded);
     assert_eq!(clone.item(), Some(usize::MAX));
-    assert_eq!(clone.property(), Some("worksheet.cells"));
+    assert_eq!(clone.property_wire(), Some("worksheet.cells"));
     assert!(matches!(error.leaf(), Source::Core(_)));
     assert!(std::ptr::eq(error.leaf(), clone.leaf()));
 }
@@ -237,7 +240,7 @@ fn debug_redacts_authored_messages_and_attribution_payloads() {
         format!("unknown property {secret}"),
     )
     .with_item(9_876_543)
-    .with_property(secret.to_owned())
+    .with_property_wire(secret.to_owned())
     .with_suggestion(format!("try {secret}"));
     let debug = format!("{error:?}");
 
@@ -250,7 +253,7 @@ fn debug_redacts_authored_messages_and_attribution_payloads() {
         "debug leaked the item attribution: {debug}"
     );
     assert!(debug.contains("UnsupportedProperty"));
-    assert_eq!(error.property(), Some(secret));
+    assert_eq!(error.property_wire(), Some(secret));
     assert_eq!(error.item(), Some(9_876_543));
 }
 

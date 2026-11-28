@@ -896,7 +896,7 @@ fn invalid_font_name_size_and_script_assignments_are_atomic() {
                 )
                 .expect_err("empty or XML-invalid font name");
             assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property(), Some("font.name"));
+            assert_eq!(error.property_wire(), Some("font.name"));
             assert_eq!(original.to_bytes().expect("unchanged name owner"), before);
         }
 
@@ -908,7 +908,7 @@ fn invalid_font_name_size_and_script_assignments_are_atomic() {
                 )
                 .expect_err("font size outside the XLSX facade domain");
             assert_eq!(error.code(), Code::InvalidValue, "size {value}");
-            assert_eq!(error.property(), Some("font.size"), "size {value}");
+            assert_eq!(error.property_wire(), Some("font.size"), "size {value}");
             assert_eq!(original.to_bytes().expect("unchanged size owner"), before);
         }
 
@@ -930,7 +930,7 @@ fn invalid_font_name_size_and_script_assignments_are_atomic() {
             )
             .expect_err("script values require booleans");
         assert_eq!(invalid_script.code(), Code::InvalidValue);
-        assert_eq!(invalid_script.property(), Some("superscript"));
+        assert_eq!(invalid_script.property_wire(), Some("superscript"));
         assert_eq!(original.to_bytes().expect("unchanged script owner"), before);
 
         let conflict = original
@@ -1224,7 +1224,7 @@ fn invalid_font_colors_and_context_transforms_are_rejected_atomically() {
                 )
                 .expect_err("invalid SpreadsheetML color input");
             assert_eq!(error.code(), Code::InvalidValue, "color {value}");
-            assert_eq!(error.property(), Some("font.color"), "color {value}");
+            assert_eq!(error.property_wire(), Some("font.color"), "color {value}");
             assert_eq!(original.to_bytes().expect("unchanged color owner"), before);
         }
 
@@ -1237,7 +1237,7 @@ fn invalid_font_colors_and_context_transforms_are_rejected_atomically() {
             )
             .expect_err("Drawing transforms must be rejected by spreadsheet color admission");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.color"));
+        assert_eq!(error.property_wire(), Some("font.color"));
         assert_eq!(
             original.to_bytes().expect("unchanged typed color owner"),
             before
@@ -1474,7 +1474,7 @@ fn invalid_and_duplicate_strike_underline_assignments_are_atomic() {
             )
             .expect_err("strike requires a boolean");
         assert_eq!(invalid_strike.code(), Code::InvalidValue);
-        assert_eq!(invalid_strike.property(), Some("strike"));
+        assert_eq!(invalid_strike.property_wire(), Some("strike"));
         assert_eq!(original.to_bytes().expect("after strike refusal"), before);
 
         let invalid_underline = original
@@ -1484,7 +1484,7 @@ fn invalid_and_duplicate_strike_underline_assignments_are_atomic() {
             )
             .expect_err("unknown underline tokens refuse");
         assert_eq!(invalid_underline.code(), Code::InvalidValue);
-        assert_eq!(invalid_underline.property(), Some("underline"));
+        assert_eq!(invalid_underline.property_wire(), Some("underline"));
         assert_eq!(
             original.to_bytes().expect("after underline refusal"),
             before
@@ -1663,7 +1663,7 @@ fn invalid_font_assignment_rejects_combined_payload_atomically() {
             )
             .expect_err("invalid font flag");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.bold"));
+        assert_eq!(error.property_wire(), Some("font.bold"));
         assert_eq!(original.to_bytes().expect("original after refusal"), before);
         let empty_clear = original
             .edit(|edit| {
@@ -2477,7 +2477,7 @@ fn invalid_border_values_and_companions_are_atomic() {
                 )
                 .expect_err("invalid border value must refuse atomically");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(
                 original.to_bytes().expect("unchanged invalid-border owner"),
                 before,
@@ -2731,7 +2731,7 @@ fn invalid_xml_controls_are_rejected_before_xlsx_cell_mutation() {
                 )
                 .expect_err("XML control characters must be refused");
             assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property(), Some(property));
+            assert_eq!(error.property_wire(), Some(property));
         }
         assert_eq!(
             original.to_bytes().expect("publish unchanged owner"),
@@ -2758,7 +2758,7 @@ fn values_outside_the_i64_scalar_range_are_rejected() {
             )
             .expect_err("values outside the scalar i64 range must be refused");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("value"));
+        assert_eq!(error.property_wire(), Some("value"));
         assert_eq!(
             original.to_bytes().expect("publish unchanged owner"),
             original_bytes
@@ -3386,7 +3386,7 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
                 )
                 .expect_err("font flag must be boolean");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(original.to_bytes().expect("unchanged flag owner"), before);
         }
 
@@ -3403,7 +3403,7 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
                 )
                 .expect_err("font integer must stay in its XML domain");
             assert_eq!(error.code(), Code::InvalidValue, "{key}={value}");
-            assert_eq!(error.property(), Some(key), "{key}={value}");
+            assert_eq!(error.property_wire(), Some(key), "{key}={value}");
             assert_eq!(
                 original.to_bytes().expect("unchanged integer owner"),
                 before
@@ -3417,7 +3417,7 @@ fn invalid_long_tail_font_values_and_duplicate_keys_are_atomic() {
             )
             .expect_err("font scheme has a closed token domain");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("font.scheme"));
+        assert_eq!(error.property_wire(), Some("font.scheme"));
         assert_eq!(original.to_bytes().expect("unchanged scheme owner"), before);
 
         for key in [
@@ -3981,7 +3981,7 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
                 )
                 .expect_err("unknown alignment token or flag must refuse");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(
                 original.to_bytes().expect("unchanged alignment owner"),
                 before
@@ -4002,7 +4002,7 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
                 )
                 .expect_err("alignment integer must stay in its OfficeCLI domain");
             assert_eq!(error.code(), Code::InvalidValue, "{key}={value}");
-            assert_eq!(error.property(), Some(key), "{key}={value}");
+            assert_eq!(error.property_wire(), Some(key), "{key}={value}");
             assert_eq!(
                 original.to_bytes().expect("unchanged alignment integer"),
                 before
@@ -4019,7 +4019,7 @@ fn invalid_alignment_values_and_duplicate_keys_are_atomic() {
             )
             .expect_err("invalid alignment must reject its payload atomically");
         assert_eq!(combined.code(), Code::InvalidValue);
-        assert_eq!(combined.property(), Some("alignment.horizontal"));
+        assert_eq!(combined.property_wire(), Some("alignment.horizontal"));
         assert_eq!(
             original.to_bytes().expect("unchanged combined owner"),
             before
@@ -4496,7 +4496,7 @@ fn invalid_extended_cell_format_values_are_atomic() {
                 )
                 .expect_err("extended cell-format flag must be boolean");
             assert_eq!(error.code(), Code::InvalidValue, "{key}");
-            assert_eq!(error.property(), Some(key), "{key}");
+            assert_eq!(error.property_wire(), Some(key), "{key}");
             assert_eq!(original.to_bytes().expect("unchanged flag owner"), before);
         }
         for value in [i64::from(i32::MIN) - 1, i64::from(i32::MAX) + 1] {
@@ -4507,7 +4507,7 @@ fn invalid_extended_cell_format_values_are_atomic() {
                 )
                 .expect_err("relative alignment indent must fit i32");
             assert_eq!(error.code(), Code::InvalidValue, "relative indent {value}");
-            assert_eq!(error.property(), Some("alignment.relativeIndent"));
+            assert_eq!(error.property_wire(), Some("alignment.relativeIndent"));
             assert_eq!(
                 original
                     .to_bytes()
@@ -4526,7 +4526,7 @@ fn invalid_extended_cell_format_values_are_atomic() {
             )
             .expect_err("invalid protection must reject its payload atomically");
         assert_eq!(combined.code(), Code::InvalidValue);
-        assert_eq!(combined.property(), Some("protection.locked"));
+        assert_eq!(combined.property_wire(), Some("protection.locked"));
         assert_eq!(
             original.to_bytes().expect("unchanged combined owner"),
             before
@@ -5319,7 +5319,7 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
             background_without_pattern.code(),
             Code::UnsupportedCapability
         );
-        assert_eq!(background_without_pattern.property(), Some("fillBg"));
+        assert_eq!(background_without_pattern.property_wire(), Some("fillBg"));
 
         let gradient_to_solid = original
             .set(
@@ -5355,7 +5355,7 @@ fn source_fill_patterns_retain_incremental_colors_and_unknown_markup() {
             )
             .expect_err("background-only gradient edit remains unsupported");
         assert_eq!(background_on_gradient.code(), Code::UnsupportedCapability);
-        assert_eq!(background_on_gradient.property(), Some("fillBg"));
+        assert_eq!(background_on_gradient.property_wire(), Some("fillBg"));
 
         let gradient_before_nulls = original
             .to_bytes()
@@ -5921,7 +5921,7 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
                 )
                 .expect_err("invalid fill color");
             assert_eq!(error.code(), Code::InvalidValue, "fill {value}");
-            assert_eq!(error.property(), Some("fill"), "fill {value}");
+            assert_eq!(error.property_wire(), Some("fill"), "fill {value}");
             assert_eq!(original.to_bytes().expect("unchanged fill owner"), before);
         }
 
@@ -5933,7 +5933,11 @@ fn invalid_and_duplicate_fill_assignments_are_atomic() {
                 )
                 .expect_err("invalid fill pattern");
             assert_eq!(error.code(), Code::InvalidValue, "pattern {value}");
-            assert_eq!(error.property(), Some("fillPattern"), "pattern {value}");
+            assert_eq!(
+                error.property_wire(),
+                Some("fillPattern"),
+                "pattern {value}"
+            );
             assert_eq!(
                 original.to_bytes().expect("unchanged pattern owner"),
                 before

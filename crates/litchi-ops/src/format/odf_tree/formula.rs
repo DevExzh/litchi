@@ -212,7 +212,7 @@ pub(crate) fn set(
                             Code::UnsupportedCapability,
                             "only MathML token elements hold text",
                         )
-                        .with_property("text".to_owned()));
+                        .with_property_wire("text".to_owned()));
                     }
                     edit.set_text(&NodePath::new(node.item().route()), &value)
                         .map_err(staging)?;
@@ -347,7 +347,7 @@ pub(crate) fn add(
                     Code::UnsupportedProperty,
                     format!("`{other}` is not a property `add` accepts for a MathML element"),
                 )
-                .with_property(other.to_owned()));
+                .with_property_wire(other.to_owned()));
             },
         }
     }
@@ -355,14 +355,14 @@ pub(crate) fn add(
     let staging = |error| odf_staging_error(error, FileFormat::Odf);
     let mut element = Element::new(&tag)
         .map_err(|error| staging_error(error, FileFormat::Odf))
-        .map_err(|error| error.with_property("tag".to_owned()))?;
+        .map_err(|error| error.with_property_wire("tag".to_owned()))?;
     if let Some(content) = content.filter(|content| !content.is_empty()) {
         if !is_token(&element) {
             return Err(refusal(
                 Code::UnsupportedCapability,
                 "only MathML token elements hold text",
             )
-            .with_property("text".to_owned()));
+            .with_property_wire("text".to_owned()));
         }
         element.push_text(&content);
     }

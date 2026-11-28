@@ -471,7 +471,7 @@ fn merge_aliases_null_and_duplicate_properties_are_strictly_admitted() {
             )
             .expect_err("case-insensitive duplicate merge keys must refuse");
         assert_eq!(duplicate.code(), Code::InvalidArgument);
-        assert_eq!(duplicate.property(), Some("MERGE"));
+        assert_eq!(duplicate.property_wire(), Some("MERGE"));
     }
 }
 
@@ -862,7 +862,7 @@ fn merge_ingress_and_multi_sheet_rename_are_bounded_before_publication() {
             )
             .expect_err("multi-sheet rename remains ambiguous with merge");
         assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }

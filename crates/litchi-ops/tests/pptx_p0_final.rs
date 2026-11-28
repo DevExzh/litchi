@@ -364,7 +364,7 @@ fn modern_comment_add_refusals() {
             )
             .unwrap_err();
         assert_eq!(missing.code(), Code::MissingProperty);
-        assert_eq!(missing.property(), Some("created"));
+        assert_eq!(missing.property_wire(), Some("created"));
         let missing = file
             .add(
                 "/slide[1]",

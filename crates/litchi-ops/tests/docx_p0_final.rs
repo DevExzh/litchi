@@ -11,7 +11,7 @@ use litchi_core::FileFormat;
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 fn ok<T>(result: litchi_ops::Result<T>) -> T {
-    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property()))
+    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property_wire()))
 }
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {

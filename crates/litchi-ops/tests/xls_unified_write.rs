@@ -434,7 +434,7 @@ fn formula_scalar_set_and_clear_are_refused_without_losing_cached_formula() {
                 .set(FORMULA_B1, properties)
                 .expect_err("formula scalar mutation must be refused");
             assert_eq!(error.code(), Code::UnsupportedCapability);
-            assert_eq!(error.property(), Some(key));
+            assert_eq!(error.property_wire(), Some(key));
             assert_eq!(
                 original.to_bytes().expect("publish refused formula owner"),
                 before

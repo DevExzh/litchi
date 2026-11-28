@@ -356,7 +356,7 @@ fn bad_ole_equation_writes_are_typed_and_leave_the_input_intact() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("progId"));
+        assert_eq!(error.property_wire(), Some("progId"));
         let error = file
             .add(
                 "/slide[1]",

@@ -91,7 +91,7 @@ fn text_box_add_takes_formatting_fill_geometry_and_officecli_aliases() {
             .unwrap();
         let error = file.add("/slide[1]", bad).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("geometry"));
+        assert_eq!(error.property_wire(), Some("geometry"));
     }
 }
 
@@ -216,7 +216,7 @@ fn slide_transitions_set_and_clear() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("transition"));
+        assert_eq!(error.property_wire(), Some("transition"));
         assert_eq!(file.to_bytes().unwrap(), bytes);
 
         // A transition is set after the slide is added, not on `add`.

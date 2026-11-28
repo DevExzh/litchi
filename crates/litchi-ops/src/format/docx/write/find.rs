@@ -100,7 +100,7 @@ impl Docx {
                 Code::InvalidArgument,
                 "`text` replaces a whole run; with `find`, use `replace`",
             )
-            .with_property("text"));
+            .with_property_wire("text"));
         }
         // Admit the format properties as run properties, values included,
         // before reading.
@@ -353,7 +353,7 @@ fn refuse_alternate_spans(
                 Code::UnsupportedCapability,
                 "a match would span markup-compatibility alternate content (a drawing or text box with a fallback), which find does not edit",
             )
-            .with_property(crate::find::FIND)
+            .with_property_wire(crate::find::FIND)
             .with_suggestion(
                 "find text on one side of the object; its own text is not searched",
             ));
@@ -397,7 +397,7 @@ fn reach(nodes: &[Node<'_>]) -> Result<Reach> {
                     Code::UnsupportedCapability,
                     "find searches the document, the body, tables, rows, cells, content controls, paragraphs, hyperlinks, runs and comments",
                 )
-                .with_property(crate::find::FIND)
+                .with_property_wire(crate::find::FIND)
                 .with_suggestion(
                     "the document root also searches headers, footers, footnotes and endnotes",
                 ));

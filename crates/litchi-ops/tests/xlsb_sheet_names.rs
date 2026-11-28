@@ -165,7 +165,7 @@ fn complete_catalog_duplicate_names_fail_atomically_and_roll_back_batches() {
             .set(CHART, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect_err("chart name must not collide with worksheet");
         assert_eq!(duplicate.code(), Code::DuplicateName);
-        assert_eq!(duplicate.property(), Some("name"));
+        assert_eq!(duplicate.property_wire(), Some("name"));
         assert_eq!(
             source.to_bytes().expect("duplicate preserves source"),
             before

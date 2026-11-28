@@ -448,7 +448,7 @@ impl Xlsx {
                     Code::UnsupportedCapability,
                     "cell hyperlinks are set through one cell path",
                 )
-                .with_property("link")
+                .with_property_wire("link")
                 .with_format(FileFormat::Xlsx));
             },
         };
@@ -457,7 +457,7 @@ impl Xlsx {
                 Code::UnsupportedCapability,
                 "cell hyperlinks are set on one cell",
             )
-            .with_property("link")
+            .with_property_wire("link")
             .with_format(FileFormat::Xlsx));
         };
         let source = if self.signature() == super::Signature::Signed {
@@ -1730,7 +1730,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
 fn resolve_cell_type(operation: &mut CellAssignments) -> Result<()> {
     let conflict = |message: &'static str| {
         Error::new(Code::InvalidArgument, message)
-            .with_property("type")
+            .with_property_wire("type")
             .with_format(FileFormat::Xlsx)
     };
     if let Some(runs) = operation.runs.take() {
@@ -1752,7 +1752,7 @@ fn resolve_cell_type(operation: &mut CellAssignments) -> Result<()> {
                 Code::MissingProperty,
                 "type=richtext needs runs, or a text value",
             )
-            .with_property("runs")
+            .with_property_wire("runs")
             .with_format(FileFormat::Xlsx));
         },
         None => CellOperation::Retype(cell_type),
@@ -2741,7 +2741,7 @@ fn fill_error_key(operation: &CellAssignments) -> &'static str {
 fn unsupported_fill(key: &'static str, message: &'static str) -> Error {
     Error::new(Code::UnsupportedCapability, message)
         .with_format(FileFormat::Xlsx)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
 }
 
 fn validate_xml_text(value: &str, key: &str) -> Result<()> {
@@ -2964,7 +2964,7 @@ fn retype(
             Code::InvalidArgument,
             "type converts a stored value, not a formula",
         )
-        .with_property("type")
+        .with_property_wire("type")
         .with_format(FileFormat::Xlsx)),
     }
 }
@@ -2972,7 +2972,7 @@ fn retype(
 pub(super) fn invalid_property(key: &str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsx)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
 }
 
 pub(super) fn native_error(error: xlsx::Error) -> Error {
@@ -2982,7 +2982,7 @@ pub(super) fn native_error(error: xlsx::Error) -> Error {
 pub(super) fn native_property_error(error: xlsx::Error, key: &str) -> Error {
     native_error(error)
         .caused_by_argument(Code::InvalidValue)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
 }
 
 fn duplicate_property(key: &str) -> Error {
@@ -2990,7 +2990,7 @@ fn duplicate_property(key: &str) -> Error {
         Code::InvalidArgument,
         "the same XLSX cell property was supplied more than once",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
 }
 
 fn admit_border_line(
@@ -3076,7 +3076,7 @@ fn validate_border_assignments(operation: &CellAssignments) -> Result<()> {
 fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
     error
         .with_format(FileFormat::Xlsx)
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
 }
 
 /// A bounded run of disjoint direct cell payload writes.

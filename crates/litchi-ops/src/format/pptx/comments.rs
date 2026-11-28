@@ -54,14 +54,14 @@ fn admit(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
     for (key, value) in props.iter() {
         let (index, entry) = COMMENT_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+            .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
             return Err(error(
                 Code::InvalidArgument,
                 "a comment property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry.prepare(operation, value, |setter, scalar| {
@@ -116,7 +116,7 @@ fn validate_date_time(value: &str, property: &'static str) -> Result<()> {
             Code::InvalidValue,
             "a comment date is an XML dateTime such as 2026-10-17T09:30:00Z",
         )
-        .with_property(property))
+        .with_property_wire(property))
     }
 }
 
@@ -214,7 +214,7 @@ impl Pptx {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let values = admit(node.props(), Operation::Add, limits)?;
         let author = values.author.ok_or_else(|| {
-            error(Code::MissingProperty, "comments require an author").with_property("author")
+            error(Code::MissingProperty, "comments require an author").with_property_wire("author")
         })?;
         let initials = values.initials.unwrap_or_else(|| {
             author
@@ -366,14 +366,14 @@ fn admit_modern<const N: usize>(
     for (key, value) in props.iter() {
         let (index, entry) = table
             .resolve(key.as_str())
-            .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+            .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
             return Err(error(
                 Code::InvalidArgument,
                 "a modern comment property was assigned more than once",
             )
-            .with_property(entry.spec.name));
+            .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
         entry.prepare(operation, value, |setter, scalar| {
@@ -529,7 +529,7 @@ impl Pptx {
         )?;
         let author = values.author.ok_or_else(|| {
             error(Code::MissingProperty, "modern comments require an author")
-                .with_property("author")
+                .with_property_wire("author")
         })?;
         // The editor reads no clock: the stamp is the caller's.
         let created = values.created.ok_or_else(|| {
@@ -537,36 +537,37 @@ impl Pptx {
                 Code::MissingProperty,
                 "modern comments require a creation stamp",
             )
-            .with_property("created")
+            .with_property_wire("created")
             .with_suggestion("pass created=<xsd:dateTime>, for example 2026-10-19T09:30:00Z")
         })?;
         let initials = values.initials.unwrap_or_else(|| derived_initials(&author));
         let thread = match values.parent.as_deref() {
             None => None,
             Some(path) => {
-                let path = PathArg::parse(path).map_err(|error| error.with_property("parent"))?;
+                let path =
+                    PathArg::parse(path).map_err(|error| error.with_property_wire("parent"))?;
                 let node = crate::path::resolve::get(&nav, &path)
-                    .map_err(|error| error.with_property("parent"))?;
+                    .map_err(|error| error.with_property_wire("parent"))?;
                 let Item::ModernComment(thread) = node.item() else {
                     return Err(error(
                         Code::InvalidValue,
                         "a reply's parent is a top-level modern comment",
                     )
-                    .with_property("parent"));
+                    .with_property_wire("parent"));
                 };
                 if thread.slide != slide {
                     return Err(error(
                         Code::InvalidValue,
                         "a reply's parent is a modern comment of the same slide",
                     )
-                    .with_property("parent"));
+                    .with_property_wire("parent"));
                 }
                 if values.resolved.is_some() {
                     return Err(error(
                         Code::InvalidArgument,
                         "resolution is a thread-level state; a reply has none",
                     )
-                    .with_property("resolved"));
+                    .with_property_wire("resolved"));
                 }
                 Some(thread.index)
             },

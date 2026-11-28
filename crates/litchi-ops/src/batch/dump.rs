@@ -323,7 +323,7 @@ impl Out {
                         node.positional_path()
                     ),
                 )
-                .with_property(key),
+                .with_property_wire(key),
             );
         }
         Ok(props)
@@ -362,7 +362,7 @@ impl Out {
                             node.positional_path()
                         ),
                     )
-                    .with_property(key.as_str().to_owned()),
+                    .with_property_wire(key.as_str().to_owned()),
                 );
             } else {
                 kept.push(key.clone(), value.clone());
@@ -386,11 +386,11 @@ impl Out {
         // A read form dropped by both filters is reported once.
         let reported: Vec<Option<String>> = self.warnings[before..middle]
             .iter()
-            .map(|warning| warning.property().map(str::to_owned))
+            .map(|warning| warning.property_wire().map(str::to_owned))
             .collect();
         let mut index = middle;
         while index < self.warnings.len() {
-            let property = self.warnings[index].property().map(str::to_owned);
+            let property = self.warnings[index].property_wire().map(str::to_owned);
             if reported.contains(&property) {
                 self.warnings.remove(index);
             } else {
@@ -656,7 +656,7 @@ fn paragraph(
                 node.kind(),
                 node.positional_path()
             ),
-        ).with_property("numId"));
+        ).with_property_wire("numId"));
     }
     let text = if doc.runs {
         None
@@ -1116,7 +1116,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                                 shape.kind(),
                                 shape.positional_path()
                             ),
-                        ).with_property("x"));
+                        ).with_property_wire("x"));
                     }
                     let text = text(&shape)?;
                     if !text.is_empty() {

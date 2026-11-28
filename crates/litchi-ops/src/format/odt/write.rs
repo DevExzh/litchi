@@ -156,7 +156,8 @@ fn odf_color(color: Color, key: &'static str) -> Result<String> {
             rgba.blue()
         )),
         _ => Err(
-            refusal(Code::InvalidValue, "ODT colours are opaque #RRGGBB values").with_property(key),
+            refusal(Code::InvalidValue, "ODT colours are opaque #RRGGBB values")
+                .with_property_wire(key),
         ),
     }
 }
@@ -218,7 +219,7 @@ fn coerce(value: &PropValue<'_>, ty: ValueType, key: &'static str) -> Result<Opt
                 Scalar::Number(_) | Scalar::List(_) => Coerced::Other,
             }))
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Odt))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Odt))
 }
 
 fn coerce_text(value: &PropValue<'_>, key: &'static str) -> Result<Option<String>> {
@@ -235,12 +236,12 @@ fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
             Code::InvalidValue,
             "clearing this ODT property is not supported",
         )
-        .with_property(key)
+        .with_property_wire(key)
     })
 }
 
 fn wrong(key: &'static str) -> Error {
-    refusal(Code::InvalidValue, "the property value has the wrong type").with_property(key)
+    refusal(Code::InvalidValue, "the property value has the wrong type").with_property_wire(key)
 }
 
 fn bool_of(coerced: Option<Coerced>, key: &'static str) -> Result<bool> {
@@ -277,7 +278,7 @@ fn text_of(coerced: Option<Coerced>, key: &'static str) -> Result<Option<String>
 fn check_style(body: litchi_odt::body::Body<'_>, style: &str, key: &'static str) -> Result<()> {
     if body.common_style(style).is_none() && body.automatic_style(style).is_none() {
         return Err(refusal(Code::InvalidValue, "the ODT style does not exist")
-            .with_property(key)
+            .with_property_wire(key)
             .with_suggestion("name a style listed under /styles"));
     }
     Ok(())
@@ -297,12 +298,12 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 Code::UnsupportedProperty,
                 "the property is not an ODT property of this element",
             )
-            .with_property(name.to_owned()));
+            .with_property_wire(name.to_owned()));
         };
         if !spec.access.set {
             return Err(
                 refusal(Code::UnsupportedCapability, "the ODT property is read-only")
-                    .with_property(spec.name),
+                    .with_property_wire(spec.name),
             );
         }
         let key = spec.name;
@@ -348,7 +349,7 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                             Code::OutOfRange,
                             "ODT heading levels run from 1 to 10",
                         )
-                        .with_property(key));
+                        .with_property_wire(key));
                     },
                     _ => return Err(wrong(key)),
                 };
@@ -403,7 +404,7 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                     Code::UnsupportedCapability,
                     "the ODT property has no writer",
                 )
-                .with_property(key));
+                .with_property_wire(key));
             },
         }
     }
@@ -539,7 +540,7 @@ fn tab_props(
                 Code::UnsupportedProperty,
                 "the property is not an ODT tab stop property",
             )
-            .with_property(name.to_owned()));
+            .with_property_wire(name.to_owned()));
         };
         let key = spec.name;
         let coerced = required(coerce(value, spec.ty, key)?, key)?;
@@ -553,7 +554,7 @@ fn tab_props(
                             Code::OutOfRange,
                             "an ODT tab stop position runs from 0 to 31680 twips",
                         )
-                        .with_property(key)
+                        .with_property_wire(key)
                     })?;
                 // The same position keeps its spelling (an exact no-op).
                 if stop.0 != Some(i64::from(twips)) {
@@ -671,7 +672,7 @@ fn set_parts(
                                 "the property is not an ODT header or footer property",
                             )
                         }
-                        .with_property(name.to_owned()));
+                        .with_property_wire(name.to_owned()));
                     }
                     text = Some(required(coerce_text(value, "text")?, "text")?);
                 }
@@ -732,7 +733,7 @@ fn add_tab(
             Code::InvalidValue,
             "the ODT paragraph already has a tab stop at this position",
         )
-        .with_property("pos"));
+        .with_property_wire("pos"));
     }
     let ordinal = list
         .iter()
@@ -825,7 +826,7 @@ fn set_metadata(file: &Odt, props: &Props<'_>, limits: &SemanticLimits) -> Resul
                     "use title, subject, description, author, lastModifiedBy, language or keywords",
                 )
             }
-            .with_property(name.to_owned()));
+            .with_property_wire(name.to_owned()));
         };
         if *field == MetadataField::Keywords {
             let keywords = crate::props::keyword_list(value).ok_or_else(|| wrong(key))?;
@@ -1003,7 +1004,7 @@ fn admit_add(props: &Props<'_>, allowed: &[&str]) -> Result<()> {
                 Code::UnsupportedProperty,
                 "the property is not accepted when adding this ODT element",
             )
-            .with_property(key.as_str().to_owned()));
+            .with_property_wire(key.as_str().to_owned()));
         }
     }
     Ok(())
@@ -1017,7 +1018,7 @@ fn add_kind(name: &str) -> Option<Kind> {
 }
 
 fn missing(key: &'static str, message: &'static str) -> Error {
-    refusal(Code::MissingProperty, message).with_property(key)
+    refusal(Code::MissingProperty, message).with_property_wire(key)
 }
 
 /// Translate a unified new node into the leaf node.
@@ -1036,7 +1037,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                         Code::UnsupportedProperty,
                         "the property is not accepted when adding this ODT element",
                     )
-                    .with_property(name.to_owned()));
+                    .with_property_wire(name.to_owned()));
                 }
             }
             let style = add_text(props, "style")?;
@@ -1050,7 +1051,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .filter(|level| (1..=10).contains(level))
                     .ok_or_else(|| {
                         refusal(Code::OutOfRange, "ODT heading levels run from 1 to 10")
-                            .with_property("level")
+                            .with_property_wire("level")
                     })?;
                 LeafNew::Heading {
                     text: text()?,
@@ -1107,7 +1108,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .filter(|value| *value >= 1)
                     .ok_or_else(|| {
                         refusal(Code::OutOfRange, "ODT table dimensions are positive")
-                            .with_property(key)
+                            .with_property_wire(key)
                     })
             };
             LeafNew::Table {

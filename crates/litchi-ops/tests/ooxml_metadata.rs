@@ -173,7 +173,7 @@ fn create_time_metadata_is_authored_and_unstorable_fields_are_refused() {
         )
         .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
-        assert_eq!(error.property(), Some("content_type"));
+        assert_eq!(error.property_wire(), Some("content_type"));
     }
 }
 
@@ -243,6 +243,6 @@ fn custom_properties_and_timestamps_are_set_and_removed() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
-        assert_eq!(error.property(), Some("content_type"));
+        assert_eq!(error.property_wire(), Some("content_type"));
     }
 }

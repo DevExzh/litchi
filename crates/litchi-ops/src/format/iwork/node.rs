@@ -24,7 +24,7 @@ pub(crate) fn chart_length(points: f32) -> Result<crate::value::Length> {
             crate::error::Code::LimitExceeded,
             "chart font size is outside the unified length range",
         )
-        .with_property("font.size".to_owned()));
+        .with_property_wire("font.size".to_owned()));
     }
     Ok(crate::value::Length::from_emu(rounded as i64))
 }

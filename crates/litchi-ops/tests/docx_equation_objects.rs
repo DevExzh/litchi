@@ -386,7 +386,7 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
             )
             .expect_err("only MathType objects are made");
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("progId"));
+        assert_eq!(error.property_wire(), Some("progId"));
         let error = file
             .add(
                 "/body",
@@ -442,7 +442,7 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
             )
             .expect_err("mtef on Office Math");
         assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(error.property(), Some("mtef"));
+        assert_eq!(error.property_wire(), Some("mtef"));
     }
 }
 

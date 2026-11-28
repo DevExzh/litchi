@@ -259,7 +259,7 @@ pub(crate) fn set(
                             Code::InvalidValue,
                             "the keywords take a list, or text separated by ';' or ','",
                         )
-                        .with_property("keywords")
+                        .with_property_wire("keywords")
                         .with_format(FileFormat::Odi)
                     })?;
                     edit.set_keywords(keywords).map_err(staging)?;
@@ -340,7 +340,7 @@ fn stage_frame(
                 .map(|value| {
                     u32::try_from(value).map_err(|_| {
                         refusal(Code::OutOfRange, "zIndex must be between 0 and 4294967295")
-                            .with_property("zIndex".to_owned())
+                            .with_property_wire("zIndex".to_owned())
                     })
                 })
                 .transpose()?;

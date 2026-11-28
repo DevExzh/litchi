@@ -202,7 +202,7 @@ pub(super) fn plan(
                 Code::UnsupportedCapability,
                 "listStyle applies to paragraphs",
             )
-            .with_property("listStyle"));
+            .with_property_wire("listStyle"));
         };
         let own = paragraph.numbering().map_err(Error::from)?;
         let level = own.map_or(0, |numbering| numbering.level);

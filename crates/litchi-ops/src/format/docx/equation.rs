@@ -228,7 +228,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
     for (key, value) in props.iter() {
         let (_, entry) = EQUATION_REGISTRY
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         entry
             .prepare(operation, value, |setter, value| {
                 let text = match value {
@@ -270,7 +270,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
             })
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
     }
@@ -279,7 +279,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
             Code::MissingProperty,
             "a DOCX equation needs its content: latex or omml",
         )
-        .with_property("latex")
+        .with_property_wire("latex")
         .with_format(FileFormat::Docx)
     })?;
     Ok(Request {
@@ -295,7 +295,7 @@ fn no_mtef_for_office_math() -> Error {
         Code::UnsupportedCapability,
         "an Office Math equation holds no MTEF: mtef writes equation objects",
     )
-    .with_property("mtef")
+    .with_property_wire("mtef")
     .with_format(FileFormat::Docx)
     .with_suggestion("give the Office Math equation as latex or omml")
 }
@@ -313,7 +313,7 @@ fn from_latex(latex: &str) -> Result<OfficeMath> {
                 Code::InvalidValue,
                 format!("the LaTeX does not convert to OMML: {error}"),
             )
-            .with_property("latex")
+            .with_property_wire("latex")
             .with_format(FileFormat::Docx)
         })?;
     if !losses.is_empty() {
@@ -324,7 +324,7 @@ fn from_latex(latex: &str) -> Result<OfficeMath> {
                 losses.join("; ")
             ),
         )
-        .with_property("latex")
+        .with_property_wire("latex")
         .with_format(FileFormat::Docx));
     }
     Ok(math)
@@ -337,13 +337,13 @@ fn from_latex(_latex: &str) -> Result<OfficeMath> {
         "converting LaTeX to an equation needs the `equation` cargo feature",
     )
     .with_suggestion("enable the `equation` cargo feature, or give the equation as omml")
-    .with_property("latex")
+    .with_property_wire("latex")
     .with_format(FileFormat::Docx))
 }
 
 fn invalid_omml(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
-        .with_property("omml")
+        .with_property_wire("omml")
         .with_format(FileFormat::Docx)
 }
 
@@ -387,7 +387,7 @@ fn leaf(error: litchi_docx::document::Error) -> Error {
             reason: reason @ litchi_docx::document::Refusal::EquationContent,
             ..
         } => Error::new(Code::InvalidValue, format!("the OMML is refused: {reason}"))
-            .with_property("omml")
+            .with_property_wire("omml")
             .with_format(FileFormat::Docx),
         error => Error::from(error),
     }
@@ -687,7 +687,7 @@ impl Docx {
                 Code::InvalidArgument,
                 "the equation's element name and its mode disagree",
             )
-            .with_property("mode"));
+            .with_property_wire("mode"));
         }
         request.mode = request.mode.or(named);
         if request.is_object() {

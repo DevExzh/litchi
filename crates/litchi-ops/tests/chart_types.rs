@@ -18,7 +18,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 fn ok<T>(result: litchi_ops::Result<T>) -> T {
-    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property()))
+    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property_wire()))
 }
 
 fn reopen(file: &File, eager: bool) -> File {

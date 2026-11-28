@@ -178,7 +178,7 @@ impl Docx {
         for (key, value) in node.props().iter() {
             let (_, entry) = super::spec::COLUMN_REGISTRY
                 .resolve(key.as_str())
-                .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+                .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             entry
                 .prepare(Operation::Add, value, |setter, value| {
                     match setter {
@@ -195,7 +195,7 @@ impl Docx {
                 })
                 .map_err(|error| {
                     error
-                        .with_property(key.as_str().to_owned())
+                        .with_property_wire(key.as_str().to_owned())
                         .with_format(FileFormat::Docx)
                 })?;
         }
@@ -224,7 +224,7 @@ impl Docx {
         for (key, value) in props.iter() {
             let (_, entry) = super::spec::COLUMN_REGISTRY
                 .resolve(key.as_str())
-                .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+                .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             entry
                 .prepare(Operation::Set, value, |setter, value| {
                     match setter {
@@ -240,7 +240,7 @@ impl Docx {
                 })
                 .map_err(|error| {
                     error
-                        .with_property(key.as_str().to_owned())
+                        .with_property_wire(key.as_str().to_owned())
                         .with_format(FileFormat::Docx)
                 })?;
         }

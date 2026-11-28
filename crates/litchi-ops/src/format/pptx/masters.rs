@@ -187,14 +187,14 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (_, entry) = table
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |(), value| {
                 if name.is_some() {
                     return Err(error(
                         Code::InvalidArgument,
                         "a property was assigned more than once",
                     )
-                    .with_property("name"));
+                    .with_property_wire("name"));
                 }
                 name = Some(owned_text(value, limits)?);
                 Ok(())
@@ -216,7 +216,7 @@ fn admit_text(props: &Props<'_>, limits: &SemanticLimits) -> Result<String> {
                 Code::UnsupportedCapability,
                 "master and layout shapes take text writes only",
             )
-            .with_property(key.as_str().to_owned()));
+            .with_property_wire(key.as_str().to_owned()));
         }
         text = Some(match value {
             crate::PropValue::Null => String::new(),
@@ -225,5 +225,5 @@ fn admit_text(props: &Props<'_>, limits: &SemanticLimits) -> Result<String> {
             })?,
         });
     }
-    text.ok_or_else(|| error(Code::MissingProperty, "nothing to set").with_property("text"))
+    text.ok_or_else(|| error(Code::MissingProperty, "nothing to set").with_property_wire("text"))
 }

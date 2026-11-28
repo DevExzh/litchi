@@ -150,7 +150,7 @@ fn a_source_backed_set_rejects_unstorable_fields_and_changes_nothing() {
         )
         .expect_err("unstorable");
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("content_type"));
+    assert_eq!(error.property_wire(), Some("content_type"));
     assert!(xlsb(&file).is_source_backed());
 }
 

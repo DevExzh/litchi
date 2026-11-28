@@ -79,7 +79,7 @@ const PRESETS: &[&str] = &[
 
 fn invalid(message: &'static str) -> Error {
     error(Code::InvalidValue, message)
-        .with_property("transition")
+        .with_property_wire("transition")
         .with_suggestion("use TYPE[-DIRECTION][-SPEED|-MS], for example fade, push-right or split-vertical-in, or none")
 }
 
@@ -222,7 +222,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Transition>> {
                 Code::UnsupportedCapability,
                 "the cube transition is not modeled natively",
             )
-            .with_property("transition")
+            .with_property_wire("transition")
             .with_suggestion("use prism, which PowerPoint shows as Cube"));
         },
         _ => {
@@ -491,7 +491,7 @@ mod tests {
         ] {
             let error = parse(text).expect_err(text);
             assert_eq!(error.code(), Code::InvalidValue, "{text}");
-            assert_eq!(error.property(), Some("transition"));
+            assert_eq!(error.property_wire(), Some("transition"));
         }
         assert_eq!(
             parse("cube").expect_err("cube").code(),

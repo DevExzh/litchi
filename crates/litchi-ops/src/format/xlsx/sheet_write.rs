@@ -65,7 +65,7 @@ pub(crate) fn try_set_sheet(
                 "renaming a selector with multiple sheet matches is ambiguous",
             )
             .with_format(FileFormat::Xlsx)
-            .with_property("name"));
+            .with_property_wire("name"));
         }
 
         // The native edit validates signed/encrypted/retained-source policy
@@ -172,7 +172,7 @@ impl Xlsx {
                 .map(|range| {
                     xlsx::auto_filter::Range::new(range.trim().replace('$', ""))
                         .map(|range| xlsx::auto_filter::Definition::new(Some(range)))
-                        .map_err(|error| Error::from(error).with_property("autoFilter"))
+                        .map_err(|error| Error::from(error).with_property_wire("autoFilter"))
                 })
                 .transpose()?;
             edit.set_auto_filter(position, value)
@@ -428,19 +428,19 @@ fn duplicate_property(key: &'static str) -> Error {
         Code::InvalidArgument,
         "the same XLSX sheet property was supplied more than once",
     )
-    .with_property(key)
+    .with_property_wire(key)
 }
 
 fn invalid_property(key: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsx)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 fn native_property_error(error: xlsx::Error, key: &'static str) -> Error {
     sheet_error(error)
         .caused_by_argument(Code::InvalidValue)
-        .with_property(key)
+        .with_property_wire(key)
 }
 
 /// Classify a native tab error at the unified XLSX boundary.
@@ -454,11 +454,11 @@ pub(super) fn sheet_error(error: xlsx::Error) -> Error {
         error @ xlsx::Error::SheetName(_) => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::InvalidValue)
-            .with_property("name"),
+            .with_property_wire("name"),
         error @ xlsx::Error::SheetNameConflict { .. } => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::DuplicateName)
-            .with_property("name"),
+            .with_property_wire("name"),
         error => Error::from(error).with_format(FileFormat::Xlsx),
     }
 }
@@ -471,7 +471,7 @@ fn native_error(error: xlsx::Error) -> Error {
         } => Error::from(error)
             .with_format(FileFormat::Xlsx)
             .caused_by_argument(Code::InvalidArgument)
-            .with_property("hidden"),
+            .with_property_wire("hidden"),
         error => sheet_error(error),
     }
 }
@@ -479,7 +479,7 @@ fn native_error(error: xlsx::Error) -> Error {
 fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
     error
         .with_format(FileFormat::Xlsx)
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
 }
 
 fn expanded_limit(observed: usize, maximum: usize) -> Error {

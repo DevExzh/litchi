@@ -100,7 +100,7 @@ fn the_root_refuses_other_keys_by_name() {
             .set("/", props! { litchi_ops::Key::wire("title") => "T", litchi_ops::Key::wire("calc.mode") => "manual" })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
-        assert_eq!(error.property(), Some("calc.mode"), "{format:?}");
+        assert_eq!(error.property_wire(), Some("calc.mode"), "{format:?}");
         let error = file
             .set("/", props! { litchi_ops::Key::wire("title") => "a", litchi_ops::Key::wire("TITLE") => "b" })
             .unwrap_err();
@@ -112,7 +112,7 @@ fn the_root_refuses_other_keys_by_name() {
         .set("/", props! { litchi_ops::Key::wire("contentType") => "x" })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("content_type"));
+    assert_eq!(error.property_wire(), Some("content_type"));
     // Every OOXML format writes application properties on the root too.
     for format in [FileFormat::Docx, FileFormat::Xlsx, FileFormat::Pptx] {
         let file = create(format)
@@ -160,7 +160,7 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
             .value()
             .warnings
             .iter()
-            .map(|warning| warning.property())
+            .map(|warning| warning.property_wire())
             .collect();
         assert_eq!(skipped, [Some("theme.color.dk1")], "{format:?}");
         assert_eq!(metadata(commit.file()).title.as_deref(), Some("T"));

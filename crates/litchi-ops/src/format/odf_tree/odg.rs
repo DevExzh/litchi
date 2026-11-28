@@ -424,7 +424,7 @@ pub(crate) fn add(
             ] {
                 let value = props.remove(key).ok_or_else(|| {
                     refusal(Code::InvalidArgument, format!("an ODG shape needs `{key}`"))
-                        .with_property(key.to_owned())
+                        .with_property_wire(key.to_owned())
                 })?;
                 geometry.push(odf_length(required(
                     super::write::length(value, key, spec)?,
@@ -481,7 +481,7 @@ fn reject_rest(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODG {element}"),
         )
-        .with_property(key.clone()));
+        .with_property_wire(key.clone()));
     }
     Ok(())
 }

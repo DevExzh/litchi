@@ -1086,7 +1086,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
     let staging = |error| cells_error(error);
     let non_finite = || {
         refusal(Code::InvalidValue, "a cell number must be finite")
-            .with_property("value".to_owned())
+            .with_property_wire("value".to_owned())
     };
     value
         .with_coerced(ValueType::Scalar, |scalar| {
@@ -1109,7 +1109,7 @@ pub(crate) fn value_input(value: &PropValue<'_>) -> Result<Option<Input>> {
                 },
             })
         })
-        .map_err(|error| error.with_property("value"))
+        .map_err(|error| error.with_property_wire("value"))
 }
 
 /// The expression of a `formula` value; `null` clears the cell.
@@ -1118,7 +1118,7 @@ fn formula_expression(value: &PropValue<'_>) -> Result<Option<Expression>> {
     match text {
         None => Ok(None),
         Some(text) => Expression::parse(&text).map(Some).map_err(|error| {
-            edit_error(EditError::Formula(error)).with_property("formula".to_owned())
+            edit_error(EditError::Formula(error)).with_property_wire("formula".to_owned())
         }),
     }
 }
@@ -1157,7 +1157,7 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
                 format!("a Numbers cached formula result cannot be `{other}`"),
             )),
         })
-        .map_err(|error| error.with_property("cachedValue".to_owned()))
+        .map_err(|error| error.with_property_wire("cachedValue".to_owned()))
 }
 
 /// Parse the one cached-formula assignment in a property list before any
@@ -1185,14 +1185,14 @@ fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>>
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
         )
-        .with_property("cachedValue".to_owned()));
+        .with_property_wire("cachedValue".to_owned()));
     };
     let Some(expression) = formula_expression(formula)? else {
         return Err(refusal(
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
         )
-        .with_property("cachedValue".to_owned()));
+        .with_property_wire("cachedValue".to_owned()));
     };
     let cached = cached_value(
         props
@@ -1235,7 +1235,7 @@ fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
             Code::InvalidValue,
             "`numberFormat` takes `General`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
         )
-        .with_property("numberFormat".to_owned())
+        .with_property_wire("numberFormat".to_owned())
     };
     let code = code.trim();
     if code.eq_ignore_ascii_case("general") {
@@ -1275,7 +1275,7 @@ fn property_gap(element: &str, key: &str) -> Option<crate::Error> {
             key: gap_key,
         } if gap_element == element && gap_key.eq_ignore_ascii_case(key) => Some(
             refusal(gap.code, gap.reason)
-                .with_property(key.to_owned())
+                .with_property_wire(key.to_owned())
                 .with_suggestion(gap.follow_up),
         ),
         _ => None,
@@ -1291,7 +1291,7 @@ fn chart_font_size(
             Code::InvalidValue,
             "a chart font size must be positive and finite",
         )
-        .with_property("font.size".to_owned())
+        .with_property_wire("font.size".to_owned())
     })
 }
 
@@ -1583,7 +1583,7 @@ fn commit_comment(chain: &mut Chain<Package>, address: Address, text: Option<&st
             .package
             .clear_table_cell_comment(sheet, table, address.position()),
     }
-    .map_err(|failure| error(failure).with_property("comment".to_owned()))?;
+    .map_err(|failure| error(failure).with_property_wire("comment".to_owned()))?;
     let patch = commit.patch().clone();
     push(chain, commit.into_package(), Patch::Comment(patch));
     Ok(())
@@ -1662,7 +1662,7 @@ pub(crate) fn add(
             Code::InvalidArgument,
             "a merged range needs `ref` (`B2:C3`)",
         )
-        .with_property("ref".to_owned())
+        .with_property_wire("ref".to_owned())
     })?;
     let region = parse_region(&range)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
@@ -1721,7 +1721,7 @@ fn count_prop(value: &PropValue<'_>, key: &str) -> Result<u32> {
                 .map_err(|_| refusal(Code::InvalidValue, "a table size must be a positive count")),
             _ => Err(refusal(Code::InvalidValue, "a table size must be a count")),
         })
-        .map_err(|error| error.with_property(key.to_owned()))
+        .map_err(|error| error.with_property_wire(key.to_owned()))
 }
 
 /// The zero-based final position `placement` names among `count` siblings
@@ -1921,7 +1921,7 @@ fn parse_region(range: &str) -> Result<Region> {
             Code::InvalidValue,
             "`ref` must be an A1 range of at least two cells (`B2:C3`)",
         )
-        .with_property("ref".to_owned())
+        .with_property_wire("ref".to_owned())
     };
     let range = Area::from_a1(range).map_err(|_| invalid())?;
     let start = range.start();
@@ -1979,7 +1979,7 @@ fn add_comment(
     }
     let text = text.ok_or_else(|| {
         refusal(Code::InvalidArgument, "a cell comment needs `text`")
-            .with_property("text".to_owned())
+            .with_property_wire("text".to_owned())
     })?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let existing = package

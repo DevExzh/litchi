@@ -735,7 +735,7 @@ fn dotted_series_refusals_leave_the_input_unchanged() {
         ] {
             let error = source.add(parent, node).unwrap_err();
             assert_eq!(
-                (error.code(), error.property()),
+                (error.code(), error.property_wire()),
                 (code, Some(property)),
                 "{error}"
             );
@@ -795,7 +795,10 @@ fn dotted_series_keys_set_series_names_and_values_on_the_chart() {
             ),
         ] {
             let error = added.set(chart, props).unwrap_err();
-            assert_eq!((error.code(), error.property()), (code, Some(property)));
+            assert_eq!(
+                (error.code(), error.property_wire()),
+                (code, Some(property))
+            );
             assert_eq!(added.to_bytes().unwrap(), before);
         }
     }
@@ -821,11 +824,11 @@ fn warn_mode_failures_carry_the_skipped_properties() {
         );
         let error = source.apply_with(&item, &warn).unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty);
-        assert_eq!(error.property(), Some("data"));
+        assert_eq!(error.property_wire(), Some("data"));
         let skipped: Vec<_> = error
             .warnings()
             .iter()
-            .map(|warning| (warning.code(), warning.property(), warning.item()))
+            .map(|warning| (warning.code(), warning.property_wire(), warning.item()))
             .collect();
         assert_eq!(
             skipped,

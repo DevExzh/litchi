@@ -252,7 +252,7 @@ fn admission_follows_officecli() {
     // A bare find does nothing: OfficeCLI refuses it.
     let error = spec(Props::new().with(crate::Key::wire("find"), "a")).unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
-    assert_eq!(error.property(), Some("replace"));
+    assert_eq!(error.property_wire(), Some("replace"));
     // An empty replacement deletes.
     let props = Props::new()
         .with(crate::Key::wire("find"), "a")

@@ -191,7 +191,7 @@ fn styles_apply_by_name_and_unknown_styles_are_refused() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
-    assert_eq!(error.property(), Some("style"));
+    assert_eq!(error.property_wire(), Some("style"));
     let error = file
         .set(
             "/Sheet1/D3",
@@ -450,7 +450,7 @@ fn metadata_is_set_through_meta_xml() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(error.property(), Some("created"));
+    assert_eq!(error.property_wire(), Some("created"));
     let error = file
         .set(
             "/metadata",

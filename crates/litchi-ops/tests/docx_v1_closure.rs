@@ -12,7 +12,7 @@ use litchi_core::FileFormat;
 use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 fn ok<T>(result: litchi_ops::Result<T>) -> T {
-    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property()))
+    result.unwrap_or_else(|error| panic!("{error} ({:?})", error.property_wire()))
 }
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
@@ -168,7 +168,7 @@ fn table_borders_and_row_properties_are_set() {
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property(), Some("border.top"));
+        assert_eq!(error.property_wire(), Some("border.top"));
         let error = file
             .set(
                 "/body/tbl[1]/tr[1]",

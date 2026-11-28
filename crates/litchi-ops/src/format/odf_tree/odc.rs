@@ -569,7 +569,7 @@ fn chart_class(value: &str) -> Result<ChartClass> {
         "surface" => ChartClass::surface(),
         _ => {
             return Err(refusal(Code::InvalidValue, "unknown ODF chart type")
-                .with_property("chartType".to_owned())
+                .with_property_wire("chartType".to_owned())
                 .with_suggestion(
                     "use area, bar, bubble, circle, filled-radar, gantt, line, radar, ring, scatter, stock or surface",
                 ));
@@ -590,7 +590,7 @@ fn legend_position(value: &str) -> Result<LegendPosition> {
         "bottom-end" => LegendPosition::BottomEnd,
         _ => {
             return Err(refusal(Code::InvalidValue, "unknown ODF legend position")
-                .with_property("position".to_owned())
+                .with_property_wire("position".to_owned())
                 .with_suggestion(
                     "use start, end, top, bottom, top-start, top-end, bottom-start or bottom-end",
                 ));
@@ -686,7 +686,7 @@ pub(crate) fn add(
             _ => {
                 return Err(
                     refusal(Code::InvalidValue, "an axis dimension is x, y or z")
-                        .with_property("dimension".to_owned()),
+                        .with_property_wire("dimension".to_owned()),
                 );
             },
         };
@@ -702,7 +702,7 @@ pub(crate) fn add(
             Code::UnsupportedProperty,
             format!("`{key}` is not a property `add` accepts for an ODC {kind}"),
         )
-        .with_property(key.clone()));
+        .with_property_wire(key.clone()));
     }
     let mut edit = package.edit();
     edit.replace_chart(&definition)

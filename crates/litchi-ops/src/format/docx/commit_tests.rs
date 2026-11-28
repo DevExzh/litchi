@@ -437,7 +437,7 @@ fn paragraph_text_fanout_keeps_ordered_assignments_and_error_properties() {
                 props! { crate::Key::wire("TEXT") => "bad\u{b}text" },
             )
             .unwrap_err();
-        assert_eq!(error.property(), Some("TEXT"));
+        assert_eq!(error.property_wire(), Some("TEXT"));
         assert_eq!(xml(&original), before);
         let commit = original
             .set(

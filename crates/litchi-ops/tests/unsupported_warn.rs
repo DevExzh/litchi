@@ -43,14 +43,14 @@ fn warn_applies_the_supported_subset_exactly() {
     // The default refuses everything and names the first refused property.
     let error = file.apply(&item).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
-    assert_eq!(error.property(), Some("sparkle"));
+    assert_eq!(error.property_wire(), Some("sparkle"));
 
     let commit = file.apply_with(&item, &warn()).unwrap();
     let skipped: Vec<_> = commit
         .value()
         .warnings
         .iter()
-        .map(|warning| (warning.code(), warning.property(), warning.item()))
+        .map(|warning| (warning.code(), warning.property_wire(), warning.item()))
         .collect();
     assert_eq!(
         skipped,
@@ -152,7 +152,7 @@ fn warn_batches_report_per_item_and_stay_atomic() {
             ItemResult::Applied(applied) => applied
                 .warnings
                 .iter()
-                .map(|warning| (warning.property(), warning.item()))
+                .map(|warning| (warning.property_wire(), warning.item()))
                 .collect(),
             other => panic!("{other:?}"),
         })
@@ -234,7 +234,7 @@ fn warn_batches_keep_the_native_runs() {
         let properties = |warnings: &[litchi_ops::Error]| -> Vec<Option<String>> {
             warnings
                 .iter()
-                .map(|warning| warning.property().map(str::to_owned))
+                .map(|warning| warning.property_wire().map(str::to_owned))
                 .collect()
         };
         assert_eq!(
@@ -311,7 +311,7 @@ fn warn_docx_formatting_runs_match_sequential_application() {
         panic!("item 1 failed");
     };
     assert_eq!(applied.warnings.len(), 1);
-    assert_eq!(applied.warnings[0].property(), Some("sparkle"));
+    assert_eq!(applied.warnings[0].property_wire(), Some("sparkle"));
     assert_eq!(applied.warnings[0].item(), Some(1));
     assert!(
         commit.diagnostics().commits() < 4,
@@ -346,7 +346,7 @@ fn warn_adds_the_element_without_the_refused_properties() {
             .as_deref(),
         Some("/body/p[1]")
     );
-    assert_eq!(commit.value().warnings[0].property(), Some("em"));
+    assert_eq!(commit.value().warnings[0].property_wire(), Some("em"));
     let text = commit
         .file()
         .get("/body/p[1]")

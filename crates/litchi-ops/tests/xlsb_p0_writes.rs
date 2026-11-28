@@ -316,7 +316,7 @@ fn merges_set_read_back_and_unmerge_exactly() {
             matches!(error.leaf(), Source::Xlsb(PackageError::Refused(refusal))
             if refusal.kind() == RefusalKind::InvalidValue)
         );
-        assert_eq!(error.property(), Some("merge"));
+        assert_eq!(error.property_wire(), Some("merge"));
         assert!(error.suggestion().is_some());
         assert_eq!(merged.to_bytes().unwrap(), before_refusal);
         let error = merged
@@ -330,7 +330,7 @@ fn merges_set_read_back_and_unmerge_exactly() {
             matches!(error.leaf(), Source::Xlsb(PackageError::Refused(refusal))
             if refusal.kind() == RefusalKind::UnsupportedTarget)
         );
-        assert_eq!(error.property(), Some("merge"));
+        assert_eq!(error.property_wire(), Some("merge"));
         assert!(error.suggestion().is_some());
         assert_eq!(merged.to_bytes().unwrap(), before_refusal);
         let error = merged

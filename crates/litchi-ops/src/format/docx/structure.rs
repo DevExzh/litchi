@@ -569,7 +569,7 @@ pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
             Code::UnsupportedCapability,
             "list styles are not written in headers, footers and notes",
         )
-        .with_property("listStyle")
+        .with_property_wire("listStyle")
         .with_format(FileFormat::Docx));
     }
     Ok(paragraph)
@@ -1091,7 +1091,7 @@ fn run_path(paragraph: Position, run: Position) -> Path<'static> {
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {
     error
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Docx)
 }
 

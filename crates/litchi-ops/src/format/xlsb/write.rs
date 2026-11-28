@@ -1046,7 +1046,7 @@ fn set_sheet_with_limits(
             "renaming a selector with multiple sheet matches is ambiguous",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("name"));
+        .with_property_wire("name"));
     }
 
     if let Some(name) = assignments.name.as_deref() {
@@ -1093,7 +1093,7 @@ fn set_sheet_with_limits(
             .ok_or_else(|| {
                 Error::new(Code::PathNotFound, "the selected XLSB tab is absent")
                     .with_format(FileFormat::Xlsb)
-                    .with_property("name")
+                    .with_property_wire("name")
             })?;
     }
     if state_is_changed && let Some(state) = assignments.state {
@@ -1301,8 +1301,8 @@ fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &'sta
             format!("the XLSB {property} value is not valid"),
         )
         .with_format(FileFormat::Xlsb)
-        .with_property(property),
-        error => native_error(error).with_property(property),
+        .with_property_wire(property),
+        error => native_error(error).with_property_wire(property),
     }
 }
 
@@ -1324,7 +1324,7 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
     for (key, value) in props.iter() {
         let (_, entry) = CELL_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| {
@@ -1353,7 +1353,7 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
                         let Some(Scalar::Bool(true)) = value else {
                             return Err(Error::new(Code::InvalidValue, "clear must be true")
                                 .with_format(FileFormat::Xlsb)
-                                .with_property("clear"));
+                                .with_property_wire("clear"));
                         };
                         clear = true;
                         assignments.staged_bytes = assignments
@@ -1510,7 +1510,7 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
                 "cell properties value and clear cannot be supplied together",
             )
             .with_format(FileFormat::Xlsb)
-            .with_property("clear"));
+            .with_property_wire("clear"));
         }
         assignments.value = Some(NativeScalar::Blank);
     }
@@ -1520,7 +1520,7 @@ fn admit_cell_properties(props: &Props<'_>, limits: &SemanticLimits) -> Result<C
             "cell properties formula and value (or clear) cannot be supplied together",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("formula"));
+        .with_property_wire("formula"));
     }
     assignments
         .format
@@ -1641,7 +1641,7 @@ fn cell_color(value: Option<Scalar<'_>>, property: &'static str) -> Result<Optio
             "XLSB formatting writes direct RGB colors only",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property(property)
+        .with_property_wire(property)
         .with_suggestion("use an RGB color such as `1F4E79`")),
     }
 }
@@ -1649,7 +1649,7 @@ fn cell_color(value: Option<Scalar<'_>>, property: &'static str) -> Result<Optio
 fn invalid_cell_value(property: &'static str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_format(FileFormat::Xlsb)
-        .with_property(property)
+        .with_property_wire(property)
 }
 
 fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
@@ -1667,7 +1667,7 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
                     "integer cell values must be exactly representable as XLSB numbers",
                 )
                 .with_format(FileFormat::Xlsb)
-                .with_property("value"));
+                .with_property_wire("value"));
             }
             Ok(NativeScalar::Number(number))
         },
@@ -1679,13 +1679,13 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
             "cell numbers must be finite normalized values or positive zero",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("value")),
+        .with_property_wire("value")),
         _ => Err(Error::new(
             Code::InvalidValue,
             "XLSB cell values support only text, bool, integer and finite number scalars",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("value")),
+        .with_property_wire("value")),
     }
 }
 
@@ -1700,7 +1700,7 @@ fn validate_cell_text(value: &str) -> Result<()> {
             "cell text is outside the XLSB string domain",
         )
         .with_format(FileFormat::Xlsb)
-        .with_property("value"));
+        .with_property_wire("value"));
     }
     Ok(())
 }
@@ -1787,7 +1787,7 @@ fn duplicate_cell_property(property: &'static str) -> Error {
         "the same XLSB cell property was supplied more than once",
     )
     .with_format(FileFormat::Xlsb)
-    .with_property(property)
+    .with_property_wire(property)
 }
 
 pub(super) fn package_from_editor(editor: XlsbEditor<'_>) -> litchi_xlsb::Package {
@@ -2175,7 +2175,7 @@ fn admit_sheet_properties(
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE
             .resolve(key.as_str())
-            .map_err(|error| error.with_property(key.as_str().to_owned()))?;
+            .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let entry = *entry;
         entry
             .prepare(operation, value, |setter, value| match setter {
@@ -2186,7 +2186,7 @@ fn admit_sheet_properties(
                     let Some(Scalar::Text(value)) = value else {
                         return Err(Error::new(Code::InvalidValue, "sheet name must be text")
                             .with_format(FileFormat::Xlsb)
-                            .with_property("name"));
+                            .with_property_wire("name"));
                     };
                     let observed = value.len().saturating_add(WRITE_ENTRY_OVERHEAD);
                     if observed > limits.max_staged_bytes() {
@@ -2278,7 +2278,7 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
     {
         return Err(Error::new(Code::InvalidValue, "the sheet name is invalid")
             .with_format(FileFormat::Xlsb)
-            .with_property("name"));
+            .with_property_wire("name"));
     }
     let catalog = file.catalog()?;
     let key = caseless_key(name);
@@ -2292,7 +2292,7 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
         return Err(
             Error::new(Code::DuplicateName, "a sheet name is already in use")
                 .with_format(FileFormat::Xlsb)
-                .with_property("name"),
+                .with_property_wire("name"),
         );
     }
     Ok(())
@@ -2364,7 +2364,7 @@ fn duplicate_property() -> Error {
         "the same XLSB sheet property was supplied more than once",
     )
     .with_format(FileFormat::Xlsb)
-    .with_property("name")
+    .with_property_wire("name")
 }
 
 fn allocation(resource: &'static str) -> Error {
@@ -2386,9 +2386,9 @@ fn rename_error(error: litchi_xlsb::package::PackageError) -> Error {
     if duplicate {
         return Error::new(Code::DuplicateName, "a sheet name is already in use")
             .with_format(FileFormat::Xlsb)
-            .with_property("name");
+            .with_property_wire("name");
     }
-    native_error(error).with_property("name")
+    native_error(error).with_property_wire("name")
 }
 
 /// Stream a finalized XLSB snapshot. Source-backed owners stream their

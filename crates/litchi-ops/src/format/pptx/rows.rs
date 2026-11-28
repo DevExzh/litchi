@@ -154,20 +154,20 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (index, entry) = TABLE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if seen & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a table property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             seen |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
                 match (setter, value) {
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property("name"))?;
+                        validate_text(value).map_err(|e| e.with_property_wire("name"))?;
                         name = Some(value.to_owned());
                     },
                     (TableSetter::Switch(switch), Some(Scalar::Bool(on))) => {
@@ -283,14 +283,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = ROW_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if seen & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a row property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             seen |= bit;
             entry.prepare(Operation::Add, value, |setter, value| {
@@ -304,7 +304,7 @@ impl Pptx {
                                 Code::InvalidValue,
                                 "cols does not match the table's grid; a row has one cell per grid column",
                             )
-                            .with_property("cols")
+                            .with_property_wire("cols")
                             .with_suggestion("omit cols, or add a column first"));
                         }
                     },
@@ -315,11 +315,11 @@ impl Pptx {
                                 Code::OutOfRange,
                                 "the seed text names a column past the table's grid",
                             )
-                            .with_property(entry.spec.name));
+                            .with_property_wire(entry.spec.name));
                         }
                         staged = staged.saturating_add(text.len());
                         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-                        validate_text(text).map_err(|e| e.with_property(entry.spec.name))?;
+                        validate_text(text).map_err(|e| e.with_property_wire(entry.spec.name))?;
                         if texts.len() <= column {
                             texts.resize(column + 1, String::new());
                         }
@@ -361,7 +361,7 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (_, entry) = ROW_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |setter, value| {
                 if let (RowSetter::Height, Some(Scalar::Length(length))) = (setter, value) {
                     height = Some(length.emu());
@@ -370,7 +370,7 @@ impl Pptx {
             })?;
         }
         let Some(height) = height else {
-            return Err(error(Code::MissingProperty, "nothing to set").with_property("height"));
+            return Err(error(Code::MissingProperty, "nothing to set").with_property_wire("height"));
         };
         self.change_rows(
             &item.table,
@@ -461,14 +461,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = TABLE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u32 << index;
             if seen & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a table property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             seen |= bit;
             entry.prepare(Operation::Add, value, |setter, value| {
@@ -481,11 +481,11 @@ impl Pptx {
                             value.len(),
                             limits.max_staged_bytes(),
                         )?;
-                        validate_text(value).map_err(|e| e.with_property("data"))?;
+                        validate_text(value).map_err(|e| e.with_property_wire("data"))?;
                         data = Some(value.to_owned());
                     },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
-                        validate_text(value).map_err(|e| e.with_property("name"))?;
+                        validate_text(value).map_err(|e| e.with_property_wire("name"))?;
                         name = Some(value.to_owned());
                     },
                     (setter, Some(Scalar::Length(length))) => {
@@ -527,7 +527,7 @@ impl Pptx {
                 Code::InvalidValue,
                 "a table has at least one row and one column",
             )
-            .with_property("data"));
+            .with_property_wire("data"));
         }
         cells.resize_with(row_count, Vec::new);
         for row in &mut cells {

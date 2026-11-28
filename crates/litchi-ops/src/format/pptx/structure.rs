@@ -180,14 +180,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = SLIDE_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u8 << index;
             if assigned & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "slide property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
             entry.prepare(Operation::Add, value, |property, value| {
@@ -209,7 +209,7 @@ impl Pptx {
                         )?;
                         if !matches!(property, SlideProperty::Layout) {
                             super::write::validate_text(value)
-                                .map_err(|error| error.with_property(entry.spec.name))?;
+                                .map_err(|error| error.with_property_wire(entry.spec.name))?;
                         }
                         let mut owned = String::new();
                         owned
@@ -251,7 +251,7 @@ impl Pptx {
                 Code::MissingProperty,
                 "slide insertion requires an exact layout name",
             )
-            .with_property("layout")
+            .with_property_wire("layout")
         })?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let count = self.slides_in_catalog()?;

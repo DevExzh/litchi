@@ -503,7 +503,7 @@ fn formulas_needing_workbook_context_are_a_typed_capability_gap() {
             )
             .expect_err("XLSB contextual formula authoring is unsupported");
         assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(error.property(), Some("formula"));
+        assert_eq!(error.property_wire(), Some("formula"));
         assert_eq!(
             original.to_bytes().expect("publish after formula refusal"),
             original_bytes

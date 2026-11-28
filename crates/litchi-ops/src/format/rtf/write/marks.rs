@@ -88,7 +88,7 @@ pub(super) fn append(targets: &mut Vec<Target>, node: &Node<'_>, maximum: usize)
 
 fn invalid(key: &str, message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
-        .with_property(key.to_owned())
+        .with_property_wire(key.to_owned())
         .with_format(FileFormat::Rtf)
 }
 
@@ -114,7 +114,7 @@ fn admit_keys(props: &Props<'_>, specs: &[PropSpec], add: bool) -> Result<()> {
                 Code::UnsupportedCapability,
                 "the requested RTF property is not writable",
             )
-            .with_property(key.as_str().to_owned())
+            .with_property_wire(key.as_str().to_owned())
             .with_format(FileFormat::Rtf));
         }
     }
@@ -139,7 +139,7 @@ fn scalar<T>(
                 .and_then(read)
                 .ok_or_else(|| invalid(key, "the RTF property value is out of range"))
         })
-        .map_err(|error| error.with_property(key).with_format(FileFormat::Rtf))
+        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
 fn twips(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i32> {
@@ -617,7 +617,7 @@ pub(super) fn add_tab(
     if props.get(crate::Key::wire("pos")).is_none() {
         return Err(
             Error::new(Code::MissingProperty, "an RTF tab stop needs a `pos`")
-                .with_property("pos")
+                .with_property_wire("pos")
                 .with_format(FileFormat::Rtf),
         );
     }

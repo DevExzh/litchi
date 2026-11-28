@@ -278,7 +278,7 @@ fn source_add_keeps_format_and_source_diagnostics() {
         .expect_err("layout is required");
     assert_eq!(error.code(), Code::MissingProperty);
     assert_eq!(error.format(), Some(FileFormat::Pptx));
-    assert!(error.property().is_some());
+    assert!(error.property_wire().is_some());
 }
 
 fn slide_property(file: &File, path: &str, key: &str) -> Option<String> {

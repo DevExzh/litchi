@@ -417,10 +417,10 @@ pub(crate) fn unsupported_field(metadata: &Metadata) -> Option<&'static str> {
 /// the shared field.  Existing property context, when any, always wins.
 pub(crate) fn with_unsupported_property(mut error: Error, property: Option<&'static str>) -> Error {
     if error.code() == Code::UnsupportedProperty
-        && error.property().is_none()
+        && error.property_wire().is_none()
         && let Some(property) = property
     {
-        error = error.with_property(property);
+        error = error.with_property_wire(property);
     }
     error
 }
@@ -461,7 +461,7 @@ pub(crate) fn admit(props: &Props<'_>, format: FileFormat) -> Result<Assignments
                 Code::UnsupportedProperty,
                 "the metadata key is not a document property",
             )
-            .with_property(name.to_owned())
+            .with_property_wire(name.to_owned())
             .with_format(format)
             .with_suggestion("use a root-metadata key such as `title`, or `custom.<name>`"));
         };
@@ -522,7 +522,7 @@ fn repeated(key: &str, format: FileFormat) -> Error {
         Code::InvalidArgument,
         "a metadata property was assigned more than once",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format)
 }
 
@@ -531,7 +531,7 @@ fn wrong_kind(key: &str, format: FileFormat) -> Error {
         Code::InvalidValue,
         "the metadata property requires text (RFC 3339 for timestamps)",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format)
 }
 
@@ -540,7 +540,7 @@ fn invalid(key: &str, format: FileFormat) -> Error {
         Code::InvalidValue,
         "the metadata value is not representable in OOXML document properties",
     )
-    .with_property(key.to_owned())
+    .with_property_wire(key.to_owned())
     .with_format(format)
 }
 
@@ -688,10 +688,10 @@ mod tests {
         ));
         let error = native_error(refusal, FileFormat::Xlsx);
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property(), None);
+        assert_eq!(error.property_wire(), None);
 
         let error = with_unsupported_property(error, Some("content_type"));
-        assert_eq!(error.property(), Some("content_type"));
+        assert_eq!(error.property_wire(), Some("content_type"));
 
         let error = native_error(
             properties::Error::SourceChanged {
