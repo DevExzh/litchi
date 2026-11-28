@@ -33,7 +33,7 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
   --bench unified
 ```
 
-The tables and plots below are one pinned local run. The process was pinned to
+The tables and plots below are pinned local runs. The process was pinned to
 CPU 0, used generated inputs for the unified suite, and used
 `test-data/ooxml/docx/comment.docx` for the matched DOCX comparison. Times are
 Criterion medians or the probe's elapsed wall time, in milliseconds unless
@@ -42,8 +42,8 @@ their packages and semantic models have different sizes.
 
 | Workload | Input | Median |
 | --- | --- | ---: |
-| Keynote `batch_add` | 20 shapes, n=10, one native commit | 2.3 ms |
-| Keynote `batch_add` | 20 shapes, n=100, one native commit | 10.2 ms |
+| Keynote `batch_add` | 100 shapes, n=100, one native commit | 21.1 ms |
+| Keynote `batch_add` | 1,000 shapes, n=100, one native commit | 862 ms |
 | DOC `batch_set` | 20 paragraphs, n=100, one native commit | 2.85 ms |
 | ODG `batch_set` | 20 shapes, n=100, one native commit | 7.89 ms |
 | ODC `batch_set` | 20 series, n=100, one native commit | 0.75 ms |
@@ -64,7 +64,7 @@ otherwise.
 | Workload | n=100 | n=1000 |
 | --- | ---: | ---: |
 | Keynote `batch_set` | 47.4 ms | 818.7 ms |
-| Keynote `batch_add` | 64.7 ms |  — |
+| Keynote `batch_add` | 21.1 ms | 862 ms |
 | DOC `batch_set` | 17.5 ms | 1.09 s |
 | ODG `batch_set` | 35.9 ms | 348 ms |
 | ODC `batch_set` | 0.782 ms | 6.60 ms |
@@ -74,8 +74,11 @@ otherwise.
 | ODC `batch_add` | 112 ms | 705 ms |
 | ODB `batch_add` | 47.3 ms | 300 ms |
 
-Keynote `batch_add` at 1,000 operations took 2.98 s with n=100. The n=1000
-case was not run because the generated document exceeded its semantic limit.
+The Keynote batch-add implementation now counts staged drawable ordinals in an
+indexed counter and verifies the final slide inventory once per affected slide.
+On the pinned CPU-0 run, 100 operations fell from 63.7 ms to 21.1 ms and 1,000
+operations fell from 3.19 s to 862 ms. The n=1000 case was not run because the
+generated document exceeded its semantic limit.
 The DOC n=1000 structural case was also refused by its operation limit. These
 refusals are reported by the benchmark runner instead of being timed as
 successful operations.
