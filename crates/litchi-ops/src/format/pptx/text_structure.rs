@@ -354,7 +354,7 @@ impl Pptx {
         {
             return Err(
                 error(Code::InvalidValue, "run text cannot contain a line break")
-                    .with_property("text"),
+                    .with_property_wire("text"),
             );
         }
         let Some(runs) = paragraph.paragraph().map(|paragraph| &paragraph.runs) else {

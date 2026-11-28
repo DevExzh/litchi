@@ -252,7 +252,7 @@ fn cell_edit_preserves_opaque_parts_and_non_part_members() {
     for (owner, eager) in [("source", false), ("eager", true)] {
         let original = open_bytes_owner(bytes.clone(), eager);
         let updated = original
-            .set("/Data/B2", props! { "value" => 43 })
+            .set("/Data/B2", props! { litchi_ops::Key::wire("value") => 43 })
             .unwrap_or_else(|error| panic!("{owner} cell edit: {error}"));
         let output = updated
             .to_bytes()
@@ -290,7 +290,7 @@ fn cell_edit_preserves_opaque_parts_and_non_part_members() {
             other => panic!("{owner} expected signed XLSX, got {other:?}"),
         };
         let edited = unsigned
-            .set("/Data/B2", props! { "value" => 43 })
+            .set("/Data/B2", props! { litchi_ops::Key::wire("value") => 43 })
             .unwrap_or_else(|error| panic!("{owner} cell edit: {error}"));
         let output = edited
             .to_bytes()

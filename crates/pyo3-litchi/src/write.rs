@@ -111,7 +111,7 @@ pub(crate) fn new_node<'a>(
     place: &'a Where,
 ) -> Result<NewNode<'a>, Failure> {
     let placement = place.placement()?;
-    NewNode::new(kind)
+    NewNode::wire(kind)
         .with_props(props)
         .map(|node| node.at(placement))
         .map_err(|error| Failure::read(&error))

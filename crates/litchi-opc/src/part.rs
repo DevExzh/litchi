@@ -5,7 +5,7 @@ pub use crate::payload::PayloadHandle;
 use crate::rel::{Relationship, Relationships};
 use crate::xml_attributes::BytesStartExt as _;
 use memchr::memmem;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesRef, Event};
 use quick_xml::{Reader, XmlVersion};
 /// Open Packaging Convention (OPC) objects related to package parts.
 ///
@@ -510,6 +510,10 @@ impl XmlPart {
         }
 
         let mut reader = self.reader();
+        // `extract_text` returns the element's textual content. Preserve
+        // whitespace around references and mixed text events instead of the
+        // package reader's structural default, which trims it.
+        reader.config_mut().trim_text(false);
         let mut target_depth = 0usize;
         let mut text_content = String::new();
 
@@ -527,9 +531,15 @@ impl XmlPart {
                     target_depth = target_depth.saturating_add(1);
                 },
                 Ok(Event::Text(e)) if target_depth > 0 => {
-                    // Efficiently decode text without unnecessary allocation
-                    let text = std::str::from_utf8(e.as_ref())?;
-                    text_content.push_str(text);
+                    // Decode the character encoding here. XML references are
+                    // delivered as separate `GeneralRef` events below.
+                    let text = e
+                        .decode()
+                        .map_err(|error| OpcError::XmlError(error.to_string()))?;
+                    text_content.push_str(&text);
+                },
+                Ok(Event::GeneralRef(reference)) if target_depth > 0 => {
+                    text_content.push_str(&decode_xml_reference(&reference)?);
                 },
                 Ok(Event::End(_)) if target_depth > 0 => {
                     target_depth -= 1;
@@ -603,6 +613,31 @@ impl XmlPart {
     /// Returns an error if the XML content is not valid UTF-8.
     pub fn xml_str(&self) -> Result<&str> {
         std::str::from_utf8(self.xml_bytes.decoded_or_empty()).map_err(Into::into)
+    }
+}
+
+/// Decode the predefined and numeric XML references emitted by quick-xml as
+/// separate events. Unknown named entities remain an error because OPC parts
+/// are XML 1.0 documents and external entity resolution is not permitted.
+fn decode_xml_reference(reference: &BytesRef<'_>) -> Result<String> {
+    if let Some(character) = reference
+        .resolve_char_ref()
+        .map_err(|error| OpcError::XmlError(error.to_string()))?
+    {
+        return Ok(character.to_string());
+    }
+    let name = reference
+        .decode()
+        .map_err(|error| OpcError::XmlError(error.to_string()))?;
+    match name.as_ref() {
+        "amp" => Ok("&".to_owned()),
+        "lt" => Ok("<".to_owned()),
+        "gt" => Ok(">".to_owned()),
+        "quot" => Ok("\"".to_owned()),
+        "apos" => Ok("'".to_owned()),
+        _ => Err(OpcError::XmlError(format!(
+            "unsupported XML entity reference '&{name};'"
+        ))),
     }
 }
 
@@ -921,6 +956,18 @@ mod tests {
         let mut part = XmlPart::new(partname, "application/xml".to_string(), xml.to_vec());
 
         assert_eq!(part.extract_text("text").unwrap(), Some("Kept".to_string()));
+    }
+
+    #[test]
+    fn extract_text_decodes_references_in_document_order() {
+        let partname = PackURI::new("/word/document.xml").unwrap();
+        let xml = br#"<root><text>Fish &amp; chips, 5 &lt; 6, caf&#233; &amp; tea</text></root>"#;
+        let mut part = XmlPart::new(partname, "application/xml".to_string(), xml.to_vec());
+
+        assert_eq!(
+            part.extract_text("text").unwrap(),
+            Some("Fish & chips, 5 < 6, café & tea".to_string())
+        );
     }
 
     #[test]

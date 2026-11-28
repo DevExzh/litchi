@@ -18,6 +18,7 @@
 
 use crate::{Error, Result};
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
+use litchi_ooxml_common::xml::decode_xml_reference;
 use quick_xml::{XmlVersion, events::Event, reader::Reader};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -186,7 +187,11 @@ fn parse_tree(xml: &[u8]) -> Result<Node> {
             Event::DocType(_) | Event::PI(_) => {
                 return Err(invalid("DTD and processing instructions are rejected"));
             },
-            Event::Decl(_) | Event::Comment(_) | Event::GeneralRef(_) => {},
+            Event::GeneralRef(reference) => {
+                let value = decode_xml_reference(&reference).map_err(xml_error)?;
+                append_text(&mut stack, &value)?;
+            },
+            Event::Decl(_) | Event::Comment(_) => {},
             Event::Eof => break,
         }
     }

@@ -135,7 +135,10 @@ fn range_merge_accepts_boolean_and_matching_a1_string_and_round_trips() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("serialize original");
         let merged = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("range merge=true");
         assert_eq!(
             cell_property(&merged, CELL_A1, "merge").as_deref(),
@@ -151,7 +154,10 @@ fn range_merge_accepts_boolean_and_matching_a1_string_and_round_trips() {
         );
 
         let matching = original
-            .set(RANGE_D1_E2, props! { "merge" => "D1:E2" })
+            .set(
+                RANGE_D1_E2,
+                props! { litchi_ops::Key::wire("merge") => "D1:E2" },
+            )
             .expect("matching A1 merge string");
         assert_eq!(
             cell_property(&matching, CELL_D1, "merge").as_deref(),
@@ -169,7 +175,10 @@ fn range_merge_accepts_boolean_and_matching_a1_string_and_round_trips() {
             Some("A1:B2")
         );
         let repeated = merged
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("repeat range merge")
             .to_bytes()
             .expect("publish repeated range merge");
@@ -184,7 +193,10 @@ fn cell_and_sheet_range_lists_create_multiple_merges() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let cell = original
-            .set(CELL_F1, props! { "merge" => "F1:G2,H1:I2" })
+            .set(
+                CELL_F1,
+                props! { litchi_ops::Key::wire("merge") => "F1:G2,H1:I2" },
+            )
             .expect("cell range-list merge");
         assert_eq!(
             cell_property(&cell, CELL_F1, "merge").as_deref(),
@@ -196,7 +208,10 @@ fn cell_and_sheet_range_lists_create_multiple_merges() {
         );
 
         let sheet = original
-            .set(SHEET, props! { "merge" => "F1:G2,H1:I2" })
+            .set(
+                SHEET,
+                props! { litchi_ops::Key::wire("merge") => "F1:G2,H1:I2" },
+            )
             .expect("sheet range-list merge");
         assert_eq!(
             cell_property(&sheet, CELL_F1, "merge").as_deref(),
@@ -215,7 +230,10 @@ fn explicit_merge_lists_selected_by_cells_are_planned_once_per_sheet() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let updated = original
-            .set(root_query("cell"), props! { "merge" => "B2:C3,D2:E3" })
+            .set(
+                root_query("cell"),
+                props! { litchi_ops::Key::wire("merge") => "B2:C3,D2:E3" },
+            )
             .expect("explicit merge list applies once for each selected sheet");
 
         for sheet in [1, 2] {
@@ -245,7 +263,10 @@ fn explicit_merge_list_cache_does_not_hide_selected_node_limits() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(root_query("cell"), props! { "merge" => "B2:C3" })?;
+                    transaction.set(
+                        root_query("cell"),
+                        props! { litchi_ops::Key::wire("merge") => "B2:C3" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -268,8 +289,8 @@ fn explicit_merge_geometry_can_share_one_edit_with_disjoint_cell_payloads() {
                 transaction.set(
                     root_query("cell"),
                     Props::new()
-                        .with("merge", "B2:C3")
-                        .with("value", "rewritten"),
+                        .with(litchi_ops::Key::wire("merge"), "B2:C3")
+                        .with(litchi_ops::Key::wire("value"), "rewritten"),
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -317,7 +338,10 @@ fn range_false_unmerges_exact_ranges_and_sweeps_contained_merges() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("serialize original");
         let no_existing = original
-            .set(RANGE_A1_B2, props! { "merge" => false })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect("unmerge absent range is a no-op");
         assert_eq!(
             no_existing.to_bytes().expect("publish absent unmerge"),
@@ -325,10 +349,16 @@ fn range_false_unmerges_exact_ranges_and_sweeps_contained_merges() {
         );
 
         let merged = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create exact range");
         let unmerged = merged
-            .set(RANGE_A1_B2, props! { "merge" => false })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect("unmerge exact range");
         assert_eq!(cell_property(&unmerged, CELL_A1, "merge"), None);
         assert_eq!(
@@ -337,26 +367,44 @@ fn range_false_unmerges_exact_ranges_and_sweeps_contained_merges() {
         );
 
         let two_merges = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create first contained range")
-            .set(RANGE_D1_E2, props! { "merge" => true })
+            .set(
+                RANGE_D1_E2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create second contained range");
         let swept = two_merges
-            .set("/sheet[1]/A1:E2", props! { "merge" => "sweep" })
+            .set(
+                "/sheet[1]/A1:E2",
+                props! { litchi_ops::Key::wire("merge") => "sweep" },
+            )
             .expect("sweep only contained ranges");
         assert_eq!(cell_property(&swept, CELL_A1, "merge"), None);
         assert_eq!(cell_property(&swept, CELL_D1, "merge"), None);
 
         let contained = merged
-            .set("/sheet[1]/B1:B2", props! { "merge" => false })
+            .set(
+                "/sheet[1]/B1:B2",
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect_err("a non-exact contained unmerge must refuse");
         assert_eq!(contained.code(), Code::MergeNotExact);
         let overlap = merged
-            .set("/sheet[1]/B1:C2", props! { "merge" => false })
+            .set(
+                "/sheet[1]/B1:C2",
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect_err("a partially overlapping unmerge must refuse");
         assert_eq!(overlap.code(), Code::MergeNotExact);
         let broad = merged
-            .set("/sheet[1]/A1:E2", props! { "merge" => false })
+            .set(
+                "/sheet[1]/A1:E2",
+                props! { litchi_ops::Key::wire("merge") => false },
+            )
             .expect_err("a broad non-exact unmerge must refuse");
         assert_eq!(broad.code(), Code::MergeNotExact);
     }
@@ -369,7 +417,10 @@ fn merge_aliases_null_and_duplicate_properties_are_strictly_admitted() {
         let original = open_owner(&bytes, eager);
         for alias in ["true", "yes", "1"] {
             let merged = original
-                .set(RANGE_A1_B2, props! { "merge" => alias })
+                .set(
+                    RANGE_A1_B2,
+                    props! { litchi_ops::Key::wire("merge") => alias },
+                )
                 .expect("range truthy alias");
             assert_eq!(
                 node_property(&merged, RANGE_A1_B2, "merge").as_deref(),
@@ -378,10 +429,16 @@ fn merge_aliases_null_and_duplicate_properties_are_strictly_admitted() {
         }
         for alias in ["none", "empty", "unmerge", "false", "0", "no", ""] {
             let merged = original
-                .set(RANGE_A1_B2, props! { "merge" => true })
+                .set(
+                    RANGE_A1_B2,
+                    props! { litchi_ops::Key::wire("merge") => true },
+                )
                 .expect("create merge for alias");
             let cleared = merged
-                .set(RANGE_A1_B2, props! { "merge" => alias })
+                .set(
+                    RANGE_A1_B2,
+                    props! { litchi_ops::Key::wire("merge") => alias },
+                )
                 .expect("merge alias clears exact range");
             assert_eq!(cell_property(&cleared, CELL_A1, "merge"), None, "{alias}");
             assert_eq!(
@@ -392,21 +449,29 @@ fn merge_aliases_null_and_duplicate_properties_are_strictly_admitted() {
         }
 
         let merged = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("merge before null reset");
         let cleared = merged
-            .set(RANGE_A1_B2, Props::new().with("merge", PropValue::Null))
+            .set(
+                RANGE_A1_B2,
+                Props::new().with(litchi_ops::Key::wire("merge"), PropValue::Null),
+            )
             .expect("null clears exact merge through registry policy");
         assert_eq!(cell_property(&cleared, CELL_A1, "merge"), None);
 
         let duplicate = original
             .set(
                 RANGE_A1_B2,
-                Props::new().with("merge", true).with("MERGE", false),
+                Props::new()
+                    .with(litchi_ops::Key::wire("merge"), true)
+                    .with(litchi_ops::Key::wire("MERGE"), false),
             )
             .expect_err("case-insensitive duplicate merge keys must refuse");
         assert_eq!(duplicate.code(), Code::InvalidArgument);
-        assert_eq!(duplicate.property(), Some("MERGE"));
+        assert_eq!(duplicate.property_wire(), Some("MERGE"));
     }
 }
 
@@ -419,9 +484,9 @@ fn sheet_merge_range_list_shares_one_name_and_hidden_edit() {
             .set(
                 "/sheet[1]",
                 Props::new()
-                    .with("name", "Data")
-                    .with("hidden", true)
-                    .with("merge", "A1:B2,C1:D2"),
+                    .with(litchi_ops::Key::wire("name"), "Data")
+                    .with(litchi_ops::Key::wire("hidden"), true)
+                    .with(litchi_ops::Key::wire("merge"), "A1:B2,C1:D2"),
             )
             .expect("sheet metadata and merge list share one native edit");
 
@@ -454,18 +519,24 @@ fn cell_false_unmerges_anchor_and_covered_follower_is_a_noop() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let merged = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create merge");
         let unmerged = merged
-            .set(CELL_A1, props! { "merge" => false })
+            .set(CELL_A1, props! { litchi_ops::Key::wire("merge") => false })
             .expect("anchor cell false unmerge");
         assert_eq!(cell_property(&unmerged, CELL_A1, "merge"), None);
 
         let merged_again = unmerged
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("recreate merge");
         let follower = merged_again
-            .set(CELL_B1, props! { "merge" => false })
+            .set(CELL_B1, props! { litchi_ops::Key::wire("merge") => false })
             .expect("covered follower false is a no-op");
         assert_eq!(
             cell_property(&follower, CELL_A1, "merge").as_deref(),
@@ -477,12 +548,15 @@ fn cell_false_unmerges_anchor_and_covered_follower_is_a_noop() {
         );
 
         let cell_enable = original
-            .set(CELL_A1, props! { "merge" => true })
+            .set(CELL_A1, props! { litchi_ops::Key::wire("merge") => true })
             .expect_err("cell merge=true is unsupported");
         assert_eq!(cell_enable.code(), Code::UnsupportedElement);
 
         let single = original
-            .set("/sheet[1]/A1:A1", props! { "merge" => true })
+            .set(
+                "/sheet[1]/A1:A1",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect_err("single-cell merge");
         assert_eq!(single.code(), Code::InvalidValue);
     }
@@ -495,7 +569,10 @@ fn merge_creation_refuses_follower_content_and_overlaps_atomically() {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("serialize follower source");
         let follower = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect_err("follower content must refuse merge creation");
         assert_eq!(follower.code(), Code::UnsupportedCapability);
         assert_eq!(
@@ -507,10 +584,16 @@ fn merge_creation_refuses_follower_content_and_overlaps_atomically() {
 
         let empty = open_owner(&fixture(), eager);
         let existing = empty
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create existing merge");
         let overlap = existing
-            .set("/sheet[1]/B1:C2", props! { "merge" => true })
+            .set(
+                "/sheet[1]/B1:C2",
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect_err("overlapping merge must refuse");
         assert_eq!(overlap.code(), Code::UnsupportedCapability);
     }
@@ -524,7 +607,10 @@ fn merge_transaction_replays_inverse_and_keeps_source_immutable() {
         let original_bytes = original.to_bytes().expect("serialize original");
         let commit = original
             .edit(|transaction| {
-                transaction.set(RANGE_A1_B2, props! { "merge" => true })?;
+                transaction.set(
+                    RANGE_A1_B2,
+                    props! { litchi_ops::Key::wire("merge") => true },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("stage merge transaction");
@@ -557,12 +643,15 @@ fn duplicate_merge_selectors_deduplicate_and_limits_are_checked_before_edit() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let merged = original
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("create selector merge");
         let duplicate = merged
             .set(
                 root_query("cell[mergeAnchor=true], cell[mergeAnchor=true]"),
-                props! { "merge" => false },
+                props! { litchi_ops::Key::wire("merge") => false },
             )
             .expect("duplicate anchor selector is deduplicated");
         assert_eq!(cell_property(&duplicate, CELL_A1, "merge"), None);
@@ -576,7 +665,10 @@ fn duplicate_merge_selectors_deduplicate_and_limits_are_checked_before_edit() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(RANGE_A1_B2, props! { "merge" => true })?;
+                    transaction.set(
+                        RANGE_A1_B2,
+                        props! { litchi_ops::Key::wire("merge") => true },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -600,7 +692,10 @@ fn no_op_selected_cells_still_consume_the_expansion_limit() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(root_query("cell"), props! { "merge" => false })?;
+                    transaction.set(
+                        root_query("cell"),
+                        props! { litchi_ops::Key::wire("merge") => false },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -627,20 +722,29 @@ fn sweep_expansion_is_bounded_and_explicit_lists_deduplicate() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(CELL_A1, props! { "merge" => "A1:B2,A1:B2" })?;
+                    transaction.set(
+                        CELL_A1,
+                        props! { litchi_ops::Key::wire("merge") => "A1:B2,A1:B2" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
             .expect("duplicate list entries consume one intent")
             .file()
-            .set(RANGE_D1_E2, props! { "merge" => true })
+            .set(
+                RANGE_D1_E2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .expect("second merge");
         let before = merged.to_bytes().unwrap();
         let error = merged
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set("/sheet[1]/A1:E2", props! { "merge" => "sweep" })?;
+                    transaction.set(
+                        "/sheet[1]/A1:E2",
+                        props! { litchi_ops::Key::wire("merge") => "sweep" },
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -648,7 +752,10 @@ fn sweep_expansion_is_bounded_and_explicit_lists_deduplicate() {
         assert_eq!(error.code(), Code::LimitExceeded);
         assert_eq!(merged.to_bytes().unwrap(), before);
         let swept = merged
-            .set("/sheet[1]/A1:E2", props! { "merge" => "sweep" })
+            .set(
+                "/sheet[1]/A1:E2",
+                props! { litchi_ops::Key::wire("merge") => "sweep" },
+            )
             .expect("bounded sweep");
         assert_eq!(cell_property(&swept, CELL_A1, "merge"), None);
         assert_eq!(cell_property(&swept, CELL_D1, "merge"), None);
@@ -670,7 +777,7 @@ fn huge_merge_is_one_structural_target_without_cell_expansion() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(range, props! { "merge" => true })?;
+                    transaction.set(range, props! { litchi_ops::Key::wire("merge") => true })?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -691,7 +798,7 @@ fn cell_payload_and_merge_share_one_native_edit_while_merge_is_a_barrier() {
             .edit(|transaction| {
                 transaction.set(
                     CELL_D1,
-                    props! { "value" => "new anchor", "merge" => "D1:E2" },
+                    props! { litchi_ops::Key::wire("value") => "new anchor", litchi_ops::Key::wire("merge") => "D1:E2" },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -706,8 +813,14 @@ fn cell_payload_and_merge_share_one_native_edit_while_merge_is_a_barrier() {
         let barrier = mixed
             .file()
             .edit(|transaction| {
-                transaction.set(CELL_A1, props! { "value" => "changed" })?;
-                transaction.set(RANGE_F1_G2, props! { "merge" => true })?;
+                transaction.set(
+                    CELL_A1,
+                    props! { litchi_ops::Key::wire("value") => "changed" },
+                )?;
+                transaction.set(
+                    RANGE_F1_G2,
+                    props! { litchi_ops::Key::wire("merge") => true },
+                )?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("cell-to-merge transaction");
@@ -733,7 +846,10 @@ fn merge_ingress_and_multi_sheet_rename_are_bounded_before_publication() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set(CELL_A1, Props::new().with("merge", repeated.as_str()))?;
+                    transaction.set(
+                        CELL_A1,
+                        Props::new().with(litchi_ops::Key::wire("merge"), repeated.as_str()),
+                    )?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )
@@ -742,11 +858,11 @@ fn merge_ingress_and_multi_sheet_rename_are_bounded_before_publication() {
         let error = original
             .set(
                 root_query("sheet"),
-                props! { "name" => "Same", "merge" => "A1:B2" },
+                props! { litchi_ops::Key::wire("name") => "Same", litchi_ops::Key::wire("merge") => "A1:B2" },
             )
             .expect_err("multi-sheet rename remains ambiguous with merge");
         assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.property(), Some("name"));
+        assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
@@ -755,13 +871,16 @@ fn merge_ingress_and_multi_sheet_rename_are_bounded_before_publication() {
 fn unmerge_and_cell_payload_broadcast_share_one_atomic_native_commit() {
     for eager in [false, true] {
         let original = open_owner(&sparse_fixture(), eager)
-            .set(RANGE_A1_B2, props! { "merge" => true })
+            .set(
+                RANGE_A1_B2,
+                props! { litchi_ops::Key::wire("merge") => true },
+            )
             .unwrap();
         let commit = original
             .edit(|transaction| {
                 transaction.set(
                     RANGE_A1_B2,
-                    props! { "merge" => false, "value" => "filled" },
+                    props! { litchi_ops::Key::wire("merge") => false, litchi_ops::Key::wire("value") => "filled" },
                 )?;
                 Ok::<_, litchi_ops::Error>(())
             })

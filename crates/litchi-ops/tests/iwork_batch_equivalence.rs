@@ -99,7 +99,7 @@ fn publish(file: &File) -> Outcome {
 fn sequential(file: &File, sets: &[Set]) -> Outcome {
     let mut current = file.clone();
     for (index, set) in sets.iter().enumerate() {
-        match current.set(set.path.as_str(), set.props.clone()) {
+        match current.set(set.path.as_str(), Props::from_wire(set.props.clone())) {
             Ok(next) => current = next,
             Err(error) => return Outcome::Refused(Some(index), format!("{:?}", error.code())),
         }
@@ -110,7 +110,7 @@ fn sequential(file: &File, sets: &[Set]) -> Outcome {
 fn closure(file: &File, sets: &[Set]) -> Outcome {
     let edited = file.edit(|tx| {
         for set in sets {
-            tx.set(set.path.as_str(), set.props.clone())?;
+            tx.set(set.path.as_str(), Props::from_wire(set.props.clone()))?;
         }
         Ok(())
     });
@@ -128,7 +128,7 @@ fn batch(file: &File, sets: &[Set]) -> Outcome {
             item.path = Some(set.path.clone().into());
             let mut props = Props::new();
             for (key, value) in &set.props {
-                props = props.with(*key, value.clone());
+                props = props.with(litchi_ops::Key::wire(*key), value.clone());
             }
             item.props = Some(props);
             item

@@ -137,6 +137,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// The kind's spec entry.
     pub(crate) fn spec(self) -> &'static ElementSpec<Self> {
         &SPEC.elements[self as usize]
@@ -145,7 +150,7 @@ impl Kind {
     /// The OfficeCLI `type` of elements of this kind (`paragraph`, `cell`).
     #[must_use]
     pub fn type_name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 
     /// Whether the format has the kind but this adapter cannot read it yet:
@@ -1141,7 +1146,7 @@ macro_rules! gaps {
     ($($name:ident: $element:literal, $follow_up:literal, $reason:literal;)+) => {
         $(
             static $name: GapSpec = GapSpec {
-                subject: Subject::Element($element),
+                subject: Subject::ElementWire($element),
                 code: Code::UnsupportedCapability,
                 follow_up: $follow_up,
                 reason: $reason,
@@ -1167,7 +1172,7 @@ const fn unlisted_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -1186,7 +1191,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1208,7 +1213,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children: &[],
@@ -1769,13 +1774,13 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "a complex field is one field node (begin, instruction, result and end); its field-character and instruction runs are not separate elements",
             ),
             GapSpec {
-                subject: Subject::Element("diagram"),
+                subject: Subject::ElementWire("diagram"),
                 code: Code::UnsupportedPath,
                 follow_up: "none: out of scope",
                 reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element",
             },
             GapSpec {
-                subject: Subject::Property {
+                subject: Subject::PropertyWire {
                     element: "sdt",
                     key: "type",
                 },
@@ -1784,7 +1789,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "the leaf reads a content control's id, tag and alias only",
             },
             GapSpec {
-                subject: Subject::Property {
+                subject: Subject::PropertyWire {
                     element: "sdt",
                     key: "lock",
                 },
@@ -1793,7 +1798,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "the leaf reads a content control's id, tag and alias only",
             },
             GapSpec {
-                subject: Subject::Property {
+                subject: Subject::PropertyWire {
                     element: "section",
                     key: "pageWidth",
                 },
@@ -1802,7 +1807,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "section properties are read through the section inventory, which the node view does not wire yet",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph",
                     context: "wrapped-or-unproven-selection",
@@ -1812,7 +1817,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraphs in cells and content controls are edited through proven element paths; paragraphs in w:customXml wrappers, wrapped rows or cells, or markup-compatibility content selected outside runs have no proven raw position; alternate content inside runs keeps every position",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "set",
                     element: "run",
                     context: "wrapped-or-unproven-selection",
@@ -1822,7 +1827,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "direct runs and direct runs of hyperlinks are edited; runs in tracked changes, smart tags, custom XML or other wrappers, and paragraphs with comment-reference runs, have no proven raw ordinal",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph/run",
                     context: "mixed-paragraph-run-fanout",
@@ -1832,7 +1837,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "one DOCX mutation admits one target kind, so a paragraph/run union is refused before staging rather than applying a descendant ordinal to the wrong leaf",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph/run",
                     context: "managed-transaction",
@@ -1842,7 +1847,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "the formatting transaction has not proven edit admission and publication for execution-context-managed DOCX owners; the read projection remains available",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph/run",
                     context: "complex-leaf-content",
@@ -1852,7 +1857,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "fields and other nested or unmodeled run content lack a proven raw ownership and address mapping for leaf edits; markup-compatibility alternate content in a run is one opaque object, so a text set over one whose branches hold text (a text box) is refused",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "add",
                     element: "paragraph/run",
                     context: "managed-transaction",
@@ -1862,7 +1867,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "structural insertion uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "add",
                     element: "paragraph",
                     context: "wrapped-or-unproven-parent",
@@ -1872,7 +1877,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraphs are added under the body, cells and block content controls; parents whose raw position is not proven are refused",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "add",
                     element: "run",
                     context: "wrapped-or-unproven-parent",
@@ -1882,7 +1887,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "runs are added beside the direct runs of any proven paragraph; insertion inside a hyperlink and under wrapped paragraphs is refused",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "remove",
                     element: "paragraph/run",
                     context: "managed-transaction",
@@ -1892,7 +1897,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "structural removal uses the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "remove",
                     element: "paragraph/run",
                     context: "wrapped-or-unproven-selection",
@@ -1902,7 +1907,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraphs, runs, hyperlinks, tables, rows, cells and content controls are removed through proven element paths; wrapped selections, the last paragraph of a cell, the last cell of a row and the last row of a table are refused",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "remove",
                     element: "paragraph/run",
                     context: "complex-leaf-content",
@@ -1912,7 +1917,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraph and run dependency scans refuse open ranges, field interiors, tracked changes and story references rather than dropping their relationships",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "move",
                     element: "paragraph/run",
                     context: "managed-transaction",
@@ -1922,7 +1927,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraph and direct-run movement use the unmanaged DOCX transaction path; execution-context-managed owners refuse the leaf splice until managed admission is proven",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "move",
                     element: "paragraph/run",
                     context: "wrapped-or-unproven-selection",
@@ -1932,7 +1937,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "body paragraphs, direct runs, tables, rows and nested paragraphs move through proven anchors; nested runs and wrapped selections have no proven anchor",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "move",
                     element: "paragraph/run",
                     context: "complex-leaf-content",
@@ -1942,7 +1947,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraph and direct-run movement preserves exact source fragments but refuses open ranges, field interiors, namespace changes, tracked changes and unmodeled dependencies",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "swap",
                     element: "paragraph/run",
                     context: "managed-transaction",
@@ -1952,7 +1957,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraph and direct-run swapping compose unmanaged fragment moves; execution-context-managed owners refuse the leaf splice until managed admission is proven",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "swap",
                     element: "paragraph/run",
                     context: "nested-or-unproven-selection",
@@ -1962,7 +1967,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "only direct main-body paragraphs or direct runs can be swapped; nested and wrapped selections have no proven anchors",
             },
             GapSpec {
-                subject: Subject::Operation {
+                subject: Subject::OperationWire {
                     verb: "swap",
                     element: "paragraph/run",
                     context: "complex-leaf-content",
@@ -1972,7 +1977,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "paragraph and direct-run swapping preserves exact source fragments but refuses field interiors, namespace changes, tracked changes and unmodeled dependencies",
             },
             GapSpec {
-                subject: Subject::View("html"),
+                subject: Subject::ViewWire("html"),
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
                 reason: "rendering is outside the unified layer",

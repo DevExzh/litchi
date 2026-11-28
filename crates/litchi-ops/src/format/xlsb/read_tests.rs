@@ -248,7 +248,7 @@ fn file_navigation_query_and_views_match_source_and_eager() {
 
     for file in &files {
         let root = file.get("/").expect("workbook root");
-        assert_eq!(root.kind(), "workbook");
+        assert_eq!(root.kind(), crate::vocab::ElementKind::Workbook);
         assert_eq!(root.path().to_string(), "/");
 
         let sheets = child_paths(&root).expect("sheet children");
@@ -263,7 +263,7 @@ fn file_navigation_query_and_views_match_source_and_eager() {
                 .get(input)
                 .unwrap_or_else(|error| panic!("{input}: {error}"));
             assert_eq!(node.path().to_string(), canonical, "{input}");
-            assert_eq!(node.kind(), kind, "{input}");
+            assert_eq!(node.kind().as_str(), kind, "{input}");
         }
 
         assert!(file.find("/missing").expect("find missing").is_none());
@@ -323,11 +323,11 @@ fn physical_tab_ordinals_include_chart_tabs_and_grid_access_is_refused() {
         let first = file
             .get("/sheet[1]/A1")
             .unwrap_or_else(|error| panic!("owner {owner} first worksheet: {error}"));
-        assert_eq!(first.kind(), "cell");
+        assert_eq!(first.kind(), crate::vocab::ElementKind::Cell);
         let tail = file
             .get("/sheet[3]/A1")
             .unwrap_or_else(|error| panic!("owner {owner} tail worksheet: {error}"));
-        assert_eq!(tail.kind(), "cell");
+        assert_eq!(tail.kind(), crate::vocab::ElementKind::Cell);
 
         let chart = file.get("/sheet[2]").expect("chart tab node");
         assert!(child_paths(&chart).expect("chart children").is_empty());
@@ -375,11 +375,11 @@ fn missing_stored_sparse_ranges_and_dense_views_obey_the_budget() {
     let files = both(&bytes);
     for file in &files {
         let missing = file.get("/Sparse/B2").expect("missing cells have paths");
-        assert_eq!(missing.kind(), "cell");
+        assert_eq!(missing.kind(), crate::vocab::ElementKind::Cell);
         assert_eq!(missing.path().to_string(), "/sheet[1]/B2");
 
         let range = file.get("/Sparse/A1:E5").expect("sparse range");
-        assert_eq!(range.kind(), "range");
+        assert_eq!(range.kind(), crate::vocab::ElementKind::Range);
         let stored = child_paths(&range).expect("stored range children");
         assert_eq!(stored.len(), 3);
         assert!(stored.iter().all(|path| !path.ends_with("B2")));
@@ -408,7 +408,7 @@ fn missing_stored_sparse_ranges_and_dense_views_obey_the_budget() {
 fn malformed_deferred_sheet_is_not_read_by_root_or_limited_walk() {
     let file = open(malformed_second_sheet(), SourceMode::Auto);
     let root = file.get("/").expect("catalog-only root");
-    assert_eq!(root.kind(), "workbook");
+    assert_eq!(root.kind(), crate::vocab::ElementKind::Workbook);
 
     let mut sink = Vec::new();
     root.view_with(ViewOptions::default().depth(0))
@@ -417,7 +417,8 @@ fn malformed_deferred_sheet_is_not_read_by_root_or_limited_walk() {
     assert_eq!(
         file.get("/sheet[1]/A1")
             .expect("first worksheet is still readable")
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 
@@ -494,7 +495,7 @@ fn indexed_cached_fallback_projects_scalars_without_formula_or_style_metadata() 
     let cached_formula = source
         .get("/sheet[1]/B10")
         .expect("indexed cached formula scalar");
-    assert_eq!(cached_formula.kind(), "cell");
+    assert_eq!(cached_formula.kind(), crate::vocab::ElementKind::Cell);
     let text = cached_formula
         .view()
         .text()
@@ -588,7 +589,8 @@ fn indexed_cached_fallback_preserves_stale_source_errors() {
     assert_eq!(
         file.get("/sheet[1]/B10")
             .expect("initial cached fallback")
-            .kind(),
+            .kind()
+            .as_str(),
         "cell"
     );
 

@@ -1143,7 +1143,10 @@ mod tests {
         let before = outcome(eager.get(by_name.as_str()));
         assert!(before.starts_with("ok "), "{before}");
         let renamed = eager
-            .set("/sheet[1]", crate::props! { "name" => "Renamed" })
+            .set(
+                "/sheet[1]",
+                crate::props! { crate::Key::wire("name") => "Renamed" },
+            )
             .unwrap();
         let after = outcome(renamed.get(by_name.as_str()));
         assert!(after.starts_with("err "), "{after}");

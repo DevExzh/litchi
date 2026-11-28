@@ -103,7 +103,7 @@ pub(crate) fn add_axis(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, Path<'static>)> {
-    let Some(axis) = Axis::of(node.kind()) else {
+    let Some(axis) = Axis::of(node.kind_name()) else {
         return Err(refusal(
             Code::UnsupportedElement,
             "XLS adds sheet tabs under the workbook and rows or columns under a sheet",
@@ -321,13 +321,13 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
             Code::InvalidArgument,
             "the same XLS layout property was supplied more than once",
         )
-        .with_property(name)
+        .with_property_wire(name)
     };
     for (key, value) in props.iter() {
         let with_key = |error: Error| {
             error
                 .with_format(FileFormat::Xls)
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
         };
         match axis {
             Axis::Row => {
@@ -342,7 +342,7 @@ fn admit_layout(axis: Axis, props: &crate::props::Props<'_>) -> Result<LayoutAss
                                     Code::InvalidValue,
                                     "an XLS row height must be greater than zero and at most 409 points",
                                 )
-                                .with_property("height"));
+                                .with_property_wire("height"));
                             }
                             if assignments.size.replace(twips as u16).is_some() {
                                 return Err(duplicate("height"));

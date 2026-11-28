@@ -120,7 +120,7 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
     for (key, value) in props.iter() {
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
-                .with_property(key.as_str().to_owned())
+                .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
         // Coerce and check the value now; the staged write repeats it.
@@ -128,7 +128,7 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
             .prepare(operation, value, |_, _| Ok(()))
             .map_err(|error| {
                 error
-                    .with_property(key.as_str().to_owned())
+                    .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
         admitted.push(Assignment {
@@ -151,7 +151,7 @@ fn stage<T>(
         .prepare(operation, assignment.value, stage)
         .map_err(|error| {
             error
-                .with_property(assignment.key.to_owned())
+                .with_property_wire(assignment.key.to_owned())
                 .with_format(FileFormat::Docx)
         })
 }
@@ -361,7 +361,7 @@ impl Docx {
                             Code::InvalidValue,
                             "a numbering definition identifier is required",
                         )
-                        .with_property("abstractNumId"));
+                        .with_property_wire("abstractNumId"));
                     };
                     let known = super::numbering(self)?
                         .is_some_and(|catalog| catalog.abstract_num(target).is_some());
@@ -370,7 +370,7 @@ impl Docx {
                             Code::InvalidValue,
                             "no numbering definition has this identifier",
                         )
-                        .with_property("abstractNumId"));
+                        .with_property_wire("abstractNumId"));
                     }
                     eager.set_num_definition(id, target).map_err(Error::from)?;
                 }
@@ -767,14 +767,15 @@ impl Docx {
             .unwrap_or_else(|| "CustomStyle".to_owned());
         if style_id.is_empty() {
             return Err(
-                error(Code::InvalidValue, "a style identifier cannot be empty").with_property("id"),
+                error(Code::InvalidValue, "a style identifier cannot be empty")
+                    .with_property_wire("id"),
             );
         }
         if taken(&style_id)? {
             if explicit {
                 return Err(
                     error(Code::DuplicateName, "a style with this identifier exists")
-                        .with_property("id"),
+                        .with_property_wire("id"),
                 );
             }
             let base = style_id.clone();
@@ -901,7 +902,7 @@ impl Docx {
                 Code::DuplicateName,
                 "a numbering definition with this identifier exists",
             )
-            .with_property("id"));
+            .with_property_wire("id"));
         }
         self.owner().check_source()?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
@@ -979,7 +980,7 @@ impl Docx {
                     Code::InvalidArgument,
                     "a numbering instance names its definition or describes a new one, not both",
                 )
-                .with_property("abstractNumId"));
+                .with_property_wire("abstractNumId"));
             }
             let start = overrides
                 .iter()
@@ -1011,7 +1012,7 @@ impl Docx {
                 Code::MissingProperty,
                 "a new numbering instance needs the definition it instantiates",
             )
-            .with_property("abstractNumId")
+            .with_property_wire("abstractNumId")
             .with_suggestion("or describe a new definition with format, text or level<N>.* keys"));
         };
         let catalog = super::numbering(self)?;
@@ -1021,7 +1022,7 @@ impl Docx {
                 Code::InvalidValue,
                 "no numbering definition has this identifier",
             )
-            .with_property("abstractNumId"));
+            .with_property_wire("abstractNumId"));
         };
         if let Some(wanted) = id
             && catalog.is_some_and(|catalog| {
@@ -1032,7 +1033,7 @@ impl Docx {
                 Code::DuplicateName,
                 "a numbering instance with this identifier exists",
             )
-            .with_property("id"));
+            .with_property_wire("id"));
         }
         // OfficeCLI restarts a new instance at its definition's first start
         // unless `continue` asks for Word's continued counting.
@@ -1083,7 +1084,7 @@ impl Docx {
                 Code::DuplicateName,
                 "a numbering instance with this identifier exists",
             )
-            .with_property("id"));
+            .with_property_wire("id"));
         }
         if !continues && !overrides.iter().any(|(level, _)| *level == 0) {
             let start = definition.level(0).map_or(1, NewLevel::start);
@@ -1164,7 +1165,7 @@ impl Docx {
                 Code::MissingProperty,
                 "a new numbering level needs its ilvl (0-8)",
             )
-            .with_property("ilvl"));
+            .with_property_wire("ilvl"));
         };
         let formatting: Vec<&Assignment<'_, '_>> = assignments
             .iter()
@@ -1364,9 +1365,8 @@ impl Docx {
             })?;
         }
         let Some(text) = text else {
-            return Err(
-                error(Code::MissingProperty, "a new note needs its text").with_property("text")
-            );
+            return Err(error(Code::MissingProperty, "a new note needs its text")
+                .with_property_wire("text"));
         };
         // A paragraph parent gets the reference after its last child, or
         // before a direct run a placement names; a run parent gets it right
@@ -1719,7 +1719,7 @@ fn new_abstract_num(
     }
     if let Some(value) = multi_level_type {
         let canonical = MULTI_LEVEL_TYPE.get(&value).ok_or_else(|| {
-            error(Code::InvalidValue, "unknown multi-level type").with_property("type")
+            error(Code::InvalidValue, "unknown multi-level type").with_property_wire("type")
         })?;
         definition = definition.with_multi_level_type(canonical);
     }

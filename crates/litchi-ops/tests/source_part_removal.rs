@@ -233,7 +233,7 @@ fn docx_promote(file: File) -> File {
     let paragraph = first(&file, "/body/p");
     file.add(
         paragraph.as_str(),
-        NewNode::new("footnote").prop("text", "PROMOTED"),
+        NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "PROMOTED"),
     )
     .unwrap()
     .file
@@ -242,9 +242,9 @@ fn docx_promote(file: File) -> File {
 fn pptx_promote(file: File) -> File {
     file.add(
         "/slide[1]",
-        NewNode::new("comment")
-            .prop("author", "Ann")
-            .prop("text", "PROMOTED"),
+        NewNode::wire("comment")
+            .prop(litchi_ops::Key::wire("author"), "Ann")
+            .prop(litchi_ops::Key::wire("text"), "PROMOTED"),
     )
     .unwrap_or_else(|error| panic!("comment add: {error}"))
     .file
@@ -253,19 +253,22 @@ fn pptx_promote(file: File) -> File {
 fn xlsx_promote(file: File) -> File {
     file.add(
         "/sheet[1]",
-        NewNode::new("comment")
-            .prop("ref", "Z99")
-            .prop("text", "PROMOTED")
-            .prop("author", "Ann"),
+        NewNode::wire("comment")
+            .prop(litchi_ops::Key::wire("ref"), "Z99")
+            .prop(litchi_ops::Key::wire("text"), "PROMOTED")
+            .prop(litchi_ops::Key::wire("author"), "Ann"),
     )
     .unwrap()
     .file
 }
 
 fn docx_body_edit(file: File) -> File {
-    file.add("/body", NewNode::new("paragraph").prop("text", "BODY"))
-        .unwrap()
-        .file
+    file.add(
+        "/body",
+        NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "BODY"),
+    )
+    .unwrap()
+    .file
 }
 
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
@@ -274,10 +277,16 @@ const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB
 fn docx_picture() -> Vec<u8> {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Body"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"),
+        )
         .unwrap()
         .file
-        .add("/body/p[1]", NewNode::new("picture").prop("src", PNG))
+        .add(
+            "/body/p[1]",
+            NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), PNG),
+        )
         .unwrap()
         .file
         .to_bytes()
@@ -288,15 +297,18 @@ fn docx_picture() -> Vec<u8> {
 fn docx_chart() -> Vec<u8> {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Body"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"),
+        )
         .unwrap()
         .file
         .add(
             "/body/p[1]",
-            NewNode::new("chart")
-                .prop("chartType", "bar")
-                .prop("categories", "Q1,Q2")
-                .prop("data", "East:1,2"),
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("chartType"), "bar")
+                .prop(litchi_ops::Key::wire("categories"), "Q1,Q2")
+                .prop(litchi_ops::Key::wire("data"), "East:1,2"),
         )
         .unwrap()
         .file
@@ -330,15 +342,21 @@ fn docx_removed_stories_comments_and_images_leave_no_member() {
 fn deck() -> Vec<u8> {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"),
+        )
         .unwrap()
         .file
         .add(
             "/slide[2]",
-            NewNode::new("notes").prop("text", "Second notes"),
+            NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "Second notes"),
         )
         .unwrap()
         .file
@@ -352,7 +370,10 @@ fn pptx_removed_slides_and_pictures_leave_no_member() {
     assert!(check(&deck(), "/slide[2]", Some(pptx_promote), true));
     let pictured = litchi_ops::open_bytes(deck())
         .unwrap()
-        .add("/slide[1]", NewNode::new("picture").prop("src", PNG))
+        .add(
+            "/slide[1]",
+            NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), PNG),
+        )
         .unwrap()
         .file
         .to_bytes()
@@ -508,12 +529,21 @@ fn pptx_producer_shape_removals_are_minimal_and_leave_no_member() {
 fn workbook() -> Vec<u8> {
     litchi_ops::create(FileFormat::Xlsx)
         .unwrap()
-        .set("/Sheet1/A1", props! { "value" => "first" })
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "first" },
+        )
         .unwrap()
-        .add("/", NewNode::new("sheet").prop("name", "Second"))
+        .add(
+            "/",
+            NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Second"),
+        )
         .unwrap()
         .file
-        .set("/Second/A1", props! { "value" => "second" })
+        .set(
+            "/Second/A1",
+            props! { litchi_ops::Key::wire("value") => "second" },
+        )
         .unwrap()
         .to_bytes()
         .unwrap()

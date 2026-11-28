@@ -191,14 +191,14 @@ impl Pptx {
         for (key, value) in node.props().iter() {
             let (index, entry) = COLUMN_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let bit = 1_u8 << index;
             if seen & bit != 0 {
                 return Err(error(
                     Code::InvalidArgument,
                     "a column property was assigned more than once",
                 )
-                .with_property(entry.spec.name));
+                .with_property_wire(entry.spec.name));
             }
             seen |= bit;
             entry.prepare(Operation::Add, value, |setter, value| {
@@ -253,7 +253,7 @@ impl Pptx {
         for (key, value) in props.iter() {
             let (_, entry) = COLUMN_WRITE_TABLE
                 .resolve(key.as_str())
-                .map_err(|e| e.with_property(key.as_str().to_owned()))?;
+                .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |setter, value| {
                 if let (ColumnSetter::Width, Some(Scalar::Length(length))) = (setter, value) {
                     width = Some(length.emu());
@@ -262,7 +262,7 @@ impl Pptx {
             })?;
         }
         let Some(width) = width else {
-            return Err(error(Code::MissingProperty, "nothing to set").with_property("width"));
+            return Err(error(Code::MissingProperty, "nothing to set").with_property_wire("width"));
         };
         self.change_columns(
             &item.table,

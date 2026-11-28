@@ -95,7 +95,7 @@ fn native_chart_tabs_keep_cross_sheet_calculation_and_refresh_positions() {
                 let invalid = f
                     .set(
                         "Sheet1!Z100",
-                        props! {"formula" => format!("'{}'!A1", name.replace("'", "''"))},
+                        props! {litchi_ops::Key::wire("formula") => format!("'{}'!A1", name.replace("'", "''"))},
                     )
                     .unwrap();
                 assert_eq!(
@@ -315,7 +315,7 @@ fn native_toc_refresh_reuses_bookmarks_and_saved_pages_and_refuses_unknown_pages
         let f = base
             .set(
                 "/body/p[6]",
-                props! {"find"=>"Equations","replace"=>"Reviewed equations"},
+                props! {litchi_ops::Key::wire("find")=>"Equations",litchi_ops::Key::wire("replace")=>"Reviewed equations"},
             )
             .unwrap();
         let before = f.to_bytes().unwrap();
@@ -345,9 +345,9 @@ fn native_toc_refresh_reuses_bookmarks_and_saved_pages_and_refuses_unknown_pages
         let extended = f
             .add(
                 "/body",
-                NewNode::new("paragraph")
-                    .prop("text", "NEW_HEADING_059")
-                    .prop("style", "Heading1"),
+                NewNode::wire("paragraph")
+                    .prop(litchi_ops::Key::wire("text"), "NEW_HEADING_059")
+                    .prop(litchi_ops::Key::wire("style"), "Heading1"),
             )
             .unwrap()
             .file;
@@ -392,7 +392,7 @@ fn native_workbook_cache_refresh_writes_only_stale_results_including_after_chart
     for ext in ["xls", "xlsx", "xlsb"] {
         for mode in [SourceMode::Auto, SourceMode::Eager] {
             let f = native(&format!("excel/excel-values-formulas-chart.{ext}"), mode)
-                .set("Sheet1!B2", props! {"value"=>4})
+                .set("Sheet1!B2", props! {litchi_ops::Key::wire("value")=>4})
                 .unwrap();
             let before = f.to_bytes().unwrap();
             let pending = f.refresh(&Options::new()).unwrap();

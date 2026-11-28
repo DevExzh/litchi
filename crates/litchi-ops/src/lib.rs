@@ -147,6 +147,7 @@ mod tolerance;
 pub mod transaction;
 pub mod value;
 pub mod view;
+pub mod vocab;
 mod write;
 
 #[cfg(test)]
@@ -187,7 +188,7 @@ pub use open::{open_prepared, open_prepared_with};
 pub use options::DocOptions;
 pub use options::{OpenOptions, SourceMode};
 pub use placement::{IntoPlacement, Placement};
-pub use props::{IntoProps, Key, PropValue, Props};
+pub use props::{Assign, IntoProps, Key, PropValue, Props};
 pub use save::{Overwrite, SaveOptions, SaveTo, Saved};
 pub use schema::schema;
 pub use signed::{SignatureOrigin, Signed};
@@ -200,6 +201,7 @@ pub use view::DocumentView;
 pub use view::PresentationView;
 #[cfg(workbook_view)]
 pub use view::WorkbookView;
+pub use vocab::{ElementKind, PropKey, keys, tokens};
 
 /// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted
 /// in `Debug`, and zeroized on drop.

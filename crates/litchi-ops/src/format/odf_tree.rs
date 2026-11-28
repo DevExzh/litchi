@@ -704,7 +704,7 @@ impl fmt::Debug for OdfTree {
     feature = "odf-formula"
 ))]
 pub(crate) const METADATA_PATH_GAP: crate::node::spec::GapSpec = crate::node::spec::GapSpec {
-    subject: crate::node::spec::Subject::Operation {
+    subject: crate::node::spec::Subject::OperationWire {
         verb: "get",
         element: "metadata",
         context: "path-read",
@@ -726,7 +726,7 @@ pub(crate) const fn element<K: Copy>(
 ) -> crate::node::spec::ElementSpec<K> {
     crate::node::spec::ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -966,15 +966,21 @@ mod tests {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
-                        .prop("name", format!("q{index}").as_str())
-                        .prop("command", format!("SELECT {index}").as_str()),
+                    NewNode::wire("query")
+                        .prop(crate::Key::wire("name"), format!("q{index}").as_str())
+                        .prop(
+                            crate::Key::wire("command"),
+                            format!("SELECT {index}").as_str(),
+                        ),
                 )
                 .expect("add query")
                 .file;
         }
         let file = file
-            .set("/query[2]", props! { "command" => "SELECT 20" })
+            .set(
+                "/query[2]",
+                props! { crate::Key::wire("command") => "SELECT 20" },
+            )
             .expect("set");
         assert!(tree(&file).0.tree.get().is_none(), "set built the tree");
         let lazy = format!("{:?}", tree(&file).tree());

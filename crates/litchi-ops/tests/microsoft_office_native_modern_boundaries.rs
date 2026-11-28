@@ -34,7 +34,7 @@ fn native_legacy_readers_refuse_declared_modern_feature_paths() {
                 let target = format!("{owner}/{kind}[1]");
                 let error = p.get(target.as_str()).unwrap_err();
                 assert_eq!(error.code(), *code, "{file} {mode:?} {target}: {error}");
-                let element = p.capabilities().element(kind);
+                let element = p.capabilities().element_named(kind);
                 assert_eq!(element.is_some(), *has_gap);
                 if let Some(element) = element {
                     assert_eq!(element.gap().unwrap().code(), *code);

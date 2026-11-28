@@ -852,7 +852,7 @@ impl WorkEdit {
                 Code::UnsupportedCapability,
                 "listStyle applies to paragraphs",
             )
-            .with_property("listStyle")),
+            .with_property_wire("listStyle")),
         }
     }
 
@@ -1616,7 +1616,7 @@ fn text_value(value: Option<crate::value::Scalar<'_>>) -> Result<String> {
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {
     error
-        .with_property(key.as_str().to_owned())
+        .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Docx)
 }
 
