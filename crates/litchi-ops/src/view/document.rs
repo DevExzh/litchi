@@ -633,7 +633,7 @@ impl<'a> DocumentView<'a> {
             Inner::Doc(doc) => {
                 let result = doc
                     .reader()?
-                    .table(index)
+                    .body_table(litchi_core::Position::new(index))
                     .map(|table| table.map(|table| Table::Doc(Box::new(table))));
                 doc.check_source()?;
                 result.map_err(Error::from)

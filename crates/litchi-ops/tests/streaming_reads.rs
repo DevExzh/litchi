@@ -64,6 +64,78 @@ fn workbook_rows_stream_to_a_bounded_sink() {
         String::from_utf8(output).expect("UTF-8 output").trim_end(),
         file.text().expect("plain text").trim_end()
     );
+    let mut rejected = Vec::new();
+    let error = file
+        .text_to(
+            &mut rejected,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000)
+                .with_max_cells(0),
+        )
+        .expect_err("zero cell budget");
+    assert_eq!(
+        error.limit().map(|limit| limit.kind()),
+        Some(litchi_core::TextOutputLimitKind::Cells)
+    );
+}
+
+#[cfg(feature = "xls")]
+#[test]
+fn xls_text_sink_uses_native_cell_limits() {
+    let file = open_bytes(include_bytes!("../../../test-data/govdocs1/xls/216485.xls").to_vec())
+        .expect("open XLS");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000)
+            .with_max_cells(100_000),
+    )
+    .expect("stream XLS text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "ods")]
+#[test]
+fn ods_text_sink_matches_plain_text() {
+    let file = open_bytes(
+        include_bytes!(
+            "../../../test-data/odf/native-resave/litchi-changed/calc-two-sheets-litchi.ods"
+        )
+        .to_vec(),
+    )
+    .expect("open ODS");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream ODS text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "numbers")]
+#[test]
+fn numbers_text_sink_matches_plain_text() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/iwork/synthetic/numbers/custom-focused.numbers")
+            .to_vec(),
+    )
+    .expect("open Numbers");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream Numbers text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
 }
 
 #[cfg(feature = "rtf")]
@@ -130,6 +202,109 @@ fn pages_tables_iterate_in_body_catalog_order() {
     assert_eq!(
         String::from_utf8(output).expect("UTF-8 output"),
         file.text().expect("plain text")
+    );
+}
+
+#[cfg(feature = "odp")]
+#[test]
+fn odp_text_sink_matches_plain_text() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/parts.odp").to_vec(),
+    )
+    .expect("open ODP");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream ODP text");
+    assert_eq!(
+        String::from_utf8(output)
+            .expect("UTF-8 output")
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        file.text()
+            .expect("plain text")
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[cfg(feature = "keynote")]
+#[test]
+fn keynote_text_sink_matches_plain_text() {
+    let file =
+        open_bytes(include_bytes!("../../../test-data/iwork/keynote/multi-slide.key").to_vec())
+            .expect("open Keynote");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream Keynote text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn pptx_text_sink_matches_plain_text() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx")
+            .to_vec(),
+    )
+    .expect("open PPTX");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream PPTX text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "doc")]
+#[test]
+fn doc_text_sink_matches_plain_text() {
+    let file =
+        open_bytes(include_bytes!("../../../test-data/ole/doc/trigonometric_ratios.doc").to_vec())
+            .expect("open DOC");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+    )
+    .expect("stream DOC text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "odg")]
+#[test]
+fn other_family_text_sink_matches_plain_text() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/libreoffice-core/desktop/qa/data/BlankDrawDocument.odg")
+            .to_vec(),
+    )
+    .expect("open ODG");
+    let mut output = Vec::new();
+    file.text_to(
+        &mut output,
+        litchi_core::TextOutputOptions::new("\n", "\n", 1_048_576, 10_000),
+    )
+    .expect("stream ODG text");
+    assert_eq!(
+        String::from_utf8(output).expect("UTF-8 output").trim_end(),
+        file.text().expect("plain text").trim_end()
     );
 }
 

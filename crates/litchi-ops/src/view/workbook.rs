@@ -182,11 +182,16 @@ impl<'a> WorkbookView<'a> {
     ///
     /// Each non-empty worksheet row is one text object. Cells are joined with
     /// tabs and worksheet boundaries use the paragraph separator policy.
+    #[allow(irrefutable_let_patterns)]
     pub fn write_text_to<W: Write + ?Sized>(
         &self,
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<crate::Error>> {
+        #[cfg(feature = "xls")]
+        if let Inner::Xls(xls) = self.0 {
+            return xls.write_text_to(output, options);
+        }
         let mut writer = SequentialTextWriter::new(output, options);
         let worksheets = self.worksheets_iter();
         for worksheet in worksheets {

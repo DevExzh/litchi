@@ -38,38 +38,6 @@ use litchi_odp::scene::Scene;
 
 use crate::{Code, Error, OpenOptions, Result};
 
-fn map_text_output_error<E: Into<Error>>(
-    error: litchi_core::TextOutputError<E>,
-) -> litchi_core::TextOutputError<Error> {
-    use litchi_core::TextOutputError;
-    let progress = error.progress();
-    match error {
-        TextOutputError::Document { source, progress } => TextOutputError::Document {
-            source: source.into(),
-            progress,
-        },
-        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
-        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
-        TextOutputError::NonDeterministicFragments {
-            preflight_fragments,
-            emitted_fragments,
-            preflight_bytes,
-            emitted_bytes,
-            progress,
-        } => TextOutputError::NonDeterministicFragments {
-            preflight_fragments,
-            emitted_fragments,
-            preflight_bytes,
-            emitted_bytes,
-            progress,
-        },
-        _ => TextOutputError::Document {
-            source: Error::new(Code::CorruptFile, "the text sink reported an unknown error"),
-            progress,
-        },
-    }
-}
-
 /// An opened ODP presentation. Cheap to clone (one `Arc` bump);
 /// `Send + Sync`.
 #[derive(Clone)]
@@ -136,31 +104,6 @@ pub(crate) fn core_error(error: litchi_core::Error) -> Error {
 }
 
 impl Odp {
-    /// Stream native ODP text through the leaf's bounded writer.
-    pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
-        &self,
-        output: &mut W,
-        options: litchi_core::TextOutputOptions<'_>,
-    ) -> std::result::Result<litchi_core::TextOutputReport, litchi_core::TextOutputError<Error>>
-    {
-        match self.owner() {
-            OdpOwner::Eager { presentation, .. } => presentation
-                .write_text_to(output, options)
-                .map_err(map_text_output_error),
-            #[cfg(any(unix, windows))]
-            OdpOwner::Source(presentation) => presentation
-                .write_text_to(output, options)
-                .map_err(map_text_output_error),
-            OdpOwner::Flat(_) => Err(litchi_core::TextOutputError::Document {
-                source: Error::new(
-                    Code::UnsupportedCapability,
-                    "flat ODP has no streaming text sink",
-                ),
-                progress: litchi_core::TextOutputReport::default(),
-            }),
-        }
-    }
-
     /// Adopts the package detection prepared without a second ZIP index.
     pub(crate) fn from_prepared(prepared: PreparedPackage, options: &OpenOptions) -> Result<Self> {
         let package = litchi_odp::Package::from_prepared_package_with_options(
@@ -381,6 +324,7 @@ impl Odp {
     }
 
     /// The retained leaf owner.
+    #[cfg(test)]
     pub(crate) fn owner(&self) -> &OdpOwner {
         &self.0.owner
     }

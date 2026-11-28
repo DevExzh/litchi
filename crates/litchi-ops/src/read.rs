@@ -9,6 +9,30 @@ use litchi_core::FileFormat;
 use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
 use std::io::Write;
 
+fn write_text_value<W: Write + ?Sized>(
+    output: &mut W,
+    options: TextOutputOptions<'_>,
+    value: Result<String>,
+) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+    let mut writer = SequentialTextWriter::new(output, options);
+    let value = value.map_err(|error| writer.document_error(error))?;
+    writer.write_object(litchi_core::TextObjectKind::Paragraph, &value)?;
+    Ok(writer.finish())
+}
+
+#[cfg(document_view)]
+fn has_native_document_sink(format: Option<FileFormat>) -> bool {
+    match format {
+        #[cfg(feature = "docx")]
+        Some(FileFormat::Docx) => true,
+        #[cfg(feature = "odt")]
+        Some(FileFormat::Odt | FileFormat::Odm | FileFormat::Oth) => true,
+        #[cfg(feature = "rtf")]
+        Some(FileFormat::Rtf) => true,
+        _ => false,
+    }
+}
+
 #[cfg_attr(
     not(any(
         feature = "doc",
@@ -50,6 +74,9 @@ impl File {
         }
         #[cfg(document_view)]
         if self.family() == Some(Family::Document) {
+            if !has_native_document_sink(self.format()) {
+                return write_text_value(output, options, self.text());
+            }
             let document = match self.document() {
                 Ok(document) => document,
                 Err(error) => {
@@ -61,17 +88,13 @@ impl File {
         }
         #[cfg(presentation_view)]
         if self.family() == Some(Family::Presentation) {
-            let presentation = match self.presentation() {
-                Ok(presentation) => presentation,
-                Err(error) => {
-                    let writer = SequentialTextWriter::new(output, options);
-                    return Err(writer.document_error(error));
-                },
-            };
-            return presentation.write_text_to(output, options);
+            return write_text_value(output, options, self.text());
         }
         #[cfg(workbook_view)]
         if self.family() == Some(Family::Workbook) {
+            if self.format() != Some(FileFormat::Xls) {
+                return write_text_value(output, options, self.text());
+            }
             let workbook = match self.workbook() {
                 Ok(workbook) => workbook,
                 Err(error) => {
