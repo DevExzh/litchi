@@ -25,6 +25,39 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
     reader.model.metadata = package.metadata().clone();
+    if let Ok(snapshot) = package.property_sets()
+        && let Ok(Some(section)) = snapshot.user_defined_properties()
+    {
+        let mut custom = litchi_ooxml_common::custom::Props::new();
+        for (name, value) in section.named_properties() {
+            let value = match value {
+                litchi_ole_common::property_set::Value::Lpstr(value)
+                | litchi_ole_common::property_set::Value::Lpwstr(value) => {
+                    litchi_ooxml_common::custom::Value::Text(value.clone())
+                },
+                litchi_ole_common::property_set::Value::I4(value) => {
+                    litchi_ooxml_common::custom::Value::I32(*value)
+                },
+                litchi_ole_common::property_set::Value::I8(value) => {
+                    litchi_ooxml_common::custom::Value::I64(*value)
+                },
+                litchi_ole_common::property_set::Value::R4(value) => {
+                    litchi_ooxml_common::custom::Value::F32(*value)
+                },
+                litchi_ole_common::property_set::Value::R8(value) => {
+                    litchi_ooxml_common::custom::Value::F64(*value)
+                },
+                litchi_ole_common::property_set::Value::Bool(value) => {
+                    litchi_ooxml_common::custom::Value::Bool(*value)
+                },
+                _ => continue,
+            };
+            let _ = custom.insert(name, value);
+        }
+        if !custom.is_empty() {
+            reader.model.custom_props = Some(custom);
+        }
+    }
     reader.read_numbering();
     reader.read_styles();
     reader.read_notes_and_comments()?;

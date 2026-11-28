@@ -612,6 +612,10 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
+        let paragraph_reference_start = self
+            .cp
+            .saturating_add(paragraph_output_length(paragraph).max(1));
+        let mut reference_ordinal = 0u32;
         let count = paragraph.inlines.len();
         for (position, inline) in paragraph.inlines.iter().enumerate() {
             let at_end = paragraph.inlines[position + 1..].iter().all(|rest| {
@@ -687,7 +691,20 @@ impl Writer<'_, '_, '_> {
                 },
                 Inline::NoteReference { kind, index, .. } => {
                     if main {
-                        self.note(*kind, *index, location, at_end)?;
+                        if paragraph_output_length(paragraph) == 0
+                            && items.is_empty()
+                            && paragraph_offset == 0
+                        {
+                            items.push(ParagraphItem::Text(
+                                " ".to_owned(),
+                                CharacterFormatting::default(),
+                            ));
+                            self.cp += 1;
+                            paragraph_offset += 1;
+                        }
+                        let reference_cp = paragraph_reference_start + reference_ordinal;
+                        reference_ordinal += 1;
+                        self.note(*kind, *index, location, at_end, reference_cp)?;
                     }
                     continue;
                 },
@@ -716,7 +733,20 @@ impl Writer<'_, '_, '_> {
                 },
                 Inline::CommentReference { index, .. } => {
                     if main {
-                        self.comment(*index, location, at_end)?;
+                        if paragraph_output_length(paragraph) == 0
+                            && items.is_empty()
+                            && paragraph_offset == 0
+                        {
+                            items.push(ParagraphItem::Text(
+                                " ".to_owned(),
+                                CharacterFormatting::default(),
+                            ));
+                            self.cp += 1;
+                            paragraph_offset += 1;
+                        }
+                        let reference_cp = paragraph_reference_start + reference_ordinal;
+                        reference_ordinal += 1;
+                        self.comment(*index, location, at_end, reference_cp)?;
                     }
                     continue;
                 },
@@ -891,6 +921,7 @@ impl Writer<'_, '_, '_> {
         index: usize,
         location: Location,
         at_end: bool,
+        reference_cp: u32,
     ) -> Result<()> {
         let note = match kind {
             NoteKind::Footnote => self.model.footnotes.get(index).cloned(),
@@ -911,7 +942,7 @@ impl Writer<'_, '_, '_> {
         }
         let text = blocks_text(&note.blocks);
         let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
-        let entry = FootnoteEntry::new(self.cp, text, number).with_runs(runs);
+        let entry = FootnoteEntry::new(reference_cp, text, number).with_runs(runs);
         match kind {
             NoteKind::Footnote => self.builder.add_footnote(entry),
             NoteKind::Endnote => self.builder.add_endnote(entry),
@@ -924,10 +955,22 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    fn comment(&mut self, index: usize, location: Location, at_end: bool) -> Result<()> {
+    fn comment(
+        &mut self,
+        index: usize,
+        location: Location,
+        at_end: bool,
+        reference_cp: u32,
+    ) -> Result<()> {
         let Some(comment) = self.model.comments.get(index).cloned() else {
             return Ok(());
         };
+        let mut entry = CommentEntry::new(
+            reference_cp,
+            blocks_text(&comment.blocks),
+            comment.author.clone(),
+            comment.initials.clone(),
+        );
         let paragraphs = self.cell_paragraphs(&comment.blocks, location)?;
         let mut runs = Vec::new();
         for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
@@ -935,12 +978,6 @@ impl Writer<'_, '_, '_> {
                 self.story_runs(paragraph, Story::Comment, paragraph_index)?;
             runs.extend(paragraph_runs);
         }
-        let mut entry = CommentEntry::new(
-            self.cp,
-            blocks_text(&comment.blocks),
-            comment.author.clone(),
-            comment.initials.clone(),
-        );
         entry = entry.with_runs(runs);
         entry.range = self
             .comment_ranges
@@ -1705,6 +1742,32 @@ const MAX_TABS: usize = 32;
 
 fn utf16_len(text: &str) -> u32 {
     u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
+fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
+    paragraph.inlines.iter().fold(0u32, |length, inline| {
+        length.saturating_add(match inline {
+            Inline::Text { text, .. } | Inline::FieldCode { code: text, .. } => utf16_len(text),
+            Inline::Tab(_)
+            | Inline::Break { .. }
+            | Inline::NoBreakHyphen(_)
+            | Inline::SoftHyphen(_)
+            | Inline::Symbol { .. }
+            | Inline::Picture(_)
+            | Inline::Equation { .. }
+            | Inline::TextBox { .. }
+            | Inline::FieldBegin(_)
+            | Inline::FieldSeparator(_)
+            | Inline::FieldEnd(_) => 1,
+            Inline::NoteReference { .. }
+            | Inline::NoteMark { .. }
+            | Inline::BookmarkStart { .. }
+            | Inline::BookmarkEnd { .. }
+            | Inline::CommentStart { .. }
+            | Inline::CommentEnd { .. }
+            | Inline::CommentReference { .. } => 0,
+        })
+    })
 }
 
 /// The plain text of a story, paragraphs separated by line breaks.

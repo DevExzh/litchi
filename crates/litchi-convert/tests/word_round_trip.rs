@@ -417,3 +417,64 @@ fn doc_builder_preserves_editing_protection_mode() {
     assert!(!protection.comments_or_read_only);
     assert!(!protection.tracked_revisions);
 }
+
+#[test]
+fn docx_notes_and_headers_keep_story_positions_in_both_directions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["footnotes.docx", "endnotes.docx", "comment.docx"] {
+        let bytes = std::fs::read(root.join("../../test-data/ooxml/docx").join(name)).unwrap();
+        let source = litchi_docx::Package::from_bytes(&bytes).unwrap();
+        let (model, _) = litchi_docx::compose::read(&source).unwrap();
+        let source_notes = model.footnotes.len() + model.endnotes.len();
+        assert!(source_notes > 0 || !model.comments.is_empty(), "{name}");
+        let doc = convert(&bytes, FileFormat::Doc, &Options::new())
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let package = litchi_doc::Package::from_bytes(&doc.output).unwrap();
+        let document = package.document();
+        let notes = document.footnotes().unwrap();
+        let endnotes = document.endnotes().unwrap();
+        assert_eq!(notes.len() + endnotes.len(), source_notes, "{name}");
+        let mut positions = notes
+            .iter()
+            .chain(endnotes.iter())
+            .map(|note| note.reference_position)
+            .collect::<Vec<_>>();
+        positions.sort_unstable();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{name}");
+        let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+        let reopened = litchi_docx::Package::from_bytes(&back.output).unwrap();
+        let (back_model, _) = litchi_docx::compose::read(&reopened).unwrap();
+        assert_eq!(
+            back_model.footnotes.len() + back_model.endnotes.len(),
+            source_notes,
+            "{name}"
+        );
+    }
+
+    let bytes = std::fs::read(root.join("../../test-data/ooxml/docx/headerFooter.docx")).unwrap();
+    let doc = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&doc.output).unwrap();
+    let document = package.document();
+    assert!(
+        document
+            .headers()
+            .unwrap()
+            .iter()
+            .any(|header| !header.text().is_empty())
+    );
+    assert!(
+        document
+            .footers()
+            .unwrap()
+            .iter()
+            .any(|footer| !footer.text().is_empty())
+    );
+    let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+    let reopened = litchi_docx::Package::from_bytes(&back.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert!(
+        model.sections.iter().any(|section| {
+            section.headers.default.is_some() || section.footers.default.is_some()
+        })
+    );
+}
