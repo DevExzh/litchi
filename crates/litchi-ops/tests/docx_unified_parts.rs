@@ -88,7 +88,7 @@ fn styles_are_read_by_id_and_name_and_written() {
         let file = file
             .set(
                 "/styles/Normal",
-                props! { "bold" => true, "spaceAfter" => "6pt", "qFormat" => true },
+                props! { litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("spaceAfter") => "6pt", litchi_ops::Key::wire("qFormat") => true },
             )
             .unwrap_or_else(|error| panic!("style set: {error}"));
         assert_eq!(
@@ -108,11 +108,11 @@ fn styles_are_read_by_id_and_name_and_written() {
             .add(
                 "/styles",
                 NewNode::wire("style")
-                    .prop("id", "Accent")
-                    .prop("name", "Accent Text")
-                    .prop("type", "character")
-                    .prop("italic", true)
-                    .prop("basedOn", "Default Paragraph Font"),
+                    .prop(litchi_ops::Key::wire("id"), "Accent")
+                    .prop(litchi_ops::Key::wire("name"), "Accent Text")
+                    .prop(litchi_ops::Key::wire("type"), "character")
+                    .prop(litchi_ops::Key::wire("italic"), true)
+                    .prop(litchi_ops::Key::wire("basedOn"), "Default Paragraph Font"),
             )
             .unwrap_or_else(|error| panic!("style add: {error}"));
         assert_eq!(added.path.to_string(), "/styles/Accent");
@@ -134,13 +134,13 @@ fn styles_are_read_by_id_and_name_and_written() {
             Some("DefaultParagraphFont")
         );
         let error = file
-            .add("/styles", NewNode::wire("style").prop("id", "Accent"))
+            .add("/styles", NewNode::wire("style").prop(litchi_ops::Key::wire("id"), "Accent"))
             .expect_err("a taken identifier");
         assert_eq!(error.code(), Code::DuplicateName);
 
         // A paragraph style set by display name writes the identifier.
         let file = file
-            .set("/body/p[1]", props! { "style" => "heading 1" })
+            .set("/body/p[1]", props! { litchi_ops::Key::wire("style") => "heading 1" })
             .unwrap_or_else(|error| panic!("paragraph style: {error}"));
         assert_eq!(
             property(&file, "/body/p[1]", "style").as_deref(),
@@ -189,7 +189,7 @@ fn numbering_definitions_instances_and_levels_round_trip() {
         let file = file
             .set(
                 "/numbering/abstractNum[1]/level[1]",
-                props! { "format" => "upperRoman", "lvlText" => "%1)", "indent" => 1080, "bold" => true },
+                props! { litchi_ops::Key::wire("format") => "upperRoman", litchi_ops::Key::wire("lvlText") => "%1)", litchi_ops::Key::wire("indent") => 1080, litchi_ops::Key::wire("bold") => true },
             )
             .unwrap_or_else(|error| panic!("level set: {error}"));
         let level = "/numbering/abstractNum[1]/level[1]";
@@ -205,9 +205,9 @@ fn numbering_definitions_instances_and_levels_round_trip() {
             .add(
                 "/numbering",
                 NewNode::wire("abstractNum")
-                    .prop("id", 77)
-                    .prop("format", "bullet")
-                    .prop("name", "Dots"),
+                    .prop(litchi_ops::Key::wire("id"), 77)
+                    .prop(litchi_ops::Key::wire("format"), "bullet")
+                    .prop(litchi_ops::Key::wire("name"), "Dots"),
             )
             .unwrap_or_else(|error| panic!("abstractNum add: {error}"));
         let definition = added.path.to_string();
@@ -225,7 +225,7 @@ fn numbering_definitions_instances_and_levels_round_trip() {
         let added = file
             .add(
                 "/numbering",
-                NewNode::wire("num").prop("abstractNumId", id.parse::<i64>().unwrap()),
+                NewNode::wire("num").prop(litchi_ops::Key::wire("abstractNumId"), id.parse::<i64>().unwrap()),
             )
             .unwrap_or_else(|error| panic!("num add: {error}"));
         let num = added.path.to_string();
@@ -259,22 +259,22 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .add(
             "/numbering",
             NewNode::wire("abstractNum")
-                .prop("id", 100)
-                .prop("type", "hybridMultilevel")
-                .prop("level0.format", "decimal")
-                .prop("level0.text", "%1.")
-                .prop("level0.bold", true)
-                .prop("level0.color", "FF0000")
-                .prop("level0.size", 14)
-                .prop("level1.format", "lowerLetter")
-                .prop("level1.text", "%2)")
-                .prop("level1.italic", true)
-                .prop("level1.indent", 1440)
-                .prop("level2.format", "bullet")
-                .prop("level2.font", "Arial")
-                .prop("level2.hanging", 300)
-                .prop("level2.justification", "right")
-                .prop("level2.suff", "space"),
+                .prop(litchi_ops::Key::wire("id"), 100)
+                .prop(litchi_ops::Key::wire("type"), "hybridMultilevel")
+                .prop(litchi_ops::Key::wire("level0.format"), "decimal")
+                .prop(litchi_ops::Key::wire("level0.text"), "%1.")
+                .prop(litchi_ops::Key::wire("level0.bold"), true)
+                .prop(litchi_ops::Key::wire("level0.color"), "FF0000")
+                .prop(litchi_ops::Key::wire("level0.size"), 14)
+                .prop(litchi_ops::Key::wire("level1.format"), "lowerLetter")
+                .prop(litchi_ops::Key::wire("level1.text"), "%2)")
+                .prop(litchi_ops::Key::wire("level1.italic"), true)
+                .prop(litchi_ops::Key::wire("level1.indent"), 1440)
+                .prop(litchi_ops::Key::wire("level2.format"), "bullet")
+                .prop(litchi_ops::Key::wire("level2.font"), "Arial")
+                .prop(litchi_ops::Key::wire("level2.hanging"), 300)
+                .prop(litchi_ops::Key::wire("level2.justification"), "right")
+                .prop(litchi_ops::Key::wire("level2.suff"), "space"),
         )
         .unwrap_or_else(|error| panic!("abstractNum add: {error}"));
     let definition = added.path.to_string();
@@ -303,9 +303,9 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .add(
             "/numbering",
             NewNode::wire("abstractNum")
-                .prop("format", "upperRoman")
-                .prop("level0.format", "decimal")
-                .prop("level1.start", 3),
+                .prop(litchi_ops::Key::wire("format"), "upperRoman")
+                .prop(litchi_ops::Key::wire("level0.format"), "decimal")
+                .prop(litchi_ops::Key::wire("level1.start"), 3),
         )
         .unwrap();
     let path = bare.path.to_string();
@@ -323,10 +323,10 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .add(
             "/numbering",
             NewNode::wire("num")
-                .prop("level0.format", "upperRoman")
-                .prop("level0.text", "%1.")
-                .prop("level0.bold", true)
-                .prop("start", 4),
+                .prop(litchi_ops::Key::wire("level0.format"), "upperRoman")
+                .prop(litchi_ops::Key::wire("level0.text"), "%1.")
+                .prop(litchi_ops::Key::wire("level0.bold"), true)
+                .prop(litchi_ops::Key::wire("start"), 4),
         )
         .unwrap_or_else(|error| panic!("num Mode A: {error}"));
     let path = num.path.to_string();
@@ -353,8 +353,8 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .add(
             "/numbering",
             NewNode::wire("num")
-                .prop("abstractNumId", 100)
-                .prop("level0.format", "decimal"),
+                .prop(litchi_ops::Key::wire("abstractNumId"), 100)
+                .prop(litchi_ops::Key::wire("level0.format"), "decimal"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
@@ -362,7 +362,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .file
         .add(
             "/numbering",
-            NewNode::wire("abstractNum").prop("level9.format", "decimal"),
+            NewNode::wire("abstractNum").prop(litchi_ops::Key::wire("level9.format"), "decimal"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -385,7 +385,7 @@ fn headers_and_footers_are_read_written_added_and_removed() {
         let file = file
             .set(
                 default_path.as_str(),
-                props! { "text" => "Replaced", "align" => "center", "bold" => true },
+                props! { litchi_ops::Key::wire("text") => "Replaced", litchi_ops::Key::wire("align") => "center", litchi_ops::Key::wire("bold") => true },
             )
             .unwrap_or_else(|error| panic!("header set: {error}"));
         assert_eq!(text(&file, &default_path), "Replaced");
@@ -402,7 +402,7 @@ fn headers_and_footers_are_read_written_added_and_removed() {
         assert_eq!(paths(&file, "p").len(), main);
 
         let error = file
-            .add("/", NewNode::wire("header").prop("text", "Twice"))
+            .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Twice"))
             .expect_err("the section has a default header");
         assert_eq!(error.code(), Code::DuplicateName);
 
@@ -414,9 +414,9 @@ fn headers_and_footers_are_read_written_added_and_removed() {
             .add(
                 "/",
                 NewNode::wire("header")
-                    .prop("text", "Fresh")
-                    .prop("type", "default")
-                    .prop("field", "page"),
+                    .prop(litchi_ops::Key::wire("text"), "Fresh")
+                    .prop(litchi_ops::Key::wire("type"), "default")
+                    .prop(litchi_ops::Key::wire("field"), "page"),
             )
             .unwrap_or_else(|error| panic!("header add: {error}"));
         let path = added.path.to_string();
@@ -443,7 +443,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::wire("footnote").prop("text", "Added note"),
+                NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Added note"),
             )
             .unwrap_or_else(|error| panic!("footnote add: {error}"));
         let path = added.path.to_string();
@@ -451,7 +451,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         assert_eq!(text(&file, &path), "Added note");
 
         let file = file
-            .set(path.as_str(), props! { "text" => "Changed note" })
+            .set(path.as_str(), props! { litchi_ops::Key::wire("text") => "Changed note" })
             .unwrap_or_else(|error| panic!("footnote set: {error}"));
         assert_eq!(text(&file, &path), "Changed note");
 
@@ -462,7 +462,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         let added = file
             .add(
                 "/body/p[1]/r[1]",
-                NewNode::wire("endnote").prop("text", "End"),
+                NewNode::wire("endnote").prop(litchi_ops::Key::wire("text"), "End"),
             )
             .unwrap_or_else(|error| panic!("endnote add: {error}"));
         let endnote = added.path.to_string();
@@ -498,19 +498,19 @@ fn story_paragraphs_and_runs_are_read_and_written() {
     // and `/endnote[N]/p[M]` with the body paragraph machinery.
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Body"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop("text", "Bottom"))
+        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Bottom"))
         .unwrap()
         .file;
     let added = base
         .add(
             "/body/p[1]",
-            NewNode::wire("footnote").prop("text", "Note text"),
+            NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Note text"),
         )
         .unwrap();
     let note = added.path.to_string();
@@ -528,10 +528,10 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         let set = file
             .set(
                 "/header[1]/p[1]",
-                props! { "text" => "Header text", "align" => "center" },
+                props! { litchi_ops::Key::wire("text") => "Header text", litchi_ops::Key::wire("align") => "center" },
             )
             .unwrap_or_else(|error| panic!("header paragraph set: {error}"))
-            .set("/footer[1]/p[1]/r[1]", props! { "bold" => true })
+            .set("/footer[1]/p[1]/r[1]", props! { litchi_ops::Key::wire("bold") => true })
             .unwrap_or_else(|error| panic!("footer run set: {error}"));
         let set = reopen(&set, eager);
         assert_eq!(text(&set, "/header[1]/p[1]"), "Header text");
@@ -552,7 +552,7 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         let added = set
             .add(
                 "/header[1]",
-                NewNode::wire("paragraph").prop("text", "Second"),
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Second"),
             )
             .unwrap_or_else(|error| panic!("header paragraph add: {error}"));
         assert_eq!(added.path.to_string(), "/header[1]/p[2]");
@@ -560,7 +560,7 @@ fn story_paragraphs_and_runs_are_read_and_written() {
             .file
             .add(
                 "/header[1]/p[2]",
-                NewNode::wire("run").prop("text", " line"),
+                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), " line"),
             )
             .unwrap_or_else(|error| panic!("header run add: {error}"));
         assert_eq!(added.path.to_string(), "/header[1]/p[2]/r[2]");
@@ -568,7 +568,7 @@ fn story_paragraphs_and_runs_are_read_and_written() {
             .file
             .add(
                 note.as_str(),
-                NewNode::wire("paragraph").prop("text", "More"),
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "More"),
             )
             .unwrap_or_else(|error| panic!("note paragraph add: {error}"));
         let file = reopen(&added.file, eager);
@@ -588,7 +588,7 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         let noted = removed
             .set(
                 format!("{note}/p[1]").as_str(),
-                props! { "text" => "Replaced" },
+                props! { litchi_ops::Key::wire("text") => "Replaced" },
             )
             .unwrap();
         assert_eq!(text(&noted, &format!("{note}/p[1]")), "Replaced");
@@ -604,7 +604,7 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         // An equal set is an exact no-op.
         let bytes = removed.to_bytes().unwrap();
         let same = removed
-            .set("/header[1]/p[1]", props! { "text" => "Second" })
+            .set("/header[1]/p[1]", props! { litchi_ops::Key::wire("text") => "Second" })
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }

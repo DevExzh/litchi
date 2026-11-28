@@ -233,13 +233,13 @@ fn add_paragraph_and_run_reports_canonical_paths_and_properties_for_both_owners(
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Inserted")
-                    .prop("style", "Title")
-                    .prop("align", "right")
-                    .prop("bold", true)
-                    .prop("size", Length::from_points(14))
-                    .prop("font.latin", "Arial")
-                    .prop("color", Color::rgb(0x1F, 0x4E, 0x79))
+                    .prop(litchi_ops::Key::wire("text"), "Inserted")
+                    .prop(litchi_ops::Key::wire("style"), "Title")
+                    .prop(litchi_ops::Key::wire("align"), "right")
+                    .prop(litchi_ops::Key::wire("bold"), true)
+                    .prop(litchi_ops::Key::wire("size"), Length::from_points(14))
+                    .prop(litchi_ops::Key::wire("font.latin"), "Arial")
+                    .prop(litchi_ops::Key::wire("color"), Color::rgb(0x1F, 0x4E, 0x79))
                     .at(Placement::Start),
             )
             .unwrap_or_else(|error| panic!("{owner} paragraph add: {error}"));
@@ -272,8 +272,8 @@ fn add_paragraph_and_run_reports_canonical_paths_and_properties_for_both_owners(
             .add(
                 "/body/p[2]",
                 NewNode::wire("run")
-                    .prop("text", "Inserted run")
-                    .prop("bold", true)
+                    .prop(litchi_ops::Key::wire("text"), "Inserted run")
+                    .prop(litchi_ops::Key::wire("bold"), true)
                     .at(Placement::Position(Position::new(1))),
             )
             .unwrap_or_else(|error| panic!("{owner} run add: {error}"));
@@ -371,7 +371,7 @@ fn run_move_and_swap_preserve_opaque_inline_xml_and_original_snapshots() {
         let with_third_run = original
             .add(
                 "/body/p[1]",
-                NewNode::wire("run").prop("text", "B").at(Placement::End),
+                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "B").at(Placement::End),
             )
             .unwrap_or_else(|error| panic!("{owner} third-run add: {error}"))
             .into_file();
@@ -545,7 +545,7 @@ fn empty_self_closing_paragraphs_accept_run_add_and_cross_parent_move() {
             .add(
                 "/body/p[1]",
                 NewNode::wire("run")
-                    .prop("text", "After")
+                    .prop(litchi_ops::Key::wire("text"), "After")
                     .at(Placement::End),
             )
             .unwrap_or_else(|error| panic!("{owner} add to emptied paragraph: {error}"));
@@ -564,7 +564,7 @@ fn alternate_word_namespace_prefixes_keep_structural_edits_lossless() {
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Added")
+                    .prop(litchi_ops::Key::wire("text"), "Added")
                     .at(Placement::Start),
             )
             .unwrap_or_else(|error| panic!("{owner} prefixed add: {error}"))
@@ -599,8 +599,8 @@ fn invalid_indices_properties_overlaps_and_security_refuse_without_partial_edits
     let bad_property = original.add(
         "/body",
         NewNode::wire("paragraph")
-            .prop("text", "must not commit")
-            .prop("noSuchProperty", true),
+            .prop(litchi_ops::Key::wire("text"), "must not commit")
+            .prop(litchi_ops::Key::wire("noSuchProperty"), true),
     );
     assert_one_of(
         bad_property.expect_err("unknown add property"),
@@ -618,7 +618,7 @@ fn invalid_indices_properties_overlaps_and_security_refuse_without_partial_edits
     let bad_index = original.add(
         "/body",
         NewNode::wire("paragraph")
-            .prop("text", "must not commit")
+            .prop(litchi_ops::Key::wire("text"), "must not commit")
             .at(Placement::Position(Position::new(99))),
     );
     assert_one_of(
@@ -713,7 +713,7 @@ fn structural_verbs_honor_protection_retention_and_source_freshness() {
         signed
             .add(
                 "/body",
-                NewNode::wire("paragraph").prop("text", "must refuse"),
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "must refuse"),
             )
             .expect_err("signed add"),
         Code::DocumentProtected,
@@ -742,7 +742,7 @@ fn structural_verbs_honor_protection_retention_and_source_freshness() {
         unretained
             .add(
                 "/body",
-                NewNode::wire("paragraph").prop("text", "must refuse"),
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "must refuse"),
             )
             .expect_err("unretained add"),
         Code::UnsupportedCapability,
@@ -776,7 +776,7 @@ fn structural_verbs_honor_protection_retention_and_source_freshness() {
             "add" => stale
                 .add(
                     "/body",
-                    NewNode::wire("paragraph").prop("text", "must refuse"),
+                    NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "must refuse"),
                 )
                 .expect_err("stale add"),
             "move" => stale
@@ -802,7 +802,7 @@ fn opaque_member_survives_movement_publication_reopen_and_repeated_chains() {
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Chain")
+                    .prop(litchi_ops::Key::wire("text"), "Chain")
                     .at(Placement::End),
             )
             .unwrap_or_else(|error| panic!("{owner} chain add: {error}"))
@@ -820,7 +820,7 @@ fn opaque_member_survives_movement_publication_reopen_and_repeated_chains() {
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Final")
+                    .prop(litchi_ops::Key::wire("text"), "Final")
                     .at(Placement::Position(Position::new(1))),
             )
             .unwrap_or_else(|error| panic!("{owner} chain second add: {error}"))

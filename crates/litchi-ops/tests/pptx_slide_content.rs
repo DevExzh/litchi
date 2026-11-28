@@ -80,18 +80,18 @@ fn notes_are_created_replaced_and_read_back() {
         let file = open(&bytes, eager);
         assert!(file.get("/slide[1]/notes").is_err());
         let created = file
-            .set("/slide[1]", props! { "notes" => "Remember the demo" })
+            .set("/slide[1]", props! { litchi_ops::Key::wire("notes") => "Remember the demo" })
             .unwrap();
         let reread = reopen(&created);
         assert_eq!(text(&reread, "/slide[1]/notes"), "Remember the demo");
         let replaced = reread
-            .set("/slide[1]/notes", props! { "text" => "Second" })
+            .set("/slide[1]/notes", props! { litchi_ops::Key::wire("text") => "Second" })
             .unwrap();
         assert_eq!(text(&reopen(&replaced), "/slide[1]/notes"), "Second");
         // The slide's shapes are untouched.
         assert_eq!(text(&replaced, "/slide[1]/shape[1]"), "alpha");
         let cleared = replaced
-            .set("/slide[1]/notes", props! { "text" => PropValue::Null })
+            .set("/slide[1]/notes", props! { litchi_ops::Key::wire("text") => PropValue::Null })
             .unwrap();
         // A notes page without text reads as no notes.
         assert!(reopen(&cleared).get("/slide[1]/notes").is_err());
@@ -103,11 +103,11 @@ fn notes_refusals_are_typed() {
     let file = open(&fixture(), false);
     let code = |result: litchi_ops::Result<File>| result.err().map(|error| error.code());
     assert_eq!(
-        code(file.set("/slide[1]", props! { "notes" => "x", "hidden" => true })),
+        code(file.set("/slide[1]", props! { litchi_ops::Key::wire("notes") => "x", litchi_ops::Key::wire("hidden") => true })),
         Some(Code::UnsupportedProperty)
     );
     assert_eq!(
-        code(file.set("/slide[9]", props! { "notes" => "x" })),
+        code(file.set("/slide[9]", props! { litchi_ops::Key::wire("notes") => "x" })),
         Some(Code::PathNotFound)
     );
 }
@@ -124,10 +124,10 @@ fn pictures_are_added_from_data_uris_and_files() {
             .add(
                 "/slide[1]",
                 NewNode::wire("picture")
-                    .prop("src", data_uri())
-                    .prop("x", "1in")
-                    .prop("width", "2in")
-                    .prop("height", "1in"),
+                    .prop(litchi_ops::Key::wire("src"), data_uri())
+                    .prop(litchi_ops::Key::wire("x"), "1in")
+                    .prop(litchi_ops::Key::wire("width"), "2in")
+                    .prop(litchi_ops::Key::wire("height"), "1in"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/picture[1]");
@@ -135,7 +135,7 @@ fn pictures_are_added_from_data_uris_and_files() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::wire("picture").prop("path", path.to_str().unwrap()),
+                NewNode::wire("picture").prop(litchi_ops::Key::wire("path"), path.to_str().unwrap()),
             )
             .unwrap();
         assert_eq!(second.path.to_string(), "/slide[1]/picture[2]");
@@ -159,15 +159,15 @@ fn picture_refusals_are_typed() {
     let code = |node: NewNode<'_>| file.add("/slide[1]", node).err().map(|error| error.code());
     assert_eq!(code(NewNode::wire("picture")), Some(Code::MissingProperty));
     assert_eq!(
-        code(NewNode::wire("picture").prop("src", "data:text/plain;base64,aGk=")),
+        code(NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), "data:text/plain;base64,aGk=")),
         Some(Code::UnsupportedCapability)
     );
     assert_eq!(
-        code(NewNode::wire("picture").prop("src", "data:image/png,raw")),
+        code(NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), "data:image/png,raw")),
         Some(Code::UnsupportedCapability)
     );
     assert_eq!(
-        code(NewNode::wire("picture").prop("src", "/nonexistent/litchi.png")),
+        code(NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), "/nonexistent/litchi.png")),
         Some(Code::FileNotFound)
     );
 }
@@ -202,7 +202,7 @@ fn layout_slides_get_fillable_placeholders() {
     for eager in [false, true] {
         let file = open(&bytes, eager);
         let added = file
-            .add("/", NewNode::wire("slide").prop("layout", "Agenda Layout"))
+            .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Agenda Layout"))
             .unwrap()
             .file;
         let title = "/slide[2]/placeholder[1]";
@@ -211,10 +211,10 @@ fn layout_slides_get_fillable_placeholders() {
         let filled = added
             .set(
                 "/slide[2]/shape[1]",
-                props! { "text" => "Agenda", "bold" => true },
+                props! { litchi_ops::Key::wire("text") => "Agenda", litchi_ops::Key::wire("bold") => true },
             )
             .unwrap()
-            .set("/slide[2]/shape[2]", props! { "text" => "One\nTwo" })
+            .set("/slide[2]/shape[2]", props! { litchi_ops::Key::wire("text") => "One\nTwo" })
             .unwrap();
         let reread = reopen(&filled);
         assert_eq!(text(&reread, "/slide[2]/shape[1]"), "Agenda");
@@ -241,10 +241,10 @@ fn comments_are_added_and_set() {
             .add(
                 "/slide[1]",
                 NewNode::wire("comment")
-                    .prop("text", "Check this")
-                    .prop("author", "Ada Lovelace")
-                    .prop("date", "2026-10-13T00:00:00.000")
-                    .prop("x", "1in"),
+                    .prop(litchi_ops::Key::wire("text"), "Check this")
+                    .prop(litchi_ops::Key::wire("author"), "Ada Lovelace")
+                    .prop(litchi_ops::Key::wire("date"), "2026-10-13T00:00:00.000")
+                    .prop(litchi_ops::Key::wire("x"), "1in"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/comment[1]");
@@ -253,8 +253,8 @@ fn comments_are_added_and_set() {
             .add(
                 "/slide[1]",
                 NewNode::wire("comment")
-                    .prop("text", "Second")
-                    .prop("author", "Ada Lovelace"),
+                    .prop(litchi_ops::Key::wire("text"), "Second")
+                    .prop(litchi_ops::Key::wire("author"), "Ada Lovelace"),
             )
             .unwrap();
         assert_eq!(second.path.to_string(), "/slide[1]/comment[2]");
@@ -272,7 +272,7 @@ fn comments_are_added_and_set() {
         let edited = reread
             .set(
                 "/slide[1]/comment[2]",
-                props! { "text" => "Edited", "y" => "2in" },
+                props! { litchi_ops::Key::wire("text") => "Edited", litchi_ops::Key::wire("y") => "2in" },
             )
             .unwrap();
         let reread = reopen(&edited);
@@ -287,7 +287,7 @@ fn comments_are_added_and_set() {
     let code = file
         .add(
             "/slide[1]",
-            NewNode::wire("comment").prop("text", "anonymous"),
+            NewNode::wire("comment").prop(litchi_ops::Key::wire("text"), "anonymous"),
         )
         .err()
         .map(|error| error.code());
@@ -297,8 +297,8 @@ fn comments_are_added_and_set() {
     let Err(error) = file.add(
         "/slide[1]",
         NewNode::wire("comment")
-            .prop("author", "Ada")
-            .prop("date", "yesterday"),
+            .prop(litchi_ops::Key::wire("author"), "Ada")
+            .prop(litchi_ops::Key::wire("date"), "yesterday"),
     ) else {
         panic!("an invalid comment date is refused");
     };

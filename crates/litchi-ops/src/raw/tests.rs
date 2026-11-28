@@ -271,7 +271,7 @@ impl crate::File {
     fn set_command_free_slide(&self) -> crate::Result<Self> {
         self.add(
             "/",
-            crate::NewNode::wire("slide").with_props(crate::props! { "layout" => "Blank" })?,
+            crate::NewNode::wire("slide").with_props(crate::props! { crate::Key::wire("layout") => "Blank" })?,
         )
         .map(|added| added.file)
     }
@@ -399,9 +399,9 @@ fn docx_with_a_chart_validates() {
         .file;
     let chart = crate::NewNode::wire("chart")
         .with_props(crate::props! {
-            "chartType" => "column",
-            "data" => "East:1,2;West:3,4",
-            "categories" => "Q1,Q2",
+            crate::Key::wire("chartType") => "column",
+            crate::Key::wire("data") => "East:1,2;West:3,4",
+            crate::Key::wire("categories") => "Q1,Q2",
         })
         .unwrap();
     let file = file.add("/body/p[1]", chart).unwrap().file;

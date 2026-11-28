@@ -683,7 +683,7 @@ fn focused_slide_text_edit_does_not_mutate_an_opened_file() -> Result<(), Box<dy
         Some(replacement)
     );
     // The unified write is immutable too: the source handle is unchanged.
-    let edited = file.set(title, litchi::props! { "text" => replacement })?;
+    let edited = file.set(title, litchi::props! { litchi::Key::wire("text") => replacement })?;
     assert_eq!(
         edited.get(title)?.view().text()?.as_deref(),
         Some(replacement)

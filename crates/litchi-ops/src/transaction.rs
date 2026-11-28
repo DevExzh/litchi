@@ -4247,13 +4247,13 @@ mod tests {
             .add(
                 "/",
                 crate::NewNode::wire("query")
-                    .prop("name", "q")
-                    .prop("command", "SELECT 1"),
+                    .prop(crate::Key::wire("name"), "q")
+                    .prop(crate::Key::wire("command"), "SELECT 1"),
             )
             .unwrap()
             .file;
         assert_discarded(&source, |edit| {
-            edit.set("/query[1]", crate::props! { "command" => "SELECT 2" })
+            edit.set("/query[1]", crate::props! { crate::Key::wire("command") => "SELECT 2" })
         });
     }
 }

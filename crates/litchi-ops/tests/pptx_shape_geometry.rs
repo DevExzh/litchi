@@ -64,7 +64,7 @@ fn partial_geometry_hydrates_existing_bounds_and_mixes_text_atomically() {
     let bytes = fixture();
     for eager in [false, true] {
         let source = open(&bytes, eager);
-        let updated = source.set(FIRST, props! { "x" => "1in" }).unwrap();
+        let updated = source.set(FIRST, props! { litchi_ops::Key::wire("x") => "1in" }).unwrap();
         assert_eq!(length(&updated, FIRST, "x"), 914_400);
         assert_eq!(length(&updated, FIRST, "y"), 0);
         assert_eq!(length(&updated, FIRST, "width"), 1_828_800);
@@ -74,9 +74,9 @@ fn partial_geometry_hydrates_existing_bounds_and_mixes_text_atomically() {
             .set(
                 FIRST,
                 props! {
-                    "text" => "mixed",
-                    "y" => "2in",
-                    "height" => "2in",
+                    litchi_ops::Key::wire("text") => "mixed",
+                    litchi_ops::Key::wire("y") => "2in",
+                    litchi_ops::Key::wire("height") => "2in",
                 },
             )
             .unwrap();
@@ -99,14 +99,14 @@ fn geometry_batches_group_by_slide_and_reject_duplicates_or_nonpositive_extents(
     let bytes = fixture();
     for eager in [false, true] {
         let source = open(&bytes, eager);
-        let updated = source.set("/slide[1]/*", props! { "x" => "3in" }).unwrap();
+        let updated = source.set("/slide[1]/*", props! { litchi_ops::Key::wire("x") => "3in" }).unwrap();
         assert_eq!(length(&updated, "/slide[1]/shape[1]", "x"), 2_743_200);
         assert_eq!(length(&updated, "/slide[1]/shape[2]", "x"), 2_743_200);
         assert_eq!(length(&updated, "/slide[2]/shape[1]", "x"), 0);
 
         assert_eq!(
             source
-                .set(FIRST, props! { "x" => "1in", "X" => "2in" })
+                .set(FIRST, props! { litchi_ops::Key::wire("x") => "1in", litchi_ops::Key::wire("X") => "2in" })
                 .unwrap_err()
                 .code(),
             Code::InvalidArgument
@@ -114,7 +114,7 @@ fn geometry_batches_group_by_slide_and_reject_duplicates_or_nonpositive_extents(
         assert_eq!(source.to_bytes().unwrap(), bytes);
         assert_eq!(
             source
-                .set(FIRST, props! { "width" => 0 })
+                .set(FIRST, props! { litchi_ops::Key::wire("width") => 0 })
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
@@ -122,7 +122,7 @@ fn geometry_batches_group_by_slide_and_reject_duplicates_or_nonpositive_extents(
         assert_eq!(source.to_bytes().unwrap(), bytes);
         assert_eq!(
             source
-                .set(FIRST, props! { "height" => "-1in" })
+                .set(FIRST, props! { litchi_ops::Key::wire("height") => "-1in" })
                 .unwrap_err()
                 .code(),
             Code::InvalidValue

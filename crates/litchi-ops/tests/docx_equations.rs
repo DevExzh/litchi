@@ -158,7 +158,7 @@ fn setting_an_equation_rewrites_only_its_markup() {
             .find(|path| path.ends_with("/oMath[1]"))
             .expect("inline equation");
         let set = file
-            .set(inline.as_str(), props! { "omml" => INLINE })
+            .set(inline.as_str(), props! { litchi_ops::Key::wire("omml") => INLINE })
             .unwrap_or_else(|error| panic!("set omml: {error}"));
         assert_eq!(property(&set, &inline, "omml").as_deref(), Some(INLINE));
         let after = set.to_bytes().expect("edited bytes");
@@ -168,7 +168,7 @@ fn setting_an_equation_rewrites_only_its_markup() {
 
         // A display equation keeps its math paragraph.
         let set = file
-            .set("/body/oMathPara[1]", props! { "omml" => INLINE })
+            .set("/body/oMathPara[1]", props! { litchi_ops::Key::wire("omml") => INLINE })
             .expect("set display omml");
         assert_eq!(
             property(&set, "/body/oMathPara[1]", "omml").as_deref(),
@@ -184,7 +184,7 @@ fn setting_an_equation_rewrites_only_its_markup() {
 fn latex_writes_word_omml() {
     for eager in [false, true] {
         let file = fixture(eager)
-            .set("/body/oMathPara[1]", props! { "latex" => r"\frac{a}{b}" })
+            .set("/body/oMathPara[1]", props! { litchi_ops::Key::wire("latex") => r"\frac{a}{b}" })
             .expect("set latex");
         let omml = property(&file, "/body/oMathPara[1]", "omml").expect("omml");
         assert!(omml.starts_with("<m:oMathPara><m:oMath><m:f>"), "{omml}");
@@ -194,7 +194,7 @@ fn latex_writes_word_omml() {
             Some(r"\frac{a}{b}")
         );
         let added = file
-            .add("/body", NewNode::wire("equation").prop("latex", "E=mc^2"))
+            .add("/body", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "E=mc^2"))
             .expect("add display latex");
         assert_eq!(added.path.to_string(), "/body/oMathPara[2]");
         let file = reopen(&added.into_file(), eager);
@@ -216,22 +216,22 @@ fn latex_needs_the_equation_feature() {
 fn equations_are_added_in_the_body_cells_headers_and_notes() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Area: "))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Area: "))
         .unwrap()
         .file
         .add(
             "/body",
-            NewNode::wire("table").prop("rows", 1).prop("cols", 1),
+            NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 1).prop(litchi_ops::Key::wire("cols"), 1),
         )
         .unwrap()
         .file
-        .add("/", NewNode::wire("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"))
         .unwrap()
         .file;
     let added = base
         .add(
             "/body/p[1]",
-            NewNode::wire("footnote").prop("text", "Note text"),
+            NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Note text"),
         )
         .unwrap();
     let note = added.path.to_string();
@@ -263,8 +263,8 @@ fn equations_are_added_in_the_body_cells_headers_and_notes() {
                 .add(
                     parent,
                     NewNode::wire("equation")
-                        .prop("mode", mode)
-                        .prop("omml", INLINE),
+                        .prop(litchi_ops::Key::wire("mode"), mode)
+                        .prop(litchi_ops::Key::wire("omml"), INLINE),
                 )
                 .unwrap_or_else(|error| panic!("add under {parent}: {error}"));
             assert_eq!(added.path.to_string(), wanted);
@@ -287,11 +287,11 @@ fn equations_are_added_in_the_body_cells_headers_and_notes() {
         // Set and remove in the stories.
         let replaced = "<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>";
         let file = file
-            .set("/header[1]/p[1]/oMath[1]", props! { "omml" => replaced })
+            .set("/header[1]/p[1]/oMath[1]", props! { litchi_ops::Key::wire("omml") => replaced })
             .expect("set header equation")
-            .set("/header[1]/oMathPara[1]", props! { "omml" => replaced })
+            .set("/header[1]/oMathPara[1]", props! { litchi_ops::Key::wire("omml") => replaced })
             .expect("set header display")
-            .set(note_equation.as_str(), props! { "omml" => replaced })
+            .set(note_equation.as_str(), props! { litchi_ops::Key::wire("omml") => replaced })
             .expect("set note equation");
         // These story parts declare no math namespace on their roots, so
         // each equation keeps its own declaration.
@@ -367,8 +367,8 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
         .add(
             "/body/p[1]",
             NewNode::wire("equation")
-                .prop("omml", INLINE)
-                .prop("latex", "x"),
+                .prop(litchi_ops::Key::wire("omml"), INLINE)
+                .prop(litchi_ops::Key::wire("latex"), "x"),
         )
         .expect_err("two contents");
     assert_eq!(error.code(), Code::InvalidArgument);
@@ -376,24 +376,24 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
         .add(
             "/body/p[1]",
             NewNode::wire("equation")
-                .prop("mode", "display")
-                .prop("omml", INLINE),
+                .prop(litchi_ops::Key::wire("mode"), "display")
+                .prop(litchi_ops::Key::wire("omml"), INLINE),
         )
         .expect_err("display under a paragraph");
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .set(inline.as_str(), props! { "omml" => "<m:oMath>" })
+        .set(inline.as_str(), props! { litchi_ops::Key::wire("omml") => "<m:oMath>" })
         .expect_err("malformed OMML");
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
         .set(
             inline.as_str(),
-            props! { "omml" => "<m:oMathPara><m:oMath/></m:oMathPara>" },
+            props! { litchi_ops::Key::wire("omml") => "<m:oMathPara><m:oMath/></m:oMathPara>" },
         )
         .expect_err("a math paragraph is not inline math");
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set(inline.as_str(), props! { "mode" => "display" })
+        .set(inline.as_str(), props! { litchi_ops::Key::wire("mode") => "display" })
         .expect_err("mode is chosen when adding");
     assert_eq!(error.code(), Code::UnsupportedProperty);
     // OMML holding what an equation does not own is an invalid value.
@@ -403,7 +403,7 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
         r#"<m:oMath><m:r><w:footnoteReference xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:id="9"/></m:r></m:oMath>"#,
     ] {
         let error = file
-            .set(inline.as_str(), props! { "omml" => omml })
+            .set(inline.as_str(), props! { litchi_ops::Key::wire("omml") => omml })
             .expect_err("foreign content");
         assert_eq!(error.code(), Code::InvalidValue, "{omml}: {error}");
         // The reason is in the message the caller sees.
@@ -414,25 +414,25 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
     let error = file
         .add(
             "/body/p[1]",
-            NewNode::wire("oMathPara").prop("omml", INLINE),
+            NewNode::wire("oMathPara").prop(litchi_ops::Key::wire("omml"), INLINE),
         )
         .expect_err("display math is not added inside a paragraph");
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .add("/body", NewNode::wire("oMath").prop("omml", INLINE))
+        .add("/body", NewNode::wire("oMath").prop(litchi_ops::Key::wire("omml"), INLINE))
         .expect_err("inline math is added under a paragraph");
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
         .add(
             "/body",
             NewNode::wire("oMathPara")
-                .prop("mode", "inline")
-                .prop("omml", INLINE),
+                .prop(litchi_ops::Key::wire("mode"), "inline")
+                .prop(litchi_ops::Key::wire("omml"), INLINE),
         )
         .expect_err("the name and the mode disagree");
     assert_eq!(error.code(), Code::InvalidArgument);
     let added = file
-        .add("/body", NewNode::wire("oMathPara").prop("omml", INLINE))
+        .add("/body", NewNode::wire("oMathPara").prop(litchi_ops::Key::wire("omml"), INLINE))
         .expect("display math by name");
     assert!(added.path.to_string().starts_with("/body/oMathPara["));
 }
@@ -477,7 +477,7 @@ fn display_math_beside_other_paragraph_content_is_an_equation() {
         let path = "/body/p[1]/oMathPara[1]";
         assert_eq!(property(&file, path, "mode").as_deref(), Some("display"));
         let set = file
-            .set(path, props! { "omml" => INLINE })
+            .set(path, props! { litchi_ops::Key::wire("omml") => INLINE })
             .expect("set display math of a paragraph");
         assert_eq!(
             property(&set, path, "omml").as_deref(),
@@ -521,7 +521,7 @@ fn strict_omml_is_written_in_a_transitional_document_s_namespaces() {
     let bytes = package("<w:p><w:r><w:t>x</w:t></w:r></w:p>");
     let strict = r#"<m:oMath xmlns:m="http://purl.oclc.org/ooxml/officeDocument/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
     let file = open(true, bytes)
-        .add("/body/p[1]", NewNode::wire("equation").prop("omml", strict))
+        .add("/body/p[1]", NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), strict))
         .expect("add Strict OMML")
         .into_file();
     let xml = main_xml(&file.to_bytes().unwrap());
@@ -541,7 +541,7 @@ fn latex_that_does_not_convert_is_an_invalid_value() {
         r"\frac{a".to_owned(),
     ] {
         let error = file
-            .set("/body/oMathPara[1]", props! { "latex" => latex.as_str() })
+            .set("/body/oMathPara[1]", props! { litchi_ops::Key::wire("latex") => latex.as_str() })
             .expect_err("unconvertible LaTeX");
         assert_eq!(error.code(), Code::InvalidValue, "{latex:.20}: {error}");
     }

@@ -78,7 +78,7 @@ fn an_ole_frame_under_markup_compatibility_is_removed() {
     let error = file
         .set(
             "/slide[1]/shape[1]",
-            litchi_ops::props! { "text" => "changed" },
+            litchi_ops::props! { litchi_ops::Key::wire("text") => "changed" },
         )
         .map(drop)
         .unwrap_err();

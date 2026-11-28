@@ -70,7 +70,7 @@ fn native_python_part_derivatives_are_preserved_while_uncached_py_evaluation_ref
                 litchi_ops::open_with(file.path(), &OpenOptions::new().source_mode(mode)).unwrap();
             assert!(p.to_bytes().unwrap() == derivative);
             let changed = p
-                .set("Sheet1!Z100", props! {"formula"=>"_xlfn.PY(0,0)"})
+                .set("Sheet1!Z100", props! {litchi_ops::Key::wire("formula")=>"_xlfn.PY(0,0)"})
                 .unwrap();
             let before = changed.to_bytes().unwrap();
             assert_eq!(members(&before)[NAME], PYTHON);
@@ -98,7 +98,7 @@ fn native_python_part_derivatives_are_preserved_while_uncached_py_evaluation_ref
                 .find(|f| (f.sheet(), f.row(), f.column()) == (0, 99, 25))
                 .unwrap();
             assert_eq!(formula.status(), calc::Status::Unsupported);
-            let other = changed.set("Sheet1!Z101", props! {"value"=>62}).unwrap();
+            let other = changed.set("Sheet1!Z101", props! {litchi_ops::Key::wire("value")=>62}).unwrap();
             let saved = other.to_bytes().unwrap();
             assert_eq!(members(&saved)[NAME], PYTHON);
             if name.ends_with("xlsm") {

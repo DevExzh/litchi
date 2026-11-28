@@ -62,7 +62,7 @@ fn sheet_property(file: &File, path: &str, key: &str) -> Option<String> {
 fn batch_set(path: &'static str, name: &'static str) -> litchi_ops::BatchItem<'static> {
     let mut item = litchi_ops::BatchItem::new("set");
     item.path = Some(path.into());
-    item.props = Some(Props::new().with("name", name));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("name"), name));
     item
 }
 
@@ -83,7 +83,7 @@ fn complete_catalog_name_writes_round_trip_for_source_and_eager_owners() {
         );
 
         let renamed = source
-            .set(CHART, props! { "name" => "Dashboard" })
+            .set(CHART, props! { litchi_ops::Key::wire("name") => "Dashboard" })
             .expect("rename chart tab");
         assert_eq!(
             sheet_property(&renamed, CHART, "name").as_deref(),
@@ -118,8 +118,8 @@ fn complete_catalog_name_and_visibility_are_one_atomic_assignment() {
             .set(
                 CHART,
                 props! {
-                    "name" => "Dashboard",
-                    "visibility" => "hidden",
+                    litchi_ops::Key::wire("name") => "Dashboard",
+                    litchi_ops::Key::wire("visibility") => "hidden",
                 },
             )
             .expect("rename and hide chart tab");
@@ -159,7 +159,7 @@ fn complete_catalog_duplicate_names_fail_atomically_and_roll_back_batches() {
         let before = source.to_bytes().expect("publish original mixed catalog");
 
         let duplicate = source
-            .set(CHART, props! { "name" => "Data" })
+            .set(CHART, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect_err("chart name must not collide with worksheet");
         assert_eq!(duplicate.code(), Code::DuplicateName);
         assert_eq!(duplicate.property(), Some("name"));
@@ -221,7 +221,7 @@ fn complete_catalog_name_write_reports_missing_tab_without_mutation() {
         let source = open_owner(&bytes, eager);
         let before = source.to_bytes().expect("publish original mixed catalog");
         let error = source
-            .set("/sheet[99]", props! { "name" => "Missing" })
+            .set("/sheet[99]", props! { litchi_ops::Key::wire("name") => "Missing" })
             .expect_err("missing catalog tab");
         assert_eq!(error.code(), Code::PathNotFound);
         assert_eq!(source.to_bytes().expect("missing preserves source"), before);

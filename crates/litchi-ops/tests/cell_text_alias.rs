@@ -25,10 +25,10 @@ fn cell_text(file: &File, path: &str) -> Option<String> {
 fn alias_matches_value(format: FileFormat, path: &str) {
     let file = create(format).expect("create");
     let by_value = file
-        .set(path, props! { "value" => "Month" })
+        .set(path, props! { litchi_ops::Key::wire("value") => "Month" })
         .expect("set value");
     let commit = file
-        .edit(|edit| edit.set(path, props! { "text" => "Month" }))
+        .edit(|edit| edit.set(path, props! { litchi_ops::Key::wire("text") => "Month" }))
         .expect("set text");
     assert!(commit.diagnostics().changed());
     let by_text = commit.file();
@@ -42,7 +42,7 @@ fn alias_matches_value(format: FileFormat, path: &str) {
     assert_eq!(cell_text(&reopened, path).as_deref(), Some("Month"));
 
     let again = by_text
-        .edit(|edit| edit.set(path, props! { "text" => "Month" }))
+        .edit(|edit| edit.set(path, props! { litchi_ops::Key::wire("text") => "Month" }))
         .expect("repeat");
     assert!(!again.diagnostics().changed(), "{format:?}: exact no-op");
 
@@ -51,7 +51,7 @@ fn alias_matches_value(format: FileFormat, path: &str) {
     let cell = schema
         .element(litchi_ops::ElementKind::Cell)
         .expect("cell element");
-    let value = cell.property("value").expect("value property");
+    let value = cell.property(litchi_ops::Key::wire("value")).expect("value property");
     assert!(
         value.aliases().any(|alias| alias == "text"),
         "{format:?}: value lists its text alias"
@@ -67,13 +67,13 @@ fn xlsx_cell_text_is_value() {
     let aliased = file
         .set(
             "/Sheet1/A1",
-            props! { "text" => "Month", "bold" => true, "italic" => true },
+            props! { litchi_ops::Key::wire("text") => "Month", litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true },
         )
         .expect("aliases");
     let canonical = file
         .set(
             "/Sheet1/A1",
-            props! { "value" => "Month", "font.bold" => true, "font.italic" => true },
+            props! { litchi_ops::Key::wire("value") => "Month", litchi_ops::Key::wire("font.bold") => true, litchi_ops::Key::wire("font.italic") => true },
         )
         .expect("canonical");
     assert_eq!(

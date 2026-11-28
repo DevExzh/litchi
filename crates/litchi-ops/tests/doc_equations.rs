@@ -106,7 +106,7 @@ fn an_equation_is_added_set_and_removed() {
             .add(
                 &paragraph,
                 NewNode::wire("equation")
-                    .prop("latex", r"\frac{1}{2}")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{1}{2}")
                     .at(Placement::before(&format!("{paragraph}/r[1]")).unwrap()),
             )
             .unwrap();
@@ -120,7 +120,7 @@ fn an_equation_is_added_set_and_removed() {
 
         // An Equation Editor 3 equation stays MTEF 3.
         let second = format!("{paragraph}/equation[2]");
-        let set = read.set(&second, props! { "latex" => "y^{2}" }).unwrap();
+        let set = read.set(&second, props! { litchi_ops::Key::wire("latex") => "y^{2}" }).unwrap();
         let read = reopen(&set);
         assert_eq!(prop(&read, &second, "latex").as_deref(), Some("y^{2}"));
         assert_eq!(mtef(&read, &second)[28], 3);
@@ -133,7 +133,7 @@ fn an_equation_is_added_set_and_removed() {
         let set = read
             .set(
                 &added.path.to_string(),
-                props! { "mtef" => raw_text.as_str() },
+                props! { litchi_ops::Key::wire("mtef") => raw_text.as_str() },
             )
             .unwrap();
         let read = reopen(&set);
@@ -173,7 +173,7 @@ fn a_removed_equation_leaves_no_storage_or_preview() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::wire("equation").prop("latex", r"\frac{a}{b}"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}"),
             )
             .unwrap();
         let removed = reopen(&added.file).remove(&added.path.to_string()).unwrap();
@@ -194,12 +194,12 @@ fn a_removed_equation_leaves_no_storage_or_preview() {
 fn equations_are_added_to_a_new_document() {
     let file = litchi_ops::create(litchi_core::FileFormat::Doc).unwrap();
     let file = file
-        .set("/body/p[1]", props! { "text" => "Area: " })
+        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Area: " })
         .unwrap();
     let added = file
         .add(
             "/body/p[1]",
-            NewNode::wire("equation").prop("latex", r"\pi r^{2}"),
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), r"\pi r^{2}"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/equation[1]");
@@ -207,7 +207,7 @@ fn equations_are_added_to_a_new_document() {
     assert_eq!(latexes(&read), vec![Some(r"\pi r^{2}".to_owned())]);
     let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
     let added = read
-        .add("/body/p[1]", NewNode::wire("math").prop("omml", omml))
+        .add("/body/p[1]", NewNode::wire("math").prop(litchi_ops::Key::wire("omml"), omml))
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/equation[2]");
     assert_eq!(
@@ -222,29 +222,29 @@ fn bad_equation_writes_are_typed_refusals() {
     let file = litchi_ops::open_bytes(TRIGONOMETRIC_RATIOS.to_vec()).unwrap();
     let first = equation_paths(&file)[0].clone();
     let error = file
-        .set(&first, props! { "latex" => r"\frac{" })
+        .set(&first, props! { litchi_ops::Key::wire("latex") => r"\frac{" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set(&first, props! { "mtef" => "not base64!" })
+        .set(&first, props! { litchi_ops::Key::wire("mtef") => "not base64!" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
-        .set(&first, props! { "latex" => "x", "omml" => "<m:oMath/>" })
+        .set(&first, props! { litchi_ops::Key::wire("latex") => "x", litchi_ops::Key::wire("omml") => "<m:oMath/>" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
-    let error = file.set(&first, props! { "mode" => "inline" }).unwrap_err();
+    let error = file.set(&first, props! { litchi_ops::Key::wire("mode") => "inline" }).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     // MathType MTEF does not replace an Equation Editor 3 object.
     let math_type = prop(&file, &equation_paths(&file)[1], "mtef").unwrap();
     let error = file
-        .set(&first, props! { "mtef" => math_type.as_str() })
+        .set(&first, props! { litchi_ops::Key::wire("mtef") => math_type.as_str() })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert!(error.to_string().contains("Equation.3"), "{error}");
     // A conversion failure says what the converter found.
     let error = file
-        .set(&first, props! { "latex" => r"\frac{" })
+        .set(&first, props! { litchi_ops::Key::wire("latex") => r"\frac{" })
         .unwrap_err();
     assert!(error.to_string().contains("does not convert"), "{error}");
 }
@@ -260,7 +260,7 @@ fn added_mtef_keeps_the_kind_its_version_names() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::wire("equation").prop("mtef", raw.as_str()),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), raw.as_str()),
             )
             .unwrap();
         let read = reopen(&added.file);

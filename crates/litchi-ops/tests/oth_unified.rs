@@ -50,11 +50,11 @@ fn templates_open_as_oth_and_read_their_body() {
 fn edits_keep_the_template_package() {
     let file = open_bytes(template()).expect("open OTH");
     let file = file
-        .set("/body/p[1]", props! { "text" => "Changed", "bold" => true })
+        .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Changed", litchi_ops::Key::wire("bold") => true })
         .expect("set")
         .remove("/body/p[2]")
         .expect("remove")
-        .add("/body", NewNode::wire("heading").prop("text", "Title"))
+        .add("/body", NewNode::wire("heading").prop(litchi_ops::Key::wire("text"), "Title"))
         .expect("add")
         .file;
     let bytes = file.to_bytes().unwrap();
@@ -75,8 +75,8 @@ fn edit_batches_are_atomic() {
     let file = open_bytes(template()).expect("open OTH");
     let before = file.to_bytes().unwrap();
     let result = file.edit(|tx| {
-        tx.set("/body/p[1]", props! { "text" => "One" })?;
-        tx.set("/body/p[99]", props! { "text" => "Missing" })?;
+        tx.set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "One" })?;
+        tx.set("/body/p[99]", props! { litchi_ops::Key::wire("text") => "Missing" })?;
         Ok(())
     });
     assert!(result.is_err());
@@ -90,7 +90,7 @@ fn save_and_create_round_trip() {
     let file = create(FileFormat::Oth).expect("create");
     assert_eq!(file.format(), Some(FileFormat::Oth));
     let file = file
-        .add("/body", NewNode::wire("paragraph").prop("text", "Hello"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Hello"))
         .expect("add")
         .file;
     file.save_as(&path).expect("save");
@@ -98,7 +98,7 @@ fn save_and_create_round_trip() {
     assert_eq!(reopened.format(), Some(FileFormat::Oth));
     assert_eq!(text(&reopened, "/body/p[last()]"), "Hello");
     let reopened = reopened
-        .set("/body/p[last()]", props! { "text" => "Again" })
+        .set("/body/p[last()]", props! { litchi_ops::Key::wire("text") => "Again" })
         .expect("set");
     reopened.save().expect("save in place");
     assert_eq!(text(&open(&path).unwrap(), "/body/p[last()]"), "Again");

@@ -177,12 +177,12 @@ fn office_math_paths_are_unchanged_beside_objects() {
 fn objects_are_added_from_latex_omml_and_mtef() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Area: "))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Area: "))
         .unwrap()
         .file
         .add(
             "/body",
-            NewNode::wire("table").prop("rows", 1).prop("cols", 1),
+            NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), 1).prop(litchi_ops::Key::wire("cols"), 1),
         )
         .unwrap()
         .file;
@@ -193,8 +193,8 @@ fn objects_are_added_from_latex_omml_and_mtef() {
             .add(
                 "/body/p[1]",
                 NewNode::wire("equation")
-                    .prop("progId", "Equation.DSMT4")
-                    .prop("latex", r"\frac{a}{b}"),
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), r"\frac{a}{b}"),
             )
             .expect("add from latex");
         assert_eq!(added.path.to_string(), OBJECT);
@@ -203,8 +203,8 @@ fn objects_are_added_from_latex_omml_and_mtef() {
             .add(
                 "/body/p[1]",
                 NewNode::wire("equation")
-                    .prop("progId", "Equation.DSMT4")
-                    .prop("omml", "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"),
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("omml"), "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"),
             )
             .expect("add from omml");
         assert_eq!(added.path.to_string(), "/body/p[1]/equation[2]");
@@ -212,7 +212,7 @@ fn objects_are_added_from_latex_omml_and_mtef() {
             .into_file()
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]/p[1]",
-                NewNode::wire("equation").prop("mtef", mtef3.as_str()),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), mtef3.as_str()),
             )
             .expect("add from mtef");
         assert_eq!(
@@ -281,7 +281,7 @@ fn setting_an_object_keeps_its_kind_and_every_other_part() {
             let file = open(bytes, eager);
             let before = members(&file.to_bytes().unwrap());
             let set = file
-                .set(OBJECT, props! { "latex" => r"x^{2}+1" })
+                .set(OBJECT, props! { litchi_ops::Key::wire("latex") => r"x^{2}+1" })
                 .expect("set latex");
             let after_bytes = set.to_bytes().unwrap();
             if eager {
@@ -317,13 +317,13 @@ fn setting_an_object_keeps_its_kind_and_every_other_part() {
             let set = set
                 .set(
                     OBJECT,
-                    props! { "omml" => "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>" },
+                    props! { litchi_ops::Key::wire("omml") => "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>" },
                 )
                 .expect("set omml");
             assert_eq!(property(&set, OBJECT, "latex").as_deref(), Some("y"));
             let mtef = property(&open(bytes, true), OBJECT, "mtef").unwrap();
             let set = set
-                .set(OBJECT, props! { "mtef" => mtef.as_str() })
+                .set(OBJECT, props! { litchi_ops::Key::wire("mtef") => mtef.as_str() })
                 .expect("set mtef");
             assert_eq!(property(&set, OBJECT, "mtef"), Some(mtef));
         }
@@ -367,25 +367,25 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
             .add(
                 "/body/p[1]",
                 NewNode::wire("equation")
-                    .prop("progId", "Equation.3")
-                    .prop("latex", "x"),
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.3")
+                    .prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .expect_err("only MathType objects are made");
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property(), Some("progId"));
         let error = file
-            .add("/body", NewNode::wire("equation").prop("mtef", "AAAA"))
+            .add("/body", NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "AAAA"))
             .expect_err("an object goes under a paragraph");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
             .add(
                 "/body/p[1]",
-                NewNode::wire("equation").prop("mtef", "not base64!"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "not base64!"),
             )
             .expect_err("mtef is base64");
         assert_eq!(error.code(), Code::InvalidValue);
         let error = file
-            .set(OBJECT, props! { "progId" => "Equation.DSMT4" })
+            .set(OBJECT, props! { litchi_ops::Key::wire("progId") => "Equation.DSMT4" })
             .expect_err("the ProgID is chosen when adding");
         assert_eq!(error.code(), Code::UnsupportedProperty);
         #[cfg(feature = "equation")]
@@ -393,11 +393,11 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
             // Raw MTEF of another version than the object's.
             let mtef3 = property(&open(EQUATION_EDITOR, true), OBJECT, "mtef").unwrap();
             let error = file
-                .set(OBJECT, props! { "mtef" => mtef3.as_str() })
+                .set(OBJECT, props! { litchi_ops::Key::wire("mtef") => mtef3.as_str() })
                 .expect_err("MTEF 3 into a MathType object");
             assert_eq!(error.code(), Code::InvalidValue);
             let error = file
-                .set(OBJECT, props! { "mtef" => "AAAA" })
+                .set(OBJECT, props! { litchi_ops::Key::wire("mtef") => "AAAA" })
                 .expect_err("not MTEF");
             assert_eq!(error.code(), Code::InvalidValue);
         }
@@ -413,7 +413,7 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
             .find(|path| path.ends_with("/oMath[1]"))
             .unwrap();
         let error = math
-            .set(inline.as_str(), props! { "mtef" => "AAAA" })
+            .set(inline.as_str(), props! { litchi_ops::Key::wire("mtef") => "AAAA" })
             .expect_err("mtef on Office Math");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert_eq!(error.property(), Some("mtef"));
@@ -458,7 +458,7 @@ fn an_unreadable_embedding_is_a_per_object_error() {
             assert!(error.contains("OLE equation object"), "{error}");
             // A rewrite writes a new object of the ProgID's kind.
             let set = file
-                .set(OBJECT, props! { "latex" => "x" })
+                .set(OBJECT, props! { litchi_ops::Key::wire("latex") => "x" })
                 .expect("rewrite an unreadable embedding");
             assert_eq!(property(&set, OBJECT, "error"), None);
             assert_eq!(property(&set, OBJECT, "latex").as_deref(), Some("x"));
@@ -553,7 +553,7 @@ fn objects_of_headers_share_parts_with_the_body_safely() {
             // The header's object shares its embedding with the body's: a
             // replacement writes a new embedding and keeps the body's.
             let set = file
-                .set(path, props! { "latex" => "z" })
+                .set(path, props! { litchi_ops::Key::wire("latex") => "z" })
                 .expect("set header object");
             assert_eq!(property(&set, path, "latex").as_deref(), Some("z"));
             assert_eq!(
@@ -582,22 +582,22 @@ fn objects_of_headers_share_parts_with_the_body_safely() {
 fn objects_are_written_in_headers_footers_and_notes() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Claim"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Claim"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop("text", "Bottom"))
+        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Bottom"))
         .unwrap()
         .file;
     let added = base
-        .add("/body/p[1]", NewNode::wire("footnote").prop("text", "Foot"))
+        .add("/body/p[1]", NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Foot"))
         .unwrap();
     let footnote = added.path.to_string();
     let added = added
         .into_file()
-        .add("/body/p[1]", NewNode::wire("endnote").prop("text", "End"))
+        .add("/body/p[1]", NewNode::wire("endnote").prop(litchi_ops::Key::wire("text"), "End"))
         .unwrap();
     let endnote = added.path.to_string();
     let base = added.into_file();
@@ -614,8 +614,8 @@ fn objects_are_written_in_headers_footers_and_notes() {
                 .add(
                     parent.as_str(),
                     NewNode::wire("equation")
-                        .prop("progId", "Equation.DSMT4")
-                        .prop("latex", "a^{2}"),
+                        .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                        .prop(litchi_ops::Key::wire("latex"), "a^{2}"),
                 )
                 .unwrap_or_else(|error| panic!("add under {parent}: {error}"));
             assert_eq!(added.path.to_string(), format!("{parent}/equation[1]"));
@@ -634,7 +634,7 @@ fn objects_are_written_in_headers_footers_and_notes() {
                 "{path}"
             );
             file = file
-                .set(path.as_str(), props! { "latex" => "b" })
+                .set(path.as_str(), props! { litchi_ops::Key::wire("latex") => "b" })
                 .unwrap_or_else(|error| panic!("set {path}: {error}"));
             assert_eq!(property(&file, &path, "latex").as_deref(), Some("b"));
         }

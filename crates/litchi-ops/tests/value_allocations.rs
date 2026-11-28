@@ -611,14 +611,14 @@ fn ppt_coalesced_text_planning_does_not_copy_the_existing_body() {
             .edit(|edit| {
                 edit.set(
                     "/slide[1]/shape[1]",
-                    litchi_ops::props! { "text" => "prepared" },
+                    litchi_ops::props! { litchi_ops::Key::wire("text") => "prepared" },
                 )?;
                 // Opening, decoding the shared scene and publishing are outside
                 // this boundary. Only admission into an existing run is measured.
                 measured = allocation_measure(|| {
                     edit.set(
                         "/slide[1]/shape[2]",
-                        litchi_ops::props! { "text" => "replacement" },
+                        litchi_ops::props! { litchi_ops::Key::wire("text") => "replacement" },
                     )
                     .expect("stage replacement");
                 });

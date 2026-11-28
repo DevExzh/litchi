@@ -92,7 +92,7 @@ fn mixed_edits_are_sequential_reversible_and_content_bound() {
                 edit.get("/body/p[2]")?.view().text()?.as_deref(),
                 Some("Third")
             );
-            edit.set("/body/p[2]", props! {"text" => "changed"})?;
+            edit.set("/body/p[2]", props! {litchi_ops::Key::wire("text") => "changed"})?;
             edit.remove("/body/p[3]")
         })
         .unwrap();

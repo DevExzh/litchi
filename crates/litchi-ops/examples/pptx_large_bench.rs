@@ -85,15 +85,15 @@ mod bench {
                 .expect("native");
         let file = litchi_ops::open_bytes(bytes.clone()).expect("open");
         let target = "/slide[1]/shape[501]";
-        let text = props! {"text" => "Replaced text"};
+        let text = props! {litchi_ops::Key::wire("text") => "Replaced text"};
         let node = NewNode::wire("shape")
             .with_props(props! {
-                "text" => "Hello", "x" => BOUNDS.0, "y" => BOUNDS.1,
-                "width" => BOUNDS.2, "height" => BOUNDS.3,
+                litchi_ops::Key::wire("text") => "Hello", litchi_ops::Key::wire("x") => BOUNDS.0, litchi_ops::Key::wire("y") => BOUNDS.1,
+                litchi_ops::Key::wire("width") => BOUNDS.2, litchi_ops::Key::wire("height") => BOUNDS.3,
             })
             .expect("node");
         let committed = file
-            .set("/slide[1]/shape[2]", props! {"text" => "Committed earlier"})
+            .set("/slide[1]/shape[2]", props! {litchi_ops::Key::wire("text") => "Committed earlier"})
             .expect("committed");
 
         let leaf_set = || {

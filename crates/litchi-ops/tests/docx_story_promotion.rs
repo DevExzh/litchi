@@ -48,21 +48,21 @@ fn fixture(name: &str) -> Vec<u8> {
 fn all_stories() -> Vec<u8> {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Body"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop(litchi_ops::Key::wire("text"), "Top"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop("text", "Bottom"))
+        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Bottom"))
         .unwrap()
         .file
-        .add("/body/p[1]", NewNode::wire("footnote").prop("text", "Foot"))
+        .add("/body/p[1]", NewNode::wire("footnote").prop(litchi_ops::Key::wire("text"), "Foot"))
         .unwrap()
         .file
         .add(
             "/body/p[1]/r[1]",
-            NewNode::wire("endnote").prop("text", "End"),
+            NewNode::wire("endnote").prop(litchi_ops::Key::wire("text"), "End"),
         )
         .unwrap()
         .file
@@ -98,12 +98,12 @@ fn apply(file: &File, steps: &[Step], form: Form) -> File {
     match form {
         Form::Single => steps.iter().fold(file.clone(), |file, step| match *step {
             Step::Add(parent, kind, text) => {
-                file.add(parent, NewNode::wire(kind).prop("text", text))
+                file.add(parent, NewNode::wire(kind).prop(litchi_ops::Key::wire("text"), text))
                     .unwrap_or_else(|error| panic!("{step:?}: {error}"))
                     .file
             },
             Step::Set(path, text) => file
-                .set(path, props! { "text" => text })
+                .set(path, props! { litchi_ops::Key::wire("text") => text })
                 .unwrap_or_else(|error| panic!("{step:?}: {error}")),
             Step::Remove(path) => file
                 .remove(path)
@@ -114,9 +114,9 @@ fn apply(file: &File, steps: &[Step], form: Form) -> File {
                 for step in steps {
                     match *step {
                         Step::Add(parent, kind, text) => {
-                            tx.add(parent, NewNode::wire(kind).prop("text", text))?;
+                            tx.add(parent, NewNode::wire(kind).prop(litchi_ops::Key::wire("text"), text))?;
                         },
-                        Step::Set(path, text) => tx.set(path, props! { "text" => text })?,
+                        Step::Set(path, text) => tx.set(path, props! { litchi_ops::Key::wire("text") => text })?,
                         Step::Remove(path) => tx.remove(path)?,
                     }
                 }

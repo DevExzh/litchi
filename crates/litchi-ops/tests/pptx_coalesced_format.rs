@@ -81,9 +81,9 @@ fn a_thousand_run_formats_are_one_commit() {
                 item(
                     run(index),
                     Props::new()
-                        .with("bold", true)
-                        .with("size", "20pt")
-                        .with("color", "1F4E79"),
+                        .with(litchi_ops::Key::wire("bold"), true)
+                        .with(litchi_ops::Key::wire("size"), "20pt")
+                        .with(litchi_ops::Key::wire("color"), "1F4E79"),
                 )
             })
             .collect();
@@ -114,23 +114,23 @@ fn mixed_text_and_formatting_keep_sequential_semantics() {
         let plan: Vec<(String, Props<'static>)> = vec![
             (
                 "/slide[1]/shape[1]".into(),
-                Props::new().with("text", "one"),
+                Props::new().with(litchi_ops::Key::wire("text"), "one"),
             ),
             (
                 run(2),
-                Props::new().with("italic", true).with("text", "two"),
+                Props::new().with(litchi_ops::Key::wire("italic"), true).with(litchi_ops::Key::wire("text"), "two"),
             ),
             (
                 "/slide[1]/shape[3]/paragraph[1]".into(),
-                Props::new().with("align", "center").with("bold", true),
+                Props::new().with(litchi_ops::Key::wire("align"), "center").with(litchi_ops::Key::wire("bold"), true),
             ),
             // The same run again: closes the run and sees the italic.
-            (run(2), Props::new().with("italic", true)),
+            (run(2), Props::new().with(litchi_ops::Key::wire("italic"), true)),
             // The shape's text after its run's formatting.
-            ("/slide[1]/shape[2]".into(), Props::new().with("text", "2")),
+            ("/slide[1]/shape[2]".into(), Props::new().with(litchi_ops::Key::wire("text"), "2")),
             (
                 "/slide[1]/shape[1]".into(),
-                Props::new().with("underline", "single"),
+                Props::new().with(litchi_ops::Key::wire("underline"), "single"),
             ),
         ];
         let commit = file
@@ -161,12 +161,12 @@ fn a_failing_format_keeps_its_wire_index_and_rolls_back() {
     let file = open(&bytes, false);
     let before = file.to_bytes().unwrap();
     let items = vec![
-        item(run(1), Props::new().with("bold", true)),
-        item(run(2), Props::new().with("bold", true)),
+        item(run(1), Props::new().with(litchi_ops::Key::wire("bold"), true)),
+        item(run(2), Props::new().with(litchi_ops::Key::wire("bold"), true)),
         // Past the shape's runs: the ordinary writer reports it.
         item(
             "/slide[1]/shape[3]/paragraph[1]/run[9]".into(),
-            Props::new().with("bold", true),
+            Props::new().with(litchi_ops::Key::wire("bold"), true),
         ),
     ];
     let error = file.batch(items, BatchMode::Atomic).unwrap_err();

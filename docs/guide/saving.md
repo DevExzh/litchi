@@ -34,7 +34,7 @@ fn main() -> litchi::Result<()> {
     file.save_as(&copy)?; // the origin stays the fixture
 
     let file = litchi::open(&copy)?;
-    let file = file.set("/body/p[1]", props! { "text" => "Revised" })?;
+    let file = file.set("/body/p[1]", props! { litchi::keys::TEXT => "Revised" })?;
     file.save()?; // back to the copy it was opened from
 
     // Refuse to replace an existing file, and skip the directory sync.
@@ -69,7 +69,7 @@ use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?;
-    let book = book.set("/Sheet1/A1", props! { "value" => 42 })?;
+    let book = book.set("/Sheet1/A1", props! { litchi::keys::VALUE => 42 })?;
     let bytes = book.to_bytes()?;
 
     let reopened = litchi::open_bytes(bytes)?;

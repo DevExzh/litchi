@@ -69,8 +69,8 @@ fn with_picture(eager: bool) -> File {
         .add(
             "/slide[1]",
             NewNode::wire("picture")
-                .prop("src", png(b"first"))
-                .prop("alt", "first image"),
+                .prop(litchi_ops::Key::wire("src"), png(b"first"))
+                .prop(litchi_ops::Key::wire("alt"), "first image"),
         )
         .unwrap()
         .file
@@ -82,21 +82,21 @@ fn picture_frames_are_set() {
         let file = with_picture(eager);
         assert_eq!(prop(&file, PICTURE, "alt").as_deref(), Some("first image"));
         let moved = file
-            .set(PICTURE, props! { "x" => "1in", "width" => "3in" })
+            .set(PICTURE, props! { litchi_ops::Key::wire("x") => "1in", litchi_ops::Key::wire("width") => "3in" })
             .unwrap();
         let moved = reopen(&moved, eager);
         assert_eq!(prop(&moved, PICTURE, "x").as_deref(), Some("2.54cm"));
         assert_eq!(prop(&moved, PICTURE, "width").as_deref(), Some("7.62cm"));
         assert_eq!(prop(&moved, PICTURE, "y"), prop(&file, PICTURE, "y"));
         assert_eq!(
-            file.set(PICTURE, props! { "width" => "0in" })
+            file.set(PICTURE, props! { litchi_ops::Key::wire("width") => "0in" })
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
         );
         // A picture is named at creation only.
         assert_eq!(
-            file.set(PICTURE, props! { "name" => "Logo" })
+            file.set(PICTURE, props! { litchi_ops::Key::wire("name") => "Logo" })
                 .unwrap_err()
                 .code(),
             Code::UnsupportedProperty
@@ -109,7 +109,7 @@ fn alternative_text_is_set_and_cleared() {
     for eager in [false, true] {
         let file = with_picture(eager);
         let set = file
-            .set(PICTURE, props! { "altText" => "a <logo> & mark" })
+            .set(PICTURE, props! { litchi_ops::Key::wire("altText") => "a <logo> & mark" })
             .unwrap();
         let set = reopen(&set, eager);
         assert_eq!(
@@ -117,12 +117,12 @@ fn alternative_text_is_set_and_cleared() {
             Some("a <logo> & mark")
         );
         let cleared = set
-            .set(PICTURE, props! { "alt" => PropValue::Null })
+            .set(PICTURE, props! { litchi_ops::Key::wire("alt") => PropValue::Null })
             .unwrap();
         assert_eq!(prop(&cleared, PICTURE, "alt"), None);
         // An equal value is an exact no-op.
         let same = set
-            .set(PICTURE, props! { "alt" => "a <logo> & mark" })
+            .set(PICTURE, props! { litchi_ops::Key::wire("alt") => "a <logo> & mark" })
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), set.to_bytes().unwrap());
     }
@@ -135,7 +135,7 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
         let replaced = file
             .set(
                 PICTURE,
-                props! { "src" => png(b"second"), "link" => "https://example.com" },
+                props! { litchi_ops::Key::wire("src") => png(b"second"), litchi_ops::Key::wire("link") => "https://example.com" },
             )
             .unwrap();
         let replaced = reopen(&replaced, eager);
@@ -147,14 +147,14 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
             Some("https://example.com")
         );
         assert_eq!(
-            file.set(PICTURE, props! { "src" => "data:text/plain;base64,aGk=" })
+            file.set(PICTURE, props! { litchi_ops::Key::wire("src") => "data:text/plain;base64,aGk=" })
                 .unwrap_err()
                 .code(),
             Code::UnsupportedCapability
         );
         // Crop is a declared gap (the leaf does not model a:srcRect).
         assert_eq!(
-            file.set(PICTURE, props! { "crop" => "10" })
+            file.set(PICTURE, props! { litchi_ops::Key::wire("crop") => "10" })
                 .unwrap_err()
                 .code(),
             Code::UnsupportedProperty

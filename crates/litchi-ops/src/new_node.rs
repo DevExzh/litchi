@@ -134,18 +134,27 @@ impl<'a> NewNode<'a> {
 /// checks a node's optional placement before the leaf handler sees it.
 ///
 /// ```
-/// use litchi_ops::{ElementKind, IntoNode, NewNode, keys, props};
+/// use litchi_ops::{ElementKind, IntoNode, NewNode, Props, keys, props};
 ///
 /// let bare = ElementKind::Run.into_node()?;
 /// let with_props = (ElementKind::Paragraph, props! { keys::BOLD => true }).into_node()?;
 /// // The wire layer: type names as text.
-/// let wire = ("p", [("bold", true)]).into_node()?;
+/// let wire = NewNode::wire("p").with_props(Props::from_wire([("bold", true)]))?;
 /// assert_eq!(wire.kind_name(), "p");
 /// assert!(bare.props().is_empty());
 /// assert_eq!(with_props.props().len(), 1);
 /// let reusable = NewNode::new(ElementKind::Table);
 /// let _ = (&reusable).into_node()?;
 /// # Ok::<(), litchi_ops::Error>(())
+/// ```
+///
+/// A type name as text is the wire layer: it goes through
+/// [`NewNode::wire`], never straight into `add`.
+///
+/// ```compile_fail
+/// # fn add(file: &litchi_ops::File) {
+/// let _ = file.add("/body", "paragrph");
+/// # }
 /// ```
 pub trait IntoNode<'a> {
     /// Converts this input into a checked node description.
@@ -195,24 +204,6 @@ impl<'a> IntoNode<'a> for &NewNode<'a> {
     }
 }
 
-impl<'a> IntoNode<'a> for &'a str {
-    fn into_node(self) -> Result<NewNode<'a>> {
-        checked(NewNode::wire(self))
-    }
-}
-
-impl<'a> IntoNode<'a> for &'a String {
-    fn into_node(self) -> Result<NewNode<'a>> {
-        checked(NewNode::wire(self.as_str()))
-    }
-}
-
-impl<'a> IntoNode<'a> for String {
-    fn into_node(self) -> Result<NewNode<'a>> {
-        checked(NewNode::wire(self))
-    }
-}
-
 impl<'a> IntoNode<'a> for ElementKind {
     fn into_node(self) -> Result<NewNode<'a>> {
         checked(NewNode::new(self))
@@ -223,17 +214,6 @@ impl<'a, P: IntoProps<'a>> IntoNode<'a> for (ElementKind, P) {
     fn into_node(self) -> Result<NewNode<'a>> {
         let (kind, props) = self;
         checked(NewNode::new(kind).with_props(props)?)
-    }
-}
-
-impl<'a, K, P> IntoNode<'a> for (K, P)
-where
-    K: Into<Cow<'a, str>>,
-    P: IntoProps<'a>,
-{
-    fn into_node(self) -> Result<NewNode<'a>> {
-        let (kind, props) = self;
-        checked(NewNode::wire(kind).with_props(props)?)
     }
 }
 
@@ -298,19 +278,32 @@ mod tests {
     #[test]
     fn node_inputs_keep_order_and_support_owned_and_borrowed_forms() {
         let node = NewNode::wire("paragraph")
-            .prop("text", "Hi")
-            .with_props([("bold", true)])
+            .prop(crate::Key::wire("text"), "Hi")
+            .with_props(crate::Props::from_wire([("bold", true)]))
             .expect("properties");
         assert_eq!(node.kind_name(), "paragraph");
         assert_eq!(node.props().len(), 2);
-        assert_eq!(node.props().get("text"), Some(&PropValue::from("Hi")));
-        assert_eq!("table".into_node().expect("type").kind_name(), "table");
+        assert_eq!(node.props().get(crate::Key::wire("text")), Some(&PropValue::from("Hi")));
+        assert_eq!(
+            NewNode::wire("table").into_node().expect("type").kind_name(),
+            "table"
+        );
         let owned = String::from("slide");
-        assert_eq!(owned.into_node().expect("owned type").kind_name(), "slide");
+        assert_eq!(
+            NewNode::wire(owned).into_node().expect("owned type").kind_name(),
+            "slide"
+        );
         let borrowed = String::from("sheet");
         assert_eq!(
-            (&borrowed).into_node().expect("borrowed type").kind_name(),
+            NewNode::wire(borrowed.as_str())
+                .into_node()
+                .expect("borrowed type")
+                .kind_name(),
             "sheet"
+        );
+        assert_eq!(
+            crate::ElementKind::Table.into_node().expect("typed").kind(),
+            Some(crate::ElementKind::Table)
         );
     }
 
@@ -318,7 +311,7 @@ mod tests {
     fn node_inputs_refuse_empty_control_and_oversized_types() {
         for kind in ["", "  ", "bad\nname"] {
             assert_eq!(
-                kind.into_node().expect_err("invalid type").code(),
+                NewNode::wire(kind).into_node().expect_err("invalid type").code(),
                 if kind.trim().is_empty() {
                     Code::MissingArgument
                 } else {
@@ -328,14 +321,14 @@ mod tests {
         }
         let oversized = "x".repeat(litchi_core::selector::limits::MAX_INPUT_BYTES + 1);
         assert_eq!(
-            oversized.into_node().expect_err("oversized type").code(),
+            NewNode::wire(oversized).into_node().expect_err("oversized type").code(),
             Code::InvalidArgument
         );
     }
 
     #[test]
     fn node_debug_redacts_type_and_property_content() {
-        let node = NewNode::wire("PRIVATE_KIND").prop("text", "PRIVATE_TEXT");
+        let node = NewNode::wire("PRIVATE_KIND").prop(crate::Key::wire("text"), "PRIVATE_TEXT");
         let debug = format!("{node:?}");
         assert!(!debug.contains("PRIVATE_KIND"));
         assert!(!debug.contains("PRIVATE_TEXT"));

@@ -51,7 +51,7 @@ fn native_run_add(
 }
 
 fn run_node<'a>(text: &'a str) -> NewNode<'a> {
-    NewNode::wire("r").prop("text", text)
+    NewNode::wire("r").prop(litchi_ops::Key::wire("text"), text)
 }
 
 #[test]
@@ -226,17 +226,17 @@ fn formatting_defaults_inherit_and_compound_properties_match_native_patch() {
         .add(
             "/body/p[1]",
             NewNode::wire("run")
-                .prop("text", compound_text)
-                .prop("bold", true)
-                .prop("italic", true)
-                .prop("underline", "double")
-                .prop("size", "12.5pt")
-                .prop("strike", true)
-                .prop("dstrike", true)
-                .prop("vanish", true)
-                .prop("caps", true)
-                .prop("smallcaps", true)
-                .prop("outline", true)
+                .prop(litchi_ops::Key::wire("text"), compound_text)
+                .prop(litchi_ops::Key::wire("bold"), true)
+                .prop(litchi_ops::Key::wire("italic"), true)
+                .prop(litchi_ops::Key::wire("underline"), "double")
+                .prop(litchi_ops::Key::wire("size"), "12.5pt")
+                .prop(litchi_ops::Key::wire("strike"), true)
+                .prop(litchi_ops::Key::wire("dstrike"), true)
+                .prop(litchi_ops::Key::wire("vanish"), true)
+                .prop(litchi_ops::Key::wire("caps"), true)
+                .prop(litchi_ops::Key::wire("smallcaps"), true)
+                .prop(litchi_ops::Key::wire("outline"), true)
                 .at(Placement::End),
         )
         .unwrap();
@@ -282,8 +282,8 @@ fn opaque_source_is_byte_exact_and_patch_inverse_reopens() {
             edit.add(
                 "/body/p[1]",
                 NewNode::wire("r")
-                    .prop("text", "inserted")
-                    .prop("bold", true)
+                    .prop(litchi_ops::Key::wire("text"), "inserted")
+                    .prop(litchi_ops::Key::wire("bold"), true)
                     .at(Placement::after("/body/p[1]/r[1]").unwrap()),
             )
         })
@@ -342,9 +342,9 @@ fn batch_and_sequential_adds_keep_paths_and_atomic_history() {
     let mut item = BatchItem::new("add");
     item.parent = Some("/body/p[1]".into());
     item.kind = Some("r".into());
-    item.props = Some(litchi_ops::Props::from_props(props! {"text" => "new"}).unwrap());
+    item.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => "new"}).unwrap());
     let mut bad = item.clone();
-    bad.props = Some(litchi_ops::Props::from_props(props! {"text" => true}).unwrap());
+    bad.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => true}).unwrap());
     assert_eq!(
         source
             .batch([item.clone(), bad], BatchMode::Atomic)
@@ -363,7 +363,7 @@ fn batch_and_sequential_adds_keep_paths_and_atomic_history() {
     let commit = source
         .edit(|edit| {
             let first = edit.add("/body/p[1]", run_node("one").at(Placement::Start))?;
-            edit.set(&first, props! {"bold" => true})?;
+            edit.set(&first, props! {litchi_ops::Key::wire("bold") => true})?;
             edit.add("/body/p[1]", run_node("two").at(Placement::End))?;
             Ok(())
         })
@@ -388,11 +388,11 @@ fn invalid_run_adds_and_limits_are_typed_and_atomic() {
     let source = open_bytes(INPUT).unwrap();
     let before = source.to_bytes().unwrap();
     for node in [
-        NewNode::wire("p").prop("text", "wrong"),
+        NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "wrong"),
         NewNode::wire("r"),
-        NewNode::wire("r").prop("text", 7),
-        NewNode::wire("r").prop("text", "one\ntwo"),
-        NewNode::wire("r").prop("bold", "maybe"),
+        NewNode::wire("r").prop(litchi_ops::Key::wire("text"), 7),
+        NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "one\ntwo"),
+        NewNode::wire("r").prop(litchi_ops::Key::wire("bold"), "maybe"),
     ] {
         assert!(source.add("/body/p[1]", node).is_err());
         assert_eq!(source.to_bytes().unwrap(), before);
@@ -522,6 +522,6 @@ fn run_capability_admits_add_and_reports_remaining_structural_gaps() {
         "smallcaps",
         "outline",
     ] {
-        assert!(run.property(name).unwrap().add(), "{name}");
+        assert!(run.property(litchi_ops::Key::wire(name)).unwrap().add(), "{name}");
     }
 }

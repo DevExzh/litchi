@@ -543,7 +543,7 @@ fn native_pptx_commits_account_their_retained_proof() {
     let text = handle
         .set_with_limits(
             target.clone(),
-            crate::props! { "text" => "native snapshot accounting" },
+            crate::props! { crate::Key::wire("text") => "native snapshot accounting" },
             &limits,
         )
         .unwrap();
@@ -552,7 +552,7 @@ fn native_pptx_commits_account_their_retained_proof() {
     let link = handle
         .set_with_limits(
             target.clone(),
-            crate::props! { "link" => "https://example.com/native-snapshot-charge" },
+            crate::props! { crate::Key::wire("link") => "https://example.com/native-snapshot-charge" },
             &limits,
         )
         .unwrap();
@@ -564,8 +564,8 @@ fn native_pptx_commits_account_their_retained_proof() {
         .set_with_limits(
             target,
             crate::props! {
-                "text" => "native snapshot accounting",
-                "link" => "https://example.com/native-snapshot-charge",
+                crate::Key::wire("text") => "native snapshot accounting",
+                crate::Key::wire("link") => "https://example.com/native-snapshot-charge",
             },
             &limits,
         )
@@ -581,7 +581,7 @@ fn combined_click_edits_respect_the_remaining_snapshot_budget() {
     let text = handle
         .set_with_limits(
             target.clone(),
-            crate::props! { "text" => "combined-link budget" },
+            crate::props! { crate::Key::wire("text") => "combined-link budget" },
             &crate::transaction::SemanticLimits::default(),
         )
         .unwrap();
@@ -593,8 +593,8 @@ fn combined_click_edits_respect_the_remaining_snapshot_budget() {
     let error = match handle.set_with_limits(
         target,
         crate::props! {
-            "text" => "combined-link budget",
-            "link" => "https://example.com/combined-link-budget",
+            crate::Key::wire("text") => "combined-link budget",
+            crate::Key::wire("link") => "https://example.com/combined-link-budget",
         },
         &limits,
     ) {
@@ -691,7 +691,7 @@ fn coalescer_uses_native_patch_budget_not_archive_size() {
     let probe = handle
         .set_with_limits(
             target.clone(),
-            crate::props! { "text" => "small patch" },
+            crate::props! { crate::Key::wire("text") => "small patch" },
             &crate::transaction::SemanticLimits::default(),
         )
         .unwrap();
@@ -706,7 +706,7 @@ fn coalescer_uses_native_patch_budget_not_archive_size() {
         .unwrap();
     let mut run =
         super::write::coalesce::Run::new(&handle, &limits, remaining).expect("native edit");
-    let props = crate::Props::from_props(crate::props! { "text" => "small patch" }).unwrap();
+    let props = crate::Props::from_props(crate::props! { crate::Key::wire("text") => "small patch" }).unwrap();
     let plan = run
         .shape_plan(&target, &props, &limits)
         .unwrap()
@@ -1162,7 +1162,7 @@ fn reopened_structural_inverse_drives_effective_catalog_and_related_reads() {
     let changed = file
         .set(
             "/slide[2]/shape[1]",
-            crate::props! { "text" => "restored B" },
+            crate::props! { crate::Key::wire("text") => "restored B" },
         )
         .unwrap();
     assert_eq!(

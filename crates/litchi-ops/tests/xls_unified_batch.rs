@@ -269,10 +269,10 @@ fn distinct_direct_sets_and_removals_share_one_native_commit() {
         let before = original.to_bytes().expect("publish original");
         let commit = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "changed" })?;
-                transaction.set(B1, props! { "value" => 7.25 })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "changed" })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => 7.25 })?;
                 transaction.remove(C1)?;
-                transaction.set(A2, props! { "value" => "second changed" })?;
+                transaction.set(A2, props! { litchi_ops::Key::wire("value") => "second changed" })?;
                 transaction.remove(B2)?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -349,7 +349,7 @@ fn one_thousand_distinct_direct_operations_do_not_escape_the_native_run() {
             .edit(|transaction| {
                 for row in 1..=500 {
                     let path = format!("/sheet[1]/A{row}");
-                    transaction.set(path.as_str(), props! { "value" => (row + 1_000) as f64 })?;
+                    transaction.set(path.as_str(), props! { litchi_ops::Key::wire("value") => (row + 1_000) as f64 })?;
                 }
                 for row in 501..=1_000 {
                     let path = format!("/sheet[1]/A{row}");
@@ -392,9 +392,9 @@ fn repeated_coordinates_close_runs_and_preserve_last_value() {
         let original = open_owner(&fixture(), eager);
         let commit = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "first" })?;
-                transaction.set(A1, props! { "value" => "last" })?;
-                transaction.set(B1, props! { "value" => 11 })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "first" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "last" })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => 11 })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("repeated-coordinate edit");
@@ -426,9 +426,9 @@ fn reads_queries_ranges_and_renames_are_native_run_barriers() {
         let original = open_owner(&fixture(), eager);
         let read = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "before read" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "before read" })?;
                 let _ = transaction.get(B1)?.view().text()?;
-                transaction.set(B1, props! { "value" => 9 })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => 9 })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("read barrier edit");
@@ -437,9 +437,9 @@ fn reads_queries_ranges_and_renames_are_native_run_barriers() {
 
         let range = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "before range" })?;
-                transaction.set("Data!B1:C1", props! { "value" => 8 })?;
-                transaction.set(A2, props! { "value" => "after range" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "before range" })?;
+                transaction.set("Data!B1:C1", props! { litchi_ops::Key::wire("value") => 8 })?;
+                transaction.set(A2, props! { litchi_ops::Key::wire("value") => "after range" })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("range barrier edit");
@@ -450,9 +450,9 @@ fn reads_queries_ranges_and_renames_are_native_run_barriers() {
         let query = workbook_cell_query("cell[value=2.5]");
         let queried = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "before query" })?;
-                transaction.set(query.clone(), props! { "value" => 12 })?;
-                transaction.set(A2, props! { "value" => "after query" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "before query" })?;
+                transaction.set(query.clone(), props! { litchi_ops::Key::wire("value") => 12 })?;
+                transaction.set(A2, props! { litchi_ops::Key::wire("value") => "after query" })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("query barrier edit");
@@ -461,9 +461,9 @@ fn reads_queries_ranges_and_renames_are_native_run_barriers() {
 
         let renamed = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "before rename" })?;
-                transaction.set("/sheet[1]", props! { "name" => "Input" })?;
-                transaction.set("/sheet[1]/B1", props! { "value" => 13 })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "before rename" })?;
+                transaction.set("/sheet[1]", props! { litchi_ops::Key::wire("name") => "Input" })?;
+                transaction.set("/sheet[1]/B1", props! { litchi_ops::Key::wire("value") => 13 })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .expect("rename barrier edit");
@@ -496,9 +496,9 @@ fn atomic_and_best_effort_batches_attribute_formula_admission_failures() {
         let atomic = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with("value", "kept")),
+                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "kept")),
                     batch_remove(D1),
-                    batch_set(B1, Props::new().with("value", 9)),
+                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
                 ],
                 BatchMode::Atomic,
             )
@@ -513,9 +513,9 @@ fn atomic_and_best_effort_batches_attribute_formula_admission_failures() {
         let best_effort = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with("value", "kept")),
+                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "kept")),
                     batch_remove(D1),
-                    batch_set(B1, Props::new().with("value", 9)),
+                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 9)),
                 ],
                 BatchMode::BestEffort,
             )
@@ -557,13 +557,13 @@ fn atomic_batch_reports_each_scalar_noop_before_changed_items() {
         let commit = original
             .batch(
                 [
-                    batch_set(A1, Props::new().with("value", "seed")),
-                    batch_set(B1, Props::new().with("value", 2.5)),
-                    batch_set(C1, Props::new().with("value", true)),
-                    batch_set("/sheet[1]/C2", Props::new().with("value", PropValue::Null)),
-                    batch_set("/sheet[1]/Z99", Props::new().with("clear", true)),
+                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "seed")),
+                    batch_set(B1, Props::new().with(litchi_ops::Key::wire("value"), 2.5)),
+                    batch_set(C1, Props::new().with(litchi_ops::Key::wire("value"), true)),
+                    batch_set("/sheet[1]/C2", Props::new().with(litchi_ops::Key::wire("value"), PropValue::Null)),
+                    batch_set("/sheet[1]/Z99", Props::new().with(litchi_ops::Key::wire("clear"), true)),
                     batch_remove("/sheet[1]/Z100"),
-                    batch_set(A1, Props::new().with("value", "changed")),
+                    batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "changed")),
                     batch_remove(B1),
                 ],
                 BatchMode::Atomic,
@@ -606,9 +606,9 @@ fn deferred_rich_sst_dependency_failure_keeps_the_original_wire_index() {
         let atomic = original
             .batch(
                 [
-                    batch_set("/sheet[1]/B1", Props::new().with("value", 3)),
+                    batch_set("/sheet[1]/B1", Props::new().with(litchi_ops::Key::wire("value"), 3)),
                     batch_remove("/sheet[1]/A1"),
-                    batch_set("/sheet[1]/C1", Props::new().with("value", 4)),
+                    batch_set("/sheet[1]/C1", Props::new().with(litchi_ops::Key::wire("value"), 4)),
                 ],
                 BatchMode::Atomic,
             )
@@ -620,9 +620,9 @@ fn deferred_rich_sst_dependency_failure_keeps_the_original_wire_index() {
         let best_effort = original
             .batch(
                 [
-                    batch_set("/sheet[1]/B1", Props::new().with("value", 3)),
+                    batch_set("/sheet[1]/B1", Props::new().with(litchi_ops::Key::wire("value"), 3)),
                     batch_remove("/sheet[1]/A1"),
-                    batch_set("/sheet[1]/C1", Props::new().with("value", 4)),
+                    batch_set("/sheet[1]/C1", Props::new().with(litchi_ops::Key::wire("value"), 4)),
                 ],
                 BatchMode::BestEffort,
             )
@@ -662,9 +662,9 @@ fn operation_and_target_budgets_cannot_be_bypassed_by_coalescing() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(operation_limits),
             |transaction| {
-                transaction.set(A1, props! { "value" => 1 })?;
-                transaction.set(B1, props! { "value" => 2 })?;
-                transaction.set(C1, props! { "value" => 3 })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => 1 })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => 2 })?;
+                transaction.set(C1, props! { litchi_ops::Key::wire("value") => 3 })?;
                 Ok::<_, litchi_ops::Error>(())
             },
         )
@@ -690,8 +690,8 @@ fn operation_and_target_budgets_cannot_be_bypassed_by_coalescing() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(staged_limits),
             |transaction| {
-                transaction.set(A1, props! { "value" => "staged" })?;
-                transaction.set(B1, props! { "value" => "also staged" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "staged" })?;
+                transaction.set(B1, props! { litchi_ops::Key::wire("value") => "also staged" })?;
                 Ok::<_, litchi_ops::Error>(())
             },
         )
@@ -703,7 +703,7 @@ fn operation_and_target_budgets_cannot_be_bypassed_by_coalescing() {
     );
 
     let probe = original
-        .edit(|transaction| transaction.set(A1, props! { "value" => "probe" }))
+        .edit(|transaction| transaction.set(A1, props! { litchi_ops::Key::wire("value") => "probe" }))
         .expect("measure retained snapshot charge");
     assert!(probe.diagnostics().snapshot_bytes() > 0);
     let snapshot_limits = SemanticLimits::builder()
@@ -714,7 +714,7 @@ fn operation_and_target_budgets_cannot_be_bypassed_by_coalescing() {
     let snapshot_error = original
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(snapshot_limits),
-            |transaction| transaction.set(A1, props! { "value" => "snapshot" }),
+            |transaction| transaction.set(A1, props! { litchi_ops::Key::wire("value") => "snapshot" }),
         )
         .expect_err("retained snapshot budget must be enforced");
     assert_eq!(snapshot_error.code(), Code::LimitExceeded);
@@ -731,7 +731,7 @@ fn operation_and_target_budgets_cannot_be_bypassed_by_coalescing() {
     let target_error = original
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(target_limits),
-            |transaction| transaction.set("Data!A1:C2", props! { "value" => "too many" }),
+            |transaction| transaction.set("Data!A1:C2", props! { litchi_ops::Key::wire("value") => "too many" }),
         )
         .expect_err("range target limit must be enforced");
     assert_eq!(target_error.code(), Code::LimitExceeded);
@@ -748,7 +748,7 @@ fn an_all_noop_edit_collapses_to_the_original_snapshot() {
         let before = original.to_bytes().expect("publish no-op source");
         let commit = original
             .edit(|transaction| {
-                transaction.set(A1, props! { "value" => "seed" })?;
+                transaction.set(A1, props! { litchi_ops::Key::wire("value") => "seed" })?;
                 transaction.remove("/sheet[1]/Z999")?;
                 Ok::<_, litchi_ops::Error>(())
             })
@@ -772,7 +772,7 @@ fn stale_files_are_rejected_while_a_native_run_is_pending() {
         .expect("open source-backed XLS");
     let error = original
         .edit::<()>(|transaction| {
-            transaction.set(A1, props! { "value" => "must not publish" })?;
+            transaction.set(A1, props! { litchi_ops::Key::wire("value") => "must not publish" })?;
             std::fs::write(&path, b"changed while the run was pending")
                 .expect("change physical source");
             Ok(())
@@ -802,13 +802,13 @@ fn stale_files_are_rejected_inside_coalesced_set_and_remove_runs() {
                 if remove {
                     transaction.remove(A1)?;
                 } else {
-                    transaction.set(A1, props! { "value" => 7 })?;
+                    transaction.set(A1, props! { litchi_ops::Key::wire("value") => 7 })?;
                 }
                 std::fs::write(&path, b"changed inside the run").expect("change physical source");
                 if remove {
                     transaction.remove(A2)?;
                 } else {
-                    transaction.set(A2, props! { "value" => 8 })?;
+                    transaction.set(A2, props! { litchi_ops::Key::wire("value") => 8 })?;
                 }
                 Ok(())
             })
@@ -829,7 +829,7 @@ fn signed_and_encrypted_security_wrappers_survive_batch_admission() {
     assert_eq!(
         signed
             .batch(
-                [batch_set(A1, Props::new().with("value", "blocked"))],
+                [batch_set(A1, Props::new().with(litchi_ops::Key::wire("value"), "blocked"))],
                 BatchMode::Atomic,
             )
             .expect_err("signed batch must be refused")
@@ -854,7 +854,7 @@ fn signed_and_encrypted_security_wrappers_survive_batch_admission() {
             .batch(
                 [batch_set(
                     "/Secret/A1",
-                    Props::new().with("value", "blocked"),
+                    Props::new().with(litchi_ops::Key::wire("value"), "blocked"),
                 )],
                 BatchMode::Atomic,
             )
@@ -877,7 +877,7 @@ fn native_staging_limit_closes_runs_without_limiting_the_public_batch() {
                         if remove {
                             transaction.remove(path.as_str())?;
                         } else {
-                            transaction.set(path.as_str(), props! { "value" => -1.0 })?;
+                            transaction.set(path.as_str(), props! { litchi_ops::Key::wire("value") => -1.0 })?;
                         }
                     }
                     Ok::<_, litchi_ops::Error>(())
@@ -920,8 +920,8 @@ fn mutation_budget_does_not_count_native_string_resource_operations() {
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
                 |transaction| {
-                    transaction.set("/sheet[1]/A1", props! { "value" => "first new string" })?;
-                    transaction.set("/sheet[1]/A2", props! { "value" => "second new string" })?;
+                    transaction.set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "first new string" })?;
+                    transaction.set("/sheet[1]/A2", props! { litchi_ops::Key::wire("value") => "second new string" })?;
                     Ok::<_, litchi_ops::Error>(())
                 },
             )

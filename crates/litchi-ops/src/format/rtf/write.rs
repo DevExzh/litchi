@@ -1560,7 +1560,7 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
         }
     }
 
-    let text = props.get("text").map(|value| {
+    let text = props.get(crate::Key::wire("text")).map(|value| {
         value.as_text().ok_or_else(|| {
             Error::new(
                 Code::InvalidValue,
@@ -1571,40 +1571,40 @@ fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<
         })
     });
     let text = text.transpose()?;
-    let alignment = props.get("align").map(|value| paragraph_alignment(value));
+    let alignment = props.get(crate::Key::wire("align")).map(|value| paragraph_alignment(value));
     let alignment = alignment.transpose()?;
 
     let mut layout = ParagraphLayoutPatch::new();
     let mut has_layout = false;
-    if let Some(value) = props.get("spaceBefore") {
+    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
         layout = layout.with_space_before(paragraph_twips(value, "spaceBefore", true)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("spaceAfter") {
+    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
         layout = layout.with_space_after(paragraph_twips(value, "spaceAfter", true)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("indent") {
+    if let Some(value) = props.get(crate::Key::wire("indent")) {
         layout = layout.with_left_indent(paragraph_twips(value, "indent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("rightIndent") {
+    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
         layout = layout.with_right_indent(paragraph_twips(value, "rightIndent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("firstLineIndent") {
+    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
         layout = layout.with_first_line_indent(paragraph_twips(value, "firstLineIndent", false)?);
         has_layout = true;
     }
-    if let Some(value) = props.get("keepNext") {
+    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
         layout = layout.with_keep_with_next(paragraph_bool(value, "keepNext")?);
         has_layout = true;
     }
-    if let Some(value) = props.get("keepLines") {
+    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
         layout = layout.with_keep_together(paragraph_bool(value, "keepLines")?);
         has_layout = true;
     }
-    if let Some(value) = props.get("pageBreakBefore") {
+    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
         layout = layout.with_page_break_before(paragraph_bool(value, "pageBreakBefore")?);
         has_layout = true;
     }

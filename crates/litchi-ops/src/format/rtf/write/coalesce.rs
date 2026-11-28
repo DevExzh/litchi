@@ -892,28 +892,28 @@ fn stable_run_text(text: &str) -> bool {
 
 fn layout_intent(props: &Props<'_>) -> Result<LayoutIntent> {
     let mut intent = LayoutIntent::default();
-    if let Some(value) = props.get("spaceBefore") {
+    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
         intent.space_before = Some(super::paragraph_twips(value, "spaceBefore", true)?);
     }
-    if let Some(value) = props.get("spaceAfter") {
+    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
         intent.space_after = Some(super::paragraph_twips(value, "spaceAfter", true)?);
     }
-    if let Some(value) = props.get("indent") {
+    if let Some(value) = props.get(crate::Key::wire("indent")) {
         intent.left_indent = Some(super::paragraph_twips(value, "indent", false)?);
     }
-    if let Some(value) = props.get("rightIndent") {
+    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
         intent.right_indent = Some(super::paragraph_twips(value, "rightIndent", false)?);
     }
-    if let Some(value) = props.get("firstLineIndent") {
+    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
         intent.first_line_indent = Some(super::paragraph_twips(value, "firstLineIndent", false)?);
     }
-    if let Some(value) = props.get("keepNext") {
+    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
         intent.keep_with_next = Some(super::paragraph_bool(value, "keepNext")?);
     }
-    if let Some(value) = props.get("keepLines") {
+    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
         intent.keep_together = Some(super::paragraph_bool(value, "keepLines")?);
     }
-    if let Some(value) = props.get("pageBreakBefore") {
+    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
         intent.page_break_before = Some(super::paragraph_bool(value, "pageBreakBefore")?);
     }
     Ok(intent)

@@ -311,7 +311,7 @@ impl Out {
                     PropValue::Text(Cow::Owned(text))
                 },
             };
-            props.push(key, value);
+            props.push(crate::Key::wire(key), value);
         }
         for key in dropped {
             self.warnings.push(
@@ -399,7 +399,7 @@ impl Out {
         }
         let mut rest = Props::new();
         for (key, value) in set.iter() {
-            if add.get(key.as_str()).is_none() {
+            if add.get(crate::Key::wire(key.as_str())).is_none() {
                 rest.push(key.clone(), value.clone());
             }
         }
@@ -542,13 +542,13 @@ fn styles(out: &mut Out, styles: &Node<'_>, defaults: &mut Vec<String>) -> Resul
             out.skip(&style);
         } else if !defaults.contains(&id) {
             let mut props = out.props(&style, ElementKind::Style, Command::Add, &[])?;
-            if props.get("name").is_none() {
+            if props.get(crate::Key::wire("name")).is_none() {
                 // `add` names an unnamed style after its id, right after it.
                 let mut named = Props::new();
                 for (key, value) in props.iter() {
                     named.push(key.clone(), value.clone());
                     if key.as_str() == "id" {
-                        named.push("name", id.clone());
+                        named.push(crate::Key::wire("name"), id.clone());
                     }
                 }
                 props = named;
@@ -576,7 +576,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
     let has_id = out
         .capabilities
         .element(ElementKind::Paragraph)
-        .and_then(|paragraph| paragraph.property("styleId"))
+        .and_then(|paragraph| paragraph.property(crate::Key::wire("styleId")))
         .is_some_and(|property| property.add() || property.set());
     // List numbering refers to native numbering-instance ids the created
     // document does not share; `numbering_warning` reports it.
@@ -667,7 +667,7 @@ fn paragraph(
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
         props = out.known_styles(node, props, &doc.styles);
         if let Some(text) = text {
-            props.push("text", text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
         out.set(path, props);
     } else {
@@ -675,7 +675,7 @@ fn paragraph(
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = out.known_styles(node, rest, &doc.styles);
         if let Some(text) = text {
-            add.push("text", text.replace('\n', "\u{b}"));
+            add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         }
         out.add(parent, ElementKind::Paragraph, add);
         if doc.paragraph_sets {
@@ -715,7 +715,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 rebuilt.push_str(&text);
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
-                    add.push("text", text.replace('\n', "\u{b}"));
+                    add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
                 }
                 out.add(path, kind, add);
                 if kind == ElementKind::Run {
@@ -750,7 +750,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             out.add(
                 path,
                 ElementKind::Run,
-                Props::new().with("text", text.replace('\n', "\u{b}")),
+                Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
             );
         }
     }
@@ -831,8 +831,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         ElementKind::Table,
         &["rows", "cols", "data", "colWidths"],
     )?;
-    add.push("rows", i64::try_from(rows.len()).unwrap_or(i64::MAX));
-    add.push("cols", i64::try_from(columns).unwrap_or(i64::MAX));
+    add.push(crate::Key::wire("rows"), i64::try_from(rows.len()).unwrap_or(i64::MAX));
+    add.push(crate::Key::wire("cols"), i64::try_from(columns).unwrap_or(i64::MAX));
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
@@ -900,7 +900,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for index in hidden {
         out.set(
             &format!("/sheet[{index}]"),
-            Props::new().with("hidden", true),
+            Props::new().with(crate::Key::wire("hidden"), true),
         );
     }
     Ok(())
@@ -954,7 +954,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         &["value", "formula", "type", "clear"],
     )?;
     if props
-        .get("numberformat")
+        .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)
         .is_some_and(|format| format.eq_ignore_ascii_case("General"))
     {
@@ -968,7 +968,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let text = text(cell)?;
     let mut content = Props::new();
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
-        content.push("formula", formula);
+        content.push(crate::Key::wire("formula"), formula);
     } else if !text.is_empty() {
         let value = match kind.as_deref() {
             Some("Number" | "number" | "float" | "currency" | "percentage") => text
@@ -981,7 +981,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             },
             _ => PropValue::from(text.clone()),
         };
-        content.push("value", value);
+        content.push(crate::Key::wire("value"), value);
     }
     if separate {
         out.set(&path, content);
@@ -1022,7 +1022,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                 let probe = blank.add(
                     "/",
                     crate::NewNode::wire("slide")
-                        .with_props(Props::new().with("layout", layout.as_str()))?,
+                        .with_props(Props::new().with(crate::Key::wire("layout"), layout.as_str()))?,
                 );
                 match probe {
                     Ok(added) => {
@@ -1058,7 +1058,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             Command::Add,
             &["layout", "name", "hidden"],
         )?;
-        props.push("layout", layout);
+        props.push(crate::Key::wire("layout"), layout);
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
@@ -1067,10 +1067,10 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             Command::Set,
             &["layout", "notes", "transition"],
         )?;
-        if slide_props.get("name").is_none() {
+        if slide_props.get(crate::Key::wire("name")).is_none() {
             // `add` names a new slide; an unnamed source slide gets the
             // empty name, which reads back the same way on every replay.
-            slide_props.push("name", "");
+            slide_props.push(crate::Key::wire("name"), "");
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
@@ -1113,7 +1113,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                     }
                     let text = text(&shape)?;
                     if !text.is_empty() {
-                        props.push("text", text);
+                        props.push(crate::Key::wire("text"), text);
                     }
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
@@ -1121,7 +1121,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
                 ElementKind::Notes => {
                     let text = text(&shape)?;
                     if !text.is_empty() {
-                        out.set(&format!("{path}/notes"), Props::new().with("text", text));
+                        out.set(&format!("{path}/notes"), Props::new().with(crate::Key::wire("text"), text));
                     }
                 },
                 _ => out.skip(&shape),
@@ -1143,7 +1143,7 @@ fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
-                    Props::new().with("text", text),
+                    Props::new().with(crate::Key::wire("text"), text),
                 );
             }
         }

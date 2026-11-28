@@ -37,7 +37,7 @@ fn insertion_placements_match_native_bytes_and_report_created_path() {
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "added")
+                    .prop(litchi_ops::Key::wire("text"), "added")
                     .at(placement),
             )
             .unwrap();
@@ -76,7 +76,7 @@ fn empty_owner_and_empty_paragraphs_are_real_structural_insertions() {
     for text in ["", "Hello", "café 水 🦀", " leading", "123", "-12"] {
         let source = create(FileFormat::Rtf).unwrap();
         let result = source
-            .add("/body", NewNode::wire("p").prop("text", text))
+            .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), text))
             .unwrap_or_else(|error| {
                 panic!("text={text:?}, error={error:?}, native={:?}", error.leaf())
             });
@@ -131,7 +131,7 @@ fn existing_empty_and_terminal_paragraph_boundaries_are_preserved() {
                 .add(
                     "/body",
                     NewNode::wire("p")
-                        .prop("text", "new")
+                        .prop(litchi_ops::Key::wire("text"), "new")
                         .at(Placement::Position(Position::new(position))),
                 )
                 .unwrap_or_else(|error| {
@@ -157,9 +157,9 @@ fn add_set_move_remove_resolve_sequentially_and_undo_exactly() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            let a = edit.add("/body", NewNode::wire("p").prop("text", "one"))?;
-            edit.set(&a, props! {"text" => "changed"})?;
-            edit.add("/body", NewNode::wire("p").prop("text", "two"))?;
+            let a = edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "one"))?;
+            edit.set(&a, props! {litchi_ops::Key::wire("text") => "changed"})?;
+            edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "two"))?;
             edit.move_to("/body/p[1]", Placement::End)?;
             edit.remove("/body/p[1]")
         })
@@ -214,7 +214,7 @@ fn batches_keep_created_paths_and_attribute_failure() {
         let mut item = BatchItem::new("add");
         item.parent = Some(parent.into());
         item.kind = Some("paragraph".into());
-        item.props = Some(litchi_ops::Props::from_props(props! {"text" => text}).unwrap());
+        item.props = Some(litchi_ops::Props::from_props(props! {litchi_ops::Key::wire("text") => text}).unwrap());
         item
     };
     let items = || {
@@ -250,19 +250,19 @@ fn invalid_properties_and_destinations_are_atomic() {
     let source = file();
     for node in [
         NewNode::wire("run"),
-        NewNode::wire("p").prop("bold", true),
-        NewNode::wire("p").prop("text", 7),
+        NewNode::wire("p").prop(litchi_ops::Key::wire("bold"), true),
+        NewNode::wire("p").prop(litchi_ops::Key::wire("text"), 7),
         NewNode::wire("p")
-            .prop("text", "first")
-            .prop("text", "second"),
-        NewNode::wire("p").prop("text", "one\ntwo"),
+            .prop(litchi_ops::Key::wire("text"), "first")
+            .prop(litchi_ops::Key::wire("text"), "second"),
+        NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "one\ntwo"),
         NewNode::wire("p").at(Placement::Position(Position::new(4))),
         NewNode::wire("p").at(Placement::inside("/").unwrap()),
         NewNode::wire("p").at(Placement::before("/body").unwrap()),
     ] {
         assert!(source.add("/body", node).is_err());
     }
-    assert!(source.add("/body/p[1]", "p").is_err());
+    assert!(source.add("/body/p[1]", NewNode::wire("p")).is_err());
     assert_eq!(source.to_bytes().unwrap(), INPUT);
 }
 
@@ -290,7 +290,7 @@ fn typed_limits_and_protection_are_preserved() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.add("/body", NewNode::wire("p").prop("text", "new")),
+                |edit| edit.add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "new")),
             )
             .unwrap_err();
         assert!(
@@ -299,7 +299,7 @@ fn typed_limits_and_protection_are_preserved() {
         );
     }
     let protected = open_bytes(br"{\rtf1\ansi\readprot\enforceprot1 First}".as_slice()).unwrap();
-    let error = protected.add("/body", "p").unwrap_err();
+    let error = protected.add("/body", NewNode::wire("p")).unwrap_err();
     assert_eq!(error.code(), Code::DocumentProtected);
     assert!(matches!(error.leaf(), Source::RtfEdit(_)));
     assert_eq!(source.to_bytes().unwrap(), INPUT);
@@ -312,7 +312,7 @@ fn added_owner_keeps_origin_for_atomic_save() {
     std::fs::write(&path, INPUT).unwrap();
     let source = litchi_ops::open(&path).unwrap();
     source
-        .add("/body", NewNode::wire("p").prop("text", "saved"))
+        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "saved"))
         .unwrap()
         .file
         .save()
@@ -340,7 +340,7 @@ fn insertion_delimits_controls_without_changing_authored_spaces() {
                     .add(
                         "/body",
                         NewNode::wire("p")
-                            .prop("text", text)
+                            .prop(litchi_ops::Key::wire("text"), text)
                             .at(Placement::Position(Position::new(position))),
                     )
                     .unwrap_or_else(|error| {
@@ -365,11 +365,11 @@ fn insertion_delimits_controls_without_changing_authored_spaces() {
 fn encoded_source_empty_insert_never_reports_a_phantom_created_node() {
     let source = create(FileFormat::Rtf)
         .unwrap()
-        .add("/body", NewNode::wire("p").prop("text", "café 水 🦀"))
+        .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("text"), "café 水 🦀"))
         .unwrap()
         .file;
     let before = source.to_bytes().unwrap();
-    let added = source.add("/body", "p").unwrap();
+    let added = source.add("/body", NewNode::wire("p")).unwrap();
     assert_eq!(paragraphs(&added.file), ["café 水 🦀", ""]);
     assert_eq!(
         added

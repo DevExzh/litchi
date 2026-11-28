@@ -28,11 +28,11 @@ use litchi::{FileFormat, NewNode, Placement, props};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?;
-    let file = file.add("/body", NewNode::new("paragraph").prop("text", "Introduction"))?.file;
-    let added = file.add("/body", NewNode::new("paragraph").prop("text", "Details"))?;
+    let file = file.add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Introduction"))?.file;
+    let added = file.add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Details"))?;
     println!("added {}", added.path);
 
-    let file = added.file.set("/body/p[1]", props! { "text" => "Summary" })?;
+    let file = added.file.set("/body/p[1]", props! { litchi::keys::TEXT => "Summary" })?;
     let file = file.move_to("/body/p[1]", Placement::End)?;
     let file = file.swap("/body/p[1]", "/body/p[2]")?;
     let file = file.remove("/body/p[1]")?;
@@ -70,9 +70,9 @@ use litchi::{FileFormat, NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?
-        .add("/body", NewNode::new("paragraph").prop("text", "Draft: the draft plan"))?
+        .add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Draft: the draft plan"))?
         .file;
-    let file = file.set("/body", props! { "find" => "draft", "replace" => "final", "matchCase" => false })?;
+    let file = file.set("/body", litchi::wire_props! { "find" => "draft", "replace" => "final", "matchCase" => false })?;
     assert_eq!(file.text()?.trim(), "final: the final plan");
     Ok(())
 }
@@ -90,8 +90,8 @@ use litchi::{FileFormat, NewNode, props};
 fn main() -> litchi::Result<()> {
     let original = litchi::create(FileFormat::Docx)?;
     let commit = original.edit(|edit| {
-        edit.add("/body", NewNode::new("paragraph").prop("text", "Hello"))?;
-        edit.set("/body/p[1]", props! { "text" => "Hello, world" })?;
+        edit.add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Hello"))?;
+        edit.set("/body/p[1]", props! { litchi::keys::TEXT => "Hello, world" })?;
         Ok(())
     })?;
     assert_eq!(commit.file().text()?.trim(), "Hello, world");
@@ -162,7 +162,7 @@ use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let template = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { "value" => "Invoice for {{client}}" })?;
+        .set("/Sheet1/A1", props! { litchi::keys::VALUE => "Invoice for {{client}}" })?;
     let record: Record = [("client", "Acme")].into_iter().collect();
     let commit = template.merge(&record, &Options::new())?;
     assert_eq!(commit.value().replacements(), 1);

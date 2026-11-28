@@ -87,10 +87,10 @@ fn shape_paragraphs_are_added_with_placement_and_formatting() {
             .add(
                 SHAPE,
                 NewNode::wire("paragraph")
-                    .prop("text", "omega")
-                    .prop("bold", true)
-                    .prop("align", "center")
-                    .prop("size", "20pt"),
+                    .prop(litchi_ops::Key::wire("text"), "omega")
+                    .prop(litchi_ops::Key::wire("bold"), true)
+                    .prop(litchi_ops::Key::wire("align"), "center")
+                    .prop(litchi_ops::Key::wire("size"), "20pt"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/shape[1]/paragraph[2]");
@@ -101,7 +101,7 @@ fn shape_paragraphs_are_added_with_placement_and_formatting() {
             .add(
                 SHAPE,
                 NewNode::wire("p")
-                    .prop("text", "first")
+                    .prop(litchi_ops::Key::wire("text"), "first")
                     .at(Placement::before("/slide[1]/shape[1]/paragraph[1]").unwrap()),
             )
             .unwrap();
@@ -111,7 +111,7 @@ fn shape_paragraphs_are_added_with_placement_and_formatting() {
             .add(
                 SHAPE,
                 NewNode::wire("paragraph")
-                    .prop("text", "middle")
+                    .prop(litchi_ops::Key::wire("text"), "middle")
                     .at(Placement::after("/slide[1]/shape[1]/paragraph[2]").unwrap()),
             )
             .unwrap();
@@ -121,7 +121,7 @@ fn shape_paragraphs_are_added_with_placement_and_formatting() {
             .add(
                 SHAPE,
                 NewNode::wire("paragraph")
-                    .prop("text", "last")
+                    .prop(litchi_ops::Key::wire("text"), "last")
                     .at(Placement::Position(litchi_core::Position::new(40))),
             )
             .unwrap();
@@ -155,9 +155,9 @@ fn runs_are_added_and_removed_inside_a_paragraph() {
             .add(
                 paragraph,
                 NewNode::wire("run")
-                    .prop("text", " omega")
-                    .prop("italic", true)
-                    .prop("color", "C00000"),
+                    .prop(litchi_ops::Key::wire("text"), " omega")
+                    .prop(litchi_ops::Key::wire("italic"), true)
+                    .prop(litchi_ops::Key::wire("color"), "C00000"),
             )
             .unwrap();
         assert_eq!(
@@ -168,7 +168,7 @@ fn runs_are_added_and_removed_inside_a_paragraph() {
             .file
             .add(
                 paragraph,
-                NewNode::wire("r").prop("text", "pre ").at(Placement::Start),
+                NewNode::wire("r").prop(litchi_ops::Key::wire("text"), "pre ").at(Placement::Start),
             )
             .unwrap();
         assert_eq!(
@@ -186,16 +186,16 @@ fn runs_are_added_and_removed_inside_a_paragraph() {
         assert_eq!(text(&removed, paragraph), "pre  omega");
         // A run cannot hold a line break or take paragraph alignment.
         assert_eq!(
-            code(file.add(paragraph, NewNode::wire("run").prop("text", "a\nb"))),
+            code(file.add(paragraph, NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "a\nb"))),
             Code::InvalidValue
         );
         assert_eq!(
-            code(file.add(paragraph, NewNode::wire("run").prop("align", "left"))),
+            code(file.add(paragraph, NewNode::wire("run").prop(litchi_ops::Key::wire("align"), "left"))),
             Code::UnsupportedProperty
         );
         // A run's parent is a paragraph.
         assert_eq!(
-            code(file.add(SHAPE, NewNode::wire("run").prop("text", "x"))),
+            code(file.add(SHAPE, NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "x"))),
             Code::UnsupportedType
         );
     }
@@ -207,7 +207,7 @@ fn paragraph_removal_keeps_one_paragraph() {
     for eager in [false, true] {
         let file = open(&bytes, eager);
         let added = file
-            .add(SHAPE, NewNode::wire("paragraph").prop("text", "beta"))
+            .add(SHAPE, NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "beta"))
             .unwrap();
         let removed = added
             .file
@@ -233,7 +233,7 @@ fn cell_paragraphs_and_runs_are_addressable_and_writable() {
         assert_eq!(text(&file, &format!("{CELL}/paragraph[1]")), "a2");
         assert_eq!(text(&file, &format!("{CELL}/paragraph[1]/run[1]")), "a2");
         let added = file
-            .add(CELL, NewNode::wire("paragraph").prop("text", "second"))
+            .add(CELL, NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "second"))
             .unwrap();
         assert_eq!(
             added.path.to_string(),
@@ -243,7 +243,7 @@ fn cell_paragraphs_and_runs_are_addressable_and_writable() {
             .file
             .add(
                 &format!("{CELL}/paragraph[1]"),
-                NewNode::wire("run").prop("text", "!").prop("bold", true),
+                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "!").prop(litchi_ops::Key::wire("bold"), true),
             )
             .unwrap();
         let file = reopen(&run.file, eager);
@@ -257,7 +257,7 @@ fn cell_paragraphs_and_runs_are_addressable_and_writable() {
         let set = file
             .set(
                 &format!("{CELL}/paragraph[2]"),
-                litchi_ops::props! { "align" => "right", "italic" => true },
+                litchi_ops::props! { litchi_ops::Key::wire("align") => "right", litchi_ops::Key::wire("italic") => true },
             )
             .unwrap();
         assert_eq!(
@@ -286,7 +286,7 @@ fn notes_paragraphs_are_addressable_and_writable() {
         let file = open(&bytes, eager);
         assert_eq!(text(&file, &format!("{NOTES}/paragraph[1]")), "note one");
         let added = file
-            .add(NOTES, NewNode::wire("paragraph").prop("text", "note two"))
+            .add(NOTES, NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "note two"))
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/notes/paragraph[2]");
         let file = reopen(&added.file, eager);
@@ -295,14 +295,14 @@ fn notes_paragraphs_are_addressable_and_writable() {
         let run = file
             .add(
                 &format!("{NOTES}/paragraph[2]"),
-                NewNode::wire("run").prop("text", "!"),
+                NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "!"),
             )
             .unwrap();
         let bold = run
             .file
             .set(
                 &format!("{NOTES}/paragraph[2]/run[2]"),
-                litchi_ops::props! { "bold" => true },
+                litchi_ops::props! { litchi_ops::Key::wire("bold") => true },
             )
             .unwrap();
         assert_eq!(
@@ -323,10 +323,10 @@ fn edits_compose_in_one_atomic_closure() {
         let file = open(&bytes, eager);
         let commit = file
             .edit(|tx| {
-                tx.add(SHAPE, NewNode::wire("paragraph").prop("text", "two"))?;
+                tx.add(SHAPE, NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "two"))?;
                 tx.add(
                     "/slide[1]/shape[1]/paragraph[2]",
-                    NewNode::wire("run").prop("text", "!"),
+                    NewNode::wire("run").prop(litchi_ops::Key::wire("text"), "!"),
                 )?;
                 tx.remove("/slide[1]/shape[1]/paragraph[1]")?;
                 Ok::<_, litchi_ops::Error>(())
@@ -335,7 +335,7 @@ fn edits_compose_in_one_atomic_closure() {
         assert_eq!(text(commit.file(), SHAPE), "two!");
         // A failing item leaves the input untouched.
         let failed = file.edit(|tx| {
-            tx.add(SHAPE, NewNode::wire("paragraph").prop("text", "two"))?;
+            tx.add(SHAPE, NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "two"))?;
             tx.remove("/slide[1]/shape[1]/paragraph[9]")?;
             Ok::<_, litchi_ops::Error>(())
         });

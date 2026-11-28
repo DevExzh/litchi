@@ -32,7 +32,7 @@ fn aliased_tables_are_exported() {
         let element = xlsx.element_named(element).unwrap();
         for alias in aliases {
             let property = element
-                .property(alias.name)
+                .property(crate::Key::wire(alias.name))
                 .unwrap_or_else(|| panic!("{} has no {}", element.name(), alias.name));
             assert!(
                 property.aliases().any(|spelling| spelling == alias.alias),
@@ -44,7 +44,7 @@ fn aliased_tables_are_exported() {
         }
     }
     let row = xlsx.element(crate::vocab::ElementKind::Row).unwrap();
-    let outline = row.property("outline").unwrap();
+    let outline = row.property(crate::Key::wire("outline")).unwrap();
     assert_eq!(outline.constraint(), Constraint::Int { min: 0, max: 7 });
     assert!(outline.clearable());
     let json = serde_json::to_value(xlsx).unwrap();

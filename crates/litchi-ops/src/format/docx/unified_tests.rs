@@ -1058,8 +1058,8 @@ fn capabilities_match_live_paths_queries_and_views() {
         .add(
             "/body/p[1]",
             crate::NewNode::wire("comment")
-                .prop("author", "Ada")
-                .prop("text", "note"),
+                .prop(crate::Key::wire("author"), "Ada")
+                .prop(crate::Key::wire("text"), "note"),
         )
         .expect("add a comment")
         .into_file();
@@ -1068,7 +1068,7 @@ fn capabilities_match_live_paths_queries_and_views() {
         .add(
             "/body/p[1]",
             crate::NewNode::wire("picture").prop(
-                "src",
+                crate::Key::wire("src"),
                 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC",
             ),
         )
@@ -1088,7 +1088,7 @@ fn capabilities_match_live_paths_queries_and_views() {
     let charted = file
         .add(
             "/body/p[1]",
-            crate::NewNode::wire("chart").prop("data", "A:1,2"),
+            crate::NewNode::wire("chart").prop(crate::Key::wire("data"), "A:1,2"),
         )
         .expect("add a chart")
         .into_file();
@@ -1096,7 +1096,7 @@ fn capabilities_match_live_paths_queries_and_views() {
     let smartart = file
         .add(
             "/body/p[1]",
-            crate::NewNode::wire("smartart").prop("text", "A\n\tA1\nB"),
+            crate::NewNode::wire("smartart").prop(crate::Key::wire("text"), "A\n\tA1\nB"),
         )
         .expect("add a SmartArt graphic")
         .into_file();
@@ -1128,9 +1128,9 @@ fn capabilities_match_live_paths_queries_and_views() {
     let parted = file
         .add(
             "/styles",
-            crate::NewNode::wire("style").prop("id", "Accent"),
+            crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent"),
         )
-        .or_else(|_| file.add("/", crate::NewNode::wire("style").prop("id", "Accent")))
+        .or_else(|_| file.add("/", crate::NewNode::wire("style").prop(crate::Key::wire("id"), "Accent")))
         .expect("add a style")
         .into_file();
     let parted = parted
@@ -1141,29 +1141,29 @@ fn capabilities_match_live_paths_queries_and_views() {
     let parted = parted
         .add(
             "/numbering",
-            crate::NewNode::wire("num").prop("abstractNumId", 0),
+            crate::NewNode::wire("num").prop(crate::Key::wire("abstractNumId"), 0),
         )
         .expect("add a numbering instance")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::wire("header").prop("text", "Head"))
+        .add("/", crate::NewNode::wire("header").prop(crate::Key::wire("text"), "Head"))
         .expect("add a header")
         .into_file();
     let parted = parted
-        .add("/", crate::NewNode::wire("footer").prop("text", "Foot"))
+        .add("/", crate::NewNode::wire("footer").prop(crate::Key::wire("text"), "Foot"))
         .expect("add a footer")
         .into_file();
     let parted = parted
         .add(
             "/body/p[1]",
-            crate::NewNode::wire("footnote").prop("text", "Note"),
+            crate::NewNode::wire("footnote").prop(crate::Key::wire("text"), "Note"),
         )
         .expect("add a footnote")
         .into_file();
     let parted = parted
         .add(
             "/body/p[1]",
-            crate::NewNode::wire("endnote").prop("text", "End"),
+            crate::NewNode::wire("endnote").prop(crate::Key::wire("text"), "End"),
         )
         .expect("add an endnote")
         .into_file();
@@ -1241,7 +1241,7 @@ fn capabilities_match_live_paths_queries_and_views() {
             assert_eq!(node.kind().as_str(), element.name());
             for entry in node.view().format().unwrap() {
                 assert!(
-                    element.property(entry.key()).is_some(),
+                    element.property(crate::Key::wire(entry.key())).is_some(),
                     "{path}: {}",
                     entry.key()
                 );

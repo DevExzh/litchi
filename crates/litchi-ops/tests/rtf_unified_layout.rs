@@ -29,14 +29,14 @@ fn query(selector: &str) -> Query<'_> {
 }
 fn all_props() -> Props<'static> {
     Props::new()
-        .with("spaceBefore", "6pt")
-        .with("spaceAfter", "3pt")
-        .with("indent", "12pt")
-        .with("rightIndent", "4pt")
-        .with("firstLineIndent", "-2pt")
-        .with("keepNext", true)
-        .with("keepLines", true)
-        .with("pageBreakBefore", true)
+        .with(litchi_ops::Key::wire("spaceBefore"), "6pt")
+        .with(litchi_ops::Key::wire("spaceAfter"), "3pt")
+        .with(litchi_ops::Key::wire("indent"), "12pt")
+        .with(litchi_ops::Key::wire("rightIndent"), "4pt")
+        .with(litchi_ops::Key::wire("firstLineIndent"), "-2pt")
+        .with(litchi_ops::Key::wire("keepNext"), true)
+        .with(litchi_ops::Key::wire("keepLines"), true)
+        .with(litchi_ops::Key::wire("pageBreakBefore"), true)
 }
 fn native_delta() -> ParagraphLayoutPatch {
     ParagraphLayoutPatch::new()
@@ -102,7 +102,7 @@ fn compound_layout_matches_native_bytes_and_preserves_unselected_paragraphs() {
 fn alignment_and_layout_fanout_share_one_native_publication_and_exact_history() {
     let source = file();
     let commit = source
-        .edit(|edit| edit.set(query("p"), all_props().with("align", "center")))
+        .edit(|edit| edit.set(query("p"), all_props().with(litchi_ops::Key::wire("align"), "center")))
         .unwrap();
     let native = litchi_rtf::Package::from_bytes(INPUT).unwrap();
     let mut edit = native.edit();
@@ -165,7 +165,7 @@ fn clearing_layout_preserves_mixed_runs_and_true_noops_keep_exact_bytes() {
     let input = br"{\rtf1\ansi\sb120\keep\b First\b0 rest\par\sb120\keep Second}";
     let source = open_bytes(input.as_slice()).unwrap();
     let commit = source
-        .edit(|edit| edit.set(query("p"), props! {"spaceBefore"=>"0pt","keepLines"=>false}))
+        .edit(|edit| edit.set(query("p"), props! {litchi_ops::Key::wire("spaceBefore")=>"0pt",litchi_ops::Key::wire("keepLines")=>false}))
         .unwrap();
     assert_eq!(
         commit
@@ -191,7 +191,7 @@ fn clearing_layout_preserves_mixed_runs_and_true_noops_keep_exact_bytes() {
     );
     let noop = commit
         .file()
-        .edit(|edit| edit.set(query("p"), props! {"spaceBefore"=>"0pt","keepLines"=>false}))
+        .edit(|edit| edit.set(query("p"), props! {litchi_ops::Key::wire("spaceBefore")=>"0pt",litchi_ops::Key::wire("keepLines")=>false}))
         .unwrap();
     assert!(!noop.diagnostics().changed());
     assert_eq!(
@@ -214,10 +214,10 @@ fn clearing_layout_preserves_mixed_runs_and_true_noops_keep_exact_bytes() {
 fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_atomic() {
     let source = file();
     for properties in [
-        Props::new().with("spaceBefore", "-1pt"),
-        Props::new().with("spaceAfter", true),
-        Props::new().with("indent", "999999999999999pt"),
-        Props::new().with("keepNext", "maybe"),
+        Props::new().with(litchi_ops::Key::wire("spaceBefore"), "-1pt"),
+        Props::new().with(litchi_ops::Key::wire("spaceAfter"), true),
+        Props::new().with(litchi_ops::Key::wire("indent"), "999999999999999pt"),
+        Props::new().with(litchi_ops::Key::wire("keepNext"), "maybe"),
     ] {
         assert_eq!(
             source.set("/body/p[1]", properties).unwrap_err().code(),
@@ -227,7 +227,7 @@ fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_at
     let changed = source
         .set(
             "/body/p[1]",
-            props! {"indent"=>"1in","rightIndent"=>"-0.5in"},
+            props! {litchi_ops::Key::wire("indent")=>"1in",litchi_ops::Key::wire("rightIndent")=>"-0.5in"},
         )
         .unwrap();
     assert_eq!(property(&changed, "/body/p[1]", "indent"), "72pt");
@@ -235,7 +235,7 @@ fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_at
     let error = source
         .set(
             "/body/p[1]",
-            props! {"spaceBefore"=>"2pt","text"=>"replacement"},
+            props! {litchi_ops::Key::wire("spaceBefore")=>"2pt",litchi_ops::Key::wire("text")=>"replacement"},
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -245,7 +245,7 @@ fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_at
     ));
     assert!(
         source
-            .add("/body", NewNode::wire("p").prop("keepNext", true))
+            .add("/body", NewNode::wire("p").prop(litchi_ops::Key::wire("keepNext"), true))
             .is_err()
     );
     assert_eq!(source.to_bytes().unwrap(), INPUT);
@@ -291,7 +291,7 @@ fn layout_fanout_limits_count_native_deltas_and_alignment_separately() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set(query("p"), all_props().with("align", "right")),
+                |edit| edit.set(query("p"), all_props().with(litchi_ops::Key::wire("align"), "right")),
             )
             .unwrap_err();
         assert!(
@@ -322,7 +322,7 @@ fn batches_and_sequential_layout_predicates_preserve_atomicity() {
     let item = |value: &'static str| {
         let mut item = BatchItem::new("set");
         item.path = Some("/body/p[1]".into());
-        item.props = Some(Props::new().with("spaceBefore", value));
+        item.props = Some(Props::new().with(litchi_ops::Key::wire("spaceBefore"), value));
         item
     };
     let source = file();
@@ -339,8 +339,8 @@ fn batches_and_sequential_layout_predicates_preserve_atomicity() {
     assert_eq!(property(best.file(), "/body/p[1]", "spaceBefore"), "6pt");
     let changed = source
         .edit(|edit| {
-            edit.set("/body/p[2]", props! {"keepNext"=>true})?;
-            edit.set(query("p[keepNext=true]"), props! {"pageBreakBefore"=>true})
+            edit.set("/body/p[2]", props! {litchi_ops::Key::wire("keepNext")=>true})?;
+            edit.set(query("p[keepNext=true]"), props! {litchi_ops::Key::wire("pageBreakBefore")=>true})
         })
         .unwrap();
     assert_eq!(
@@ -362,12 +362,12 @@ fn layout_respects_protection_and_preserves_origin_for_atomic_save() {
     let input = br"{\rtf1\ansi\readprot\enforceprot1 First}";
     let protected = open_bytes(input.as_slice()).unwrap();
     let noop = protected
-        .set("/body/p[1]", props! {"keepNext"=>false})
+        .set("/body/p[1]", props! {litchi_ops::Key::wire("keepNext")=>false})
         .unwrap();
     assert_eq!(noop.to_bytes().unwrap(), input);
     assert_eq!(
         protected
-            .set("/body/p[1]", props! {"keepNext"=>true})
+            .set("/body/p[1]", props! {litchi_ops::Key::wire("keepNext")=>true})
             .unwrap_err()
             .code(),
         Code::DocumentProtected

@@ -184,7 +184,7 @@ fn rtf(file: &File, input: &[u8], relative: &str, tally: &mut BTreeMap<String, V
         let added = file.add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "Litchi")
+                .prop(litchi_ops::Key::wire("text"), "Litchi")
                 .at(Placement::Start),
         )?;
         added.file.remove(&added.path)

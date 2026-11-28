@@ -19,7 +19,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 fn document() -> File {
     create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Steps:"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Steps:"))
         .unwrap()
         .file
 }
@@ -31,11 +31,11 @@ fn smartart_is_inserted_read_and_queried() {
         .add(
             "/body/p[1]",
             NewNode::wire("smartart")
-                .prop("layout", "process")
-                .prop("text", "Plan\nBuild\n\tTest\nShip")
-                .prop("name", "Flow")
-                .prop("alt", "The release flow")
-                .prop("width", "12cm"),
+                .prop(litchi_ops::Key::wire("layout"), "process")
+                .prop(litchi_ops::Key::wire("text"), "Plan\nBuild\n\tTest\nShip")
+                .prop(litchi_ops::Key::wire("name"), "Flow")
+                .prop(litchi_ops::Key::wire("alt"), "The release flow")
+                .prop(litchi_ops::Key::wire("width"), "12cm"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/smartart[1]");
@@ -72,7 +72,7 @@ fn smartart_is_inserted_read_and_queried() {
         .file
         .add(
             "/body/p[1]",
-            NewNode::wire("smartart").prop("text", "One\nTwo"),
+            NewNode::wire("smartart").prop(litchi_ops::Key::wire("text"), "One\nTwo"),
         )
         .unwrap();
     assert_eq!(second.path.to_string(), "/smartart[2]");
@@ -96,8 +96,8 @@ fn source_backed_documents_take_and_read_smartart() {
         .add(
             "/body/p[1]",
             NewNode::wire("smartart")
-                .prop("layout", "cycle")
-                .prop("text", "A\nB\nC"),
+                .prop(litchi_ops::Key::wire("layout"), "cycle")
+                .prop(litchi_ops::Key::wire("text"), "A\nB\nC"),
         )
         .unwrap();
     let saved = directory.path().join("saved.docx");
@@ -118,14 +118,14 @@ fn refusals_leave_the_document_unchanged() {
         (NewNode::wire("smartart"), Code::MissingProperty),
         (
             NewNode::wire("smartart")
-                .prop("layout", "spiral")
-                .prop("text", "A"),
+                .prop(litchi_ops::Key::wire("layout"), "spiral")
+                .prop(litchi_ops::Key::wire("text"), "A"),
             Code::InvalidValue,
         ),
         (
             NewNode::wire("smartart")
-                .prop("text", "A")
-                .prop("color", "red"),
+                .prop(litchi_ops::Key::wire("text"), "A")
+                .prop(litchi_ops::Key::wire("color"), "red"),
             Code::UnsupportedProperty,
         ),
     ] {
@@ -134,15 +134,15 @@ fn refusals_leave_the_document_unchanged() {
     }
     assert_eq!(file.to_bytes().unwrap(), before);
     let added = file
-        .add("/body/p[1]", NewNode::wire("smartart").prop("text", "A"))
+        .add("/body/p[1]", NewNode::wire("smartart").prop(litchi_ops::Key::wire("text"), "A"))
         .unwrap()
         .file;
     // `set` writes the outline; an unknown key is refused.
     let error = added
-        .set("/smartart[1]", props! { "color" => "red" })
+        .set("/smartart[1]", props! { litchi_ops::Key::wire("color") => "red" })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
-    let set = added.set("/smartart[1]", props! { "text" => "B" }).unwrap();
+    let set = added.set("/smartart[1]", props! { litchi_ops::Key::wire("text") => "B" }).unwrap();
     assert_eq!(prop(&set, "/smartart[1]", "text").as_deref(), Some("B"));
     let capabilities = Capabilities::of(FileFormat::Docx);
     let element = capabilities

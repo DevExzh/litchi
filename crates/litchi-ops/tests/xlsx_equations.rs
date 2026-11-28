@@ -102,8 +102,8 @@ fn equations_are_added_at_a_cell_and_round_trip() {
         .add(
             "/Sheet1/C4",
             NewNode::wire("equation")
-                .prop("latex", r"\int_0^1 x\,dx")
-                .prop("size", "14pt"),
+                .prop(litchi_ops::Key::wire("latex"), r"\int_0^1 x\,dx")
+                .prop(litchi_ops::Key::wire("size"), "14pt"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/equation[1]");
@@ -128,8 +128,8 @@ fn equations_are_added_at_a_cell_and_round_trip() {
         .add(
             "/Sheet1",
             NewNode::wire("math")
-                .prop("omml", raw)
-                .prop("anchor", "$B$9"),
+                .prop(litchi_ops::Key::wire("omml"), raw)
+                .prop(litchi_ops::Key::wire("anchor"), "$B$9"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/equation[2]");
@@ -149,13 +149,13 @@ fn equations_are_added_at_a_cell_and_round_trip() {
 fn an_equation_is_replaced_and_removed_and_the_others_keep_their_bytes() {
     let file = blank();
     let file = file
-        .add("/Sheet1/A1", NewNode::wire("equation").prop("latex", "a+b"))
+        .add("/Sheet1/A1", NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "a+b"))
         .unwrap()
         .file;
     let file = file
         .add(
             "/Sheet1/A8",
-            NewNode::wire("equation").prop("latex", r"\sqrt{x}"),
+            NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), r"\sqrt{x}"),
         )
         .unwrap()
         .file;
@@ -163,7 +163,7 @@ fn an_equation_is_replaced_and_removed_and_the_others_keep_their_bytes() {
     for file in owners(&bytes) {
         let other = prop(&file, "/Sheet1/equation[2]", "omml");
         let changed = file
-            .set("/Sheet1/equation[1]", props! { "latex" => r"\frac{a}{b}" })
+            .set("/Sheet1/equation[1]", props! { litchi_ops::Key::wire("latex") => r"\frac{a}{b}" })
             .unwrap();
         assert_eq!(file.to_bytes().unwrap(), bytes, "input unchanged");
         let read = reopen(&changed);
@@ -182,7 +182,7 @@ fn an_equation_is_replaced_and_removed_and_the_others_keep_their_bytes() {
         let raw = other.unwrap();
         let bytes = read.to_bytes().unwrap();
         let same = read
-            .set("/Sheet1/equation[1]", props! { "omml" => raw.as_str() })
+            .set("/Sheet1/equation[1]", props! { litchi_ops::Key::wire("omml") => raw.as_str() })
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
     }
@@ -195,7 +195,7 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
         let before = file.to_bytes().unwrap();
         // The ONLYOFFICE equation sits inside a paragraph: read only.
         let error = file
-            .set("/Basic features/equation[1]", props! { "latex" => "y" })
+            .set("/Basic features/equation[1]", props! { litchi_ops::Key::wire("latex") => "y" })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
         let error = file.remove("/Basic features/equation[1]").unwrap_err();
@@ -203,7 +203,7 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
         let error = file
             .add(
                 "/Basic features",
-                NewNode::wire("equation").prop("latex", r"\frac{"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), r"\frac{"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
@@ -211,8 +211,8 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
             .add(
                 "/Basic features",
                 NewNode::wire("equation")
-                    .prop("latex", "x")
-                    .prop("omml", "<m:oMath/>"),
+                    .prop(litchi_ops::Key::wire("latex"), "x")
+                    .prop(litchi_ops::Key::wire("omml"), "<m:oMath/>"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{error}");
@@ -223,7 +223,7 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
         let error = file
             .add(
                 "/Basic features",
-                NewNode::wire("equation").prop("omml", "<m:r/>"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("omml"), "<m:r/>"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
@@ -231,8 +231,8 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
             .add(
                 "/Basic features",
                 NewNode::wire("equation")
-                    .prop("latex", "x")
-                    .prop("anchor", "nowhere"),
+                    .prop(litchi_ops::Key::wire("latex"), "x")
+                    .prop(litchi_ops::Key::wire("anchor"), "nowhere"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");

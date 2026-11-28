@@ -153,7 +153,7 @@ fn mce_reference_fixture() -> Vec<u8> {
 fn set_batch(path: &'static str, name: &'static str) -> litchi_ops::BatchItem<'static> {
     let mut item = litchi_ops::BatchItem::new("set");
     item.path = Some(path.into());
-    item.props = Some(Props::new().with("name", name));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("name"), name));
     item
 }
 
@@ -164,7 +164,7 @@ fn worksheet_rename_rewrites_chart_formulas_and_app_titles_for_source_and_eager(
     for eager in [false, true] {
         let source = open_owner(&bytes, eager);
         let renamed = source
-            .set(DATA, props! { "name" => "Input" })
+            .set(DATA, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect("rename worksheet with local dependencies");
         let output = renamed.to_bytes().expect("publish renamed workbook");
         let chart = xml_part(&output, CHART_XML);
@@ -210,11 +210,11 @@ fn unknown_reference_carrier_refusal_is_typed_late_and_batch_atomic() {
         let source = open_owner(&unknown_reference_fixture(), eager);
         let before = source.to_bytes().expect("publish original package");
         let noop = source
-            .set(DATA, props! { "name" => "Data" })
+            .set(DATA, props! { litchi_ops::Key::wire("name") => "Data" })
             .expect("unchanged name bypasses dependencies");
         assert_eq!(noop.to_bytes().expect("exact no-op"), before);
         let error = source
-            .set(DATA, props! { "name" => "Input" })
+            .set(DATA, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect_err("unknown formula-like carrier must refuse rename");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(matches!(
@@ -257,7 +257,7 @@ fn markup_compatibility_reference_refusal_preserves_source_and_batch_result() {
         let source = open_owner(&mce_reference_fixture(), eager);
         let before = source.to_bytes().expect("publish original package");
         let error = source
-            .set(DATA, props! { "name" => "Input" })
+            .set(DATA, props! { litchi_ops::Key::wire("name") => "Input" })
             .expect_err("MCE reference carrier must refuse rename");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(matches!(

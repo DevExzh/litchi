@@ -89,10 +89,10 @@ fn ordered_five_command_batches_match_single_operation_bytes_and_invert() {
     for eager in [false, true] {
         let file = open(eager);
         let oracle = file
-            .add("/body", NewNode::wire("paragraph").prop("text", "third"))
+            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"))
             .unwrap()
             .file
-            .set("/body/p[3]/r[1]", props! {"text"=>"last"})
+            .set("/body/p[3]/r[1]", props! {litchi_ops::Key::wire("text")=>"last"})
             .unwrap()
             .move_to("/body/p[3]", Placement::Start)
             .unwrap()
@@ -185,12 +185,12 @@ fn best_effort_discards_failed_candidates_and_keeps_original_item_indices() {
         assert_eq!(commit.diagnostics().operations(), 3);
         assert_eq!(text(commit.file()), "staged");
         let oracle = file
-            .set("/body/p[1]/r[1]", props! {"text"=>"staged"})
+            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text")=>"staged"})
             .unwrap()
-            .add("/body", NewNode::wire("paragraph").prop("text", "third"))
+            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"))
             .unwrap()
             .file
-            .set("/body/p[3]/r[1]", props! {"bold"=>true})
+            .set("/body/p[3]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})
             .unwrap();
         assert_eq!(
             commit.file().to_bytes().unwrap(),
@@ -275,7 +275,7 @@ fn placement_and_swap_aliases_use_current_positional_state() {
         .add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "middle")
+                .prop(litchi_ops::Key::wire("text"), "middle")
                 .at(Placement::after("/body/p[1]").unwrap()),
         )
         .unwrap()
@@ -495,10 +495,10 @@ fn selectors_resolve_against_prior_successes_and_failed_fanout_is_atomic() {
         failed(&commit.value()[4], 4, Code::BareSelectorRejected);
         assert!(applied(&commit.value()[3]).changed);
         let oracle = file
-            .add("/body", NewNode::wire("paragraph").prop("text", "Drop"))
+            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Drop"))
             .unwrap()
             .file
-            .add("/body", NewNode::wire("paragraph").prop("text", "Drop"))
+            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Drop"))
             .unwrap()
             .file
             .remove("/body/p[text='Drop']")
@@ -576,7 +576,7 @@ fn command_run_text_controls_follow_literal_policy_with_metadata() {
             }
             let mut set = BatchItem::new("set");
             set.path = Some("/body/p[1]/r[1]".into());
-            set.props = Some(litchi_ops::Props::new().with("TEXT", text));
+            set.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("TEXT"), text));
             commands.push(set);
             if text.contains('\u{b}') {
                 let error = file.batch(commands, BatchMode::Atomic).unwrap_err();
@@ -733,7 +733,7 @@ fn formatting_flushes_before_native_operation_capacity_and_charges_one_snapshot_
         .unwrap();
     assert_eq!(grouped.diagnostics().operations(), 65_537);
     assert_eq!(grouped.diagnostics().commits(), 2);
-    let expected = file.set("/body/p[1]/r[1]", props! {"bold"=>true}).unwrap();
+    let expected = file.set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true}).unwrap();
     assert_eq!(
         grouped.file().to_bytes().unwrap(),
         expected.to_bytes().unwrap()
@@ -856,7 +856,7 @@ fn command_run_add_normalizes_inline_controls_without_splitting_paragraphs() {
             add.kind = Some("RuN".into());
             add.props = Some(
                 litchi_ops::Props::from_props(
-                    props! { "TEXT" => "α\r\nβ\rγ\nδ\u{b}ε\t\\n", "bold" => true },
+                    props! { litchi_ops::Key::wire("TEXT") => "α\r\nβ\rγ\nδ\u{b}ε\t\\n", litchi_ops::Key::wire("bold") => true },
                 )
                 .unwrap(),
             );
@@ -903,9 +903,9 @@ fn run_add_controls_preserve_atomic_and_best_effort_failure_boundaries() {
         let mut add = BatchItem::new("add");
         add.parent = Some("/body/p[1]".into());
         add.kind = Some("r".into());
-        add.props = Some(litchi_ops::Props::new().with("text", "a\u{b}b"));
+        add.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "a\u{b}b"));
         let mut invalid = add.clone();
-        invalid.props = Some(litchi_ops::Props::new().with("text", "bad\u{1}"));
+        invalid.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "bad\u{1}"));
         let error = file
             .batch([add.clone(), invalid.clone()], BatchMode::Atomic)
             .unwrap_err();
@@ -956,7 +956,7 @@ fn wire_add_accepts_v2_run_and_paragraph_controls() {
         let mut add = BatchItem::new("add");
         add.parent = Some("/body".into());
         add.kind = Some(kind.into());
-        add.props = Some(litchi_ops::Props::new().with("text", "a\nb"));
+        add.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "a\nb"));
         assert_eq!(
             file.apply(add)
                 .unwrap()
@@ -1084,7 +1084,7 @@ fn command_text_selector_admission_keeps_diagnostics_and_target_scope() {
         ] {
             let mut set = BatchItem::new("set");
             set.path = Some(target.into());
-            set.props = Some(litchi_ops::Props::new().with("text", "a\u{b}b"));
+            set.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "a\u{b}b"));
             let error = file.apply(set).unwrap_err();
             assert_eq!(error.code(), code, "{target}");
             assert_eq!(error.item(), Some(0));
@@ -1130,8 +1130,8 @@ fn command_run_text_replaces_first_literal_node_and_preserves_other_content() {
         command.path = Some("/body/p[1]/r[1]".into());
         command.props = Some(
             litchi_ops::Props::new()
-                .with("TEXT", authored)
-                .with("bold", true),
+                .with(litchi_ops::Key::wire("TEXT"), authored)
+                .with(litchi_ops::Key::wire("bold"), true),
         );
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let commit = file.batch([command.clone()], mode).unwrap();
@@ -1162,7 +1162,7 @@ fn command_run_text_replaces_first_literal_node_and_preserves_other_content() {
             assert_eq!(text(&reopened), format!("{authored}suffix\t\n"));
         }
         let native = file
-            .set("/body/p[1]/r[1]", props! {"text" => "native\ntext"})
+            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("text") => "native\ntext"})
             .unwrap();
         assert_eq!(text(&native), "native\ntext");
         assert_eq!(file.to_bytes().unwrap(), source);
@@ -1330,9 +1330,9 @@ fn paragraph_add_commands_split_blocks_copy_formatting_and_return_first_path() {
                 .add(
                     "/body",
                     NewNode::wire("paragraph")
-                        .prop("text", *line)
-                        .prop("bold", true)
-                        .prop("align", "center")
+                        .prop(litchi_ops::Key::wire("text"), *line)
+                        .prop(litchi_ops::Key::wire("bold"), true)
+                        .prop(litchi_ops::Key::wire("align"), "center")
                         .at(Placement::after(&format!("/body/p[{}]", index + 1)).unwrap()),
                 )
                 .unwrap()
@@ -1384,7 +1384,7 @@ fn paragraph_add_commands_split_blocks_copy_formatting_and_return_first_path() {
             }
         }
         let native = file
-            .add("/body", NewNode::wire("paragraph").prop("text", "a\nb"))
+            .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "a\nb"))
             .unwrap();
         assert_eq!(
             native
@@ -1465,7 +1465,7 @@ fn paragraph_split_refuses_native_capacity_before_staging() {
     add.parent = Some("/body".into());
     add.kind = Some("p".into());
     // 65,537 paragraphs: one more than the native operation bound.
-    add.props = Some(litchi_ops::Props::new().with("text", "\n".repeat(65_536)));
+    add.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "\n".repeat(65_536)));
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let error = file.batch([add.clone()], mode).unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -1506,7 +1506,7 @@ fn command_cached_run_text_marks_owner_dirty_even_for_unchanged_text() {
         for value in ["cached", "new\r\nresult"] {
             let mut command = BatchItem::new("set");
             command.path = Some("/body/p[1]/r[4]".into());
-            command.props = Some(litchi_ops::Props::new().with("text", value));
+            command.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), value));
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let commit = file.batch([command.clone()], mode).unwrap();
                 assert!(commit.diagnostics().changed());
@@ -1557,7 +1557,7 @@ fn command_cached_run_text_marks_owner_dirty_even_for_unchanged_text() {
             }
         }
         let native = file
-            .set("/body/p[1]/r[4]", props! {"text" => "native"})
+            .set("/body/p[1]/r[4]", props! {litchi_ops::Key::wire("text") => "native"})
             .unwrap();
         assert!(main_document_xml(&native).contains("w:dirty=\"false\""));
         assert_eq!(file.to_bytes().unwrap(), source);
@@ -1754,7 +1754,7 @@ fn coalesced_paragraph_text_sets_match_single_operations() {
         let error = file.batch(&refused, BatchMode::Atomic).unwrap_err();
         assert_eq!(error.item(), Some(1));
         let code = file
-            .set("/body/p[2]", props! {"text"=>"bad\u{b}value"})
+            .set("/body/p[2]", props! {litchi_ops::Key::wire("text")=>"bad\u{b}value"})
             .unwrap_err()
             .code();
         assert_eq!(error.code(), code);
@@ -1763,9 +1763,9 @@ fn coalesced_paragraph_text_sets_match_single_operations() {
         failed(&commit.value()[1], 1, code);
         applied(&commit.value()[2]);
         let expected = file
-            .set("/body/p[1]", props! {"text"=>"kept"})
+            .set("/body/p[1]", props! {litchi_ops::Key::wire("text")=>"kept"})
             .unwrap()
-            .set("/body/p[2]", props! {"text"=>"after"})
+            .set("/body/p[2]", props! {litchi_ops::Key::wire("text")=>"after"})
             .unwrap();
         assert_eq!(
             commit.file().to_bytes().unwrap(),
@@ -2086,7 +2086,7 @@ fn a_blank_command_is_a_corrupt_batch_on_every_route() {
     for command in ["", "  ", "\t"] {
         let mut item = BatchItem::new(command);
         item.path = Some("/body/p[1]".into());
-        item.props = Some(litchi_ops::Props::new().with("bold", true));
+        item.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("bold"), true));
         let error = file.apply(&item).unwrap_err();
         assert_eq!(error.code(), Code::CorruptBatch);
         assert_eq!(error.message(), "a batch item requires a command");

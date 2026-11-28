@@ -384,34 +384,34 @@ mod tests {
     fn apply_sets_removes_and_refuses() {
         let mut properties = SummaryProperties::new();
         let props = Props::new()
-            .with("title", "Report")
-            .with("revisionNumber", 7)
-            .with("custom.Reviewed", true)
-            .with("created", "2026-10-05T09:30:00Z");
+            .with(crate::Key::wire("title"), "Report")
+            .with(crate::Key::wire("revisionNumber"), 7)
+            .with(crate::Key::wire("custom.Reviewed"), true)
+            .with(crate::Key::wire("created"), "2026-10-05T09:30:00Z");
         assert_eq!(apply(&mut properties, &props, FileFormat::Doc).unwrap(), 4);
         let summary = properties.summary_information();
         assert_eq!(summary.title(), Some("Report"));
         assert_eq!(summary.revision_number(), Some("7"));
 
         let clear = Props::new()
-            .with("title", PropValue::Null)
-            .with("custom.Reviewed", PropValue::Null);
+            .with(crate::Key::wire("title"), PropValue::Null)
+            .with(crate::Key::wire("custom.Reviewed"), PropValue::Null);
         apply(&mut properties, &clear, FileFormat::Doc).unwrap();
         assert!(properties.summary_information().title().is_none());
         assert!(properties.user_defined_properties().is_none());
 
         for (props, code) in [
             (
-                Props::new().with("identifier", "x"),
+                Props::new().with(crate::Key::wire("identifier"), "x"),
                 Code::UnsupportedProperty,
             ),
             (
-                Props::new().with("created", "yesterday"),
+                Props::new().with(crate::Key::wire("created"), "yesterday"),
                 Code::InvalidValue,
             ),
-            (Props::new().with("title", true), Code::InvalidValue),
+            (Props::new().with(crate::Key::wire("title"), true), Code::InvalidValue),
             (
-                Props::new().with("custom._PID_LINKBASE", "x"),
+                Props::new().with(crate::Key::wire("custom._PID_LINKBASE"), "x"),
                 Code::InvalidValue,
             ),
             (Props::new(), Code::InvalidArgument),

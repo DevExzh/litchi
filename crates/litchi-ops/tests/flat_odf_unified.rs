@@ -90,13 +90,13 @@ mod odt {
             .path()
             .to_string();
         let edited = file
-            .set(path.as_str(), props! { "text" => "new body" })
+            .set(path.as_str(), props! { litchi_ops::Key::wire("text") => "new body" })
             .expect("flat paragraph text");
         let published = edited.to_bytes().unwrap();
         assert_local(&source, &published, "body text".len());
         // A second edit of the edited handle, without a reopen.
         let chained = edited
-            .set(path.as_str(), props! { "text" => "third body" })
+            .set(path.as_str(), props! { litchi_ops::Key::wire("text") => "third body" })
             .expect("chained flat edit");
         assert_eq!(
             String::from_utf8(chained.to_bytes().unwrap()).unwrap(),
@@ -115,8 +115,8 @@ mod odt {
         // A transaction of two sets, and metadata, publish flat too.
         let committed = reopened
             .edit(|tx| {
-                tx.set(path.as_str(), props! { "text" => "one" })?;
-                tx.set("/metadata", props! { "title" => "Flat" })?;
+                tx.set(path.as_str(), props! { litchi_ops::Key::wire("text") => "one" })?;
+                tx.set("/metadata", props! { litchi_ops::Key::wire("title") => "Flat" })?;
                 Ok(())
             })
             .expect("flat transaction");
@@ -178,12 +178,12 @@ mod odg {
         assert!(file.query("shape").unwrap().count() >= 1);
         assert_eq!(file.to_bytes().unwrap(), source);
         let edited = file
-            .set("/page[1]", props! { "name" => "Renamed" })
+            .set("/page[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })
             .expect("flat page rename");
         let published = edited.to_bytes().unwrap();
         assert_local(&source, &published, 64);
         let chained = edited
-            .set("/page[1]", props! { "name" => "Again" })
+            .set("/page[1]", props! { litchi_ops::Key::wire("name") => "Again" })
             .expect("chained flat edit");
         assert_local(&source, &chained.to_bytes().unwrap(), 64);
         let reopened = open_bytes(published).expect("reopen");
@@ -222,7 +222,7 @@ mod ods {
         let source = bytes(GRID);
         let file = open_bytes(source.clone()).expect("open .fods");
         let edited = file
-            .set("/Padded/A1", props! { "value" => "changed" })
+            .set("/Padded/A1", props! { litchi_ops::Key::wire("value") => "changed" })
             .expect("flat cell value");
         let published = edited.to_bytes().unwrap();
         let reopened = open_bytes(published.clone()).expect("reopen");
@@ -244,7 +244,7 @@ mod odp {
         let source = bytes(MATH);
         let file = open_bytes(source.clone()).expect("open .fodp");
         let edited = file
-            .set("/slide[1]", props! { "name" => "Renamed" })
+            .set("/slide[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })
             .expect("flat slide name");
         let published = edited.to_bytes().unwrap();
         assert_local(&source, &published, 16);

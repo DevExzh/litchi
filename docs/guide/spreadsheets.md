@@ -14,9 +14,9 @@ use litchi::{FileFormat, NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { "value" => 20 })?
-        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
-    let book = book.add("/", NewNode::new("sheet").prop("name", "Summary"))?.file;
+        .set("/Sheet1/A1", props! { litchi::keys::VALUE => 20 })?
+        .set("/Sheet1/A2", props! { litchi::keys::FORMULA => "A1*2" })?;
+    let book = book.add("/", NewNode::new(litchi::ElementKind::Sheet).prop(litchi::keys::NAME, "Summary"))?.file;
 
     let cell = book.get("/Sheet1/A1")?;
     assert_eq!(cell.view().text()?.as_deref(), Some("20"));
@@ -114,8 +114,8 @@ use litchi::{FileFormat, props};
 
 fn main() -> litchi::Result<()> {
     let book = litchi::create(FileFormat::Xlsx)?
-        .set("/Sheet1/A1", props! { "value" => 20 })?
-        .set("/Sheet1/A2", props! { "formula" => "A1*2" })?;
+        .set("/Sheet1/A1", props! { litchi::keys::VALUE => 20 })?
+        .set("/Sheet1/A2", props! { litchi::keys::FORMULA => "A1*2" })?;
     let result = book.evaluate("/Sheet1/A2", &Options::new())?;
     println!("{:?}", result.value());
 

@@ -88,7 +88,7 @@ fn with_table() -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     ok(file.add(
         "/body",
-        NewNode::wire("table").prop("rows", "3").prop("cols", "4"),
+        NewNode::wire("table").prop(litchi_ops::Key::wire("rows"), "3").prop(litchi_ops::Key::wire("cols"), "4"),
     ))
     .file
 }
@@ -107,11 +107,11 @@ fn table_borders_and_row_properties_are_set() {
             ("border.horizontal", "single;4;9DC3E6"),
             ("border.vertical", "single;4;9DC3E6"),
         ] {
-            file = ok(file.set("/body/tbl[1]", props! { key => value }));
+            file = ok(file.set("/body/tbl[1]", props! { litchi_ops::Key::wire(key) => value }));
         }
         file = ok(file.set(
             "/body/tbl[1]/tr[1]",
-            props! { "header" => true, "height.exact" => "400" },
+            props! { litchi_ops::Key::wire("header") => true, litchi_ops::Key::wire("height.exact") => "400" },
         ));
         let xml = document_xml(&file);
         assert_eq!(
@@ -138,25 +138,25 @@ fn table_borders_and_row_properties_are_set() {
             assert_eq!(prop(&read, "/body/tbl[1]/tr[2]", "header"), None);
         }
         // An identical set is an exact no-op.
-        let same = ok(file.set("/body/tbl[1]", props! { "border.top" => "double;8;1F3864" }));
+        let same = ok(file.set("/body/tbl[1]", props! { litchi_ops::Key::wire("border.top") => "double;8;1F3864" }));
         assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
         // `header=false` removes the flag; `null` removes a border.
-        let cleared = ok(file.set("/body/tbl[1]/tr[1]", props! { "header" => false }));
+        let cleared = ok(file.set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("header") => false }));
         assert_eq!(prop(&cleared, "/body/tbl[1]/tr[1]", "header"), None);
         let cleared = ok(cleared.set(
             "/body/tbl[1]",
-            props! { "border.all" => litchi_ops::PropValue::Null },
+            props! { litchi_ops::Key::wire("border.all") => litchi_ops::PropValue::Null },
         ));
         assert!(!document_xml(&cleared).contains("<w:tblBorders>"));
         // A bad value is refused and changes nothing.
         let before = file.to_bytes().unwrap();
         let error = file
-            .set("/body/tbl[1]", props! { "border.top" => "zigzag;8;000000" })
+            .set("/body/tbl[1]", props! { litchi_ops::Key::wire("border.top") => "zigzag;8;000000" })
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property(), Some("border.top"));
         let error = file
-            .set("/body/tbl[1]/tr[1]", props! { "height.exact" => "tall" })
+            .set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("height.exact") => "tall" })
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(file.to_bytes().unwrap(), before);
@@ -171,17 +171,17 @@ fn borders_seed_a_new_table_and_heights_take_their_rule() {
     let file = ok(file.add(
         "/body",
         NewNode::wire("table")
-            .prop("rows", "2")
-            .prop("cols", "2")
-            .prop("border.all", "single;8;2E74B5"),
+            .prop(litchi_ops::Key::wire("rows"), "2")
+            .prop(litchi_ops::Key::wire("cols"), "2")
+            .prop(litchi_ops::Key::wire("border.all"), "single;8;2E74B5"),
     ))
     .file;
     let file = ok(file.add(
         "/body",
         NewNode::wire("table")
-            .prop("rows", "1")
-            .prop("cols", "1")
-            .prop("border.all", "1pt dashed FF0000"),
+            .prop(litchi_ops::Key::wire("rows"), "1")
+            .prop(litchi_ops::Key::wire("cols"), "1")
+            .prop(litchi_ops::Key::wire("border.all"), "1pt dashed FF0000"),
     ))
     .file;
     let xml = document_xml(&file);
@@ -192,8 +192,8 @@ fn borders_seed_a_new_table_and_heights_take_their_rule() {
     };
     assert_eq!(borders(&xml, 0), all("single", "2E74B5"), "{xml}");
     assert_eq!(borders(&xml, 1), all("dashed", "FF0000"), "{xml}");
-    let file = ok(file.set("/body/tbl[1]/tr[2]", props! { "height" => "1cm" }));
-    let file = ok(file.set("/body/tbl[1]/tr[1]", props! { "height.atLeast" => "300" }));
+    let file = ok(file.set("/body/tbl[1]/tr[2]", props! { litchi_ops::Key::wire("height") => "1cm" }));
+    let file = ok(file.set("/body/tbl[1]/tr[1]", props! { litchi_ops::Key::wire("height.atLeast") => "300" }));
     let xml = document_xml(&file);
     assert!(xml.contains(r#"<w:trHeight w:val="567"/>"#), "{xml}");
     assert!(
@@ -212,23 +212,23 @@ fn list_style_and_start_number_a_new_paragraph() {
         let file = ok(file.add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "Bulleted item")
-                .prop("listStyle", "bullet"),
+                .prop(litchi_ops::Key::wire("text"), "Bulleted item")
+                .prop(litchi_ops::Key::wire("listStyle"), "bullet"),
         ))
         .file;
         let file = ok(file.add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "Second bullet")
-                .prop("listStyle", "bullet"),
+                .prop(litchi_ops::Key::wire("text"), "Second bullet")
+                .prop(litchi_ops::Key::wire("listStyle"), "bullet"),
         ))
         .file;
         let file = ok(file.add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "Ordered item starting at 5")
-                .prop("listStyle", "ordered")
-                .prop("start", 5),
+                .prop(litchi_ops::Key::wire("text"), "Ordered item starting at 5")
+                .prop(litchi_ops::Key::wire("listStyle"), "ordered")
+                .prop(litchi_ops::Key::wire("start"), 5),
         ))
         .file;
         for read in [reopen(&file, true), reopen(&file, false)] {
@@ -252,8 +252,8 @@ fn list_style_and_start_number_a_new_paragraph() {
         let plain = ok(file.add(
             "/body",
             NewNode::wire("paragraph")
-                .prop("text", "plain")
-                .prop("listStyle", "none"),
+                .prop(litchi_ops::Key::wire("text"), "plain")
+                .prop(litchi_ops::Key::wire("listStyle"), "none"),
         ))
         .file;
         assert_eq!(prop(&plain, "/body/p[4]", "numId"), None);
@@ -266,8 +266,8 @@ fn list_style_numbers_a_paragraph_added_to_a_cell() {
     let file = ok(with_table().add(
         "/body/tbl[1]/tr[1]/tc[1]",
         NewNode::wire("paragraph")
-            .prop("text", "item")
-            .prop("listStyle", "ordered"),
+            .prop(litchi_ops::Key::wire("text"), "item")
+            .prop(litchi_ops::Key::wire("listStyle"), "ordered"),
     ))
     .file;
     assert!(prop(&file, "/body/tbl[1]/tr[1]/tc[1]/p[2]", "numId").is_some());

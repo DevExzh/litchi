@@ -181,7 +181,7 @@ fn empty_fields_clear_existing_values_and_skip_absent_cells() {
     for format in WORKBOOKS {
         let file = litchi_ops::create(format)
             .expect("create")
-            .set("/sheet[1]/A1", props! { "value" => "old" })
+            .set("/sheet[1]/A1", props! { litchi_ops::Key::wire("value") => "old" })
             .expect("seed");
         let commit = file
             .import("/sheet[1]", b",new\n,\n", &Options::csv())
@@ -299,7 +299,7 @@ fn failures_are_typed_and_leave_the_input_unchanged() {
 fn xls_refuses_to_overwrite_formula_cells_atomically() {
     let file = litchi_ops::create(FileFormat::Xls)
         .expect("create")
-        .set("/sheet[1]/B1", props! { "formula" => "1+1" })
+        .set("/sheet[1]/B1", props! { litchi_ops::Key::wire("formula") => "1+1" })
         .expect("formula");
     let before = file.to_bytes().expect("publish");
     let error = file
@@ -315,7 +315,7 @@ fn import_composes_inside_a_closure_transaction() {
     let commit = file
         .edit(|edit| {
             let first = edit.import("/sheet[1]", b"1,2\n", &Options::csv())?;
-            edit.set("/sheet[1]/C1", props! { "value" => 3 })?;
+            edit.set("/sheet[1]/C1", props! { litchi_ops::Key::wire("value") => 3 })?;
             let second = edit.import("/sheet[1]/A2", b"4\n", &Options::csv())?;
             Ok(first.cells() + second.cells())
         })

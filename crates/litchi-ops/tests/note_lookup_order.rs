@@ -16,9 +16,9 @@ fn with_notes(format: FileFormat) -> File {
             .add(
                 "/Sheet1",
                 NewNode::wire("comment")
-                    .prop("ref", *cell)
-                    .prop("text", format!("note {at}"))
-                    .prop("author", format!("author {at}")),
+                    .prop(litchi_ops::Key::wire("ref"), *cell)
+                    .prop(litchi_ops::Key::wire("text"), format!("note {at}"))
+                    .prop(litchi_ops::Key::wire("author"), format!("author {at}")),
             )
             .unwrap()
             .file;

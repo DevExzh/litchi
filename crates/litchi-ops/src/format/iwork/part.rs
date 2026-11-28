@@ -763,7 +763,7 @@ mod tests {
         let edited = fresh
             .set(
                 "/slide[1]/table[1]/tr[2]/tc[3]",
-                crate::props! { "text" => "Q3" },
+                crate::props! { crate::Key::wire("text") => "Q3" },
             )
             .expect("set");
         assert_eq!(states(&fresh), ["slides 0/1", "slide tables 0/1"]);
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(states(&file), ["table", "table"]);
         let fresh = open("pages/body-table-catalog-native.pages");
         let edited = fresh
-            .set("/body/tbl[1]/tr[1]/tc[1]", crate::props! { "text" => "Q3" })
+            .set("/body/tbl[1]/tr[1]/tc[1]", crate::props! { crate::Key::wire("text") => "Q3" })
             .expect("set");
         assert_eq!(states(&fresh), ["-", "-"]);
         assert_eq!(

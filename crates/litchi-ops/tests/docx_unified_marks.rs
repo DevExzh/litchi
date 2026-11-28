@@ -63,7 +63,7 @@ fn tab_stops_are_read_set_added_and_removed() {
         let file = file
             .set(
                 first.as_str(),
-                props! { "val" => "center", "leader" => "dot", "pos" => 4320 },
+                props! { litchi_ops::Key::wire("val") => "center", litchi_ops::Key::wire("leader") => "dot", litchi_ops::Key::wire("pos") => 4320 },
             )
             .unwrap_or_else(|error| panic!("tab set: {error}"));
         let file = reopen(&file, eager);
@@ -76,7 +76,7 @@ fn tab_stops_are_read_set_added_and_removed() {
         let added = file
             .add(
                 paragraph.as_str(),
-                NewNode::wire("tab").prop("pos", 9360).prop("val", "right"),
+                NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 9360).prop(litchi_ops::Key::wire("val"), "right"),
             )
             .unwrap_or_else(|error| panic!("tab add: {error}"));
         assert_eq!(
@@ -104,7 +104,7 @@ fn breaks_are_read_added_and_removed() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::wire("pagebreak").prop("type", "column"),
+                NewNode::wire("pagebreak").prop(litchi_ops::Key::wire("type"), "column"),
             )
             .unwrap_or_else(|error| panic!("break add: {error}"));
         let path = added.path.to_string();
@@ -231,15 +231,15 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
     // and tables of contents.
     let start = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Intro"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Intro"))
         .unwrap()
         .file;
     let file = start
         .add(
             "/body/p[1]",
             NewNode::wire("bookmark")
-                .prop("name", "Start")
-                .prop("text", "here"),
+                .prop(litchi_ops::Key::wire("name"), "Start")
+                .prop(litchi_ops::Key::wire("text"), "here"),
         )
         .unwrap();
     assert_eq!(file.path.to_string(), "/bookmark[1]");
@@ -248,8 +248,8 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         .add(
             "/body",
             NewNode::wire("bookmark")
-                .prop("name", "Body")
-                .prop("text", "x"),
+                .prop(litchi_ops::Key::wire("name"), "Body")
+                .prop(litchi_ops::Key::wire("text"), "x"),
         )
         .unwrap()
         .file
@@ -259,16 +259,16 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         .add(
             "/body/p[1]",
             NewNode::wire("field")
-                .prop("fieldType", "mergefield")
-                .prop("name", "Customer"),
+                .prop(litchi_ops::Key::wire("fieldType"), "mergefield")
+                .prop(litchi_ops::Key::wire("name"), "Customer"),
         )
         .unwrap()
         .file
         .add(
             "/body",
             NewNode::wire("toc")
-                .prop("levels", "1-2")
-                .prop("title", "Contents"),
+                .prop(litchi_ops::Key::wire("levels"), "1-2")
+                .prop(litchi_ops::Key::wire("title"), "Contents"),
         )
         .unwrap()
         .file;
@@ -304,15 +304,15 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
 
         // set: rename, instruction, result, TOC switches.
         let set = file
-            .set("/bookmark[1]", props! { "name" => "Renamed" })
+            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })
             .unwrap()
-            .set("/field[1]", props! { "instruction" => "NUMPAGES" })
+            .set("/field[1]", props! { litchi_ops::Key::wire("instruction") => "NUMPAGES" })
             .unwrap()
-            .set("/field[2]", props! { "text" => "Ann" })
+            .set("/field[2]", props! { litchi_ops::Key::wire("text") => "Ann" })
             .unwrap()
             .set(
                 "/toc[1]",
-                props! { "levels" => "1-4", "hyperlinks" => false, "pageNumbers" => false },
+                props! { litchi_ops::Key::wire("levels") => "1-4", litchi_ops::Key::wire("hyperlinks") => false, litchi_ops::Key::wire("pageNumbers") => false },
             )
             .unwrap();
         let set = reopen(&set, eager);
@@ -336,12 +336,12 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         );
         // A duplicate name is refused; an equal name is an exact no-op.
         let error = set
-            .set("/bookmark[1]", props! { "name" => "Body" })
+            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Body" })
             .unwrap_err();
         assert_eq!(error.code(), litchi_ops::Code::DuplicateName);
         let bytes = set.to_bytes().unwrap();
         let same = set
-            .set("/bookmark[1]", props! { "name" => "Renamed" })
+            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Renamed" })
             .unwrap();
         assert_eq!(same.to_bytes().unwrap(), bytes);
 
@@ -364,16 +364,16 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
     // Fields.sh's footer page numbers, REF \h and IF fields.
     let file = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Body"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Body"))
         .unwrap()
         .file
-        .add("/", NewNode::wire("footer").prop("text", "Page "))
+        .add("/", NewNode::wire("footer").prop(litchi_ops::Key::wire("text"), "Page "))
         .unwrap()
         .file;
     let added = file
         .add(
             "/footer[1]/p[1]",
-            NewNode::wire("field").prop("fieldType", "page"),
+            NewNode::wire("field").prop(litchi_ops::Key::wire("fieldType"), "page"),
         )
         .unwrap();
     // The result run, as OfficeCLI returns it.
@@ -383,19 +383,19 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
         .add(
             "/body",
             NewNode::wire("field")
-                .prop("fieldType", "ref")
-                .prop("bookmarkName", "Intro")
-                .prop("hyperlink", true),
+                .prop(litchi_ops::Key::wire("fieldType"), "ref")
+                .prop(litchi_ops::Key::wire("bookmarkName"), "Intro")
+                .prop(litchi_ops::Key::wire("hyperlink"), true),
         )
         .unwrap()
         .file
         .add(
             "/body",
             NewNode::wire("field")
-                .prop("fieldType", "if")
-                .prop("expression", "1 = 1")
-                .prop("trueText", "Yes")
-                .prop("falseText", "No"),
+                .prop(litchi_ops::Key::wire("fieldType"), "if")
+                .prop(litchi_ops::Key::wire("expression"), "1 = 1")
+                .prop(litchi_ops::Key::wire("trueText"), "Yes")
+                .prop(litchi_ops::Key::wire("falseText"), "No"),
         )
         .unwrap()
         .file;

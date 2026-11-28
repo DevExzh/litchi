@@ -38,7 +38,7 @@ pub(crate) fn props(value: Option<&Bound<'_, PyAny>>) -> PyResult<Props<'static>
             };
             let key = key.to_cow()?.into_owned();
             let value = prop_value(&key, &value)?;
-            props.push(key, value);
+            props.push(litchi::Key::wire(key), value);
         }
         return Ok(props);
     }
@@ -55,7 +55,7 @@ pub(crate) fn props(value: Option<&Bound<'_, PyAny>>) -> PyResult<Props<'static>
             };
             entries.push(entry.to_cow()?.into_owned());
         }
-        return Props::from_props(&entries)
+        return Props::from_props(litchi::props::wire_entries(&entries))
             .map(Props::into_owned)
             .map_err(|error| Failure::read(&error).into());
     }

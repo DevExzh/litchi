@@ -42,14 +42,14 @@ fn text(file: &File, position: usize) -> String {
 }
 
 fn slide(layout: &'static str) -> NewNode<'static> {
-    NewNode::wire("slide").prop("layout", layout)
+    NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), layout)
 }
 
 fn add_item(layout: &'static str) -> BatchItem<'static> {
     let mut item = BatchItem::new("add");
     item.parent = Some("/".into());
     item.kind = Some("slide".into());
-    item.props = Some(Props::new().with("layout", layout));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("layout"), layout));
     item
 }
 
@@ -99,8 +99,8 @@ fn source_add_resolves_exact_layout_and_all_slide_placements() {
         .add(
             "/slide[1]",
             NewNode::wire("shape")
-                .prop("width", "1in")
-                .prop("height", "1in"),
+                .prop(litchi_ops::Key::wire("width"), "1in")
+                .prop(litchi_ops::Key::wire("height"), "1in"),
         )
         .expect("source shape insertion uses the native source transaction");
     assert_eq!(shape.path.to_string(), "/slide[1]/shape[2]");
@@ -147,7 +147,7 @@ fn source_add_composes_with_edit_and_replays_inverse() {
             assert_eq!(path.to_string(), "/slide[1]");
             edit.set(
                 "/slide[2]/shape[1]",
-                litchi_ops::props! { "text" => "edited after insertion" },
+                litchi_ops::props! { litchi_ops::Key::wire("text") => "edited after insertion" },
             )?;
             Ok(())
         })
@@ -301,7 +301,7 @@ fn slide_creation_properties_round_trip_and_replay_for_both_owners() {
         let name = "Roadmap & Q4\nDraft";
         let commit = source
             .edit(|edit| {
-                edit.add("/", slide("Blank").prop("NaMe", name).prop("HIDDEN", true))?;
+                edit.add("/", slide("Blank").prop(litchi_ops::Key::wire("NaMe"), name).prop(litchi_ops::Key::wire("HIDDEN"), true))?;
                 Ok(())
             })
             .unwrap();
@@ -339,7 +339,7 @@ fn slide_creation_properties_round_trip_and_replay_for_both_owners() {
                     .capabilities()
                     .element(litchi_ops::ElementKind::Slide)
                     .unwrap()
-                    .property(key)
+                    .property(litchi_ops::Key::wire(key))
                     .unwrap()
                     .add()
             );
@@ -348,8 +348,8 @@ fn slide_creation_properties_round_trip_and_replay_for_both_owners() {
             .add(
                 "/",
                 slide("Blank")
-                    .prop("name", litchi_ops::PropValue::Null)
-                    .prop("hidden", false),
+                    .prop(litchi_ops::Key::wire("name"), litchi_ops::PropValue::Null)
+                    .prop(litchi_ops::Key::wire("hidden"), false),
             )
             .unwrap();
         assert_eq!(
@@ -371,20 +371,20 @@ fn slide_creation_properties_fail_atomically_before_publication() {
         let before = source.to_bytes().unwrap();
         for (node, code) in [
             (
-                slide("Blank").prop("name", "Draft").prop("hidden", "maybe"),
+                slide("Blank").prop(litchi_ops::Key::wire("name"), "Draft").prop(litchi_ops::Key::wire("hidden"), "maybe"),
                 Code::InvalidValue,
             ),
-            (slide("Blank").prop("name", "bad\u{1}"), Code::InvalidValue),
+            (slide("Blank").prop(litchi_ops::Key::wire("name"), "bad\u{1}"), Code::InvalidValue),
             (
-                slide("Blank").prop("name", "A").prop("NAME", "B"),
+                slide("Blank").prop(litchi_ops::Key::wire("name"), "A").prop(litchi_ops::Key::wire("NAME"), "B"),
                 Code::InvalidArgument,
             ),
             (
-                slide("Blank").prop("hidden", true).prop("HIDDEN", false),
+                slide("Blank").prop(litchi_ops::Key::wire("hidden"), true).prop(litchi_ops::Key::wire("HIDDEN"), false),
                 Code::InvalidArgument,
             ),
             (
-                NewNode::wire("slide").prop("name", "Missing layout"),
+                NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "Missing layout"),
                 Code::MissingProperty,
             ),
         ] {
@@ -402,7 +402,7 @@ fn slide_creation_properties_fail_atomically_before_publication() {
                 |edit| {
                     edit.add(
                         "/",
-                        slide("Blank").prop("name", "Draft").prop("hidden", true),
+                        slide("Blank").prop(litchi_ops::Key::wire("name"), "Draft").prop(litchi_ops::Key::wire("hidden"), true),
                     )
                 },
             )
@@ -422,12 +422,12 @@ fn batches_preserve_creation_properties_and_isolate_invalid_items() {
             let mut valid = add_item("Blank");
             valid.props = Some(
                 Props::new()
-                    .with("layout", "Blank")
-                    .with("name", "Batch Draft")
-                    .with("hidden", true),
+                    .with(litchi_ops::Key::wire("layout"), "Blank")
+                    .with(litchi_ops::Key::wire("name"), "Batch Draft")
+                    .with(litchi_ops::Key::wire("hidden"), true),
             );
             let mut invalid = add_item("Blank");
-            invalid.props = Some(Props::new().with("layout", "Blank").with("hidden", "maybe"));
+            invalid.props = Some(Props::new().with(litchi_ops::Key::wire("layout"), "Blank").with(litchi_ops::Key::wire("hidden"), "maybe"));
             [valid, invalid]
         };
         assert!(source.batch(items(), BatchMode::Atomic).is_err());

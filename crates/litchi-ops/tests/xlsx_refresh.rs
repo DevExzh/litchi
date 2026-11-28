@@ -21,18 +21,18 @@ fn sheet_xml(file: &litchi_ops::File) -> String {
 fn stale_caches_are_reported_then_written_once() {
     let file = litchi_ops::create(FileFormat::Xlsx)
         .unwrap()
-        .set("/Sheet1/A1", props! { "value" => 20 })
+        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => 20 })
         .unwrap()
-        .set("/Sheet1/A2", props! { "formula" => "A1*2" })
+        .set("/Sheet1/A2", props! { litchi_ops::Key::wire("formula") => "A1*2" })
         .unwrap()
         .set(
             "/Sheet1/A3",
-            props! { "formula" => "IF(A1>10,\"big\",\"small\")" },
+            props! { litchi_ops::Key::wire("formula") => "IF(A1>10,\"big\",\"small\")" },
         )
         .unwrap()
-        .set("/Sheet1/A4", props! { "formula" => "A1>5" })
+        .set("/Sheet1/A4", props! { litchi_ops::Key::wire("formula") => "A1>5" })
         .unwrap()
-        .set("/Sheet1/A5", props! { "formula" => "1/0" })
+        .set("/Sheet1/A5", props! { litchi_ops::Key::wire("formula") => "1/0" })
         .unwrap();
     let report = file.refresh(&Options::new()).unwrap();
     assert!(report.patch().is_noop());
@@ -88,11 +88,11 @@ fn legacy_and_binary_workbooks_write_caches_back() {
     for format in [FileFormat::Xlsb, FileFormat::Xls] {
         let file = litchi_ops::create(format)
             .unwrap()
-            .set("/Sheet1/A1", props! { "value" => 20 })
+            .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => 20 })
             .unwrap()
-            .set("/Sheet1/A2", props! { "formula" => "A1*2" })
+            .set("/Sheet1/A2", props! { litchi_ops::Key::wire("formula") => "A1*2" })
             .unwrap()
-            .set("/Sheet1/A3", props! { "formula" => "A1+1" })
+            .set("/Sheet1/A3", props! { litchi_ops::Key::wire("formula") => "A1+1" })
             .unwrap();
         let report = file.refresh(&Options::new()).unwrap();
         assert!(report.patch().is_noop(), "{format:?}");

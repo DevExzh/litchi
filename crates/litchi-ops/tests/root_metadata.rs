@@ -25,12 +25,12 @@ fn root_value(file: &File, key: &str) -> Option<String> {
 
 fn core() -> Props<'static> {
     Props::new()
-        .with("title", "Q3 Field Report")
-        .with("author", "Jane Author")
-        .with("subject", "Finance")
-        .with("keywords", "report,q3")
-        .with("description", "Quarterly field summary.")
-        .with("lastModifiedBy", "Editorial")
+        .with(litchi_ops::Key::wire("title"), "Q3 Field Report")
+        .with(litchi_ops::Key::wire("author"), "Jane Author")
+        .with(litchi_ops::Key::wire("subject"), "Finance")
+        .with(litchi_ops::Key::wire("keywords"), "report,q3")
+        .with(litchi_ops::Key::wire("description"), "Quarterly field summary.")
+        .with(litchi_ops::Key::wire("lastModifiedBy"), "Editorial")
 }
 
 #[test]
@@ -69,11 +69,11 @@ fn a_root_set_is_the_metadata_set() {
         }
         // `null` removes, and an equal value is a no-op.
         let cleared = root
-            .set("/", props! { "title" => PropValue::Null })
+            .set("/", props! { litchi_ops::Key::wire("title") => PropValue::Null })
             .unwrap();
         assert_eq!(metadata(&cleared).title, None, "{format:?}");
         let again = root
-            .set("/", props! { "title" => "Q3 Field Report" })
+            .set("/", props! { litchi_ops::Key::wire("title") => "Q3 Field Report" })
             .unwrap();
         assert_eq!(
             again.to_bytes().unwrap(),
@@ -88,18 +88,18 @@ fn the_root_refuses_other_keys_by_name() {
     for format in FORMATS {
         let file = create(format).expect("create");
         let error = file
-            .set("/", props! { "title" => "T", "calc.mode" => "manual" })
+            .set("/", props! { litchi_ops::Key::wire("title") => "T", litchi_ops::Key::wire("calc.mode") => "manual" })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
         assert_eq!(error.property(), Some("calc.mode"), "{format:?}");
         let error = file
-            .set("/", props! { "title" => "a", "TITLE" => "b" })
+            .set("/", props! { litchi_ops::Key::wire("title") => "a", litchi_ops::Key::wire("TITLE") => "b" })
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{format:?}");
     }
     // No OOXML part stores `contentType`.
     let docx = create(FileFormat::Docx).expect("create");
-    let error = docx.set("/", props! { "contentType" => "x" }).unwrap_err();
+    let error = docx.set("/", props! { litchi_ops::Key::wire("contentType") => "x" }).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property(), Some("content_type"));
     // Every OOXML format writes application properties on the root too.
@@ -108,7 +108,7 @@ fn the_root_refuses_other_keys_by_name() {
             .unwrap()
             .set(
                 "/",
-                props! { "extended.company" => "Acme Corp", "extended.manager" => "Dana" },
+                props! { litchi_ops::Key::wire("extended.company") => "Acme Corp", litchi_ops::Key::wire("extended.manager") => "Dana" },
             )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
         if format == FileFormat::Docx {
@@ -138,9 +138,9 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
         item.path = Some("/".into());
         item.props = Some(
             Props::new()
-                .with("author", "Jane")
-                .with("theme.color.dk1", "1A1A1A")
-                .with("title", "T"),
+                .with(litchi_ops::Key::wire("author"), "Jane")
+                .with(litchi_ops::Key::wire("theme.color.dk1"), "1A1A1A")
+                .with(litchi_ops::Key::wire("title"), "T"),
         );
         let commit = file
             .apply_with(&item, &warn)
@@ -164,8 +164,8 @@ fn transactions_replay_and_invert_root_sets() {
         let file = create(format).expect("create");
         let commit = file
             .edit(|edit| {
-                edit.set("/", props! { "title" => "In a transaction" })?;
-                edit.set("/metadata", props! { "author" => "Ada" })?;
+                edit.set("/", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
+                edit.set("/metadata", props! { litchi_ops::Key::wire("author") => "Ada" })?;
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
@@ -180,7 +180,7 @@ fn transactions_replay_and_invert_root_sets() {
         // An equal value is a no-op transaction.
         let same = after
             .edit(|edit| {
-                edit.set("/", props! { "title" => "In a transaction" })?;
+                edit.set("/", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
                 Ok(())
             })
             .expect("no-op");
@@ -198,11 +198,11 @@ fn the_root_claims_set_for_its_document_property_keys() {
             .expect("root element");
         assert!(root.operations().set, "{format:?}");
         for key in ["title", "author", "subject", "lastModifiedBy", "created"] {
-            let property = root.property(key).expect(key);
+            let property = root.property(litchi_ops::Key::wire(key)).expect(key);
             assert!(property.get() && property.set(), "{format:?} {key}");
         }
         // Derived counts are read only.
-        if let Some(property) = root.property("extended.pages") {
+        if let Some(property) = root.property(litchi_ops::Key::wire("extended.pages")) {
             assert!(!property.set(), "{format:?}");
         }
     }
@@ -216,16 +216,16 @@ fn the_root_claims_set_for_its_document_property_keys() {
 fn docx_root_writes_application_and_custom_properties() {
     let file = create(FileFormat::Docx).expect("create");
     let file = file
-        .set("/", props! { "title" => "Q3 Field Report" })
+        .set("/", props! { litchi_ops::Key::wire("title") => "Q3 Field Report" })
         .expect("core");
     let before = file.to_bytes().expect("bytes");
     let after = file
         .set(
             "/",
             props! {
-                "extended.company" => "Acme Corp",
-                "extended.manager" => "Dana Lead",
-                "extended.template" => "Normal.dotm",
+                litchi_ops::Key::wire("extended.company") => "Acme Corp",
+                litchi_ops::Key::wire("extended.manager") => "Dana Lead",
+                litchi_ops::Key::wire("extended.template") => "Normal.dotm",
             },
         )
         .expect("extended");
@@ -249,7 +249,7 @@ fn docx_root_writes_application_and_custom_properties() {
     );
     // An equal value publishes nothing.
     let same = after
-        .set("/", props! { "extended.company" => "Acme Corp" })
+        .set("/", props! { litchi_ops::Key::wire("extended.company") => "Acme Corp" })
         .expect("same");
     assert_eq!(
         same.to_bytes().expect("bytes"),
@@ -260,7 +260,7 @@ fn docx_root_writes_application_and_custom_properties() {
         .edit(|edit| {
             edit.set(
                 "/",
-                props! { "custom.Reviewed" => true, "company" => "Acme" },
+                props! { litchi_ops::Key::wire("custom.Reviewed") => true, litchi_ops::Key::wire("company") => "Acme" },
             )?;
             Ok(())
         })

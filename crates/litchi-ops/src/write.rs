@@ -498,7 +498,7 @@ impl File {
     /// let file = file
     ///     .add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "draft one, draft two"))?
     ///     .file;
-    /// let file = file.set("/", props! { "find" => "draft", "replace" => "final" })?;
+    /// let file = file.set("/", litchi_ops::wire_props! { "find" => "draft", "replace" => "final" })?;
     /// let text = file.get("/body/p[1]")?.view().text()?.unwrap_or_default().into_owned();
     /// assert_eq!(text, "final one, final two");
     /// # }

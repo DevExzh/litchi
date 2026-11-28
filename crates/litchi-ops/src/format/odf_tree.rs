@@ -967,14 +967,14 @@ mod tests {
                 .add(
                     "/",
                     NewNode::wire("query")
-                        .prop("name", format!("q{index}").as_str())
-                        .prop("command", format!("SELECT {index}").as_str()),
+                        .prop(crate::Key::wire("name"), format!("q{index}").as_str())
+                        .prop(crate::Key::wire("command"), format!("SELECT {index}").as_str()),
                 )
                 .expect("add query")
                 .file;
         }
         let file = file
-            .set("/query[2]", props! { "command" => "SELECT 20" })
+            .set("/query[2]", props! { crate::Key::wire("command") => "SELECT 20" })
             .expect("set");
         assert!(tree(&file).0.tree.get().is_none(), "set built the tree");
         let lazy = format!("{:?}", tree(&file).tree());

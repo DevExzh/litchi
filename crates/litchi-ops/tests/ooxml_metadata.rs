@@ -30,14 +30,14 @@ fn root_sets_write_core_and_app_properties_and_survive_reopen() {
             .set(
                 "/metadata",
                 props! {
-                    "title" => "Quarterly",
-                    "Author" => "Ada",
-                    "keywords" => "plan, review",
-                    "category" => "Finance",
-                    "lastModifiedBy" => "Lin",
-                    "revisionNumber" => "3",
-                    "extended.company" => "Litchi",
-                    "extended.manager" => "Grace",
+                    litchi_ops::Key::wire("title") => "Quarterly",
+                    litchi_ops::Key::wire("Author") => "Ada",
+                    litchi_ops::Key::wire("keywords") => "plan, review",
+                    litchi_ops::Key::wire("category") => "Finance",
+                    litchi_ops::Key::wire("lastModifiedBy") => "Lin",
+                    litchi_ops::Key::wire("revisionNumber") => "3",
+                    litchi_ops::Key::wire("extended.company") => "Litchi",
+                    litchi_ops::Key::wire("extended.manager") => "Grace",
                 },
             )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
@@ -69,7 +69,7 @@ fn root_sets_write_core_and_app_properties_and_survive_reopen() {
         }
 
         let cleared = edited
-            .set("/metadata", props! { "title" => PropValue::Null })
+            .set("/metadata", props! { litchi_ops::Key::wire("title") => PropValue::Null })
             .expect("clear title");
         assert_eq!(metadata(&cleared).title, None);
         assert_eq!(metadata(&cleared).author.as_deref(), Some("Ada"));
@@ -81,13 +81,13 @@ fn unknown_and_duplicate_root_keys_are_typed_refusals() {
     for format in FORMATS {
         let file = create(format).expect("create");
         let error = file
-            .set("/metadata", props! { "titel" => "x" })
+            .set("/metadata", props! { litchi_ops::Key::wire("titel") => "x" })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
         let error = file
             .set(
                 "/metadata",
-                props! { "company" => "a", "extended.company" => "b" },
+                props! { litchi_ops::Key::wire("company") => "a", litchi_ops::Key::wire("extended.company") => "b" },
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{format:?}");
@@ -99,11 +99,11 @@ fn equal_values_keep_the_snapshot() {
     for format in FORMATS {
         let file = create(format).expect("create");
         let titled = file
-            .set("/metadata", props! { "title" => "Same" })
+            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Same" })
             .expect("set");
         let bytes = titled.to_bytes().expect("bytes");
         let again = titled
-            .set("/metadata", props! { "title" => "Same" })
+            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Same" })
             .expect("no-op");
         assert_eq!(again.to_bytes().expect("bytes"), bytes, "{format:?}");
     }
@@ -115,7 +115,7 @@ fn transactions_replay_and_invert_metadata_sets() {
         let file = create(format).expect("create");
         let commit = file
             .edit(|edit| {
-                edit.set("/metadata", props! { "title" => "In a transaction" })?;
+                edit.set("/metadata", props! { litchi_ops::Key::wire("title") => "In a transaction" })?;
                 Ok(())
             })
             .expect("transaction");
@@ -178,7 +178,7 @@ fn capabilities_name_the_set_only_metadata_path_and_the_root_reads() {
             .expect("root element");
         for key in ["title", "author", "category", "extended.company"] {
             let property = root
-                .property(key)
+                .property(litchi_ops::Key::wire(key))
                 .unwrap_or_else(|| panic!("{format:?} {key}"));
             // XLSX and PPTX also set them on the root, as OfficeCLI spells
             // it; XLSB writes them through `/metadata` only.
@@ -199,9 +199,9 @@ fn custom_properties_and_timestamps_are_set_and_removed() {
             .set(
                 "/metadata",
                 props! {
-                    "custom.Reviewed" => true,
-                    "custom.Owner" => "Ada",
-                    "created" => "2024-01-02T03:04:05Z",
+                    litchi_ops::Key::wire("custom.Reviewed") => true,
+                    litchi_ops::Key::wire("custom.Owner") => "Ada",
+                    litchi_ops::Key::wire("created") => "2024-01-02T03:04:05Z",
                 },
             )
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
@@ -217,12 +217,12 @@ fn custom_properties_and_timestamps_are_set_and_removed() {
         let removed = reopened
             .set(
                 "/metadata",
-                props! { "custom.Owner" => PropValue::Null, "created" => PropValue::Null },
+                props! { litchi_ops::Key::wire("custom.Owner") => PropValue::Null, litchi_ops::Key::wire("created") => PropValue::Null },
             )
             .expect("remove");
         assert!(metadata(&removed).created.is_none());
         let error = file
-            .set("/metadata", props! { "contentType" => "x" })
+            .set("/metadata", props! { litchi_ops::Key::wire("contentType") => "x" })
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{format:?}");
         assert_eq!(error.property(), Some("content_type"));

@@ -393,7 +393,7 @@ mod tests {
     fn fixture() -> (Docx, Vec<Item>) {
         let file = crate::create(litchi_core::FileFormat::Docx)
             .unwrap()
-            .add("/body", NewNode::wire("paragraph").prop("text", "one"))
+            .add("/body", NewNode::wire("paragraph").prop(crate::Key::wire("text"), "one"))
             .unwrap()
             .file;
         let File::Docx(base) = file else {
@@ -405,7 +405,7 @@ mod tests {
                 plan: base
                     .formatting_plan(
                         &"/body/p[1]/r[1]".into_target().unwrap(),
-                        &Props::new().with("bold", index % 2 == 0),
+                        &Props::new().with(crate::Key::wire("bold"), index % 2 == 0),
                     )
                     .unwrap()
                     .unwrap(),

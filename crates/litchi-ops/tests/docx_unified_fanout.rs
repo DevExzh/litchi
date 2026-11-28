@@ -44,7 +44,7 @@ fn ten_thousand_paragraph_fanout_is_one_write_on_both_owners() {
         }
         .expect("open the fixture");
         let changed = file
-            .set("/body > p", props! { "text" => "Same\ttext" })
+            .set("/body > p", props! { litchi_ops::Key::wire("text") => "Same\ttext" })
             .unwrap_or_else(|error| panic!("10k fanout (eager: {eager}): {error}"));
         let reopened =
             litchi_ops::open_bytes(changed.to_bytes().expect("publish")).expect("reopen");

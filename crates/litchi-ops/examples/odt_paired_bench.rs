@@ -219,7 +219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 black_box(
                     file.set(
                         path.as_str(),
-                        props! { "text" => "Replaced paragraph text" },
+                        props! { litchi_ops::Key::wire("text") => "Replaced paragraph text" },
                     )
                     .expect("set"),
                 );
@@ -257,7 +257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let commit = file
                         .edit(|tx| {
                             for path in &paths[..count] {
-                                tx.set(path.as_str(), props! { "bold" => true })?;
+                                tx.set(path.as_str(), props! { litchi_ops::Key::wire("bold") => true })?;
                             }
                             Ok(())
                         })
@@ -280,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let unified_bytes = file
             .edit(|tx| {
                 for path in &paths {
-                    tx.set(path.as_str(), props! { "bold" => true })?;
+                    tx.set(path.as_str(), props! { litchi_ops::Key::wire("bold") => true })?;
                 }
                 Ok(())
             })?

@@ -161,7 +161,7 @@ mod odt {
         }
         // A new title is written into the title field, once.
         let retitled = file
-            .set("/metadata", props! { "title" => "Rapport" })
+            .set("/metadata", props! { litchi_ops::Key::wire("title") => "Rapport" })
             .unwrap();
         let commit = retitled.refresh(&clock()).unwrap();
         assert_eq!(commit.value().refreshed(), 1);
@@ -217,14 +217,14 @@ mod odp {
                 .add(
                     slide,
                     NewNode::wire("shape")
-                        .prop("text", "FIELDS")
-                        .prop("width", "10cm")
-                        .prop("height", "2cm"),
+                        .prop(litchi_ops::Key::wire("text"), "FIELDS")
+                        .prop(litchi_ops::Key::wire("width"), "10cm")
+                        .prop(litchi_ops::Key::wire("height"), "2cm"),
                 )
                 .unwrap()
                 .file;
         }
-        let file = file.set("/metadata", props! { "title" => "Deck" }).unwrap();
+        let file = file.set("/metadata", props! { litchi_ops::Key::wire("title") => "Deck" }).unwrap();
         let bytes = patch_content(
             &file.to_bytes().unwrap(),
             "FIELDS",

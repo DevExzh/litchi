@@ -107,8 +107,8 @@ fn find(file: &File, path: &str, props: Props<'_>) -> (File, Option<usize>) {
 
 fn replace(find_text: &str, replace_text: &str) -> Props<'static> {
     Props::new()
-        .with("find", find_text.to_owned())
-        .with("replace", replace_text.to_owned())
+        .with(litchi_ops::Key::wire("find"), find_text.to_owned())
+        .with(litchi_ops::Key::wire("replace"), replace_text.to_owned())
 }
 
 /// Field markers and instructions, in order.
@@ -295,7 +295,7 @@ fn format_properties_apply_in_every_story() {
         let (after, matched) = find(
             &file,
             "/",
-            Props::new().with("find", "draft").with("bold", true),
+            Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("bold"), true),
         );
         assert_eq!(matched, Some(5));
         let header = member(&after, "word/header1.xml");
@@ -310,7 +310,7 @@ fn format_properties_apply_in_every_story() {
         // Values are admitted before anything is read.
         let mut item = BatchItem::new("set");
         item.path = Some("/".into());
-        item.props = Some(Props::new().with("find", "absent").with("bold", "maybe"));
+        item.props = Some(Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("bold"), "maybe"));
         assert!(file.apply(&item).is_err());
     }
 }

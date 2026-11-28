@@ -45,7 +45,7 @@ impl Applied {
     /// let file = file.set("/Sheet1/A1", litchi_ops::props! { litchi_ops::keys::VALUE => "draft one, draft two" })?;
     /// let mut item = BatchItem::new("set");
     /// item.path = Some("/Sheet1".into());
-    /// item.props = Some(Props::new().with("find", "draft").with("replace", "final"));
+    /// item.props = Some(Props::from_wire([("find", "draft"), ("replace", "final")]));
     /// let commit = file.apply(&item)?;
     /// assert_eq!(commit.value().matched(), Some(2));
     /// # }
@@ -180,7 +180,7 @@ impl File {
     /// let file = create(FileFormat::Xlsx)?;
     /// let mut item = BatchItem::new("set");
     /// item.path = Some("/Sheet1/A1".into());
-    /// item.props = Some(Props::new().with("value", "Total").with("sparkle", true));
+    /// item.props = Some(Props::new().with(litchi_ops::keys::VALUE, "Total").with(litchi_ops::Key::wire("sparkle"), true));
     /// // The library default refuses the whole command.
     /// assert_eq!(file.apply(&item).unwrap_err().code(), Code::UnsupportedProperty);
     /// // OfficeCLI's behaviour applies the value and reports the rest.

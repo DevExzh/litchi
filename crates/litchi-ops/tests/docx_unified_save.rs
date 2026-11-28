@@ -223,7 +223,7 @@ fn prepared_relative_path_retains_absolute_origin_through_an_edit() {
         let original =
             litchi_ops::open_prepared_with(detection, &options).expect("adopt prepared path");
         let edited = original
-            .set("/body/p[1]", props! { "text" => "Prepared edit" })
+            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Prepared edit" })
             .expect("edit prepared source");
         let saved = edited.save().expect("save to prepared origin");
         assert_eq!(saved.path, origin);
@@ -243,13 +243,13 @@ fn set_and_structural_edits_publish_from_both_owners_without_mutating_clones() {
         let original = open_bytes_owner(bytes.clone(), eager);
         let clone = original.clone();
         let edited = original
-            .set("/body/p[1]", props! { "text" => "Changed" })
+            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Changed" })
             .unwrap_or_else(|error| panic!("{owner} set: {error}"));
         let added = edited
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Added")
+                    .prop(litchi_ops::Key::wire("text"), "Added")
                     .at(Placement::End),
             )
             .unwrap_or_else(|error| panic!("{owner} add: {error}"))
@@ -501,7 +501,7 @@ fn signed_noop_preserves_signature_and_explicit_unsign_publishes_unsigned_docx()
                 .is_signed()
         );
         let edited = unsigned
-            .set("/body/p[1]", props! { "text" => "Explicitly unsigned" })
+            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "Explicitly unsigned" })
             .unwrap_or_else(|error| panic!("{owner} explicit unsign edit: {error}"));
         let output = directory.path().join(format!("{owner}-unsigned.docx"));
         edited

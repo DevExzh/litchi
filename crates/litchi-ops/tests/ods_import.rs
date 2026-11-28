@@ -81,7 +81,7 @@ fn imports_native_values_in_one_commit() {
 fn origins_empty_fields_noops_and_refusals() {
     let file = litchi_ops::create(FileFormat::Ods)
         .unwrap()
-        .set("/Sheet1/A1", props! { "value" => "old" })
+        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "old" })
         .unwrap();
     // An origin cell offsets the rectangle; an empty field clears a cell.
     let commit = file

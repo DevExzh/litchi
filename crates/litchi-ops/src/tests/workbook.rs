@@ -740,7 +740,7 @@ mod ods {
         assert_eq!(opened.format(), Some(litchi_core::FileFormat::Ods));
         assert_eq!(opened.text().unwrap(), "value");
         let edited = opened
-            .set("/Sheet1/A1", crate::props! { "value" => 1 })
+            .set("/Sheet1/A1", crate::props! { crate::Key::wire("value") => 1 })
             .unwrap();
         let published = edited.to_bytes().unwrap();
         assert!(published.starts_with(b"<?xml"));

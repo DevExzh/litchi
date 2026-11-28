@@ -63,16 +63,16 @@ fn notes_add_get_set_remove() {
         .add(
             "/Sheet1",
             NewNode::wire("comment")
-                .prop("ref", "B2")
-                .prop("text", "Check")
-                .prop("author", "Ann"),
+                .prop(litchi_ops::Key::wire("ref"), "B2")
+                .prop(litchi_ops::Key::wire("text"), "Check")
+                .prop(litchi_ops::Key::wire("author"), "Ann"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/comment[1]");
     assert_eq!(stream(&file), before);
     let added = added
         .file
-        .add("/Sheet1/A1", NewNode::wire("note").prop("text", "First"))
+        .add("/Sheet1/A1", NewNode::wire("note").prop(litchi_ops::Key::wire("text"), "First"))
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/comment[1]");
     for eager in [false, true] {
@@ -97,7 +97,7 @@ fn notes_add_get_set_remove() {
         let edited = file
             .set(
                 "/Sheet1/comment[2]",
-                props! { "text" => "Done", "ref" => "C3" },
+                props! { litchi_ops::Key::wire("text") => "Done", litchi_ops::Key::wire("ref") => "C3" },
             )
             .unwrap();
         assert_eq!(
@@ -118,12 +118,12 @@ fn notes_add_get_set_remove() {
     }
     let duplicate_target = added
         .file
-        .set("/Sheet1/comment[2]", props! { "ref" => "A1" })
+        .set("/Sheet1/comment[2]", props! { litchi_ops::Key::wire("ref") => "A1" })
         .unwrap_err();
     assert_eq!(duplicate_target.code(), Code::InvalidValue);
     let error = added
         .file
-        .add("/Sheet1", NewNode::wire("comment").prop("ref", "B2"))
+        .add("/Sheet1", NewNode::wire("comment").prop(litchi_ops::Key::wire("ref"), "B2"))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
@@ -134,8 +134,8 @@ fn hyperlinks_as_elements() {
         .add(
             "/Sheet1/A9",
             NewNode::wire("hyperlink")
-                .prop("url", "https://example.com/")
-                .prop("tooltip", "Open"),
+                .prop(litchi_ops::Key::wire("url"), "https://example.com/")
+                .prop(litchi_ops::Key::wire("tooltip"), "Open"),
         )
         .unwrap();
     assert_eq!(file.path.to_string(), "/sheet[1]/hyperlink[1]");
@@ -159,9 +159,9 @@ fn hyperlinks_as_elements() {
         .add(
             "/Sheet1",
             NewNode::wire("hyperlink")
-                .prop("ref", "B2")
-                .prop("location", "Sheet1!A1")
-                .prop("display", "Top"),
+                .prop(litchi_ops::Key::wire("ref"), "B2")
+                .prop(litchi_ops::Key::wire("location"), "Sheet1!A1")
+                .prop(litchi_ops::Key::wire("display"), "Top"),
         )
         .unwrap()
         .file;
@@ -170,7 +170,7 @@ fn hyperlinks_as_elements() {
         Some("Sheet1!A1")
     );
     let file = file
-        .set("/Sheet1/hyperlink[2]", props! { "display" => "Home" })
+        .set("/Sheet1/hyperlink[2]", props! { litchi_ops::Key::wire("display") => "Home" })
         .unwrap();
     assert_eq!(
         prop(&file, "/Sheet1/hyperlink[2]", "display").as_deref(),
@@ -181,8 +181,8 @@ fn hyperlinks_as_elements() {
         .add(
             "/Sheet1",
             NewNode::wire("hyperlink")
-                .prop("ref", "A9")
-                .prop("url", "https://other.test/"),
+                .prop(litchi_ops::Key::wire("ref"), "A9")
+                .prop(litchi_ops::Key::wire("url"), "https://other.test/"),
         )
         .unwrap()
         .file;
@@ -199,8 +199,8 @@ fn hyperlinks_as_elements() {
         .add(
             "/Sheet1",
             NewNode::wire("hyperlink")
-                .prop("ref", "A1")
-                .prop("url", "javascript:alert(1)"),
+                .prop(litchi_ops::Key::wire("ref"), "A1")
+                .prop(litchi_ops::Key::wire("url"), "javascript:alert(1)"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
@@ -212,12 +212,12 @@ fn pictures_and_shapes() {
         .add(
             "/Sheet1",
             NewNode::wire("picture")
-                .prop("src", PNG)
-                .prop("x", 1)
-                .prop("y", 2)
-                .prop("width", 3)
-                .prop("height", 4)
-                .prop("alt", "Logo"),
+                .prop(litchi_ops::Key::wire("src"), PNG)
+                .prop(litchi_ops::Key::wire("x"), 1)
+                .prop(litchi_ops::Key::wire("y"), 2)
+                .prop(litchi_ops::Key::wire("width"), 3)
+                .prop(litchi_ops::Key::wire("height"), 4)
+                .prop(litchi_ops::Key::wire("alt"), "Logo"),
         )
         .unwrap();
     assert_eq!(file.path.to_string(), "/sheet[1]/picture[1]");
@@ -226,15 +226,15 @@ fn pictures_and_shapes() {
         .add(
             "/Sheet1",
             NewNode::wire("shape")
-                .prop("geometry", "roundRect")
-                .prop("x", 0)
-                .prop("y", 4)
-                .prop("width", 2)
-                .prop("height", 3)
-                .prop("fill", "4472C4")
-                .prop("line", "C00000:2")
-                .prop("text", "rect")
-                .prop("rotation", 30),
+                .prop(litchi_ops::Key::wire("geometry"), "roundRect")
+                .prop(litchi_ops::Key::wire("x"), 0)
+                .prop(litchi_ops::Key::wire("y"), 4)
+                .prop(litchi_ops::Key::wire("width"), 2)
+                .prop(litchi_ops::Key::wire("height"), 3)
+                .prop(litchi_ops::Key::wire("fill"), "4472C4")
+                .prop(litchi_ops::Key::wire("line"), "C00000:2")
+                .prop(litchi_ops::Key::wire("text"), "rect")
+                .prop(litchi_ops::Key::wire("rotation"), 30),
         )
         .unwrap()
         .file;
@@ -261,7 +261,7 @@ fn pictures_and_shapes() {
     let file = file
         .set(
             "/Sheet1/picture[1]",
-            props! { "x" => 5, "alt" => "Mark", "flip" => "h" },
+            props! { litchi_ops::Key::wire("x") => 5, litchi_ops::Key::wire("alt") => "Mark", litchi_ops::Key::wire("flip") => "h" },
         )
         .unwrap();
     assert_eq!(prop(&file, "/Sheet1/picture[1]", "x").as_deref(), Some("5"));
@@ -286,14 +286,14 @@ fn pictures_and_shapes() {
         let error = workbook()
             .add(
                 "/Sheet1",
-                NewNode::wire("shape").prop("text", "x").prop(key, value),
+                NewNode::wire("shape").prop(litchi_ops::Key::wire("text"), "x").prop(litchi_ops::Key::wire(key), value),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
     }
     // Drawings are anchored to cells.
     let error = workbook()
-        .add("/Sheet1", NewNode::wire("shape").prop("width", "2in"))
+        .add("/Sheet1", NewNode::wire("shape").prop(litchi_ops::Key::wire("width"), "2in"))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -361,9 +361,9 @@ fn conditional_formats_of_every_kind() {
     ];
     let mut file = workbook();
     for (index, rule) in rules.iter().enumerate() {
-        let mut node = NewNode::wire("conditionalformatting").prop("ref", "A2:A11");
+        let mut node = NewNode::wire("conditionalformatting").prop(litchi_ops::Key::wire("ref"), "A2:A11");
         for (key, value) in *rule {
-            node = node.prop(*key, *value);
+            node = node.prop(litchi_ops::Key::wire(*key), *value);
         }
         let added = file
             .add("/Sheet1", node)
@@ -375,7 +375,7 @@ fn conditional_formats_of_every_kind() {
         file = added.file;
     }
     let file = file
-        .add("/Sheet1", NewNode::wire("databar").prop("ref", "B2:B9"))
+        .add("/Sheet1", NewNode::wire("databar").prop(litchi_ops::Key::wire("ref"), "B2:B9"))
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -476,7 +476,7 @@ fn conditional_formats_of_every_kind() {
     let file = file
         .set(
             "/Sheet1/cf[1]",
-            props! { "value" => "40", "fill" => "00FF00", "ref" => "C1:C5" },
+            props! { litchi_ops::Key::wire("value") => "40", litchi_ops::Key::wire("fill") => "00FF00", litchi_ops::Key::wire("ref") => "C1:C5" },
         )
         .unwrap();
     assert_eq!(prop(&file, "/Sheet1/cf[1]", "value").as_deref(), Some("40"));
@@ -489,7 +489,7 @@ fn conditional_formats_of_every_kind() {
         Some("C1:C5")
     );
     let file = file
-        .set("/Sheet1/cf[2]", props! { "ref" => "D1:D3" })
+        .set("/Sheet1/cf[2]", props! { litchi_ops::Key::wire("ref") => "D1:D3" })
         .unwrap();
     assert_eq!(
         prop(&file, "/Sheet1/cf[2]", "ref").as_deref(),
@@ -501,8 +501,8 @@ fn conditional_formats_of_every_kind() {
         .add(
             "/Sheet1",
             NewNode::wire("cf")
-                .prop("type", "dataBar")
-                .prop("negativeColor", "FF0000"),
+                .prop(litchi_ops::Key::wire("type"), "dataBar")
+                .prop(litchi_ops::Key::wire("negativeColor"), "FF0000"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -511,9 +511,9 @@ fn conditional_formats_of_every_kind() {
         .add(
             "/Sheet1",
             NewNode::wire("cf")
-                .prop("type", "cellIs")
-                .prop("value", "1")
-                .prop("fill", "FFEB9C"),
+                .prop(litchi_ops::Key::wire("type"), "cellIs")
+                .prop(litchi_ops::Key::wire("value"), "1")
+                .prop(litchi_ops::Key::wire("fill"), "FFEB9C"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
@@ -525,35 +525,35 @@ fn validations_autofilter_and_breaks() {
         .add(
             "/Sheet1",
             NewNode::wire("validation")
-                .prop("type", "list")
-                .prop("ref", "A2:A20")
-                .prop("formula1", "Draft,Review"),
+                .prop(litchi_ops::Key::wire("type"), "list")
+                .prop(litchi_ops::Key::wire("ref"), "A2:A20")
+                .prop(litchi_ops::Key::wire("formula1"), "Draft,Review"),
         )
         .unwrap()
         .file
         .add(
             "/Sheet1",
             NewNode::wire("validation")
-                .prop("type", "whole")
-                .prop("ref", "B2:B50")
-                .prop("operator", "between")
-                .prop("formula1", "1")
-                .prop("formula2", "100")
-                .prop("errorStyle", "warn")
-                .prop("prompt", "1-100"),
+                .prop(litchi_ops::Key::wire("type"), "whole")
+                .prop(litchi_ops::Key::wire("ref"), "B2:B50")
+                .prop(litchi_ops::Key::wire("operator"), "between")
+                .prop(litchi_ops::Key::wire("formula1"), "1")
+                .prop(litchi_ops::Key::wire("formula2"), "100")
+                .prop(litchi_ops::Key::wire("errorStyle"), "warn")
+                .prop(litchi_ops::Key::wire("prompt"), "1-100"),
         )
         .unwrap()
         .file
         .add(
             "/Sheet1",
-            NewNode::wire("autofilter").prop("range", "A1:C10"),
+            NewNode::wire("autofilter").prop(litchi_ops::Key::wire("range"), "A1:C10"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("rowbreak").prop("row", 20))
+        .add("/Sheet1", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 20))
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("pagebreak").prop("col", "C"))
+        .add("/Sheet1", NewNode::wire("pagebreak").prop(litchi_ops::Key::wire("col"), "C"))
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -591,18 +591,18 @@ fn validations_autofilter_and_breaks() {
         .add(
             "/Sheet1",
             NewNode::wire("validation")
-                .prop("type", "custom")
-                .prop("ref", "A5")
-                .prop("formula1", "ISNUMBER(A5)"),
+                .prop(litchi_ops::Key::wire("type"), "custom")
+                .prop(litchi_ops::Key::wire("ref"), "A5")
+                .prop(litchi_ops::Key::wire("formula1"), "ISNUMBER(A5)"),
         )
         .unwrap_err();
     assert_eq!(overlap.code(), Code::InvalidArgument);
     let file = file
-        .set("/Sheet1/dataValidation[2]", props! { "formula2" => "50" })
+        .set("/Sheet1/dataValidation[2]", props! { litchi_ops::Key::wire("formula2") => "50" })
         .unwrap()
-        .set("/Sheet1/autofilter", props! { "range" => "A1:D20" })
+        .set("/Sheet1/autofilter", props! { litchi_ops::Key::wire("range") => "A1:D20" })
         .unwrap()
-        .set("/Sheet1/rowbreak[1]", props! { "row" => 30 })
+        .set("/Sheet1/rowbreak[1]", props! { litchi_ops::Key::wire("row") => 30 })
         .unwrap();
     assert_eq!(
         prop(&file, "/Sheet1/dataValidation[2]", "formula2").as_deref(),
@@ -632,8 +632,8 @@ fn validations_autofilter_and_breaks() {
         .add(
             "/Sheet1",
             NewNode::wire("autofilter")
-                .prop("range", "A1:B5")
-                .prop("criteria0.equals", "x"),
+                .prop(litchi_ops::Key::wire("range"), "A1:B5")
+                .prop(litchi_ops::Key::wire("criteria0.equals"), "x"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -645,55 +645,55 @@ fn features_compose_with_cell_writes() {
         .add(
             "/Sheet1",
             NewNode::wire("cf")
-                .prop("type", "cellIs")
-                .prop("ref", "A1:A5")
-                .prop("value", "1")
-                .prop("fill", "FF0000"),
+                .prop(litchi_ops::Key::wire("type"), "cellIs")
+                .prop(litchi_ops::Key::wire("ref"), "A1:A5")
+                .prop(litchi_ops::Key::wire("value"), "1")
+                .prop(litchi_ops::Key::wire("fill"), "FF0000"),
         )
         .unwrap()
         .file
         .add(
             "/Sheet1",
             NewNode::wire("validation")
-                .prop("type", "list")
-                .prop("ref", "B1:B5")
-                .prop("formula1", "a,b"),
+                .prop(litchi_ops::Key::wire("type"), "list")
+                .prop(litchi_ops::Key::wire("ref"), "B1:B5")
+                .prop(litchi_ops::Key::wire("formula1"), "a,b"),
         )
         .unwrap()
         .file
         .add(
             "/Sheet1",
-            NewNode::wire("autofilter").prop("range", "A1:B5"),
+            NewNode::wire("autofilter").prop(litchi_ops::Key::wire("range"), "A1:B5"),
         )
         .unwrap()
         .file
         .add(
             "/Sheet1",
-            NewNode::wire("comment").prop("ref", "C3").prop("text", "x"),
+            NewNode::wire("comment").prop(litchi_ops::Key::wire("ref"), "C3").prop(litchi_ops::Key::wire("text"), "x"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("shape").prop("text", "box"))
+        .add("/Sheet1", NewNode::wire("shape").prop(litchi_ops::Key::wire("text"), "box"))
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::wire("rowbreak").prop("row", 5))
+        .add("/Sheet1", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 5))
         .unwrap()
         .file
         .add(
             "/Sheet1/D4",
-            NewNode::wire("hyperlink").prop("url", "https://example.test/"),
+            NewNode::wire("hyperlink").prop(litchi_ops::Key::wire("url"), "https://example.test/"),
         )
         .unwrap()
         .file
-        .set("/Sheet1/D4", props! { "value" => "Repo" })
+        .set("/Sheet1/D4", props! { litchi_ops::Key::wire("value") => "Repo" })
         .unwrap()
-        .set("/Sheet1/A1", props! { "value" => 3 })
+        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => 3 })
         .unwrap()
         .add(
             "/Sheet1",
             NewNode::wire("picture")
-                .prop("src", PNG)
-                .prop("anchor", "F2:H6"),
+                .prop(litchi_ops::Key::wire("src"), PNG)
+                .prop(litchi_ops::Key::wire("anchor"), "F2:H6"),
         )
         .unwrap()
         .file;
@@ -750,7 +750,7 @@ fn fixture_features_read_and_keep_their_records() {
     // An add and a remove keep the Workbook stream byte for byte.
     let before = stream(&file);
     let changed = file
-        .add("/sheet[1]", NewNode::wire("rowbreak").prop("row", 4))
+        .add("/sheet[1]", NewNode::wire("rowbreak").prop(litchi_ops::Key::wire("row"), 4))
         .unwrap()
         .file
         .remove("/sheet[1]/rowbreak[1]")

@@ -41,7 +41,7 @@ fn shape_text_round_trips_and_preserves_input_for_both_owners() {
         let source = open(&bytes, eager);
         let before = source.to_bytes().unwrap();
         let updated = source
-            .set(FIRST, props! { "text" => "changed & <escaped>" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "changed & <escaped>" })
             .unwrap();
         assert_eq!(text(&updated, FIRST), "changed & <escaped>");
         assert_eq!(text(&source, FIRST), "first");
@@ -51,15 +51,15 @@ fn shape_text_round_trips_and_preserves_input_for_both_owners() {
             "changed & <escaped>"
         );
         assert_eq!(text(&updated, "/slide[2]/shape[2]"), "untouched");
-        let noop = source.set(FIRST, props! { "text" => "first" }).unwrap();
+        let noop = source.set(FIRST, props! { litchi_ops::Key::wire("text") => "first" }).unwrap();
         assert_eq!(noop.to_bytes().unwrap(), before);
         let cleared = updated
-            .set(FIRST, props! { "text" => litchi_ops::PropValue::Null })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => litchi_ops::PropValue::Null })
             .unwrap();
         assert_eq!(text(&cleared, FIRST), "");
         assert_eq!(
             text(
-                &cleared.set(FIRST, props! { "text" => "refilled" }).unwrap(),
+                &cleared.set(FIRST, props! { litchi_ops::Key::wire("text") => "refilled" }).unwrap(),
                 FIRST
             ),
             "refilled"
@@ -73,21 +73,21 @@ fn scoped_selector_batches_and_failed_properties_are_atomic() {
     for eager in [false, true] {
         let source = open(&bytes, eager);
         let updated = source
-            .set("/slide[1]/*", props! { "text" => "both" })
+            .set("/slide[1]/*", props! { litchi_ops::Key::wire("text") => "both" })
             .unwrap();
         assert_eq!(text(&updated, FIRST), "both");
         assert_eq!(text(&updated, "/slide[1]/shape[2]"), "both");
         assert_eq!(text(&updated, "/slide[2]/shape[1]"), "second");
         assert!(
             source
-                .set("shape", props! { "text" => "unscoped" })
+                .set("shape", props! { litchi_ops::Key::wire("text") => "unscoped" })
                 .is_err()
         );
         assert_eq!(
             source
                 .set(
                     FIRST,
-                    props! { "text" => "partial", "highlight" => "FFFF00" }
+                    props! { litchi_ops::Key::wire("text") => "partial", litchi_ops::Key::wire("highlight") => "FFFF00" }
                 )
                 .unwrap_err()
                 .code(),
@@ -96,7 +96,7 @@ fn scoped_selector_batches_and_failed_properties_are_atomic() {
         assert_eq!(text(&source, FIRST), "first");
         assert_eq!(
             source
-                .set("/slide[1]/*[@name='missing']", props! { "text" => "none" })
+                .set("/slide[1]/*[@name='missing']", props! { litchi_ops::Key::wire("text") => "none" })
                 .unwrap_err()
                 .code(),
             Code::ZeroMatches
@@ -110,7 +110,7 @@ fn scoped_selector_batches_and_failed_properties_are_atomic() {
             source
                 .edit_with_options(
                     litchi_ops::EditOptions::new().semantic_limits(limits),
-                    |edit| edit.set("/slide[1]/*", props! { "text" => "too many" })
+                    |edit| edit.set("/slide[1]/*", props! { litchi_ops::Key::wire("text") => "too many" })
                 )
                 .unwrap_err()
                 .code(),
@@ -127,8 +127,8 @@ fn transactions_replay_inverse_poison_and_detect_net_noop() {
         let before = source.to_bytes().unwrap();
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { "text" => "staged" })?;
-                edit.set("/slide[2]/shape[1]", props! { "text" => "second staged" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "staged" })?;
+                edit.set("/slide[2]/shape[1]", props! { litchi_ops::Key::wire("text") => "second staged" })
             })
             .unwrap();
         assert!(commit.diagnostics().changed());
@@ -150,16 +150,16 @@ fn transactions_replay_inverse_poison_and_detect_net_noop() {
         assert!(commit.patch().apply(&open(&bytes, eager)).is_ok());
         let noop = source
             .edit(|edit| {
-                edit.set(FIRST, props! { "text" => "temporary" })?;
-                edit.set(FIRST, props! { "text" => "first" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "temporary" })?;
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "first" })
             })
             .unwrap();
         assert!(noop.patch().is_noop());
         assert!(!noop.diagnostics().changed());
         assert_eq!(noop.file().to_bytes().unwrap(), before);
         let poisoned = source.edit(|edit| {
-            edit.set(FIRST, props! { "text" => "discarded" })?;
-            let _ = edit.set(FIRST, props! { "highlight" => "FFFF00" });
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "discarded" })?;
+            let _ = edit.set(FIRST, props! { litchi_ops::Key::wire("highlight") => "FFFF00" });
             Ok(())
         });
         assert!(poisoned.is_err());
@@ -173,7 +173,7 @@ fn transactions_replay_inverse_poison_and_detect_net_noop() {
             source
                 .edit_with_options(
                     litchi_ops::EditOptions::new().semantic_limits(limits),
-                    |edit| edit.set(FIRST, props! { "text" => "no budget" })
+                    |edit| edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "no budget" })
                 )
                 .unwrap_err()
                 .code(),
@@ -199,7 +199,7 @@ fn atomic_save_preserves_origin_and_no_clobber_policy() {
         )
         .unwrap();
         let updated = source
-            .set(FIRST, props! { "text" => "saved revision" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "saved revision" })
             .unwrap();
         updated.save().unwrap();
         assert_eq!(
@@ -234,7 +234,7 @@ fn signed_and_released_source_policies_match_capabilities() {
     assert!(!released.capabilities().verb(Verb::Set).is_supported());
     assert_eq!(
         released
-            .set(FIRST, props! { "text" => "refused" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "refused" })
             .unwrap_err()
             .code(),
         Code::UnsupportedCapability
@@ -246,7 +246,7 @@ fn signed_and_released_source_policies_match_capabilities() {
     assert_eq!(signed.to_bytes().unwrap(), bytes);
     assert_eq!(
         signed
-            .set(FIRST, props! { "text" => "refused" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "refused" })
             .unwrap_err()
             .code(),
         Code::DocumentProtected
@@ -256,7 +256,7 @@ fn signed_and_released_source_policies_match_capabilities() {
     };
     let unsigned = wrapper.clone().unsign();
     let updated = unsigned
-        .set(FIRST, props! { "text" => "explicit unsigned" })
+        .set(FIRST, props! { litchi_ops::Key::wire("text") => "explicit unsigned" })
         .unwrap();
     assert_eq!(text(&updated, FIRST), "explicit unsigned");
     assert!(
@@ -267,7 +267,7 @@ fn signed_and_released_source_policies_match_capabilities() {
     assert!(
         wrapper
             .file()
-            .set(FIRST, props! { "text" => "still refused" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "still refused" })
             .is_err()
     );
     assert_eq!(wrapper.file().to_bytes().unwrap(), bytes);
@@ -280,7 +280,7 @@ fn invalid_text_and_staging_limits_leave_input_unchanged() {
         let source = open(&bytes, eager);
         assert_eq!(
             source
-                .set(FIRST, props! { "text" => "bad\u{0001}" })
+                .set(FIRST, props! { litchi_ops::Key::wire("text") => "bad\u{0001}" })
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
@@ -294,7 +294,7 @@ fn invalid_text_and_staging_limits_leave_input_unchanged() {
             source
                 .edit_with_options(
                     litchi_ops::EditOptions::new().semantic_limits(limits),
-                    |edit| edit.set(FIRST, props! { "text" => "too large" })
+                    |edit| edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "too large" })
                 )
                 .unwrap_err()
                 .code(),
@@ -320,7 +320,7 @@ fn unsigned_revision_keeps_source_freshness_for_reads_edits_and_save() {
     };
     let updated = signed
         .unsign()
-        .set(FIRST, props! { "text" => "unsigned" })
+        .set(FIRST, props! { litchi_ops::Key::wire("text") => "unsigned" })
         .unwrap();
     assert_eq!(text(&updated, FIRST), "unsigned");
     std::fs::OpenOptions::new()
@@ -332,7 +332,7 @@ fn unsigned_revision_keeps_source_freshness_for_reads_edits_and_save() {
     assert_eq!(updated.get(FIRST).unwrap_err().code(), Code::IoError);
     assert_eq!(
         updated
-            .set(FIRST, props! { "text" => "again" })
+            .set(FIRST, props! { litchi_ops::Key::wire("text") => "again" })
             .unwrap_err()
             .code(),
         Code::IoError
@@ -358,9 +358,9 @@ fn batches_keep_atomic_and_best_effort_semantics() {
         let source = open(&bytes, eager);
         let commands = || {
             [
-                item(FIRST, Props::new().with("text", "changed")),
-                item(FIRST, Props::new().with("missingProperty", true)),
-                item("/slide[2]/shape[1]", Props::new().with("text", "later")),
+                item(FIRST, Props::new().with(litchi_ops::Key::wire("text"), "changed")),
+                item(FIRST, Props::new().with(litchi_ops::Key::wire("missingProperty"), true)),
+                item("/slide[2]/shape[1]", Props::new().with(litchi_ops::Key::wire("text"), "later")),
             ]
         };
         assert_eq!(
@@ -417,7 +417,7 @@ fn encrypted_publication_retains_profile_origin_and_plaintext_refusal() {
         assert_eq!(source.save().unwrap_err().code(), Code::DocumentProtected);
         assert_eq!(
             source
-                .set(FIRST, props! { "text" => "refused" })
+                .set(FIRST, props! { litchi_ops::Key::wire("text") => "refused" })
                 .unwrap_err()
                 .code(),
             Code::DocumentProtected
@@ -610,22 +610,22 @@ fn slide_addition_composes_with_text_edits_and_reversible_transactions() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            edit.set(FIRST, props! { "text" => "edited before insertion" })?;
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "edited before insertion" })?;
             let path = edit.add(
                 "/",
                 NewNode::wire("slide")
-                    .prop("layout", "Blank")
+                    .prop(litchi_ops::Key::wire("layout"), "Blank")
                     .at(Placement::Start),
             )?;
             assert_eq!(path.to_string(), "/slide[1]");
             edit.set(
                 "/slide[2]/shape[1]",
-                props! { "text" => "edited after insertion" },
+                props! { litchi_ops::Key::wire("text") => "edited after insertion" },
             )?;
             let path = edit.add(
                 "/",
                 NewNode::wire("slide")
-                    .prop("layout", "Blank")
+                    .prop(litchi_ops::Key::wire("layout"), "Blank")
                     .at(Placement::after("/slide[2]")?),
             )?;
             assert_eq!(path.to_string(), "/slide[3]");
@@ -668,7 +668,7 @@ fn new_presentations_accept_all_slide_placements() {
     use litchi_core::{FileFormat, Position};
     use litchi_ops::{NewNode, Placement};
     let source = litchi_ops::create(FileFormat::Pptx).unwrap();
-    let node = || NewNode::wire("slide").prop("layout", "Blank");
+    let node = || NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank");
     let first = source.add("/", node()).unwrap();
     assert_eq!(first.path.to_string(), "/slide[1]");
     for (placement, expected) in [
@@ -699,22 +699,22 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
         (NewNode::wire("chart"), Code::UnsupportedType),
         (NewNode::wire("ole"), Code::UnsupportedElement),
         (
-            NewNode::wire("slide").prop("layout", "missing"),
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "missing"),
             Code::NotFound,
         ),
         (
-            NewNode::wire("slide").prop("bogus", "x"),
+            NewNode::wire("slide").prop(litchi_ops::Key::wire("bogus"), "x"),
             Code::UnsupportedProperty,
         ),
         (
             NewNode::wire("slide")
-                .prop("layout", "Blank")
-                .prop("layout", "Blank"),
+                .prop(litchi_ops::Key::wire("layout"), "Blank")
+                .prop(litchi_ops::Key::wire("layout"), "Blank"),
             Code::InvalidArgument,
         ),
         (
             NewNode::wire("slide")
-                .prop("layout", "Blank")
+                .prop(litchi_ops::Key::wire("layout"), "Blank")
                 .at(Placement::Position(Position::new(99))),
             Code::OutOfRange,
         ),
@@ -730,14 +730,14 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let result = source.edit_with_options(
         litchi_ops::EditOptions::new().semantic_limits(limits),
         |edit| {
-            edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
+            edit.add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))?;
             Ok(())
         },
     );
     assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
     let result = source.edit(|edit| {
-        edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
-        let _ = edit.add("/", NewNode::wire("slide").prop("layout", "missing"));
+        edit.add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))?;
+        let _ = edit.add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "missing"));
         Ok(())
     });
     assert!(result.is_err());
@@ -745,7 +745,7 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let deferred = open(&fixture(), false);
     let before = deferred.to_bytes().unwrap();
     let added = deferred
-        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
         .unwrap();
     assert!(added.file.get(&added.path.to_string()).is_ok());
     assert_eq!(deferred.to_bytes().unwrap(), before);
@@ -762,7 +762,7 @@ fn slide_addition_batches_keep_prior_success_only_in_best_effort_mode() {
             let mut item = BatchItem::new("add");
             item.parent = Some("/".into());
             item.kind = Some("slide".into());
-            item.props = Some(Props::new().with("layout", layout));
+            item.props = Some(Props::new().with(litchi_ops::Key::wire("layout"), layout));
             item
         })
     };

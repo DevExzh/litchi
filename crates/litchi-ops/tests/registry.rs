@@ -93,7 +93,7 @@ fn registry_export_matches_capabilities() {
                 // An alias never shadows a property of the same element.
                 for alias in a.aliases() {
                     assert!(
-                        exported.property(alias).is_none(),
+                        exported.property(litchi_ops::Key::wire(alias)).is_none(),
                         "{format:?} {}.{alias}",
                         exported.name()
                     );

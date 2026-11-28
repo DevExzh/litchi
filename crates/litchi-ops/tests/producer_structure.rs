@@ -256,7 +256,7 @@ mod rtf {
             .add(
                 "/body",
                 NewNode::wire("paragraph")
-                    .prop("text", "Litchi ✓")
+                    .prop(litchi_ops::Key::wire("text"), "Litchi ✓")
                     .at(Placement::Start),
             )
             .unwrap();
@@ -334,7 +334,7 @@ fn docx_alt_chunk_after_the_final_section_is_editable() {
     assert_eq!(commit.file().to_bytes().unwrap(), bytes);
     // Text edits before the tail are admitted; the tail stays untouched.
     let changed = file
-        .set("/body/p[1]", Props::new().with("text", "Litchi"))
+        .set("/body/p[1]", Props::new().with(litchi_ops::Key::wire("text"), "Litchi"))
         .unwrap();
     let saved = changed.to_bytes().unwrap();
     let reopened = litchi_ops::open_bytes(saved).unwrap();

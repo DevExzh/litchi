@@ -140,7 +140,7 @@ mod pages {
     fn unified_set_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Pages unified open")
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Pages unified set")
             .to_bytes()
             .expect("Pages unified bytes")
@@ -150,7 +150,7 @@ mod pages {
     fn unified_reset_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Pages unified open")
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Pages unified reset")
             .to_bytes()
             .expect("Pages unified bytes")
@@ -165,14 +165,14 @@ mod pages {
         let noop = file
             .set(
                 PATH,
-                props! { "font.size" => property(&file, PATH).expect("baseline size") },
+                props! { litchi_ops::Key::wire("font.size") => property(&file, PATH).expect("baseline size") },
             )
             .expect("Pages exact no-op");
         assert_eq!(noop.to_bytes().expect("Pages no-op bytes"), original);
 
         let direct = direct_set(&original);
         let unified = file
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Pages unified set");
         assert_eq!(points(property(&reopen(&unified), PATH)), 17.0);
         assert_eq!(
@@ -185,12 +185,12 @@ mod pages {
 
         let direct_restored = direct_reset(&direct);
         let restored = reopen(&unified)
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Pages unified reset");
         assert_eq!(points(property(&reopen(&restored), PATH)), before);
         assert_eq!(reopen(&restored).to_bytes().unwrap(), direct_restored);
         let commit = file
-            .edit(|tx| tx.set(PATH, props! { "font.size" => "17pt" }))
+            .edit(|tx| tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" }))
             .expect("Pages transaction set");
         let inverse = commit
             .patch()
@@ -205,15 +205,15 @@ mod pages {
         assert_eq!(stale.code(), litchi_ops::Code::InvalidInput);
         let failed = file
             .edit(|tx| {
-                tx.set(PATH, props! { "font.size" => "17pt" })?;
-                tx.set(PATH, props! { "font.size" => "0pt" })
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })?;
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             })
             .expect_err("failed Pages chart batch is atomic");
         assert_eq!(failed.code(), litchi_ops::Code::InvalidValue);
         assert_eq!(file.to_bytes().expect("Pages batch source"), original);
 
         let invalid = source()
-            .set(PATH, props! { "font.size" => "0pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             .expect_err("zero size must refuse");
         assert_eq!(invalid.code(), litchi_ops::Code::InvalidValue);
 
@@ -223,7 +223,7 @@ mod pages {
             .set(
                 PATH,
                 props! {
-                    "font.size" => PropValue::from(litchi_ops::value::Length::from_emu(i64::MAX)),
+                    litchi_ops::Key::wire("font.size") => PropValue::from(litchi_ops::value::Length::from_emu(i64::MAX)),
                 },
             )
             .expect_err("unrepresentable EMU size must refuse before mutation");
@@ -407,7 +407,7 @@ mod keynote {
     fn unified_set_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Keynote unified open")
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Keynote unified set")
             .to_bytes()
             .expect("Keynote unified bytes")
@@ -417,7 +417,7 @@ mod keynote {
     fn unified_reset_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Keynote unified open")
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Keynote unified reset")
             .to_bytes()
             .expect("Keynote unified bytes")
@@ -447,14 +447,14 @@ mod keynote {
         let noop = file
             .set(
                 PATH,
-                props! { "font.size" => property(&file, PATH).expect("baseline size") },
+                props! { litchi_ops::Key::wire("font.size") => property(&file, PATH).expect("baseline size") },
             )
             .expect("Keynote exact no-op");
         assert_eq!(noop.to_bytes().expect("Keynote no-op bytes"), original);
 
         let direct = direct_set(&original);
         let unified = file
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Keynote unified set");
         assert_eq!(points(property(&reopen(&unified), PATH)), 17.0);
         assert_eq!(
@@ -467,12 +467,12 @@ mod keynote {
 
         let direct_restored = direct_reset(&direct);
         let restored = reopen(&unified)
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Keynote unified reset");
         assert_eq!(points(property(&reopen(&restored), PATH)), before);
         assert_eq!(reopen(&restored).to_bytes().unwrap(), direct_restored);
         let commit = file
-            .edit(|tx| tx.set(PATH, props! { "font.size" => "17pt" }))
+            .edit(|tx| tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" }))
             .expect("Keynote transaction set");
         let inverse = commit
             .patch()
@@ -487,15 +487,15 @@ mod keynote {
         assert_eq!(stale.code(), litchi_ops::Code::InvalidInput);
         let failed = file
             .edit(|tx| {
-                tx.set(PATH, props! { "font.size" => "17pt" })?;
-                tx.set(PATH, props! { "font.size" => "0pt" })
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })?;
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             })
             .expect_err("failed Keynote chart batch is atomic");
         assert_eq!(failed.code(), litchi_ops::Code::InvalidValue);
         assert_eq!(file.to_bytes().expect("Keynote batch source"), original);
 
         let invalid = source()
-            .set(PATH, props! { "font.size" => "0pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             .expect_err("zero size must refuse");
         assert_eq!(invalid.code(), litchi_ops::Code::InvalidValue);
     }
@@ -503,7 +503,7 @@ mod keynote {
     #[test]
     fn chart_font_size_queries_use_typed_property_reads() {
         let changed = source()
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("seed Keynote chart size");
         let single = changed
             .query("chart[font.size=17pt]")
@@ -706,7 +706,7 @@ mod numbers {
     fn unified_set_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Numbers unified open")
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Numbers unified set")
             .to_bytes()
             .expect("Numbers unified bytes")
@@ -716,7 +716,7 @@ mod numbers {
     fn unified_reset_route(source: &[u8]) -> Vec<u8> {
         open_bytes(source.to_vec())
             .expect("Numbers unified open")
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Numbers unified reset")
             .to_bytes()
             .expect("Numbers unified bytes")
@@ -731,14 +731,14 @@ mod numbers {
         let noop = file
             .set(
                 PATH,
-                props! { "font.size" => property(&file, PATH).expect("baseline size") },
+                props! { litchi_ops::Key::wire("font.size") => property(&file, PATH).expect("baseline size") },
             )
             .expect("Numbers exact no-op");
         assert_eq!(noop.to_bytes().expect("Numbers no-op bytes"), original);
 
         let direct = direct_set(&original);
         let unified = file
-            .set(PATH, props! { "font.size" => "17pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })
             .expect("Numbers unified set");
         assert_eq!(points(property(&reopen(&unified), PATH)), 17.0);
         assert_eq!(
@@ -751,12 +751,12 @@ mod numbers {
 
         let direct_restored = direct_reset(&direct);
         let restored = reopen(&unified)
-            .set(PATH, props! { "font.size" => PropValue::Null })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => PropValue::Null })
             .expect("Numbers unified reset");
         assert_eq!(points(property(&reopen(&restored), PATH)), before);
         assert_eq!(reopen(&restored).to_bytes().unwrap(), direct_restored);
         let commit = file
-            .edit(|tx| tx.set(PATH, props! { "font.size" => "17pt" }))
+            .edit(|tx| tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" }))
             .expect("Numbers transaction set");
         let inverse = commit
             .patch()
@@ -771,15 +771,15 @@ mod numbers {
         assert_eq!(stale.code(), litchi_ops::Code::InvalidInput);
         let failed = file
             .edit(|tx| {
-                tx.set(PATH, props! { "font.size" => "17pt" })?;
-                tx.set(PATH, props! { "font.size" => "0pt" })
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "17pt" })?;
+                tx.set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             })
             .expect_err("failed Numbers chart batch is atomic");
         assert_eq!(failed.code(), litchi_ops::Code::InvalidValue);
         assert_eq!(file.to_bytes().expect("Numbers batch source"), original);
 
         let invalid = source()
-            .set(PATH, props! { "font.size" => "0pt" })
+            .set(PATH, props! { litchi_ops::Key::wire("font.size") => "0pt" })
             .expect_err("zero size must refuse");
         assert_eq!(invalid.code(), litchi_ops::Code::InvalidValue);
     }

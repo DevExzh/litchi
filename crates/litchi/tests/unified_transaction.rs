@@ -17,7 +17,7 @@ fn facade_exposes_bounded_edit_results_and_reversible_patches() {
             |edit: &mut Edit| {
                 edit.add(
                     "/body",
-                    NewNode::new(litchi::ElementKind::Paragraph).prop("text", "facade"),
+                    NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::Key::wire("text"), "facade"),
                 )
             },
         )

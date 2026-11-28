@@ -421,25 +421,25 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         .unwrap();
     assert!(cell.operations().set);
     assert!(cell.operations().remove);
-    assert!(cell.property("value").unwrap().set());
-    assert!(cell.property("clear").unwrap().set());
-    assert!(!cell.property("value").unwrap().get());
-    assert!(!cell.property("clear").unwrap().get());
+    assert!(cell.property(crate::Key::wire("value")).unwrap().set());
+    assert!(cell.property(crate::Key::wire("clear")).unwrap().set());
+    assert!(!cell.property(crate::Key::wire("value")).unwrap().get());
+    assert!(!cell.property(crate::Key::wire("clear")).unwrap().get());
     let sheet = capabilities
         .element(crate::vocab::ElementKind::Sheet)
         .unwrap();
     assert!(sheet.operations().set);
     assert!(sheet.operations().add);
     assert!(sheet.operations().remove);
-    assert!(sheet.property("name").unwrap().set());
-    assert!(sheet.property("name").unwrap().add());
+    assert!(sheet.property(crate::Key::wire("name")).unwrap().set());
+    assert!(sheet.property(crate::Key::wire("name")).unwrap().add());
     for axis in ["row", "col"] {
         let element = capabilities.element_named(axis).unwrap();
         assert!(element.operations().add, "{axis}");
         assert!(element.operations().remove, "{axis}");
     }
-    assert!(!sheet.property("hidden").unwrap().set());
-    assert!(!sheet.property("visibility").unwrap().set());
+    assert!(!sheet.property(crate::Key::wire("hidden")).unwrap().set());
+    assert!(!sheet.property(crate::Key::wire("visibility")).unwrap().set());
 
     for mode in [Mode::Text, Mode::Annotated, Mode::Outline, Mode::Stats] {
         assert!(capabilities.view(mode).is_supported(), "XLS {mode:?}");
@@ -539,8 +539,8 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(paragraph.operations().set);
     assert!(paragraph.operations().remove);
     assert!(paragraph.operations().add);
-    assert!(paragraph.property("text").expect("paragraph text").add());
-    let align = paragraph.property("align").expect("paragraph alignment");
+    assert!(paragraph.property(crate::Key::wire("text")).expect("paragraph text").add());
+    let align = paragraph.property(crate::Key::wire("align")).expect("paragraph alignment");
     assert!(align.get());
     assert!(align.set());
     assert!(!align.add());

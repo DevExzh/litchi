@@ -17,7 +17,7 @@ fn native_doc_protection_refuses_public_edits_and_preserves_readable_comments() 
         .unwrap();
         assert!(p.text().unwrap().contains("PROTECTION_COMMENT_008"));
         let error = p
-            .set("/body/p[1]", props! {"text"=>"EDIT_PROTECTION_008"})
+            .set("/body/p[1]", props! {litchi_ops::Key::wire("text")=>"EDIT_PROTECTION_008"})
             .unwrap_err();
         assert_eq!(error.code(), Code::DocumentProtected);
         assert_eq!(

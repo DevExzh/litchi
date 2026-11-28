@@ -139,7 +139,7 @@ fn direct_items(count: usize) -> Vec<BatchItem<'static>> {
         .map(|index| {
             batch_set(
                 format!("/slide[1]/shape[{index}]"),
-                Props::new().with("text", format!("after-{index}")),
+                Props::new().with(litchi_ops::Key::wire("text"), format!("after-{index}")),
             )
         })
         .collect()
@@ -184,7 +184,7 @@ fn edit_and_batch_coalesce_one_thousand_distinct_direct_text_sets_for_both_owner
                 for index in 1..=DIRECT_COUNT {
                     edit.set(
                         format!("/slide[1]/shape[{index}]").as_str(),
-                        Props::new().with("text", format!("after-{index}")),
+                        Props::new().with(litchi_ops::Key::wire("text"), format!("after-{index}")),
                     )?;
                 }
                 Ok::<_, litchi_ops::Error>(())
@@ -277,14 +277,14 @@ fn mixed_text_and_geometry_stays_in_one_edit_for_eager_and_positional_owners() {
         let before = source.to_bytes().expect("source bytes");
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { "text" => "changed" })?;
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "changed" })?;
                 edit.set(
                     SECOND,
                     props! {
-                        "x" => "1in",
-                        "y" => "2in",
-                        "width" => "3in",
-                        "height" => "4in",
+                        litchi_ops::Key::wire("x") => "1in",
+                        litchi_ops::Key::wire("y") => "2in",
+                        litchi_ops::Key::wire("width") => "3in",
+                        litchi_ops::Key::wire("height") => "4in",
                     },
                 )
             })
@@ -318,9 +318,9 @@ fn repeated_direct_target_closes_run_and_replans_partial_geometry() {
     each_owner(&fixture(), |source| {
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { "x" => "1in" })?;
-                edit.set(FIRST, props! { "width" => "2in", "height" => "3in" })?;
-                edit.set(SECOND, props! { "text" => "after barrier" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("x") => "1in" })?;
+                edit.set(FIRST, props! { litchi_ops::Key::wire("width") => "2in", litchi_ops::Key::wire("height") => "3in" })?;
+                edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "after barrier" })
             })
             .expect("repeated target edit");
 
@@ -339,12 +339,12 @@ fn query_read_slide_and_structural_commands_are_public_coalescing_barriers() {
 
     let read = eager(&bytes)
         .edit(|edit| {
-            edit.set(FIRST, props! { "text" => "before read" })?;
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "before read" })?;
             assert_eq!(
                 edit.get(FIRST)?.view().text()?.as_deref(),
                 Some("before read")
             );
-            edit.set(SECOND, props! { "text" => "after read" })
+            edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "after read" })
         })
         .expect("read barrier");
     assert_eq!(read.diagnostics().commits(), 2);
@@ -352,9 +352,9 @@ fn query_read_slide_and_structural_commands_are_public_coalescing_barriers() {
 
     let query = eager(&bytes)
         .edit(|edit| {
-            edit.set(FIRST, props! { "text" => "before query" })?;
-            edit.set(scoped_shapes(), props! { "text" => "query result" })?;
-            edit.set(SECOND, props! { "text" => "after query" })
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "before query" })?;
+            edit.set(scoped_shapes(), props! { litchi_ops::Key::wire("text") => "query result" })?;
+            edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "after query" })
         })
         .expect("query barrier");
     assert_eq!(query.diagnostics().commits(), 3);
@@ -363,9 +363,9 @@ fn query_read_slide_and_structural_commands_are_public_coalescing_barriers() {
 
     let slide = eager(&bytes)
         .edit(|edit| {
-            edit.set(FIRST, props! { "text" => "before slide" })?;
-            edit.set("/slide[1]", props! { "hidden" => true })?;
-            edit.set(SECOND, props! { "text" => "after slide" })
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "before slide" })?;
+            edit.set("/slide[1]", props! { litchi_ops::Key::wire("hidden") => true })?;
+            edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "after slide" })
         })
         .expect("slide barrier");
     assert_eq!(slide.diagnostics().commits(), 3);
@@ -373,9 +373,9 @@ fn query_read_slide_and_structural_commands_are_public_coalescing_barriers() {
 
     let structural = eager(&bytes)
         .edit(|edit| {
-            edit.set(FIRST, props! { "text" => "before remove" })?;
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "before remove" })?;
             edit.remove("/slide[2]")?;
-            edit.set(FIRST, props! { "text" => "after remove" })
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "after remove" })
         })
         .expect("structural barrier");
     assert_eq!(structural.diagnostics().commits(), 3);
@@ -389,9 +389,9 @@ fn explicit_raw_ordinal_paths_close_direct_runs() {
         let raw = litchi_ops::path::raw::path(SECOND).expect("raw ordinal path");
         let commit = source
             .edit(|edit| {
-                edit.set(FIRST, props! { "text" => "before raw" })?;
-                edit.set(raw, props! { "text" => "raw target" })?;
-                edit.set("/slide[2]/shape[1]", props! { "text" => "after raw" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "before raw" })?;
+                edit.set(raw, props! { litchi_ops::Key::wire("text") => "raw target" })?;
+                edit.set("/slide[2]/shape[1]", props! { litchi_ops::Key::wire("text") => "after raw" })
             })
             .expect("raw path barrier");
         assert_eq!(commit.diagnostics().commits(), 3);
@@ -409,11 +409,11 @@ fn batch_reports_exact_noop_and_changed_results_without_mutating_input() {
         let before = source.to_bytes().expect("source bytes");
         let mut changed = BatchItem::new("set");
         changed.path = Some(SECOND.into());
-        changed.props = Some(Props::new().with("text", "changed"));
+        changed.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "changed"));
         let commit = source
             .batch(
                 [
-                    batch_set(FIRST, Props::new().with("text", "first")),
+                    batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("text"), "first")),
                     changed,
                 ],
                 BatchMode::Atomic,
@@ -441,9 +441,9 @@ fn atomic_and_best_effort_batches_keep_their_public_failure_contract() {
     each_owner(&fixture(), |source| {
         let make_items = || {
             [
-                batch_set(FIRST, Props::new().with("text", "atomic first")),
-                batch_set(FIRST, Props::new().with("id", 1)),
-                batch_set(SECOND, Props::new().with("text", "atomic third")),
+                batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("text"), "atomic first")),
+                batch_set(FIRST, Props::new().with(litchi_ops::Key::wire("id"), 1)),
+                batch_set(SECOND, Props::new().with(litchi_ops::Key::wire("text"), "atomic third")),
             ]
         };
         let before = source.to_bytes().expect("source bytes");
@@ -483,14 +483,14 @@ fn poisoned_edits_retain_the_first_wire_index_and_discard_staged_changes() {
     each_owner(&fixture(), |source| {
         let before = source.to_bytes().expect("source bytes");
         let result = source.edit(|edit| {
-            edit.set(FIRST, props! { "text" => "discarded" })?;
+            edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "discarded" })?;
             let first_error = edit
-                .set(FIRST, props! { "id" => 1 })
+                .set(FIRST, props! { litchi_ops::Key::wire("id") => 1 })
                 .expect_err("unsupported property");
             assert_eq!(first_error.item(), Some(1));
             assert_eq!(first_error.code(), Code::UnsupportedProperty);
             let repeated_error = edit
-                .set(SECOND, props! { "text" => "also discarded" })
+                .set(SECOND, props! { litchi_ops::Key::wire("text") => "also discarded" })
                 .expect_err("poisoned transaction");
             assert_eq!(repeated_error.item(), Some(1));
             assert_eq!(repeated_error.code(), Code::UnsupportedProperty);
@@ -512,8 +512,8 @@ fn poisoned_edits_retain_the_first_wire_index_and_discard_staged_changes() {
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
             |edit| {
-                edit.set(FIRST, props! { "text" => "wire zero" })?;
-                edit.set(SECOND, props! { "text" => "wire one" })
+                edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "wire zero" })?;
+                edit.set(SECOND, props! { litchi_ops::Key::wire("text") => "wire one" })
             },
         )
         .expect_err("second wire item exceeds operation limit");
@@ -540,7 +540,7 @@ fn explicit_limits_and_native_operation_rollover_preserve_atomicity() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.set(FIRST, props! { "text" => "bounded" }),
+                |edit| edit.set(FIRST, props! { litchi_ops::Key::wire("text") => "bounded" }),
             )
             .expect_err("explicit PPT limit");
         assert_eq!(error.code(), Code::LimitExceeded);
@@ -568,7 +568,7 @@ fn explicit_limits_and_native_operation_rollover_preserve_atomicity() {
                 for index in 1..=NATIVE_ROLLOVER + 1 {
                     edit.set(
                         format!("/slide[1]/shape[{index}]").as_str(),
-                        Props::new().with("text", format!("rollover-{index}")),
+                        Props::new().with(litchi_ops::Key::wire("text"), format!("rollover-{index}")),
                     )?;
                 }
                 Ok::<_, litchi_ops::Error>(())

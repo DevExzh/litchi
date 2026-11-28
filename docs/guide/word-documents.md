@@ -39,11 +39,11 @@ use litchi::{FileFormat, NewNode, props};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::create(FileFormat::Docx)?
-        .add("/body", NewNode::new("paragraph").prop("text", "Quarterly results"))?
+        .add("/body", NewNode::new(litchi::ElementKind::Paragraph).prop(litchi::keys::TEXT, "Quarterly results"))?
         .file;
-    let file = file.set("/body/p[1]/r[1]", props! { "bold" => true, "size" => "14pt" })?;
+    let file = file.set("/body/p[1]/r[1]", props! { litchi::keys::BOLD => true, litchi::keys::SIZE => "14pt" })?;
     let run = file.get("/body/p[1]/r[1]")?;
-    assert_eq!(run.kind(), "run");
+    assert_eq!(run.kind(), litchi::ElementKind::Run);
     Ok(())
 }
 ```

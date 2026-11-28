@@ -1180,7 +1180,7 @@ fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>>
         .map(|(index, _)| index)
         .fold(None, |_, index| Some(index))
         .expect("cachedValue key found while building cached formula");
-    let Some(formula) = props.get("formula") else {
+    let Some(formula) = props.get(crate::Key::wire("formula")) else {
         return Err(refusal(
             Code::InvalidArgument,
             "`cachedValue` requires a non-null `formula` in the same cell assignment",
@@ -1196,7 +1196,7 @@ fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>>
     };
     let cached = cached_value(
         props
-            .get("cachedValue")
+            .get(crate::Key::wire("cachedValue"))
             .expect("cachedValue key found while building cached formula"),
     )?;
     Ok(Some((

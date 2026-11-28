@@ -3734,7 +3734,7 @@ mod tests {
 
     #[test]
     fn scalar_registry_rejects_wide_integer_values() {
-        let props = Props::new().with("value", u128::MAX);
+        let props = Props::new().with(crate::Key::wire("value"), u128::MAX);
         let error = admit_properties(&props).expect_err("wide scalar");
         assert_eq!(error.code(), Code::InvalidValue);
     }
@@ -3749,11 +3749,11 @@ mod tests {
 
     #[test]
     fn cell_property_conflicts_are_admitted_before_native_edit() {
-        let props = Props::new().with("value", 1).with("clear", true);
+        let props = Props::new().with(crate::Key::wire("value"), 1).with(crate::Key::wire("clear"), true);
         let error = admit_properties(&props).expect_err("conflict");
         assert_eq!(error.code(), Code::InvalidArgument);
 
-        let props = Props::new().with("unknown", 1);
+        let props = Props::new().with(crate::Key::wire("unknown"), 1);
         let error = admit_properties(&props).expect_err("unknown");
         assert_eq!(error.code(), Code::UnsupportedProperty);
     }
@@ -3761,13 +3761,13 @@ mod tests {
     #[test]
     fn long_tail_font_properties_use_closed_domains_and_null_clears() {
         let props = Props::new()
-            .with("font.outline", true)
-            .with("font.shadow", false)
-            .with("font.condense", true)
-            .with("font.extend", false)
-            .with("font.charset", 255)
-            .with("font.family", 5)
-            .with("font.scheme", "major");
+            .with(crate::Key::wire("font.outline"), true)
+            .with(crate::Key::wire("font.shadow"), false)
+            .with(crate::Key::wire("font.condense"), true)
+            .with(crate::Key::wire("font.extend"), false)
+            .with(crate::Key::wire("font.charset"), 255)
+            .with(crate::Key::wire("font.family"), 5)
+            .with(crate::Key::wire("font.scheme"), "major");
         let operation = admit_properties(&props).expect("long-tail font properties");
         assert_eq!(operation.outline, Some(Some(true)));
         assert_eq!(operation.shadow, Some(Some(false)));
@@ -3781,9 +3781,9 @@ mod tests {
         );
 
         let clears = Props::new()
-            .with("font.outline", crate::props::PropValue::Null)
-            .with("font.charset", crate::props::PropValue::Null)
-            .with("font.scheme", crate::props::PropValue::Null);
+            .with(crate::Key::wire("font.outline"), crate::props::PropValue::Null)
+            .with(crate::Key::wire("font.charset"), crate::props::PropValue::Null)
+            .with(crate::Key::wire("font.scheme"), crate::props::PropValue::Null);
         let operation = admit_properties(&clears).expect("null removes authored children");
         assert_eq!(operation.outline, Some(None));
         assert_eq!(operation.font_charset, Some(None));
@@ -3792,15 +3792,15 @@ mod tests {
 
     #[test]
     fn long_tail_font_integer_bounds_are_checked_before_edit() {
-        let error = admit_properties(&Props::new().with("font.charset", 256))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("font.charset"), 256))
             .expect_err("charset upper bound");
         assert_eq!(error.code(), Code::InvalidValue);
 
         let error =
-            admit_properties(&Props::new().with("font.family", 6)).expect_err("family upper bound");
+            admit_properties(&Props::new().with(crate::Key::wire("font.family"), 6)).expect_err("family upper bound");
         assert_eq!(error.code(), Code::InvalidValue);
 
-        let error = admit_properties(&Props::new().with("font.scheme", "custom"))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("font.scheme"), "custom"))
             .expect_err("scheme token");
         assert_eq!(error.code(), Code::InvalidValue);
     }
@@ -3808,13 +3808,13 @@ mod tests {
     #[test]
     fn alignment_properties_use_native_domains_and_officecli_aliases() {
         let props = Props::new()
-            .with("align", "center")
-            .with("valign", "bottom")
-            .with("wrap", true)
-            .with("rotation", 180)
-            .with("indent", 255)
-            .with("shrink", false)
-            .with("direction", "rtl");
+            .with(crate::Key::wire("align"), "center")
+            .with(crate::Key::wire("valign"), "bottom")
+            .with(crate::Key::wire("wrap"), true)
+            .with(crate::Key::wire("rotation"), 180)
+            .with(crate::Key::wire("indent"), 255)
+            .with(crate::Key::wire("shrink"), false)
+            .with(crate::Key::wire("direction"), "rtl");
         let operation = admit_properties(&props).expect("alignment properties");
         assert_eq!(
             operation.alignment_horizontal,
@@ -3843,26 +3843,26 @@ mod tests {
             ))
         );
 
-        let context = admit_properties(&Props::new().with("readingOrder", "context"))
+        let context = admit_properties(&Props::new().with(crate::Key::wire("readingOrder"), "context"))
             .expect("context reading order");
         assert_eq!(context.alignment_reading_order, Some(None));
     }
 
     #[test]
     fn alignment_rejects_transitional_rotation_and_bad_integer_domains() {
-        let error = admit_properties(&Props::new().with("textRotation", 254))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("textRotation"), 254))
             .expect_err("contextual rotation is transitional");
         assert_eq!(error.code(), Code::InvalidValue);
 
         let error =
-            admit_properties(&Props::new().with("textRotation", 181)).expect_err("rotation gap");
+            admit_properties(&Props::new().with(crate::Key::wire("textRotation"), 181)).expect_err("rotation gap");
         assert_eq!(error.code(), Code::InvalidValue);
 
         let error =
-            admit_properties(&Props::new().with("indent", 256)).expect_err("indent upper bound");
+            admit_properties(&Props::new().with(crate::Key::wire("indent"), 256)).expect_err("indent upper bound");
         assert_eq!(error.code(), Code::InvalidValue);
 
-        let error = admit_properties(&Props::new().with("alignment.horizontal", "middle"))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("alignment.horizontal"), "middle"))
             .expect_err("horizontal token");
         assert_eq!(error.code(), Code::InvalidValue);
     }
@@ -3871,26 +3871,26 @@ mod tests {
     fn relative_indent_uses_the_signed_schema_domain() {
         let operation = admit_properties(
             &Props::new()
-                .with("alignment.relativeIndent", i32::MIN)
-                .with("alignment.justifyLastLine", true),
+                .with(crate::Key::wire("alignment.relativeIndent"), i32::MIN)
+                .with(crate::Key::wire("alignment.justifyLastLine"), true),
         )
         .expect("signed relative indent");
         assert_eq!(operation.alignment_relative_indent, Some(Some(i32::MIN)));
         assert_eq!(operation.alignment_justify_last_line, Some(Some(true)));
 
         let operation =
-            admit_properties(&Props::new().with("alignment.relativeIndent", i64::from(i32::MAX)))
+            admit_properties(&Props::new().with(crate::Key::wire("alignment.relativeIndent"), i64::from(i32::MAX)))
                 .expect("maximum signed relative indent");
         assert_eq!(operation.alignment_relative_indent, Some(Some(i32::MAX)));
 
         let error = admit_properties(
-            &Props::new().with("alignment.relativeIndent", i64::from(i32::MAX) + 1),
+            &Props::new().with(crate::Key::wire("alignment.relativeIndent"), i64::from(i32::MAX) + 1),
         )
         .expect_err("values beyond Int32 must be refused");
         assert_eq!(error.code(), Code::InvalidValue);
 
         let error = admit_properties(
-            &Props::new().with("alignment.relativeIndent", i64::from(i32::MIN) - 1),
+            &Props::new().with(crate::Key::wire("alignment.relativeIndent"), i64::from(i32::MIN) - 1),
         )
         .expect_err("values below Int32 must be refused");
         assert_eq!(error.code(), Code::InvalidValue);
@@ -3900,9 +3900,9 @@ mod tests {
     fn protection_and_quote_prefix_support_officecli_aliases_and_clears() {
         let operation = admit_properties(
             &Props::new()
-                .with("locked", true)
-                .with("formulahidden", false)
-                .with("quotePrefix", true),
+                .with(crate::Key::wire("locked"), true)
+                .with(crate::Key::wire("formulahidden"), false)
+                .with(crate::Key::wire("quotePrefix"), true),
         )
         .expect("protection and quote-prefix properties");
         assert_eq!(operation.protection_locked, Some(Some(true)));
@@ -3910,10 +3910,10 @@ mod tests {
         assert_eq!(operation.quote_prefix, Some(Some(true)));
 
         let clears = Props::new()
-            .with("protection.locked", crate::props::PropValue::Null)
-            .with("protection.hidden", crate::props::PropValue::Null)
-            .with("quotePrefix", crate::props::PropValue::Null)
-            .with("alignment.justifyLastLine", crate::props::PropValue::Null);
+            .with(crate::Key::wire("protection.locked"), crate::props::PropValue::Null)
+            .with(crate::Key::wire("protection.hidden"), crate::props::PropValue::Null)
+            .with(crate::Key::wire("quotePrefix"), crate::props::PropValue::Null)
+            .with(crate::Key::wire("alignment.justifyLastLine"), crate::props::PropValue::Null);
         let operation = admit_properties(&clears).expect("null removes authored attributes");
         assert_eq!(operation.protection_locked, Some(None));
         assert_eq!(operation.protection_hidden, Some(None));
@@ -3922,8 +3922,8 @@ mod tests {
 
         let error = admit_properties(
             &Props::new()
-                .with("locked", true)
-                .with("protection.locked", false),
+                .with(crate::Key::wire("locked"), true)
+                .with(crate::Key::wire("protection.locked"), false),
         )
         .expect_err("canonical and alias duplicates must be refused");
         assert_eq!(error.code(), Code::InvalidArgument);
@@ -3933,20 +3933,20 @@ mod tests {
     fn number_formats_normalize_friendly_aliases_and_clear() {
         let operation = admit_properties(
             &Props::new()
-                .with("numfmt", "  PeRcEnT  ")
-                .with("format", "date"),
+                .with(crate::Key::wire("numfmt"), "  PeRcEnT  ")
+                .with(crate::Key::wire("format"), "date"),
         )
         .expect_err("two number-format keys must conflict");
         assert_eq!(operation.code(), Code::InvalidArgument);
 
-        let operation = admit_properties(&Props::new().with("numfmt", "  PeRcEnT  "))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("numfmt"), "  PeRcEnT  "))
             .expect("friendly number-format alias");
         assert!(matches!(
             operation.number_format.as_ref(),
             Some(Some(value)) if value.as_ref() == "0.00%"
         ));
 
-        let operation = admit_properties(&Props::new().with("format", "0.000"))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("format"), "0.000"))
             .expect("custom number-format code");
         assert!(matches!(
             operation.number_format.as_ref(),
@@ -3954,7 +3954,7 @@ mod tests {
         ));
 
         let operation =
-            admit_properties(&Props::new().with("numberformat", crate::props::PropValue::Null))
+            admit_properties(&Props::new().with(crate::Key::wire("numberformat"), crate::props::PropValue::Null))
                 .expect("number-format clear");
         assert_eq!(operation.number_format, Some(None));
     }
@@ -3962,23 +3962,23 @@ mod tests {
     #[test]
     fn number_formats_reject_malformed_codes_before_native_edit() {
         for code in ["0\"", "0;0;0;0;0", "[Red"] {
-            let error = admit_properties(&Props::new().with("numberformat", code))
+            let error = admit_properties(&Props::new().with(crate::Key::wire("numberformat"), code))
                 .expect_err("malformed number format");
             assert_eq!(error.code(), Code::InvalidValue);
         }
 
-        let error = admit_properties(&Props::new().with("numberformat", "a\u{1}b"))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("numberformat"), "a\u{1}b"))
             .expect_err("XML-forbidden number-format text");
         assert_eq!(error.code(), Code::InvalidValue);
 
-        let error = admit_properties(&Props::new().with("numberformat", "0".repeat(256)))
+        let error = admit_properties(&Props::new().with(crate::Key::wire("numberformat"), "0".repeat(256)))
             .expect_err("number-format length limit");
         assert_eq!(error.code(), Code::InvalidValue);
     }
 
     #[test]
     fn fill_patterns_normalize_officecli_separator_and_gray_aliases() {
-        let operation = admit_properties(&Props::new().with("fillPattern", " d-a rk Horizontal "))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("fillPattern"), " d-a rk Horizontal "))
             .expect("separator-tolerant fill pattern");
         assert_eq!(
             operation.fill_pattern,
@@ -3986,7 +3986,7 @@ mod tests {
         );
 
         let operation =
-            admit_properties(&Props::new().with("fillPattern", "GRAY50")).expect("gray alias");
+            admit_properties(&Props::new().with(crate::Key::wire("fillPattern"), "GRAY50")).expect("gray alias");
         assert_eq!(
             operation.fill_pattern,
             Some(Some(xlsx::style::FillPattern::MediumGray))
@@ -3995,7 +3995,7 @@ mod tests {
 
     #[test]
     fn fill_accepts_bounded_gradients_and_preserves_negative_tints_as_colors() {
-        let operation = admit_properties(&Props::new().with("fill", "FF0000-0000FF-90"))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("fill"), "FF0000-0000FF-90"))
             .expect("linear gradient");
         assert!(operation.fill_gradient.is_some());
         let gradient = parse_gradient_fill("FF0000-0000FF-90", "fill", &SemanticLimits::default())
@@ -4053,7 +4053,7 @@ mod tests {
                 .expect("six-digit numeric RGB stop");
         assert_eq!(numeric_rgb.stops().len(), 3);
 
-        let operation = admit_properties(&Props::new().with("fill", "radial:#FF0000-#0000FF"))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("fill"), "radial:#FF0000-#0000FF"))
             .expect("radial gradient");
         assert!(operation.fill_gradient.is_some());
         let radial =
@@ -4061,7 +4061,7 @@ mod tests {
                 .expect("parsed radial gradient");
         assert_eq!(radial.kind(), xlsx::style::cell_format::GradientKind::Path);
 
-        let operation = admit_properties(&Props::new().with("fill", "accent1+tint-25"))
+        let operation = admit_properties(&Props::new().with(crate::Key::wire("fill"), "accent1+tint-25"))
             .expect("negative tint color");
         assert!(operation.fill.is_some());
         assert!(operation.fill_gradient.is_none());
@@ -4074,15 +4074,15 @@ mod tests {
             "FF0000-0000FF-90-10",
             "FF0000-0000FF-361",
         ] {
-            let error = admit_properties(&Props::new().with("fill", value))
+            let error = admit_properties(&Props::new().with(crate::Key::wire("fill"), value))
                 .expect_err("invalid gradient spelling");
             assert_eq!(error.code(), Code::InvalidValue);
         }
 
         let error = admit_properties(
             &Props::new()
-                .with("fill", "FF0000-0000FF-90")
-                .with("fillPattern", "solid"),
+                .with(crate::Key::wire("fill"), "FF0000-0000FF-90")
+                .with(crate::Key::wire("fillPattern"), "solid"),
         )
         .expect_err("gradient and pattern are mutually exclusive");
         assert_eq!(error.code(), Code::InvalidValue);
@@ -4092,12 +4092,12 @@ mod tests {
     fn borders_admit_shorthands_side_aliases_and_tri_state_values() {
         let operation = admit_properties(
             &Props::new()
-                .with("border", "thin")
-                .with("border.color", "accent1+tint-25")
-                .with("border.left.style", "double")
-                .with("border.left.color", "#FF0000")
-                .with("border.diagonalUp", true)
-                .with("border.diagonalDown", crate::props::PropValue::Null),
+                .with(crate::Key::wire("border"), "thin")
+                .with(crate::Key::wire("border.color"), "accent1+tint-25")
+                .with(crate::Key::wire("border.left.style"), "double")
+                .with(crate::Key::wire("border.left.color"), "#FF0000")
+                .with(crate::Key::wire("border.diagonalUp"), true)
+                .with(crate::Key::wire("border.diagonalDown"), crate::props::PropValue::Null),
         )
         .expect("border assignments");
         assert_eq!(
@@ -4126,16 +4126,16 @@ mod tests {
     fn borders_reject_duplicate_aliases_and_color_without_a_line() {
         let error = admit_properties(
             &Props::new()
-                .with("border.left", "none")
-                .with("border.left.color", "#FF0000"),
+                .with(crate::Key::wire("border.left"), "none")
+                .with(crate::Key::wire("border.left.color"), "#FF0000"),
         )
         .expect_err("color on a cleared side");
         assert_eq!(error.code(), Code::InvalidValue);
 
         let error = admit_properties(
             &Props::new()
-                .with("border.left", "thin")
-                .with("border.left.style", "double"),
+                .with(crate::Key::wire("border.left"), "thin")
+                .with(crate::Key::wire("border.left.style"), "double"),
         )
         .expect_err("duplicate side aliases");
         assert_eq!(error.code(), Code::InvalidArgument);

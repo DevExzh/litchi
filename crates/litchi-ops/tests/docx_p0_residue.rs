@@ -49,10 +49,10 @@ fn reopen(file: &File, eager: bool) -> File {
 fn document() -> File {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::wire("paragraph").prop("text", "Logo: "))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Logo: "))
         .unwrap()
         .file
-        .add("/body", NewNode::wire("paragraph").prop("text", "Second"))
+        .add("/body", NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "Second"))
         .unwrap()
         .file
 }
@@ -75,15 +75,15 @@ fn with_pictures() -> File {
     let file = ok(file.add(
         "/body/p[1]",
         NewNode::wire("picture")
-            .prop("src", png(2, 1))
-            .prop("alt", "first"),
+            .prop(litchi_ops::Key::wire("src"), png(2, 1))
+            .prop(litchi_ops::Key::wire("alt"), "first"),
     ))
     .file;
     ok(file.add(
         "/body/p[1]",
         NewNode::wire("picture")
-            .prop("src", png(4, 4))
-            .prop("name", "Second"),
+            .prop(litchi_ops::Key::wire("src"), png(4, 4))
+            .prop(litchi_ops::Key::wire("name"), "Second"),
     ))
     .file
 }
@@ -96,9 +96,9 @@ fn pictures_are_set_queried_and_removed() {
         let edited = ok(file.set(
             "/body/p[1]/picture[2]",
             props! {
-                "width" => "2in",
-                "alt" => "The logo",
-                "name" => "Logo",
+                litchi_ops::Key::wire("width") => "2in",
+                litchi_ops::Key::wire("alt") => "The logo",
+                litchi_ops::Key::wire("name") => "Logo",
             },
         ));
         for eager in [false, true] {
@@ -119,7 +119,7 @@ fn pictures_are_set_queried_and_removed() {
         let before = prop(&edited, "/body/p[1]/picture[1]", "relId");
         let replaced = ok(edited.set(
             "/body/p[1]/picture[1]",
-            props! { "src" => png(8, 8).as_str() },
+            props! { litchi_ops::Key::wire("src") => png(8, 8).as_str() },
         ));
         let replaced = reopen(&replaced, eager);
         assert_ne!(prop(&replaced, "/body/p[1]/picture[1]", "relId"), before);
@@ -144,13 +144,13 @@ fn picture_refusals_and_no_ops_leave_bytes_unchanged() {
     let file = with_pictures();
     let before = file.to_bytes().unwrap();
     for (props, code) in [
-        (props! { "width" => "0in" }, Code::InvalidValue),
+        (props! { litchi_ops::Key::wire("width") => "0in" }, Code::InvalidValue),
         (
-            props! { "src" => "data:image/png;base64,bm90IGFuIGltYWdl" },
+            props! { litchi_ops::Key::wire("src") => "data:image/png;base64,bm90IGFuIGltYWdl" },
             Code::InvalidValue,
         ),
-        (props! { "relId" => "rId9" }, Code::UnsupportedProperty),
-        (props! { "rotation" => "90" }, Code::UnsupportedProperty),
+        (props! { litchi_ops::Key::wire("relId") => "rId9" }, Code::UnsupportedProperty),
+        (props! { litchi_ops::Key::wire("rotation") => "90" }, Code::UnsupportedProperty),
     ] {
         let error = file.set("/body/p[1]/picture[1]", props).unwrap_err();
         assert_eq!(error.code(), code, "{error}");
@@ -158,7 +158,7 @@ fn picture_refusals_and_no_ops_leave_bytes_unchanged() {
     assert!(file.remove("/body/p[1]/picture[3]").is_err());
     assert_eq!(file.to_bytes().unwrap(), before);
     // The same values again publish the same bytes.
-    let same = ok(file.set("/body/p[1]/picture[1]", props! { "alt" => "first" }));
+    let same = ok(file.set("/body/p[1]/picture[1]", props! { litchi_ops::Key::wire("alt") => "first" }));
     assert_eq!(same.to_bytes().unwrap(), before);
 }
 
@@ -166,9 +166,9 @@ fn with_comment() -> File {
     ok(document().add(
         "/body/p[1]",
         NewNode::wire("comment")
-            .prop("author", "Ada")
-            .prop("initials", "AL")
-            .prop("text", "Draft"),
+            .prop(litchi_ops::Key::wire("author"), "Ada")
+            .prop(litchi_ops::Key::wire("initials"), "AL")
+            .prop(litchi_ops::Key::wire("text"), "Draft"),
     ))
     .file
 }
@@ -180,10 +180,10 @@ fn comments_are_set() {
         let edited = ok(file.set(
             "/comments/comment[1]",
             props! {
-                "author" => "Grace",
-                "initials" => "GH",
-                "date" => "2026-10-17T00:00:00Z",
-                "text" => "Final",
+                litchi_ops::Key::wire("author") => "Grace",
+                litchi_ops::Key::wire("initials") => "GH",
+                litchi_ops::Key::wire("date") => "2026-10-17T00:00:00Z",
+                litchi_ops::Key::wire("text") => "Final",
             },
         ));
         for eager in [false, true] {
@@ -199,7 +199,7 @@ fn comments_are_set() {
             assert_eq!(text(&edited, "/body/p[1]").as_deref(), Some("Logo: "));
         }
         let before = edited.to_bytes().unwrap();
-        let same = ok(edited.set("/comments/comment[1]", props! { "author" => "Grace" }));
+        let same = ok(edited.set("/comments/comment[1]", props! { litchi_ops::Key::wire("author") => "Grace" }));
         assert_eq!(same.to_bytes().unwrap(), before);
     }
 }
@@ -212,21 +212,21 @@ fn comment_replies_and_bad_values_are_refused() {
     let file = with_comment();
     let before = file.to_bytes().unwrap();
     let error = file
-        .set("/comments/comment[1]", props! { "parentId" => "1" })
+        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("parentId") => "1" })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     for key in ["done", "resolved"] {
         let error = file
-            .set("/comments/comment[1]", props! { key => "maybe" })
+            .set("/comments/comment[1]", props! { litchi_ops::Key::wire(key) => "maybe" })
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
     }
     let error = file
-        .set("/comments/comment[1]", props! { "author" => "" })
+        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("author") => "" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let error = file
-        .set("/comments/comment[1]", props! { "id" => "4" })
+        .set("/comments/comment[1]", props! { litchi_ops::Key::wire("id") => "4" })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     assert_eq!(file.to_bytes().unwrap(), before);
@@ -236,8 +236,8 @@ fn with_smartart() -> File {
     ok(document().add(
         "/body/p[2]",
         NewNode::wire("smartart")
-            .prop("layout", "process")
-            .prop("text", "Plan\nBuild\n\tTest\nShip"),
+            .prop(litchi_ops::Key::wire("layout"), "process")
+            .prop(litchi_ops::Key::wire("text"), "Plan\nBuild\n\tTest\nShip"),
     ))
     .file
 }
@@ -261,12 +261,12 @@ fn smartart_graphics_and_nodes_are_edited() {
         );
         assert_eq!(file.query("node").unwrap().count(), 4);
         // Node text, node add and node remove.
-        let edited = ok(file.set("/smartart[1]/node[1]", props! { "text" => "Design" }));
-        let added = ok(edited.add("/smartart[1]", NewNode::wire("node").prop("text", "Review")));
+        let edited = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Design" }));
+        let added = ok(edited.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "Review")));
         assert_eq!(added.path.to_string(), "/smartart[1]/node[4]");
         let child = ok(added.file.add(
             "/smartart[1]/node[2]",
-            NewNode::wire("node").prop("text", "Lint"),
+            NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "Lint"),
         ));
         assert_eq!(child.path.to_string(), "/smartart[1]/node[2]/node[2]");
         let removed = ok(child.file.remove("/smartart[1]/node[3]"));
@@ -284,7 +284,7 @@ fn smartart_graphics_and_nodes_are_edited() {
         // The whole outline and the layout.
         let rebuilt = ok(removed.set(
             "/smartart[1]",
-            props! { "layout" => "cycle", "text" => "A\nB\nC" },
+            props! { litchi_ops::Key::wire("layout") => "cycle", litchi_ops::Key::wire("text") => "A\nB\nC" },
         ));
         let rebuilt = reopen(&rebuilt, eager);
         assert_eq!(
@@ -311,17 +311,17 @@ fn smartart_refusals_and_no_ops_leave_bytes_unchanged() {
     for (path, props, code) in [
         (
             "/smartart[1]",
-            props! { "layout" => "spiral" },
+            props! { litchi_ops::Key::wire("layout") => "spiral" },
             Code::InvalidValue,
         ),
         (
             "/smartart[1]",
-            props! { "name" => "X" },
+            props! { litchi_ops::Key::wire("name") => "X" },
             Code::UnsupportedCapability,
         ),
         (
             "/smartart[1]/node[1]",
-            props! { "level" => "2" },
+            props! { litchi_ops::Key::wire("level") => "2" },
             Code::UnsupportedCapability,
         ),
     ] {
@@ -335,14 +335,14 @@ fn smartart_refusals_and_no_ops_leave_bytes_unchanged() {
         .add(
             "/smartart[1]",
             NewNode::wire("node")
-                .prop("text", "Late")
+                .prop(litchi_ops::Key::wire("text"), "Late")
                 .at(Placement::Position(litchi_core::Position::new(9))),
         )
         .unwrap_err();
     assert!(error.code() == Code::OutOfRange, "{error}");
     assert!(file.get("/smartart[1]/node[9]").is_err());
     assert_eq!(file.to_bytes().unwrap(), before);
-    let same = ok(file.set("/smartart[1]/node[1]", props! { "text" => "Plan" }));
+    let same = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Plan" }));
     assert_eq!(same.to_bytes().unwrap(), before);
 }
 
@@ -350,11 +350,11 @@ fn with_chart() -> File {
     ok(document().add(
         "/body/p[2]",
         NewNode::wire("chart")
-            .prop("chartType", "column")
-            .prop("title", "Sales")
-            .prop("categories", "Q1,Q2,Q3")
-            .prop("data", "East:1,2,3;West:4,5,6")
-            .prop("catTitle", "Quarter"),
+            .prop(litchi_ops::Key::wire("chartType"), "column")
+            .prop(litchi_ops::Key::wire("title"), "Sales")
+            .prop(litchi_ops::Key::wire("categories"), "Q1,Q2,Q3")
+            .prop(litchi_ops::Key::wire("data"), "East:1,2,3;West:4,5,6")
+            .prop(litchi_ops::Key::wire("catTitle"), "Quarter"),
     ))
     .file
 }
@@ -394,11 +394,11 @@ fn chart_series_and_axes_are_nodes() {
         );
         let edited = ok(file.set(
             "/chart[1]/series[1]",
-            props! { "name" => "North", "values" => "7,8,9", "color" => "70AD47" },
+            props! { litchi_ops::Key::wire("name") => "North", litchi_ops::Key::wire("values") => "7,8,9", litchi_ops::Key::wire("color") => "70AD47" },
         ));
         let edited = ok(edited.set(
             "/body/p[2]/chart[1]/axis[@role=value]",
-            props! { "title" => "Units", "min" => "0", "max" => "20" },
+            props! { litchi_ops::Key::wire("title") => "Units", litchi_ops::Key::wire("min") => "0", litchi_ops::Key::wire("max") => "20" },
         ));
         for eager in [false, true] {
             let edited = reopen(&edited, eager);
@@ -419,22 +419,22 @@ fn chart_series_and_axes_are_nodes() {
         for (path, props, code) in [
             (
                 "/chart[1]/series[1]",
-                props! { "categories" => "A" },
+                props! { litchi_ops::Key::wire("categories") => "A" },
                 Code::UnsupportedCapability,
             ),
             (
                 "/chart[1]/series[1]",
-                props! { "color" => "notacolor" },
+                props! { litchi_ops::Key::wire("color") => "notacolor" },
                 Code::InvalidValue,
             ),
             (
                 "/chart[1]/axis[@role=category]",
-                props! { "min" => "1" },
+                props! { litchi_ops::Key::wire("min") => "1" },
                 Code::UnsupportedCapability,
             ),
             (
                 "/chart[1]/series[3]",
-                props! { "name" => "x" },
+                props! { litchi_ops::Key::wire("name") => "x" },
                 Code::PathNotFound,
             ),
         ] {
@@ -486,7 +486,7 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     let file = foreign();
     let before = file.to_bytes().unwrap();
     let first = text(&file, "/smartart[1]/node[1]").unwrap();
-    let edited = ok(file.set("/smartart[1]/node[1]", props! { "text" => "Edited" }));
+    let edited = ok(file.set("/smartart[1]/node[1]", props! { litchi_ops::Key::wire("text") => "Edited" }));
     let edited = reopen(&edited, false);
     assert_eq!(
         text(&edited, "/smartart[1]/node[1]").as_deref(),
@@ -495,7 +495,7 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     assert_ne!(first, "Edited");
     // Nodes of a graphic Litchi did not author are not added or removed.
     for error in [
-        file.add("/smartart[1]", NewNode::wire("node").prop("text", "New"))
+        file.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New"))
             .unwrap_err(),
         file.remove("/smartart[1]/node[1]").unwrap_err(),
     ] {
@@ -504,8 +504,8 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     assert_eq!(file.to_bytes().unwrap(), before);
     // A layout set rebuilds it as a Litchi graphic from its outline, after
     // which nodes can be added.
-    let rebuilt = ok(file.set("/smartart[1]", props! { "layout" => "list" }));
-    let rebuilt = ok(rebuilt.add("/smartart[1]", NewNode::wire("node").prop("text", "New")));
+    let rebuilt = ok(file.set("/smartart[1]", props! { litchi_ops::Key::wire("layout") => "list" }));
+    let rebuilt = ok(rebuilt.add("/smartart[1]", NewNode::wire("node").prop(litchi_ops::Key::wire("text"), "New")));
     let rebuilt = reopen(&rebuilt.file, true);
     assert_eq!(
         prop(&rebuilt, "/smartart[1]", "layout").as_deref(),

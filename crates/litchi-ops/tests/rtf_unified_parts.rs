@@ -112,7 +112,7 @@ fn parts_read_through_docx_paths() {
 fn field_and_toc_sets_rewrite_the_instruction_only() {
     let file = parts();
     let edited = file
-        .set("/field[2]", props! { "instruction" => "SECTIONPAGES" })
+        .set("/field[2]", props! { litchi_ops::Key::wire("instruction") => "SECTIONPAGES" })
         .unwrap();
     assert_one_splice(&file, &edited, "{ NUMPAGES }", "{ SECTIONPAGES }");
     let edited = reopen(&edited);
@@ -123,7 +123,7 @@ fn field_and_toc_sets_rewrite_the_instruction_only() {
     let toc = file
         .set(
             "/toc[1]",
-            props! { "levels" => "1-2", "hyperlinks" => false, "pageNumbers" => false },
+            props! { litchi_ops::Key::wire("levels") => "1-2", litchi_ops::Key::wire("hyperlinks") => false, litchi_ops::Key::wire("pageNumbers") => false },
         )
         .unwrap();
     assert_one_splice(
@@ -144,7 +144,7 @@ fn field_and_toc_sets_rewrite_the_instruction_only() {
     );
     // Read-only keys are refused.
     let error = file
-        .set("/field[1]", props! { "fieldType" => "date" })
+        .set("/field[1]", props! { litchi_ops::Key::wire("fieldType") => "date" })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file.remove("/field[1]").unwrap_err();
@@ -155,7 +155,7 @@ fn field_and_toc_sets_rewrite_the_instruction_only() {
 fn bookmarks_rename_and_remove() {
     let file = parts();
     let renamed = file
-        .set("/bookmark[1]", props! { "name" => "Opening" })
+        .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Opening" })
         .unwrap();
     assert_one_splice(
         &file,
@@ -166,7 +166,7 @@ fn bookmarks_rename_and_remove() {
     let renamed = reopen(&renamed);
     assert_eq!(text(&renamed, "/bookmark[@name=Opening]"), "Intro");
     let error = file
-        .set("/bookmark[1]", props! { "name" => "Second" })
+        .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => "Second" })
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let removed = reopen(&file.remove("/bookmark[@name=Second]").unwrap());
@@ -180,7 +180,7 @@ fn tab_stops_set_add_and_remove() {
     let edited = file
         .set(
             "/body/p[1]/tab[2]",
-            props! { "val" => "center", "leader" => "none" },
+            props! { litchi_ops::Key::wire("val") => "center", litchi_ops::Key::wire("leader") => "none" },
         )
         .unwrap();
     assert_one_splice(&file, &edited, r"\tqr\tldot\tx5760", r"\tqc\tx5760");
@@ -197,7 +197,7 @@ fn tab_stops_set_add_and_remove() {
     let same = file
         .set(
             "/body/p[1]/tab[1]",
-            props! { "pos" => 1440, "val" => "left" },
+            props! { litchi_ops::Key::wire("pos") => 1440, litchi_ops::Key::wire("val") => "left" },
         )
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
@@ -205,8 +205,8 @@ fn tab_stops_set_add_and_remove() {
         .add(
             "/body/p[1]",
             NewNode::wire("tab")
-                .prop("pos", 2880)
-                .prop("val", "decimal"),
+                .prop(litchi_ops::Key::wire("pos"), 2880)
+                .prop(litchi_ops::Key::wire("val"), "decimal"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/tab[2]");
@@ -217,11 +217,11 @@ fn tab_stops_set_add_and_remove() {
         Some("decimal")
     );
     let error = file
-        .add("/body/p[1]", NewNode::wire("tab").prop("val", "left"))
+        .add("/body/p[1]", NewNode::wire("tab").prop(litchi_ops::Key::wire("val"), "left"))
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
-        .add("/body/p[1]", NewNode::wire("tab").prop("pos", 1440))
+        .add("/body/p[1]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 1440))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let removed = reopen(&file.remove("/body/p[1]/tab[1]").unwrap());
@@ -232,7 +232,7 @@ fn tab_stops_set_add_and_remove() {
     );
     let first = reopen(
         &file
-            .add("/body/p[2]", NewNode::wire("tab").prop("pos", 720))
+            .add("/body/p[2]", NewNode::wire("tab").prop(litchi_ops::Key::wire("pos"), 720))
             .unwrap()
             .file,
     );
@@ -249,7 +249,7 @@ fn section_sets_rewrite_page_setup_controls() {
     let edited = file
         .set(
             "/section[2]",
-            props! { "orientation" => "portrait", "columns" => 1, "type" => "nextPage" },
+            props! { litchi_ops::Key::wire("orientation") => "portrait", litchi_ops::Key::wire("columns") => 1, litchi_ops::Key::wire("type") => "nextPage" },
         )
         .unwrap();
     let edited = reopen(&edited);
@@ -270,11 +270,11 @@ fn section_sets_rewrite_page_setup_controls() {
         prop(&file, "/section[1]", "pageWidth")
     );
     let margin = file
-        .set("/section[1]", props! { "marginLeft" => "1.5in" })
+        .set("/section[1]", props! { litchi_ops::Key::wire("marginLeft") => "1.5in" })
         .unwrap();
     assert_one_splice(&file, &margin, r"\marglsxn1440", r"\marglsxn2160");
     let error = file
-        .set("/section[1]", props! { "pageStart" => 3 })
+        .set("/section[1]", props! { litchi_ops::Key::wire("pageStart") => 3 })
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -283,7 +283,7 @@ fn section_sets_rewrite_page_setup_controls() {
 fn read_only_parts_refuse_writes() {
     let file = parts();
     for (path, key) in [("/body/textbox[1]", "width"), ("/body/shape[1]", "width")] {
-        let error = file.set(path, props! { key => "1in" }).unwrap_err();
+        let error = file.set(path, props! { litchi_ops::Key::wire(key) => "1in" }).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");
         let error = file.remove(path).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");

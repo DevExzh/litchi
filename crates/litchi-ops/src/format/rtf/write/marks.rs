@@ -172,7 +172,7 @@ fn integer(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Resu
 
 fn text<'a>(props: &'a Props<'_>, key: &'static str) -> Result<Option<&'a str>> {
     props
-        .get(key)
+        .get(crate::Key::wire(key))
         .map(|value| {
             value
                 .as_text()
@@ -307,14 +307,14 @@ fn toc_instruction(instruction: &str, props: &Props<'_>) -> Result<String> {
             },
         }
     }
-    if let Some(value) = props.get("hyperlinks") {
+    if let Some(value) = props.get(crate::Key::wire("hyperlinks")) {
         let on = boolean(specs, "hyperlinks", value)?;
         words.retain(|word| !is_switch(word, "h"));
         if on {
             words.push("\\h".to_owned());
         }
     }
-    if let Some(value) = props.get("pageNumbers") {
+    if let Some(value) = props.get(crate::Key::wire("pageNumbers")) {
         let on = boolean(specs, "pageNumbers", value)?;
         let mut kept = Vec::with_capacity(words.len());
         let mut iter = words.into_iter().peekable();
@@ -336,13 +336,13 @@ fn toc_instruction(instruction: &str, props: &Props<'_>) -> Result<String> {
 fn tab_stop(mut stop: TabStop, props: &Props<'_>, add: bool) -> Result<TabStop> {
     let specs = spec::TAB_PROPS;
     admit_keys(props, specs, add)?;
-    if let Some(value) = props.get("pos") {
+    if let Some(value) = props.get(crate::Key::wire("pos")) {
         stop.position = i32::try_from(integer(specs, "pos", value)?)
             .ok()
             .filter(|position| (0..=31_680).contains(position))
             .ok_or_else(|| invalid("pos", "an RTF tab stop position runs from 0 to 31680 twips"))?;
     }
-    if let Some(value) = props.get("val") {
+    if let Some(value) = props.get(crate::Key::wire("val")) {
         stop.alignment = match token(specs, "val", value)? {
             "center" => TabAlignment::Center,
             "right" => TabAlignment::Right,
@@ -351,7 +351,7 @@ fn tab_stop(mut stop: TabStop, props: &Props<'_>, add: bool) -> Result<TabStop> 
             _ => TabAlignment::Left,
         };
     }
-    if let Some(value) = props.get("leader") {
+    if let Some(value) = props.get(crate::Key::wire("leader")) {
         stop.leader = match token(specs, "leader", value)? {
             "dot" => TabLeader::Dot,
             "middleDot" => TabLeader::MiddleDot,
@@ -614,7 +614,7 @@ pub(super) fn add_tab(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    if props.get("pos").is_none() {
+    if props.get(crate::Key::wire("pos")).is_none() {
         return Err(
             Error::new(Code::MissingProperty, "an RTF tab stop needs a `pos`")
                 .with_property("pos")

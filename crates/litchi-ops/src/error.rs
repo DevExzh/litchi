@@ -810,7 +810,7 @@ impl Error {
     /// let file = create(FileFormat::Xlsx)?;
     /// let mut item = BatchItem::new("set");
     /// item.path = Some("/Sheet1/A1".into());
-    /// item.props = Some(Props::new().with("sparkle", true).with("font.size", -3));
+    /// item.props = Some(Props::new().with(litchi_ops::Key::wire("sparkle"), true).with(litchi_ops::Key::wire("font.size"), -3));
     /// let options = Options::new().unsupported(Unsupported::Warn);
     /// let error = file.apply_with(&item, &options).unwrap_err();
     /// // The rest of the command failed on its own value ...

@@ -361,7 +361,7 @@ mod tests {
     use crate::props::Props;
 
     fn spec<'a>(find: &'a str, replace: &'a str) -> Props<'a> {
-        Props::new().with("find", find).with("replace", replace)
+        Props::new().with(crate::Key::wire("find"), find).with(crate::Key::wire("replace"), replace)
     }
 
     #[test]

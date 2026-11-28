@@ -29,7 +29,7 @@ fn query(selector: &str) -> Query<'_> {
         )))
 }
 fn all_props() -> Props<'static> {
-    props! {"bold"=>true,"italic"=>true,"underline"=>"double","size"=>"14pt","strike"=>true,"dstrike"=>true,"vanish"=>true,"caps"=>true,"smallcaps"=>true,"outline"=>true}.into_iter().collect()
+    props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("italic")=>true,litchi_ops::Key::wire("underline")=>"double",litchi_ops::Key::wire("size")=>"14pt",litchi_ops::Key::wire("strike")=>true,litchi_ops::Key::wire("dstrike")=>true,litchi_ops::Key::wire("vanish")=>true,litchi_ops::Key::wire("caps")=>true,litchi_ops::Key::wire("smallcaps")=>true,litchi_ops::Key::wire("outline")=>true}.into_iter().collect()
 }
 fn native_delta() -> RunFormatPatch {
     RunFormatPatch::new()
@@ -193,7 +193,7 @@ fn clearing_flags_preserves_runs_and_repeated_assignments_are_exact_noops() {
         .unwrap();
     assert!(!noop.diagnostics().changed());
     assert_eq!(noop.file().to_bytes().unwrap(), before);
-    let cleared=source.set("/body/p[1]/r[2]",props! {"bold"=>false,"italic"=>false,"underline"=>"none","strike"=>false,"dstrike"=>false,"vanish"=>false,"caps"=>false,"smallcaps"=>false,"outline"=>false}).unwrap();
+    let cleared=source.set("/body/p[1]/r[2]",props! {litchi_ops::Key::wire("bold")=>false,litchi_ops::Key::wire("italic")=>false,litchi_ops::Key::wire("underline")=>"none",litchi_ops::Key::wire("strike")=>false,litchi_ops::Key::wire("dstrike")=>false,litchi_ops::Key::wire("vanish")=>false,litchi_ops::Key::wire("caps")=>false,litchi_ops::Key::wire("smallcaps")=>false,litchi_ops::Key::wire("outline")=>false}).unwrap();
     for key in [
         "bold",
         "italic",
@@ -245,7 +245,7 @@ fn every_underline_style_can_be_assigned_and_queried_without_collapsing() {
     ] {
         let source = open_bytes(br"{\rtf1\ansi Text}").unwrap();
         let changed = source
-            .set("/body/p[1]/r[1]", Props::new().with("underline", token))
+            .set("/body/p[1]/r[1]", Props::new().with(litchi_ops::Key::wire("underline"), token))
             .unwrap();
         let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
         assert_eq!(property(&reopened, "/body/p[1]/r[1]", "underline"), token);
@@ -263,12 +263,12 @@ fn every_underline_style_can_be_assigned_and_queried_without_collapsing() {
 fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
     let source = file();
     for props in [
-        props! {"size"=>"0pt"},
-        props! {"size"=>"12.25pt"},
-        props! {"size"=>"-1pt"},
-        props! {"size"=>"999999999pt"},
-        props! {"bold"=>"perhaps"},
-        props! {"underline"=>"invented"},
+        props! {litchi_ops::Key::wire("size")=>"0pt"},
+        props! {litchi_ops::Key::wire("size")=>"12.25pt"},
+        props! {litchi_ops::Key::wire("size")=>"-1pt"},
+        props! {litchi_ops::Key::wire("size")=>"999999999pt"},
+        props! {litchi_ops::Key::wire("bold")=>"perhaps"},
+        props! {litchi_ops::Key::wire("underline")=>"invented"},
     ] {
         let key = props[0].0.as_str();
         let error = source.set("/body/p[1]/r[2]", props.clone()).unwrap_err();
@@ -277,20 +277,20 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
         assert_eq!(error.format(), Some(litchi_core::FileFormat::Rtf));
     }
     let half_point = source
-        .set("/body/p[1]/r[2]", props! {"size"=>"12.5pt"})
+        .set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("size")=>"12.5pt"})
         .unwrap();
     assert_eq!(property(&half_point, "/body/p[1]/r[2]", "size"), "12.5pt");
     for props in [
-        props! {"bold"=>true,"font"=>"replacement"}
+        props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("font")=>"replacement"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {"font"=>"New font"}
+        props! {litchi_ops::Key::wire("font")=>"New font"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {"color"=>"#008800"}
+        props! {litchi_ops::Key::wire("color")=>"#008800"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {"align"=>"center"}
+        props! {litchi_ops::Key::wire("align")=>"center"}
             .into_iter()
             .collect::<Props<'_>>(),
     ] {
@@ -299,10 +299,10 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
             Code::UnsupportedCapability
         );
     }
-    assert!(source.set(query("p, r"), props! {"bold"=>true}).is_err());
+    assert!(source.set(query("p, r"), props! {litchi_ops::Key::wire("bold")=>true}).is_err());
     assert_eq!(
         source
-            .set(query("r[text=missing]"), props! {"bold"=>true})
+            .set(query("r[text=missing]"), props! {litchi_ops::Key::wire("bold")=>true})
             .unwrap_err()
             .code(),
         Code::ZeroMatches
@@ -376,8 +376,8 @@ fn fanout_limits_count_compound_run_updates_and_bound_publication() {
 #[test]
 fn atomic_and_best_effort_batches_and_sequential_queries_keep_their_contract() {
     let source = file();
-    let command = || item("/body/p[1]/r[2]", props! {"bold"=>true});
-    let invalid = || item("/body/p[1]/r[2]", props! {"size"=>"invalid"});
+    let command = || item("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("bold")=>true});
+    let invalid = || item("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("size")=>"invalid"});
     assert_eq!(
         source
             .batch([command(), invalid()], BatchMode::Atomic)
@@ -391,8 +391,8 @@ fn atomic_and_best_effort_batches_and_sequential_queries_keep_their_contract() {
     assert_eq!(property(best.file(), "/body/p[1]/r[2]", "bold"), "true");
     let commit = source
         .edit(|edit| {
-            edit.set("/body/p[1]/r[2]", props! {"outline"=>true})?;
-            edit.set(query("r[outline=true]"), props! {"strike"=>true})
+            edit.set("/body/p[1]/r[2]", props! {litchi_ops::Key::wire("outline")=>true})?;
+            edit.set(query("r[outline=true]"), props! {litchi_ops::Key::wire("strike")=>true})
         })
         .unwrap();
     assert_eq!(commit.file().query("r[strike=true]").unwrap().count(), 1);
@@ -405,7 +405,7 @@ fn protection_and_origin_are_preserved_for_run_format_publication() {
     let protected = open_bytes(input.as_slice()).unwrap();
     assert_eq!(
         protected
-            .set("/body/p[1]/r[1]", props! {"bold"=>false})
+            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>false})
             .unwrap()
             .to_bytes()
             .unwrap(),
@@ -413,7 +413,7 @@ fn protection_and_origin_are_preserved_for_run_format_publication() {
     );
     assert_eq!(
         protected
-            .set("/body/p[1]/r[1]", props! {"bold"=>true})
+            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})
             .unwrap_err()
             .code(),
         Code::DocumentProtected
@@ -442,7 +442,7 @@ fn unsupported_source_closures_are_typed_atomic_refusals() {
     ] {
         let source = open_bytes(input).unwrap();
         let err = source
-            .set("/body/p[1]/r[1]", props! {"bold"=>true})
+            .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true})
             .unwrap_err();
         assert_eq!(err.code(), Code::UnsupportedCapability);
         assert!(matches!(err.leaf(), Source::RtfEdit(_)));
@@ -519,7 +519,7 @@ fn changing_local_flags_preserves_other_native_character_facets() {
     let source = open_bytes(input.as_slice()).unwrap();
     let before = litchi_rtf::Package::from_bytes(input).unwrap();
     let changed = source
-        .set("/body/p[1]/r[1]", props! {"bold"=>true,"italic"=>true})
+        .set("/body/p[1]/r[1]", props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("italic")=>true})
         .unwrap();
     let after = litchi_rtf::Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
     let old = before.body().runs().next().unwrap().format();
@@ -551,7 +551,7 @@ fn unicode_fallback_widths_surrogates_and_control_symbols_keep_native_text() {
         let native = litchi_rtf::Package::from_bytes(input).unwrap();
         let source = open_bytes(input).unwrap();
         let changed = source
-            .set(query("r"), props! {"bold"=>true,"italic"=>true})
+            .set(query("r"), props! {litchi_ops::Key::wire("bold")=>true,litchi_ops::Key::wire("italic")=>true})
             .unwrap_or_else(|error| {
                 panic!(
                     "input={} error={error} leaf={:?}",

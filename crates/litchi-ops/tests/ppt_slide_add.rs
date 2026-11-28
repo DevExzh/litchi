@@ -70,7 +70,7 @@ fn blank_slides_add_at_every_placement() {
             ),
             (
                 NewNode::wire("slide")
-                    .prop("layout", "blank")
+                    .prop(litchi_ops::Key::wire("layout"), "blank")
                     .at(Placement::before("/slide[2]").unwrap()),
                 1,
             ),
@@ -98,7 +98,7 @@ fn slide_add_composes_in_edits_and_batches_with_exact_history() {
         .edit(|edit| {
             edit.set(
                 "/slide[1]/shape[1]",
-                litchi_ops::props! { "text" => "Retitled" },
+                litchi_ops::props! { litchi_ops::Key::wire("text") => "Retitled" },
             )?;
             let path = edit.add("/", NewNode::wire("slide").at(Placement::Start))?;
             assert_eq!(path.to_string(), "/slide[1]");
@@ -148,11 +148,11 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
         Code::UnsupportedType
     );
     assert_eq!(
-        refusal(NewNode::wire("slide").prop("layout", "title"), "/"),
+        refusal(NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "title"), "/"),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(NewNode::wire("slide").prop("name", "x"), "/"),
+        refusal(NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "x"), "/"),
         Code::UnsupportedProperty
     );
     assert_eq!(

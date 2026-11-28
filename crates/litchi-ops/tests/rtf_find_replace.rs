@@ -34,7 +34,7 @@ fn matches_collapse_into_their_first_run() {
     let (after, matched) = find(
         &file,
         "/",
-        Props::new().with("find", "draft").with("replace", "final"),
+        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "final"),
     )
     .unwrap();
     assert_eq!(matched, Some(2));
@@ -48,7 +48,7 @@ fn matches_collapse_into_their_first_run() {
     let (_, matched) = find(
         &file,
         "/body/p[1]/r[2]",
-        Props::new().with("find", "draft").with("replace", "x"),
+        Props::new().with(litchi_ops::Key::wire("find"), "draft").with(litchi_ops::Key::wire("replace"), "x"),
     )
     .unwrap();
     assert_eq!(matched, Some(0));
@@ -56,9 +56,9 @@ fn matches_collapse_into_their_first_run() {
         &file,
         "/body",
         Props::new()
-            .with("find", "DRAFT")
-            .with("replace", "x")
-            .with("matchCase", false),
+            .with(litchi_ops::Key::wire("find"), "DRAFT")
+            .with(litchi_ops::Key::wire("replace"), "x")
+            .with(litchi_ops::Key::wire("matchCase"), false),
     )
     .unwrap();
     assert_eq!(matched, Some(3));
@@ -66,7 +66,7 @@ fn matches_collapse_into_their_first_run() {
     let (after, matched) = find(
         &file,
         "/",
-        Props::new().with("find", "absent").with("replace", "x"),
+        Props::new().with(litchi_ops::Key::wire("find"), "absent").with(litchi_ops::Key::wire("replace"), "x"),
     )
     .unwrap();
     assert_eq!(matched, Some(0));
@@ -80,9 +80,9 @@ fn formatting_is_refused() {
         &file,
         "/",
         Props::new()
-            .with("find", "draft")
-            .with("replace", "x")
-            .with("bold", true),
+            .with(litchi_ops::Key::wire("find"), "draft")
+            .with(litchi_ops::Key::wire("replace"), "x")
+            .with(litchi_ops::Key::wire("bold"), true),
     )
     .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);

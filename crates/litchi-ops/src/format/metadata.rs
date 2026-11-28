@@ -621,11 +621,11 @@ mod tests {
     #[test]
     fn admission_uses_officecli_names_and_clears_with_null() {
         let props = Props::new()
-            .with("Author", "Ada")
-            .with("extended.company", "Litchi")
-            .with("created", "2024-01-02T03:04:05Z")
-            .with("custom.Reviewed", true)
-            .with("title", PropValue::Null);
+            .with(crate::Key::wire("Author"), "Ada")
+            .with(crate::Key::wire("extended.company"), "Litchi")
+            .with(crate::Key::wire("created"), "2024-01-02T03:04:05Z")
+            .with(crate::Key::wire("custom.Reviewed"), true)
+            .with(crate::Key::wire("title"), PropValue::Null);
         let assignments = admit(&props, FileFormat::Xlsx).unwrap();
         let mut metadata = Metadata {
             title: Some("Old".to_owned()),
@@ -644,18 +644,18 @@ mod tests {
             .unwrap();
         assert_eq!(custom.get("Reviewed"), Some(&custom::Value::Bool(true)));
 
-        let error = admit(&Props::new().with("titel", "x"), FileFormat::Xlsx).unwrap_err();
+        let error = admit(&Props::new().with(crate::Key::wire("titel"), "x"), FileFormat::Xlsx).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);
         let error = admit(
             &Props::new()
-                .with("company", "a")
-                .with("extended.company", "b"),
+                .with(crate::Key::wire("company"), "a")
+                .with(crate::Key::wire("extended.company"), "b"),
             FileFormat::Pptx,
         )
         .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
         let error =
-            admit(&Props::new().with("created", "yesterday"), FileFormat::Xlsb).unwrap_err();
+            admit(&Props::new().with(crate::Key::wire("created"), "yesterday"), FileFormat::Xlsb).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
     }
 
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn unsupported_metadata_fields_use_shared_names_at_the_facade_boundary() {
         let assignments = admit(
-            &Props::new().with("contentType", "application/example"),
+            &Props::new().with(crate::Key::wire("contentType"), "application/example"),
             FileFormat::Xlsx,
         )
         .expect("contentType admission");
@@ -759,11 +759,11 @@ mod tests {
 
     #[test]
     fn retained_metadata_charge_includes_names_values_and_custom_shape() {
-        let short = admit(&Props::new().with("title", "x"), FileFormat::Xlsx).unwrap();
+        let short = admit(&Props::new().with(crate::Key::wire("title"), "x"), FileFormat::Xlsx).unwrap();
         let long = admit(
             &Props::new()
-                .with("title", "a much longer authored title")
-                .with("custom.ReviewedBy", "an authored reviewer"),
+                .with(crate::Key::wire("title"), "a much longer authored title")
+                .with(crate::Key::wire("custom.ReviewedBy"), "an authored reviewer"),
             FileFormat::Xlsx,
         )
         .unwrap();

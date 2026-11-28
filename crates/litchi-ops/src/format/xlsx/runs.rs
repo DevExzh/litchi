@@ -439,7 +439,7 @@ pub(super) fn parse_runs(value: &str, key: &str) -> Result<xlsx::RichText> {
                     )));
                 },
             };
-            props.push(name.as_str(), value);
+            props.push(crate::Key::wire(name.as_str()), value);
         }
         let assignments = admit(&props, Operation::Add).map_err(|error| {
             let inner = error.property().unwrap_or_default().to_owned();

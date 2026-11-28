@@ -95,7 +95,7 @@ impl Docx {
         spec: &Spec<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, usize)> {
-        if spec.format().get("text").is_some() {
+        if spec.format().get(crate::Key::wire("text")).is_some() {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "`text` replaces a whole run; with `find`, use `replace`",

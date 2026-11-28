@@ -80,7 +80,7 @@ fn publish(file: &File) -> Outcome {
 fn props(set: &Set) -> Props<'static> {
     let mut props = Props::new();
     for (key, value) in &set.props {
-        props = props.with(*key, value.clone());
+        props = props.with(litchi_ops::Key::wire(*key), value.clone());
     }
     props
 }
@@ -288,7 +288,7 @@ fn signed_batch_refuses_before_item_admission() {
 
     let mut item = BatchItem::new("set");
     item.path = Some("/slide[1]/shape[1]".into());
-    item.props = Some(Props::new().with("text", "changed"));
+    item.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "changed"));
     let error = signed_batch_error_without_reading(&signed, vec![item]);
     assert_eq!(error.code(), litchi_ops::Code::DocumentProtected);
     assert_eq!(error.item(), None);
@@ -326,7 +326,7 @@ fn signed_batch_admission_precedes_invalid_path_resolution() {
         );
         let mut item = BatchItem::new("set");
         item.path = Some("/slide[1]/notes/paragraph[1]".into());
-        item.props = Some(Props::new().with("align", "left"));
+        item.props = Some(Props::new().with(litchi_ops::Key::wire("align"), "left"));
         let error = signed_batch_error_without_reading(&file, vec![item]);
         assert_eq!(error.code(), litchi_ops::Code::DocumentProtected);
         assert_eq!(error.item(), None);
@@ -367,10 +367,10 @@ fn signed_edit_resolves_a_later_invalid_path_after_staging() {
 
         let mut first = BatchItem::new("set");
         first.path = Some("/slide[1]/shape[1]".into());
-        first.props = Some(Props::new().with("text", "signed batch changed"));
+        first.props = Some(Props::new().with(litchi_ops::Key::wire("text"), "signed batch changed"));
         let mut second = BatchItem::new("set");
         second.path = Some("/slide[1]/notes/paragraph[1]".into());
-        second.props = Some(Props::new().with("align", "left"));
+        second.props = Some(Props::new().with(litchi_ops::Key::wire("align"), "left"));
         let error = signed_batch_error_without_reading(&file, vec![first, second]);
         assert_eq!(error.code(), litchi_ops::Code::DocumentProtected);
         assert_eq!(error.item(), None);
@@ -418,28 +418,28 @@ fn deck() -> Vec<u8> {
         litchi_ops::open_bytes_with(base, &OpenOptions::new().source_mode(SourceMode::Eager))
             .expect("open");
     let mut file = file
-        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
         .expect("slide")
         .file;
     file = file
         .add(
             "/slide[1]",
             NewNode::wire("table")
-                .prop("rows", 3_i64)
-                .prop("cols", 3_i64)
-                .prop("data", "a1,b1,c1;a2,b2,c2;a3,b3,c3"),
+                .prop(litchi_ops::Key::wire("rows"), 3_i64)
+                .prop(litchi_ops::Key::wire("cols"), 3_i64)
+                .prop(litchi_ops::Key::wire("data"), "a1,b1,c1;a2,b2,c2;a3,b3,c3"),
         )
         .expect("table")
         .file;
     file = file
-        .add("/slide[1]", NewNode::wire("notes").prop("text", "n1"))
+        .add("/slide[1]", NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "n1"))
         .expect("notes")
         .file;
     for text in ["n2", "n3"] {
         file = file
             .add(
                 "/slide[1]/notes",
-                NewNode::wire("paragraph").prop("text", text),
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), text),
             )
             .expect("notes paragraph")
             .file;

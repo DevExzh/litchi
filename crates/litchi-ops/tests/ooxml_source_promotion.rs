@@ -52,15 +52,15 @@ fn check(input: &[u8], edit: impl Fn(File) -> File, expected: &[&str]) {
 fn deck() -> Vec<u8> {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop(litchi_ops::Key::wire("layout"), "Blank"))
         .unwrap()
         .file
         .add(
             "/slide[1]",
             NewNode::wire("shape")
-                .prop("width", "2in")
-                .prop("height", "1in")
-                .prop("text", "Shape"),
+                .prop(litchi_ops::Key::wire("width"), "2in")
+                .prop(litchi_ops::Key::wire("height"), "1in")
+                .prop(litchi_ops::Key::wire("text"), "Shape"),
         )
         .unwrap()
         .file
@@ -74,7 +74,7 @@ fn workbook() -> Vec<u8> {
         file = file
             .set(
                 format!("/Sheet1/{cell}").as_str(),
-                props! { "value" => value },
+                props! { litchi_ops::Key::wire("value") => value },
             )
             .unwrap();
     }
@@ -86,21 +86,21 @@ fn pptx_notes_and_comment_writes_keep_earlier_shape_edits() {
     check(
         &deck(),
         |file| {
-            file.set("/slide[1]/shape[1]", props! { "text" => "SHAPE_CHANGED" })
+            file.set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "SHAPE_CHANGED" })
                 .unwrap()
                 .add(
                     "/slide[1]",
-                    NewNode::wire("notes").prop("text", "NOTES_ADDED"),
+                    NewNode::wire("notes").prop(litchi_ops::Key::wire("text"), "NOTES_ADDED"),
                 )
                 .unwrap()
                 .file
-                .set("/slide[1]/shape[1]", props! { "text" => "SHAPE_AGAIN" })
+                .set("/slide[1]/shape[1]", props! { litchi_ops::Key::wire("text") => "SHAPE_AGAIN" })
                 .unwrap()
                 .add(
                     "/slide[1]",
                     NewNode::wire("comment")
-                        .prop("author", "Ann")
-                        .prop("text", "COMMENT_ADDED"),
+                        .prop(litchi_ops::Key::wire("author"), "Ann")
+                        .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED"),
                 )
                 .unwrap()
                 .file
@@ -114,24 +114,24 @@ fn xlsx_comment_and_chart_writes_keep_earlier_cell_edits() {
     check(
         &workbook(),
         |file| {
-            file.set("/Sheet1/A2", props! { "value" => "CELL_CHANGED" })
+            file.set("/Sheet1/A2", props! { litchi_ops::Key::wire("value") => "CELL_CHANGED" })
                 .unwrap()
                 .add(
                     "/Sheet1",
                     NewNode::wire("comment")
-                        .prop("ref", "B2")
-                        .prop("text", "COMMENT_ADDED")
-                        .prop("author", "Ann"),
+                        .prop(litchi_ops::Key::wire("ref"), "B2")
+                        .prop(litchi_ops::Key::wire("text"), "COMMENT_ADDED")
+                        .prop(litchi_ops::Key::wire("author"), "Ann"),
                 )
                 .unwrap()
                 .file
-                .set("/Sheet1/A1", props! { "value" => "CELL_AGAIN" })
+                .set("/Sheet1/A1", props! { litchi_ops::Key::wire("value") => "CELL_AGAIN" })
                 .unwrap()
                 .add(
                     "/Sheet1",
                     NewNode::wire("chart")
-                        .prop("chartType", "bar")
-                        .prop("dataRange", "Sheet1!A1:B2"),
+                        .prop(litchi_ops::Key::wire("chartType"), "bar")
+                        .prop(litchi_ops::Key::wire("dataRange"), "Sheet1!A1:B2"),
                 )
                 .unwrap()
                 .file

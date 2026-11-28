@@ -14,7 +14,7 @@ fn native_protected_word_reads_but_rejects_facade_body_mutation() {
     assert_eq!(p.format(), Some(FileFormat::Doc));
     assert!(p.text().unwrap().contains("PROTECTION_COMMENT_008"));
     assert_eq!(
-        p.set("/body/p[1]", props! {"text"=>"EDIT_PROTECTION_008"})
+        p.set("/body/p[1]", props! {litchi::Key::wire("text")=>"EDIT_PROTECTION_008"})
             .unwrap_err()
             .code(),
         Code::DocumentProtected
@@ -36,7 +36,7 @@ fn native_macro_tabs_survive_facade_queries_and_ordinary_cell_edits() {
                 1
             );
             let changed = p
-                .set("Sheet1!D4", props! {"value"=>"Reviewed ordinary worksheet"})
+                .set("Sheet1!D4", props! {litchi::Key::wire("value")=>"Reviewed ordinary worksheet"})
                 .unwrap();
             let reopened = litchi::open_bytes(changed.to_bytes().unwrap()).unwrap();
             assert!(
