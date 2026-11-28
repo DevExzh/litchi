@@ -345,6 +345,19 @@ impl Ods {
         }
     }
 
+    /// The workbook's declared null date (`table:null-date`), the day date
+    /// serials count from; `None` when it declares none, or for a flat
+    /// spreadsheet, whose settings the leaf does not project.
+    pub(crate) fn null_date(&self) -> Option<String> {
+        let settings = match self.owner() {
+            OdsOwner::Eager { workbook, .. } => workbook.settings(),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.settings().ok().flatten(),
+            OdsOwner::Flat(_) => None,
+        };
+        settings?.null_date.as_ref()?.date_value.clone()
+    }
+
     /// Worksheet names the generic sheet traits borrow: read once through
     /// [`Self::worksheets`], and empty when that read fails.
     pub(crate) fn trait_names(&self) -> &[String] {

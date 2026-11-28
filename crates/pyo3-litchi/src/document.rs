@@ -23,7 +23,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// What a `Document` reads: a unified file of the word-processing family,
-/// or a Pages `File`, which has no family view (its leaf package is read).
+/// or a Pages `File`, which this binding reads through its leaf package.
 enum Source {
     File(litchi::File),
     Pages(litchi::File),

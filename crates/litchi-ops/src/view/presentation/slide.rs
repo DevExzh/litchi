@@ -147,6 +147,23 @@ impl Slide {
         }
     }
 
+    /// Whether the slide is skipped during a slide show, for Keynote slides
+    /// (`Some(true)` for a skipped slide); `None` for the formats whose view
+    /// projection does not carry the flag (read it through the node view,
+    /// where a slide reports `hidden`).
+    #[must_use]
+    pub fn hidden(&self) -> Option<bool> {
+        match self {
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => Some(slide.is_skipped()),
+            #[allow(
+                unreachable_patterns,
+                reason = "only Keynote slides carry the flag, and a Keynote-only build has no other"
+            )]
+            _ => None,
+        }
+    }
+
     /// The slide's speaker notes, for Keynote slides that have them; `None`
     /// for the other formats, whose view slides do not carry notes (read
     /// them through the node view, at `/slide[N]/notes`).

@@ -3,6 +3,8 @@
 //! File rendering methods take a [`Mode`] and, through their `_with`
 //! forms, bounded [`Options`].
 
+use std::borrow::Cow;
+
 use litchi_core::selector::{CellRange, column_number};
 
 use crate::error::{Code, Error, Result};
@@ -130,14 +132,23 @@ impl Mode {
 /// [`Options::builder`], which validates them; [`File::view_with`],
 /// [`File::view_json_with`] and [`File::view_to_with`] take them.
 ///
-/// Lines count as each format's text view counts them: paragraphs and
-/// blocks for documents, slides for presentations (the annotated and
-/// outline views count their own records), and row records per sheet for
-/// workbooks. Columns and ranges select worksheet cells, so a document or
-/// presentation view refuses them with
-/// [`Code::InvalidArgument`]. A format whose renderer takes no options
-/// refuses any bounded options with [`Code::UnsupportedCapability`]
-/// rather than ignoring them.
+/// The text and annotated views take them. Lines count as each format's
+/// view counts them: paragraphs and blocks for documents, slides for
+/// presentations, and row records per sheet for workbooks, in the text and
+/// the annotated view alike (`max_lines` counts the rows shown). The text
+/// `issues` view pages its findings with `start`, `end` and `max_lines`.
+///
+/// Options are refused rather than ignored:
+///
+/// - the outline and stats views summarize the whole file and refuse any
+///   bounds with [`Code::InvalidArgument`], as does the JSON `issues` view,
+///   which carries the whole validation report;
+/// - columns and ranges select worksheet cells, so a document or
+///   presentation view refuses them with [`Code::InvalidArgument`];
+/// - a range naming a sheet the workbook lacks is [`Code::NotFound`];
+/// - a format whose text and annotated renderers take no options (DOC,
+///   RTF, the ODT family, the ODF object formats and iWork) refuses bounded
+///   options there with [`Code::UnsupportedCapability`].
 ///
 /// ```
 /// use litchi_ops::view::{Column, Options, SheetRange};
@@ -402,7 +413,7 @@ impl Column {
 
 /// A rectangle of one sheet (`Sheet1!A1:C10`, `/Sheet1/A1:C10`,
 /// `Sheet1!B5`), with zero-based inclusive corners in normal order.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetRange {
     /// The sheet, matched without regard to case.
     pub(crate) sheet: String,
@@ -410,12 +421,6 @@ pub struct SheetRange {
     pub(crate) first: (u32, u32),
     /// The last `(column, row)`.
     pub(crate) last: (u32, u32),
-}
-
-impl std::fmt::Debug for SheetRange {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("SheetRange { .. }")
-    }
 }
 
 impl SheetRange {
@@ -441,8 +446,22 @@ impl SheetRange {
         })
     }
 
-    /// Parses OfficeCLI's `--range` forms: `Sheet1!A1:C10`,
-    /// `'My Data'!B5` and `/Sheet1/A1:C10`.
+    /// Parses OfficeCLI's `--range` forms: `Sheet1!A1:C10`, `Sheet1!B5` and
+    /// `/Sheet1/A1:C10`.
+    ///
+    /// A sheet name holding spaces, `!` or other punctuation is quoted as
+    /// spreadsheets quote it, `'My Data'!A1` or `'a!b'!A1`, with a quote
+    /// inside the name doubled (`'Bob''s'!A1`). An unquoted name cannot
+    /// hold `!` or `'`.
+    ///
+    /// ```
+    /// use litchi_ops::view::SheetRange;
+    ///
+    /// assert_eq!(SheetRange::parse("'Bob''s data'!C3:A1")?.sheet(), "Bob's data");
+    /// assert_eq!(SheetRange::parse("'a!b'!B2")?.first(), (1, 1));
+    /// assert!(SheetRange::parse("'Sheet1!A1").is_err());
+    /// # Ok::<(), litchi_ops::Error>(())
+    /// ```
     ///
     /// # Errors
     ///
@@ -450,16 +469,18 @@ impl SheetRange {
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
         let parts = match text.strip_prefix('/') {
-            Some(rest) => rest.split_once('/'),
-            None => text.split_once('!'),
+            Some(rest) => rest
+                .rsplit_once('/')
+                .map(|(sheet, cells)| (Cow::Borrowed(sheet), cells)),
+            None => split_sheet(text),
         };
         let parsed = parts.and_then(|(sheet, cells)| {
-            let sheet = sheet.trim_matches('\'');
-            Self::new(sheet, CellRange::parse(cells)?).ok()
+            Self::new(sheet.into_owned(), CellRange::parse(cells)?).ok()
         });
         parsed.ok_or_else(|| {
-            Error::new(Code::InvalidArgument, "invalid worksheet range")
-                .with_suggestion("write Sheet1!A1:C10, /Sheet1/A1:C10 or one cell, Sheet1!B5")
+            Error::new(Code::InvalidArgument, "invalid worksheet range").with_suggestion(
+                "write Sheet1!A1:C10, 'My Data'!B5 or /Sheet1/A1:C10; double a quote inside a quoted name",
+            )
         })
     }
 
@@ -480,6 +501,34 @@ impl SheetRange {
     pub const fn last(&self) -> (u32, u32) {
         self.last
     }
+}
+
+/// Split `Sheet!cells`, or a quoted name with doubled inner quotes followed
+/// by `!cells`, into the unquoted sheet name and the cells; `None` for an
+/// unbalanced quote or a stray `!` or `'`.
+fn split_sheet(text: &str) -> Option<(Cow<'_, str>, &str)> {
+    let Some(quoted) = text.strip_prefix('\'') else {
+        let (sheet, cells) = text.split_once('!')?;
+        return (!sheet.contains('\'')).then_some((Cow::Borrowed(sheet), cells));
+    };
+    let mut name = String::new();
+    let mut characters = quoted.char_indices();
+    while let Some((offset, character)) = characters.next() {
+        if character != '\'' {
+            name.push(character);
+            continue;
+        }
+        let rest = &quoted[offset + 1..];
+        if rest.starts_with('\'') {
+            name.push('\'');
+            characters.next();
+            continue;
+        }
+        return rest
+            .strip_prefix('!')
+            .map(|cells| (Cow::Owned(name), cells));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -510,6 +559,16 @@ mod tests {
         assert_eq!(
             SheetRange::parse("Sheet1").unwrap_err().code(),
             Code::InvalidArgument
+        );
+        for refused in ["'Sheet1!A1", "Sheet'1!A1", "'a'b'!A1", "''!A1", "a!b!A1"] {
+            assert!(SheetRange::parse(refused).is_err(), "{refused}");
+        }
+        assert_eq!(SheetRange::parse("'a!b'!A1").unwrap().sheet(), "a!b");
+        assert_eq!(SheetRange::parse("'it''s'!A1").unwrap().sheet(), "it's");
+        let debug = format!("{:?}", SheetRange::parse("Data!B2").unwrap());
+        assert!(
+            debug.contains("Data") && debug.contains("(1, 1)"),
+            "{debug}"
         );
         let options = Options::default().with_columns("c, A,C").expect("letters");
         assert_eq!(

@@ -204,3 +204,45 @@ fn padding_runs_are_not_cells_and_coordinates_are_checked() {
         Code::NotFound
     );
 }
+
+/// A cell annotation is the cell's note, not its text: neither the node
+/// view nor the worksheet reads the annotation's author or paragraphs as
+/// cell text, on either open route.
+#[test]
+fn annotations_do_not_leak_into_cell_text() {
+    use litchi_ops::NewNode;
+
+    let [file, _] = routes("odf/corpus/calc-two-sheets.ods");
+    let noted = file
+        .add(
+            "/sheet1/C3",
+            NewNode::new("comment")
+                .prop("text", "NOTE")
+                .prop("author", "me"),
+        )
+        .unwrap()
+        .into_file();
+    let bytes = noted.to_bytes().unwrap();
+    let temporary = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(temporary.path(), &bytes).unwrap();
+    for file in [
+        litchi_ops::open_bytes(bytes.clone()).unwrap(),
+        litchi_ops::open(temporary.path()).unwrap(),
+    ] {
+        let text = file
+            .get("/sheet1/C3")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .map(std::borrow::Cow::into_owned);
+        assert_eq!(text.as_deref(), Some("another"));
+        let workbook = file.workbook().unwrap();
+        let sheet = WorkbookTrait::worksheet_by_index(&workbook, 0).unwrap();
+        assert_eq!(
+            sheet.cell_by_coordinate("C3").unwrap().value(),
+            &CellValue::String("another".to_owned())
+        );
+        assert_eq!(file.query("comment").unwrap().count(), 1);
+    }
+}

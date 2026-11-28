@@ -397,7 +397,7 @@ impl File {
     /// # Errors
     /// As [`Self::view_with`].
     pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
-        self.check_view_options(options)?;
+        self.check_view_options(mode, options)?;
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_json(self, options).map(crate::view::Json::issues);
         }
@@ -481,7 +481,7 @@ impl File {
         options: &Options,
         output: &mut W,
     ) -> Result<()> {
-        self.check_view_options(options)?;
+        self.check_view_options(mode, options)?;
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_to(self, options, output);
         }
@@ -532,7 +532,29 @@ impl File {
 
 impl File {
     /// Refuse bounded view options for a format whose renderer takes none.
-    fn check_view_options(&self, options: &Options) -> Result<()> {
+    fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
+        if mode == Mode::Issues {
+            // The issues view pages findings for every validating format;
+            // iWork has no validator.
+            return match self.format() {
+                Some(format @ (FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)) => {
+                    Err(Error::new(
+                        crate::Code::UnsupportedCapability,
+                        "the `issues` view needs a structural validator this format does not have",
+                    )
+                    .with_format(format)
+                    .with_suggestion("use the text, annotated, outline or stats view"))
+                },
+                _ => Ok(()),
+            };
+        }
+        if matches!(mode, Mode::Outline | Mode::Stats) && !options.is_unbounded() {
+            return Err(Error::new(
+                crate::Code::InvalidArgument,
+                "the outline and stats views summarize the whole file and take no view options",
+            )
+            .with_suggestion("bound the text or annotated view instead"));
+        }
         let takes_options = match self {
             #[cfg(feature = "doc")]
             Self::Doc(_) => false,
@@ -546,10 +568,31 @@ impl File {
             Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => false,
             _ => true,
         };
-        match self.format() {
-            Some(format) if !takes_options => options.require_unbounded(format),
-            _ => Ok(()),
+        if let Some(format) = self.format()
+            && !takes_options
+        {
+            options.require_unbounded(format)?;
         }
+        #[cfg(workbook_view)]
+        if let Some(range) = options.range()
+            && self.family() == Some(Family::Workbook)
+        {
+            let names = self.workbook()?.worksheet_names()?;
+            if !names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(range.sheet()))
+            {
+                let error = Error::new(
+                    crate::Code::NotFound,
+                    "the view range names a sheet the workbook does not have",
+                );
+                return Err(match self.format() {
+                    Some(format) => error.with_format(format),
+                    None => error,
+                });
+            }
+        }
+        Ok(())
     }
 }
 

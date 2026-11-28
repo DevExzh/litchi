@@ -9,14 +9,22 @@
 //! Values convert as follows: strings keep their text; numbers,
 //! percentages (in the stored fractional domain) and currency amounts
 //! become [`CellValue::Float`]; booleans become [`CellValue::Bool`]; a date
-//! becomes a [`CellValue::DateTime`] serial counted from 1899-12-30, the
-//! ODF default null date, and a time (an ISO 8601 duration) becomes a
-//! [`CellValue::DateTime`] fraction of days; a value type the leaf does not
+//! becomes a [`CellValue::DateTime`] serial: days since the workbook's
+//! null date (`table:null-date`, 1899-12-30 by default), its time of day the
+//! fraction; and a time (an ISO 8601 duration) becomes a
+//! [`CellValue::DateTime`] count of days; a value type the leaf does not
 //! interpret, or a date or time it cannot parse, keeps its displayed text as
 //! a [`CellValue::String`]. A cell with a formula becomes a
 //! [`CellValue::Formula`] whose expression is the stored OpenFormula text
 //! without its namespace prefix and `=`, and whose cached value is the
 //! converted stored value.
+//!
+//! Date serials count days of the proleptic Gregorian calendar. With the
+//! default null date they equal the 1900 date system's serials from
+//! 1900-03-01 on; that system counts a 1900-02-29 that never existed, so
+//! its serials of earlier dates are one more than these. A time-zone
+//! designator on a date is ignored: the serial is the wall-clock date and
+//! time as written, as spreadsheet serials carry no zone.
 
 use std::borrow::Cow;
 
@@ -35,6 +43,8 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 pub(crate) struct OdsSheet<'a> {
     sheet: &'a Sheet,
     index: &'a SheetIndex,
+    /// The day number date serials count from.
+    epoch: i64,
 }
 
 impl<'a> OdsSheet<'a> {
@@ -49,7 +59,12 @@ impl<'a> OdsSheet<'a> {
             .with_format(FileFormat::Ods)
         })?;
         let index = handle.cache().sheet(sheets, position)?;
-        Ok(Self { sheet, index })
+        let epoch = null_date(handle.null_date().as_deref());
+        Ok(Self {
+            sheet,
+            index,
+            epoch,
+        })
     }
 
     /// The first worksheet of `handle` named exactly `name`.
@@ -74,7 +89,7 @@ impl<'a> OdsSheet<'a> {
     fn value_at(&self, row: u32, column: u32) -> CellValue {
         self.sheet
             .cell(row as usize, column as usize)
-            .map_or(CellValue::Empty, convert)
+            .map_or(CellValue::Empty, |cell| convert(cell, self.epoch))
     }
 
     pub(crate) fn cell(&self, row: u32, column: u32) -> Result<OwnedCell> {
@@ -101,6 +116,7 @@ impl<'a> OdsSheet<'a> {
         Cells {
             sheet: self.sheet,
             entries: self.index.cells().iter(),
+            epoch: self.epoch,
         }
     }
 
@@ -143,7 +159,7 @@ impl<'a> OdsSheet<'a> {
                 values.get_mut(entry.column as usize),
                 entry.cell(self.sheet),
             ) {
-                *slot = convert(cell);
+                *slot = convert(cell, self.epoch);
             }
         }
         values
@@ -160,6 +176,7 @@ impl<'a> OdsSheet<'a> {
             sheet: OdsSheet {
                 sheet: self.sheet,
                 index: self.index,
+                epoch: self.epoch,
             },
             next: 0,
         }
@@ -170,6 +187,7 @@ impl<'a> OdsSheet<'a> {
 pub(crate) struct Cells<'a> {
     sheet: &'a Sheet,
     entries: std::slice::Iter<'a, Entry>,
+    epoch: i64,
 }
 
 impl Iterator for Cells<'_> {
@@ -177,7 +195,9 @@ impl Iterator for Cells<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let entry = self.entries.next()?;
-        let value = entry.cell(self.sheet).map_or(CellValue::Empty, convert);
+        let value = entry
+            .cell(self.sheet)
+            .map_or(CellValue::Empty, |cell| convert(cell, self.epoch));
         Some(Ok(OwnedCell::new(entry.row + 1, entry.column + 1, value)))
     }
 }
@@ -236,8 +256,9 @@ impl<'a> Iterator for Worksheets<'a> {
     }
 }
 
-/// The [`CellValue`] of an ODS cell run.
-pub(crate) fn convert(cell: &Cell) -> CellValue {
+/// The [`CellValue`] of an ODS cell run, its dates counted from the day
+/// number `epoch`.
+pub(crate) fn convert(cell: &Cell, epoch: i64) -> CellValue {
     let value = match &cell.value {
         OdsValue::Empty if cell.text.is_empty() => CellValue::Empty,
         OdsValue::Empty | OdsValue::Unknown { .. } => CellValue::String(cell.text.clone()),
@@ -246,7 +267,7 @@ pub(crate) fn convert(cell: &Cell) -> CellValue {
         | OdsValue::Percentage(value)
         | OdsValue::Currency { value, .. } => CellValue::Float(*value),
         OdsValue::Boolean(value) => CellValue::Bool(*value),
-        OdsValue::Date(lexical) => date_serial(lexical)
+        OdsValue::Date(lexical) => date_serial(lexical, epoch)
             .map_or_else(|| CellValue::String(cell.text.clone()), CellValue::DateTime),
         OdsValue::Time(lexical) => duration_days(lexical)
             .map_or_else(|| CellValue::String(cell.text.clone()), CellValue::DateTime),
@@ -289,13 +310,39 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
-/// The 1899-12-30-based serial of an `xsd:date` or `xsd:dateTime` lexical
-/// value; `None` when it does not parse.
-fn date_serial(lexical: &str) -> Option<f64> {
-    let (date, time) = match lexical.split_once('T') {
-        Some((date, time)) => (date, Some(time)),
-        None => (lexical, None),
-    };
+/// The day number of 1899-12-30, the ODF default null date.
+const DEFAULT_NULL_DATE: i64 = -25_569;
+
+/// The day number of a workbook's null date: its `table:null-date`, or
+/// 1899-12-30 when it declares none or one that does not parse.
+pub(crate) fn null_date(declared: Option<&str>) -> i64 {
+    declared
+        .and_then(|lexical| civil_days(strip_zone(lexical).split('T').next()?))
+        .unwrap_or(DEFAULT_NULL_DATE)
+}
+
+/// `lexical` without a trailing time-zone designator (`Z`, `+hh:mm`,
+/// `-hh:mm`): the wall-clock date and time as written.
+fn strip_zone(lexical: &str) -> &str {
+    if let Some(rest) = lexical.strip_suffix('Z') {
+        return rest;
+    }
+    let bytes = lexical.as_bytes();
+    if bytes.len() > 6 {
+        let sign = bytes[bytes.len() - 6];
+        let zone = &lexical[lexical.len() - 5..];
+        if (sign == b'+' || sign == b'-')
+            && zone.as_bytes()[2] == b':'
+            && zone.bytes().filter(u8::is_ascii_digit).count() == 4
+        {
+            return &lexical[..lexical.len() - 6];
+        }
+    }
+    lexical
+}
+
+/// The day number of a `YYYY-MM-DD` date.
+fn civil_days(date: &str) -> Option<i64> {
     let mut parts = date.splitn(3, '-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
@@ -303,7 +350,20 @@ fn date_serial(lexical: &str) -> Option<f64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let days = days_from_civil(year, month, day) - days_from_civil(1899, 12, 30);
+    Some(days_from_civil(year, month, day))
+}
+
+/// The serial of an `xsd:date` or `xsd:dateTime` lexical value counted
+/// from the day number `epoch`; `None` when it does not parse. A
+/// time-zone designator is ignored: the value is the wall-clock date and
+/// time as written.
+fn date_serial(lexical: &str, epoch: i64) -> Option<f64> {
+    let lexical = strip_zone(lexical);
+    let (date, time) = match lexical.split_once('T') {
+        Some((date, time)) => (date, Some(time)),
+        None => (lexical, None),
+    };
+    let days = civil_days(date)? - epoch;
     let seconds = match time {
         Some(time) => {
             let mut fields = time.splitn(3, ':');
@@ -360,11 +420,23 @@ mod tests {
 
     #[test]
     fn dates_are_serials_from_the_odf_null_date() {
-        assert_eq!(date_serial("1899-12-31"), Some(1.0));
-        assert_eq!(date_serial("1900-03-01"), Some(61.0));
-        assert_eq!(date_serial("2024-01-15"), Some(45_306.0));
-        assert_eq!(date_serial("2024-01-15T12:00:00"), Some(45_306.5));
-        assert_eq!(date_serial("not a date"), None);
+        let epoch = null_date(None);
+        assert_eq!(date_serial("1899-12-31", epoch), Some(1.0));
+        assert_eq!(date_serial("1900-03-01", epoch), Some(61.0));
+        assert_eq!(date_serial("2024-01-15", epoch), Some(45_306.0));
+        assert_eq!(date_serial("2024-01-15T12:00:00", epoch), Some(45_306.5));
+        assert_eq!(date_serial("not a date", epoch), None);
+        // A zone is ignored: the wall-clock value as written.
+        assert_eq!(date_serial("2024-01-15T12:00:00Z", epoch), Some(45_306.5));
+        assert_eq!(
+            date_serial("2024-01-15T12:00:00+05:30", epoch),
+            Some(45_306.5)
+        );
+        assert_eq!(date_serial("2024-01-15-08:00", epoch), Some(45_306.0));
+        // A declared null date moves the epoch (StarCalc's 1904-01-01).
+        let starcalc = null_date(Some("1904-01-01"));
+        assert_eq!(date_serial("1904-01-02", starcalc), Some(1.0));
+        assert_eq!(null_date(Some("garbage")), epoch);
     }
 
     #[test]

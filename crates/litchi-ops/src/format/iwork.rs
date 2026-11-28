@@ -116,6 +116,10 @@ struct State {
     /// building the tree.
     #[cfg(feature = "pages")]
     paragraph_starts: OnceLock<Box<[usize]>>,
+    /// The visible text of every Pages body paragraph, built on the first
+    /// read of the document view.
+    #[cfg(feature = "pages")]
+    paragraph_texts: OnceLock<Box<[String]>>,
     /// The worksheets a Numbers workbook lends through the workbook view,
     /// mapped from its sheets and tables on their first use.
     #[cfg(feature = "numbers")]
@@ -373,6 +377,8 @@ impl Iwork {
             full: OnceLock::new(),
             #[cfg(feature = "pages")]
             paragraph_starts: OnceLock::new(),
+            #[cfg(feature = "pages")]
+            paragraph_texts: OnceLock::new(),
             #[cfg(feature = "numbers")]
             worksheets: OnceLock::new(),
             origin,
@@ -383,6 +389,12 @@ impl Iwork {
     #[cfg(feature = "pages")]
     pub(crate) fn paragraph_starts(&self, build: impl FnOnce() -> Box<[usize]>) -> &[usize] {
         self.0.paragraph_starts.get_or_init(build)
+    }
+
+    /// The Pages paragraph texts, computed by `build` on the first call.
+    #[cfg(feature = "pages")]
+    pub(crate) fn paragraph_texts(&self, build: impl FnOnce() -> Box<[String]>) -> &[String] {
+        self.0.paragraph_texts.get_or_init(build)
     }
 
     /// The same file, saving to `origin`. Called on a handle the open route

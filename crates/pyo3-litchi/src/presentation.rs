@@ -19,7 +19,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// What a `Presentation` reads: a unified file of the presentation family,
-/// or a Keynote `File`, which has no family view (its leaf package is read).
+/// or a Keynote `File`, which this binding reads through its leaf package.
 enum Source {
     File(litchi::File),
     Keynote(litchi::File),

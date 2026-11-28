@@ -74,11 +74,7 @@ pub(crate) enum Inner<'a> {
     Odt(&'a Odt),
     #[cfg(feature = "pages")]
     Pages {
-        /// The unified handle, which Markdown output converts through.
-        #[cfg_attr(
-            not(feature = "markdown"),
-            expect(dead_code, reason = "the Markdown adapter is the only reader")
-        )]
+        /// The unified handle: its paragraph cache, and Markdown output.
         handle: &'a crate::format::iwork::Iwork,
         package: &'a litchi_pages::Package,
     },
@@ -90,17 +86,23 @@ fn pages_error(error: crate::format::iwork::LeafError) -> Error {
     crate::format::iwork::leaf_error(error, FileFormat::Pages)
 }
 
-/// The visible text of every Pages body paragraph, section by section.
+/// The visible text of every Pages body paragraph, section by section,
+/// built once per handle.
 #[cfg(feature = "pages")]
-fn pages_paragraphs(package: &litchi_pages::Package) -> Vec<String> {
+fn pages_paragraphs<'a>(
+    handle: &'a crate::format::iwork::Iwork,
+    package: &litchi_pages::Package,
+) -> &'a [String] {
     use crate::format::iwork::pages::{section_text, visible};
 
-    let mut paragraphs = Vec::new();
-    for index in 0..package.sections().len() {
-        let text = section_text(package, index);
-        paragraphs.extend(text.split('\n').map(|line| visible(line).0));
-    }
-    paragraphs
+    handle.paragraph_texts(|| {
+        let mut paragraphs = Vec::new();
+        for index in 0..package.sections().len() {
+            let text = section_text(package, index);
+            paragraphs.extend(text.split('\n').map(|line| visible(line).0));
+        }
+        paragraphs.into_boxed_slice()
+    })
 }
 
 /// Every Pages body table with its values, in catalog order: the tables
@@ -304,7 +306,7 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.paragraph_count(),
             #[cfg(feature = "pages")]
-            Inner::Pages { package, .. } => Ok(pages_paragraphs(package).len()),
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package).len()),
         }
     }
 
@@ -372,7 +374,9 @@ impl<'a> DocumentView<'a> {
                 },
             },
             #[cfg(feature = "pages")]
-            Inner::Pages { package, .. } => Ok(pages_paragraphs(package).into_iter().nth(index)),
+            Inner::Pages { handle, package } => {
+                Ok(pages_paragraphs(handle, package).get(index).cloned())
+            },
         }
     }
 
@@ -427,9 +431,9 @@ impl<'a> DocumentView<'a> {
                 ),
             },
             #[cfg(feature = "pages")]
-            Inner::Pages { package, .. } => Ok(pages_paragraphs(package)
-                .into_iter()
-                .nth(index)
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+                .get(index)
+                .cloned()
                 .map(Paragraph::Pages)),
         }
     }
@@ -501,8 +505,9 @@ impl<'a> DocumentView<'a> {
                 },
             },
             #[cfg(feature = "pages")]
-            Inner::Pages { package, .. } => Ok(pages_paragraphs(package)
-                .into_iter()
+            Inner::Pages { handle, package } => Ok(pages_paragraphs(handle, package)
+                .iter()
+                .cloned()
                 .map(Paragraph::Pages)
                 .collect()),
         }
@@ -646,10 +651,11 @@ impl<'a> DocumentView<'a> {
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt_elements(odt),
             #[cfg(feature = "pages")]
-            Inner::Pages { package, .. } => {
+            Inner::Pages { handle, package } => {
                 let tables = pages_tables(package)?;
-                Ok(pages_paragraphs(package)
-                    .into_iter()
+                Ok(pages_paragraphs(handle, package)
+                    .iter()
+                    .cloned()
                     .map(|paragraph| {
                         DocumentElement::Paragraph(Box::new(Paragraph::Pages(paragraph)))
                     })

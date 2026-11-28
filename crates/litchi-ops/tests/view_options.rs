@@ -246,3 +246,35 @@ fn the_issues_view_is_a_gap_for_iwork() {
         Some(Code::UnsupportedCapability)
     );
 }
+
+#[test]
+fn bounds_a_view_cannot_honour_are_refused() {
+    let file = xlsx();
+    let page = Options::builder().start(2).build().unwrap();
+    for mode in [Mode::Outline, Mode::Stats] {
+        assert_eq!(
+            file.view_with(mode, &page).unwrap_err().code(),
+            Code::InvalidArgument,
+            "{mode:?}"
+        );
+        assert!(file.view_with(mode, &Options::default()).is_ok());
+    }
+    let missing = Options::builder()
+        .range(SheetRange::parse("NoSuchSheet!A1:B2").unwrap())
+        .build()
+        .unwrap();
+    assert_eq!(
+        file.view_with(Mode::Text, &missing).unwrap_err().code(),
+        Code::NotFound
+    );
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn the_issues_view_pages_for_every_validating_format() {
+    let file = litchi_ops::open_bytes(br"{\rtf1 Hello\par World}".to_vec()).unwrap();
+    let page = Options::builder().max_lines(1).build().unwrap();
+    let shown = file.view_with(Mode::Issues, &page).unwrap();
+    assert!(shown.starts_with("Validation: "), "{shown}");
+    assert!(shown.lines().count() <= 2, "{shown}");
+}

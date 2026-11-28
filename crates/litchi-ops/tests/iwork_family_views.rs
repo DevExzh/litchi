@@ -147,6 +147,11 @@ mod keynote {
                 .ok()
                 .and_then(|node| node.view().text().unwrap().map(Cow::into_owned));
             assert_eq!(slide.notes().map(str::to_owned), notes, "{path}");
+            assert_eq!(
+                slide.hidden().map(|hidden| hidden.to_string()),
+                prop(&file, &path, "hidden"),
+                "{path}"
+            );
             if let Some(title) = slide.title().unwrap() {
                 assert!(slide.text().unwrap().starts_with(&title));
             }
@@ -295,8 +300,12 @@ mod numbers {
         // The empty sheet keeps the name; the table's grid takes the suffix.
         let empty = WorkbookTrait::worksheet_by_name(&workbook, &collision).unwrap();
         assert_eq!(empty.row_count(), 0);
-        let table = WorkbookTrait::worksheet_by_name(&workbook, &format!("{collision} (2)")).unwrap();
-        let rows: usize = prop(&file, "/sheet[2]/table[1]", "rowCount").unwrap().parse().unwrap();
+        let table =
+            WorkbookTrait::worksheet_by_name(&workbook, &format!("{collision} (2)")).unwrap();
+        let rows: usize = prop(&file, "/sheet[2]/table[1]", "rowCount")
+            .unwrap()
+            .parse()
+            .unwrap();
         assert_eq!(table.row_count(), rows);
     }
 
@@ -354,9 +363,7 @@ fn every(dir: &str, extension: &str) -> Vec<(String, File)> {
     let mut files: Vec<_> = std::fs::read_dir(&root)
         .expect("fixture directory")
         .map(|entry| entry.expect("entry").path())
-        .filter(|path| {
-            path.is_file() && path.extension().is_some_and(|ext| ext == extension)
-        })
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == extension))
         .collect();
     files.sort();
     files
@@ -376,7 +383,9 @@ fn every_pages_fixture_has_a_document_view_that_agrees_with_the_node_view() {
     let fixtures = every("pages", "pages");
     assert!(fixtures.len() > 20, "{}", fixtures.len());
     for (name, file) in fixtures {
-        let document = file.document().unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let document = file
+            .document()
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let tables = document
             .tables()
             .unwrap_or_else(|error| panic!("{name}: tables: {error:?}"));
