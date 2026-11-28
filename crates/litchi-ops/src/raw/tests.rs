@@ -3,7 +3,7 @@
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "odt"))]
 use super::Action;
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
-use super::NewPart;
+use super::{NewPart, PartType};
 use crate::Code;
 use litchi_core::FileFormat;
 
@@ -153,7 +153,7 @@ fn docx_raw_set_refusals() {
 fn docx_add_part() {
     let file = crate::create(FileFormat::Docx).unwrap();
     let added = file
-        .add_part("/document", NewPart::of_type("header").unwrap())
+        .add_part("/document", NewPart::of_type(PartType::Header))
         .unwrap();
     assert_eq!(added.part, "/word/header1.xml");
     let header = added.file.raw("/header[1]").unwrap();
@@ -161,7 +161,7 @@ fn docx_add_part() {
     assert!(header.content_type().ends_with("header+xml"));
     let again = added
         .file
-        .add_part("/document", NewPart::of_type("header").unwrap())
+        .add_part("/document", NewPart::of_type(PartType::Header))
         .unwrap();
     assert_eq!(again.part, "/word/header2.xml");
     assert_ne!(again.relationship_id, added.relationship_id);
@@ -195,7 +195,7 @@ fn docx_add_part() {
     );
     assert!(broken.is_err());
     assert_eq!(
-        NewPart::of_type("table").unwrap_err().code(),
+        PartType::from_wire("table").unwrap_err().code(),
         Code::UnsupportedType
     );
 }
@@ -210,9 +210,9 @@ fn xlsx_sheet_aliases() {
     assert_eq!(file.raw("/sheet[1]").unwrap().name(), sheet.name());
     assert_eq!(file.raw("/workbook").unwrap().name(), "/xl/workbook.xml");
     // A sheet without a drawing has nowhere to relate a chart from.
-    let chart = file.add_part("/Sheet1", NewPart::of_type("chart").unwrap());
+    let chart = file.add_part("/Sheet1", NewPart::of_type(PartType::Chart));
     assert_eq!(chart.unwrap_err().code(), Code::UnsupportedCapability);
-    let header = file.add_part("/Sheet1", NewPart::of_type("header").unwrap());
+    let header = file.add_part("/Sheet1", NewPart::of_type(PartType::Header));
     assert_eq!(header.unwrap_err().code(), Code::UnsupportedType);
     let edited = file
         .raw_set("/Sheet1", "//x:sheetData", Action::Append, Some(r#"<x:row r="1"><x:c r="A1" t="inlineStr"><x:is><x:t>raw</x:t></x:is></x:c></x:row>"#))
@@ -256,7 +256,7 @@ fn pptx_slide_aliases_and_append() {
     assert!(edited.file.validate().unwrap().is_valid());
     let chart = edited
         .file
-        .add_part("/slide[1]", NewPart::of_type("chart").unwrap())
+        .add_part("/slide[1]", NewPart::of_type(PartType::Chart))
         .unwrap();
     assert_eq!(chart.part, "/ppt/charts/chart1.xml");
     assert_eq!(

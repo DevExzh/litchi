@@ -1694,6 +1694,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn integer_wire_values_coerce_to_boolean_flags() {
+        for (value, expected) in [(0, false), (1, true)] {
+            PropValue::Int(value)
+                .with_coerced(ValueType::Bool, |coerced| {
+                    assert!(matches!(coerced, Some(Scalar::Bool(actual)) if actual == expected));
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            PropValue::Int(2)
+                .with_coerced(ValueType::Bool, |_| Ok(()))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+
     fn collect<'a>(input: impl IntoProps<'a>) -> Vec<(String, PropValue<'a>)> {
         input
             .into_props()

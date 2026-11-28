@@ -1,6 +1,6 @@
 //! The raw layer's Python arguments.
 
-use litchi::raw::NewPart;
+use litchi::raw::{NewPart, PartType};
 
 use crate::errors::Failure;
 use litchi::Code;
@@ -16,7 +16,10 @@ pub(crate) fn new_part(
 ) -> Result<NewPart, Failure> {
     match kind {
         Some(kind) if !kind.eq_ignore_ascii_case("custom") => {
-            let part = NewPart::of_type(kind).map_err(|error| Failure::read(&error))?;
+            let part = kind
+                .parse::<PartType>()
+                .map(NewPart::of_type)
+                .map_err(|error| Failure::read(&error))?;
             Ok(match name {
                 Some(name) => part.named(name),
                 None => part,

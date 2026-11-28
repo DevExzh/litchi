@@ -188,8 +188,8 @@ impl Serialize for PartInfo {
 /// A part for [`File::add_part`]: its content type, the relationship type
 /// that links it to its parent, its payload, and optionally its name.
 ///
-/// [`NewPart::of_type`] builds OfficeCLI's `add-part --type` parts (an empty
-/// chart, header or footer); [`NewPart::new`] adds any payload.
+/// [`NewPart::of_type`] builds the typed OfficeCLI `add-part --type` parts
+/// (an empty chart, header or footer); [`NewPart::new`] adds any payload.
 #[derive(Clone)]
 pub struct NewPart {
     kind: Kind,
@@ -206,6 +206,49 @@ enum Kind {
         relationship_type: String,
         bytes: Vec<u8>,
     },
+}
+
+/// A built-in package part that can be created without a custom payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PartType {
+    /// A DrawingML chart part.
+    Chart,
+    /// A WordprocessingML header part.
+    Header,
+    /// A WordprocessingML footer part.
+    Footer,
+}
+
+impl PartType {
+    /// The wire spelling accepted by the CLI and bindings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chart => "chart",
+            Self::Header => "header",
+            Self::Footer => "footer",
+        }
+    }
+
+    /// Parse a wire spelling, ignoring ASCII case.
+    pub fn from_wire(text: &str) -> Result<Self> {
+        match text.trim() {
+            text if text.eq_ignore_ascii_case("chart") => Ok(Self::Chart),
+            text if text.eq_ignore_ascii_case("header") => Ok(Self::Header),
+            text if text.eq_ignore_ascii_case("footer") => Ok(Self::Footer),
+            _ => Err(OpsError::new(Code::UnsupportedType, "unknown part type")
+                .with_suggestion("use chart, header or footer, or NewPart::new for any payload")),
+        }
+    }
+}
+
+impl FromStr for PartType {
+    type Err = OpsError;
+
+    fn from_str(text: &str) -> std::result::Result<Self, Self::Err> {
+        Self::from_wire(text)
+    }
 }
 
 /// The DrawingML chart content type.
@@ -230,18 +273,18 @@ impl NewPart {
     ///
     /// # Errors
     /// Returns `unsupported_type` for any other type.
-    pub fn of_type(kind: &str) -> Result<Self> {
-        let kind = if kind.eq_ignore_ascii_case("chart") {
-            Kind::Chart
-        } else if kind.eq_ignore_ascii_case("header") {
-            Kind::Header
-        } else if kind.eq_ignore_ascii_case("footer") {
-            Kind::Footer
-        } else {
-            return Err(OpsError::new(Code::UnsupportedType, "unknown part type")
-                .with_suggestion("use chart, header or footer, or NewPart::new for any payload"));
+    pub fn of_type(kind: PartType) -> Self {
+        let kind = match kind {
+            PartType::Chart => Kind::Chart,
+            PartType::Header => Kind::Header,
+            PartType::Footer => Kind::Footer,
         };
-        Ok(Self { kind, name: None })
+        Self { kind, name: None }
+    }
+
+    /// Parse a wire type from the CLI or a binding, then build the typed part.
+    pub fn of_wire_type(kind: &str) -> Result<Self> {
+        Ok(Self::of_type(PartType::from_wire(kind)?))
     }
 
     /// Any part: its content type, the relationship type its parent links
@@ -547,10 +590,10 @@ impl File {
     /// ```
     /// # #[cfg(feature = "docx")]
     /// # {
-    /// use litchi_ops::raw::NewPart;
+    /// use litchi_ops::raw::{NewPart, PartType};
     ///
     /// let file = litchi_ops::create(litchi_core::FileFormat::Docx)?;
-    /// let added = file.add_part("/document", NewPart::of_type("header")?)?;
+    /// let added = file.add_part("/document", NewPart::of_type(PartType::Header))?;
     /// assert_eq!(added.part, "/word/header1.xml");
     /// assert!(added.relationship_id.starts_with("rId"));
     /// assert!(added.file.raw("/header[1]").is_ok());

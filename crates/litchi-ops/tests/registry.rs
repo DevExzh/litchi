@@ -103,6 +103,31 @@ fn registry_export_matches_capabilities() {
     }
 }
 
+#[test]
+fn element_aliases_resolve_to_the_canonical_registry_row() {
+    use litchi_ops::capabilities::Capabilities;
+
+    for format in enabled_formats() {
+        let capabilities = Capabilities::of(format);
+        let schema = litchi_ops::schema(format);
+        for element in capabilities.elements() {
+            let canonical = element.kind();
+            for alias in element.aliases() {
+                assert_eq!(
+                    capabilities.element_named(alias).map(|row| row.kind()),
+                    Some(canonical),
+                    "{format:?} capability alias {alias}"
+                );
+                assert_eq!(
+                    schema.element_named(alias).map(|row| row.kind()),
+                    Some(canonical),
+                    "{format:?} schema alias {alias}"
+                );
+            }
+        }
+    }
+}
+
 /// Every format this build enables.
 fn enabled_formats() -> impl Iterator<Item = FileFormat> {
     [

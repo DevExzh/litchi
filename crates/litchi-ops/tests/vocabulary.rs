@@ -665,3 +665,39 @@ fn vocabulary_is_generated_from_the_schema_export() {
     check(&dir.join("tokens.rs"), &render_tokens(&registry, &enums));
     check(&dir.join("keys.rs"), &render_keys(&registry));
 }
+
+#[test]
+fn dynamic_flat_keys_are_explicitly_accounted_for() {
+    let registry = read_registry();
+    let (_, property_enum) = token_enums(&registry);
+    let allowed = [
+        "cachedValue",
+        "col",
+        "height",
+        "highlight",
+        "hyperlink",
+        "indent",
+        "merge",
+        "outline",
+        "padding.bottom",
+        "padding.left",
+        "padding.right",
+        "padding.top",
+        "value",
+        "width",
+        "x",
+        "y",
+    ];
+    for (name, property) in &registry.properties {
+        let dynamic = matches!(
+            key_type(property, property_enum.get(name)),
+            KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
+        );
+        if dynamic {
+            assert!(
+                allowed.contains(&name.as_str()),
+                "unaccounted dynamic property {name}"
+            );
+        }
+    }
+}

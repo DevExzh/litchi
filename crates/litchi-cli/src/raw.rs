@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use litchi_ops::raw::{Action, NewPart};
+use litchi_ops::raw::{Action, NewPart, PartType};
 use litchi_ops::{Code, Error, File, Overwrite, Result, SaveOptions, SaveTo};
 
 use crate::{cli, exit, render};
@@ -166,7 +166,7 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
                 .ok_or_else(|| missing("a custom part needs --name"))?,
         )
     } else {
-        let part = NewPart::of_type(&args.kind)?;
+        let part = NewPart::of_type(args.kind.parse::<PartType>()?);
         match &args.name {
             Some(name) => part.named(name.clone()),
             None => part,
