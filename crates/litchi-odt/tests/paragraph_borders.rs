@@ -82,6 +82,33 @@ fn parses_all_border_attributes() {
 }
 
 #[test]
+fn package_round_trip_retains_producer_border_and_shadow_lexicals() {
+    let style = Style::named(
+        "Vendor",
+        Some(Properties {
+            border: Some(Border::new("vendor-outline 2pt sparkle #123456").unwrap()),
+            shadow: Some(table::Shadow::new("vendor-shadow offset unknown").unwrap()),
+            ..Default::default()
+        }),
+    );
+    let mut builder = Builder::new();
+    builder.add_paragraph_border_style(style.unwrap()).unwrap();
+    builder.add_paragraph("payload").unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let package = litchi_odt::generic::Package::from_bytes(&bytes).unwrap();
+    let parsed = package.paragraph_style_borders().unwrap();
+    let properties = parsed.get("Vendor").unwrap().properties.as_ref().unwrap();
+    assert_eq!(
+        properties.border.as_ref().unwrap().as_str(),
+        "vendor-outline 2pt sparkle #123456"
+    );
+    assert_eq!(
+        properties.shadow.as_ref().unwrap().as_str(),
+        "vendor-shadow offset unknown"
+    );
+}
+
+#[test]
 fn round_trip_serialize_reparse() {
     let set = parse(&wrap(full_properties())).unwrap();
     let style = set.get("P1").unwrap();

@@ -593,6 +593,9 @@ impl FromStr for BorderSpec {
     type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        if text.len() > 4096 || text.chars().any(char::is_control) {
+            return Err(InvalidValue::new("ODF border", text));
+        }
         if text == "none" {
             return Ok(Self {
                 width: None,
@@ -619,7 +622,11 @@ impl FromStr for BorderSpec {
             )
         });
         let Some(style_index) = style_index else {
-            return Err(InvalidValue::new("ODF border", text));
+            return Ok(Self {
+                width: None,
+                style: BorderStyle::Unknown(text.into()),
+                color: None,
+            });
         };
         let style = match words[style_index] {
             "solid" => BorderStyle::Solid,
@@ -665,6 +672,8 @@ pub enum ShadowSpec {
         offset_x: Length,
         offset_y: Length,
     },
+    /// A bounded producer-specific shadow spelling retained at the XML boundary.
+    Unknown(Box<str>),
 }
 
 impl PartialEq for ShadowSpec {
@@ -683,6 +692,7 @@ impl PartialEq for ShadowSpec {
                     offset_y: by,
                 },
             ) => a == b && ax == bx && ay == by,
+            (Self::Unknown(a), Self::Unknown(b)) => a == b,
             _ => false,
         }
     }
@@ -694,16 +704,21 @@ impl FromStr for ShadowSpec {
     type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, InvalidValue> {
+        if text.len() > 4096 || text.chars().any(char::is_control) {
+            return Err(InvalidValue::new("ODF shadow", text));
+        }
         if text == "none" {
             return Ok(Self::None);
         }
         let words = text.split_ascii_whitespace().collect::<Vec<_>>();
         let [color, x, y] = words.as_slice() else {
-            return Err(InvalidValue::new("ODF shadow", text));
+            return Ok(Self::Unknown(text.into()));
         };
-        let color = parse_color(color)?;
-        let offset_x = parse_length(x)?;
-        let offset_y = parse_length(y)?;
+        let (Ok(color), Ok(offset_x), Ok(offset_y)) =
+            (parse_color(color), parse_length(x), parse_length(y))
+        else {
+            return Ok(Self::Unknown(text.into()));
+        };
         Ok(Self::Offset {
             color,
             offset_x,
