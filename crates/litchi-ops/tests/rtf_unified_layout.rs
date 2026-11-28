@@ -245,7 +245,7 @@ fn typed_lengths_and_flags_reject_invalid_input_and_native_text_conflicts_are_at
     ));
     assert!(
         source
-            .add("/body", NewNode::new("p").prop("keepNext", true))
+            .add("/body", NewNode::wire("p").prop("keepNext", true))
             .is_err()
     );
     assert_eq!(source.to_bytes().unwrap(), INPUT);

@@ -163,7 +163,7 @@ fn worksheet_lifecycle_verbs_are_immutable_for_source_and_eager_owners() {
         let added = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "Data")
                     .prop("hidden", true),
             )
@@ -236,7 +236,7 @@ fn worksheet_lifecycle_patch_replays_and_mixed_cell_runs_are_barriers() {
         let commit = original
             .edit(|transaction| {
                 transaction.set(A1, props! { "value" => "before sheet" })?;
-                let added = transaction.add("/", NewNode::new("sheet").prop("name", "Data"))?;
+                let added = transaction.add("/", NewNode::wire("sheet").prop("name", "Data"))?;
                 assert_eq!(added.to_string(), SHEET2);
                 transaction.set(&added, props! { "hidden" => true })?;
                 Ok::<_, litchi_ops::Error>(())
@@ -312,7 +312,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
         let original_bytes = original.to_bytes().expect("serialize source");
 
         let default_name = original
-            .add("/", NewNode::new("sheet"))
+            .add("/", NewNode::wire("sheet"))
             .expect("the missing name uses the deterministic default");
         assert_eq!(default_name.path.to_string(), SHEET2);
         assert_eq!(
@@ -321,25 +321,25 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
         );
 
         let explicit_null = original
-            .add("/", NewNode::new("sheet").prop("name", PropValue::Null))
+            .add("/", NewNode::wire("sheet").prop("name", PropValue::Null))
             .expect_err("an explicit null sheet name is invalid");
         assert_eq!(explicit_null.code(), Code::InvalidValue);
         assert_eq!(explicit_null.property(), Some("name"));
 
         let empty_name = original
-            .add("/", NewNode::new("sheet").prop("name", ""))
+            .add("/", NewNode::wire("sheet").prop("name", ""))
             .expect_err("an empty sheet name is invalid");
         assert_eq!(empty_name.code(), Code::InvalidValue);
         assert_eq!(empty_name.property(), Some("name"));
 
         let duplicate = original
-            .add("/", NewNode::new("sheet").prop("name", "Sheet1"))
+            .add("/", NewNode::wire("sheet").prop("name", "Sheet1"))
             .expect_err("duplicate worksheet names must be refused");
         assert_eq!(duplicate.code(), Code::DuplicateName);
         assert_eq!(duplicate.property(), Some("name"));
 
         let invalid = original
-            .add("/", NewNode::new("sheet").prop("name", "bad/name"))
+            .add("/", NewNode::wire("sheet").prop("name", "bad/name"))
             .expect_err("invalid worksheet names must be refused");
         assert_eq!(invalid.code(), Code::InvalidValue);
         assert_eq!(invalid.property(), Some("name"));
@@ -359,7 +359,7 @@ fn worksheet_structural_guards_use_exact_codes_and_default_names() {
         let with_hidden = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "Hidden")
                     .prop("hidden", true),
             )
@@ -387,7 +387,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let at_position = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "AtPosition")
                     .at(Placement::Position(Position::new(1))),
             )
@@ -401,7 +401,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let before = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "Before")
                     .at(Placement::before(SHEET1).expect("before placement")),
             )
@@ -415,7 +415,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let after = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "After")
                     .at(Placement::after(SHEET1).expect("after placement")),
             )
@@ -429,7 +429,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let into_root = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "IntoRoot")
                     .at(Placement::inside("/").expect("into placement")),
             )
@@ -443,7 +443,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_position = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "BadPosition")
                     .at(Placement::Position(Position::new(2))),
             )
@@ -453,7 +453,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_anchor = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "BadAnchor")
                     .at(Placement::before("/sheet[99]").expect("parse bad anchor")),
             )
@@ -463,7 +463,7 @@ fn worksheet_add_and_move_accept_all_checked_placements() {
         let bad_parent = original
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "BadParent")
                     .at(Placement::inside(SHEET1).expect("parse sheet parent")),
             )

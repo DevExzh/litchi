@@ -369,14 +369,44 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
         "num",
         "level",
     ] {
-        let element = capabilities.element(element).expect(element);
+        let element = capabilities.element_named(element).expect(element);
         assert!(element.operations().get, "{}", element.name());
     }
-    assert!(capabilities.element("cell").unwrap().operations().set);
-    assert!(capabilities.element("footnote").unwrap().operations().set);
-    assert!(!capabilities.element("hyperlink").unwrap().operations().set);
-    assert!(capabilities.element("picture").unwrap().operations().remove);
-    assert!(!capabilities.element("picture").unwrap().operations().add);
+    assert!(
+        capabilities
+            .element(litchi_ops::ElementKind::Cell)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        capabilities
+            .element(litchi_ops::ElementKind::Footnote)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        !capabilities
+            .element(litchi_ops::ElementKind::Hyperlink)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        capabilities
+            .element(litchi_ops::ElementKind::Picture)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    assert!(
+        !capabilities
+            .element(litchi_ops::ElementKind::Picture)
+            .unwrap()
+            .operations()
+            .add
+    );
     let gap = |verb: &'static str, element: &'static str| {
         capabilities.gaps().any(|gap| {
             matches!(

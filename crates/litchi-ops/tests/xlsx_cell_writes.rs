@@ -537,7 +537,7 @@ fn batch_set(path: &'static str, properties: Props<'static>) -> BatchItem<'stati
 #[test]
 fn xlsx_cell_capabilities_match_the_unified_write_registry() {
     let cell = Capabilities::of(FileFormat::Xlsx)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("XLSX cell capability");
     for (key, get, set) in [
         ("value", false, true),

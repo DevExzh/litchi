@@ -345,7 +345,7 @@ fn native_toc_refresh_reuses_bookmarks_and_saved_pages_and_refuses_unknown_pages
         let extended = f
             .add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "NEW_HEADING_059")
                     .prop("style", "Heading1"),
             )

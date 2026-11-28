@@ -109,7 +109,10 @@ fn word_equation_objects_are_equation_nodes() {
         ] {
             let file = open(bytes, eager);
             assert_eq!(paths(&file, "equation"), [OBJECT]);
-            assert_eq!(file.get(OBJECT).unwrap().kind(), "equation");
+            assert_eq!(
+                file.get(OBJECT).unwrap().kind(),
+                litchi_ops::ElementKind::Equation
+            );
             assert_eq!(property(&file, OBJECT, "progId").as_deref(), Some(prog_id));
             assert_eq!(property(&file, OBJECT, "mode").as_deref(), Some("inline"));
             assert_eq!(property(&file, OBJECT, "omml"), None);
@@ -174,12 +177,12 @@ fn office_math_paths_are_unchanged_beside_objects() {
 fn objects_are_added_from_latex_omml_and_mtef() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Area: "))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Area: "))
         .unwrap()
         .file
         .add(
             "/body",
-            NewNode::new("table").prop("rows", 1).prop("cols", 1),
+            NewNode::wire("table").prop("rows", 1).prop("cols", 1),
         )
         .unwrap()
         .file;
@@ -189,7 +192,7 @@ fn objects_are_added_from_latex_omml_and_mtef() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("latex", r"\frac{a}{b}"),
             )
@@ -199,7 +202,7 @@ fn objects_are_added_from_latex_omml_and_mtef() {
             .into_file()
             .add(
                 "/body/p[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("omml", "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"),
             )
@@ -209,7 +212,7 @@ fn objects_are_added_from_latex_omml_and_mtef() {
             .into_file()
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]/p[1]",
-                NewNode::new("equation").prop("mtef", mtef3.as_str()),
+                NewNode::wire("equation").prop("mtef", mtef3.as_str()),
             )
             .expect("add from mtef");
         assert_eq!(
@@ -363,7 +366,7 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
         let error = file
             .add(
                 "/body/p[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.3")
                     .prop("latex", "x"),
             )
@@ -371,13 +374,13 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property(), Some("progId"));
         let error = file
-            .add("/body", NewNode::new("equation").prop("mtef", "AAAA"))
+            .add("/body", NewNode::wire("equation").prop("mtef", "AAAA"))
             .expect_err("an object goes under a paragraph");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
             .add(
                 "/body/p[1]",
-                NewNode::new("equation").prop("mtef", "not base64!"),
+                NewNode::wire("equation").prop("mtef", "not base64!"),
             )
             .expect_err("mtef is base64");
         assert_eq!(error.code(), Code::InvalidValue);
@@ -579,22 +582,22 @@ fn objects_of_headers_share_parts_with_the_body_safely() {
 fn objects_are_written_in_headers_footers_and_notes() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Claim"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Claim"))
         .unwrap()
         .file
-        .add("/", NewNode::new("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop("text", "Top"))
         .unwrap()
         .file
-        .add("/", NewNode::new("footer").prop("text", "Bottom"))
+        .add("/", NewNode::wire("footer").prop("text", "Bottom"))
         .unwrap()
         .file;
     let added = base
-        .add("/body/p[1]", NewNode::new("footnote").prop("text", "Foot"))
+        .add("/body/p[1]", NewNode::wire("footnote").prop("text", "Foot"))
         .unwrap();
     let footnote = added.path.to_string();
     let added = added
         .into_file()
-        .add("/body/p[1]", NewNode::new("endnote").prop("text", "End"))
+        .add("/body/p[1]", NewNode::wire("endnote").prop("text", "End"))
         .unwrap();
     let endnote = added.path.to_string();
     let base = added.into_file();
@@ -610,7 +613,7 @@ fn objects_are_written_in_headers_footers_and_notes() {
             let added = file
                 .add(
                     parent.as_str(),
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", "a^{2}"),
                 )

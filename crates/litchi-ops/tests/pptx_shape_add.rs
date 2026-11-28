@@ -6,14 +6,14 @@ use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, File, NewNode, OpenOptions, Placement, SourceMode, props};
 
 fn shape() -> NewNode<'static> {
-    NewNode::new("shape")
+    NewNode::wire("shape")
         .prop("width", "2in")
         .prop("height", "1in")
 }
 fn slide() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
 }
@@ -45,7 +45,7 @@ fn create_populate_edit_save_and_reopen_without_native_escape_hatches() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            let slide = edit.add("/", NewNode::new("slide").prop("layout", "Blank"))?;
+            let slide = edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
             let first = edit.add(
                 &slide,
                 shape()
@@ -57,7 +57,7 @@ fn create_populate_edit_save_and_reopen_without_native_escape_hatches() {
             edit.set(&first, props! { "text" => "edited & <escaped>" })?;
             let second = edit.add(
                 &slide,
-                NewNode::new("textbox")
+                NewNode::wire("textbox")
                     .prop("width", "2in")
                     .prop("height", "1in"),
             )?;
@@ -145,13 +145,15 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
     let source = slide();
     let before = source.to_bytes().unwrap();
     for (node, code) in [
-        (NewNode::new("shape"), Code::MissingProperty),
+        (NewNode::wire("shape"), Code::MissingProperty),
         (
-            NewNode::new("shape").prop("width", 0).prop("height", "1in"),
+            NewNode::wire("shape")
+                .prop("width", 0)
+                .prop("height", "1in"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("width", "-1in")
                 .prop("height", "1in"),
             Code::InvalidValue,

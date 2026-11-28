@@ -214,8 +214,8 @@ impl std::fmt::Debug for Node<'_> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        Node::kind(self)
+    fn kind(&self) -> crate::vocab::ElementKind {
+        self.item().element_kind()
     }
 
     fn file_format(&self) -> FileFormat {

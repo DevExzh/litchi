@@ -113,7 +113,7 @@ fn a_shared_author_is_forked_not_renamed() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada Lovelace")
                     .prop("text", "Another"),
             )
@@ -197,7 +197,7 @@ fn comment_direction_leads_right_to_left_text_with_a_mark() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada Lovelace")
                     .prop("text", "مرحبا")
                     .prop("dir", "rtl"),
@@ -208,7 +208,7 @@ fn comment_direction_leads_right_to_left_text_with_a_mark() {
         let ltr = file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada Lovelace")
                     .prop("text", "plain")
                     .prop("direction", "ltr"),
@@ -219,7 +219,7 @@ fn comment_direction_leads_right_to_left_text_with_a_mark() {
         let error = file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada Lovelace")
                     .prop("direction", "up"),
             )
@@ -263,7 +263,7 @@ fn modern_comment_reads_initials_resolution_and_parent() {
 }
 
 fn thread(author: &str, text: &str) -> NewNode<'static> {
-    NewNode::new("modernComment")
+    NewNode::wire("modernComment")
         .prop("author", author.to_owned())
         .prop("text", text.to_owned())
         .prop("created", "2026-10-19T09:30:00Z")
@@ -354,7 +354,7 @@ fn modern_comment_add_refusals() {
         let missing = file
             .add(
                 "/slide[1]",
-                NewNode::new("modernComment")
+                NewNode::wire("modernComment")
                     .prop("author", "Ada Lovelace")
                     .prop("text", "x"),
             )
@@ -364,7 +364,7 @@ fn modern_comment_add_refusals() {
         let missing = file
             .add(
                 "/slide[1]",
-                NewNode::new("modernComment")
+                NewNode::wire("modernComment")
                     .prop("text", "x")
                     .prop("created", "2026-10-19T09:30:00Z"),
             )
@@ -373,7 +373,7 @@ fn modern_comment_add_refusals() {
         let bad = file
             .add(
                 "/slide[1]",
-                NewNode::new("modernComment")
+                NewNode::wire("modernComment")
                     .prop("author", "Ada Lovelace")
                     .prop("created", "soon"),
             )
@@ -510,14 +510,14 @@ fn slide_title_and_text_fill_the_layout_placeholders() {
         let plain = file
             .add(
                 "/",
-                NewNode::new("slide").prop("layout", "Title and Content"),
+                NewNode::wire("slide").prop("layout", "Title and Content"),
             )
             .unwrap()
             .file;
         let added = file
             .add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "Title and Content")
                     .prop("title", "Quarterly review")
                     .prop("text", "Revenue\nCosts"),
@@ -540,7 +540,7 @@ fn slide_title_and_text_fill_the_layout_placeholders() {
         let title_slide = file
             .add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "Title Slide")
                     .prop("title", "Welcome"),
             )
@@ -561,7 +561,7 @@ fn slide_title_and_text_add_placeholders_a_blank_layout_lacks() {
         let added = file
             .add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "Blank")
                     .prop("title", "Agenda")
                     .prop("text", "One"),
@@ -593,7 +593,7 @@ fn slide_layout_is_set() {
         let deck = file
             .add(
                 "/",
-                NewNode::new("slide").prop("layout", "Title and Content"),
+                NewNode::wire("slide").prop("layout", "Title and Content"),
             )
             .unwrap()
             .file;
@@ -634,13 +634,13 @@ fn placeholders_are_added_with_text() {
     let bytes = layouts_deck();
     for file in files(&bytes) {
         let deck = file
-            .add("/", NewNode::new("slide").prop("layout", "Blank"))
+            .add("/", NewNode::wire("slide").prop("layout", "Blank"))
             .unwrap()
             .file;
         let added = deck
             .add(
                 "/slide[1]",
-                NewNode::new("placeholder")
+                NewNode::wire("placeholder")
                     .prop("phType", "title")
                     .prop("text", "Heading"),
             )
@@ -651,7 +651,7 @@ fn placeholders_are_added_with_text() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("placeholder").prop("type", "title"),
+                NewNode::wire("placeholder").prop("type", "title"),
             )
             .unwrap_err();
         assert_eq!(twice.code(), Code::InvalidArgument);
@@ -659,7 +659,7 @@ fn placeholders_are_added_with_text() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("placeholder")
+                NewNode::wire("placeholder")
                     .prop("phType", "footer")
                     .prop("text", "Confidential"),
             )
@@ -673,7 +673,7 @@ fn placeholders_are_added_with_text() {
             "Confidential"
         );
         let missing = deck
-            .add("/slide[1]", NewNode::new("placeholder").prop("text", "x"))
+            .add("/slide[1]", NewNode::wire("placeholder").prop("text", "x"))
             .unwrap_err();
         assert_eq!(missing.code(), Code::MissingProperty);
     }
@@ -684,14 +684,14 @@ fn notes_are_added() {
     let bytes = layouts_deck();
     for file in files(&bytes) {
         let deck = file
-            .add("/", NewNode::new("slide").prop("layout", "Blank"))
+            .add("/", NewNode::wire("slide").prop("layout", "Blank"))
             .unwrap()
             .file;
         assert!(paths(&deck, "/slide[1]/notes").is_empty());
         let added = deck
             .add(
                 "/slide[1]",
-                NewNode::new("notes").prop("text", "Emphasize slide 3 data"),
+                NewNode::wire("notes").prop("text", "Emphasize slide 3 data"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/notes");
@@ -702,7 +702,7 @@ fn notes_are_added() {
         // Adding again replaces the text, as OfficeCLI does.
         let again = added
             .file
-            .add("/slide[1]", NewNode::new("notes").prop("text", "Second"))
+            .add("/slide[1]", NewNode::wire("notes").prop("text", "Second"))
             .unwrap()
             .file;
         assert_eq!(text(&again, "/slide[1]/notes"), "Second");
@@ -710,7 +710,10 @@ fn notes_are_added() {
     let bytes = presentation::bytes();
     for file in files(&bytes) {
         let replaced = file
-            .add("/slide[1]", NewNode::new("notes").prop("text", "New notes"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("notes").prop("text", "New notes"),
+            )
             .unwrap()
             .file;
         assert_eq!(text(&replaced, "/slide[1]/notes"), "New notes");
@@ -775,12 +778,12 @@ fn table_deck(size: usize) -> Vec<u8> {
         .join(";");
     let [_, eager] = files(&layouts_deck());
     let deck = eager
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file;
     deck.add(
         "/slide[1]",
-        NewNode::new("table")
+        NewNode::wire("table")
             .prop("rows", i64::try_from(size).unwrap())
             .prop("cols", i64::try_from(size).unwrap())
             .prop("data", data),
@@ -910,14 +913,14 @@ fn notes_batches_are_one_commit_on_eager_owners() {
     let bytes = presentation::bytes();
     for (eager, file) in files(&bytes).into_iter().enumerate() {
         let mut file = file
-            .add("/slide[1]", NewNode::new("notes").prop("text", "one"))
+            .add("/slide[1]", NewNode::wire("notes").prop("text", "one"))
             .unwrap()
             .file;
         for text in ["two", "three"] {
             file = file
                 .add(
                     "/slide[1]/notes",
-                    NewNode::new("paragraph").prop("text", text),
+                    NewNode::wire("paragraph").prop("text", text),
                 )
                 .unwrap()
                 .file;
@@ -1066,14 +1069,14 @@ fn notes_batches_past_one_chunk_equal_the_items() {
     let bytes = presentation::bytes();
     let [_, eager] = files(&bytes);
     let mut file = eager
-        .add("/slide[1]", NewNode::new("notes").prop("text", "n0"))
+        .add("/slide[1]", NewNode::wire("notes").prop("text", "n0"))
         .unwrap()
         .file;
     for index in 1..300 {
         file = file
             .add(
                 "/slide[1]/notes",
-                NewNode::new("paragraph").prop("text", format!("n{index}")),
+                NewNode::wire("paragraph").prop("text", format!("n{index}")),
             )
             .unwrap()
             .file;
@@ -1097,13 +1100,13 @@ fn notes_batch_changes_and_misses_are_the_items_own() {
     let bytes = presentation::bytes();
     let [_, eager] = files(&bytes);
     let mut file = eager
-        .add("/slide[1]", NewNode::new("notes").prop("text", "one"))
+        .add("/slide[1]", NewNode::wire("notes").prop("text", "one"))
         .unwrap()
         .file;
     file = file
         .add(
             "/slide[1]/notes",
-            NewNode::new("paragraph").prop("text", "two"),
+            NewNode::wire("paragraph").prop("text", "two"),
         )
         .unwrap()
         .file;
@@ -1177,7 +1180,7 @@ fn shape_and_cell_formats_in_one_run_report_their_own_changes() {
         let file = file
             .add(
                 "/slide[1]",
-                NewNode::new("table")
+                NewNode::wire("table")
                     .prop("rows", 2)
                     .prop("cols", 2)
                     .prop("data", "a,b;c,d"),

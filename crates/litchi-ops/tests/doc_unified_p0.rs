@@ -302,7 +302,7 @@ fn paragraphs_add_remove_move_and_swap() {
     );
 
     let added = file
-        .add("/body", NewNode::new("p").prop("text", "appended"))
+        .add("/body", NewNode::wire("p").prop("text", "appended"))
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[6]");
     assert_eq!(
@@ -312,7 +312,7 @@ fn paragraphs_add_remove_move_and_swap() {
     let front = file
         .add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "front")
                 .at(Placement::Start),
         )
@@ -372,7 +372,7 @@ fn refusals_are_typed() {
             .unwrap_err(),
         file.set("/body/p[2]/r[2]", props! { "strike" => true })
             .unwrap_err(),
-        file.add("/body/p[1]", NewNode::new("r").prop("text", "x"))
+        file.add("/body/p[1]", NewNode::wire("r").prop("text", "x"))
             .unwrap_err(),
     ];
     let codes = cases
@@ -420,7 +420,7 @@ fn signed_documents_refuse_every_write() {
             .set("/body/p[2]/r[2]", props! { "bold" => false })
             .unwrap_err(),
         signed
-            .add("/body", NewNode::new("p").prop("text", "x"))
+            .add("/body", NewNode::wire("p").prop("text", "x"))
             .unwrap_err(),
         signed.remove("/body/p[1]").unwrap_err(),
         signed.move_to("/body/p[1]", Placement::End).unwrap_err(),
@@ -460,7 +460,7 @@ fn encrypted_documents_refuse_writes_without_downgrade() {
             .unwrap_err(),
         file.set("/body/p[1]", props! { "text" => "x" })
             .unwrap_err(),
-        file.add("/body", NewNode::new("p")).unwrap_err(),
+        file.add("/body", NewNode::wire("p")).unwrap_err(),
         file.remove("/body/p[2]").unwrap_err(),
         file.move_to("/body/p[1]", Placement::End).unwrap_err(),
     ];
@@ -497,7 +497,7 @@ fn transactions_and_batches_stage_structure_and_format_atomically() {
     let edited = file
         .edit(|tx| {
             tx.set("/body/p[2]/r[1]", props! { "bold" => true })?;
-            tx.add("/body", NewNode::new("p").prop("text", "added"))?;
+            tx.add("/body", NewNode::wire("p").prop("text", "added"))?;
             tx.remove("/body/p[1]")?;
             tx.swap("/body/p[1]", "/body/p[2]")?;
             Ok(())

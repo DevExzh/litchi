@@ -68,7 +68,7 @@ fn with_picture(eager: bool) -> File {
     open(&fixture(), eager)
         .add(
             "/slide[1]",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", png(b"first"))
                 .prop("alt", "first image"),
         )

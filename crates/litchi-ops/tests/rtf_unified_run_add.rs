@@ -51,7 +51,7 @@ fn native_run_add(
 }
 
 fn run_node<'a>(text: &'a str) -> NewNode<'a> {
-    NewNode::new("r").prop("text", text)
+    NewNode::wire("r").prop("text", text)
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn formatting_defaults_inherit_and_compound_properties_match_native_patch() {
     let changed = source
         .add(
             "/body/p[1]",
-            NewNode::new("run")
+            NewNode::wire("run")
                 .prop("text", compound_text)
                 .prop("bold", true)
                 .prop("italic", true)
@@ -281,7 +281,7 @@ fn opaque_source_is_byte_exact_and_patch_inverse_reopens() {
         .edit(|edit| {
             edit.add(
                 "/body/p[1]",
-                NewNode::new("r")
+                NewNode::wire("r")
                     .prop("text", "inserted")
                     .prop("bold", true)
                     .at(Placement::after("/body/p[1]/r[1]").unwrap()),
@@ -388,11 +388,11 @@ fn invalid_run_adds_and_limits_are_typed_and_atomic() {
     let source = open_bytes(INPUT).unwrap();
     let before = source.to_bytes().unwrap();
     for node in [
-        NewNode::new("p").prop("text", "wrong"),
-        NewNode::new("r"),
-        NewNode::new("r").prop("text", 7),
-        NewNode::new("r").prop("text", "one\ntwo"),
-        NewNode::new("r").prop("bold", "maybe"),
+        NewNode::wire("p").prop("text", "wrong"),
+        NewNode::wire("r"),
+        NewNode::wire("r").prop("text", 7),
+        NewNode::wire("r").prop("text", "one\ntwo"),
+        NewNode::wire("r").prop("bold", "maybe"),
     ] {
         assert!(source.add("/body/p[1]", node).is_err());
         assert_eq!(source.to_bytes().unwrap(), before);
@@ -505,7 +505,7 @@ fn run_add_preserves_protection_and_source_origin_for_atomic_save() {
 #[test]
 fn run_capability_admits_add_and_reports_remaining_structural_gaps() {
     let source = open_bytes(INPUT).unwrap();
-    let run = source.capabilities().element("r").unwrap();
+    let run = source.capabilities().element_named("r").unwrap();
     assert!(run.operations().get && run.operations().query);
     assert!(run.operations().add);
     assert!(run.operations().remove);

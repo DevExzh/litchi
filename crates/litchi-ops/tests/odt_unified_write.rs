@@ -101,7 +101,7 @@ fn add_every_insertable_element() {
     let added = file
         .add(
             "/body",
-            NewNode::new("heading")
+            NewNode::wire("heading")
                 .prop("text", "Title")
                 .prop("level", 2),
         )
@@ -109,14 +109,14 @@ fn add_every_insertable_element() {
     assert_eq!(added.path.to_string(), "/body/h[1]");
     let file = added.file;
     let added = file
-        .add("/body", NewNode::new("paragraph").prop("text", "First"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "First"))
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]");
     let file = added.file;
     let file = file
         .add(
             "/body",
-            NewNode::new("p")
+            NewNode::wire("p")
                 .prop("text", "Zeroth")
                 .at(Placement::before("/body/p[1]").unwrap()),
         )
@@ -127,7 +127,7 @@ fn add_every_insertable_element() {
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("r")
+            NewNode::wire("r")
                 .prop("text", " bold tail")
                 .prop("bold", true),
         )
@@ -136,50 +136,53 @@ fn add_every_insertable_element() {
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "https://example.org/")
                 .prop("text", "link"),
         )
         .unwrap()
         .file;
     let file = file
-        .add("/body/p[2]", NewNode::new("bookmark").prop("name", "mark"))
+        .add("/body/p[2]", NewNode::wire("bookmark").prop("name", "mark"))
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("footnote").prop("text", "a note"),
+            NewNode::wire("footnote").prop("text", "a note"),
         )
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("text", "a comment")
                 .prop("author", "Reviewer"),
         )
         .unwrap()
         .file;
     let file = file
-        .add("/body", NewNode::new("tbl").prop("rows", 2).prop("cols", 3))
+        .add(
+            "/body",
+            NewNode::wire("tbl").prop("rows", 2).prop("cols", 3),
+        )
         .unwrap()
         .file;
-    let file = file.add("/body/tbl[1]", NewNode::new("tr")).unwrap().file;
+    let file = file.add("/body/tbl[1]", NewNode::wire("tr")).unwrap().file;
     let file = file
-        .add("/body", NewNode::new("list").prop("text", "one\ntwo"))
+        .add("/body", NewNode::wire("list").prop("text", "one\ntwo"))
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/list[1]",
-            NewNode::new("listItem").prop("text", "three"),
+            NewNode::wire("listItem").prop("text", "three"),
         )
         .unwrap()
         .file;
     let file = file
-        .add("/body", NewNode::new("section").prop("name", "Appendix"))
+        .add("/body", NewNode::wire("section").prop("name", "Appendix"))
         .unwrap()
         .file;
     let file = reopen(&file);
@@ -218,7 +221,7 @@ fn remove_move_and_swap() {
     let mut file = file;
     for text in ["a", "b", "c", "d"] {
         file = file
-            .add("/body", NewNode::new("p").prop("text", text))
+            .add("/body", NewNode::wire("p").prop("text", text))
             .unwrap()
             .file;
     }
@@ -240,7 +243,10 @@ fn remove_move_and_swap() {
     assert_eq!(order(&start), ["b", "d", "a"]);
     // Cells keep the table grid.
     let table = start
-        .add("/body", NewNode::new("tbl").prop("rows", 1).prop("cols", 2))
+        .add(
+            "/body",
+            NewNode::wire("tbl").prop("rows", 1).prop("cols", 2),
+        )
         .unwrap()
         .file;
     let error = table.remove("/body/tbl[1]/tr[1]/tc[1]").unwrap_err();
@@ -301,7 +307,10 @@ fn coalesced_batch_commits_once_and_inverts() {
     let mut file = file;
     for index in 0..20 {
         file = file
-            .add("/body", NewNode::new("p").prop("text", format!("p{index}")))
+            .add(
+                "/body",
+                NewNode::wire("p").prop("text", format!("p{index}")),
+            )
             .unwrap()
             .file;
     }
@@ -357,7 +366,7 @@ fn create_with_metadata_and_save_atomically() {
     )
     .unwrap();
     let file = file
-        .add("/body", NewNode::new("p").prop("text", "saved"))
+        .add("/body", NewNode::wire("p").prop("text", "saved"))
         .unwrap()
         .file;
     let directory = tempfile::tempdir().unwrap();
@@ -402,7 +411,9 @@ fn capabilities_report_the_write_surface() {
     ] {
         assert!(capabilities.verb(verb).is_supported(), "{verb:?}");
     }
-    let paragraph = capabilities.element("paragraph").unwrap();
+    let paragraph = capabilities
+        .element(litchi_ops::ElementKind::Paragraph)
+        .unwrap();
     assert!(paragraph.property("text").unwrap().set());
 }
 
@@ -411,7 +422,7 @@ fn an_eagerly_opened_path_handle_saves_back_to_its_origin() {
     use litchi_ops::{OpenOptions, SourceMode};
     let file = litchi_ops::create(FileFormat::Odt).unwrap();
     let file = file
-        .add("/body", NewNode::new("p").prop("text", "saved"))
+        .add("/body", NewNode::wire("p").prop("text", "saved"))
         .unwrap()
         .file;
     let directory = tempfile::tempdir().unwrap();

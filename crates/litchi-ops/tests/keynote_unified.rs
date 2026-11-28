@@ -240,7 +240,7 @@ fn adds_slides_from_layouts_and_copies() {
     let added = file
         .add(
             "/",
-            NewNode::new("slide")
+            NewNode::wire("slide")
                 .prop("layout", layout.as_str())
                 .at(Placement::Position(litchi_core::Position::new(1))),
         )
@@ -253,13 +253,13 @@ fn adds_slides_from_layouts_and_copies() {
         Some(layout.as_str())
     );
     // The theme's default layout, at the end.
-    let added = file.add("/", NewNode::new("slide")).expect("add default");
+    let added = file.add("/", NewNode::wire("slide")).expect("add default");
     assert_eq!(added.path.to_string(), "/slide[6]");
     // A copy of the agenda slide, after it.
     let copied = file
         .add(
             "/",
-            NewNode::new("slide")
+            NewNode::wire("slide")
                 .prop("from", "/slide[2]")
                 .at(Placement::after("/slide[2]").unwrap()),
         )
@@ -282,14 +282,14 @@ fn adds_slides_from_layouts_and_copies() {
     let error = file
         .add(
             "/",
-            NewNode::new("slide")
+            NewNode::wire("slide")
                 .prop("from", "/slide[1]")
                 .prop("layout", "x"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/", NewNode::new("slide").prop("layout", "No such layout"))
+        .add("/", NewNode::wire("slide").prop("layout", "No such layout"))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -300,7 +300,7 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let added = file
         .add(
             BODY,
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Inserted topic")
                 .at(Placement::Position(litchi_core::Position::new(1))),
         )
@@ -322,7 +322,7 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let text_box = file
         .add(
             "/slide[1]",
-            NewNode::new("textbox")
+            NewNode::wire("textbox")
                 .prop("text", "Fresh box")
                 .prop("x", "1in")
                 .prop("y", "1in")
@@ -344,7 +344,7 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let shape = file
         .add(
             "/slide[2]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("preset", "ellipse")
                 .prop("text", "Oval"),
         )
@@ -357,7 +357,7 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
     let picture = file
         .add(
             "/slide[1]",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("width", "2in")
                 .prop("height", "3in"),
@@ -370,12 +370,12 @@ fn adds_paragraphs_text_boxes_shapes_and_pictures() {
         prop(&reopened, "/slide[1]/picture[1]", "height"),
         Some(pt(216))
     );
-    let error = file.add("/slide[1]", NewNode::new("picture")).unwrap_err();
+    let error = file.add("/slide[1]", NewNode::wire("picture")).unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
         .add(
             "/slide[1]",
-            NewNode::new("picture").prop("src", "data:image/png;base64,AAAA"),
+            NewNode::wire("picture").prop("src", "data:image/png;base64,AAAA"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -482,7 +482,7 @@ fn create_builds_a_presentation() {
         "creation is deterministic"
     );
     let slides = count(&file, "slide");
-    let added = file.add("/", NewNode::new("slide")).expect("add slide");
+    let added = file.add("/", NewNode::wire("slide")).expect("add slide");
     let reopened = reopen(&added.file);
     assert_eq!(count(&reopened, "slide"), slides + 1);
     let capabilities = Capabilities::of(FileFormat::Keynote);
@@ -528,23 +528,23 @@ fn unsupported_writes_are_typed_refusals() {
     let error = file
         .add(
             "/slide[1]",
-            NewNode::new("table").prop("rows", 2).prop("cols", 2),
+            NewNode::wire("table").prop("rows", 2).prop("cols", 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    let error = tables.add("/slide[1]", NewNode::new("tbl")).unwrap_err();
+    let error = tables.add("/slide[1]", NewNode::wire("tbl")).unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = tables
         .add(
             "/slide[1]",
-            NewNode::new("tbl").prop("rows", 0).prop("cols", 2),
+            NewNode::wire("tbl").prop("rows", 0).prop("cols", 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::OutOfRange);
     let error = tables
         .add(
             "/slide[1]",
-            NewNode::new("tbl")
+            NewNode::wire("tbl")
                 .prop("rows", 1)
                 .prop("cols", 1)
                 .prop("data", "a,b"),
@@ -560,7 +560,7 @@ fn slide_tables_are_added_with_seeded_text() {
     let added = file
         .add(
             "/slide[1]",
-            NewNode::new("tbl")
+            NewNode::wire("tbl")
                 .prop("name", "Forecast")
                 .prop("data", "Region,Q1;North,12")
                 .prop("x", "1in")
@@ -593,7 +593,7 @@ fn slide_tables_are_added_with_seeded_text() {
         .edit(|tx| {
             tx.add(
                 "/slide[1]",
-                NewNode::new("tbl").prop("rows", 2).prop("cols", 2),
+                NewNode::wire("tbl").prop("rows", 2).prop("cols", 2),
             )?;
             Ok(())
         })
@@ -609,9 +609,9 @@ fn slide_tables_are_added_with_seeded_text() {
         .edit(|tx| {
             tx.add(
                 "/slide[1]",
-                NewNode::new("table").prop("rows", 2).prop("cols", 3),
+                NewNode::wire("table").prop("rows", 2).prop("cols", 3),
             )?;
-            tx.add("/slide[1]", NewNode::new("textbox").prop("text", "Note"))?;
+            tx.add("/slide[1]", NewNode::wire("textbox").prop("text", "Note"))?;
             Ok(())
         })
         .expect("batch");
@@ -736,12 +736,12 @@ fn consecutive_new_slides_and_drawables_coalesce() {
     let file = read("multi-slide.key");
     let commit = file
         .edit(|tx| {
-            let first = tx.add("/", NewNode::new("slide"))?;
+            let first = tx.add("/", NewNode::wire("slide"))?;
             let second = tx.add(
                 "/",
-                NewNode::new("slide").at(Placement::Position(litchi_core::Position::new(0))),
+                NewNode::wire("slide").at(Placement::Position(litchi_core::Position::new(0))),
             )?;
-            let third = tx.add("/", NewNode::new("slide").prop("from", "/slide[2]"))?;
+            let third = tx.add("/", NewNode::wire("slide").prop("from", "/slide[2]"))?;
             Ok((first, second, third))
         })
         .expect("slides");
@@ -760,10 +760,10 @@ fn consecutive_new_slides_and_drawables_coalesce() {
             for index in 0..3 {
                 paths.push(tx.add(
                     "/slide[1]",
-                    NewNode::new("textbox").prop("text", format!("box {index}")),
+                    NewNode::wire("textbox").prop("text", format!("box {index}")),
                 )?);
             }
-            paths.push(tx.add("/slide[1]", NewNode::new("picture").prop("src", PNG))?);
+            paths.push(tx.add("/slide[1]", NewNode::wire("picture").prop("src", PNG))?);
             tx.set("/slide[1]/shape[1]", props! { "y" => "10pt" })?;
             Ok(paths)
         })
@@ -784,7 +784,7 @@ fn consecutive_new_slides_and_drawables_coalesce() {
         .edit(|tx| {
             tx.add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("from", "/slide[2]")
                     .at(Placement::Start),
             )?;
@@ -846,7 +846,7 @@ fn runs_of_shapes_take_character_properties() {
     let added = file
         .add(
             "/slide[1]",
-            NewNode::new("shape").prop("text", "Styled words here"),
+            NewNode::wire("shape").prop("text", "Styled words here"),
         )
         .expect("add a text box");
     let shape = added.path.to_string();
@@ -998,7 +998,7 @@ fn slide_table_cell_comments_round_trip_through_the_unified_route() {
 #[test]
 fn keynote_cell_comment_schema_is_clearable() {
     let property = litchi_ops::schema(FileFormat::Keynote)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("cell schema")
         .property("comment")
         .expect("comment schema");

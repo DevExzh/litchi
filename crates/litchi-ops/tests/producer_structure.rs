@@ -46,7 +46,7 @@ mod xls {
         let parent = format!("/sheet[{sheet}]");
         for kind in ["row", "column"] {
             let added = file
-                .add(parent.as_str(), NewNode::new(kind).at(Placement::Start))
+                .add(parent.as_str(), NewNode::wire(kind).at(Placement::Start))
                 .unwrap_or_else(|error| panic!("{relative} {kind}: {error}"));
             assert_ne!(added.file.to_bytes().unwrap(), bytes, "{relative} {kind}");
             let removed = added.file.remove(&added.path).unwrap();
@@ -81,7 +81,7 @@ mod xls {
         // and the message is the leaf's, not the code summary.
         let (file, _) = input("ole/xls/FormulaEvalTestData.xls");
         let error = file
-            .add("/sheet[1]", NewNode::new("row").at(Placement::Start))
+            .add("/sheet[1]", NewNode::wire("row").at(Placement::Start))
             .map(drop)
             .expect_err("RgbExtra formulas are not shifted");
         assert_eq!(error.code().as_str(), "unsupported_capability");
@@ -122,7 +122,7 @@ mod xls {
         // formula cell keeps its rendered formula one row lower.
         let (file, _) = input("poi/test-data/spreadsheet/44010-TwoCharts.xls");
         let added = file
-            .add("/sheet[1]", NewNode::new("row").at(Placement::Start))
+            .add("/sheet[1]", NewNode::wire("row").at(Placement::Start))
             .unwrap();
         let before = file.query("/sheet[1]/cell").unwrap().count();
         let after = added.file.query("/sheet[1]/cell").unwrap().count();
@@ -140,7 +140,7 @@ mod xls {
     fn locked_drawing_anchors_over_uneven_rows_are_refused() {
         let (file, _) = input("libreoffice-core/chart2/qa/extras/data/xls/chart.xls");
         let error = file
-            .add("/sheet[1]", NewNode::new("row").at(Placement::Start))
+            .add("/sheet[1]", NewNode::wire("row").at(Placement::Start))
             .map(drop)
             .expect_err("a position-locked anchor over uneven rows needs row sizes");
         assert!(
@@ -255,7 +255,7 @@ mod rtf {
         let added = file
             .add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "Litchi ✓")
                     .at(Placement::Start),
             )

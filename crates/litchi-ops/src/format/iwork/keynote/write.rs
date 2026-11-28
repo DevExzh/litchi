@@ -1662,7 +1662,7 @@ pub(super) fn drawable_request(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<DrawableRequest> {
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     let picture = matches!(kind.as_str(), "picture" | "image" | "img" | "pic");
     let text_box = kind == "textbox";
     let mut geometry = if picture {
@@ -1900,7 +1900,7 @@ pub(crate) fn add(
 ) -> Result<(Commit, Path<'static>)> {
     file.checked_tree()?;
     let parent_node = node_at::<Keynote>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     match (parent_node.item().type_name(), kind.as_str()) {
         ("presentation", "slide") => {
             let (layout, from) = slide_request(node)?;

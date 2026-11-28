@@ -204,7 +204,9 @@ fn tab_stops_set_add_and_remove() {
     let added = file
         .add(
             "/body/p[1]",
-            NewNode::new("tab").prop("pos", 2880).prop("val", "decimal"),
+            NewNode::wire("tab")
+                .prop("pos", 2880)
+                .prop("val", "decimal"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/tab[2]");
@@ -215,11 +217,11 @@ fn tab_stops_set_add_and_remove() {
         Some("decimal")
     );
     let error = file
-        .add("/body/p[1]", NewNode::new("tab").prop("val", "left"))
+        .add("/body/p[1]", NewNode::wire("tab").prop("val", "left"))
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
-        .add("/body/p[1]", NewNode::new("tab").prop("pos", 1440))
+        .add("/body/p[1]", NewNode::wire("tab").prop("pos", 1440))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let removed = reopen(&file.remove("/body/p[1]/tab[1]").unwrap());
@@ -230,7 +232,7 @@ fn tab_stops_set_add_and_remove() {
     );
     let first = reopen(
         &file
-            .add("/body/p[2]", NewNode::new("tab").prop("pos", 720))
+            .add("/body/p[2]", NewNode::wire("tab").prop("pos", 720))
             .unwrap()
             .file,
     );

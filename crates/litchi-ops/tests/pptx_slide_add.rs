@@ -42,7 +42,7 @@ fn text(file: &File, position: usize) -> String {
 }
 
 fn slide(layout: &'static str) -> NewNode<'static> {
-    NewNode::new("slide").prop("layout", layout)
+    NewNode::wire("slide").prop("layout", layout)
 }
 
 fn add_item(layout: &'static str) -> BatchItem<'static> {
@@ -61,7 +61,7 @@ fn source_add_resolves_exact_layout_and_all_slide_placements() {
     assert!(
         source
             .capabilities()
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .operations()
             .add
@@ -69,7 +69,7 @@ fn source_add_resolves_exact_layout_and_all_slide_placements() {
     assert!(
         source
             .capabilities()
-            .element("shape")
+            .element(litchi_ops::ElementKind::Shape)
             .unwrap()
             .operations()
             .add
@@ -98,7 +98,7 @@ fn source_add_resolves_exact_layout_and_all_slide_placements() {
     let shape = source
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("width", "1in")
                 .prop("height", "1in"),
         )
@@ -274,7 +274,7 @@ fn source_add_uses_the_same_layout_name_after_reopening_a_revision() {
 fn source_add_keeps_format_and_source_diagnostics() {
     let source = open_source(fixture());
     let error = source
-        .add("/", NewNode::new("slide"))
+        .add("/", NewNode::wire("slide"))
         .expect_err("layout is required");
     assert_eq!(error.code(), Code::MissingProperty);
     assert_eq!(error.format(), Some(FileFormat::Pptx));
@@ -337,7 +337,7 @@ fn slide_creation_properties_round_trip_and_replay_for_both_owners() {
             assert!(
                 source
                     .capabilities()
-                    .element("slide")
+                    .element(litchi_ops::ElementKind::Slide)
                     .unwrap()
                     .property(key)
                     .unwrap()
@@ -384,7 +384,7 @@ fn slide_creation_properties_fail_atomically_before_publication() {
                 Code::InvalidArgument,
             ),
             (
-                NewNode::new("slide").prop("name", "Missing layout"),
+                NewNode::wire("slide").prop("name", "Missing layout"),
                 Code::MissingProperty,
             ),
         ] {

@@ -221,7 +221,7 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
 fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
     let capabilities = Capabilities::of(FileFormat::Docx);
     let paragraph = capabilities
-        .element("paragraph")
+        .element(litchi_ops::ElementKind::Paragraph)
         .expect("DOCX paragraph capability");
     for key in INITIAL_RUN_KEYS {
         let property = paragraph
@@ -237,7 +237,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
     for (mode, open, eager) in openers {
         for (kind, parent) in [("paragraph", "/body"), ("run", "/body/p[1]")] {
             let element = capabilities
-                .element(kind)
+                .element_named(kind)
                 .unwrap_or_else(|| panic!("missing DOCX {kind} capability"));
             let addable: Vec<_> = element
                 .properties()
@@ -250,7 +250,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
                 let added = original
                     .add(
                         parent,
-                        NewNode::new(kind)
+                        NewNode::wire(kind)
                             .with_props(sample_props(kind, key))
                             .unwrap_or_else(|error| panic!("{mode} {kind} {key}: {error}")),
                     )

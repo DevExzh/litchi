@@ -88,7 +88,7 @@ fn with_table() -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     ok(file.add(
         "/body",
-        NewNode::new("table").prop("rows", "3").prop("cols", "4"),
+        NewNode::wire("table").prop("rows", "3").prop("cols", "4"),
     ))
     .file
 }
@@ -170,7 +170,7 @@ fn borders_seed_a_new_table_and_heights_take_their_rule() {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     let file = ok(file.add(
         "/body",
-        NewNode::new("table")
+        NewNode::wire("table")
             .prop("rows", "2")
             .prop("cols", "2")
             .prop("border.all", "single;8;2E74B5"),
@@ -178,7 +178,7 @@ fn borders_seed_a_new_table_and_heights_take_their_rule() {
     .file;
     let file = ok(file.add(
         "/body",
-        NewNode::new("table")
+        NewNode::wire("table")
             .prop("rows", "1")
             .prop("cols", "1")
             .prop("border.all", "1pt dashed FF0000"),
@@ -211,21 +211,21 @@ fn list_style_and_start_number_a_new_paragraph() {
         let file = reopen(&litchi_ops::create(FileFormat::Docx).unwrap(), eager);
         let file = ok(file.add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Bulleted item")
                 .prop("listStyle", "bullet"),
         ))
         .file;
         let file = ok(file.add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Second bullet")
                 .prop("listStyle", "bullet"),
         ))
         .file;
         let file = ok(file.add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Ordered item starting at 5")
                 .prop("listStyle", "ordered")
                 .prop("start", 5),
@@ -251,7 +251,7 @@ fn list_style_and_start_number_a_new_paragraph() {
         // `none` adds a plain paragraph.
         let plain = ok(file.add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "plain")
                 .prop("listStyle", "none"),
         ))
@@ -265,7 +265,7 @@ fn list_style_and_start_number_a_new_paragraph() {
 fn list_style_numbers_a_paragraph_added_to_a_cell() {
     let file = ok(with_table().add(
         "/body/tbl[1]/tr[1]/tc[1]",
-        NewNode::new("paragraph")
+        NewNode::wire("paragraph")
             .prop("text", "item")
             .prop("listStyle", "ordered"),
     ))

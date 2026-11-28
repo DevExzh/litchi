@@ -58,7 +58,7 @@ fn text_box_add_takes_formatting_fill_geometry_and_officecli_aliases() {
     let bytes = fixture();
     for eager in [false, true] {
         let file = open(&bytes, eager);
-        let node = NewNode::new("shape")
+        let node = NewNode::wire("shape")
             .with_props(props! {
                 "text" => "Hello",
                 "x" => "1cm", "y" => "1cm", "w" => "10cm", "h" => "2cm",
@@ -86,7 +86,7 @@ fn text_box_add_takes_formatting_fill_geometry_and_officecli_aliases() {
         }
         // The input is unchanged; a refused value adds nothing.
         assert_eq!(file.to_bytes().unwrap(), bytes);
-        let bad = NewNode::new("shape")
+        let bad = NewNode::wire("shape")
             .with_props(props! { "w" => "1cm", "h" => "1cm", "geometry" => "blob" })
             .unwrap();
         let error = file.add("/slide[1]", bad).unwrap_err();
@@ -194,7 +194,7 @@ fn slide_transitions_set_and_clear() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
 
         // A transition is set after the slide is added, not on `add`.
-        let node = NewNode::new("slide")
+        let node = NewNode::wire("slide")
             .with_props(props! { "layout" => "Blank", "transition" => "fade" })
             .unwrap();
         assert_eq!(
@@ -220,7 +220,7 @@ fn signed_sources_refuse_the_new_writes() {
             Code::DocumentProtected
         );
     }
-    let node = NewNode::new("shape")
+    let node = NewNode::wire("shape")
         .with_props(props! { "w" => "1cm", "h" => "1cm", "size" => 12 })
         .unwrap();
     assert_eq!(

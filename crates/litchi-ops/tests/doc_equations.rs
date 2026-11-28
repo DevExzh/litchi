@@ -63,7 +63,7 @@ fn mtef(file: &File, path: &str) -> Vec<u8> {
 fn equations_need_the_equation_feature() {
     for file in owners(TRIGONOMETRIC_RATIOS) {
         let error = file
-            .add("/body/p[1]", NewNode::new("equation").prop("latex", "x"))
+            .add("/body/p[1]", NewNode::wire("equation").prop("latex", "x"))
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -105,7 +105,7 @@ fn an_equation_is_added_set_and_removed() {
         let added = file
             .add(
                 &paragraph,
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("latex", r"\frac{1}{2}")
                     .at(Placement::before(&format!("{paragraph}/r[1]")).unwrap()),
             )
@@ -173,7 +173,7 @@ fn a_removed_equation_leaves_no_storage_or_preview() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("equation").prop("latex", r"\frac{a}{b}"),
+                NewNode::wire("equation").prop("latex", r"\frac{a}{b}"),
             )
             .unwrap();
         let removed = reopen(&added.file).remove(&added.path.to_string()).unwrap();
@@ -199,7 +199,7 @@ fn equations_are_added_to_a_new_document() {
     let added = file
         .add(
             "/body/p[1]",
-            NewNode::new("equation").prop("latex", r"\pi r^{2}"),
+            NewNode::wire("equation").prop("latex", r"\pi r^{2}"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/equation[1]");
@@ -207,7 +207,7 @@ fn equations_are_added_to_a_new_document() {
     assert_eq!(latexes(&read), vec![Some(r"\pi r^{2}".to_owned())]);
     let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
     let added = read
-        .add("/body/p[1]", NewNode::new("math").prop("omml", omml))
+        .add("/body/p[1]", NewNode::wire("math").prop("omml", omml))
         .unwrap();
     assert_eq!(added.path.to_string(), "/body/p[1]/equation[2]");
     assert_eq!(
@@ -260,7 +260,7 @@ fn added_mtef_keeps_the_kind_its_version_names() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("equation").prop("mtef", raw.as_str()),
+                NewNode::wire("equation").prop("mtef", raw.as_str()),
             )
             .unwrap();
         let read = reopen(&added.file);

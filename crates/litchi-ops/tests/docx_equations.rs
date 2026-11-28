@@ -194,7 +194,7 @@ fn latex_writes_word_omml() {
             Some(r"\frac{a}{b}")
         );
         let added = file
-            .add("/body", NewNode::new("equation").prop("latex", "E=mc^2"))
+            .add("/body", NewNode::wire("equation").prop("latex", "E=mc^2"))
             .expect("add display latex");
         assert_eq!(added.path.to_string(), "/body/oMathPara[2]");
         let file = reopen(&added.into_file(), eager);
@@ -216,22 +216,22 @@ fn latex_needs_the_equation_feature() {
 fn equations_are_added_in_the_body_cells_headers_and_notes() {
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Area: "))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Area: "))
         .unwrap()
         .file
         .add(
             "/body",
-            NewNode::new("table").prop("rows", 1).prop("cols", 1),
+            NewNode::wire("table").prop("rows", 1).prop("cols", 1),
         )
         .unwrap()
         .file
-        .add("/", NewNode::new("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop("text", "Top"))
         .unwrap()
         .file;
     let added = base
         .add(
             "/body/p[1]",
-            NewNode::new("footnote").prop("text", "Note text"),
+            NewNode::wire("footnote").prop("text", "Note text"),
         )
         .unwrap();
     let note = added.path.to_string();
@@ -262,7 +262,7 @@ fn equations_are_added_in_the_body_cells_headers_and_notes() {
             let added = file
                 .add(
                     parent,
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("mode", mode)
                         .prop("omml", INLINE),
                 )
@@ -360,13 +360,13 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
         .find(|path| path.ends_with("/oMath[1]"))
         .expect("inline equation");
     let error = file
-        .add("/body/p[1]", NewNode::new("equation"))
+        .add("/body/p[1]", NewNode::wire("equation"))
         .expect_err("no content");
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
         .add(
             "/body/p[1]",
-            NewNode::new("equation")
+            NewNode::wire("equation")
                 .prop("omml", INLINE)
                 .prop("latex", "x"),
         )
@@ -375,7 +375,7 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
     let error = file
         .add(
             "/body/p[1]",
-            NewNode::new("equation")
+            NewNode::wire("equation")
                 .prop("mode", "display")
                 .prop("omml", INLINE),
         )
@@ -412,24 +412,27 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
     }
     // The element name chooses the kind of math.
     let error = file
-        .add("/body/p[1]", NewNode::new("oMathPara").prop("omml", INLINE))
+        .add(
+            "/body/p[1]",
+            NewNode::wire("oMathPara").prop("omml", INLINE),
+        )
         .expect_err("display math is not added inside a paragraph");
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
-        .add("/body", NewNode::new("oMath").prop("omml", INLINE))
+        .add("/body", NewNode::wire("oMath").prop("omml", INLINE))
         .expect_err("inline math is added under a paragraph");
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
         .add(
             "/body",
-            NewNode::new("oMathPara")
+            NewNode::wire("oMathPara")
                 .prop("mode", "inline")
                 .prop("omml", INLINE),
         )
         .expect_err("the name and the mode disagree");
     assert_eq!(error.code(), Code::InvalidArgument);
     let added = file
-        .add("/body", NewNode::new("oMathPara").prop("omml", INLINE))
+        .add("/body", NewNode::wire("oMathPara").prop("omml", INLINE))
         .expect("display math by name");
     assert!(added.path.to_string().starts_with("/body/oMathPara["));
 }
@@ -518,7 +521,7 @@ fn strict_omml_is_written_in_a_transitional_document_s_namespaces() {
     let bytes = package("<w:p><w:r><w:t>x</w:t></w:r></w:p>");
     let strict = r#"<m:oMath xmlns:m="http://purl.oclc.org/ooxml/officeDocument/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
     let file = open(true, bytes)
-        .add("/body/p[1]", NewNode::new("equation").prop("omml", strict))
+        .add("/body/p[1]", NewNode::wire("equation").prop("omml", strict))
         .expect("add Strict OMML")
         .into_file();
     let xml = main_xml(&file.to_bytes().unwrap());

@@ -326,7 +326,7 @@ fn p0_writes_replay_and_invert_in_transactions() {
                 tx.set("/metadata", props! { "title" => "P0" })?;
                 tx.add(
                     "/",
-                    litchi_ops::NewNode::new("namedrange")
+                    litchi_ops::NewNode::wire("namedrange")
                         .prop("name", "Input")
                         .prop("ref", "Data!$A$1"),
                 )?;
@@ -435,7 +435,7 @@ fn signed_workbooks_refuse_every_p0_write_until_unsigned() {
         let error = file
             .add(
                 "/",
-                litchi_ops::NewNode::new("namedrange")
+                litchi_ops::NewNode::wire("namedrange")
                     .prop("name", "Signed")
                     .prop("ref", "Data!A1"),
             )
@@ -534,7 +534,7 @@ fn named_ranges_add_set_read_back_and_remove() {
         let added = file
             .add(
                 "/",
-                NewNode::new("namedrange")
+                NewNode::wire("namedrange")
                     .prop("name", "Totals")
                     .prop("ref", "Data!$A$1:$A$2"),
             )
@@ -544,7 +544,7 @@ fn named_ranges_add_set_read_back_and_remove() {
             .file
             .add(
                 "/",
-                NewNode::new("namedrange")
+                NewNode::wire("namedrange")
                     .prop("name", "Local")
                     .prop("ref", "'Other'!B2:C3")
                     .prop("scope", "Data"),
@@ -607,25 +607,25 @@ fn named_range_refusals_are_typed_and_change_nothing() {
     let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
     for (node, code) in [
         (
-            NewNode::new("namedrange")
+            NewNode::wire("namedrange")
                 .prop("name", "A1")
                 .prop("ref", "Data!A1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("namedrange")
+            NewNode::wire("namedrange")
                 .prop("name", "Valid")
                 .prop("ref", "A1:B2"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("namedrange")
+            NewNode::wire("namedrange")
                 .prop("name", "Valid")
                 .prop("ref", "Missing!A1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("namedrange").prop("name", "Valid"),
+            NewNode::wire("namedrange").prop("name", "Valid"),
             Code::InvalidArgument,
         ),
     ] {

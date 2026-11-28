@@ -303,23 +303,23 @@ pub(crate) fn add_with_limits(
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.admit_edit_for_write()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
-    if node.kind().eq_ignore_ascii_case("comment") {
+    if node.kind_name().eq_ignore_ascii_case("comment") {
         return elements::add_comment(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Hyperlink)
     ) {
         return elements::add_hyperlink(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Equation)
     ) {
         return equations::add_equation(file, &parent, &node, limits);
     }
     if matches!(
-        Kind::from_name(&node.kind().to_ascii_lowercase()),
+        Kind::from_name(&node.kind_name().to_ascii_lowercase()),
         Some(Kind::Row | Kind::Col | Kind::Cell)
     ) {
         return Err(elements::table_layout_refusal("add"));
@@ -331,7 +331,7 @@ pub(crate) fn add_with_limits(
         )
         .with_format(FileFormat::Ppt));
     }
-    if !node.kind().eq_ignore_ascii_case("slide") {
+    if !node.kind_name().eq_ignore_ascii_case("slide") {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the PPT add verb supports slide nodes only",

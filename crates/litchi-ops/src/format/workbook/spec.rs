@@ -605,7 +605,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -628,7 +628,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,

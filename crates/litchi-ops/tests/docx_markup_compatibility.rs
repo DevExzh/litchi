@@ -188,7 +188,7 @@ fn body_structure_edits_keep_every_wrapper_byte_for_byte() {
         let added = removed
             .add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "Added")
                     .at(Placement::Start),
             )
@@ -230,7 +230,7 @@ fn run_edits_place_new_runs_beside_a_wrapper_run() {
             let added = file
                 .add(
                     "/body/p[27]",
-                    NewNode::new("run")
+                    NewNode::wire("run")
                         .prop("text", "New")
                         .at(Placement::Position(Position::new(position))),
                 )
@@ -446,7 +446,7 @@ fn other_producer_wrappers_are_admitted() {
             let added = file
                 .add(
                     "/body",
-                    NewNode::new("paragraph")
+                    NewNode::wire("paragraph")
                         .prop("text", "Added")
                         .at(Placement::Start),
                 )
@@ -488,7 +488,7 @@ fn a_wrapper_in_a_tracked_insertion_reaches_the_revision_policy() {
         let error = refused(&file, |file| {
             file.add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "Added")
                     .at(Placement::Start),
             )

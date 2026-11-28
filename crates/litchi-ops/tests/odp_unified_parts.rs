@@ -173,7 +173,7 @@ fn views_and_wildcards_list_what_they_listed() {
         paragraph
             .view()
             .children()
-            .all(|child| child.unwrap().kind() == "run")
+            .all(|child| child.unwrap().kind().as_str() == "run")
     );
     // `*` lists the slides' direct children, as the views do.
     let second = file.get("/slide[2]").unwrap().view().children().count();
@@ -224,7 +224,7 @@ fn text_hyperlinks_set_add_and_remove() {
     let added = file
         .add(
             "/slide[1]/shape[1]/paragraph[1]/run[1]",
-            NewNode::new("hyperlink").prop("link", "https://first.example/"),
+            NewNode::wire("hyperlink").prop("link", "https://first.example/"),
         )
         .unwrap();
     assert_eq!(
@@ -267,7 +267,7 @@ fn shape_hyperlinks_set_add_and_remove() {
     let added = file
         .add(
             "/slide[1]/shape[5]",
-            NewNode::new("hyperlink").prop("link", "lastslide"),
+            NewNode::wire("hyperlink").prop("link", "lastslide"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/slide[1]/shape[5]/hyperlink");
@@ -281,7 +281,7 @@ fn shape_hyperlinks_set_add_and_remove() {
     let error = added
         .add(
             "/slide[1]/shape[5]",
-            NewNode::new("hyperlink").prop("link", "nextslide"),
+            NewNode::wire("hyperlink").prop("link", "nextslide"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
@@ -314,7 +314,7 @@ fn shape_hyperlinks_set_add_and_remove() {
 fn line_breaks_add_and_remove() {
     let file = parts();
     let paragraph = "/slide[1]/shape[1]/paragraph[2]";
-    let added = file.add(paragraph, NewNode::new("linebreak")).unwrap();
+    let added = file.add(paragraph, NewNode::wire("linebreak")).unwrap();
     assert_eq!(added.path.to_string(), format!("{paragraph}/linebreak[3]"));
     let added = reopen(&added.file);
     assert_eq!(count(&added, &format!("{paragraph}/linebreak")), 3);

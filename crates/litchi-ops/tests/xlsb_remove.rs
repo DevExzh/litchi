@@ -601,14 +601,14 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
     assert!(report.verb(Verb::Remove).is_supported());
     assert!(
         report
-            .element("cell")
+            .element(litchi_ops::ElementKind::Cell)
             .expect("cell capability")
             .operations()
             .remove
     );
     assert!(
         report
-            .element("sheet")
+            .element(litchi_ops::ElementKind::Sheet)
             .expect("sheet capability")
             .operations()
             .remove
@@ -616,7 +616,7 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
     for element in ["range", "row", "col", "table", "workbook"] {
         assert!(
             !report
-                .element(element)
+                .element_named(element)
                 .expect("declared XLSB element")
                 .operations()
                 .remove,

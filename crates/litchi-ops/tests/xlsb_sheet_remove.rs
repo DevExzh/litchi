@@ -398,7 +398,7 @@ fn mixed_set_add_remove_move_commits_or_rolls_back_as_one_transaction() {
     let committed = source
         .edit(|edit| {
             edit.set(SECOND, Props::new().with("name", "Input"))?;
-            edit.add("/", NewNode::new("sheet").prop("name", "Added"))?;
+            edit.add("/", NewNode::wire("sheet").prop("name", "Added"))?;
             edit.remove(THIRD)?;
             edit.move_to("/sheet[4]", litchi_ops::Placement::End)
         })
@@ -442,7 +442,7 @@ fn removal_honors_expanded_and_staged_limits_before_native_materialization() {
 fn created_workbook_can_add_remove_save_and_reopen() {
     let created = create(FileFormat::Xlsb).expect("create XLSB workbook");
     let added = created
-        .add("/", NewNode::new("sheet").prop("name", "Added"))
+        .add("/", NewNode::wire("sheet").prop("name", "Added"))
         .expect("add worksheet");
     let removed = added
         .file

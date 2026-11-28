@@ -49,10 +49,10 @@ fn reopen(file: &File, eager: bool) -> File {
 fn document() -> File {
     litchi_ops::create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Logo: "))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Logo: "))
         .unwrap()
         .file
-        .add("/body", NewNode::new("paragraph").prop("text", "Second"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Second"))
         .unwrap()
         .file
 }
@@ -74,14 +74,14 @@ fn with_pictures() -> File {
     let file = document();
     let file = ok(file.add(
         "/body/p[1]",
-        NewNode::new("picture")
+        NewNode::wire("picture")
             .prop("src", png(2, 1))
             .prop("alt", "first"),
     ))
     .file;
     ok(file.add(
         "/body/p[1]",
-        NewNode::new("picture")
+        NewNode::wire("picture")
             .prop("src", png(4, 4))
             .prop("name", "Second"),
     ))
@@ -165,7 +165,7 @@ fn picture_refusals_and_no_ops_leave_bytes_unchanged() {
 fn with_comment() -> File {
     ok(document().add(
         "/body/p[1]",
-        NewNode::new("comment")
+        NewNode::wire("comment")
             .prop("author", "Ada")
             .prop("initials", "AL")
             .prop("text", "Draft"),
@@ -235,7 +235,7 @@ fn comment_replies_and_bad_values_are_refused() {
 fn with_smartart() -> File {
     ok(document().add(
         "/body/p[2]",
-        NewNode::new("smartart")
+        NewNode::wire("smartart")
             .prop("layout", "process")
             .prop("text", "Plan\nBuild\n\tTest\nShip"),
     ))
@@ -262,11 +262,11 @@ fn smartart_graphics_and_nodes_are_edited() {
         assert_eq!(file.query("node").unwrap().count(), 4);
         // Node text, node add and node remove.
         let edited = ok(file.set("/smartart[1]/node[1]", props! { "text" => "Design" }));
-        let added = ok(edited.add("/smartart[1]", NewNode::new("node").prop("text", "Review")));
+        let added = ok(edited.add("/smartart[1]", NewNode::wire("node").prop("text", "Review")));
         assert_eq!(added.path.to_string(), "/smartart[1]/node[4]");
         let child = ok(added.file.add(
             "/smartart[1]/node[2]",
-            NewNode::new("node").prop("text", "Lint"),
+            NewNode::wire("node").prop("text", "Lint"),
         ));
         assert_eq!(child.path.to_string(), "/smartart[1]/node[2]/node[2]");
         let removed = ok(child.file.remove("/smartart[1]/node[3]"));
@@ -334,7 +334,7 @@ fn smartart_refusals_and_no_ops_leave_bytes_unchanged() {
     let error = file
         .add(
             "/smartart[1]",
-            NewNode::new("node")
+            NewNode::wire("node")
                 .prop("text", "Late")
                 .at(Placement::Position(litchi_core::Position::new(9))),
         )
@@ -349,7 +349,7 @@ fn smartart_refusals_and_no_ops_leave_bytes_unchanged() {
 fn with_chart() -> File {
     ok(document().add(
         "/body/p[2]",
-        NewNode::new("chart")
+        NewNode::wire("chart")
             .prop("chartType", "column")
             .prop("title", "Sales")
             .prop("categories", "Q1,Q2,Q3")
@@ -495,7 +495,7 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     assert_ne!(first, "Edited");
     // Nodes of a graphic Litchi did not author are not added or removed.
     for error in [
-        file.add("/smartart[1]", NewNode::new("node").prop("text", "New"))
+        file.add("/smartart[1]", NewNode::wire("node").prop("text", "New"))
             .unwrap_err(),
         file.remove("/smartart[1]/node[1]").unwrap_err(),
     ] {
@@ -505,7 +505,7 @@ fn a_foreign_smartart_takes_text_in_place_and_refuses_structure() {
     // A layout set rebuilds it as a Litchi graphic from its outline, after
     // which nodes can be added.
     let rebuilt = ok(file.set("/smartart[1]", props! { "layout" => "list" }));
-    let rebuilt = ok(rebuilt.add("/smartart[1]", NewNode::new("node").prop("text", "New")));
+    let rebuilt = ok(rebuilt.add("/smartart[1]", NewNode::wire("node").prop("text", "New")));
     let rebuilt = reopen(&rebuilt.file, true);
     assert_eq!(
         prop(&rebuilt, "/smartart[1]", "layout").as_deref(),

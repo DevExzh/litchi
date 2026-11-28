@@ -302,7 +302,7 @@ fn semantic_cell_paths_survive_staged_reads_and_rename_barriers() {
 #[test]
 fn xlsb_cell_capabilities_advertise_scalar_and_clear_writes() {
     let cell = Capabilities::of(FileFormat::Xlsb)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("XLSB cell capability");
     let value = cell.property("value").expect("value capability");
     assert!(!value.get());
@@ -312,7 +312,7 @@ fn xlsb_cell_capabilities_advertise_scalar_and_clear_writes() {
     assert!(clear.set());
     assert!(
         Capabilities::of(FileFormat::Xlsb)
-            .element("range")
+            .element(litchi_ops::ElementKind::Range)
             .expect("range")
             .property("value")
             .expect("range value")

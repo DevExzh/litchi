@@ -179,7 +179,7 @@ fn slides_shapes_and_paragraphs_add_remove_move_and_swap() {
     let file = open("odf/odp/tdf169979.odp");
     assert_eq!(file.query("slide").unwrap().count(), 3);
     let added = file
-        .add("/", NewNode::new("slide").prop("name", "Appendix"))
+        .add("/", NewNode::wire("slide").prop("name", "Appendix"))
         .unwrap();
     assert_eq!(added.path.to_string(), "/slide[4]");
     let file4 = added.file;
@@ -190,7 +190,7 @@ fn slides_shapes_and_paragraphs_add_remove_move_and_swap() {
     let shape = file4
         .add(
             "/slide[4]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("text", "Hello\nWorld")
                 .prop("width", "10cm")
                 .prop("height", "3cm")
@@ -203,7 +203,7 @@ fn slides_shapes_and_paragraphs_add_remove_move_and_swap() {
         .file
         .add(
             "/slide[4]/shape[1]",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Middle")
                 .at(Placement::Position(litchi_core::Position::new(1))),
         )
@@ -332,7 +332,7 @@ fn create_save_and_flat_refusals() {
     let added = created
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("text", "Created")
                 .prop("width", "8cm")
                 .prop("height", "2cm"),

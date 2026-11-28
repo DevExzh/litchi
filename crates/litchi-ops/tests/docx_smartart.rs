@@ -19,7 +19,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 fn document() -> File {
     create(FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Steps:"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Steps:"))
         .unwrap()
         .file
 }
@@ -30,7 +30,7 @@ fn smartart_is_inserted_read_and_queried() {
     let added = file
         .add(
             "/body/p[1]",
-            NewNode::new("smartart")
+            NewNode::wire("smartart")
                 .prop("layout", "process")
                 .prop("text", "Plan\nBuild\n\tTest\nShip")
                 .prop("name", "Flow")
@@ -72,7 +72,7 @@ fn smartart_is_inserted_read_and_queried() {
         .file
         .add(
             "/body/p[1]",
-            NewNode::new("smartart").prop("text", "One\nTwo"),
+            NewNode::wire("smartart").prop("text", "One\nTwo"),
         )
         .unwrap();
     assert_eq!(second.path.to_string(), "/smartart[2]");
@@ -95,7 +95,7 @@ fn source_backed_documents_take_and_read_smartart() {
     let added = file
         .add(
             "/body/p[1]",
-            NewNode::new("smartart")
+            NewNode::wire("smartart")
                 .prop("layout", "cycle")
                 .prop("text", "A\nB\nC"),
         )
@@ -115,15 +115,15 @@ fn refusals_leave_the_document_unchanged() {
     let file = document();
     let before = file.to_bytes().unwrap();
     for (node, code) in [
-        (NewNode::new("smartart"), Code::MissingProperty),
+        (NewNode::wire("smartart"), Code::MissingProperty),
         (
-            NewNode::new("smartart")
+            NewNode::wire("smartart")
                 .prop("layout", "spiral")
                 .prop("text", "A"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("smartart")
+            NewNode::wire("smartart")
                 .prop("text", "A")
                 .prop("color", "red"),
             Code::UnsupportedProperty,
@@ -134,7 +134,7 @@ fn refusals_leave_the_document_unchanged() {
     }
     assert_eq!(file.to_bytes().unwrap(), before);
     let added = file
-        .add("/body/p[1]", NewNode::new("smartart").prop("text", "A"))
+        .add("/body/p[1]", NewNode::wire("smartart").prop("text", "A"))
         .unwrap()
         .file;
     // `set` writes the outline; an unknown key is refused.

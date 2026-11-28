@@ -24,7 +24,7 @@ fn slides(file: &File) -> usize {
         .unwrap()
         .children()
         .filter_map(Result::ok)
-        .filter(|child| child.kind() == "slide")
+        .filter(|child| child.kind() == litchi_ops::ElementKind::Slide)
         .count()
 }
 

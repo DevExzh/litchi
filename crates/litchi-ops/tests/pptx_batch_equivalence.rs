@@ -418,13 +418,13 @@ fn deck() -> Vec<u8> {
         litchi_ops::open_bytes_with(base, &OpenOptions::new().source_mode(SourceMode::Eager))
             .expect("open");
     let mut file = file
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .expect("slide")
         .file;
     file = file
         .add(
             "/slide[1]",
-            NewNode::new("table")
+            NewNode::wire("table")
                 .prop("rows", 3_i64)
                 .prop("cols", 3_i64)
                 .prop("data", "a1,b1,c1;a2,b2,c2;a3,b3,c3"),
@@ -432,14 +432,14 @@ fn deck() -> Vec<u8> {
         .expect("table")
         .file;
     file = file
-        .add("/slide[1]", NewNode::new("notes").prop("text", "n1"))
+        .add("/slide[1]", NewNode::wire("notes").prop("text", "n1"))
         .expect("notes")
         .file;
     for text in ["n2", "n3"] {
         file = file
             .add(
                 "/slide[1]/notes",
-                NewNode::new("paragraph").prop("text", text),
+                NewNode::wire("paragraph").prop("text", text),
             )
             .expect("notes paragraph")
             .file;

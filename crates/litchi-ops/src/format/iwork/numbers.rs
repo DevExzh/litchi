@@ -1623,7 +1623,7 @@ pub(crate) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let kind = node.kind();
+    let kind = node.kind_name();
     if kind.eq_ignore_ascii_case("sheet") {
         return add_sheet(file, package, parent, node, limits);
     }

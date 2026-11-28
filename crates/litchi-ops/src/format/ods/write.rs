@@ -1391,7 +1391,7 @@ fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let kind = node.kind();
+    let kind = node.kind_name();
     if let Some((feature, implied)) = super::feature_write::feature_kind(kind, node.props()) {
         let parent = match parent {
             Target::Sheet(sheet) => super::feature_write::Parent {

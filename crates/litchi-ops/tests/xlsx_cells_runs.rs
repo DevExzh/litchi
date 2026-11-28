@@ -120,7 +120,7 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let added = file
         .add(
             "/Sheet1",
-            NewNode::new("cell").prop("ref", "B2").prop("value", "x"),
+            NewNode::wire("cell").prop("ref", "B2").prop("value", "x"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/B2");
@@ -128,22 +128,22 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     assert_eq!(text(&file, "/Sheet1/B2").as_deref(), Some("x"));
     // No `ref`: the first empty cell of row 1, then of the row.
     let first = file
-        .add("/Sheet1", NewNode::new("cell").prop("value", "a"))
+        .add("/Sheet1", NewNode::wire("cell").prop("value", "a"))
         .unwrap();
     assert_eq!(first.path.to_string(), "/sheet[1]/A1");
     let next = first
         .file
-        .add("/Sheet1", NewNode::new("cell").prop("value", "b"))
+        .add("/Sheet1", NewNode::wire("cell").prop("value", "b"))
         .unwrap();
     assert_eq!(next.path.to_string(), "/sheet[1]/B1");
     let in_row = next
         .file
-        .add("/Sheet1/row[2]", NewNode::new("cell").prop("value", "c"))
+        .add("/Sheet1/row[2]", NewNode::wire("cell").prop("value", "c"))
         .unwrap();
     assert_eq!(in_row.path.to_string(), "/sheet[1]/A2");
     let at_cell = in_row
         .file
-        .add("/Sheet1/D4", NewNode::new("cell").prop("formula", "1+1"))
+        .add("/Sheet1/D4", NewNode::wire("cell").prop("formula", "1+1"))
         .unwrap();
     assert_eq!(at_cell.path.to_string(), "/sheet[1]/D4");
     let file = at_cell.file;
@@ -152,32 +152,34 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let error = file
         .add(
             "/Sheet1",
-            NewNode::new("cell").prop("ref", "B2").prop("value", "y"),
+            NewNode::wire("cell").prop("ref", "B2").prop("value", "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
         .add(
             "/Sheet1/D4",
-            NewNode::new("cell").prop("ref", "E4").prop("value", "y"),
+            NewNode::wire("cell").prop("ref", "E4").prop("value", "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
         .add(
             "/Sheet1/row[3]",
-            NewNode::new("cell").prop("ref", "E4").prop("value", "y"),
+            NewNode::wire("cell").prop("ref", "E4").prop("value", "y"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/Sheet1", NewNode::new("cell").prop("ref", "Z9"))
+        .add("/Sheet1", NewNode::wire("cell").prop("ref", "Z9"))
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
         .add(
             "/Sheet1",
-            NewNode::new("cell").prop("ref", "nowhere").prop("value", 1),
+            NewNode::wire("cell")
+                .prop("ref", "nowhere")
+                .prop("value", 1),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
@@ -185,7 +187,7 @@ fn a_cell_is_added_under_a_sheet_a_row_or_a_cell() {
     let styled = file
         .add(
             "/Sheet1",
-            NewNode::new("cell")
+            NewNode::wire("cell")
                 .prop("address", "F6")
                 .prop("value", "007")
                 .prop("type", "string")
@@ -207,7 +209,7 @@ fn rich_text_runs_are_added_read_set_and_removed() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("cell")
+            NewNode::wire("cell")
                 .prop("ref", "A3")
                 .prop("type", "richtext")
                 .prop("runs", RUNS),
@@ -281,7 +283,7 @@ fn rich_text_runs_are_added_read_set_and_removed() {
     let added = set
         .add(
             "/Sheet1/A3",
-            NewNode::new("run")
+            NewNode::wire("run")
                 .prop("text", "!")
                 .prop("superscript", true),
         )
@@ -297,7 +299,7 @@ fn rich_text_runs_are_added_read_set_and_removed() {
         .unwrap()
         .add(
             "/Sheet1/B1",
-            NewNode::new("run")
+            NewNode::wire("run")
                 .prop("text", " world")
                 .prop("bold", true),
         )
@@ -387,7 +389,7 @@ fn a_pictures_source_is_replaced() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("x", 1)
                 .prop("y", 1),
@@ -479,13 +481,13 @@ fn chart_series_values_come_from_another_sheet() {
             .unwrap();
     }
     let file = file
-        .add("/", NewNode::new("sheet").prop("name", "1-Line Charts"))
+        .add("/", NewNode::wire("sheet").prop("name", "1-Line Charts"))
         .unwrap()
         .file;
     let added = file
         .add(
             "/1-Line Charts",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "line")
                 .prop("series1.name", "East")
                 .prop("series1.values", "Sheet1!B2:B4")
@@ -510,7 +512,7 @@ fn chart_series_values_come_from_another_sheet() {
     let local = file
         .add(
             "/Sheet1",
-            NewNode::new("chart").prop("series1.values", "'Sheet1'!$B$2:$B$3"),
+            NewNode::wire("chart").prop("series1.values", "'Sheet1'!$B$2:$B$3"),
         )
         .unwrap()
         .file;
@@ -518,21 +520,21 @@ fn chart_series_values_come_from_another_sheet() {
     let error = file
         .add(
             "/Sheet1",
-            NewNode::new("chart").prop("series1.values", "Nowhere!A1:A3"),
+            NewNode::wire("chart").prop("series1.values", "Nowhere!A1:A3"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
         .add(
             "/Sheet1",
-            NewNode::new("chart").prop("series1.values", "Sheet1!A1:B3"),
+            NewNode::wire("chart").prop("series1.values", "Sheet1!A1:B3"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     let error = file
         .add(
             "/Sheet1",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "scatter")
                 .prop("series1.values", "Sheet1!B2:B3"),
         )

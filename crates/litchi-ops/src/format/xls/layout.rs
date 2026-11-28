@@ -103,7 +103,7 @@ pub(crate) fn add_axis(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, Path<'static>)> {
-    let Some(axis) = Axis::of(node.kind()) else {
+    let Some(axis) = Axis::of(node.kind_name()) else {
         return Err(refusal(
             Code::UnsupportedElement,
             "XLS adds sheet tabs under the workbook and rows or columns under a sheet",

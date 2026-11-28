@@ -408,7 +408,7 @@ impl Doc {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
-        let kind = node.kind();
+        let kind = node.kind_name();
         if !["equation", "math", "omath"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))

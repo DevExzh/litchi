@@ -48,7 +48,9 @@ fn alias_matches_value(format: FileFormat, path: &str) {
 
     // The schema export lists the alias on the canonical property.
     let schema = litchi_ops::schema(format);
-    let cell = schema.element("cell").expect("cell element");
+    let cell = schema
+        .element(litchi_ops::ElementKind::Cell)
+        .expect("cell element");
     let value = cell.property("value").expect("value property");
     assert!(
         value.aliases().any(|alias| alias == "text"),

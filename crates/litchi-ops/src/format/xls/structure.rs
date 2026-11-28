@@ -379,7 +379,7 @@ impl Xls {
     ) -> Result<(WriteCommit, Path<'static>)> {
         self.finish(|| {
             if let Some((kind, implied)) =
-                super::feature_write::feature_kind(node.kind(), node.props())
+                super::feature_write::feature_kind(node.kind_name(), node.props())
             {
                 self.admit_edit_for_write()?;
                 let parent_node = crate::path::resolve::get(&Nav::new(self), &parent)?;
@@ -390,7 +390,7 @@ impl Xls {
                     return self.add_feature(&parent_node, kind, implied, &node, limits);
                 }
             }
-            if !node.kind().eq_ignore_ascii_case("sheet") {
+            if !node.kind_name().eq_ignore_ascii_case("sheet") {
                 return super::layout::add_axis(self, &parent, &node, limits);
             }
             add_sheet(self, &parent, &node, limits)

@@ -318,17 +318,19 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     if !matches!(
-        node.kind().to_ascii_lowercase().as_str(),
+        node.kind_name().to_ascii_lowercase().as_str(),
         "element" | "node"
     ) {
         return Err(refusal(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` elements to an ODF formula is not supported",
-                node.kind()
+                node.kind_name()
             ),
         )
-        .with_suggestion("add a MathML element: NewNode::new(\"element\").prop(\"tag\", \"mi\")"));
+        .with_suggestion(
+            "add a MathML element: NewNode::wire(\"element\").prop(\"tag\", \"mi\")",
+        ));
     }
     let parent_node = super::write::parent::<Formula>(file, parent)?;
     let parent_route = parent_node.item().route().to_vec();

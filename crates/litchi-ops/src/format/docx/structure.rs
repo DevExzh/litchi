@@ -106,7 +106,7 @@ impl Docx {
             Err(editor) => editor,
         };
         let placement = node.placement().cloned();
-        let kind = new_kind(node.kind())?;
+        let kind = new_kind(node.kind_name())?;
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {
                 let (paragraph, list) = new_paragraph_with_list(node.props())?;

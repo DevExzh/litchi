@@ -990,7 +990,7 @@ pub(crate) const fn element<K: Copy>(
 ) -> crate::node::spec::ElementSpec<K> {
     crate::node::spec::ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,

@@ -18,6 +18,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 
 use crate::error::{Code, Error, Result};
 use crate::value::{Color, DotNetDouble, Length, Scalar, ValueError, ValueType};
+use crate::vocab::{Accepts, PropKey, PropType};
 
 /// A property key: `"font.bold"`, `"size"`, `"text"`.
 ///
@@ -51,11 +52,8 @@ pub struct Key<'a>(KeyRepr<'a>);
 enum KeyRepr<'a> {
     /// Text a caller wrote.
     Text(Cow<'a, str>),
-    /// A typed key from the registry: the canonical spelling.
-    #[allow(
-        dead_code,
-        reason = "typed key constants are emitted when the registry tables land"
-    )]
+    /// A typed key ([`PropKey`](crate::vocab::PropKey)): the canonical
+    /// spelling.
     Canonical(&'static str),
 }
 
@@ -74,13 +72,18 @@ impl<'a> Key<'a> {
         Self(KeyRepr::Text(Cow::Borrowed(text)))
     }
 
+    /// A key read from the wire (the CLI, a batch payload, a binding):
+    /// text the registry matches ASCII case-insensitively and through the
+    /// element's alias table. The same as [`Key::new`], named for the text
+    /// layer.
+    #[must_use]
+    pub fn wire(text: impl Into<Cow<'a, str>>) -> Self {
+        Self(KeyRepr::Text(text.into()))
+    }
+
     /// A typed key: the canonical spelling of a property the registry
-    /// declares. The registry is the only producer, so a typed key never
-    /// names a property no element has.
-    #[allow(
-        dead_code,
-        reason = "typed key constants are emitted when the registry tables land"
-    )]
+    /// declares. The generated [`keys`](crate::vocab::keys) constants are the
+    /// only producers, so a typed key never names a property no element has.
     pub(crate) const fn canonical(name: &'static str) -> Key<'static> {
         Key(KeyRepr::Canonical(name))
     }
@@ -192,6 +195,47 @@ impl fmt::Display for Key<'_> {
     }
 }
 
+/// One property assignment from a key and a value: what [`Props::with`],
+/// [`Props::push`], [`NewNode::prop`](crate::NewNode::prop) and
+/// [`props!`](crate::props!) take.
+///
+/// A typed key ([`PropKey<V>`](crate::vocab::PropKey)) takes only the values
+/// its type accepts ([`Accepts`]), checked at compile time. Text keys
+/// (`&str`, `String`, [`Key`]) are the wire layer: they take any
+/// [`PropValue`], and the registry checks the pair when the verb stages it.
+///
+/// ```compile_fail
+/// use litchi_ops::props::Props;
+/// use litchi_ops::vocab::keys;
+///
+/// // `bold` takes a bool, not text.
+/// let _ = Props::new().with(keys::BOLD, "yes");
+/// ```
+pub trait Assign<'a, T> {
+    /// The key and value of the assignment.
+    fn assign(self, value: T) -> (Key<'a>, PropValue<'a>);
+}
+
+impl<'a, V: ?Sized, T: Accepts<'a, V>> Assign<'a, T> for PropKey<V> {
+    fn assign(self, value: T) -> (Key<'a>, PropValue<'a>) {
+        (self.key(), value.into_prop_value())
+    }
+}
+
+macro_rules! text_keys {
+    ($($key:ty),*) => {
+        $(
+            impl<'a, T: Into<PropValue<'a>>> Assign<'a, T> for $key {
+                fn assign(self, value: T) -> (Key<'a>, PropValue<'a>) {
+                    (Key::from(self), value.into())
+                }
+            }
+        )*
+    };
+}
+
+text_keys!(&'a str, &'a String, String, Cow<'a, str>, Key<'a>);
+
 /// The value of one property assignment, as the caller gave it.
 ///
 /// The registry coerces it through the key's value type when the verb
@@ -242,6 +286,9 @@ pub enum PropValue<'a> {
     Number(f64),
     /// Text, coerced through the key's value type.
     Text(Cow<'a, str>),
+    /// A value of a closed vocabulary, from a [`tokens`](crate::vocab::tokens)
+    /// enum. Coerced as its spelling is.
+    Token(Token),
     /// A length.
     Length(Length),
     /// A colour.
@@ -250,6 +297,33 @@ pub enum PropValue<'a> {
     /// metadata `keywords`. A list key also takes text, which the format
     /// splits at `;` and `,`.
     List(Cow<'a, [String]>),
+}
+
+/// The value of a closed vocabulary in a [`PropValue::Token`]: the wire
+/// spelling of a [`tokens`](crate::vocab::tokens) enum value, which is the
+/// only producer.
+///
+/// ```
+/// use litchi_ops::props::PropValue;
+/// use litchi_ops::vocab::tokens::Align;
+///
+/// let value = PropValue::from(Align::Center);
+/// assert_eq!(value.kind(), "token");
+/// assert_eq!(value.to_string(), "center");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Token(&'static str);
+
+impl Token {
+    pub(crate) const fn new(spelling: &'static str) -> Self {
+        Self(spelling)
+    }
+
+    /// The wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
 }
 
 impl fmt::Debug for PropValue<'_> {
@@ -293,6 +367,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(_) => "wide_unsigned",
             Self::Number(_) => "number",
             Self::Text(_) => "text",
+            Self::Token(_) => "token",
             Self::Length(_) => "length",
             Self::Color(_) => "color",
             Self::List(_) => "list",
@@ -311,6 +386,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(value) => PropValue::WideUnsigned(*value),
             Self::Number(value) => PropValue::Number(*value),
             Self::Text(text) => PropValue::Text(Cow::Borrowed(text)),
+            Self::Token(token) => PropValue::Token(*token),
             Self::Length(value) => PropValue::Length(*value),
             Self::Color(value) => PropValue::Color(*value),
             Self::List(items) => PropValue::List(Cow::Borrowed(items)),
@@ -329,6 +405,7 @@ impl PropValue<'_> {
             Self::WideUnsigned(value) => PropValue::WideUnsigned(value),
             Self::Number(value) => PropValue::Number(value),
             Self::Text(text) => PropValue::Text(Cow::Owned(text.into_owned())),
+            Self::Token(token) => PropValue::Token(token),
             Self::Length(value) => PropValue::Length(value),
             Self::Color(value) => PropValue::Color(value),
             Self::List(items) => PropValue::List(Cow::Owned(items.into_owned())),
@@ -351,6 +428,7 @@ impl fmt::Display for PropValue<'_> {
             Self::WideUnsigned(value) => write!(formatter, "{value}"),
             Self::Number(value) => DotNetDouble(*value).fmt(formatter),
             Self::Text(text) => formatter.write_str(text),
+            Self::Token(token) => formatter.write_str(token.as_str()),
             Self::Length(value) => value.fmt(formatter),
             Self::Color(value) => value.fmt(formatter),
             Self::List(items) => Scalar::List(items).fmt(formatter),
@@ -486,6 +564,7 @@ impl<'a> PropValue<'a> {
             return match self {
                 Self::Null => Ok(None),
                 Self::Text(text) => Ok(Some(Scalar::Text(text))),
+                Self::Token(token) => Ok(Some(Scalar::Text(token.as_str()))),
                 Self::Bool(value) => Ok(Some(Scalar::Bool(*value))),
                 Self::Int(value) => Ok(Some(Scalar::Int(*value))),
                 Self::Number(value) => Ok(Some(Scalar::Number(*value))),
@@ -520,6 +599,10 @@ impl<'a> PropValue<'a> {
         match self {
             Self::Null => Ok(None),
             Self::Text(text) => ty.coerce(text).map(Some).map_err(PropCoercionError::Value),
+            Self::Token(token) => ty
+                .coerce(token.as_str())
+                .map(Some)
+                .map_err(PropCoercionError::Value),
             Self::Bool(value) if matches!(ty, ValueType::Bool) => Ok(Some(Scalar::Bool(*value))),
             Self::Int(value) if matches!(ty, ValueType::Int) => Ok(Some(Scalar::Int(*value))),
             Self::Number(value) if matches!(ty, ValueType::Number) => {
@@ -537,7 +620,7 @@ impl<'a> PropValue<'a> {
                     Self::Number(value) => {
                         write!(scratch, "{}", Scalar::Number(*value).display(None))
                     },
-                    Self::Text(_) => unreachable!("Text returned above"),
+                    Self::Text(_) | Self::Token(_) => unreachable!("text returned above"),
                     Self::Length(value) => {
                         write!(scratch, "{}", Scalar::Length(*value).display(None))
                     },
@@ -755,14 +838,23 @@ impl From<Color> for PropValue<'_> {
 ///
 /// ```
 /// use litchi_ops::props::{Props, PropValue};
+/// use litchi_ops::value::Length;
+/// use litchi_ops::vocab::keys;
 ///
-/// let mut props = Props::new().with("bold", true).with("size", "12pt");
-/// props.push("Bold", false);
+/// let mut props = Props::new()
+///     .with(keys::BOLD, true)
+///     .with(keys::SIZE, Length::from_points(12));
+/// props.push(keys::BOLD, false);
 /// assert_eq!(props.len(), 3);
-/// assert_eq!(props.get("BOLD"), Some(&PropValue::Bool(false)));
-/// assert_eq!(props.get("italic"), None);
+/// assert_eq!(props.value(keys::BOLD), Some(false));
+/// assert_eq!(props.get(keys::BOLD), Some(&PropValue::Bool(false)));
+/// assert_eq!(props.value(keys::ITALIC), None);
 /// let keys: Vec<&str> = props.iter().map(|(key, _)| key.as_str()).collect();
-/// assert_eq!(keys, ["bold", "size", "Bold"]);
+/// assert_eq!(keys, ["bold", "size", "bold"]);
+///
+/// // Text keys are the wire layer: matched ASCII case-insensitively.
+/// let wire = Props::new().with("Bold", "true");
+/// assert_eq!(wire.get("BOLD").and_then(PropValue::as_text), Some("true"));
 /// ```
 #[derive(Clone, Default, PartialEq)]
 pub struct Props<'a> {
@@ -814,14 +906,15 @@ impl<'a> Props<'a> {
         })
     }
 
-    /// Appends one assignment.
-    pub fn push(&mut self, key: impl Into<Key<'a>>, value: impl Into<PropValue<'a>>) {
-        self.pairs.push((key.into(), value.into()));
+    /// Appends one assignment: a typed key with a value of its type, or a
+    /// wire (text) key with any value ([`Assign`]).
+    pub fn push<T>(&mut self, key: impl Assign<'a, T>, value: T) {
+        self.pairs.push(key.assign(value));
     }
 
-    /// Appends one assignment, for chaining.
+    /// Appends one assignment, for chaining ([`Props::push`]).
     #[must_use]
-    pub fn with(mut self, key: impl Into<Key<'a>>, value: impl Into<PropValue<'a>>) -> Self {
+    pub fn with<T>(mut self, key: impl Assign<'a, T>, value: T) -> Self {
         self.push(key, value);
         self
     }
@@ -850,14 +943,23 @@ impl<'a> Props<'a> {
     }
 
     /// The value the last assignment of `key` gives, matching keys ASCII
-    /// case-insensitively.
+    /// case-insensitively. `key` is a typed key or a wire name.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&PropValue<'a>> {
+    pub fn get<'k>(&self, key: impl Into<Key<'k>>) -> Option<&PropValue<'a>> {
+        let key = key.into();
         self.pairs
             .iter()
             .rev()
-            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+            .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key.as_str()))
             .map(|(_, value)| value)
+    }
+
+    /// The typed value the last assignment of `key` gives, or `None` when
+    /// the key is not assigned or holds a value of another type (text is not
+    /// parsed; the registry coerces it per format when a verb stages it).
+    #[must_use]
+    pub fn value<V: PropType + ?Sized>(&self, key: PropKey<V>) -> Option<V::Value> {
+        self.get(key).and_then(V::from_prop)
     }
 
     /// The same list, owning every key and text.
@@ -1132,33 +1234,47 @@ fn invalid_entry() -> Error {
 }
 
 /// Property assignments on the stack, for `set` and `add`: an array of
-/// `(key, value)` pairs, each key converted with `Key::from` and each value
-/// with `PropValue::from`, so nothing is allocated beyond the values.
+/// `(key, value)` pairs, each made by [`Assign`], so nothing is allocated
+/// beyond the values.
 ///
-/// Keys are text (`"font.bold"`, matched ASCII case-insensitively) or typed
-/// keys from the registry; values are anything `PropValue` converts from:
-/// `bool`, integers, `f64`, `&str`, `String`, a
-/// [`Length`](crate::value::Length) or a [`Color`](crate::value::Color).
+/// Keys are typed keys from [`keys`](crate::vocab::keys), whose values are
+/// checked against the key's type at compile time, or wire (text) keys
+/// (`"font.bold"`, matched ASCII case-insensitively), which take anything
+/// [`PropValue`] converts from.
 ///
 /// ```
 /// use litchi_ops::props;
 /// use litchi_ops::value::{Color, Length};
 /// use litchi_ops::props::{IntoProps, PropValue};
+/// use litchi_ops::vocab::{keys, tokens};
 ///
 /// let assignments = props! {
-///     "font.bold" => true,
-///     "size" => Length::from_points(12),
-///     "color" => Color::rgb(0x1F, 0x4E, 0x79),
-///     "text" => "Quarterly results",
-///     "spaceAfter" => 6,
+///     keys::font::BOLD => true,
+///     keys::SIZE => Length::from_points(12),
+///     keys::COLOR => Color::rgb(0x1F, 0x4E, 0x79),
+///     keys::TEXT => "Quarterly results",
+///     keys::ALIGN => tokens::Align::Center,
 /// };
 /// assert_eq!(assignments.len(), 5);
 /// let (key, value) = &assignments[1];
 /// assert_eq!((key.as_str(), value), ("size", &PropValue::Length(Length::from_points(12))));
 ///
+/// // The wire layer: text keys.
+/// let wire = props! { "spaceAfter" => 6 };
+/// assert_eq!(wire[0].0.as_str(), "spaceAfter");
+///
 /// // `props!{}` is the empty list.
 /// assert_eq!(props! {}.into_props()?.count(), 0);
 /// # Ok::<(), litchi_ops::Error>(())
+/// ```
+///
+/// A value of the wrong type for a typed key does not compile:
+///
+/// ```compile_fail
+/// use litchi_ops::props;
+/// use litchi_ops::vocab::keys;
+///
+/// let _ = props! { keys::font::BOLD => 12 };
 /// ```
 #[macro_export]
 macro_rules! props {
@@ -1167,7 +1283,7 @@ macro_rules! props {
         empty
     }};
     ($($key:expr => $value:expr),+ $(,)?) => {
-        [$(($crate::props::Key::from($key), $crate::props::PropValue::from($value))),+]
+        [$($crate::props::Assign::assign($key, $value)),+]
     };
 }
 
@@ -1313,6 +1429,7 @@ impl Serialize for PropValue<'_> {
             },
             Self::Number(value) => serializer.serialize_f64(*value),
             Self::Text(text) => serializer.serialize_str(text),
+            Self::Token(token) => serializer.serialize_str(token.as_str()),
             Self::Length(_) | Self::Color(_) => serializer.collect_str(self),
             Self::List(items) => serializer.collect_seq(items.iter()),
         }

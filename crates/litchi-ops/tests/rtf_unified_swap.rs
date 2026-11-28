@@ -111,7 +111,7 @@ fn mixed_edits_keep_sequential_paths_and_content_bound_history() {
         .edit(|edit| {
             edit.swap("/body/p[1]", "/body/p[4]")?;
             edit.set("/body/p[1]", props! {"text" => "changed"})?;
-            edit.add("/body", NewNode::new("p").prop("text", "last"))?;
+            edit.add("/body", NewNode::wire("p").prop("text", "last"))?;
             edit.remove("/body/p[2]")
         })
         .unwrap();

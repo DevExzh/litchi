@@ -214,7 +214,7 @@ fn malformed_and_unsupported_properties_fail_without_partial_publication() {
     );
     assert!(
         source
-            .add("/body", NewNode::new("p").prop("align", "center"))
+            .add("/body", NewNode::wire("p").prop("align", "center"))
             .is_err()
     );
     assert_eq!(source.to_bytes().unwrap(), INPUT);

@@ -85,6 +85,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// Every kind, in the ordinal order of [`SPEC`].
     pub(crate) const ALL: &'static [Self] = &[
         Self::Presentation,
@@ -128,7 +133,7 @@ impl Kind {
     /// The canonical path segment.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 }
 
@@ -173,7 +178,7 @@ impl ElementKind for Kind {
     }
 
     fn name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 
     fn ordinal(self) -> u8 {
@@ -443,7 +448,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -464,7 +469,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children: &[],

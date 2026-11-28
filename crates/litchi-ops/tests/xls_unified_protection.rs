@@ -56,7 +56,7 @@ fn refusals(file: &File) -> Vec<(&'static str, litchi_ops::Error)> {
     vec![
         (
             "add sheet",
-            file.add("/", NewNode::new("sheet")).unwrap_err(),
+            file.add("/", NewNode::wire("sheet")).unwrap_err(),
         ),
         ("remove sheet", file.remove("/Notes").unwrap_err()),
         (
@@ -96,7 +96,7 @@ fn refusals(file: &File) -> Vec<(&'static str, litchi_ops::Error)> {
         ),
         (
             "row insertion",
-            file.add("/Data", NewNode::new("row").at(Placement::Start))
+            file.add("/Data", NewNode::wire("row").at(Placement::Start))
                 .unwrap_err(),
         ),
     ]

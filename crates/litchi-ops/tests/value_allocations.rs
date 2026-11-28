@@ -381,7 +381,7 @@ mod xls_allocations {
             matches.first().expect("first cell query")
         };
         let node = node.expect("the fixture has a cell");
-        node.kind() == "cell"
+        node.kind() == litchi_ops::ElementKind::Cell
     }
 
     fn assert_first_cell(file: &File) {

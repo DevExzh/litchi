@@ -673,9 +673,9 @@ impl Docx {
         let mut request = request(node.props(), Operation::Add)?;
         // `oMathPara` names display math and `oMath` inline math, as their
         // paths do; `equation` and `math` leave it to `mode`.
-        let named = if node.kind().eq_ignore_ascii_case("oMathPara") {
+        let named = if node.kind_name().eq_ignore_ascii_case("oMathPara") {
             Some(Mode::Display)
-        } else if node.kind().eq_ignore_ascii_case("oMath") {
+        } else if node.kind_name().eq_ignore_ascii_case("oMath") {
             Some(Mode::Inline)
         } else {
             None

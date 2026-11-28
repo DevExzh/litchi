@@ -76,7 +76,7 @@ fn tab_stops_are_read_set_added_and_removed() {
         let added = file
             .add(
                 paragraph.as_str(),
-                NewNode::new("tab").prop("pos", 9360).prop("val", "right"),
+                NewNode::wire("tab").prop("pos", 9360).prop("val", "right"),
             )
             .unwrap_or_else(|error| panic!("tab add: {error}"));
         assert_eq!(
@@ -104,7 +104,7 @@ fn breaks_are_read_added_and_removed() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("pagebreak").prop("type", "column"),
+                NewNode::wire("pagebreak").prop("type", "column"),
             )
             .unwrap_or_else(|error| panic!("break add: {error}"));
         let path = added.path.to_string();
@@ -231,13 +231,13 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
     // and tables of contents.
     let start = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Intro"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Intro"))
         .unwrap()
         .file;
     let file = start
         .add(
             "/body/p[1]",
-            NewNode::new("bookmark")
+            NewNode::wire("bookmark")
                 .prop("name", "Start")
                 .prop("text", "here"),
         )
@@ -247,18 +247,18 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         .file
         .add(
             "/body",
-            NewNode::new("bookmark")
+            NewNode::wire("bookmark")
                 .prop("name", "Body")
                 .prop("text", "x"),
         )
         .unwrap()
         .file
-        .add("/body/p[1]", NewNode::new("page"))
+        .add("/body/p[1]", NewNode::wire("page"))
         .unwrap()
         .file
         .add(
             "/body/p[1]",
-            NewNode::new("field")
+            NewNode::wire("field")
                 .prop("fieldType", "mergefield")
                 .prop("name", "Customer"),
         )
@@ -266,7 +266,7 @@ fn bookmarks_fields_and_tables_of_contents_are_written() {
         .file
         .add(
             "/body",
-            NewNode::new("toc")
+            NewNode::wire("toc")
                 .prop("levels", "1-2")
                 .prop("title", "Contents"),
         )
@@ -364,16 +364,16 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
     // Fields.sh's footer page numbers, REF \h and IF fields.
     let file = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Body"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Body"))
         .unwrap()
         .file
-        .add("/", NewNode::new("footer").prop("text", "Page "))
+        .add("/", NewNode::wire("footer").prop("text", "Page "))
         .unwrap()
         .file;
     let added = file
         .add(
             "/footer[1]/p[1]",
-            NewNode::new("field").prop("fieldType", "page"),
+            NewNode::wire("field").prop("fieldType", "page"),
         )
         .unwrap();
     // The result run, as OfficeCLI returns it.
@@ -382,7 +382,7 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
         .file
         .add(
             "/body",
-            NewNode::new("field")
+            NewNode::wire("field")
                 .prop("fieldType", "ref")
                 .prop("bookmarkName", "Intro")
                 .prop("hyperlink", true),
@@ -391,7 +391,7 @@ fn fields_go_into_story_paragraphs_and_take_officecli_types() {
         .file
         .add(
             "/body",
-            NewNode::new("field")
+            NewNode::wire("field")
                 .prop("fieldType", "if")
                 .prop("expression", "1 = 1")
                 .prop("trueText", "Yes")

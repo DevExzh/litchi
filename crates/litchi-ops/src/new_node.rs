@@ -9,22 +9,29 @@ use litchi_core::selector::{Path, limits};
 use crate::error::{Code, Error, Result};
 use crate::file::File;
 use crate::placement::{IntoPlacement, Placement};
-use crate::props::{IntoProps, Key, PropValue, Props};
+use crate::props::{Assign, IntoProps, Props};
+use crate::vocab::ElementKind;
 
 /// An element for `add`: its type, property assignments and optional
 /// placement among the parent's children. A missing placement means the end.
 /// The type is resolved through the format's alias table when the operation
-/// is staged, just as a path step is.
+/// is staged, just as a path step is; a format without the kind refuses it
+/// with its typed error.
 ///
 /// ```
-/// use litchi_ops::{IntoNode, NewNode, Placement};
+/// use litchi_ops::{ElementKind, IntoNode, NewNode, Placement, keys};
 ///
-/// let node = NewNode::new("paragraph")
-///     .prop("text", "Summary")
+/// let node = NewNode::new(ElementKind::Paragraph)
+///     .prop(keys::TEXT, "Summary")
 ///     .at(Placement::Start)
 ///     .into_node()?;
-/// assert_eq!(node.kind(), "paragraph");
+/// assert_eq!(node.kind(), Some(ElementKind::Paragraph));
 /// assert_eq!(node.props().len(), 1);
+///
+/// // The wire layer: a type name or alias as text.
+/// let wire = NewNode::wire("p");
+/// assert_eq!(wire.kind_name(), "p");
+/// assert_eq!(wire.kind(), None);
 /// # Ok::<(), litchi_ops::Error>(())
 /// ```
 #[derive(Clone)]
@@ -47,9 +54,21 @@ impl fmt::Debug for NewNode<'_> {
 }
 
 impl<'a> NewNode<'a> {
-    /// An element of type `kind`, with no assignments and end placement.
+    /// An element of kind `kind`, with no assignments and end placement.
     #[must_use]
-    pub fn new(kind: impl Into<Cow<'a, str>>) -> Self {
+    pub fn new(kind: ElementKind) -> Self {
+        Self {
+            kind: Cow::Borrowed(kind.as_str()),
+            props: Props::new(),
+            placement: None,
+        }
+    }
+
+    /// An element whose type is the wire text `kind`: an OfficeCLI type
+    /// name or an alias (`p`, `tbl`), as the CLI and batch payloads give
+    /// it. Checked by [`IntoNode::into_node`] and resolved per format.
+    #[must_use]
+    pub fn wire(kind: impl Into<Cow<'a, str>>) -> Self {
         Self {
             kind: kind.into(),
             props: Props::new(),
@@ -57,9 +76,10 @@ impl<'a> NewNode<'a> {
         }
     }
 
-    /// Adds one property assignment in insertion order.
+    /// Adds one property assignment in insertion order: a typed key with a
+    /// value of its type, or a wire (text) key with any value ([`Assign`]).
     #[must_use]
-    pub fn prop(mut self, key: impl Into<Key<'a>>, value: impl Into<PropValue<'a>>) -> Self {
+    pub fn prop<T>(mut self, key: impl Assign<'a, T>, value: T) -> Self {
         self.props.push(key, value);
         self
     }
@@ -81,9 +101,17 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    /// The element type as supplied by the caller.
+    /// The element kind, when the type is a kind's canonical spelling
+    /// (always for [`NewNode::new`]; `None` for an alias such as `p`).
     #[must_use]
-    pub fn kind(&self) -> &str {
+    pub fn kind(&self) -> Option<ElementKind> {
+        ElementKind::from_wire(&self.kind)
+    }
+
+    /// The element type as supplied: the kind's wire spelling or the alias
+    /// the caller wrote.
+    #[must_use]
+    pub fn kind_name(&self) -> &str {
         &self.kind
     }
 
@@ -106,13 +134,16 @@ impl<'a> NewNode<'a> {
 /// checks a node's optional placement before the leaf handler sees it.
 ///
 /// ```
-/// use litchi_ops::{IntoNode, NewNode};
+/// use litchi_ops::{ElementKind, IntoNode, NewNode, keys, props};
 ///
-/// let bare = "run".into_node()?;
-/// let with_props = ("paragraph", [("bold", true)]).into_node()?;
+/// let bare = ElementKind::Run.into_node()?;
+/// let with_props = (ElementKind::Paragraph, props! { keys::BOLD => true }).into_node()?;
+/// // The wire layer: type names as text.
+/// let wire = ("p", [("bold", true)]).into_node()?;
+/// assert_eq!(wire.kind_name(), "p");
 /// assert!(bare.props().is_empty());
 /// assert_eq!(with_props.props().len(), 1);
-/// let reusable = NewNode::new("table");
+/// let reusable = NewNode::new(ElementKind::Table);
 /// let _ = (&reusable).into_node()?;
 /// # Ok::<(), litchi_ops::Error>(())
 /// ```
@@ -166,19 +197,32 @@ impl<'a> IntoNode<'a> for &NewNode<'a> {
 
 impl<'a> IntoNode<'a> for &'a str {
     fn into_node(self) -> Result<NewNode<'a>> {
-        checked(NewNode::new(self))
+        checked(NewNode::wire(self))
     }
 }
 
 impl<'a> IntoNode<'a> for &'a String {
     fn into_node(self) -> Result<NewNode<'a>> {
-        checked(NewNode::new(self.as_str()))
+        checked(NewNode::wire(self.as_str()))
     }
 }
 
 impl<'a> IntoNode<'a> for String {
     fn into_node(self) -> Result<NewNode<'a>> {
+        checked(NewNode::wire(self))
+    }
+}
+
+impl<'a> IntoNode<'a> for ElementKind {
+    fn into_node(self) -> Result<NewNode<'a>> {
         checked(NewNode::new(self))
+    }
+}
+
+impl<'a, P: IntoProps<'a>> IntoNode<'a> for (ElementKind, P) {
+    fn into_node(self) -> Result<NewNode<'a>> {
+        let (kind, props) = self;
+        checked(NewNode::new(kind).with_props(props)?)
     }
 }
 
@@ -189,7 +233,7 @@ where
 {
     fn into_node(self) -> Result<NewNode<'a>> {
         let (kind, props) = self;
-        checked(NewNode::new(kind).with_props(props)?)
+        checked(NewNode::wire(kind).with_props(props)?)
     }
 }
 
@@ -253,19 +297,19 @@ mod tests {
 
     #[test]
     fn node_inputs_keep_order_and_support_owned_and_borrowed_forms() {
-        let node = NewNode::new("paragraph")
+        let node = NewNode::wire("paragraph")
             .prop("text", "Hi")
             .with_props([("bold", true)])
             .expect("properties");
-        assert_eq!(node.kind(), "paragraph");
+        assert_eq!(node.kind_name(), "paragraph");
         assert_eq!(node.props().len(), 2);
         assert_eq!(node.props().get("text"), Some(&PropValue::from("Hi")));
-        assert_eq!("table".into_node().expect("type").kind(), "table");
+        assert_eq!("table".into_node().expect("type").kind_name(), "table");
         let owned = String::from("slide");
-        assert_eq!(owned.into_node().expect("owned type").kind(), "slide");
+        assert_eq!(owned.into_node().expect("owned type").kind_name(), "slide");
         let borrowed = String::from("sheet");
         assert_eq!(
-            (&borrowed).into_node().expect("borrowed type").kind(),
+            (&borrowed).into_node().expect("borrowed type").kind_name(),
             "sheet"
         );
     }
@@ -291,7 +335,7 @@ mod tests {
 
     #[test]
     fn node_debug_redacts_type_and_property_content() {
-        let node = NewNode::new("PRIVATE_KIND").prop("text", "PRIVATE_TEXT");
+        let node = NewNode::wire("PRIVATE_KIND").prop("text", "PRIVATE_TEXT");
         let debug = format!("{node:?}");
         assert!(!debug.contains("PRIVATE_KIND"));
         assert!(!debug.contains("PRIVATE_TEXT"));
@@ -300,7 +344,7 @@ mod tests {
     #[test]
     fn node_placement_is_validated_during_node_admission() {
         let path = PathArg::parse("/body/p[@text!=PRIVATE]").expect("path");
-        let error = NewNode::new("paragraph")
+        let error = NewNode::wire("paragraph")
             .at(Placement::Before(path))
             .into_node()
             .expect_err("content placement");

@@ -32,6 +32,7 @@ use std::fmt;
 
 use crate::error::{Code, Error};
 use crate::value::ValueType;
+use crate::vocab::ElementKind;
 
 /// One readable property of an element kind: its key, value type and the
 /// verbs that read and write it.
@@ -122,8 +123,11 @@ impl Access {
 pub(crate) struct ElementSpec<K: 'static> {
     /// The kind; `FormatSpec::elements[kind as usize].kind == kind`.
     pub(crate) kind: K,
-    /// The OfficeCLI `type` string (`paragraph`, `cell`, `slide`).
-    pub(crate) name: &'static str,
+    /// The unified element kind; its wire spelling is the OfficeCLI `type`
+    /// string (`paragraph`, `cell`, `slide`). Spec tables fill it with
+    /// [`kind_of`](crate::vocab::kind_of), which fails the build for a name
+    /// outside the generated vocabulary.
+    pub(crate) element: ElementKind,
     /// Every step or selector name for the kind, lowercase ASCII and sorted;
     /// input is matched ASCII case-insensitively.
     pub(crate) aliases: &'static [&'static str],
@@ -143,6 +147,11 @@ pub(crate) struct ElementSpec<K: 'static> {
 }
 
 impl<K> ElementSpec<K> {
+    /// The OfficeCLI `type` string (`paragraph`, `cell`, `slide`).
+    pub(crate) const fn name(&self) -> &'static str {
+        self.element.as_str()
+    }
+
     /// The index and spec of the property named `key` (exact match; keys are
     /// case-sensitive, as OfficeCLI's are on output).
     pub(crate) fn prop(&self, key: &str) -> Option<(usize, &'static PropSpec)> {
@@ -377,7 +386,6 @@ pub(crate) const fn gap_valid(gap: &GapSpec) -> bool {
 /// anonymous `const` item, so a table that breaks a rule fails the build:
 ///
 /// - each element sits at its kind's index, and the root kind is in range;
-/// - each element has an OfficeCLI type name;
 /// - each alias list is sorted lowercase ASCII, and no alias names two kinds;
 /// - each element's property keys are non-empty and unique;
 /// - each listed child names the element among its parents;
@@ -399,7 +407,6 @@ macro_rules! check_format_spec {
                     element.kind as usize == i,
                     "an element spec is not at its kind's index"
                 );
-                assert!(!element.name.is_empty(), "an element has no type name");
                 assert!(
                     $crate::node::spec::aliases_valid(element.aliases),
                     "an alias list is not sorted lowercase ASCII"

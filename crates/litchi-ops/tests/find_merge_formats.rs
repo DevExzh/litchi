@@ -257,7 +257,7 @@ mod ppt {
 fn workbook(format: FileFormat) -> File {
     let file = create(format).unwrap();
     let file = file
-        .add("/", NewNode::new("sheet").prop("name", "Second"))
+        .add("/", NewNode::wire("sheet").prop("name", "Second"))
         .unwrap()
         .file;
     file.edit(|edit| {
@@ -365,13 +365,16 @@ fn ods_find_and_merge() {
 fn text_document(format: FileFormat) -> File {
     let file = create(format).unwrap();
     let file = file
-        .add("/body", NewNode::new("paragraph").prop("text", "Dear {{na"))
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop("text", "Dear {{na"),
+        )
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[1]",
-            NewNode::new("r")
+            NewNode::wire("r")
                 .prop("text", "me}}, hello  world")
                 .prop("bold", true),
         )
@@ -380,13 +383,13 @@ fn text_document(format: FileFormat) -> File {
     // A master document's created body refuses a hyperlink add; the other
     // two take one.
     let file = if format == FileFormat::Odm {
-        file.add("/body/p[1]", NewNode::new("r").prop("text", "hello link"))
+        file.add("/body/p[1]", NewNode::wire("r").prop("text", "hello link"))
             .unwrap()
             .file
     } else {
         file.add(
             "/body/p[1]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "https://example.org/")
                 .prop("text", "hello link"),
         )
@@ -396,20 +399,20 @@ fn text_document(format: FileFormat) -> File {
     let file = file
         .add(
             "/body",
-            NewNode::new("paragraph").prop("text", "hello again"),
+            NewNode::wire("paragraph").prop("text", "hello again"),
         )
         .unwrap()
         .file;
     let file = file
         .add(
             "/body/p[2]",
-            NewNode::new("footnote").prop("text", "hello note"),
+            NewNode::wire("footnote").prop("text", "hello note"),
         )
         .unwrap()
         .file;
     file.add(
         "/body/p[2]",
-        NewNode::new("comment").prop("text", "hello comment"),
+        NewNode::wire("comment").prop("text", "hello comment"),
     )
     .unwrap()
     .file
@@ -480,19 +483,19 @@ fn odp_find_and_merge() {
         .unwrap()
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("text", "Dear {{name}}\nhello world")
                 .prop("width", "10cm")
                 .prop("height", "3cm"),
         )
         .unwrap()
         .file
-        .add("/", NewNode::new("slide"))
+        .add("/", NewNode::wire("slide"))
         .unwrap()
         .file
         .add(
             "/slide[2]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("text", "hello again")
                 .prop("width", "10cm")
                 .prop("height", "3cm"),

@@ -690,12 +690,14 @@ fn unlocked_encrypted_xls_refuses_cell_removal_and_plain_publication() {
 fn xls_capabilities_advertise_cell_removal_and_granular_gaps() {
     let capabilities = Capabilities::of(FileFormat::Xls);
     assert!(capabilities.verb(Verb::Remove).is_supported());
-    let cell = capabilities.element("cell").expect("cell capability");
+    let cell = capabilities
+        .element(litchi_ops::ElementKind::Cell)
+        .expect("cell capability");
     assert!(cell.operations().remove);
     for element in ["sheet", "row", "col"] {
         assert!(
             capabilities
-                .element(element)
+                .element_named(element)
                 .expect("structural capability")
                 .operations()
                 .remove,

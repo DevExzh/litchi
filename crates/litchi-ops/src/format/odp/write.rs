@@ -696,7 +696,7 @@ pub(crate) fn add_with_limits(
     file.package()?;
     let nav = Nav::new(file);
     let parent = crate::path::resolve::get(&nav, &parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {

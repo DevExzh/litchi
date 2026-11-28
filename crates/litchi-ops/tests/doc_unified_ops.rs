@@ -370,7 +370,7 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         assert!(capabilities.verb(verb).is_supported(), "{verb:?}");
     }
     let paragraph = capabilities
-        .element("paragraph")
+        .element(litchi_ops::ElementKind::Paragraph)
         .expect("DOC paragraph capability");
     assert!(paragraph.operations().get);
     assert!(paragraph.operations().set);
@@ -380,7 +380,9 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
     assert!(text.get());
     assert!(text.set());
     assert!(text.add());
-    let run = capabilities.element("run").expect("DOC run capability");
+    let run = capabilities
+        .element(litchi_ops::ElementKind::Run)
+        .expect("DOC run capability");
     assert!(run.operations().get && run.operations().set && run.operations().remove);
     assert!(!run.operations().add);
     for key in ["bold", "italic", "underline", "size", "color", "font"] {

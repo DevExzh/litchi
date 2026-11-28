@@ -18,7 +18,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 }
 
 fn chart() -> NewNode<'static> {
-    NewNode::new("chart")
+    NewNode::wire("chart")
         .prop("chartType", "stackedColumn")
         .prop("title", "Sales")
         .prop("legend", "right")
@@ -31,7 +31,7 @@ fn chart() -> NewNode<'static> {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
 }
@@ -219,39 +219,39 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
     assert_eq!(same.file().to_bytes().unwrap(), before);
     for (node, code) in [
         (
-            NewNode::new("chart").prop("chartType", "column"),
+            NewNode::wire("chart").prop("chartType", "column"),
             Code::MissingProperty,
         ),
         (
-            NewNode::new("chart").prop("data", "A:1,x"),
+            NewNode::wire("chart").prop("data", "A:1,x"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "warp")
                 .prop("data", "A:1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "pieOfPie")
                 .prop("data", "A:1"),
             Code::UnsupportedCapability,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "waterfall")
                 .prop("data", "A:1,2;B:3,4"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("legend", "middle")
                 .prop("data", "A:1"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("preset", "minimal")
                 .prop("data", "A:1"),
             Code::UnsupportedProperty,
@@ -415,7 +415,7 @@ fn xlsx_chart_add_get_set_remove_round_trip() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "bar")
                 .prop("dataRange", "Sheet1!A1:C3")
                 .prop("title", "Ranged"),
@@ -504,7 +504,9 @@ fn chart_capabilities_report_the_registry() {
     use litchi_ops::capabilities::Capabilities;
     for format in [FileFormat::Pptx, FileFormat::Xlsx] {
         let caps = Capabilities::of(format);
-        let chart = caps.element("chart").expect("chart element");
+        let chart = caps
+            .element(litchi_ops::ElementKind::Chart)
+            .expect("chart element");
         assert!(chart.operations().add, "{format:?}");
         assert!(chart.operations().set, "{format:?}");
         assert!(chart.operations().remove, "{format:?}");
@@ -520,12 +522,16 @@ fn chart_capabilities_report_the_registry() {
         assert!(gap.add() && gap.set() && gap.get());
         let split = chart.property("comboSplit").expect("comboSplit");
         assert!(split.add() && split.set() && !split.get());
-        let series = caps.element("series").expect("series element");
+        let series = caps
+            .element(litchi_ops::ElementKind::Series)
+            .expect("series element");
         let values = series.property("values").expect("values");
         assert!(values.set() && values.get() && !values.add());
         let color = series.property("color").expect("color");
         assert!(color.set() && color.get());
-        let axis = caps.element("axis").expect("axis element");
+        let axis = caps
+            .element(litchi_ops::ElementKind::Axis)
+            .expect("axis element");
         assert!(axis.property("title").expect("title").set());
         let max = axis.property("max").expect("max");
         assert!(max.set() && max.get());
@@ -534,7 +540,7 @@ fn chart_capabilities_report_the_registry() {
 
 /// OfficeCLI's per-series add keys, as the corpus writes them.
 fn dotted_chart(kind: &'static str) -> NewNode<'static> {
-    NewNode::new("chart")
+    NewNode::wire("chart")
         .prop("chartType", kind)
         .prop("title", "Traffic")
         .prop("categories", "Mon,Tue,Wed")
@@ -548,7 +554,7 @@ fn dotted_chart(kind: &'static str) -> NewNode<'static> {
 
 /// The same chart through `data` and the `colors` palette.
 fn data_chart(kind: &'static str) -> NewNode<'static> {
-    NewNode::new("chart")
+    NewNode::wire("chart")
         .prop("chartType", kind)
         .prop("title", "Traffic")
         .prop("categories", "Mon,Tue,Wed")
@@ -588,7 +594,7 @@ fn dotted_series_keys_add_the_same_chart_as_data_in_both_formats() {
         let mixed = source
             .add(
                 parent,
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("series1", "1,2")
                     .prop("series1.name", "Named")
                     .prop("series2", "Other:3,4"),
@@ -606,7 +612,7 @@ fn dotted_series_keys_add_the_same_chart_as_data_in_both_formats() {
         let tinted = source
             .add(
                 parent,
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("data", "Web:50,60,70;Mobile:30,35,42")
                     .prop("series2.color", "ED7D31")
                     .prop("series1.color", "4472C4")
@@ -634,12 +640,12 @@ fn dotted_series_refusals_leave_the_input_unchanged() {
         let before = source.to_bytes().unwrap();
         for (node, code, property) in [
             (
-                NewNode::new("chart").prop("series1.name", "Web"),
+                NewNode::wire("chart").prop("series1.name", "Web"),
                 Code::MissingProperty,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("data", "A:1,2")
                     .prop("series1.name", "Web")
                     .prop("series1.values", "1,2"),
@@ -647,26 +653,26 @@ fn dotted_series_refusals_leave_the_input_unchanged() {
                 "data",
             ),
             (
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("series1", "A:1,2")
                     .prop("series1.values", "3,4"),
                 Code::InvalidArgument,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("series1.values", "1,2")
                     .prop("series3.color", "FF0000"),
                 Code::InvalidValue,
                 "series3.color",
             ),
             (
-                NewNode::new("chart").prop("series1.values", "1,two"),
+                NewNode::wire("chart").prop("series1.values", "1,two"),
                 Code::InvalidValue,
                 "series1.values",
             ),
             (
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("series1.values", "1")
                     .prop("series1.color", "blue"),
                 Code::InvalidValue,
@@ -675,14 +681,14 @@ fn dotted_series_refusals_leave_the_input_unchanged() {
             // A range is refused on a slide, and on a worksheet for a
             // scatter chart (category charts bind to ranges).
             (
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("chartType", "scatter")
                     .prop("series1.values", "Sheet1!B2:B3"),
                 Code::UnsupportedCapability,
                 "series1.values",
             ),
             (
-                NewNode::new("chart").prop("series21.values", "1"),
+                NewNode::wire("chart").prop("series21.values", "1"),
                 Code::UnsupportedProperty,
                 "series21.values",
             ),

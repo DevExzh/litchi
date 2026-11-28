@@ -422,7 +422,7 @@ impl Doc {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
-        let kind = node.kind();
+        let kind = node.kind_name();
         let kind = if kind.eq_ignore_ascii_case("hyperlink") || kind.eq_ignore_ascii_case("link") {
             Kind::Hyperlink
         } else if kind.eq_ignore_ascii_case("bookmark") {

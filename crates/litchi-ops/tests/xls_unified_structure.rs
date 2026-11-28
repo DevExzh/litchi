@@ -99,13 +99,13 @@ fn sheets_are_added_with_default_and_explicit_names() {
     for eager in [false, true] {
         let owner = open_owner(&bytes, eager);
         let added = owner
-            .add("/", NewNode::new("sheet").prop("name", "Summary"))
+            .add("/", NewNode::wire("sheet").prop("name", "Summary"))
             .unwrap();
         assert_eq!(added.path.to_string(), "/sheet[4]");
         assert_eq!(names(&added.file), ["Data", "Archive", "Notes", "Summary"]);
         let first = added
             .file
-            .add("/", NewNode::new("sheet").at(Placement::Start))
+            .add("/", NewNode::wire("sheet").at(Placement::Start))
             .unwrap();
         assert_eq!(first.path.to_string(), "/sheet[1]");
         assert_eq!(names(&first.file)[0], "Sheet1");
@@ -113,7 +113,7 @@ fn sheets_are_added_with_default_and_explicit_names() {
             .file
             .add(
                 "/",
-                NewNode::new("sheet")
+                NewNode::wire("sheet")
                     .prop("name", "Middle")
                     .at(Placement::after("/Data").unwrap()),
             )
@@ -147,21 +147,21 @@ fn added_names_are_validated_with_caseless_identity() {
         ("'quoted'", Code::InvalidValue),
     ] {
         let error = owner
-            .add("/", NewNode::new("sheet").prop("name", name))
+            .add("/", NewNode::wire("sheet").prop("name", name))
             .expect_err(name);
         assert_eq!(error.code(), code, "{name:?}");
     }
     let error = owner
         .add(
             "/",
-            NewNode::new("sheet").at(Placement::Position(Position::new(9))),
+            NewNode::wire("sheet").at(Placement::Position(Position::new(9))),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::OutOfRange);
-    let error = owner.add("/Data", NewNode::new("sheet")).unwrap_err();
+    let error = owner.add("/Data", NewNode::wire("sheet")).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedType);
     let error = owner
-        .add("/", NewNode::new("sheet").prop("hidden", true))
+        .add("/", NewNode::wire("sheet").prop("hidden", true))
         .unwrap_err();
     assert_ne!(error.code(), Code::InternalError);
     assert_eq!(owner.to_bytes().unwrap(), fixture());
@@ -275,7 +275,7 @@ fn structure_edits_compose_in_transactions_with_exact_inverse() {
         let commit = owner
             .edit(|tx| {
                 tx.set("/Data/A1", props! { "value" => "changed" })?;
-                let path = tx.add("/", NewNode::new("sheet").prop("name", "Extra"))?;
+                let path = tx.add("/", NewNode::wire("sheet").prop("name", "Extra"))?;
                 assert_eq!(path.to_string(), "/sheet[4]");
                 tx.move_to("/Extra", Placement::Start)?;
                 tx.swap("/Data", "/Notes")?;
@@ -334,7 +334,7 @@ fn rows_and_columns_are_inserted_and_empty_ones_deleted() {
         let added = owner
             .add(
                 "/Data",
-                NewNode::new("row").at(Placement::Position(Position::new(0))),
+                NewNode::wire("row").at(Placement::Position(Position::new(0))),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/sheet[1]/row[1]");
@@ -344,7 +344,7 @@ fn rows_and_columns_are_inserted_and_empty_ones_deleted() {
             .file
             .add(
                 "/Data",
-                NewNode::new("col").at(Placement::before("/Data/col[B]").unwrap()),
+                NewNode::wire("col").at(Placement::before("/Data/col[B]").unwrap()),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/sheet[1]/col[B]");
@@ -363,7 +363,7 @@ fn rows_and_columns_are_inserted_and_empty_ones_deleted() {
         // Deleting a row that holds cells is refused by the native owner.
         let error = owner.remove("/Data/row[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
-        let error = owner.add("/Data", NewNode::new("row")).unwrap_err();
+        let error = owner.add("/Data", NewNode::wire("row")).unwrap_err();
         assert_eq!(error.code(), Code::MissingArgument);
         assert_eq!(owner.to_bytes().unwrap(), bytes);
     }
@@ -391,7 +391,7 @@ fn signed_and_encrypted_workbooks_refuse_structure_edits() {
     let signed = litchi_ops::open_bytes(signed.into_inner()).unwrap();
     assert!(signed.is_signed());
     for error in [
-        signed.add("/", NewNode::new("sheet")).unwrap_err(),
+        signed.add("/", NewNode::wire("sheet")).unwrap_err(),
         signed.remove("/Archive").unwrap_err(),
         signed.move_to("/Data", Placement::End).unwrap_err(),
         signed.swap("/Data", "/Notes").unwrap_err(),
@@ -427,7 +427,7 @@ fn array_formulas_and_data_tables_move_with_their_cells() {
         let file = open_owner(&bytes, eager);
         for (kind, rows, columns) in [("row", 1_u16, 0_u16), ("column", 0, 1)] {
             let added = file
-                .add("/sheet[1]", NewNode::new(kind).at(Placement::Start))
+                .add("/sheet[1]", NewNode::wire(kind).at(Placement::Start))
                 .unwrap_or_else(|error| {
                     let mut text = error.to_string();
                     let mut source = std::error::Error::source(&error);

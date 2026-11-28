@@ -185,7 +185,7 @@ const fn element<K: Copy>(
 ) -> ElementSpec<K> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -742,7 +742,7 @@ impl<K: FakeKind> Item<K> {
         else {
             panic!(
                 "the fake `{}` kind has no `{key}` property",
-                spec(self.kind).name
+                spec(self.kind).name()
             );
         };
         self.values[index] = Some(value.into());
@@ -1079,7 +1079,7 @@ impl<'d, K: FakeKind> Inspect<'d> for &Nav<'d, K> {
 
     fn type_name(&self, node: &Node<'d, K>) -> &'static str {
         match node {
-            Node::Item { item, .. } => item.flavour.unwrap_or(spec(item.kind).name),
+            Node::Item { item, .. } => item.flavour.unwrap_or(spec(item.kind).name()),
             Node::Row { .. } => "row",
         }
     }

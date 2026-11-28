@@ -628,7 +628,7 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let parent_node = super::write::parent::<Odc>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     if parent_node.item().type_name() != "chart"
         || !matches!(kind.as_str(), "series" | "axis" | "legend")
     {
@@ -636,7 +636,7 @@ pub(crate) fn add(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` under `{}` is not supported for ODC charts",
-                node.kind(),
+                node.kind_name(),
                 parent_node.item().type_name()
             ),
         )

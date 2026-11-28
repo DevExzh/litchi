@@ -80,7 +80,7 @@ fn ppt_hidden_on_a_created_slide() {
 
     let file = litchi_ops::create(litchi_core::FileFormat::Ppt)
         .unwrap()
-        .add("/", NewNode::new("slide"))
+        .add("/", NewNode::wire("slide"))
         .unwrap()
         .file;
     let hidden = |file: &litchi_ops::File| {

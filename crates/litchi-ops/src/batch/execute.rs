@@ -650,7 +650,7 @@ fn dispatch(edit: &mut Edit, verb: Verb, item: &BatchItem<'_>) -> Result<Option<
             props,
             at,
         } => {
-            let node = NewNode::new(kind);
+            let node = NewNode::wire(kind);
             let node = match &props {
                 Some(props) => node.with_props(props.as_ref())?,
                 None => node,

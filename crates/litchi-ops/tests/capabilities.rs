@@ -83,7 +83,9 @@ fn xls_capabilities_expose_write_surface() {
         assert!(caps.verb(verb).is_supported(), "XLS {verb:?}");
     }
 
-    let cell = caps.element("cell").expect("XLS cell capability");
+    let cell = caps
+        .element(litchi_ops::ElementKind::Cell)
+        .expect("XLS cell capability");
     assert!(cell.operations().set);
     assert!(cell.operations().remove);
     for key in ["value", "clear"] {
@@ -92,7 +94,9 @@ fn xls_capabilities_expose_write_surface() {
         assert!(property.set(), "XLS {key} is settable");
         assert!(!property.add(), "XLS {key} is not an add payload");
     }
-    let sheet = caps.element("sheet").expect("XLS sheet capability");
+    let sheet = caps
+        .element(litchi_ops::ElementKind::Sheet)
+        .expect("XLS sheet capability");
     assert!(sheet.operations().set);
     assert!(sheet.operations().add);
     assert!(sheet.operations().remove);
@@ -135,7 +139,7 @@ fn ordinary_reports_hide_native_selection_fields() {
     assert!(caps.verb(Verb::Save).is_supported());
     assert!(caps.verb(Verb::Create).is_supported());
     for (element, native) in [("paragraph", "paraId"), ("sdt", "sdtId")] {
-        let element = caps.element(element).unwrap();
+        let element = caps.element_named(element).unwrap();
         assert!(element.operations().get);
         assert!(element.property(native).is_none());
         assert!(element.paths().all(|(path, _)| !path.contains(native)));
@@ -638,12 +642,42 @@ fn docx_write_context_gaps_are_explicit() {
                 && gap["code"] == "document_protected"
         }));
     }
-    assert!(caps.element("paragraph").unwrap().operations().set);
-    assert!(caps.element("run").unwrap().operations().set);
-    assert!(caps.element("paragraph").unwrap().operations().add);
-    assert!(caps.element("run").unwrap().operations().add);
-    assert!(caps.element("paragraph").unwrap().operations().remove);
-    assert!(caps.element("run").unwrap().operations().remove);
+    assert!(
+        caps.element(litchi_ops::ElementKind::Paragraph)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Run)
+            .unwrap()
+            .operations()
+            .set
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Paragraph)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Run)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Paragraph)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Run)
+            .unwrap()
+            .operations()
+            .remove
+    );
 }
 
 #[cfg(feature = "xlsx")]
@@ -651,8 +685,8 @@ fn docx_write_context_gaps_are_explicit() {
 fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     let caps = Capabilities::of(FileFormat::Xlsx);
     assert!(caps.verb(Verb::Get).is_supported());
-    assert!(caps.element("cell").is_some());
-    assert!(caps.element("table").is_some());
+    assert!(caps.element(litchi_ops::ElementKind::Cell).is_some());
+    assert!(caps.element(litchi_ops::ElementKind::Table).is_some());
     for element in caps.elements() {
         assert!(element.paths().all(|(path, _)| {
             !path.contains("<id>") && !path.contains("[@id=") && !path.contains("[@rId=")
@@ -955,8 +989,8 @@ fn pptx_reports_selection_and_structural_writes() {
         assert!(caps.verb(verb).is_supported(), "{verb:?}");
     }
     assert!(caps.verb(Verb::Remove).is_supported());
-    assert!(caps.element("slide").is_some());
-    assert!(caps.element("shape").is_some());
+    assert!(caps.element(litchi_ops::ElementKind::Slide).is_some());
+    assert!(caps.element(litchi_ops::ElementKind::Shape).is_some());
     for element in caps.elements() {
         assert!(element.paths().all(|(path, _)| {
             !path.contains("<id>") && !path.contains("[@id=") && !path.contains("[@rId=")
@@ -1069,7 +1103,7 @@ fn pptx_reports_selection_and_structural_writes() {
         "smartart",
         "ole",
     ] {
-        let operations = caps.element(kind).unwrap().operations();
+        let operations = caps.element_named(kind).unwrap().operations();
         assert!(operations.remove, "{kind}");
         // Charts and SmartArt are settable,
         // pictures and groups take a click action, and tables
@@ -1080,7 +1114,7 @@ fn pptx_reports_selection_and_structural_writes() {
             "{kind}"
         );
     }
-    let slide = caps.element("slide").unwrap();
+    let slide = caps.element(litchi_ops::ElementKind::Slide).unwrap();
     assert!(slide.operations().set);
     assert!(slide.operations().add);
     assert!(slide.operations().remove);
@@ -1096,14 +1130,14 @@ fn pptx_reports_selection_and_structural_writes() {
             property.name()
         );
     }
-    let shape = caps.element("shape").unwrap();
+    let shape = caps.element(litchi_ops::ElementKind::Shape).unwrap();
     assert!(shape.operations().add);
     assert!(shape.operations().remove);
     for property in shape.properties() {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
     }
-    let placeholder = caps.element("placeholder").unwrap();
+    let placeholder = caps.element(litchi_ops::ElementKind::Placeholder).unwrap();
     // Placeholder insertion.
     assert!(placeholder.operations().add);
     assert!(placeholder.operations().remove);
@@ -1278,7 +1312,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(format.verb(verb).is_supported(), "PPT {verb:?}");
     }
     for name in ["notes", "paragraph"] {
-        let element = format.element(name).expect("text element");
+        let element = format.element_named(name).expect("text element");
         assert!(
             element.operations().get && element.operations().set,
             "PPT {name}"
@@ -1289,7 +1323,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         );
     }
     for name in ["shape", "placeholder"] {
-        let element = format.element(name).expect("shape element");
+        let element = format.element_named(name).expect("shape element");
         for key in ["text", "x", "y", "width", "height"] {
             assert!(
                 element.property(key).expect("setter property").set(),
@@ -1305,7 +1339,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     }
     assert!(
         format
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .expect("slide")
             .property("hidden")
             .expect("hidden")
@@ -1313,7 +1347,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     );
     for name in ["presentation", "slide", "shape"] {
         let element = format
-            .element(name)
+            .element_named(name)
             .unwrap_or_else(|| panic!("missing PPT {name}"));
         let operations = element.operations();
         assert!(operations.get, "PPT {name} is readable");
@@ -1360,7 +1394,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
     assert!(
         !released
             .capabilities()
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .operations()
             .remove
@@ -1369,7 +1403,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(
             !released
                 .capabilities()
-                .element(name)
+                .element_named(name)
                 .expect("element")
                 .operations()
                 .set
@@ -1377,7 +1411,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(
             released
                 .capabilities()
-                .element(name)
+                .element_named(name)
                 .expect("element")
                 .properties()
                 .all(|property| !property.set())
@@ -1408,19 +1442,47 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
         assert!(source_caps.verb(verb).is_supported(), "{verb:?}");
     }
     assert!(source_caps.verb(Verb::Remove).is_supported());
-    assert!(source_caps.element("slide").unwrap().operations().add);
-    assert!(source_caps.element("slide").unwrap().operations().remove);
     assert!(
         source_caps
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        source_caps
+            .element(litchi_ops::ElementKind::Slide)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    assert!(
+        source_caps
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .property("layout")
             .unwrap()
             .add()
     );
-    assert!(source_caps.element("shape").unwrap().operations().add);
-    assert!(source_caps.element("shape").unwrap().operations().remove);
-    for property in source_caps.element("shape").unwrap().properties() {
+    assert!(
+        source_caps
+            .element(litchi_ops::ElementKind::Shape)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        source_caps
+            .element(litchi_ops::ElementKind::Shape)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    for property in source_caps
+        .element(litchi_ops::ElementKind::Shape)
+        .unwrap()
+        .properties()
+    {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
         let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
@@ -1428,15 +1490,25 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
         assert_eq!(property.set(), set, "{}", property.name());
     }
     // Placeholder insertion follows shape insertion.
-    assert!(source_caps.element("placeholder").unwrap().operations().add);
     assert!(
         source_caps
-            .element("placeholder")
+            .element(litchi_ops::ElementKind::Placeholder)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        source_caps
+            .element(litchi_ops::ElementKind::Placeholder)
             .unwrap()
             .operations()
             .remove
     );
-    for property in source_caps.element("placeholder").unwrap().properties() {
+    for property in source_caps
+        .element(litchi_ops::ElementKind::Placeholder)
+        .unwrap()
+        .properties()
+    {
         assert_eq!(
             property.add(),
             matches!(property.name(), "phType" | "text"),
@@ -1496,8 +1568,20 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(eager_caps.verb(Verb::Remove).is_supported());
     assert!(eager_caps.verb(Verb::Move).is_supported());
     assert!(eager_caps.verb(Verb::Swap).is_supported());
-    assert!(eager_caps.element("slide").unwrap().operations().add);
-    assert!(eager_caps.element("slide").unwrap().operations().remove);
+    assert!(
+        eager_caps
+            .element(litchi_ops::ElementKind::Slide)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        eager_caps
+            .element(litchi_ops::ElementKind::Slide)
+            .unwrap()
+            .operations()
+            .remove
+    );
     for element in eager_caps.elements() {
         assert_eq!(
             element.operations().remove,
@@ -1534,30 +1618,56 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     }
     assert!(
         eager_caps
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .property("layout")
             .unwrap()
             .add()
     );
-    assert!(eager_caps.element("shape").unwrap().operations().add);
-    for property in eager_caps.element("shape").unwrap().properties() {
+    assert!(
+        eager_caps
+            .element(litchi_ops::ElementKind::Shape)
+            .unwrap()
+            .operations()
+            .add
+    );
+    for property in eager_caps
+        .element(litchi_ops::ElementKind::Shape)
+        .unwrap()
+        .properties()
+    {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
         let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
             || pptx_text_format_set("shape", property.name());
         assert_eq!(property.set(), set, "{}", property.name());
     }
-    assert!(eager_caps.element("shape").unwrap().operations().remove);
-    assert!(eager_caps.element("placeholder").unwrap().operations().add);
     assert!(
         eager_caps
-            .element("placeholder")
+            .element(litchi_ops::ElementKind::Shape)
             .unwrap()
             .operations()
             .remove
     );
-    for property in eager_caps.element("placeholder").unwrap().properties() {
+    assert!(
+        eager_caps
+            .element(litchi_ops::ElementKind::Placeholder)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        eager_caps
+            .element(litchi_ops::ElementKind::Placeholder)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    for property in eager_caps
+        .element(litchi_ops::ElementKind::Placeholder)
+        .unwrap()
+        .properties()
+    {
         assert_eq!(
             property.add(),
             matches!(property.name(), "phType" | "text"),
@@ -1598,7 +1708,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .operations()
             .add
@@ -1606,7 +1716,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("slide")
+            .element(litchi_ops::ElementKind::Slide)
             .unwrap()
             .operations()
             .remove
@@ -1614,7 +1724,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("shape")
+            .element(litchi_ops::ElementKind::Shape)
             .unwrap()
             .operations()
             .add
@@ -1622,14 +1732,14 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("shape")
+            .element(litchi_ops::ElementKind::Shape)
             .unwrap()
             .operations()
             .remove
     );
     for property in released
         .capabilities()
-        .element("shape")
+        .element(litchi_ops::ElementKind::Shape)
         .unwrap()
         .properties()
     {
@@ -1638,7 +1748,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("placeholder")
+            .element(litchi_ops::ElementKind::Placeholder)
             .unwrap()
             .operations()
             .add
@@ -1646,14 +1756,14 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     assert!(
         !released
             .capabilities()
-            .element("placeholder")
+            .element(litchi_ops::ElementKind::Placeholder)
             .unwrap()
             .operations()
             .remove
     );
     for property in released
         .capabilities()
-        .element("placeholder")
+        .element(litchi_ops::ElementKind::Placeholder)
         .unwrap()
         .properties()
     {
@@ -1665,15 +1775,31 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
 #[test]
 fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     let caps = Capabilities::of(FileFormat::Xlsb);
-    assert!(caps.element("sheet").unwrap().operations().add);
-    assert!(caps.element("sheet").unwrap().operations().remove);
-    assert!(!caps.element("workbook").unwrap().operations().add);
+    assert!(
+        caps.element(litchi_ops::ElementKind::Sheet)
+            .unwrap()
+            .operations()
+            .add
+    );
+    assert!(
+        caps.element(litchi_ops::ElementKind::Sheet)
+            .unwrap()
+            .operations()
+            .remove
+    );
+    assert!(
+        !caps
+            .element(litchi_ops::ElementKind::Workbook)
+            .unwrap()
+            .operations()
+            .add
+    );
     assert!(caps.verb(Verb::Get).is_supported());
     assert!(caps.verb(Verb::Set).is_supported());
     assert!(caps.verb(Verb::Add).is_supported());
     assert!(caps.verb(Verb::Remove).is_supported());
     assert!(caps.verb(Verb::Save).is_supported());
-    assert!(caps.element("cell").is_some());
+    assert!(caps.element(litchi_ops::ElementKind::Cell).is_some());
     let computed_value = caps
         .gaps()
         .find(|gap| {
@@ -1712,7 +1838,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             "missing XLSB sheet-removal gap: {context}"
         );
     }
-    let named_range = caps.element("namedrange").unwrap();
+    let named_range = caps.element(litchi_ops::ElementKind::NamedRange).unwrap();
     assert_eq!(
         named_range
             .properties()
@@ -1720,7 +1846,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             .collect::<Vec<_>>(),
         vec!["name", "ref", "scope"]
     );
-    let cell = caps.element("cell").unwrap();
+    let cell = caps.element(litchi_ops::ElementKind::Cell).unwrap();
     for unsupported in ["protection.locked", "numFmtId", "font.scheme"] {
         assert!(
             cell.property(unsupported).is_none(),
@@ -1840,7 +1966,12 @@ fn available_and_pending_reads_have_distinct_reports() {
     let rtf = Capabilities::of(FileFormat::Rtf);
     if cfg!(feature = "rtf") {
         assert!(rtf.verb(Verb::Get).is_supported());
-        assert!(rtf.element("document").unwrap().operations().get);
+        assert!(
+            rtf.element(litchi_ops::ElementKind::Document)
+                .unwrap()
+                .operations()
+                .get
+        );
     } else {
         assert!(!rtf.verb(Verb::Get).is_supported());
     }
@@ -1851,7 +1982,10 @@ fn available_and_pending_reads_have_distinct_reports() {
             "/../../test-data/ooxml/pptx/smartart-cycle-matrix.pptx"
         ))
         .unwrap();
-        assert_eq!(file.root().unwrap().kind(), "presentation");
+        assert_eq!(
+            file.root().unwrap().kind(),
+            litchi_ops::ElementKind::Presentation
+        );
     }
 }
 
@@ -1885,28 +2019,28 @@ fn file_state_retention_and_staleness_do_not_decode_capabilities() {
     assert!(unretained_caps.verb(Verb::Create).is_supported());
     assert!(
         !unretained_caps
-            .element("paragraph")
+            .element(litchi_ops::ElementKind::Paragraph)
             .unwrap()
             .operations()
             .set
     );
     assert!(
         !unretained_caps
-            .element("paragraph")
+            .element(litchi_ops::ElementKind::Paragraph)
             .unwrap()
             .operations()
             .add
     );
     assert!(
         !unretained_caps
-            .element("paragraph")
+            .element(litchi_ops::ElementKind::Paragraph)
             .unwrap()
             .operations()
             .remove
     );
     assert!(
         unretained_caps
-            .element("paragraph")
+            .element(litchi_ops::ElementKind::Paragraph)
             .unwrap()
             .properties()
             .all(|property| !property.set() && !property.add())

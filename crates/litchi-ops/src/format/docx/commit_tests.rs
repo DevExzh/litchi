@@ -106,7 +106,7 @@ fn every_write_verb_keeps_its_leaf_patch_and_diagnostics() {
         let (commit, path) = original
             .add(
                 "/body".into_path().unwrap(),
-                NewNode::new("paragraph").prop("text", "third"),
+                NewNode::wire("paragraph").prop("text", "third"),
             )
             .unwrap();
         assert_eq!(path.to_string(), "/body/p[3]");
@@ -114,7 +114,7 @@ fn every_write_verb_keeps_its_leaf_patch_and_diagnostics() {
         let (commit, path) = original
             .add(
                 "/body/p[2]".into_path().unwrap(),
-                NewNode::new("run").prop("text", "new run"),
+                NewNode::wire("run").prop("text", "new run"),
             )
             .unwrap();
         assert_eq!(path.to_string(), "/body/p[2]/r[2]");

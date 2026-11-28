@@ -832,7 +832,7 @@ const fn with_props(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,

@@ -7,13 +7,13 @@ fn fixture() -> File {
     let mut file = litchi_ops::create(FileFormat::Pptx).unwrap();
     for (i, text) in ["A", "B", "C"].into_iter().enumerate() {
         file = file
-            .add("/", NewNode::new("slide").prop("layout", "Blank"))
+            .add("/", NewNode::wire("slide").prop("layout", "Blank"))
             .unwrap()
             .file;
         file = file
             .add(
                 &format!("/slide[{}]", i + 1),
-                NewNode::new("shape")
+                NewNode::wire("shape")
                     .prop("text", text)
                     .prop("width", "1in")
                     .prop("height", "1in"),

@@ -89,7 +89,7 @@ fn ordered_five_command_batches_match_single_operation_bytes_and_invert() {
     for eager in [false, true] {
         let file = open(eager);
         let oracle = file
-            .add("/body", NewNode::new("paragraph").prop("text", "third"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "third"))
             .unwrap()
             .file
             .set("/body/p[3]/r[1]", props! {"text"=>"last"})
@@ -187,7 +187,7 @@ fn best_effort_discards_failed_candidates_and_keeps_original_item_indices() {
         let oracle = file
             .set("/body/p[1]/r[1]", props! {"text"=>"staged"})
             .unwrap()
-            .add("/body", NewNode::new("paragraph").prop("text", "third"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "third"))
             .unwrap()
             .file
             .set("/body/p[3]/r[1]", props! {"bold"=>true})
@@ -274,7 +274,7 @@ fn placement_and_swap_aliases_use_current_positional_state() {
     let oracle = file
         .add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "middle")
                 .at(Placement::after("/body/p[1]").unwrap()),
         )
@@ -495,10 +495,10 @@ fn selectors_resolve_against_prior_successes_and_failed_fanout_is_atomic() {
         failed(&commit.value()[4], 4, Code::BareSelectorRejected);
         assert!(applied(&commit.value()[3]).changed);
         let oracle = file
-            .add("/body", NewNode::new("paragraph").prop("text", "Drop"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "Drop"))
             .unwrap()
             .file
-            .add("/body", NewNode::new("paragraph").prop("text", "Drop"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "Drop"))
             .unwrap()
             .file
             .remove("/body/p[text='Drop']")
@@ -1329,7 +1329,7 @@ fn paragraph_add_commands_split_blocks_copy_formatting_and_return_first_path() {
             oracle = oracle
                 .add(
                     "/body",
-                    NewNode::new("paragraph")
+                    NewNode::wire("paragraph")
                         .prop("text", *line)
                         .prop("bold", true)
                         .prop("align", "center")
@@ -1384,7 +1384,7 @@ fn paragraph_add_commands_split_blocks_copy_formatting_and_return_first_path() {
             }
         }
         let native = file
-            .add("/body", NewNode::new("paragraph").prop("text", "a\nb"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "a\nb"))
             .unwrap();
         assert_eq!(
             native

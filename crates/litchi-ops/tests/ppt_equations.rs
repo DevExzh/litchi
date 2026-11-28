@@ -70,7 +70,7 @@ fn writes_need_the_equation_feature() {
         let error = file.remove(EQUATION).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/slide[1]", NewNode::new("equation").prop("latex", "x"))
+            .add("/slide[1]", NewNode::wire("equation").prop("latex", "x"))
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -89,7 +89,7 @@ fn an_equation_is_added_to_a_slide() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("latex", r"\sqrt{x^2+1}")
                     .prop("x", "1in")
                     .prop("y", "2in")
@@ -123,7 +123,7 @@ fn an_equation_is_added_to_a_slide() {
         let added = read
             .add(
                 "/slide[2]",
-                NewNode::new("math").prop("mtef", mtef.as_str()),
+                NewNode::wire("math").prop("mtef", mtef.as_str()),
             )
             .unwrap();
         let read = reopen(&added.file);
@@ -135,7 +135,7 @@ fn an_equation_is_added_to_a_slide() {
         // OMML converts too.
         let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
         let added = read
-            .add("/slide[2]", NewNode::new("equation").prop("omml", omml))
+            .add("/slide[2]", NewNode::wire("equation").prop("omml", omml))
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[2]/equation[2]");
         assert_eq!(
@@ -166,7 +166,7 @@ fn the_powerpoint_equation_is_replaced_keeping_its_kind() {
         // Raw MTEF of another version is refused.
         let mathtype = {
             let added = read
-                .add("/slide[1]", NewNode::new("equation").prop("latex", "m"))
+                .add("/slide[1]", NewNode::wire("equation").prop("latex", "m"))
                 .unwrap();
             prop(&reopen(&added.file), "/slide[1]/equation[1]", "mtef").unwrap()
         };
@@ -217,11 +217,11 @@ fn bad_equations_are_refused_with_typed_errors() {
             .unwrap_err();
         assert_eq!(two.code(), Code::InvalidArgument);
         let none = file
-            .add("/slide[1]", NewNode::new("equation").prop("x", "1in"))
+            .add("/slide[1]", NewNode::wire("equation").prop("x", "1in"))
             .unwrap_err();
         assert_eq!(none.code(), Code::MissingProperty);
         let wrong_parent = file
-            .add("/", NewNode::new("equation").prop("latex", "x"))
+            .add("/", NewNode::wire("equation").prop("latex", "x"))
             .unwrap_err();
         assert_ne!(wrong_parent.code(), Code::InternalError);
         let set_position = file.set(EQUATION, props! { "x" => "1in" }).unwrap_err();

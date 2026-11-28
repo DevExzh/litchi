@@ -125,7 +125,7 @@ mod bench {
                     black_box(
                         auto.add(
                             "/body",
-                            NewNode::new("paragraph")
+                            NewNode::wire("paragraph")
                                 .prop("text", "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )
@@ -140,7 +140,7 @@ mod bench {
                         eager
                             .add(
                                 "/body",
-                                NewNode::new("paragraph")
+                                NewNode::wire("paragraph")
                                     .prop("text", "Inserted")
                                     .at(Placement::Position(Position::new(500))),
                             )
@@ -155,7 +155,7 @@ mod bench {
                         committed
                             .add(
                                 "/body",
-                                NewNode::new("paragraph")
+                                NewNode::wire("paragraph")
                                     .prop("text", "Inserted")
                                     .at(Placement::Position(Position::new(500))),
                             )
@@ -170,7 +170,7 @@ mod bench {
                     black_box(
                         file.add(
                             "/body",
-                            NewNode::new("paragraph")
+                            NewNode::wire("paragraph")
                                 .prop("text", "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )
@@ -189,7 +189,7 @@ mod bench {
                     black_box(
                         file.add(
                             "/body",
-                            NewNode::new("paragraph")
+                            NewNode::wire("paragraph")
                                 .prop("text", "Inserted")
                                 .at(Placement::Position(Position::new(500))),
                         )

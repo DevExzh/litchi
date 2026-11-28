@@ -238,7 +238,7 @@ fn built_workbooks_round_trip() {
         let file = file
             .add(
                 "/",
-                litchi_ops::NewNode::new("sheet")
+                litchi_ops::NewNode::wire("sheet")
                     .with_props(props! { "name" => "Data" })
                     .unwrap(),
             )
@@ -287,11 +287,11 @@ fn built_documents_round_trip() {
         let file = if format == FileFormat::Doc {
             // DOC adds a paragraph with its text, after the empty one its
             // created body already holds.
-            let paragraph = NewNode::new("paragraph").with_props(props! { "text" => "Hello" });
+            let paragraph = NewNode::wire("paragraph").with_props(props! { "text" => "Hello" });
             file.add("/body", paragraph.unwrap()).unwrap().file
         } else {
-            let file = file.add("/body", NewNode::new("paragraph")).unwrap().file;
-            let run = NewNode::new("run").with_props(props! { "text" => "Hello" });
+            let file = file.add("/body", NewNode::wire("paragraph")).unwrap().file;
+            let run = NewNode::wire("run").with_props(props! { "text" => "Hello" });
             file.add("/body/p[1]", run.unwrap()).unwrap().file
         };
         match round_trip(&file) {

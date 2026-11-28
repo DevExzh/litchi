@@ -397,12 +397,12 @@ fn values_and_limits_are_checked_before_any_change() {
 fn pptx_template() -> File {
     let file = litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("width", "2in")
                 .prop("height", "1in")
                 .prop("text", "Hello {{name}}!"),
@@ -482,7 +482,7 @@ fn xlsx_text_cells_are_filled_and_formulas_kept() {
             )?;
             edit.set("/Sheet1/B2", props! { "value" => 42 })?;
             edit.set("/Sheet1/C3", props! { "formula" => "\"{{client}}\"&\"!\"" })?;
-            edit.add("/", NewNode::new("sheet").prop("name", "Second"))?;
+            edit.add("/", NewNode::wire("sheet").prop("name", "Second"))?;
             edit.set("/Second/A1", props! { "value" => "{{client}}" })?;
             Ok(())
         })

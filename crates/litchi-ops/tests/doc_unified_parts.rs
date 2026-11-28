@@ -266,7 +266,7 @@ fn hyperlinks_are_read_set_added_and_removed() {
     let added = file
         .add(
             "/body/p[2]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "http://example.com/")
                 .prop("text", "Example")
                 .prop("tooltip", "Tip"),
@@ -287,7 +287,7 @@ fn hyperlinks_are_read_set_added_and_removed() {
     let first = linked
         .add(
             "/body/p[2]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("anchor", "Top")
                 .at(Placement::Start),
         )
@@ -324,14 +324,14 @@ fn hyperlinks_are_read_set_added_and_removed() {
 
     assert_eq!(
         code(
-            file.add("/body", NewNode::new("hyperlink").prop("url", "x"))
+            file.add("/body", NewNode::wire("hyperlink").prop("url", "x"))
                 .map(|added| added.file)
         ),
         Code::UnsupportedType
     );
     assert_eq!(
         code(
-            file.add("/body/p[2]", NewNode::new("hyperlink").prop("text", "x"))
+            file.add("/body/p[2]", NewNode::wire("hyperlink").prop("text", "x"))
                 .map(|added| added.file)
         ),
         Code::InvalidArgument
@@ -383,7 +383,7 @@ fn bookmarks_are_added_renamed_and_removed() {
     let added = file
         .add(
             "/body/p[2]",
-            NewNode::new("bookmark")
+            NewNode::wire("bookmark")
                 .prop("name", "Mark1")
                 .prop("text", "document"),
         )
@@ -397,7 +397,7 @@ fn bookmarks_are_added_renamed_and_removed() {
     let body = file
         .add(
             "/body",
-            NewNode::new("bookmark")
+            NewNode::wire("bookmark")
                 .prop("name", "Intro")
                 .prop("text", "Introduction"),
         )
@@ -423,7 +423,10 @@ fn bookmarks_are_added_renamed_and_removed() {
     assert_eq!(
         code(
             marked
-                .add("/body/p[3]", NewNode::new("bookmark").prop("name", "mark1"))
+                .add(
+                    "/body/p[3]",
+                    NewNode::wire("bookmark").prop("name", "mark1")
+                )
                 .map(|added| added.file)
         ),
         Code::InvalidValue
@@ -432,7 +435,7 @@ fn bookmarks_are_added_renamed_and_removed() {
         code(
             file.add(
                 "/body/p[2]",
-                NewNode::new("bookmark").prop("name", "bad name")
+                NewNode::wire("bookmark").prop("name", "bad name")
             )
             .map(|added| added.file)
         ),
@@ -516,7 +519,7 @@ fn tab_stops_are_read_added_set_and_removed() {
     let added = file
         .add(
             "/body/p[2]",
-            NewNode::new("tab")
+            NewNode::wire("tab")
                 .prop("pos", 2880)
                 .prop("val", "right")
                 .prop("leader", "dot"),
@@ -525,7 +528,7 @@ fn tab_stops_are_read_added_set_and_removed() {
     assert_eq!(added.path.to_string(), "/body/p[2]/tab[1]");
     let second = added
         .file
-        .add("/body/p[2]", NewNode::new("tab").prop("pos", 1440))
+        .add("/body/p[2]", NewNode::wire("tab").prop("pos", 1440))
         .unwrap();
     assert_eq!(second.path.to_string(), "/body/p[2]/tab[1]");
     let tabs = reopen(&second.file);
@@ -565,14 +568,14 @@ fn tab_stops_are_read_added_set_and_removed() {
 
     assert_eq!(
         code(
-            tabs.add("/body/p[2]", NewNode::new("tab").prop("pos", 2880))
+            tabs.add("/body/p[2]", NewNode::wire("tab").prop("pos", 2880))
                 .map(|added| added.file)
         ),
         Code::DuplicateName
     );
     assert_eq!(
         code(
-            file.add("/body/p[2]", NewNode::new("tab").prop("val", "left"))
+            file.add("/body/p[2]", NewNode::wire("tab").prop("val", "left"))
                 .map(|added| added.file)
         ),
         Code::InvalidArgument
@@ -645,7 +648,7 @@ fn views_list_only_the_structural_children() {
                 let child = child.unwrap();
                 assert!(
                     matches!(
-                        child.view().kind(),
+                        child.view().kind().as_str(),
                         "body"
                             | "header"
                             | "footer"
@@ -727,7 +730,7 @@ fn libreoffice_probe_files() {
     let linked = equation
         .add(
             "/body/p[1]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "http://example.com/")
                 .prop("text", "probe"),
         )
@@ -755,7 +758,7 @@ fn libreoffice_probe_files() {
         .unwrap()
         .add(
             "/body/p[2]",
-            NewNode::new("tab")
+            NewNode::wire("tab")
                 .prop("pos", 4320)
                 .prop("val", "right")
                 .prop("leader", "dot"),
@@ -764,7 +767,7 @@ fn libreoffice_probe_files() {
         .file
         .add(
             "/body/p[2]",
-            NewNode::new("bookmark")
+            NewNode::wire("bookmark")
                 .prop("name", "Probe")
                 .prop("text", "different"),
         )

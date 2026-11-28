@@ -137,6 +137,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// The kind's spec entry.
     pub(crate) fn spec(self) -> &'static ElementSpec<Self> {
         &SPEC.elements[self as usize]
@@ -145,7 +150,7 @@ impl Kind {
     /// The OfficeCLI `type` of elements of this kind (`paragraph`, `cell`).
     #[must_use]
     pub fn type_name(self) -> &'static str {
-        self.spec().name
+        self.spec().name()
     }
 
     /// Whether the format has the kind but this adapter cannot read it yet:
@@ -1186,7 +1191,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -1208,7 +1213,7 @@ const fn gap(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children: &[],

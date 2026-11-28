@@ -1403,7 +1403,7 @@ fn load_fixtures(spec: &Spec) -> Vec<Fixture> {
         for step in *steps {
             file = match step {
                 Step::Add(parent, kind, props) => guarded(|| {
-                    let mut node = NewNode::new(*kind);
+                    let mut node = NewNode::wire(*kind);
                     for (key, value) in *props {
                         node = node.prop(*key, *value);
                     }
@@ -1781,7 +1781,7 @@ fn try_add(
         }
     }
     for (index, parent, props, start) in tries {
-        let mut node = NewNode::new(element.name());
+        let mut node = NewNode::wire(element.name());
         for (key, value) in &props {
             node = node.prop(key.clone(), value.clone());
         }

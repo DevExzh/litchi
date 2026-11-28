@@ -38,11 +38,11 @@ fn document() -> File {
         .unwrap()
         .add(
             "/body",
-            NewNode::new("paragraph").prop("text", "Sales by quarter"),
+            NewNode::wire("paragraph").prop("text", "Sales by quarter"),
         )
         .unwrap()
         .file
-        .add("/body", NewNode::new("paragraph").prop("text", ""))
+        .add("/body", NewNode::wire("paragraph").prop("text", ""))
         .unwrap()
         .file
 }
@@ -50,7 +50,7 @@ fn document() -> File {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
 }
@@ -60,7 +60,7 @@ fn workbook() -> File {
 }
 
 fn column() -> NewNode<'static> {
-    NewNode::new("chart")
+    NewNode::wire("chart")
         .prop("chartType", "column")
         .prop("title", "Sales")
         .prop("categories", "Q1,Q2,Q3,Q4")
@@ -84,7 +84,7 @@ fn docx_charts_round_trip_through_every_path() {
     let extended = file
         .add(
             "/body/p[2]",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "waterfall")
                 .prop("title", "Cash")
                 .prop("data", "Start:100,Q1:-30,Q2:50,End:120")
@@ -201,17 +201,17 @@ fn docx_chart_adds_are_deterministic_and_refusals_change_nothing() {
     let before = file.to_bytes().unwrap();
     for (node, code) in [
         (
-            NewNode::new("chart").prop("title", "x"),
+            NewNode::wire("chart").prop("title", "x"),
             Code::MissingProperty,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("data", "A:1")
                 .prop("width", "0cm"),
             Code::InvalidValue,
         ),
         (
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("data", "A:1")
                 .prop("chartType", "nope"),
             Code::InvalidValue,
@@ -234,7 +234,7 @@ const EXTENDED: [&str; 7] = [
 ];
 
 fn extended_chart(kind: &'static str) -> NewNode<'static> {
-    let node = NewNode::new("chart")
+    let node = NewNode::wire("chart")
         .prop("chartType", kind)
         .prop("title", kind)
         .prop("categories", "A,B,C,D,E");
@@ -285,7 +285,7 @@ fn histogram_and_box_keys_read_back() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "histogram")
                 .prop("data", "Scores:1,2,2,3,9,12")
                 .prop("binCount", "4")
@@ -296,7 +296,7 @@ fn histogram_and_box_keys_read_back() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "boxWhisker")
                 .prop("data", "A:1,2,3;B:4,5,6")
                 .prop("quartileMethod", "inclusive"),
@@ -305,7 +305,7 @@ fn histogram_and_box_keys_read_back() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("chart")
+            NewNode::wire("chart")
                 .prop("chartType", "treemap")
                 .prop("categories", "A,B,C")
                 .prop("data", "Size:3,2,1")

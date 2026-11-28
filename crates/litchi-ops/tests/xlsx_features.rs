@@ -43,7 +43,7 @@ fn notes_add_get_set_remove() {
     let added = file
         .add(
             "/Sheet1",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("ref", "B2")
                 .prop("text", "Check")
                 .prop("author", "Ann"),
@@ -53,7 +53,7 @@ fn notes_add_get_set_remove() {
     assert_eq!(file.to_bytes().unwrap(), before);
     let added = added
         .file
-        .add("/Sheet1/A1", NewNode::new("note").prop("text", "First"))
+        .add("/Sheet1/A1", NewNode::wire("note").prop("text", "First"))
         .unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/comment[1]");
     for eager in [false, true] {
@@ -98,7 +98,7 @@ fn notes_add_get_set_remove() {
     }
     let error = added
         .file
-        .add("/Sheet1", NewNode::new("comment").prop("ref", "B2"))
+        .add("/Sheet1", NewNode::wire("comment").prop("ref", "B2"))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
@@ -109,7 +109,7 @@ fn note_fonts_and_rich_runs() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("ref", "B2")
                 .prop("text", "Bold red")
                 .prop("font.bold", true)
@@ -120,7 +120,7 @@ fn note_fonts_and_rich_runs() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("comment").prop("ref", "C3").prop(
+            NewNode::wire("comment").prop("ref", "C3").prop(
                 "runs",
                 r#"[{"text":"Alice:","bold":true,"color":"0000FF"},{"text":" check","italic":true,"underline":"double","superscript":true}]"#,
             ),
@@ -195,7 +195,7 @@ fn note_fonts_and_rich_runs() {
         let error = workbook()
             .add(
                 "/Sheet1",
-                NewNode::new("comment").prop("ref", "A1").prop("runs", bad),
+                NewNode::wire("comment").prop("ref", "A1").prop("runs", bad),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{bad}");
@@ -237,7 +237,7 @@ fn hyperlinks_as_elements_and_cell_properties() {
     let file = file
         .add(
             "/Sheet1",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("ref", "B2")
                 .prop("location", "Sheet1!A1")
                 .prop("display", "Top"),
@@ -270,7 +270,7 @@ fn pictures_and_shapes() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("x", 1)
                 .prop("y", 2)
@@ -284,7 +284,7 @@ fn pictures_and_shapes() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("geometry", "roundRect")
                 .prop("x", 0)
                 .prop("y", 4)
@@ -397,7 +397,7 @@ fn conditional_formats_of_every_kind() {
     ];
     let mut file = workbook();
     for (index, rule) in rules.iter().enumerate() {
-        let mut node = NewNode::new("conditionalformatting").prop("ref", "A2:A11");
+        let mut node = NewNode::wire("conditionalformatting").prop("ref", "A2:A11");
         for (key, value) in *rule {
             node = node.prop(*key, *value);
         }
@@ -411,7 +411,7 @@ fn conditional_formats_of_every_kind() {
         file = added.file;
     }
     let file = file
-        .add("/Sheet1", NewNode::new("databar").prop("ref", "B2:B9"))
+        .add("/Sheet1", NewNode::wire("databar").prop("ref", "B2:B9"))
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -491,7 +491,7 @@ fn conditional_formats_of_every_kind() {
     let error = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("cf")
+            NewNode::wire("cf")
                 .prop("type", "dataBar")
                 .prop("negativeColor", "FF0000"),
         )
@@ -504,7 +504,7 @@ fn validations_autofilter_and_breaks() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("validation")
+            NewNode::wire("validation")
                 .prop("type", "list")
                 .prop("ref", "A2:A20")
                 .prop("formula1", "Draft,Review"),
@@ -513,7 +513,7 @@ fn validations_autofilter_and_breaks() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("validation")
+            NewNode::wire("validation")
                 .prop("type", "whole")
                 .prop("ref", "B2:B50")
                 .prop("operator", "between")
@@ -526,14 +526,14 @@ fn validations_autofilter_and_breaks() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("autofilter").prop("range", "A1:C10"),
+            NewNode::wire("autofilter").prop("range", "A1:C10"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("rowbreak").prop("row", 20))
+        .add("/Sheet1", NewNode::wire("rowbreak").prop("row", 20))
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("pagebreak").prop("col", "C"))
+        .add("/Sheet1", NewNode::wire("pagebreak").prop("col", "C"))
         .unwrap()
         .file;
     for eager in [false, true] {
@@ -566,7 +566,7 @@ fn validations_autofilter_and_breaks() {
     let overlap = file
         .add(
             "/Sheet1",
-            NewNode::new("validation")
+            NewNode::wire("validation")
                 .prop("type", "custom")
                 .prop("ref", "A5")
                 .prop("formula1", "ISNUMBER(A5)"),
@@ -612,11 +612,14 @@ fn removing_everything_restores_the_package() {
     let changed = file
         .add(
             "/Sheet1",
-            NewNode::new("comment").prop("ref", "A1").prop("text", "x"),
+            NewNode::wire("comment").prop("ref", "A1").prop("text", "x"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("autofilter").prop("range", "A1:B2"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("autofilter").prop("range", "A1:B2"),
+        )
         .unwrap()
         .file
         .remove("/Sheet1/comment[1]")
@@ -645,7 +648,7 @@ fn sheet_auto_filter_and_shape_styling() {
     let file = file
         .add(
             "/Data",
-            NewNode::new("textbox")
+            NewNode::wire("textbox")
                 .prop("anchor", "K25:L28")
                 .prop("fill", "accent1")
                 .prop("line", "C00000:2:dash")
@@ -813,7 +816,7 @@ fn features_compose_with_cell_writes() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("cf")
+            NewNode::wire("cf")
                 .prop("type", "cellIs")
                 .prop("ref", "A1:A5")
                 .prop("value", "1")
@@ -823,26 +826,29 @@ fn features_compose_with_cell_writes() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("validation")
+            NewNode::wire("validation")
                 .prop("type", "list")
                 .prop("ref", "B1:B5")
                 .prop("formula1", "a,b"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("autofilter").prop("range", "A1:B5"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("autofilter").prop("range", "A1:B5"),
+        )
         .unwrap()
         .file
         .add(
             "/Sheet1",
-            NewNode::new("comment").prop("ref", "C3").prop("text", "x"),
+            NewNode::wire("comment").prop("ref", "C3").prop("text", "x"),
         )
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("shape").prop("text", "box"))
+        .add("/Sheet1", NewNode::wire("shape").prop("text", "box"))
         .unwrap()
         .file
-        .add("/Sheet1", NewNode::new("rowbreak").prop("row", 5))
+        .add("/Sheet1", NewNode::wire("rowbreak").prop("row", 5))
         .unwrap()
         .file
         .set(
@@ -854,7 +860,7 @@ fn features_compose_with_cell_writes() {
         .unwrap()
         .add(
             "/Sheet1",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("anchor", "F2:H6"),
         )
@@ -934,7 +940,7 @@ fn auto_filter_column_criteria() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("autofilter")
+            NewNode::wire("autofilter")
                 .prop("range", "A1:D20")
                 .prop("criteria0.equals", "Red")
                 .prop("criteria1.between", "10,20")
@@ -980,7 +986,7 @@ fn auto_filter_column_criteria() {
     let error = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("autofilter")
+            NewNode::wire("autofilter")
                 .prop("range", "A1:B2")
                 .prop("criteria0.near", "x"),
         )

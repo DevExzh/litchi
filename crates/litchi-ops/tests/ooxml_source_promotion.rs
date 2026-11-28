@@ -52,12 +52,12 @@ fn check(input: &[u8], edit: impl Fn(File) -> File, expected: &[&str]) {
 fn deck() -> Vec<u8> {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("width", "2in")
                 .prop("height", "1in")
                 .prop("text", "Shape"),
@@ -90,7 +90,7 @@ fn pptx_notes_and_comment_writes_keep_earlier_shape_edits() {
                 .unwrap()
                 .add(
                     "/slide[1]",
-                    NewNode::new("notes").prop("text", "NOTES_ADDED"),
+                    NewNode::wire("notes").prop("text", "NOTES_ADDED"),
                 )
                 .unwrap()
                 .file
@@ -98,7 +98,7 @@ fn pptx_notes_and_comment_writes_keep_earlier_shape_edits() {
                 .unwrap()
                 .add(
                     "/slide[1]",
-                    NewNode::new("comment")
+                    NewNode::wire("comment")
                         .prop("author", "Ann")
                         .prop("text", "COMMENT_ADDED"),
                 )
@@ -118,7 +118,7 @@ fn xlsx_comment_and_chart_writes_keep_earlier_cell_edits() {
                 .unwrap()
                 .add(
                     "/Sheet1",
-                    NewNode::new("comment")
+                    NewNode::wire("comment")
                         .prop("ref", "B2")
                         .prop("text", "COMMENT_ADDED")
                         .prop("author", "Ann"),
@@ -129,7 +129,7 @@ fn xlsx_comment_and_chart_writes_keep_earlier_cell_edits() {
                 .unwrap()
                 .add(
                     "/Sheet1",
-                    NewNode::new("chart")
+                    NewNode::wire("chart")
                         .prop("chartType", "bar")
                         .prop("dataRange", "Sheet1!A1:B2"),
                 )

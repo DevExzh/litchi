@@ -31,7 +31,7 @@ fn value(file: &File, path: &str) -> String {
 fn workbook() -> File {
     let file = litchi_ops::create(FileFormat::Xlsx).unwrap();
     let file = file
-        .add("/", litchi_ops::NewNode::new("sheet").prop("name", "Two"))
+        .add("/", litchi_ops::NewNode::wire("sheet").prop("name", "Two"))
         .unwrap()
         .file;
     file.edit(|tx| {

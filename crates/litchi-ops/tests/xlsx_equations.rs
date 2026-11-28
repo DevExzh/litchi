@@ -87,7 +87,7 @@ fn writes_need_the_equation_feature() {
         let error = file
             .add(
                 "/Basic features",
-                NewNode::new("equation").prop("latex", "x"),
+                NewNode::wire("equation").prop("latex", "x"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -101,7 +101,7 @@ fn equations_are_added_at_a_cell_and_round_trip() {
     let added = file
         .add(
             "/Sheet1/C4",
-            NewNode::new("equation")
+            NewNode::wire("equation")
                 .prop("latex", r"\int_0^1 x\,dx")
                 .prop("size", "14pt"),
         )
@@ -127,7 +127,7 @@ fn equations_are_added_at_a_cell_and_round_trip() {
     let added = read
         .add(
             "/Sheet1",
-            NewNode::new("math")
+            NewNode::wire("math")
                 .prop("omml", raw)
                 .prop("anchor", "$B$9"),
         )
@@ -149,13 +149,13 @@ fn equations_are_added_at_a_cell_and_round_trip() {
 fn an_equation_is_replaced_and_removed_and_the_others_keep_their_bytes() {
     let file = blank();
     let file = file
-        .add("/Sheet1/A1", NewNode::new("equation").prop("latex", "a+b"))
+        .add("/Sheet1/A1", NewNode::wire("equation").prop("latex", "a+b"))
         .unwrap()
         .file;
     let file = file
         .add(
             "/Sheet1/A8",
-            NewNode::new("equation").prop("latex", r"\sqrt{x}"),
+            NewNode::wire("equation").prop("latex", r"\sqrt{x}"),
         )
         .unwrap()
         .file;
@@ -203,34 +203,34 @@ fn bad_input_and_unsupported_targets_are_typed_refusals() {
         let error = file
             .add(
                 "/Basic features",
-                NewNode::new("equation").prop("latex", r"\frac{"),
+                NewNode::wire("equation").prop("latex", r"\frac{"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
         let error = file
             .add(
                 "/Basic features",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("latex", "x")
                     .prop("omml", "<m:oMath/>"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{error}");
         let error = file
-            .add("/Basic features", NewNode::new("equation"))
+            .add("/Basic features", NewNode::wire("equation"))
             .unwrap_err();
         assert_eq!(error.code(), Code::MissingProperty, "{error}");
         let error = file
             .add(
                 "/Basic features",
-                NewNode::new("equation").prop("omml", "<m:r/>"),
+                NewNode::wire("equation").prop("omml", "<m:r/>"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
         let error = file
             .add(
                 "/Basic features",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("latex", "x")
                     .prop("anchor", "nowhere"),
             )

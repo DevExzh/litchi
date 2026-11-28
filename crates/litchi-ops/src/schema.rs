@@ -67,8 +67,8 @@
 //! let schema = litchi_ops::schema(FileFormat::Docx);
 //! assert_eq!(schema.format(), FileFormat::Docx);
 //! # #[cfg(feature = "docx")] {
-//! let run = schema.element("run").unwrap();
-//! let bold = run.property("bold").unwrap();
+//! let run = schema.element(litchi_ops::ElementKind::Run).unwrap();
+//! let bold = run.property(litchi_ops::keys::BOLD).unwrap();
 //! assert_eq!(bold.value_type().schema_type(), "bool");
 //! assert!(bold.get() && bold.set());
 //! let json = serde_json::to_value(&schema).unwrap();
@@ -144,10 +144,17 @@ impl Schema {
         self.capabilities.elements()
     }
 
-    /// The element named `name` (its OfficeCLI type or an alias).
+    /// The element of kind `kind`, when the format has it.
     #[must_use]
-    pub fn element(&self, name: &str) -> Option<Element> {
-        self.capabilities.element(name)
+    pub fn element(&self, kind: crate::vocab::ElementKind) -> Option<Element> {
+        self.capabilities.element(kind)
+    }
+
+    /// The element named `name` (its OfficeCLI type or an alias): the
+    /// wire-layer lookup of [`Schema::element`].
+    #[must_use]
+    pub fn element_named(&self, name: &str) -> Option<Element> {
+        self.capabilities.element_named(name)
     }
 
     /// Every gap of the format: element, axis, property, operation and view
@@ -659,7 +666,7 @@ impl Serialize for FormatGapsJson {
                 Subject::Element(name) => {
                     if self
                         .0
-                        .element(name)
+                        .element_named(name)
                         .is_some_and(|element| element.gap() == Some(gap))
                     {
                         continue;

@@ -1458,8 +1458,8 @@ fn view_kinds(kind: Kind) -> KindSet<Kind> {
 }
 
 impl<'f> Project<'f> for Node<'f> {
-    fn kind(&self) -> &'static str {
-        self.kind.type_name()
+    fn kind(&self) -> crate::vocab::ElementKind {
+        self.kind.element_kind()
     }
 
     fn file_format(&self) -> litchi_core::FileFormat {

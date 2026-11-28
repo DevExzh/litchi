@@ -115,7 +115,7 @@ fn paragraphs_add_remove_move_and_swap() {
     } = file
         .add(
             "/body",
-            NewNode::new("p")
+            NewNode::wire("p")
                 .prop("text", "Inserted second")
                 .at(Placement::Position(litchi_core::Position::new(1))),
         )
@@ -130,7 +130,7 @@ fn paragraphs_add_remove_move_and_swap() {
         path,
         ..
     } = added
-        .add("/body", NewNode::new("paragraph").prop("text", "Last"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Last"))
         .expect("append");
     assert_eq!(path.to_string(), "/body/p[5]");
 
@@ -335,7 +335,7 @@ fn body_table_cell_comments_round_trip_through_the_unified_route() {
 #[test]
 fn pages_cell_comment_schema_is_clearable() {
     let property = litchi_ops::schema(FileFormat::Pages)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("cell schema")
         .property("comment")
         .expect("comment schema");
@@ -775,7 +775,7 @@ fn footnotes_are_added_written_and_removed() {
     } = file
         .add(
             "/body/p[2]",
-            NewNode::new("footnote").prop("text", "A note"),
+            NewNode::wire("footnote").prop("text", "A note"),
         )
         .expect("add footnote");
     assert_eq!(path.to_string(), "/footnotes/footnote[1]");
@@ -845,7 +845,7 @@ fn create_builds_the_minimal_document() {
         .set("/body/p[1]", props! { "text" => "Hello" })
         .expect("set");
     let edited = edited
-        .add("/body", NewNode::new("p").prop("text", "World"))
+        .add("/body", NewNode::wire("p").prop("text", "World"))
         .expect("add")
         .file;
     assert_eq!(paragraphs(&reopen(&edited)), ["Hello", "World"]);
@@ -960,7 +960,7 @@ fn a_batch_mixing_structure_and_sets_keeps_its_order() {
     let commit = file
         .edit(|tx| {
             tx.set("/body/p[1]", props! { "text" => "A" })?;
-            tx.add("/body", NewNode::new("p").prop("text", "B"))?;
+            tx.add("/body", NewNode::wire("p").prop("text", "B"))?;
             tx.set("/body/p[4]", props! { "text" => "C" })?;
             tx.remove("/body/p[2]")?;
             Ok(())
@@ -1049,7 +1049,7 @@ fn sections_are_added_and_removed() {
     let litchi_ops::Added {
         file: added, path, ..
     } = file
-        .add("/", NewNode::new("section").prop("name", "Appendix"))
+        .add("/", NewNode::wire("section").prop("name", "Appendix"))
         .expect("add section");
     assert_eq!(path.to_string(), "/section[2]");
     let reopened = reopen(&added);
@@ -1071,7 +1071,7 @@ fn sections_are_added_and_removed() {
     let error = reopened.remove("/section[1]").expect_err("first section");
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/", NewNode::new("section").at(Placement::Start))
+        .add("/", NewNode::wire("section").at(Placement::Start))
         .expect_err("before the first section");
     assert_eq!(error.code(), Code::InvalidArgument);
     // Text written into the new section joins the first one on removal.
@@ -1098,7 +1098,7 @@ fn body_tables_are_added_with_seeded_text() {
     let added = file
         .add(
             "/body",
-            NewNode::new("tbl")
+            NewNode::wire("tbl")
                 .prop("name", "Budget")
                 .prop("data", "Item,Cost;Paper,3")
                 .at(Placement::Position(litchi_core::Position::new(0))),
@@ -1126,7 +1126,10 @@ fn body_tables_are_added_with_seeded_text() {
     );
     let edited = file
         .edit(|tx| {
-            tx.add("/body", NewNode::new("tbl").prop("rows", 2).prop("cols", 2))?;
+            tx.add(
+                "/body",
+                NewNode::wire("tbl").prop("rows", 2).prop("cols", 2),
+            )?;
             Ok(())
         })
         .expect("edit");
@@ -1144,13 +1147,16 @@ fn body_tables_are_added_with_seeded_text() {
     );
     // A document without a body table has no structure to copy.
     let error = read("pages/basic.pages")
-        .add("/body", NewNode::new("tbl").prop("rows", 2).prop("cols", 2))
+        .add(
+            "/body",
+            NewNode::wire("tbl").prop("rows", 2).prop("cols", 2),
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let error = file
         .add(
             "/body/p[1]",
-            NewNode::new("tbl").prop("rows", 2).prop("cols", 2),
+            NewNode::wire("tbl").prop("rows", 2).prop("cols", 2),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);

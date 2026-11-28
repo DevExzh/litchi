@@ -133,7 +133,7 @@ impl Pptx {
         node: NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let requested = match node.kind().to_ascii_lowercase().as_str() {
+        let requested = match node.kind_name().to_ascii_lowercase().as_str() {
             "video" => Some(MediaKind::Video),
             "audio" => Some(MediaKind::Audio),
             _ => None,

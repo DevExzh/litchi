@@ -64,7 +64,7 @@ fn sequential_addressing_and_all_five_verbs_match_single_operation_oracle() {
         let original = file.to_bytes().unwrap();
         let commit = file
             .edit(|tx| {
-                let path = tx.add("/body", NewNode::new("paragraph").prop("text", "third"))?;
+                let path = tx.add("/body", NewNode::wire("paragraph").prop("text", "third"))?;
                 assert_eq!(path.to_string(), "/body/p[3]");
                 assert_eq!(tx.get(&path)?.view().text()?.as_deref(), Some("third"));
                 tx.set("/body/p[3]/r[1]", props! {"text" => "last"})?;
@@ -76,7 +76,7 @@ fn sequential_addressing_and_all_five_verbs_match_single_operation_oracle() {
             })
             .unwrap();
         let oracle = file
-            .add("/body", NewNode::new("paragraph").prop("text", "third"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "third"))
             .unwrap()
             .file
             .set("/body/p[3]/r[1]", props! {"text" => "last"})

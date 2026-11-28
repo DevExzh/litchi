@@ -340,7 +340,7 @@ fn run_removal_advertises_native_source_gap_and_preserves_atomic_save_origin() {
     assert!(
         source
             .capabilities()
-            .element("r")
+            .element_named("r")
             .unwrap()
             .operations()
             .remove

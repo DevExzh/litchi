@@ -32,7 +32,7 @@ fn text(file: &File, path: &str) -> Option<String> {
 fn paths_resolve_slides_shapes_paragraphs_and_runs() {
     let file = open("odf/corpus/impress-basic.odp");
     let title = file.get("/slide[1]/shape[1]").unwrap();
-    assert_eq!(title.kind(), "title");
+    assert_eq!(title.kind(), litchi_ops::ElementKind::Title);
     assert_eq!(title.path().to_string(), "/slide[1]/shape[1]");
     assert_eq!(text(&file, "/slide[1]/shape[1]").as_deref(), Some("OL"));
     assert_eq!(
@@ -64,7 +64,7 @@ fn paths_resolve_slides_shapes_paragraphs_and_runs() {
     assert!(format.contains(&"master=Default".to_owned()), "{format:?}");
     // Notes are the notes page's text frame.
     let notes = file.get("/slide[1]/notes").unwrap();
-    assert_eq!(notes.kind(), "notes");
+    assert_eq!(notes.kind(), litchi_ops::ElementKind::Notes);
     // The root projects meta.xml.
     let root: Vec<String> = file
         .root()
@@ -113,7 +113,7 @@ fn missing_gaps_and_absent_concepts_are_typed() {
 fn tables_pictures_masters_and_layouts_read() {
     let file = open("odf/odp/cellspan.odp");
     let table = file.get("/slide[1]/table[1]").unwrap();
-    assert_eq!(table.kind(), "table");
+    assert_eq!(table.kind(), litchi_ops::ElementKind::Table);
     let cells = file.query("tc").unwrap().count();
     assert_eq!(cells, 12);
     assert!(
@@ -123,7 +123,7 @@ fn tables_pictures_masters_and_layouts_read() {
 
     let file = open("odf/odp/text-in-image.odp");
     let picture = file.get("/slide[1]/picture[1]").unwrap();
-    assert_eq!(picture.kind(), "picture");
+    assert_eq!(picture.kind(), litchi_ops::ElementKind::Picture);
     let master = file.get("/slideMaster[1]").unwrap();
     let props: Vec<String> = master
         .view()

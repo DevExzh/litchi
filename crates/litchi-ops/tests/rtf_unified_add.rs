@@ -36,7 +36,7 @@ fn insertion_placements_match_native_bytes_and_report_created_path() {
         let result = source
             .add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "added")
                     .at(placement),
             )
@@ -76,7 +76,7 @@ fn empty_owner_and_empty_paragraphs_are_real_structural_insertions() {
     for text in ["", "Hello", "café 水 🦀", " leading", "123", "-12"] {
         let source = create(FileFormat::Rtf).unwrap();
         let result = source
-            .add("/body", NewNode::new("p").prop("text", text))
+            .add("/body", NewNode::wire("p").prop("text", text))
             .unwrap_or_else(|error| {
                 panic!("text={text:?}, error={error:?}, native={:?}", error.leaf())
             });
@@ -98,7 +98,7 @@ fn empty_owner_and_empty_paragraphs_are_real_structural_insertions() {
         (Placement::End, vec!["First", "Second", "Third", ""]),
     ] {
         let commit = source
-            .edit(|edit| edit.add("/body", NewNode::new("p").at(placement)))
+            .edit(|edit| edit.add("/body", NewNode::wire("p").at(placement)))
             .unwrap();
         assert!(commit.diagnostics().changed());
         assert_eq!(paragraphs(commit.file()), expected);
@@ -130,7 +130,7 @@ fn existing_empty_and_terminal_paragraph_boundaries_are_preserved() {
             let result = source
                 .add(
                     "/body",
-                    NewNode::new("p")
+                    NewNode::wire("p")
                         .prop("text", "new")
                         .at(Placement::Position(Position::new(position))),
                 )
@@ -157,9 +157,9 @@ fn add_set_move_remove_resolve_sequentially_and_undo_exactly() {
     let before = source.to_bytes().unwrap();
     let commit = source
         .edit(|edit| {
-            let a = edit.add("/body", NewNode::new("p").prop("text", "one"))?;
+            let a = edit.add("/body", NewNode::wire("p").prop("text", "one"))?;
             edit.set(&a, props! {"text" => "changed"})?;
-            edit.add("/body", NewNode::new("p").prop("text", "two"))?;
+            edit.add("/body", NewNode::wire("p").prop("text", "two"))?;
             edit.move_to("/body/p[1]", Placement::End)?;
             edit.remove("/body/p[1]")
         })
@@ -249,16 +249,16 @@ fn batches_keep_created_paths_and_attribute_failure() {
 fn invalid_properties_and_destinations_are_atomic() {
     let source = file();
     for node in [
-        NewNode::new("run"),
-        NewNode::new("p").prop("bold", true),
-        NewNode::new("p").prop("text", 7),
-        NewNode::new("p")
+        NewNode::wire("run"),
+        NewNode::wire("p").prop("bold", true),
+        NewNode::wire("p").prop("text", 7),
+        NewNode::wire("p")
             .prop("text", "first")
             .prop("text", "second"),
-        NewNode::new("p").prop("text", "one\ntwo"),
-        NewNode::new("p").at(Placement::Position(Position::new(4))),
-        NewNode::new("p").at(Placement::inside("/").unwrap()),
-        NewNode::new("p").at(Placement::before("/body").unwrap()),
+        NewNode::wire("p").prop("text", "one\ntwo"),
+        NewNode::wire("p").at(Placement::Position(Position::new(4))),
+        NewNode::wire("p").at(Placement::inside("/").unwrap()),
+        NewNode::wire("p").at(Placement::before("/body").unwrap()),
     ] {
         assert!(source.add("/body", node).is_err());
     }
@@ -290,7 +290,7 @@ fn typed_limits_and_protection_are_preserved() {
         let error = source
             .edit_with_options(
                 litchi_ops::EditOptions::new().semantic_limits(limits),
-                |edit| edit.add("/body", NewNode::new("p").prop("text", "new")),
+                |edit| edit.add("/body", NewNode::wire("p").prop("text", "new")),
             )
             .unwrap_err();
         assert!(
@@ -312,7 +312,7 @@ fn added_owner_keeps_origin_for_atomic_save() {
     std::fs::write(&path, INPUT).unwrap();
     let source = litchi_ops::open(&path).unwrap();
     source
-        .add("/body", NewNode::new("p").prop("text", "saved"))
+        .add("/body", NewNode::wire("p").prop("text", "saved"))
         .unwrap()
         .file
         .save()
@@ -339,7 +339,7 @@ fn insertion_delimits_controls_without_changing_authored_spaces() {
                 let result = source
                     .add(
                         "/body",
-                        NewNode::new("p")
+                        NewNode::wire("p")
                             .prop("text", text)
                             .at(Placement::Position(Position::new(position))),
                     )
@@ -365,7 +365,7 @@ fn insertion_delimits_controls_without_changing_authored_spaces() {
 fn encoded_source_empty_insert_never_reports_a_phantom_created_node() {
     let source = create(FileFormat::Rtf)
         .unwrap()
-        .add("/body", NewNode::new("p").prop("text", "café 水 🦀"))
+        .add("/body", NewNode::wire("p").prop("text", "café 水 🦀"))
         .unwrap()
         .file;
     let before = source.to_bytes().unwrap();

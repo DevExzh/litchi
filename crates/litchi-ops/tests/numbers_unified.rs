@@ -129,7 +129,7 @@ fn create_returns_a_deterministic_minimal_workbook() {
     let merged = reopened
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("mergeCell").prop("ref", "A3:B4"),
+            NewNode::wire("mergeCell").prop("ref", "A3:B4"),
         )
         .expect("a merge into the fresh workbook")
         .into_file();
@@ -592,7 +592,7 @@ fn cell_comments_are_read_set_added_and_removed() {
         let added = file
             .add(
                 "/sheet[1]/table[1]/B2",
-                NewNode::new("comment").prop("text", "check me"),
+                NewNode::wire("comment").prop("text", "check me"),
             )
             .expect("add a comment");
         assert_eq!(added.path.to_string(), "/sheet[1]/table[1]/B2");
@@ -605,7 +605,7 @@ fn cell_comments_are_read_set_added_and_removed() {
             .edit(|tx| {
                 tx.add(
                     "/sheet[1]/table[1]/B2",
-                    NewNode::new("comment").prop("text", "check me"),
+                    NewNode::wire("comment").prop("text", "check me"),
                 )
                 .map(|_| ())
             })
@@ -615,7 +615,7 @@ fn cell_comments_are_read_set_added_and_removed() {
         let error = reopened
             .add(
                 "/sheet[1]/table[1]/B2",
-                NewNode::new("comment").prop("text", "twice"),
+                NewNode::wire("comment").prop("text", "twice"),
             )
             .expect_err("one comment per cell");
         assert_eq!(error.code(), Code::InvalidArgument);
@@ -639,7 +639,7 @@ fn cell_comments_are_read_set_added_and_removed() {
 #[test]
 fn numbers_cell_comment_schema_is_clearable() {
     let property = litchi_ops::schema(FileFormat::Numbers)
-        .element("cell")
+        .element(litchi_ops::ElementKind::Cell)
         .expect("cell schema")
         .property("comment")
         .expect("comment schema");
@@ -655,7 +655,7 @@ fn adds_and_removes_merged_ranges() {
     let added = file
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("mergeCell").prop("ref", "D5:E6"),
+            NewNode::wire("mergeCell").prop("ref", "D5:E6"),
         )
         .expect("merge");
     assert_eq!(added.path.to_string(), "/sheet[1]/table[1]/mergeCell[1]");
@@ -756,7 +756,7 @@ fn sheets_and_tables_are_added_and_removed() {
     let file = create(FileFormat::Numbers).expect("create");
     // A sheet, placed first, with a default name.
     let added = file
-        .add("/", NewNode::new("sheet").at(Placement::Start))
+        .add("/", NewNode::wire("sheet").at(Placement::Start))
         .expect("add sheet");
     assert_eq!(added.path.to_string(), "/sheet[1]");
     let reopened = reopen(&added.file);
@@ -770,7 +770,7 @@ fn sheets_and_tables_are_added_and_removed() {
         .file
         .add(
             "/sheet[1]",
-            NewNode::new("table")
+            NewNode::wire("table")
                 .prop("name", "Data")
                 .prop("rowCount", 4_i64)
                 .prop("columnCount", 3_i64),
@@ -804,7 +804,7 @@ fn sheets_and_tables_are_added_and_removed() {
         .file
         .add(
             "/sheet[1]",
-            NewNode::new("table").at(Placement::before("/sheet[1]/table[1]").expect("placement")),
+            NewNode::wire("table").at(Placement::before("/sheet[1]/table[1]").expect("placement")),
         )
         .expect("placed table");
     assert_eq!(before.path.to_string(), "/sheet[1]/table[1]");
@@ -837,7 +837,7 @@ fn sheets_and_tables_are_added_and_removed() {
     let error = reopened.remove("/sheet[1]").expect_err("last sheet");
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = file
-        .add("/", NewNode::new("sheet").prop("name", "Sheet 1"))
+        .add("/", NewNode::wire("sheet").prop("name", "Sheet 1"))
         .expect_err("duplicate");
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -856,7 +856,7 @@ fn corpus_tables_round_trip_through_add_and_remove() {
         let file = litchi_ops::open_bytes(std::fs::read(&path).expect("read")).expect("open");
         let before = snapshot(&file);
         let added = file
-            .add("/sheet[1]", NewNode::new("table"))
+            .add("/sheet[1]", NewNode::wire("table"))
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         match added.file.remove(added.path.to_string().as_str()) {
             Ok(removed) => {
@@ -932,7 +932,7 @@ fn structural_round_trips_over_the_corpus() {
                 let range = format!("A{}:A{rows}", rows - 1);
                 let added = file.add(
                     "/sheet[1]/table[1]",
-                    NewNode::new("mergeCell").prop("ref", range.as_str()),
+                    NewNode::wire("mergeCell").prop("ref", range.as_str()),
                 );
                 match added.and_then(|added| {
                     let path = added.path.to_string();
@@ -995,7 +995,7 @@ fn rows_and_columns_are_inserted_and_removed() {
     let added = filled
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("row").at(Placement::Position(litchi_core::Position::new(2))),
+            NewNode::wire("row").at(Placement::Position(litchi_core::Position::new(2))),
         )
         .expect("insert a row");
     assert_eq!(added.path.to_string(), "/sheet[1]/table[1]/row[3]");
@@ -1022,7 +1022,7 @@ fn rows_and_columns_are_inserted_and_removed() {
     // The inverse restores the bytes.
     let edited = filled
         .edit(|tx| {
-            tx.add("/sheet[1]/table[1]", NewNode::new("row"))
+            tx.add("/sheet[1]/table[1]", NewNode::wire("row"))
                 .map(|_| ())
         })
         .expect("append a row");
@@ -1047,7 +1047,7 @@ fn rows_and_columns_are_inserted_and_removed() {
     );
     // A column appended, one placed first, and one removed.
     let appended = filled
-        .add("/sheet[1]/table[1]", NewNode::new("col"))
+        .add("/sheet[1]/table[1]", NewNode::wire("col"))
         .expect("append a column");
     let columns = prop(&filled, "/sheet[1]/table[1]", "columnCount").expect("columns");
     let columns: usize = columns.parse().expect("count");
@@ -1058,7 +1058,7 @@ fn rows_and_columns_are_inserted_and_removed() {
     let first = filled
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("column").at(Placement::Start),
+            NewNode::wire("column").at(Placement::Start),
         )
         .expect("a header column");
     let reopened = reopen(&first.file);
@@ -1080,11 +1080,11 @@ fn rows_and_columns_are_inserted_and_removed() {
         .expect_err("no such row");
     assert_eq!(error.code(), Code::PathNotFound);
     let error = filled
-        .add("/sheet[1]", NewNode::new("row"))
+        .add("/sheet[1]", NewNode::wire("row"))
         .expect_err("rows go under a table");
     assert_eq!(error.code(), Code::InvalidArgument);
     let error = read("formula-arena-native.numbers")
-        .add("/sheet[1]/table[1]", NewNode::new("row"))
+        .add("/sheet[1]/table[1]", NewNode::wire("row"))
         .expect_err("formulas");
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }
@@ -1110,7 +1110,7 @@ fn rows_and_columns_move_formula_references() {
     let added = file
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("row").at(Placement::Position(litchi_core::Position::new(2))),
+            NewNode::wire("row").at(Placement::Position(litchi_core::Position::new(2))),
         )
         .expect("insert a row under formulas");
     let reopened = reopen(&added.file);
@@ -1121,7 +1121,7 @@ fn rows_and_columns_move_formula_references() {
     let column = file
         .add(
             "/sheet[1]/table[1]",
-            NewNode::new("col").at(Placement::Position(litchi_core::Position::new(2))),
+            NewNode::wire("col").at(Placement::Position(litchi_core::Position::new(2))),
         )
         .expect("insert a column under formulas");
     assert_eq!(
@@ -1130,7 +1130,7 @@ fn rows_and_columns_move_formula_references() {
     );
     let edited = file
         .edit(|tx| {
-            tx.add("/sheet[1]/table[1]", NewNode::new("row"))
+            tx.add("/sheet[1]/table[1]", NewNode::wire("row"))
                 .map(|_| ())
         })
         .expect("append a row");
@@ -1224,13 +1224,13 @@ fn three_sheets() -> File {
     let mut file = create(FileFormat::Numbers).expect("create");
     for _ in 0..2 {
         file = file
-            .add("/", NewNode::new("sheet").at(Placement::End))
+            .add("/", NewNode::wire("sheet").at(Placement::End))
             .expect("add sheet")
             .into_file();
     }
     for (sheet, name) in [("/sheet[1]", "B"), ("/sheet[1]", "C"), ("/sheet[3]", "Z")] {
         file = file
-            .add(sheet, NewNode::new("table").prop("name", name))
+            .add(sheet, NewNode::wire("table").prop("name", name))
             .expect("add table")
             .into_file();
     }

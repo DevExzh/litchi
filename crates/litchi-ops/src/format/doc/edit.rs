@@ -713,7 +713,7 @@ impl Doc {
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);
             }
-            let kind = node.kind();
+            let kind = node.kind_name();
             if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
                 return Err(Error::new(
                     Code::UnsupportedElement,

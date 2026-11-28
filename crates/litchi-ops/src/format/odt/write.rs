@@ -1188,7 +1188,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     file.check_source()?;
-    let kind = add_kind(node.kind()).ok_or_else(|| {
+    let kind = add_kind(node.kind_name()).ok_or_else(|| {
         refusal(
             Code::UnsupportedElement,
             "the element type is not an ODT element",

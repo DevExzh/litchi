@@ -107,7 +107,7 @@ fn comment_add_set_and_remove_round_trip() {
         let added = source
             .add(
                 "/slide[2]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("text", "Check this")
                     .prop("author", "Jane Doe")
                     .prop("date", "2026-10-17T09:30:00")
@@ -173,13 +173,13 @@ fn comment_noops_and_refusals_are_typed() {
     assert_eq!(noop.file().to_bytes().unwrap(), before);
 
     let missing_author = source
-        .add("/slide[1]", NewNode::new("comment").prop("text", "x"))
+        .add("/slide[1]", NewNode::wire("comment").prop("text", "x"))
         .unwrap_err();
     assert_eq!(missing_author.code(), Code::MissingProperty);
     let bad_date = source
         .add(
             "/slide[1]",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("author", "A")
                 .prop("date", "yesterday"),
         )
@@ -193,7 +193,7 @@ fn comment_noops_and_refusals_are_typed() {
         source
             .add(
                 "/slide[1]/shape[1]",
-                NewNode::new("comment").prop("author", "A")
+                NewNode::wire("comment").prop("author", "A")
             )
             .is_err()
     );
@@ -272,10 +272,10 @@ fn table_cell_text_set_round_trips_and_layout_edits_are_refused() {
 
         for refused in [
             source
-                .add("/slide[1]/table[1]", NewNode::new("row"))
+                .add("/slide[1]/table[1]", NewNode::wire("row"))
                 .unwrap_err(),
             source
-                .add("/slide[1]/table[1]", NewNode::new("column"))
+                .add("/slide[1]/table[1]", NewNode::wire("column"))
                 .unwrap_err(),
             source.remove("/slide[1]/table[1]/tr[1]").unwrap_err(),
             source.remove("/slide[1]/table[1]/col[1]").unwrap_err(),
@@ -314,7 +314,7 @@ fn shape_hyperlinks_add_set_and_remove_like_pptx() {
         let added = source
             .add(
                 "/slide[1]/shape[1]",
-                NewNode::new("hyperlink")
+                NewNode::wire("hyperlink")
                     .prop("url", "https://example.com/")
                     .prop("tooltip", "Example"),
             )
@@ -343,7 +343,7 @@ fn shape_hyperlinks_add_set_and_remove_like_pptx() {
             &jump
                 .add(
                     "/slide[2]/shape[1]",
-                    NewNode::new("hyperlink").prop("link", "NextSlide"),
+                    NewNode::wire("hyperlink").prop("link", "NextSlide"),
                 )
                 .unwrap()
                 .file,
@@ -372,19 +372,19 @@ fn hyperlink_refusals_are_typed() {
     let refused =
         |node: NewNode<'static>| source.add("/slide[1]/shape[1]", node).unwrap_err().code();
     assert_eq!(
-        refused(NewNode::new("hyperlink").prop("link", "javascript:alert(1)")),
+        refused(NewNode::wire("hyperlink").prop("link", "javascript:alert(1)")),
         Code::InvalidValue
     );
-    assert_eq!(refused(NewNode::new("hyperlink")), Code::MissingProperty);
+    assert_eq!(refused(NewNode::wire("hyperlink")), Code::MissingProperty);
     assert_eq!(
-        refused(NewNode::new("hyperlink").prop("link", "slide[9]")),
+        refused(NewNode::wire("hyperlink").prop("link", "slide[9]")),
         Code::OutOfRange
     );
     assert_eq!(
         source
             .add(
                 "/slide[1]",
-                NewNode::new("hyperlink").prop("link", "https://a/")
+                NewNode::wire("hyperlink").prop("link", "https://a/")
             )
             .unwrap_err()
             .code(),
@@ -477,7 +477,7 @@ fn run_formatting_and_text_set_round_trip() {
         let linked = source
             .add(
                 "/slide[1]/shape[1]/paragraph[2]/run[1]",
-                NewNode::new("hyperlink").prop("link", "https://example.com/run"),
+                NewNode::wire("hyperlink").prop("link", "https://example.com/run"),
             )
             .expect("run hyperlink");
         assert_eq!(
@@ -601,7 +601,7 @@ fn ole_and_media_frames_read_their_object_kinds() {
     assert!(paths(&sound, "video").is_empty());
     assert!(
         sound
-            .add("/slide[1]", NewNode::new("audio").prop("src", "a.wav"))
+            .add("/slide[1]", NewNode::wire("audio").prop("src", "a.wav"))
             .is_err()
     );
 }

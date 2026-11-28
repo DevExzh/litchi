@@ -613,7 +613,7 @@ fn slide_addition_composes_with_text_edits_and_reversible_transactions() {
             edit.set(FIRST, props! { "text" => "edited before insertion" })?;
             let path = edit.add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "Blank")
                     .at(Placement::Start),
             )?;
@@ -624,7 +624,7 @@ fn slide_addition_composes_with_text_edits_and_reversible_transactions() {
             )?;
             let path = edit.add(
                 "/",
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "Blank")
                     .at(Placement::after("/slide[2]")?),
             )?;
@@ -668,7 +668,7 @@ fn new_presentations_accept_all_slide_placements() {
     use litchi_core::{FileFormat, Position};
     use litchi_ops::{NewNode, Placement};
     let source = litchi_ops::create(FileFormat::Pptx).unwrap();
-    let node = || NewNode::new("slide").prop("layout", "Blank");
+    let node = || NewNode::wire("slide").prop("layout", "Blank");
     let first = source.add("/", node()).unwrap();
     assert_eq!(first.path.to_string(), "/slide[1]");
     for (placement, expected) in [
@@ -694,26 +694,26 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let source = open(&fixture(), true);
     let before = source.to_bytes().unwrap();
     for (node, code) in [
-        (NewNode::new("slide"), Code::MissingProperty),
-        (NewNode::new("picture"), Code::UnsupportedType),
-        (NewNode::new("chart"), Code::UnsupportedType),
-        (NewNode::new("ole"), Code::UnsupportedElement),
+        (NewNode::wire("slide"), Code::MissingProperty),
+        (NewNode::wire("picture"), Code::UnsupportedType),
+        (NewNode::wire("chart"), Code::UnsupportedType),
+        (NewNode::wire("ole"), Code::UnsupportedElement),
         (
-            NewNode::new("slide").prop("layout", "missing"),
+            NewNode::wire("slide").prop("layout", "missing"),
             Code::NotFound,
         ),
         (
-            NewNode::new("slide").prop("bogus", "x"),
+            NewNode::wire("slide").prop("bogus", "x"),
             Code::UnsupportedProperty,
         ),
         (
-            NewNode::new("slide")
+            NewNode::wire("slide")
                 .prop("layout", "Blank")
                 .prop("layout", "Blank"),
             Code::InvalidArgument,
         ),
         (
-            NewNode::new("slide")
+            NewNode::wire("slide")
                 .prop("layout", "Blank")
                 .at(Placement::Position(Position::new(99))),
             Code::OutOfRange,
@@ -730,14 +730,14 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let result = source.edit_with_options(
         litchi_ops::EditOptions::new().semantic_limits(limits),
         |edit| {
-            edit.add("/", NewNode::new("slide").prop("layout", "Blank"))?;
+            edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
             Ok(())
         },
     );
     assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
     let result = source.edit(|edit| {
-        edit.add("/", NewNode::new("slide").prop("layout", "Blank"))?;
-        let _ = edit.add("/", NewNode::new("slide").prop("layout", "missing"));
+        edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
+        let _ = edit.add("/", NewNode::wire("slide").prop("layout", "missing"));
         Ok(())
     });
     assert!(result.is_err());
@@ -745,7 +745,7 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let deferred = open(&fixture(), false);
     let before = deferred.to_bytes().unwrap();
     let added = deferred
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap();
     assert!(added.file.get(&added.path.to_string()).is_ok());
     assert_eq!(deferred.to_bytes().unwrap(), before);

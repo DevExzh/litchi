@@ -15,7 +15,7 @@ fn with_notes(format: FileFormat) -> File {
         file = file
             .add(
                 "/Sheet1",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("ref", *cell)
                     .prop("text", format!("note {at}"))
                     .prop("author", format!("author {at}")),

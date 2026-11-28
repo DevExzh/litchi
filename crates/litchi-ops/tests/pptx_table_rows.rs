@@ -79,7 +79,7 @@ fn rows_are_added_with_seed_texts_and_placement() {
         let end = file
             .add(
                 TABLE,
-                NewNode::new("row").prop("c1", "Bob").prop("c2", "205"),
+                NewNode::wire("row").prop("c1", "Bob").prop("c2", "205"),
             )
             .unwrap();
         assert_eq!(end.path.to_string(), "/slide[1]/table[1]/tr[3]");
@@ -87,7 +87,7 @@ fn rows_are_added_with_seed_texts_and_placement() {
             .file
             .add(
                 TABLE,
-                NewNode::new("tr")
+                NewNode::wire("tr")
                     .prop("c2", "head")
                     .prop("height", "0.5in")
                     .at(Placement::Start),
@@ -98,7 +98,7 @@ fn rows_are_added_with_seed_texts_and_placement() {
             .file
             .add(
                 TABLE,
-                NewNode::new("tr")
+                NewNode::wire("tr")
                     .prop("cols", 2)
                     .at(Placement::after("/slide[1]/table[1]/tr[2]").unwrap()),
             )
@@ -131,19 +131,19 @@ fn rows_are_added_with_seed_texts_and_placement() {
 fn row_seed_texts_and_cols_are_checked() {
     let file = open(&fixture(), false);
     assert_eq!(
-        code(file.add(TABLE, NewNode::new("tr").prop("cols", 3))),
+        code(file.add(TABLE, NewNode::wire("tr").prop("cols", 3))),
         Code::InvalidValue
     );
     assert_eq!(
-        code(file.add(TABLE, NewNode::new("tr").prop("c3", "x"))),
+        code(file.add(TABLE, NewNode::wire("tr").prop("c3", "x"))),
         Code::OutOfRange
     );
     assert_eq!(
-        code(file.add(TABLE, NewNode::new("tr").prop("c21", "x"))),
+        code(file.add(TABLE, NewNode::wire("tr").prop("c21", "x"))),
         Code::UnsupportedProperty
     );
     assert_eq!(
-        code(file.add("/slide[1]", NewNode::new("tr"))),
+        code(file.add("/slide[1]", NewNode::wire("tr"))),
         Code::UnsupportedType
     );
 }
@@ -200,7 +200,7 @@ fn tables_are_added_from_data_or_a_grid() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("table")
+                NewNode::wire("table")
                     .prop("data", "Name,Score;Ann,9;Bob")
                     .prop("x", "1in")
                     .prop("width", "4in")
@@ -216,7 +216,7 @@ fn tables_are_added_from_data_or_a_grid() {
         assert_eq!(text(&file, "/slide[1]/table[2]/tr[2]/tc[2]"), "9");
         assert_eq!(text(&file, "/slide[1]/table[2]/tr[3]/tc[2]"), "");
         // The default grid is three by three; rows and cols widen data.
-        let grid = file.add("/slide[1]", NewNode::new("table")).unwrap();
+        let grid = file.add("/slide[1]", NewNode::wire("table")).unwrap();
         assert_eq!(
             prop(&grid.file, "/slide[1]/table[3]", "rows").as_deref(),
             Some("3")
@@ -232,7 +232,7 @@ fn tables_are_added_from_data_or_a_grid() {
         let wide = file
             .add(
                 "/slide[1]",
-                NewNode::new("table").prop("data", "a").prop("cols", 4),
+                NewNode::wire("table").prop("data", "a").prop("cols", 4),
             )
             .unwrap();
         assert_eq!(
@@ -242,15 +242,15 @@ fn tables_are_added_from_data_or_a_grid() {
         // The new table takes row and column edits.
         let more = grid
             .file
-            .add("/slide[1]/table[3]", NewNode::new("tr").prop("c3", "z"))
+            .add("/slide[1]/table[3]", NewNode::wire("tr").prop("c3", "z"))
             .unwrap();
         assert_eq!(text(&more.file, "/slide[1]/table[3]/tr[4]/tc[3]"), "z");
         assert_eq!(
-            code(file.add("/slide[1]", NewNode::new("table").prop("rows", 0))),
+            code(file.add("/slide[1]", NewNode::wire("table").prop("rows", 0))),
             Code::InvalidValue
         );
         assert_eq!(
-            code(file.add("/slide[1]/table[1]", NewNode::new("table"))),
+            code(file.add("/slide[1]/table[1]", NewNode::wire("table"))),
             Code::UnsupportedType
         );
     }

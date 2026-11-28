@@ -620,7 +620,7 @@ impl File {
     /// use litchi_ops::{NewNode, create, props};
     /// let file = create(FileFormat::Docx)?;
     /// let commit = file.edit(|tx| {
-    ///     let path = tx.add("/body", NewNode::new("paragraph").prop("text", "Hello"))?;
+    ///     let path = tx.add("/body", NewNode::wire("paragraph").prop("text", "Hello"))?;
     ///     tx.set(&path, props! { "align" => "center" })?;
     ///     Ok(path)
     /// })?;
@@ -650,8 +650,8 @@ impl File {
     ///     .semantic_limits(SemanticLimits::builder().max_operations(1)?.build()?);
     /// let error = file
     ///     .edit_with_options(options, |tx| {
-    ///         tx.add("/body", NewNode::new("paragraph").prop("text", "one"))?;
-    ///         tx.add("/body", NewNode::new("paragraph").prop("text", "two"))?;
+    ///         tx.add("/body", NewNode::wire("paragraph").prop("text", "one"))?;
+    ///         tx.add("/body", NewNode::wire("paragraph").prop("text", "two"))?;
     ///         Ok(())
     ///     })
     ///     .unwrap_err();
@@ -4246,7 +4246,7 @@ mod tests {
             .unwrap()
             .add(
                 "/",
-                crate::NewNode::new("query")
+                crate::NewNode::wire("query")
                     .prop("name", "q")
                     .prop("command", "SELECT 1"),
             )

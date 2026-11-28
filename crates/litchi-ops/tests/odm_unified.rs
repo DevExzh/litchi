@@ -57,7 +57,7 @@ fn edits_keep_the_master_package_and_round_trip() {
         .set("/body/p[1]", props! { "text" => "Edited master" })
         .expect("set");
     let file = file
-        .add("/body", NewNode::new("paragraph").prop("text", "Appended"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Appended"))
         .expect("add")
         .file;
     let bytes = file.to_bytes().unwrap();
@@ -133,7 +133,7 @@ fn create_makes_an_empty_master_document() {
     );
     let file = open_bytes(bytes)
         .expect("reopen")
-        .add("/body", NewNode::new("paragraph").prop("text", "Hello"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Hello"))
         .expect("add")
         .file;
     let reopened = open_bytes(file.to_bytes().unwrap()).expect("reopen");
@@ -159,5 +159,5 @@ fn capabilities_report_the_shared_adapter() {
     ] {
         assert!(report.verb(verb).is_supported(), "{verb:?}");
     }
-    assert!(report.element("section").is_some());
+    assert!(report.element(litchi_ops::ElementKind::Section).is_some());
 }

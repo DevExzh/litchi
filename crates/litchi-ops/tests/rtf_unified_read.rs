@@ -21,7 +21,7 @@ fn text(file: &File, path: &str) -> String {
 #[test]
 fn paths_use_native_paragraph_boundaries_and_preserve_empty_paragraphs() {
     let file = fixture();
-    assert_eq!(file.root().unwrap().kind(), "document");
+    assert_eq!(file.root().unwrap().kind().as_str(), "document");
     if let File::Rtf(handle) = &file {
         assert_eq!(handle.paragraph_count().unwrap(), 4);
     }

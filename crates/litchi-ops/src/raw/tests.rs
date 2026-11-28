@@ -271,7 +271,7 @@ impl crate::File {
     fn set_command_free_slide(&self) -> crate::Result<Self> {
         self.add(
             "/",
-            crate::NewNode::new("slide").with_props(crate::props! { "layout" => "Blank" })?,
+            crate::NewNode::wire("slide").with_props(crate::props! { "layout" => "Blank" })?,
         )
         .map(|added| added.file)
     }
@@ -394,10 +394,10 @@ fn raw_layer_verbs_answer_by_package() {
 fn docx_with_a_chart_validates() {
     let file = crate::create(FileFormat::Docx).unwrap();
     let file = file
-        .add("/body", crate::NewNode::new("paragraph"))
+        .add("/body", crate::NewNode::wire("paragraph"))
         .unwrap()
         .file;
-    let chart = crate::NewNode::new("chart")
+    let chart = crate::NewNode::wire("chart")
         .with_props(crate::props! {
             "chartType" => "column",
             "data" => "East:1,2;West:3,4",

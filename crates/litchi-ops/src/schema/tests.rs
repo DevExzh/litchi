@@ -29,7 +29,7 @@ fn aliased_tables_are_exported() {
     let xlsx = schema(FileFormat::Xlsx);
     for (element, aliases) in tables {
         assert!(!aliases.is_empty(), "{element}");
-        let element = xlsx.element(element).unwrap();
+        let element = xlsx.element_named(element).unwrap();
         for alias in aliases {
             let property = element
                 .property(alias.name)
@@ -43,7 +43,7 @@ fn aliased_tables_are_exported() {
             );
         }
     }
-    let row = xlsx.element("row").unwrap();
+    let row = xlsx.element(crate::vocab::ElementKind::Row).unwrap();
     let outline = row.property("outline").unwrap();
     assert_eq!(outline.constraint(), Constraint::Int { min: 0, max: 7 });
     assert!(outline.clearable());

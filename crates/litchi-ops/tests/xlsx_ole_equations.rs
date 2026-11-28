@@ -33,7 +33,7 @@ fn equation_objects_need_the_equation_feature() {
         let error = file
             .add(
                 "/Sheet1",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("latex", "x"),
             )
@@ -100,7 +100,9 @@ mod with_equation {
     #[test]
     fn capabilities_declare_the_equation_object_surface() {
         let capabilities = litchi_ops::capabilities::Capabilities::of(FileFormat::Xlsx);
-        let element = capabilities.element("equation").unwrap();
+        let element = capabilities
+            .element(litchi_ops::ElementKind::Equation)
+            .unwrap();
         let access = |name: &str| {
             let property = element.property(name).unwrap();
             (property.get(), property.set(), property.add())
@@ -134,7 +136,7 @@ mod with_equation {
             let added = file
                 .add(
                     sheet,
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("mtef", EQUATION3)
                         .prop("anchor", "H3"),
                 )
@@ -183,7 +185,7 @@ mod with_equation {
             let more = set
                 .add(
                     sheet,
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("latex", "z")
                         .prop("anchor", "A40"),
                 )
@@ -214,13 +216,13 @@ mod with_equation {
             .unwrap()
             .add(
                 "/Sheet1",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("latex", r"\frac{a}{b}"),
             )
             .unwrap()
             .file
-            .add("/Sheet1", NewNode::new("equation").prop("mtef", EQUATION3))
+            .add("/Sheet1", NewNode::wire("equation").prop("mtef", EQUATION3))
             .unwrap()
             .file;
         for file in owners(&added.to_bytes().unwrap()) {
@@ -251,7 +253,7 @@ mod with_equation {
             let added = file
                 .add(
                     "/Sheet1",
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", r"\frac{a}{b}")
                         .prop("anchor", "C3"),
@@ -289,7 +291,7 @@ mod with_equation {
             // cell parent.
             let second = added
                 .file
-                .add("/Sheet1/B10", NewNode::new("math").prop("mtef", EQUATION3))
+                .add("/Sheet1/B10", NewNode::wire("math").prop("mtef", EQUATION3))
                 .unwrap();
             assert_eq!(second.path.to_string(), "/sheet[1]/equation[2]");
             let file = second.file;
@@ -374,7 +376,7 @@ mod with_equation {
             let added = file
                 .add(
                     "/Sheet1",
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", "E=mc^2")
                         .prop("anchor", "D30"),
@@ -413,7 +415,7 @@ mod with_equation {
             let refuse = |node: NewNode<'_>| file.add("/Sheet1", node).unwrap_err().code();
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", "x")
                         .prop("size", "12pt")
@@ -421,12 +423,12 @@ mod with_equation {
                 Code::InvalidValue
             );
             assert_eq!(
-                refuse(NewNode::new("equation").prop("progId", "Equation.DSMT4")),
+                refuse(NewNode::wire("equation").prop("progId", "Equation.DSMT4")),
                 Code::MissingProperty
             );
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.3")
                         .prop("latex", "x")
                 ),
@@ -434,7 +436,7 @@ mod with_equation {
             );
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("mtef", EQUATION3)
                 ),
@@ -442,7 +444,7 @@ mod with_equation {
             );
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", "x")
                         .prop("omml", "<m:oMath/>")
@@ -451,19 +453,19 @@ mod with_equation {
             );
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("progId", "Equation.DSMT4")
                         .prop("latex", r"\frac{")
                 ),
                 Code::InvalidValue
             );
             assert_eq!(
-                refuse(NewNode::new("equation").prop("mtef", "not base64!")),
+                refuse(NewNode::wire("equation").prop("mtef", "not base64!")),
                 Code::InvalidValue
             );
             assert_eq!(
                 refuse(
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("mtef", EQUATION3)
                         .prop("error", "x")
                 ),
@@ -473,7 +475,7 @@ mod with_equation {
             assert_eq!(file.to_bytes().unwrap(), before);
 
             let added = file
-                .add("/Sheet1", NewNode::new("equation").prop("mtef", EQUATION3))
+                .add("/Sheet1", NewNode::wire("equation").prop("mtef", EQUATION3))
                 .unwrap()
                 .file;
             let staged = added.to_bytes().unwrap();

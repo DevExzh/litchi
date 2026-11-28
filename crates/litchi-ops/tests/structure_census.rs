@@ -87,7 +87,7 @@ fn count(file: &File, parent: &str, kind: &str) -> usize {
     };
     node.children()
         .filter_map(Result::ok)
-        .filter(|child| child.kind() == kind)
+        .filter(|child| child.kind().as_str() == kind)
         .count()
 }
 
@@ -116,7 +116,7 @@ fn xls(file: &File, input: &[u8], relative: &str, tally: &mut BTreeMap<String, V
         let parent = format!("/sheet[{sheet}]");
         for (kind, first) in [("row", "row[1]"), ("column", "col[A]")] {
             let result = guarded(|| {
-                let added = file.add(parent.as_str(), NewNode::new(kind).at(Placement::Start))?;
+                let added = file.add(parent.as_str(), NewNode::wire(kind).at(Placement::Start))?;
                 let removed = added.file.remove(&added.path)?;
                 removed.to_bytes()
             })
@@ -183,7 +183,7 @@ fn rtf(file: &File, input: &[u8], relative: &str, tally: &mut BTreeMap<String, V
     let result = guarded(|| {
         let added = file.add(
             "/body",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "Litchi")
                 .at(Placement::Start),
         )?;
@@ -263,7 +263,7 @@ fn structural_round_trip_dump() {
     let added = file
         .add(
             parent.as_str(),
-            NewNode::new(case.as_str()).at(Placement::Start),
+            NewNode::wire(case.as_str()).at(Placement::Start),
         )
         .unwrap();
     std::fs::write(format!("{out}.added"), added.file.to_bytes().unwrap()).unwrap();

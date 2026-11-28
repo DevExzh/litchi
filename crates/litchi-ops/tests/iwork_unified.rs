@@ -157,7 +157,7 @@ mod pages {
         assert!(create(FileFormat::Pages).is_ok());
         let file = read("pages/basic.pages");
         let added = file
-            .add("/", litchi_ops::NewNode::new("section"))
+            .add("/", litchi_ops::NewNode::wire("section"))
             .expect("add a section");
         assert_eq!(added.path.to_string(), "/section[2]");
         // A body table copies the document's first one; this
@@ -165,7 +165,7 @@ mod pages {
         let error = file
             .add(
                 "/body",
-                litchi_ops::NewNode::new("tbl")
+                litchi_ops::NewNode::wire("tbl")
                     .prop("rows", 2)
                     .prop("cols", 2),
             )

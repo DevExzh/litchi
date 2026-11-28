@@ -343,7 +343,9 @@ fn tab_stops_set_add_and_remove() {
     let added = file
         .add(
             paragraph.as_str(),
-            NewNode::new("tab").prop("pos", 2880).prop("val", "decimal"),
+            NewNode::wire("tab")
+                .prop("pos", 2880)
+                .prop("val", "decimal"),
         )
         .unwrap();
     assert_eq!(added.path.to_string(), tab(2));
@@ -353,11 +355,11 @@ fn tab_stops_set_add_and_remove() {
     assert_eq!(prop(&added, &tab(3), "val").as_deref(), Some("right"));
     // A stop needs a position, and two stops cannot share one.
     let error = file
-        .add(paragraph.as_str(), NewNode::new("tab").prop("val", "left"))
+        .add(paragraph.as_str(), NewNode::wire("tab").prop("val", "left"))
         .unwrap_err();
     assert_eq!(error.code(), Code::MissingProperty);
     let error = file
-        .add(paragraph.as_str(), NewNode::new("tab").prop("pos", 1417))
+        .add(paragraph.as_str(), NewNode::wire("tab").prop("pos", 1417))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     // Remove the first stop.
@@ -366,7 +368,7 @@ fn tab_stops_set_add_and_remove() {
     assert_eq!(prop(&removed, &tab(1), "val").as_deref(), Some("right"));
     // A tab stop on a paragraph without one starts its list.
     let first = file
-        .add("/body/p[1]", NewNode::new("tab").prop("pos", 720))
+        .add("/body/p[1]", NewNode::wire("tab").prop("pos", 720))
         .unwrap()
         .file;
     assert_eq!(

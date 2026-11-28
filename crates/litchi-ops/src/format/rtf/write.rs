@@ -153,7 +153,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
-    if node.kind().eq_ignore_ascii_case("r") || node.kind().eq_ignore_ascii_case("run") {
+    if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
         if parent.element_kind() != super::Kind::Paragraph {
             return Err(Error::new(
                 Code::UnsupportedType,
@@ -163,7 +163,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         return add_run_with_limits(file, parent, node, limits);
     }
-    if node.kind().eq_ignore_ascii_case("tab") {
+    if node.kind_name().eq_ignore_ascii_case("tab") {
         let paragraph = parent
             .body_paragraph()
             .and(parent.paragraph_position())
@@ -186,7 +186,9 @@ pub(crate) fn add_with_limits<'p, 'n>(
         )
         .with_format(FileFormat::Rtf));
     }
-    if !node.kind().eq_ignore_ascii_case("p") && !node.kind().eq_ignore_ascii_case("paragraph") {
+    if !node.kind_name().eq_ignore_ascii_case("p")
+        && !node.kind_name().eq_ignore_ascii_case("paragraph")
+    {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the RTF structural verb supports paragraph nodes only",

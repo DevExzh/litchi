@@ -20,7 +20,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
 fn deck() -> File {
     litchi_ops::create(FileFormat::Pptx)
         .unwrap()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file
 }
@@ -41,7 +41,7 @@ fn reopen(file: &File) -> File {
 fn theme_get_set_round_trip_and_no_op() {
     for file in owners(&deck()) {
         let node = file.get("/theme").unwrap();
-        assert_eq!(node.view().kind(), "theme");
+        assert_eq!(node.view().kind(), litchi_ops::ElementKind::Theme);
         let accent = prop(&file, "/theme", "accent1").expect("accent1");
         assert!(accent.starts_with('#'), "{accent}");
         assert!(prop(&file, "/theme", "bodyFont").is_some());
@@ -98,7 +98,7 @@ fn theme_refusals_leave_the_input_unchanged() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(file.to_bytes().unwrap(), bytes);
-    assert!(file.add("/", NewNode::new("theme")).is_err());
+    assert!(file.add("/", NewNode::wire("theme")).is_err());
     assert!(file.remove("/theme").is_err());
 }
 
@@ -233,7 +233,7 @@ fn table_columns_get_add_set_remove() {
         let added = file
             .add(
                 "/slide[1]/table[1]",
-                NewNode::new("column")
+                NewNode::wire("column")
                     .prop("width", "3cm")
                     .prop("text", "new")
                     .at(litchi_ops::Placement::Position(litchi_core::Position::new(
@@ -269,7 +269,7 @@ fn table_columns_get_add_set_remove() {
         assert_eq!(
             one.add(
                 "/slide[1]/table[1]",
-                NewNode::new("col").at(litchi_ops::Placement::Position(
+                NewNode::wire("col").at(litchi_ops::Placement::Position(
                     litchi_core::Position::new(5)
                 ))
             )
@@ -288,14 +288,14 @@ fn table_columns_get_add_set_remove() {
 /// A deck with two slides, each with one text box.
 fn two_slides() -> File {
     let mut file = deck()
-        .add("/", NewNode::new("slide").prop("layout", "Blank"))
+        .add("/", NewNode::wire("slide").prop("layout", "Blank"))
         .unwrap()
         .file;
     for slide in ["/slide[1]", "/slide[2]"] {
         file = file
             .add(
                 slide,
-                NewNode::new("shape")
+                NewNode::wire("shape")
                     .prop("text", "Docs")
                     .prop("width", "2in")
                     .prop("height", "1in"),
@@ -317,7 +317,7 @@ fn hyperlinks_add_get_set_remove() {
         let added = file
             .add(
                 "/slide[1]/shape[1]",
-                NewNode::new("hyperlink")
+                NewNode::wire("hyperlink")
                     .prop("url", "https://example.com/docs")
                     .prop("tooltip", "Open docs"),
             )
@@ -361,7 +361,7 @@ fn hyperlinks_add_get_set_remove() {
         let run = reopen(
             &tip.add(
                 "/slide[2]/shape[1]/paragraph[1]/run[1]",
-                NewNode::new("hyperlink").prop("link", "slide[1]"),
+                NewNode::wire("hyperlink").prop("link", "slide[1]"),
             )
             .unwrap()
             .file,
@@ -406,7 +406,7 @@ fn hyperlinks_add_get_set_remove() {
             Code::InvalidValue
         );
         assert_eq!(
-            run.add("/slide[1]/shape[1]", NewNode::new("hyperlink"))
+            run.add("/slide[1]/shape[1]", NewNode::wire("hyperlink"))
                 .unwrap_err()
                 .code(),
             Code::MissingProperty
@@ -427,7 +427,7 @@ fn media_add_get_query_remove() {
         let video = file
             .add(
                 "/slide[1]",
-                NewNode::new("video")
+                NewNode::wire("video")
                     .prop("src", MP4)
                     .prop("poster", PNG)
                     .prop("x", "1in")
@@ -441,13 +441,17 @@ fn media_add_get_query_remove() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("media").prop("src", MP3).prop("poster", PNG),
+                NewNode::wire("media").prop("src", MP3).prop("poster", PNG),
             )
             .unwrap();
         assert_eq!(audio.path.to_string(), "/slide[1]/media[2]");
         let read = reopen(&audio.file);
         assert_eq!(
-            read.get("/slide[1]/video[1]").unwrap().view().kind(),
+            read.get("/slide[1]/video[1]")
+                .unwrap()
+                .view()
+                .kind()
+                .as_str(),
             "video"
         );
         assert_eq!(
@@ -468,7 +472,7 @@ fn media_add_get_query_remove() {
         // Refusals leave the input unchanged.
         let before = read.to_bytes().unwrap();
         assert_eq!(
-            read.add("/slide[1]", NewNode::new("video").prop("src", MP4))
+            read.add("/slide[1]", NewNode::wire("video").prop("src", MP4))
                 .unwrap_err()
                 .code(),
             Code::MissingProperty
@@ -476,7 +480,7 @@ fn media_add_get_query_remove() {
         assert_eq!(
             read.add(
                 "/slide[1]",
-                NewNode::new("audio").prop("src", MP4).prop("poster", PNG)
+                NewNode::wire("audio").prop("src", MP4).prop("poster", PNG)
             )
             .unwrap_err()
             .code(),
@@ -494,7 +498,10 @@ fn equations_read_from_the_choice_branch() {
     let file = litchi_ops::open_bytes(MCE.to_vec()).unwrap();
     for file in owners(&file) {
         let path = "/slide[1]/shape[1]/equation[1]";
-        assert_eq!(file.get(path).unwrap().view().kind(), "equation");
+        assert_eq!(
+            file.get(path).unwrap().view().kind(),
+            litchi_ops::ElementKind::Equation
+        );
         // The OMML's mathematical italic letters are plain variables.
         let latex = cfg!(feature = "equation").then_some(r"a= \frac{b}{c}");
         assert_eq!(prop(&file, path, "latex").as_deref(), latex);
@@ -526,7 +533,7 @@ fn star_queries_and_views_keep_their_shape() {
     let all: Vec<String> = file
         .query("*")
         .unwrap()
-        .map(|node| node.unwrap().view().kind().to_owned())
+        .map(|node| node.unwrap().view().kind().as_str().to_owned())
         .collect();
     assert!(!all.iter().any(|kind| kind == "equation"), "{all:?}");
 }
@@ -542,7 +549,7 @@ fn shape_run_picture_and_group_links_as_properties() {
     let file = two_slides()
         .add(
             "/slide[1]",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("text", "Go")
                 .prop("width", "1in")
                 .prop("height", "1in")
@@ -553,7 +560,7 @@ fn shape_run_picture_and_group_links_as_properties() {
         .file
         .add(
             "/slide[1]",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("link", "slide[2]")
                 .prop("tooltip", "Next"),

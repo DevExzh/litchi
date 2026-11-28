@@ -90,7 +90,7 @@ fn legacy_comments_are_removed_and_authors_kept() {
         let added = empty
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada Lovelace")
                     .prop("text", "again"),
             )

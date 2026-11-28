@@ -86,7 +86,7 @@ mod bench {
         let file = litchi_ops::open_bytes(bytes.clone()).expect("open");
         let target = "/slide[1]/shape[501]";
         let text = props! {"text" => "Replaced text"};
-        let node = NewNode::new("shape")
+        let node = NewNode::wire("shape")
             .with_props(props! {
                 "text" => "Hello", "x" => BOUNDS.0, "y" => BOUNDS.1,
                 "width" => BOUNDS.2, "height" => BOUNDS.3,

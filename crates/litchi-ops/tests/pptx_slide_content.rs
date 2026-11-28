@@ -123,7 +123,7 @@ fn pictures_are_added_from_data_uris_and_files() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("picture")
+                NewNode::wire("picture")
                     .prop("src", data_uri())
                     .prop("x", "1in")
                     .prop("width", "2in")
@@ -135,7 +135,7 @@ fn pictures_are_added_from_data_uris_and_files() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("picture").prop("path", path.to_str().unwrap()),
+                NewNode::wire("picture").prop("path", path.to_str().unwrap()),
             )
             .unwrap();
         assert_eq!(second.path.to_string(), "/slide[1]/picture[2]");
@@ -157,17 +157,17 @@ fn pictures_are_added_from_data_uris_and_files() {
 fn picture_refusals_are_typed() {
     let file = open(&fixture(), false);
     let code = |node: NewNode<'_>| file.add("/slide[1]", node).err().map(|error| error.code());
-    assert_eq!(code(NewNode::new("picture")), Some(Code::MissingProperty));
+    assert_eq!(code(NewNode::wire("picture")), Some(Code::MissingProperty));
     assert_eq!(
-        code(NewNode::new("picture").prop("src", "data:text/plain;base64,aGk=")),
+        code(NewNode::wire("picture").prop("src", "data:text/plain;base64,aGk=")),
         Some(Code::UnsupportedCapability)
     );
     assert_eq!(
-        code(NewNode::new("picture").prop("src", "data:image/png,raw")),
+        code(NewNode::wire("picture").prop("src", "data:image/png,raw")),
         Some(Code::UnsupportedCapability)
     );
     assert_eq!(
-        code(NewNode::new("picture").prop("src", "/nonexistent/litchi.png")),
+        code(NewNode::wire("picture").prop("src", "/nonexistent/litchi.png")),
         Some(Code::FileNotFound)
     );
 }
@@ -202,7 +202,7 @@ fn layout_slides_get_fillable_placeholders() {
     for eager in [false, true] {
         let file = open(&bytes, eager);
         let added = file
-            .add("/", NewNode::new("slide").prop("layout", "Agenda Layout"))
+            .add("/", NewNode::wire("slide").prop("layout", "Agenda Layout"))
             .unwrap()
             .file;
         let title = "/slide[2]/placeholder[1]";
@@ -240,7 +240,7 @@ fn comments_are_added_and_set() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("text", "Check this")
                     .prop("author", "Ada Lovelace")
                     .prop("date", "2026-10-13T00:00:00.000")
@@ -252,7 +252,7 @@ fn comments_are_added_and_set() {
             .file
             .add(
                 "/slide[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("text", "Second")
                     .prop("author", "Ada Lovelace"),
             )
@@ -287,7 +287,7 @@ fn comments_are_added_and_set() {
     let code = file
         .add(
             "/slide[1]",
-            NewNode::new("comment").prop("text", "anonymous"),
+            NewNode::wire("comment").prop("text", "anonymous"),
         )
         .err()
         .map(|error| error.code());
@@ -296,7 +296,7 @@ fn comments_are_added_and_set() {
     // corrupt comments part.
     let Err(error) = file.add(
         "/slide[1]",
-        NewNode::new("comment")
+        NewNode::wire("comment")
             .prop("author", "Ada")
             .prop("date", "yesterday"),
     ) else {

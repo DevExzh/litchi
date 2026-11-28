@@ -104,7 +104,7 @@ fn slide() -> Element {
         .prop("layout", "Title Slide")
         .child(
             Element::new(Kind::Shape, "/slide[1]/shape[@id=2]")
-                .kind_name("title")
+                .kind_name(crate::vocab::ElementKind::Title)
                 .positional("/slide[1]/shape[1]")
                 .text("Q4 Report")
                 .preview(Preview::Prefix(Cow::Borrowed("Q4 Report")))
@@ -119,7 +119,7 @@ fn slide() -> Element {
         )
         .child(
             Element::new(Kind::Shape, "/slide[1]/shape[@id=3]")
-                .kind_name("textbox")
+                .kind_name(crate::vocab::ElementKind::TextBox)
                 .positional("/slide[1]/shape[2]")
                 .text("Revenue grew 25%")
                 .preview(Preview::Prefix(Cow::Borrowed("Revenue grew 25%")))
@@ -328,12 +328,12 @@ fn absent_members_are_omitted_and_containers_kept() {
     let document = Document::new(Element::new(Kind::Item, "/item[1]").child_count(None));
     assert_eq!(
         compact(&document.root().view()),
-        r#"{"path":"/item[1]","type":"item","format":{},"children":[]}"#
+        r#"{"path":"/item[1]","type":"node","format":{},"children":[]}"#
     );
     let document = Document::new(Element::new(Kind::Item, "/item[1]").child_count(Some(0)));
     assert_eq!(
         compact(&document.root().view()),
-        r#"{"path":"/item[1]","type":"item","childCount":0,"format":{},"children":[]}"#
+        r#"{"path":"/item[1]","type":"node","childCount":0,"format":{},"children":[]}"#
     );
 }
 
@@ -606,7 +606,7 @@ fn depth_64_tree_serializes_within_a_small_stack() {
             // The 65th node is the deepest listed: its child is counted, not
             // listed.
             let deepest = format!(
-                r#"{{"path":"{}","type":"item","childCount":1,"format":{{"level":64}},"children":[]}}"#,
+                r#"{{"path":"{}","type":"node","childCount":1,"format":{{"level":64}},"children":[]}}"#,
                 "/item[1]".repeat(65)
             );
             assert!(json.contains(&deepest), "{}", &json[json.len() - 400..]);
@@ -778,14 +778,14 @@ fn children_are_fused_after_an_error() {
 fn node_and_view_accessors_dispatch() {
     let document = Document::new(word_paragraph());
     let node = document.root();
-    assert_eq!(node.kind(), "paragraph");
+    assert_eq!(node.kind(), crate::vocab::ElementKind::Paragraph);
     assert_eq!(node.format(), FileFormat::Docx);
     assert_eq!(node.path().to_string(), "/body/p[@paraId=1A2B3C4D]");
     assert_eq!(node.positional_path().to_string(), "/body/p[1]");
     assert!(format!("{node:?}").starts_with("Node"));
 
     let view = node.view();
-    assert_eq!(view.kind(), "paragraph");
+    assert_eq!(view.kind(), crate::vocab::ElementKind::Paragraph);
     assert_eq!(view.path(), node.path());
     assert_eq!(view.text().expect("text").as_deref(), Some(PARAGRAPH_TEXT));
     assert_eq!(
@@ -799,7 +799,7 @@ fn node_and_view_accessors_dispatch() {
 
     let runs = children(&node);
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].kind(), "run");
+    assert_eq!(runs[0].kind(), crate::vocab::ElementKind::Run);
     assert_eq!(runs[1].path().to_string(), "/body/p[@paraId=1A2B3C4D]/r[2]");
     // A run without an identity form reports the canonical path again.
     assert_eq!(runs[1].positional_path(), runs[1].path());
@@ -880,7 +880,7 @@ fn prop_values_keep_their_json_types() {
     );
     assert_eq!(
         compact(&document.root().view()),
-        r#"{"path":"/item[1]","type":"item","childCount":0,"format":{"level":7,"weight":2},"children":[]}"#
+        r#"{"path":"/item[1]","type":"node","childCount":0,"format":{"level":7,"weight":2},"children":[]}"#
     );
     let json = |value: Value<'_>| serde_json::to_string(&value).expect("serializes");
     assert_eq!(json(Value::Bool(false)), "false");

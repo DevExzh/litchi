@@ -174,7 +174,7 @@ fn sheets_are_added_renamed_moved_swapped_and_removed() {
     // table-fragment splices.
     let file = open_bytes("odf/corpus/calc-two-sheets.ods");
     let added = file
-        .add("/", NewNode::new("sheet").prop("name", "Extra"))
+        .add("/", NewNode::wire("sheet").prop("name", "Extra"))
         .must();
     assert_eq!(added.path.to_string(), "/sheet[3]");
     let file = reopen(&added.file);
@@ -185,7 +185,7 @@ fn sheets_are_added_renamed_moved_swapped_and_removed() {
     let file = file.set("/Extra/A1", props! { "value" => "hi" }).must();
     assert_eq!(text(&file, "/Extra/A1"), "hi");
     let error = file
-        .add("/", NewNode::new("sheet").prop("name", "SHEET1"))
+        .add("/", NewNode::wire("sheet").prop("name", "SHEET1"))
         .unwrap_err();
     assert_eq!(error.code(), Code::DuplicateName);
     // Its RDF metadata and view settings are order and name owners the
@@ -203,10 +203,10 @@ fn sheets_are_added_renamed_moved_swapped_and_removed() {
     // A created workbook has no such owners.
     let file = litchi_ops::create(FileFormat::Ods)
         .must()
-        .add("/", NewNode::new("sheet").prop("name", "Extra"))
+        .add("/", NewNode::wire("sheet").prop("name", "Extra"))
         .must()
         .file
-        .add("/", NewNode::new("sheet"))
+        .add("/", NewNode::wire("sheet"))
         .must()
         .file;
     assert_eq!(
@@ -255,7 +255,7 @@ fn rows_are_inserted_moved_and_removed() {
     let added = file
         .add(
             "/Sheet1",
-            NewNode::new("row").at(Placement::Position(litchi_core::Position::new(1))),
+            NewNode::wire("row").at(Placement::Position(litchi_core::Position::new(1))),
         )
         .must();
     assert_eq!(added.path.to_string(), "/sheet[1]/row[2]");
@@ -273,7 +273,7 @@ fn named_ranges_are_added_set_and_removed() {
     let added = file
         .add(
             "/",
-            NewNode::new("namedrange")
+            NewNode::wire("namedrange")
                 .prop("name", "Totals")
                 .prop("ref", "sheet1!$A$1:$C$2"),
         )
@@ -298,7 +298,7 @@ fn annotations_are_added_set_and_removed() {
     let added = file
         .add(
             "/sheet1/B2",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("text", "check this")
                 .prop("author", "Reviewer"),
         )
@@ -312,7 +312,7 @@ fn annotations_are_added_set_and_removed() {
     let second = file
         .add(
             "/sheet2",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("ref", "C3")
                 .prop("text", "two"),
         )

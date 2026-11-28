@@ -118,7 +118,9 @@ fn add_supports_complete_catalog_placements_for_source_and_eager_owners() {
             let added = source
                 .add(
                     "/",
-                    NewNode::new("sheet").prop("name", "Inserted").at(placement),
+                    NewNode::wire("sheet")
+                        .prop("name", "Inserted")
+                        .at(placement),
                 )
                 .expect("insert worksheet");
             assert_eq!(order(&added.file), expected);
@@ -134,11 +136,11 @@ fn add_defaults_to_collision_free_name_and_preserves_active_tab_identity() {
         let source = open_owner(&fixture(), eager);
         let active = active_tab_name(&source.to_bytes().expect("publish source"));
         let claimed = source
-            .add("/", NewNode::new("sheet").prop("name", "Sheet1"))
+            .add("/", NewNode::wire("sheet").prop("name", "Sheet1"))
             .expect("claim first default name");
         let added = claimed
             .file
-            .add("/", NewNode::new("sheet"))
+            .add("/", NewNode::wire("sheet"))
             .expect("insert default worksheet");
         let path = added.path.to_string();
         assert_eq!(sheet_name(&added.file, &path), "Sheet2");
@@ -158,7 +160,7 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     let hidden = source
         .add(
             "/",
-            NewNode::new("sheet")
+            NewNode::wire("sheet")
                 .prop("name", "Hidden")
                 .prop("hidden", true),
         )
@@ -180,7 +182,7 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     let very_hidden = source
         .add(
             "/",
-            NewNode::new("sheet")
+            NewNode::wire("sheet")
                 .prop("name", "Very Hidden")
                 .prop("visibility", "veryHidden"),
         )
@@ -200,24 +202,24 @@ fn add_admits_visibility_properties_and_rejects_invalid_names_positions_and_pare
     );
 
     let duplicate = source
-        .add("/", NewNode::new("sheet").prop("name", "data"))
+        .add("/", NewNode::wire("sheet").prop("name", "data"))
         .expect_err("duplicate sheet name");
     assert_eq!(duplicate.code(), Code::DuplicateName);
     let invalid = source
-        .add("/", NewNode::new("sheet").prop("name", "bad/name"))
+        .add("/", NewNode::wire("sheet").prop("name", "bad/name"))
         .expect_err("invalid sheet name");
     assert_eq!(invalid.code(), Code::InvalidValue);
     let out_of_range = source
         .add(
             "/",
-            NewNode::new("sheet")
+            NewNode::wire("sheet")
                 .prop("name", "Too Far")
                 .at(Placement::Position(Position::new(4))),
         )
         .expect_err("position after catalog");
     assert_eq!(out_of_range.code(), Code::OutOfRange);
     let wrong_parent = source
-        .add("/sheet[1]", NewNode::new("sheet"))
+        .add("/sheet[1]", NewNode::wire("sheet"))
         .expect_err("worksheet parent");
     assert_eq!(wrong_parent.code(), Code::UnsupportedType);
 }
@@ -242,7 +244,7 @@ fn add_is_atomic_in_batches_and_can_be_followed_by_cell_edits() {
 
     let commit = source
         .edit(|edit| {
-            let path = edit.add("/", NewNode::new("sheet").prop("name", "Added"))?;
+            let path = edit.add("/", NewNode::wire("sheet").prop("name", "Added"))?;
             edit.set(&format!("{path}/A1"), props! { "value" => "after add" })?;
             Ok(path)
         })
@@ -328,7 +330,7 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
     let error = source
         .edit_with_options(
             litchi_ops::EditOptions::new().semantic_limits(limits),
-            |edit| edit.add("/", NewNode::new("sheet").prop("name", "Added")),
+            |edit| edit.add("/", NewNode::wire("sheet").prop("name", "Added")),
         )
         .expect_err("staged limit");
     assert_eq!(error.code(), Code::LimitExceeded);
@@ -338,7 +340,7 @@ fn add_honors_semantic_limits_before_materializing_native_editor() {
 fn created_workbook_can_add_edit_save_and_reopen_the_new_sheet() {
     let created = create(FileFormat::Xlsb).expect("create XLSB workbook");
     let added = created
-        .add("/", NewNode::new("sheet").prop("name", "Added"))
+        .add("/", NewNode::wire("sheet").prop("name", "Added"))
         .expect("add worksheet to created workbook");
     let path = added.path.to_string();
     let edited = added

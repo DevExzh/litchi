@@ -350,7 +350,7 @@ fn capabilities_publish_text_writes_and_structural_gaps() {
     }
     assert!(
         capabilities
-            .element("p")
+            .element_named("p")
             .unwrap()
             .property("text")
             .unwrap()

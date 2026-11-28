@@ -300,13 +300,13 @@ fn links_fields_and_common_styles() {
 fn a_created_deck_takes_run_formatting() {
     let deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
     let deck = deck
-        .add("/", litchi_ops::NewNode::new("slide"))
+        .add("/", litchi_ops::NewNode::wire("slide"))
         .unwrap()
         .file;
     let deck = deck
         .add(
             "/slide[1]",
-            litchi_ops::NewNode::new("shape")
+            litchi_ops::NewNode::wire("shape")
                 .prop("text", "Hello")
                 .prop("width", "8cm")
                 .prop("height", "2cm"),

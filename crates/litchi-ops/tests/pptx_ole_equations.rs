@@ -180,7 +180,7 @@ fn a_mathtype_object_is_added_after_the_slides_equations() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("latex", r"\sqrt{x+1}")
                     .prop("x", "1in")
@@ -231,7 +231,7 @@ fn a_mathtype_object_is_added_after_the_slides_equations() {
         let copy = read
             .add(
                 "/slide[1]",
-                NewNode::new("equation").prop("mtef", prop(&read, path, "mtef").unwrap()),
+                NewNode::wire("equation").prop("mtef", prop(&read, path, "mtef").unwrap()),
             )
             .unwrap();
         assert_eq!(copy.path.to_string(), "/slide[1]/equation[3]");
@@ -339,7 +339,7 @@ fn bad_ole_equation_writes_are_typed_and_leave_the_input_intact() {
         let error = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.3")
                     .prop("latex", "x"),
             )
@@ -349,21 +349,21 @@ fn bad_ole_equation_writes_are_typed_and_leave_the_input_intact() {
         let error = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation").prop("mtef", "not base64!"),
+                NewNode::wire("equation").prop("mtef", "not base64!"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         let error = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("mtef", "AAAA")
                     .prop("latex", "x"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
         assert!(
-            file.add("/slide[1]", NewNode::new("equation").prop("mtef", "AAAA"))
+            file.add("/slide[1]", NewNode::wire("equation").prop("mtef", "AAAA"))
                 .is_err()
         );
         assert!(
@@ -396,7 +396,7 @@ fn ole_equation_writes_need_the_equation_feature() {
         let error = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("progId", "Equation.DSMT4")
                     .prop("latex", "x"),
             )

@@ -211,12 +211,12 @@ mod odp {
     /// count, and the title.
     fn deck() -> File {
         let mut file = create(FileFormat::Odp).unwrap();
-        file = file.add("/", NewNode::new("slide")).unwrap().file;
+        file = file.add("/", NewNode::wire("slide")).unwrap().file;
         for slide in ["/slide[1]", "/slide[2]"] {
             file = file
                 .add(
                     slide,
-                    NewNode::new("shape")
+                    NewNode::wire("shape")
                         .prop("text", "FIELDS")
                         .prop("width", "10cm")
                         .prop("height", "2cm"),

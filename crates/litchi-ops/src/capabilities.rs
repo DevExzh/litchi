@@ -110,6 +110,7 @@
     )
 )]
 
+use crate::vocab::ElementKind;
 use std::fmt;
 
 use litchi_core::FileFormat;
@@ -1232,10 +1233,30 @@ impl Capabilities {
         }
     }
 
-    /// The element whose OfficeCLI type name or alias is `name`, ASCII
-    /// case-insensitively (`cell`, `col`, `ListObject`).
+    /// The element of kind `kind`, when the format has it.
+    ///
+    /// ```
+    /// use litchi_ops::capabilities::Capabilities;
+    /// use litchi_ops::vocab::ElementKind;
+    /// use litchi_core::FileFormat;
+    ///
+    /// let capabilities = Capabilities::of(FileFormat::Docx);
+    /// # if capabilities.elements().next().is_some() {
+    /// let paragraph = capabilities.element(ElementKind::Paragraph).unwrap();
+    /// assert_eq!(paragraph.kind(), ElementKind::Paragraph);
+    /// # }
+    /// assert!(capabilities.element(ElementKind::Slide).is_none());
+    /// ```
     #[must_use]
-    pub fn element(&self, name: &str) -> Option<Element> {
+    pub fn element(&self, kind: ElementKind) -> Option<Element> {
+        self.elements().find(|element| element.kind() == kind)
+    }
+
+    /// The element whose OfficeCLI type name or alias is `name`, ASCII
+    /// case-insensitively (`cell`, `col`, `ListObject`): the wire-layer
+    /// lookup of [`Capabilities::element`].
+    #[must_use]
+    pub fn element_named(&self, name: &str) -> Option<Element> {
         self.elements().find(|element| {
             element.name().eq_ignore_ascii_case(name)
                 || element
@@ -2520,7 +2541,7 @@ macro_rules! check_capabilities {
                     match gap.subject {
                         $crate::node::spec::Subject::Element(name) => {
                             assert!(
-                                same(name, element.name),
+                                same(name, element.name()),
                                 "an element gap names another element"
                             )
                         },
@@ -2536,7 +2557,7 @@ macro_rules! check_capabilities {
                     let mut found = false;
                     let mut e = 0;
                     while e < elements.len() {
-                        if same(elements[e].name, element) {
+                        if same(elements[e].name(), element) {
                             found = true;
                             let mut p = 0;
                             while p < elements[e].props.len() {
@@ -2743,7 +2764,14 @@ impl Element {
         element_data(self.adapter, self.index)
     }
 
-    /// The OfficeCLI type name (`paragraph`, `cell`, `table`).
+    /// The element kind.
+    #[must_use]
+    pub fn kind(&self) -> ElementKind {
+        self.data().kind
+    }
+
+    /// The OfficeCLI type name (`paragraph`, `cell`, `table`): the wire
+    /// spelling of [`Element::kind`].
     #[must_use]
     pub fn name(&self) -> &'static str {
         self.data().name
@@ -2835,10 +2863,13 @@ impl Element {
         }
     }
 
-    /// The property named `key` (exact, as OfficeCLI's keys are on output).
+    /// The property `key`: a typed key ([`keys`](crate::vocab::keys)) or a
+    /// wire name, matched exactly, as OfficeCLI's keys are on output.
     #[must_use]
-    pub fn property(&self, key: &str) -> Option<Property> {
-        self.properties().find(|property| property.name() == key)
+    pub fn property<'k>(&self, key: impl Into<crate::props::Key<'k>>) -> Option<Property> {
+        let key = key.into();
+        self.properties()
+            .find(|property| property.name() == key.as_str())
     }
 
     /// The gap when the format has the element but Litchi cannot read it
@@ -3209,7 +3240,7 @@ impl Element {
     pub fn predicate_aliases(&self) -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
         let element = *self;
         crate::query::compile::key_aliases(self.adapter.family(), self.data().canonical)
-            .filter(move |(_, key)| element.property(key).is_some())
+            .filter(move |(_, key)| element.property(*key).is_some())
     }
 
     /// Whether a selector's keys that are not properties name table header
@@ -3231,6 +3262,7 @@ impl Element {
 /// reads of an element.
 #[derive(Debug, Clone, Copy)]
 struct Data {
+    kind: ElementKind,
     name: &'static str,
     canonical: &'static str,
     aliases: &'static [&'static str],
@@ -3316,7 +3348,8 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
 
         let canonical = crate::path::navigate::ElementKind::name(element.kind);
         Data {
-            name: element.name,
+            kind: element.element,
+            name: element.name(),
             canonical,
             aliases: element.aliases,
             paths: element.paths,

@@ -116,7 +116,7 @@ mod odg {
         let producer = file
             .add(
                 "/page[1]",
-                NewNode::new("shape")
+                NewNode::wire("shape")
                     .prop("x", "1cm")
                     .prop("y", "1cm")
                     .prop("width", "4cm")
@@ -131,13 +131,13 @@ mod odg {
         );
         let fresh = create(FileFormat::Odg)
             .unwrap()
-            .add("/", NewNode::new("page").prop("name", "One"))
+            .add("/", NewNode::wire("page").prop("name", "One"))
             .expect("add page")
             .file;
         let added = fresh
             .add(
                 "/page[1]",
-                NewNode::new("shape")
+                NewNode::wire("shape")
                     .prop("x", "1cm")
                     .prop("y", "1cm")
                     .prop("width", "4cm")
@@ -169,7 +169,7 @@ mod odg {
             Some("0")
         );
         let fresh = fresh
-            .add("/", NewNode::new("page").prop("name", "Two"))
+            .add("/", NewNode::wire("page").prop("name", "Two"))
             .expect("add page")
             .file;
         assert_eq!(
@@ -192,7 +192,7 @@ mod odg {
         let added = file
             .add(
                 "/",
-                NewNode::new("page")
+                NewNode::wire("page")
                     .prop("name", "first")
                     .at(litchi_ops::Placement::Start),
             )
@@ -211,7 +211,7 @@ mod odg {
         let added = file
             .add(
                 "/page[2]",
-                NewNode::new("shape")
+                NewNode::wire("shape")
                     .prop("x", "1cm")
                     .prop("y", "1cm")
                     .prop("width", "2cm")
@@ -282,7 +282,7 @@ mod odg {
     fn drawing_with_shapes(count: usize) -> File {
         let mut file = create(FileFormat::Odg)
             .unwrap()
-            .add("/", NewNode::new("page").prop("name", "One"))
+            .add("/", NewNode::wire("page").prop("name", "One"))
             .unwrap()
             .file;
         file = file
@@ -290,7 +290,7 @@ mod odg {
                 for index in 0..count {
                     tx.add(
                         "/page[1]",
-                        NewNode::new("shape")
+                        NewNode::wire("shape")
                             .prop("x", "1cm")
                             .prop("y", "1cm")
                             .prop("width", "2cm")
@@ -429,7 +429,7 @@ mod odg {
         let file = create(FileFormat::Odg).expect("create");
         assert_eq!(file.format(), Some(FileFormat::Odg));
         let file = file
-            .add("/", NewNode::new("page").prop("name", "First"))
+            .add("/", NewNode::wire("page").prop("name", "First"))
             .expect("add page")
             .file;
         file.save_as(&path).expect("save");
@@ -532,7 +532,7 @@ mod odc {
         let added = file
             .add(
                 "/",
-                NewNode::new("axis")
+                NewNode::wire("axis")
                     .prop("dimension", "x")
                     .prop("name", "primary-x")
                     .prop("categories", "local-table.A2:A5"),
@@ -543,7 +543,7 @@ mod odc {
             .file
             .add(
                 "/",
-                NewNode::new("axis")
+                NewNode::wire("axis")
                     .prop("dimension", "y")
                     .prop("name", "primary-y")
                     .prop("title", "Units"),
@@ -553,7 +553,7 @@ mod odc {
             .file
             .add(
                 "/",
-                NewNode::new("series")
+                NewNode::wire("series")
                     .prop("values", "local-table.B2:B5")
                     .prop("label", "local-table.B1")
                     .prop("axis", "primary-y"),
@@ -604,7 +604,7 @@ mod odc {
             .expect_err("unknown type");
         assert_eq!(error.code(), Code::InvalidValue);
         let error = file
-            .add("/", NewNode::new("series").prop("label", "x"))
+            .add("/", NewNode::wire("series").prop("label", "x"))
             .expect_err("values required");
         assert_ne!(error.code(), Code::InternalError);
     }
@@ -620,7 +620,7 @@ mod odc {
             file = file
                 .add(
                     "/",
-                    NewNode::new("series")
+                    NewNode::wire("series")
                         .prop("values", values)
                         .prop("label", label),
                 )
@@ -631,7 +631,7 @@ mod odc {
             file = file
                 .add(
                     "/",
-                    NewNode::new("axis")
+                    NewNode::wire("axis")
                         .prop("dimension", dimension)
                         .prop("name", name),
                 )
@@ -666,7 +666,7 @@ mod odc {
         // The legend: add, set, remove.
         assert!(file.find("/legend").unwrap().is_none());
         let added = file
-            .add("/", NewNode::new("legend").prop("position", "bottom"))
+            .add("/", NewNode::wire("legend").prop("position", "bottom"))
             .expect("add legend");
         assert_eq!(added.path.to_string(), "/legend");
         let file = reopen(&added.file);
@@ -675,7 +675,7 @@ mod odc {
             Some("bottom")
         );
         let error = file
-            .add("/", NewNode::new("legend"))
+            .add("/", NewNode::wire("legend"))
             .expect_err("one legend");
         assert_eq!(error.code(), Code::InvalidArgument);
         let file = file
@@ -777,7 +777,7 @@ mod odi {
             .expect_err("frames are not removable");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/", litchi_ops::NewNode::new("frame"))
+            .add("/", litchi_ops::NewNode::wire("frame"))
             .expect_err("one frame");
         assert_eq!(error.code(), Code::UnsupportedCapability);
         // The singletons move and swap only onto themselves.
@@ -848,7 +848,7 @@ mod odb {
         let added = file
             .add(
                 "/",
-                NewNode::new("query")
+                NewNode::wire("query")
                     .prop("name", "Recent")
                     .prop("command", "SELECT * FROM \"test\""),
             )
@@ -887,7 +887,7 @@ mod odb {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
+                    NewNode::wire("query")
                         .prop("name", format!("q{index}").as_str())
                         .prop("command", format!("SELECT {index}").as_str()),
                 )
@@ -945,7 +945,7 @@ mod odb {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
+                    NewNode::wire("query")
                         .prop("name", format!("q{index}").as_str())
                         .prop("command", format!("SELECT {index}").as_str()),
                 )
@@ -1036,7 +1036,7 @@ mod formula {
         use litchi_ops::NewNode;
         let file = create(FileFormat::Odf).expect("create");
         let added = file
-            .add("/", NewNode::new("element").prop("tag", "mrow"))
+            .add("/", NewNode::wire("element").prop("tag", "mrow"))
             .expect("add row");
         let row = added.path.to_string();
         let mut file = added.file;
@@ -1044,7 +1044,7 @@ mod formula {
             file = file
                 .add(
                     row.as_str(),
-                    NewNode::new("element")
+                    NewNode::wire("element")
                         .prop("tag", tag)
                         .prop("text", content),
                 )
@@ -1070,7 +1070,7 @@ mod formula {
         let added = file
             .add(
                 row.as_str(),
-                NewNode::new("element")
+                NewNode::wire("element")
                     .prop("tag", "mn")
                     .prop("text", "2")
                     .at(litchi_ops::Placement::Start),
@@ -1081,7 +1081,7 @@ mod formula {
             .file
             .add(
                 row.as_str(),
-                NewNode::new("element")
+                NewNode::wire("element")
                     .prop("tag", "mrow")
                     .prop("text", "x"),
             )

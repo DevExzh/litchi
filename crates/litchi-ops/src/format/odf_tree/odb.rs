@@ -323,16 +323,16 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let parent_node = super::write::parent::<Odb>(file, parent)?;
-    if !node.kind().eq_ignore_ascii_case("query") {
+    if !node.kind_name().eq_ignore_ascii_case("query") {
         return Err(refusal(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` elements to an ODB database is not supported",
-                node.kind()
+                node.kind_name()
             ),
         )
         .with_suggestion(
-            "add a query: NewNode::new(\"query\").prop(\"name\", ..).prop(\"command\", ..)",
+            "add a query: NewNode::wire(\"query\").prop(\"name\", ..).prop(\"command\", ..)",
         ));
     }
     if parent_node.item().type_name() != "database" {

@@ -1346,7 +1346,7 @@ pub(crate) fn add(
 ) -> Result<(Commit, Path<'static>)> {
     file.checked_tree()?;
     let parent_node = super::write::node_at::<Pages>(file, parent)?;
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     if kind == "footnote" {
         return add_footnote(file, package, &parent_node, node, limits);
     }

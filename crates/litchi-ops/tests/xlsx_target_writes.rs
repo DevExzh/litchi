@@ -660,7 +660,7 @@ fn large_repeated_text_range_hits_staged_bytes_before_cloning_a_candidate() {
 #[test]
 fn range_capability_is_advertised_as_a_single_unified_write_surface() {
     let range = Capabilities::of(FileFormat::Xlsx)
-        .element("range")
+        .element(litchi_ops::ElementKind::Range)
         .expect("XLSX range capability");
     assert!(range.operations().set);
     for key in ["value", "formula", "clear"] {

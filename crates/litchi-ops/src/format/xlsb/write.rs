@@ -500,7 +500,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
     file.admit_edit()?;
     let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
-        && let Some((kind, implied)) = super::feature_write::feature_kind(node.kind(), node.props())
+        && let Some((kind, implied)) =
+            super::feature_write::feature_kind(node.kind_name(), node.props())
     {
         return file.add_feature(&parent, kind, implied, &node, limits.max_snapshot_bytes());
     }
@@ -511,10 +512,10 @@ pub(crate) fn add_with_limits<'p, 'n>(
         )
         .with_format(FileFormat::Xlsb));
     }
-    if node.kind().eq_ignore_ascii_case("namedrange") {
+    if node.kind_name().eq_ignore_ascii_case("namedrange") {
         return super::name_write::add_named_range(file, &node, limits);
     }
-    if !node.kind().eq_ignore_ascii_case("sheet") {
+    if !node.kind_name().eq_ignore_ascii_case("sheet") {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the XLSB structural verb supports worksheet sheets and defined names only",

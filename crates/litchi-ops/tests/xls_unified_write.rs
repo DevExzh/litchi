@@ -934,7 +934,9 @@ fn xls_creation_and_write_capability_are_advertised() {
             .verb(litchi_ops::capabilities::Verb::Save)
             .is_supported()
     );
-    let cell = capabilities.element("cell").expect("cell capability");
+    let cell = capabilities
+        .element(litchi_ops::ElementKind::Cell)
+        .expect("cell capability");
     assert!(cell.property("value").expect("value property").set());
     assert!(cell.property("clear").expect("clear property").set());
     assert!(cell.operations().remove);

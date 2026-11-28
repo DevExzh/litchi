@@ -54,7 +54,7 @@ fn edits_keep_the_template_package() {
         .expect("set")
         .remove("/body/p[2]")
         .expect("remove")
-        .add("/body", NewNode::new("heading").prop("text", "Title"))
+        .add("/body", NewNode::wire("heading").prop("text", "Title"))
         .expect("add")
         .file;
     let bytes = file.to_bytes().unwrap();
@@ -90,7 +90,7 @@ fn save_and_create_round_trip() {
     let file = create(FileFormat::Oth).expect("create");
     assert_eq!(file.format(), Some(FileFormat::Oth));
     let file = file
-        .add("/body", NewNode::new("paragraph").prop("text", "Hello"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Hello"))
         .expect("add")
         .file;
     file.save_as(&path).expect("save");

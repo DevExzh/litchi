@@ -726,7 +726,7 @@ pub(crate) const fn element<K: Copy>(
 ) -> crate::node::spec::ElementSpec<K> {
     crate::node::spec::ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,
@@ -966,7 +966,7 @@ mod tests {
             file = file
                 .add(
                     "/",
-                    NewNode::new("query")
+                    NewNode::wire("query")
                         .prop("name", format!("q{index}").as_str())
                         .prop("command", format!("SELECT {index}").as_str()),
                 )

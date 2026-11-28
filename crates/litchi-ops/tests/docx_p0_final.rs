@@ -68,14 +68,14 @@ fn reopen(file: &File, eager: bool) -> File {
 
 fn with_paragraph(text: &str) -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
-    ok(file.add("/body", NewNode::new("paragraph").prop("text", text))).file
+    ok(file.add("/body", NewNode::wire("paragraph").prop("text", text))).file
 }
 
 fn with_table(rows: &str, cols: &str) -> File {
     let file = litchi_ops::create(FileFormat::Docx).unwrap();
     ok(file.add(
         "/body",
-        NewNode::new("table").prop("rows", rows).prop("cols", cols),
+        NewNode::wire("table").prop("rows", rows).prop("cols", cols),
     ))
     .file
 }
@@ -92,7 +92,7 @@ fn hyperlink_tooltip_is_added_set_and_cleared() {
         let file = reopen(&with_paragraph("See "), eager);
         let added = ok(file.add(
             "/body/p[1]",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "https://example.test/")
                 .prop("text", "the report")
                 .prop("tooltip", "Opens the report"),
@@ -142,7 +142,7 @@ fn hyperlink_without_tooltip_has_no_tooltip_attribute() {
     let file = with_paragraph("See ");
     let added = ok(file.add(
         "/body/p[1]",
-        NewNode::new("hyperlink")
+        NewNode::wire("hyperlink")
             .prop("anchor", "Intro")
             .prop("text", "intro"),
     ));
@@ -170,7 +170,7 @@ fn a_cell_is_added_to_a_row_and_the_grid_follows() {
         let file = reopen(&with_table("2", "2"), eager);
         let added = ok(file.add(
             "/body/tbl[1]/tr[1]",
-            NewNode::new("cell")
+            NewNode::wire("cell")
                 .prop("text", "Total")
                 .prop("width", "1440"),
         ));
@@ -192,7 +192,7 @@ fn a_cell_is_added_to_a_row_and_the_grid_follows() {
         // A placement before the first cell, with a percentage width.
         let first = ok(file.add(
             "/body/tbl[1]/tr[2]",
-            NewNode::new("tc")
+            NewNode::wire("tc")
                 .prop("text", "Lead")
                 .prop("width", "25%")
                 .at(litchi_ops::Placement::Start),
@@ -223,14 +223,14 @@ fn cell_text_is_set_and_refused_values_leave_the_input() {
     let error = file
         .add(
             "/body/tbl[1]/tr[1]",
-            NewNode::new("cell").prop("width", "wide"),
+            NewNode::wire("cell").prop("width", "wide"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
     let error = file
         .add(
             "/body/tbl[1]/tr[1]",
-            NewNode::new("cell").prop("valign", "top"),
+            NewNode::wire("cell").prop("valign", "top"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
@@ -253,7 +253,7 @@ fn table_columns_are_added_read_set_and_removed() {
         );
         let added = ok(file.add(
             "/body/tbl[1]",
-            NewNode::new("column")
+            NewNode::wire("column")
                 .prop("width", "2400")
                 .prop("text", "Q1"),
         ));
@@ -272,7 +272,7 @@ fn table_columns_are_added_read_set_and_removed() {
         // Before the first column; the width is the grid's average.
         let first = ok(file.add(
             "/body/tbl[1]",
-            NewNode::new("col").at(litchi_ops::Placement::Start),
+            NewNode::wire("col").at(litchi_ops::Placement::Start),
         ));
         assert_eq!(first.path.to_string(), "/body/tbl[1]/col[1]");
         let file = reopen(&first.file, eager);
@@ -318,7 +318,7 @@ fn the_last_column_and_bad_widths_are_refused() {
     let error = file.get("/body/tbl[1]/col[2]").unwrap_err();
     assert_eq!(error.code(), Code::PathNotFound, "{error}");
     let error = file
-        .add("/body/tbl[1]", NewNode::new("col").prop("width", "0"))
+        .add("/body/tbl[1]", NewNode::wire("col").prop("width", "0"))
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue, "{error}");
 }
@@ -336,7 +336,7 @@ fn comment_replies_resolution_and_anchors() {
         let file = reopen(&with_paragraph("Reviewed text"), eager);
         let root = ok(file.add(
             "/body/p[1]",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("author", "Ada")
                 .prop("text", "Check"),
         ));
@@ -357,7 +357,7 @@ fn comment_replies_resolution_and_anchors() {
 
         let reply = ok(file.add(
             "/body/p[1]",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("author", "Grace")
                 .prop("text", "Fixed")
                 .prop("parentId", root_id.as_str())
@@ -411,10 +411,10 @@ fn comment_replies_resolution_and_anchors() {
 #[test]
 fn comment_anchor_controls_and_refusals() {
     let file = with_paragraph("one ");
-    let file = ok(file.add("/body/p[1]", NewNode::new("run").prop("text", "two"))).file;
+    let file = ok(file.add("/body/p[1]", NewNode::wire("run").prop("text", "two"))).file;
     let ranged = ok(file.add(
         "/body/p[1]",
-        NewNode::new("comment")
+        NewNode::wire("comment")
             .prop("author", "Ada")
             .prop("text", "after one")
             .prop("runStart", "1"),
@@ -428,7 +428,7 @@ fn comment_anchor_controls_and_refusals() {
 
     let point = ok(ranged.file.add(
         "/body/p[1]",
-        NewNode::new("comment")
+        NewNode::wire("comment")
             .prop("author", "Ada")
             .prop("text", "point")
             .prop("range", "false"),
@@ -446,7 +446,7 @@ fn comment_anchor_controls_and_refusals() {
         .file
         .add(
             "/body/p[1]",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("author", "Ada")
                 .prop("parentId", "99"),
         )
@@ -462,7 +462,7 @@ fn a_cell_comment_is_anchored_in_its_cell() {
     let file = ok(file.set("/body/tbl[1]/tr[2]/tc[1]", props! { "text" => "cell" }));
     let added = ok(file.add(
         "/body/tbl[1]/tr[2]/tc[1]/p[1]",
-        NewNode::new("comment")
+        NewNode::wire("comment")
             .prop("author", "Ada")
             .prop("text", "here"),
     ));

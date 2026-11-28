@@ -317,7 +317,7 @@ fn repeated_targets_reads_metadata_and_structure_close_direct_runs() {
         let structural_barrier = source
             .edit(|edit| {
                 edit.set(&shape_path(1), props! { "text" => "before add" })?;
-                let added = edit.add("/", NewNode::new("slide").prop("layout", "Blank"))?;
+                let added = edit.add("/", NewNode::wire("slide").prop("layout", "Blank"))?;
                 assert_eq!(added.to_string(), "/slide[2]");
                 edit.set(&shape_path(2), props! { "text" => "after add" })?;
                 Ok::<_, litchi_ops::Error>(())

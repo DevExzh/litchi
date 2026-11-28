@@ -107,7 +107,7 @@ fn styles_are_read_by_id_and_name_and_written() {
         let added = file
             .add(
                 "/styles",
-                NewNode::new("style")
+                NewNode::wire("style")
                     .prop("id", "Accent")
                     .prop("name", "Accent Text")
                     .prop("type", "character")
@@ -134,7 +134,7 @@ fn styles_are_read_by_id_and_name_and_written() {
             Some("DefaultParagraphFont")
         );
         let error = file
-            .add("/styles", NewNode::new("style").prop("id", "Accent"))
+            .add("/styles", NewNode::wire("style").prop("id", "Accent"))
             .expect_err("a taken identifier");
         assert_eq!(error.code(), Code::DuplicateName);
 
@@ -204,7 +204,7 @@ fn numbering_definitions_instances_and_levels_round_trip() {
         let added = file
             .add(
                 "/numbering",
-                NewNode::new("abstractNum")
+                NewNode::wire("abstractNum")
                     .prop("id", 77)
                     .prop("format", "bullet")
                     .prop("name", "Dots"),
@@ -225,7 +225,7 @@ fn numbering_definitions_instances_and_levels_round_trip() {
         let added = file
             .add(
                 "/numbering",
-                NewNode::new("num").prop("abstractNumId", id.parse::<i64>().unwrap()),
+                NewNode::wire("num").prop("abstractNumId", id.parse::<i64>().unwrap()),
             )
             .unwrap_or_else(|error| panic!("num add: {error}"));
         let num = added.path.to_string();
@@ -258,7 +258,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
     let added = file
         .add(
             "/numbering",
-            NewNode::new("abstractNum")
+            NewNode::wire("abstractNum")
                 .prop("id", 100)
                 .prop("type", "hybridMultilevel")
                 .prop("level0.format", "decimal")
@@ -302,7 +302,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
     let bare = file
         .add(
             "/numbering",
-            NewNode::new("abstractNum")
+            NewNode::wire("abstractNum")
                 .prop("format", "upperRoman")
                 .prop("level0.format", "decimal")
                 .prop("level1.start", 3),
@@ -322,7 +322,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .file
         .add(
             "/numbering",
-            NewNode::new("num")
+            NewNode::wire("num")
                 .prop("level0.format", "upperRoman")
                 .prop("level0.text", "%1.")
                 .prop("level0.bold", true)
@@ -352,7 +352,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .file
         .add(
             "/numbering",
-            NewNode::new("num")
+            NewNode::wire("num")
                 .prop("abstractNumId", 100)
                 .prop("level0.format", "decimal"),
         )
@@ -362,7 +362,7 @@ fn level_keys_build_definitions_and_instances_in_one_call() {
         .file
         .add(
             "/numbering",
-            NewNode::new("abstractNum").prop("level9.format", "decimal"),
+            NewNode::wire("abstractNum").prop("level9.format", "decimal"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
@@ -402,7 +402,7 @@ fn headers_and_footers_are_read_written_added_and_removed() {
         assert_eq!(paths(&file, "p").len(), main);
 
         let error = file
-            .add("/", NewNode::new("header").prop("text", "Twice"))
+            .add("/", NewNode::wire("header").prop("text", "Twice"))
             .expect_err("the section has a default header");
         assert_eq!(error.code(), Code::DuplicateName);
 
@@ -413,7 +413,7 @@ fn headers_and_footers_are_read_written_added_and_removed() {
         let added = removed
             .add(
                 "/",
-                NewNode::new("header")
+                NewNode::wire("header")
                     .prop("text", "Fresh")
                     .prop("type", "default")
                     .prop("field", "page"),
@@ -443,7 +443,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("footnote").prop("text", "Added note"),
+                NewNode::wire("footnote").prop("text", "Added note"),
             )
             .unwrap_or_else(|error| panic!("footnote add: {error}"));
         let path = added.path.to_string();
@@ -462,7 +462,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         let added = file
             .add(
                 "/body/p[1]/r[1]",
-                NewNode::new("endnote").prop("text", "End"),
+                NewNode::wire("endnote").prop("text", "End"),
             )
             .unwrap_or_else(|error| panic!("endnote add: {error}"));
         let endnote = added.path.to_string();
@@ -470,7 +470,7 @@ fn footnotes_and_endnotes_are_read_added_written_and_removed() {
         let file = added.into_file();
         assert_eq!(text(&file, &endnote), "End");
         let error = file
-            .add("/body/p[1]", NewNode::new("footnote"))
+            .add("/body/p[1]", NewNode::wire("footnote"))
             .expect_err("a note needs its text");
         assert_eq!(error.code(), Code::MissingProperty);
     }
@@ -498,19 +498,19 @@ fn story_paragraphs_and_runs_are_read_and_written() {
     // and `/endnote[N]/p[M]` with the body paragraph machinery.
     let base = litchi_ops::create(litchi_core::FileFormat::Docx)
         .unwrap()
-        .add("/body", NewNode::new("paragraph").prop("text", "Body"))
+        .add("/body", NewNode::wire("paragraph").prop("text", "Body"))
         .unwrap()
         .file
-        .add("/", NewNode::new("header").prop("text", "Top"))
+        .add("/", NewNode::wire("header").prop("text", "Top"))
         .unwrap()
         .file
-        .add("/", NewNode::new("footer").prop("text", "Bottom"))
+        .add("/", NewNode::wire("footer").prop("text", "Bottom"))
         .unwrap()
         .file;
     let added = base
         .add(
             "/body/p[1]",
-            NewNode::new("footnote").prop("text", "Note text"),
+            NewNode::wire("footnote").prop("text", "Note text"),
         )
         .unwrap();
     let note = added.path.to_string();
@@ -552,20 +552,23 @@ fn story_paragraphs_and_runs_are_read_and_written() {
         let added = set
             .add(
                 "/header[1]",
-                NewNode::new("paragraph").prop("text", "Second"),
+                NewNode::wire("paragraph").prop("text", "Second"),
             )
             .unwrap_or_else(|error| panic!("header paragraph add: {error}"));
         assert_eq!(added.path.to_string(), "/header[1]/p[2]");
         let added = added
             .file
-            .add("/header[1]/p[2]", NewNode::new("run").prop("text", " line"))
+            .add(
+                "/header[1]/p[2]",
+                NewNode::wire("run").prop("text", " line"),
+            )
             .unwrap_or_else(|error| panic!("header run add: {error}"));
         assert_eq!(added.path.to_string(), "/header[1]/p[2]/r[2]");
         let added = added
             .file
             .add(
                 note.as_str(),
-                NewNode::new("paragraph").prop("text", "More"),
+                NewNode::wire("paragraph").prop("text", "More"),
             )
             .unwrap_or_else(|error| panic!("note paragraph add: {error}"));
         let file = reopen(&added.file, eager);

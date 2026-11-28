@@ -523,7 +523,7 @@ const fn with_props(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,
@@ -537,7 +537,7 @@ const fn with_props(
 const fn with_gap(element: &'static ElementSpec<Kind>, gap: &'static GapSpec) -> ElementSpec<Kind> {
     ElementSpec {
         kind: element.kind,
-        name: element.name,
+        element: crate::vocab::kind_of(element.name()),
         aliases: element.aliases,
         parents: element.parents,
         children: element.children,

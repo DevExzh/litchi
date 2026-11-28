@@ -175,7 +175,7 @@ fn paragraphs_and_runs_are_added_inside_cells_and_controls() {
         let added = file
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]",
-                NewNode::new("paragraph").prop("text", "second line"),
+                NewNode::wire("paragraph").prop("text", "second line"),
             )
             .unwrap_or_else(|e| panic!("cell paragraph add: {e}"));
         assert_eq!(added.path.to_string(), "/body/tbl[1]/tr[1]/tc[1]/p[2]");
@@ -184,7 +184,7 @@ fn paragraphs_and_runs_are_added_inside_cells_and_controls() {
         let added = file
             .add(
                 "/body/sdt[1]",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "first")
                     .at(Placement::Start),
             )
@@ -194,7 +194,7 @@ fn paragraphs_and_runs_are_added_inside_cells_and_controls() {
         let added = file
             .add(
                 "/body/tbl[1]/tr[2]/tc[2]/p[1]",
-                NewNode::new("run")
+                NewNode::wire("run")
                     .prop("text", "pre")
                     .prop("bold", true)
                     .at(Placement::Start),
@@ -205,7 +205,7 @@ fn paragraphs_and_runs_are_added_inside_cells_and_controls() {
         assert_eq!(text(&file, "/body/tbl[1]/tr[2]/tc[2]/p[1]"), "preB2");
         // A run after the hyperlink in a body paragraph.
         let added = file
-            .add("/body/p[1]", NewNode::new("run").prop("text", " tail"))
+            .add("/body/p[1]", NewNode::wire("run").prop("text", " tail"))
             .expect("run after hyperlink");
         assert_eq!(added.path.to_string(), "/body/p[1]/r[3]");
         let reopened = reopen(&added.into_file(), eager);
@@ -221,7 +221,7 @@ fn tables_and_rows_are_added_removed_and_moved() {
         let added = file
             .add(
                 "/body",
-                NewNode::new("table")
+                NewNode::wire("table")
                     .prop("rows", 2)
                     .prop("cols", 3)
                     .prop("data", "a,b,c;d,e,f")
@@ -234,7 +234,7 @@ fn tables_and_rows_are_added_removed_and_moved() {
         assert_eq!(text(&file, "/body/tbl[2]/tr[1]/tc[1]"), "A1");
 
         let added = file
-            .add("/body/tbl[2]", NewNode::new("row").at(Placement::Start))
+            .add("/body/tbl[2]", NewNode::wire("row").at(Placement::Start))
             .expect("row add");
         assert_eq!(added.path.to_string(), "/body/tbl[2]/tr[1]");
         let file = added.into_file();
@@ -283,7 +283,7 @@ fn nested_removals_refuse_the_last_paragraph_of_a_cell() {
     let file = file
         .add(
             "/body/tbl[1]/tr[1]/tc[1]",
-            NewNode::new("paragraph").prop("text", "x"),
+            NewNode::wire("paragraph").prop("text", "x"),
         )
         .expect("second paragraph")
         .into_file()
@@ -298,7 +298,7 @@ fn nested_positions_honor_explicit_placement() {
     let added = file
         .add(
             "/body/tbl[1]/tr[1]/tc[1]",
-            NewNode::new("paragraph")
+            NewNode::wire("paragraph")
                 .prop("text", "zero")
                 .at(Placement::Position(Position::new(0))),
         )
@@ -325,7 +325,7 @@ fn hyperlinks_are_added_and_retargeted_on_both_owners() {
         let added = file
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]/p[1]",
-                NewNode::new("hyperlink")
+                NewNode::wire("hyperlink")
                     .prop("url", "https://example.test/new?x=1&y=2")
                     .prop("text", " more"),
             )
@@ -347,7 +347,7 @@ fn hyperlinks_are_added_and_retargeted_on_both_owners() {
         let file = file
             .add(
                 "/body/p[1]",
-                NewNode::new("link")
+                NewNode::wire("link")
                     .prop("anchor", "Top")
                     .prop("text", "top")
                     .prop("bold", true)
@@ -384,7 +384,7 @@ fn hyperlinks_are_added_and_retargeted_on_both_owners() {
         let error = reopened
             .add(
                 "/body/p[1]",
-                NewNode::new("hyperlink").prop("text", "nowhere"),
+                NewNode::wire("hyperlink").prop("text", "nowhere"),
             )
             .expect_err("a hyperlink needs a target");
         assert_eq!(error.code(), Code::MissingProperty);
@@ -399,7 +399,7 @@ fn comments_are_added_read_and_removed_on_both_owners() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Ada")
                     .prop("initials", "AL")
                     .prop("date", "2026-10-13T00:00:00Z")
@@ -432,7 +432,7 @@ fn comments_are_added_read_and_removed_on_both_owners() {
         let added = file
             .add(
                 "/body/tbl[1]/tr[2]/tc[1]/p[1]/r[1]",
-                NewNode::new("comment")
+                NewNode::wire("comment")
                     .prop("author", "Bo")
                     .prop("text", "Cell note"),
             )
@@ -460,7 +460,7 @@ fn comments_are_added_read_and_removed_on_both_owners() {
 
         // An author is required.
         let error = removed
-            .add("/body/p[1]", NewNode::new("comment").prop("text", "anon"))
+            .add("/body/p[1]", NewNode::wire("comment").prop("text", "anon"))
             .expect_err("a comment needs an author");
         assert_eq!(error.code(), Code::MissingProperty);
     }
@@ -483,7 +483,7 @@ fn pictures_are_added_and_read_on_both_owners() {
         let added = file
             .add(
                 "/body/p[1]",
-                NewNode::new("picture")
+                NewNode::wire("picture")
                     .prop("src", PNG_URI)
                     .prop("alt", "Logo")
                     .at(Placement::Start),
@@ -498,7 +498,7 @@ fn pictures_are_added_and_read_on_both_owners() {
         assert_eq!(text(&file, "/body/p[1]"), "Lead link");
         // A second picture at the end of the paragraph follows the first.
         let added = file
-            .add("/body/p[1]", NewNode::new("img").prop("src", PNG_URI))
+            .add("/body/p[1]", NewNode::wire("img").prop("src", PNG_URI))
             .unwrap_or_else(|error| panic!("second picture add: {error}"));
         assert_eq!(added.path.to_string(), "/body/p[1]/picture[2]");
         let file = added.into_file();
@@ -511,7 +511,7 @@ fn pictures_are_added_and_read_on_both_owners() {
         let added = file
             .add(
                 "/body/tbl[1]/tr[1]/tc[1]/p[1]",
-                NewNode::new("image")
+                NewNode::wire("image")
                     .prop("src", file_source.to_str().unwrap())
                     .prop("width", "2in")
                     .prop("name", "Cell logo"),
@@ -542,13 +542,16 @@ fn pictures_are_added_and_read_on_both_owners() {
         );
 
         let error = reopened
-            .add("/body/p[1]", NewNode::new("picture").prop("alt", "nothing"))
+            .add(
+                "/body/p[1]",
+                NewNode::wire("picture").prop("alt", "nothing"),
+            )
             .expect_err("a picture needs a source");
         assert_eq!(error.code(), Code::MissingProperty);
         let error = reopened
             .add(
                 "/body/p[1]",
-                NewNode::new("picture").prop("src", "data:text/plain;base64,aGVsbG8gd29ybGQ="),
+                NewNode::wire("picture").prop("src", "data:text/plain;base64,aGVsbG8gd29ybGQ="),
             )
             .expect_err("a picture needs an image");
         assert_eq!(error.code(), Code::InvalidValue);

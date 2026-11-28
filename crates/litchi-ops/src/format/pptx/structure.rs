@@ -67,7 +67,7 @@ impl Pptx {
         // addable kind under the wrong parent is `unsupported_type`.
         if !ADDABLE
             .iter()
-            .any(|kind| node.kind().eq_ignore_ascii_case(kind))
+            .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
         {
             return Err(error(
                 Code::UnsupportedElement,
@@ -79,70 +79,79 @@ impl Pptx {
         }
         if ["picture", "image", "img"]
             .iter()
-            .any(|kind| node.kind().eq_ignore_ascii_case(kind))
+            .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
         {
             return self.add_picture(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("chart") {
+        if node.kind_name().eq_ignore_ascii_case("chart") {
             return self.add_chart(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("equation") || node.kind().eq_ignore_ascii_case("math")
+        if node.kind_name().eq_ignore_ascii_case("equation")
+            || node.kind_name().eq_ignore_ascii_case("math")
         {
             return self.add_equation(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("smartart") {
+        if node.kind_name().eq_ignore_ascii_case("smartart") {
             return self.add_smartart(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("node") {
+        if node.kind_name().eq_ignore_ascii_case("node") {
             return self.add_smartart_node(parent, node, limits);
         }
         if ["video", "audio", "media"]
             .iter()
-            .any(|kind| node.kind().eq_ignore_ascii_case(kind))
+            .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
         {
             return self.add_media(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("hyperlink")
-            || node.kind().eq_ignore_ascii_case("hlink")
+        if node.kind_name().eq_ignore_ascii_case("hyperlink")
+            || node.kind_name().eq_ignore_ascii_case("hlink")
         {
             return self.add_hyperlink(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("col") || node.kind().eq_ignore_ascii_case("column") {
+        if node.kind_name().eq_ignore_ascii_case("col")
+            || node.kind_name().eq_ignore_ascii_case("column")
+        {
             return self.add_column(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("comment") {
+        if node.kind_name().eq_ignore_ascii_case("comment") {
             return self.add_comment(parent, node, limits);
         }
         if MODERN_KINDS
             .iter()
-            .any(|kind| node.kind().eq_ignore_ascii_case(kind))
+            .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
         {
             return self.add_modern_comment(parent, node, limits);
         }
         // Placeholders and speaker notes.
-        if node.kind().eq_ignore_ascii_case("placeholder") || node.kind().eq_ignore_ascii_case("ph")
+        if node.kind_name().eq_ignore_ascii_case("placeholder")
+            || node.kind_name().eq_ignore_ascii_case("ph")
         {
             return self.add_placeholder(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("notes") {
+        if node.kind_name().eq_ignore_ascii_case("notes") {
             return self.add_notes(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("tr") || node.kind().eq_ignore_ascii_case("row") {
+        if node.kind_name().eq_ignore_ascii_case("tr")
+            || node.kind_name().eq_ignore_ascii_case("row")
+        {
             return self.add_row(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("table") {
+        if node.kind_name().eq_ignore_ascii_case("table") {
             return self.add_table(parent, node, limits);
         }
         if ["paragraph", "p", "para"]
             .iter()
-            .any(|kind| node.kind().eq_ignore_ascii_case(kind))
+            .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
         {
             return self.add_paragraph(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("run") || node.kind().eq_ignore_ascii_case("r") {
+        if node.kind_name().eq_ignore_ascii_case("run")
+            || node.kind_name().eq_ignore_ascii_case("r")
+        {
             return self.add_run(parent, node, limits);
         }
-        if node.kind().eq_ignore_ascii_case("shape") || node.kind().eq_ignore_ascii_case("textbox")
+        if node.kind_name().eq_ignore_ascii_case("shape")
+            || node.kind_name().eq_ignore_ascii_case("textbox")
         {
             // `add_text_box` constructs its bounded native edit on every
             // success path, which performs strict admission once.
@@ -159,7 +168,7 @@ impl Pptx {
                 "slides require the presentation root as parent",
             ));
         }
-        debug_assert!(node.kind().eq_ignore_ascii_case("slide"));
+        debug_assert!(node.kind_name().eq_ignore_ascii_case("slide"));
         let mut layout = None;
         let mut name = None;
         let mut hidden = None;

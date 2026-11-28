@@ -90,7 +90,7 @@ fn comments_report_their_anchor() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("comment")
+            NewNode::wire("comment")
                 .prop("ref", "A2")
                 .prop("text", "Check"),
         )
@@ -107,7 +107,7 @@ fn hyperlinks_as_elements() {
     let added = workbook()
         .add(
             "/Sheet1/B4",
-            NewNode::new("hyperlink")
+            NewNode::wire("hyperlink")
                 .prop("url", "https://example.com/")
                 .prop("tooltip", "Open"),
         )
@@ -134,7 +134,7 @@ fn hyperlinks_as_elements() {
         let internal = file
             .add(
                 "/Sheet1",
-                NewNode::new("hyperlink")
+                NewNode::wire("hyperlink")
                     .prop("ref", "A3")
                     .prop("location", "Sheet1!C9"),
             )
@@ -179,7 +179,7 @@ fn hyperlinks_as_elements() {
         let error = removed
             .add(
                 "/Sheet1",
-                NewNode::new("hyperlink")
+                NewNode::wire("hyperlink")
                     .prop("ref", "A1:B2")
                     .prop("url", "https://example.com/"),
             )
@@ -194,7 +194,7 @@ fn pictures_and_shapes() {
     let file = workbook()
         .add(
             "/Sheet1",
-            NewNode::new("picture")
+            NewNode::wire("picture")
                 .prop("src", PNG)
                 .prop("alt", "Logo")
                 .prop("title", "Brand")
@@ -209,7 +209,7 @@ fn pictures_and_shapes() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("shape")
+            NewNode::wire("shape")
                 .prop("geometry", "ellipse")
                 .prop("text", "Hello")
                 .prop("fill", "#FF0000")
@@ -301,7 +301,7 @@ fn conditional_formats_of_every_kind() {
     let added = file
         .add(
             "/sheet1/A1:A10",
-            NewNode::new("cf")
+            NewNode::wire("cf")
                 .prop("type", "cellIs")
                 .prop("operator", "greaterThan")
                 .prop("value", "B1")
@@ -327,7 +327,7 @@ fn conditional_formats_of_every_kind() {
         ("dataBar", vec![("color", "#00FF00"), ("minLength", "10")]),
         ("iconSet", vec![("iconset", "3Arrows")]),
     ] {
-        let mut node = NewNode::new("cf").prop("type", kind).prop("ref", "C1:C5");
+        let mut node = NewNode::wire("cf").prop("type", kind).prop("ref", "C1:C5");
         for (key, value) in extra {
             node = node.prop(key, value);
         }
@@ -431,7 +431,7 @@ fn validations_bind_cells() {
     let added = workbook()
         .add(
             "/Sheet1/B2:C4",
-            NewNode::new("dataValidation")
+            NewNode::wire("dataValidation")
                 .prop("type", "whole")
                 .prop("operator", "between")
                 .prop("formula1", "1")
@@ -445,7 +445,7 @@ fn validations_bind_cells() {
         .file
         .add(
             "/Sheet1",
-            NewNode::new("dataValidation")
+            NewNode::wire("dataValidation")
                 .prop("ref", "A1:A3")
                 .prop("type", "list")
                 .prop("formula1", "\"a,b,c\""),
@@ -501,7 +501,7 @@ fn validations_bind_cells() {
         let error = edited
             .add(
                 "/Sheet1/A2",
-                NewNode::new("dataValidation")
+                NewNode::wire("dataValidation")
                     .prop("type", "decimal")
                     .prop("operator", "lessThan")
                     .prop("formula1", "3"),
@@ -525,16 +525,16 @@ fn auto_filter_and_page_breaks() {
     let added = file
         .add(
             "/Sheet1",
-            NewNode::new("autofilter").prop("range", "A1:C20"),
+            NewNode::wire("autofilter").prop("range", "A1:C20"),
         )
         .must();
     assert_eq!(added.path.to_string(), "/sheet[1]/autofilter");
     let file = added
         .file
-        .add("/Sheet1", NewNode::new("rowbreak").prop("row", 2))
+        .add("/Sheet1", NewNode::wire("rowbreak").prop("row", 2))
         .must()
         .file
-        .add("/Sheet1", NewNode::new("colbreak").prop("col", "B"))
+        .add("/Sheet1", NewNode::wire("colbreak").prop("col", "B"))
         .must()
         .file;
     for eager in [false, true] {
@@ -589,12 +589,15 @@ fn auto_filter_and_page_breaks() {
 #[test]
 fn queries_list_features() {
     let file = workbook()
-        .add("/Sheet1", NewNode::new("autofilter").prop("range", "A1:A3"))
+        .add(
+            "/Sheet1",
+            NewNode::wire("autofilter").prop("range", "A1:A3"),
+        )
         .must()
         .file
         .add(
             "/Sheet1/A1:A3",
-            NewNode::new("databar").prop("color", "#FF0000"),
+            NewNode::wire("databar").prop("color", "#FF0000"),
         )
         .must()
         .file;

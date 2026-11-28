@@ -74,6 +74,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The unified element kind of this kind.
+    #[must_use]
+    pub fn element_kind(self) -> crate::vocab::ElementKind {
+        SPEC.elements[self as usize].element
+    }
     /// The OfficeCLI type name.
     #[must_use]
     pub const fn type_name(self) -> &'static str {
@@ -188,7 +193,7 @@ impl ElementKind for Kind {
 
 const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Document,
-    name: "document",
+    element: crate::vocab::kind_of("document"),
     aliases: &["document"],
     parents: &[],
     children: &[
@@ -213,7 +218,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
 
 const BODY: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Body,
-    name: "body",
+    element: crate::vocab::kind_of("body"),
     aliases: &["body"],
     parents: &[Kind::Document],
     children: &[Kind::Paragraph, Kind::Table, Kind::TextBox, Kind::Shape],
@@ -854,7 +859,7 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
 
 const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
-    name: "paragraph",
+    element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
     parents: &[Kind::Body, Kind::Header, Kind::Footer],
     children: &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Tab],
@@ -866,7 +871,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
 
 const RUN: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Run,
-    name: "run",
+    element: crate::vocab::kind_of("run"),
     aliases: &["r", "run"],
     parents: &[Kind::Paragraph],
     children: &[],
@@ -887,7 +892,7 @@ const fn element(
 ) -> ElementSpec<Kind> {
     ElementSpec {
         kind,
-        name,
+        element: crate::vocab::kind_of(name),
         aliases,
         parents,
         children,

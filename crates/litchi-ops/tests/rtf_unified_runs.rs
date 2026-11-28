@@ -42,7 +42,7 @@ fn borrowed_run_paths_children_and_positions_match_native_paragraph_axes() {
         for (r, run) in expected.iter().enumerate() {
             let path = format!("/body/p[{}]/r[{}]", p + 1, r + 1);
             let node = file.get(path.as_str()).unwrap();
-            assert_eq!(node.kind(), "run");
+            assert_eq!(node.kind(), litchi_ops::ElementKind::Run);
             assert_eq!(node.path().to_string(), path);
             assert_eq!(
                 node.as_rtf().unwrap().paragraph_position(),
@@ -157,7 +157,7 @@ fn compiled_run_queries_are_reusable_and_bound_to_current_immutable_owner() {
 fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
     let file = open_bytes(br"{\rtf1\ansi First\par Second}").unwrap();
     let before = file.to_bytes().unwrap();
-    let run = file.capabilities().element("r").unwrap();
+    let run = file.capabilities().element_named("r").unwrap();
     assert!(run.gap().is_none());
     let ops = run.operations();
     assert!(ops.get && ops.query);
@@ -197,7 +197,7 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
     assert!(file.move_to("/body/p[1]/r[1]", Placement::End).is_err());
     assert!(file.swap("/body/p[1]/r[1]", "/body/p[2]").is_err());
     let added = file
-        .add("/body/p[1]", NewNode::new("r").prop("text", "added"))
+        .add("/body/p[1]", NewNode::wire("r").prop("text", "added"))
         .unwrap();
     assert_eq!(
         added

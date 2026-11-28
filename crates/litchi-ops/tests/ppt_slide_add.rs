@@ -58,18 +58,18 @@ fn blank_slides_add_at_every_placement() {
         let before = source.to_bytes().expect("source bytes");
         let titles = previews(&source);
         let cases: [(NewNode<'_>, usize); 5] = [
-            (NewNode::new("slide"), titles.len()),
-            (NewNode::new("slide").at(Placement::Start), 0),
+            (NewNode::wire("slide"), titles.len()),
+            (NewNode::wire("slide").at(Placement::Start), 0),
             (
-                NewNode::new("slide").at(Placement::Position(litchi_core::Position::new(1))),
+                NewNode::wire("slide").at(Placement::Position(litchi_core::Position::new(1))),
                 1,
             ),
             (
-                NewNode::new("slide").at(Placement::after("/slide[1]").unwrap()),
+                NewNode::wire("slide").at(Placement::after("/slide[1]").unwrap()),
                 1,
             ),
             (
-                NewNode::new("slide")
+                NewNode::wire("slide")
                     .prop("layout", "blank")
                     .at(Placement::before("/slide[2]").unwrap()),
                 1,
@@ -100,7 +100,7 @@ fn slide_add_composes_in_edits_and_batches_with_exact_history() {
                 "/slide[1]/shape[1]",
                 litchi_ops::props! { "text" => "Retitled" },
             )?;
-            let path = edit.add("/", NewNode::new("slide").at(Placement::Start))?;
+            let path = edit.add("/", NewNode::wire("slide").at(Placement::Start))?;
             assert_eq!(path.to_string(), "/slide[1]");
             edit.move_to("/slide[1]", Placement::End)
         })
@@ -140,24 +140,24 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
             .code()
     };
     assert_eq!(
-        refusal(NewNode::new("shape"), "/"),
+        refusal(NewNode::wire("shape"), "/"),
         Code::UnsupportedElement
     );
     assert_eq!(
-        refusal(NewNode::new("slide"), "/slide[1]"),
+        refusal(NewNode::wire("slide"), "/slide[1]"),
         Code::UnsupportedType
     );
     assert_eq!(
-        refusal(NewNode::new("slide").prop("layout", "title"), "/"),
+        refusal(NewNode::wire("slide").prop("layout", "title"), "/"),
         Code::UnsupportedCapability
     );
     assert_eq!(
-        refusal(NewNode::new("slide").prop("name", "x"), "/"),
+        refusal(NewNode::wire("slide").prop("name", "x"), "/"),
         Code::UnsupportedProperty
     );
     assert_eq!(
         refusal(
-            NewNode::new("slide").at(Placement::Position(litchi_core::Position::new(9))),
+            NewNode::wire("slide").at(Placement::Position(litchi_core::Position::new(9))),
             "/"
         ),
         Code::OutOfRange
@@ -169,7 +169,7 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
             .expect("released PPT");
     assert_eq!(
         released
-            .add("/", NewNode::new("slide"))
+            .add("/", NewNode::wire("slide"))
             .map(|_| ())
             .expect_err("released source")
             .code(),
@@ -196,7 +196,7 @@ fn invalid_protected_and_released_insertions_are_typed_refusals() {
     let signed = litchi_ops::open_bytes(signed.into_inner()).unwrap();
     assert_eq!(
         signed
-            .add("/", NewNode::new("slide"))
+            .add("/", NewNode::wire("slide"))
             .map(|_| ())
             .expect_err("signed source")
             .code(),
@@ -209,7 +209,7 @@ fn created_presentations_accept_slides() {
     let created = litchi_ops::create(litchi_core::FileFormat::Ppt).expect("create PPT");
     let count = previews(&created).len();
     let added = created
-        .add("/", NewNode::new("slide"))
+        .add("/", NewNode::wire("slide"))
         .expect("blank slide");
     assert_eq!(previews(&added.file).len(), count + 1);
     let reopened = eager(&added.file.to_bytes().unwrap());

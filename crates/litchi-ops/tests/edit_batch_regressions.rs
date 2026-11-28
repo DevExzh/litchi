@@ -62,12 +62,12 @@ mod docx {
     fn chart_sets_run_in_edit_closures() {
         let file = create(FileFormat::Docx)
             .unwrap()
-            .add("/body", NewNode::new("paragraph").prop("text", "Lead"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "Lead"))
             .unwrap()
             .file
             .add(
                 "/body/p[1]",
-                NewNode::new("chart")
+                NewNode::wire("chart")
                     .prop("chartType", "column")
                     .prop("data", "A:1,2;B:3,4"),
             )
@@ -121,9 +121,25 @@ mod rtf {
     #[test]
     fn the_body_is_not_reported_addable() {
         let caps = Capabilities::of(FileFormat::Rtf);
-        assert!(!caps.element("body").unwrap().operations().add);
-        assert!(caps.element("paragraph").unwrap().operations().add);
-        assert!(caps.element("run").unwrap().operations().add);
+        assert!(
+            !caps
+                .element(litchi_ops::ElementKind::Body)
+                .unwrap()
+                .operations()
+                .add
+        );
+        assert!(
+            caps.element(litchi_ops::ElementKind::Paragraph)
+                .unwrap()
+                .operations()
+                .add
+        );
+        assert!(
+            caps.element(litchi_ops::ElementKind::Run)
+                .unwrap()
+                .operations()
+                .add
+        );
     }
 }
 

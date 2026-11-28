@@ -393,7 +393,7 @@ mod tests {
     fn fixture() -> (Docx, Vec<Item>) {
         let file = crate::create(litchi_core::FileFormat::Docx)
             .unwrap()
-            .add("/body", NewNode::new("paragraph").prop("text", "one"))
+            .add("/body", NewNode::wire("paragraph").prop("text", "one"))
             .unwrap()
             .file;
         let File::Docx(base) = file else {

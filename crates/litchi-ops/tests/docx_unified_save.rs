@@ -248,7 +248,7 @@ fn set_and_structural_edits_publish_from_both_owners_without_mutating_clones() {
         let added = edited
             .add(
                 "/body",
-                NewNode::new("paragraph")
+                NewNode::wire("paragraph")
                     .prop("text", "Added")
                     .at(Placement::End),
             )

@@ -482,7 +482,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
         file.get(parent).map_or(0, |node| {
             node.children()
                 .filter_map(Result::ok)
-                .filter(|child| child.kind() == kind)
+                .filter(|child| child.kind().as_str() == kind)
                 .count()
         })
     };
@@ -497,7 +497,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "row add+remove",
                 &["/sheet[1]/row[1]"],
                 Box::new(|file: &File| {
-                    file.add("/sheet[1]", NewNode::new("row").at(Placement::Start))
+                    file.add("/sheet[1]", NewNode::wire("row").at(Placement::Start))
                         .map(|added| added.file)
                 }),
                 Box::new(|file: &File| file.remove("/sheet[1]/row[1]")),
@@ -541,13 +541,13 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                     let marked = file
                         .add(
                             "/body/p[1]",
-                            NewNode::new("bookmark").prop("name", "LitchiProbe"),
+                            NewNode::wire("bookmark").prop("name", "LitchiProbe"),
                         )?
                         .file;
                     marked
                         .add(
                             "/body/p[1]",
-                            NewNode::new("hyperlink")
+                            NewNode::wire("hyperlink")
                                 .prop("url", "http://example.com/")
                                 .prop("text", "probe"),
                         )
@@ -570,15 +570,17 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "picture+comment add+set+remove",
                 &["/body/p[1]"],
                 Box::new(|file: &File| {
-                    let pictured =
-                        file.add("/body/p[1]", NewNode::new("picture").prop("src", PROBE_PNG))?;
+                    let pictured = file.add(
+                        "/body/p[1]",
+                        NewNode::wire("picture").prop("src", PROBE_PNG),
+                    )?;
                     let sized = pictured.file.set(
                         pictured.path.to_string().as_str(),
                         Props::new().with("width", "1in"),
                     )?;
                     let commented = sized.add(
                         "/body/p[1]",
-                        NewNode::new("comment")
+                        NewNode::wire("comment")
                             .prop("author", "Litchi")
                             .prop("text", "Structural probe"),
                     )?;
@@ -609,7 +611,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "tab add+remove",
                 &["/body/p[1]"],
                 Box::new(|file: &File| {
-                    file.add("/body/p[1]", NewNode::new("tab").prop("pos", 7777))
+                    file.add("/body/p[1]", NewNode::wire("tab").prop("pos", 7777))
                         .map(|added| added.file)
                 }),
                 Box::new(|file: &File| {
@@ -634,8 +636,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 "linebreak add+remove",
                 &["/slide[1]/shape[1]/paragraph[1]", "/slide[1]/shape[1]"],
                 Box::new(|file: &File| {
-                    file.add("/slide[1]/shape[1]/paragraph[1]", NewNode::new("linebreak"))
-                        .map(|added| added.file)
+                    file.add(
+                        "/slide[1]/shape[1]/paragraph[1]",
+                        NewNode::wire("linebreak"),
+                    )
+                    .map(|added| added.file)
                 }),
                 Box::new(|file: &File| {
                     let breaks = file
@@ -655,7 +660,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
             Box::new(|file: &File| {
                 file.add(
                     "/body",
-                    NewNode::new("p")
+                    NewNode::wire("p")
                         .prop("text", "Structural probe")
                         .at(Placement::Start),
                 )
@@ -673,13 +678,13 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 let copied = file
                     .add(
                         "/",
-                        NewNode::new("slide")
+                        NewNode::wire("slide")
                             .prop("from", "/slide[1]")
                             .at(Placement::after("/slide[1]")?),
                     )?
                     .file;
                 copied
-                    .add("/", NewNode::new("slide"))
+                    .add("/", NewNode::wire("slide"))
                     .map(|added| added.file)
             }),
             Box::new(|file: &File| {
@@ -701,11 +706,11 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 &["/sheet[1]/table[1]/A1", "/sheet[1]/table[1]/B2"],
                 Box::new(|file: &File| {
                     let added = file
-                        .add("/sheet[1]", NewNode::new("table").at(Placement::Start))?
+                        .add("/sheet[1]", NewNode::wire("table").at(Placement::Start))?
                         .file;
                     match added.add(
                         "/sheet[1]/table[2]",
-                        NewNode::new("row").at(Placement::Start),
+                        NewNode::wire("row").at(Placement::Start),
                     ) {
                         Ok(row) => Ok(row.file),
                         Err(error) if !untyped(&error.to_string()) => Ok(added),
@@ -735,7 +740,7 @@ fn structure(file: &File, input: &[u8]) -> (&'static str, String) {
                 Box::new(|file: &File| {
                     file.add(
                         "/sheet[1]",
-                        NewNode::new("comment")
+                        NewNode::wire("comment")
                             .prop("ref", "XFD1048576")
                             .prop("text", "Structural probe"),
                     )

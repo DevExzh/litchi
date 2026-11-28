@@ -389,7 +389,7 @@ pub(crate) fn add(
         props.insert(key.as_str().to_owned(), value);
     }
     let mut edit = package.edit();
-    let kind = node.kind().to_ascii_lowercase();
+    let kind = node.kind_name().to_ascii_lowercase();
     let parent_path = parent_node.item().path().to_vec();
     match (kind.as_str(), parent_node.item().type_name()) {
         ("page", "drawing") => {
@@ -464,7 +464,7 @@ pub(crate) fn add(
             Code::UnsupportedCapability,
             format!(
                 "adding `{}` under `{}` is not supported for ODG drawings",
-                node.kind(),
+                node.kind_name(),
                 parent_node.item().type_name()
             ),
         )

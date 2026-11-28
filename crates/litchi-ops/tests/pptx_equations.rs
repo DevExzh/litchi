@@ -66,7 +66,7 @@ fn writes_need_the_equation_feature() {
         let error = file.remove("/slide[2]/equation[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/slide[1]", NewNode::new("equation").prop("latex", "x"))
+            .add("/slide[1]", NewNode::wire("equation").prop("latex", "x"))
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }
@@ -80,7 +80,7 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
         let added = file
             .add(
                 "/slide[1]",
-                NewNode::new("equation")
+                NewNode::wire("equation")
                     .prop("latex", r"\int_0^1 x\,dx")
                     .prop("x", "1in")
                     .prop("y", "2in")
@@ -104,7 +104,7 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
         // OMML is written as given.
         let raw = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
         let added = read
-            .add("/slide[1]", NewNode::new("math").prop("omml", raw))
+            .add("/slide[1]", NewNode::wire("math").prop("omml", raw))
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/equation[2]");
         let read = reopen(&added.file);
@@ -223,14 +223,18 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
                 .is_err()
         );
         assert_eq!(
-            code(file.add(
-                "/slide[1]/shape[1]",
-                NewNode::new("equation").prop("latex", "x").prop("x", "1in")
-            )),
+            code(
+                file.add(
+                    "/slide[1]/shape[1]",
+                    NewNode::wire("equation")
+                        .prop("latex", "x")
+                        .prop("x", "1in")
+                )
+            ),
             Code::UnsupportedProperty
         );
         assert_eq!(
-            code(file.add("/", NewNode::new("equation").prop("latex", "x"))),
+            code(file.add("/", NewNode::wire("equation").prop("latex", "x"))),
             Code::UnsupportedType
         );
         // Caller OMML cannot refer to relationships the slide does not have.
@@ -240,14 +244,14 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
                 .is_err()
         );
         assert_eq!(
-            code(file.add("/slide[1]", NewNode::new("equation"))),
+            code(file.add("/slide[1]", NewNode::wire("equation"))),
             Code::MissingProperty
         );
         assert_eq!(
             code(
                 file.add(
                     "/slide[1]",
-                    NewNode::new("equation")
+                    NewNode::wire("equation")
                         .prop("latex", "x")
                         .prop("size", "0pt")
                 )
@@ -322,7 +326,7 @@ fn an_equation_is_added_to_a_shapes_text_and_edited_there() {
         let added = file
             .add(
                 "/slide[1]/shape[2]",
-                NewNode::new("equation").prop("latex", r"e^{i\pi}"),
+                NewNode::wire("equation").prop("latex", r"e^{i\pi}"),
             )
             .unwrap();
         assert_eq!(added.path.to_string(), "/slide[1]/equation[1]");
