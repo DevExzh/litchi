@@ -1,10 +1,14 @@
 //! Built-in worksheet functions: names, Ftab indices, argument counts and
 //! operand classes.
 //!
-//! The BIFF8 table is generated from Apache POI's `functionMetadata.txt`
-//! (Apache License 2.0), itself derived from the OpenOffice.org
-//! `excelfileformat.odt` description of the Excel function table. The
-//! Excel 2007 additions follow [MS-XLSB] 2.5.98.10 (Ftab).
+//! Provenance: the BIFF8 table is generated from Apache POI,
+//! `poi/src/main/resources/org/apache/poi/ss/formula/function/functionMetadata.txt`
+//! (Apache License 2.0; POI derived it from the OpenOffice.org
+//! `excelfileformat.odt` description of the Excel function table), keeping
+//! the last definition of each index. The Excel 2007 additions follow
+//! [MS-XLSB] 2.5.98.10 (Ftab), as tabulated in this workspace's
+//! `litchi-xlsb` function table. Nothing is read from either source at
+//! build or run time.
 
 /// The operand class a function returns or expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
