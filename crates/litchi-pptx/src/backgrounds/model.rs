@@ -7,6 +7,8 @@
 use crate::format::ImageFormat;
 use litchi_drawingml::color::{Argb, Scheme};
 
+const MAX_UNKNOWN_COLOR_TOKEN_CHARS: usize = 256;
+
 /// A background color choice with the source element retained for unknown
 /// producer tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,39 +18,65 @@ pub enum BackgroundColor {
     /// Theme-bound color.
     Scheme(Scheme),
     /// A future token from an sRGB color element.
-    UnknownSrgb(String),
+    UnknownSrgb(UnknownColorToken),
     /// A future token from a scheme color element.
-    UnknownScheme(String),
+    UnknownScheme(UnknownColorToken),
+}
+
+/// A bounded unknown color token retained from producer wire data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownColorToken(String);
+
+impl UnknownColorToken {
+    fn new(value: &str) -> Result<Self, String> {
+        if value.is_empty() || value.chars().count() > MAX_UNKNOWN_COLOR_TOKEN_CHARS {
+            return Err("background color token is empty or too long".into());
+        }
+        if value.chars().any(|character| {
+            !matches!(
+                character as u32,
+                0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+            )
+        }) {
+            return Err("background color token contains an invalid XML character".into());
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl BackgroundColor {
     /// Parse a convenience token, retaining unknown values as scheme tokens.
-    #[must_use]
-    pub fn parse(value: &str) -> Self {
+    #[must_use = "use the validated background color"]
+    pub fn parse(value: &str) -> Result<Self, String> {
         if let Ok(color) = value.parse::<Argb>() {
-            Self::Rgb(color)
+            Ok(Self::Rgb(color))
         } else if let Some(scheme) = Scheme::from_token(value) {
-            Self::Scheme(scheme)
+            Ok(Self::Scheme(scheme))
         } else {
-            Self::UnknownScheme(value.to_owned())
+            Ok(Self::UnknownScheme(UnknownColorToken::new(value)?))
         }
     }
 
     /// Parse a direct sRGB token while retaining malformed producer values.
-    #[must_use]
-    pub fn srgb(value: &str) -> Self {
-        value
-            .parse::<Argb>()
-            .map(Self::Rgb)
-            .unwrap_or_else(|_| Self::UnknownSrgb(value.to_owned()))
+    #[must_use = "use the validated sRGB color"]
+    pub fn srgb(value: &str) -> Result<Self, String> {
+        match value.parse::<Argb>() {
+            Ok(color) => Ok(Self::Rgb(color)),
+            Err(_) => UnknownColorToken::new(value).map(Self::UnknownSrgb),
+        }
     }
 
     /// Parse a scheme token while retaining future values.
-    #[must_use]
-    pub fn scheme(value: &str) -> Self {
+    #[must_use = "use the validated scheme color"]
+    pub fn scheme(value: &str) -> Result<Self, String> {
         Scheme::from_token(value)
             .map(Self::Scheme)
-            .unwrap_or_else(|| Self::UnknownScheme(value.to_owned()))
+            .map(Ok)
+            .unwrap_or_else(|| UnknownColorToken::new(value).map(Self::UnknownScheme))
     }
 
     /// Return the original lexical token.
@@ -57,7 +85,7 @@ impl BackgroundColor {
         match self {
             Self::Rgb(value) => value.to_string(),
             Self::Scheme(value) => value.token().to_owned(),
-            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => value.clone(),
+            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => value.as_str().to_owned(),
         }
     }
 
@@ -71,15 +99,15 @@ impl BackgroundColor {
     }
 }
 
-impl From<&str> for BackgroundColor {
-    fn from(value: &str) -> Self {
-        Self::parse(value)
+impl From<Argb> for BackgroundColor {
+    fn from(value: Argb) -> Self {
+        Self::Rgb(value)
     }
 }
 
-impl From<String> for BackgroundColor {
-    fn from(value: String) -> Self {
-        Self::parse(&value)
+impl From<Scheme> for BackgroundColor {
+    fn from(value: Scheme) -> Self {
+        Self::Scheme(value)
     }
 }
 
@@ -88,7 +116,9 @@ impl std::fmt::Display for BackgroundColor {
         match self {
             Self::Rgb(value) => write!(formatter, "{value}"),
             Self::Scheme(value) => formatter.write_str(value.token()),
-            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => formatter.write_str(value),
+            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => {
+                formatter.write_str(value.as_str())
+            },
         }
     }
 }
@@ -151,9 +181,33 @@ pub enum GradientType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradientStop {
     /// Position from 0.0 to 1.0
-    pub position: f64,
+    pub(crate) position: f64,
     /// RGB color in hex format
-    pub color: BackgroundColor,
+    pub(crate) color: BackgroundColor,
+}
+
+impl GradientStop {
+    /// Construct a checked gradient stop.
+    pub fn new(position: f64, color: BackgroundColor) -> crate::error::Result<Self> {
+        if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+            return Err(crate::error::Error::Invalid(
+                "gradient stop position must be finite and between 0 and 1".into(),
+            ));
+        }
+        Ok(Self { position, color })
+    }
+
+    /// Return the normalized stop position.
+    #[must_use]
+    pub const fn position(&self) -> f64 {
+        self.position
+    }
+
+    /// Return the stop color.
+    #[must_use]
+    pub fn color(&self) -> &BackgroundColor {
+        &self.color
+    }
 }
 
 /// Picture display style for picture backgrounds.
@@ -293,12 +347,10 @@ impl SlideBackground {
     /// ```rust
     /// use litchi_pptx::SlideBackground;
     ///
-    /// let bg = SlideBackground::solid("4472C4"); // Blue background
+    /// let bg = SlideBackground::solid(BackgroundColor::parse("4472C4").unwrap()); // Blue background
     /// ```
-    pub fn solid(color: impl Into<BackgroundColor>) -> Self {
-        SlideBackground::Solid {
-            color: color.into(),
-        }
+    pub fn solid(color: BackgroundColor) -> Self {
+        SlideBackground::Solid { color }
     }
 
     /// Create a linear gradient background.
@@ -310,21 +362,26 @@ impl SlideBackground {
     /// # Examples
     ///
     /// ```rust
-    /// use litchi_pptx::{GradientStop, SlideBackground};
+    /// use litchi_pptx::{BackgroundColor, GradientStop, SlideBackground};
     ///
     /// let stops = vec![
-    ///     GradientStop { position: 0.0, color: "4472C4".into() },
-    ///     GradientStop { position: 1.0, color: "FFFFFF".into() },
+    ///     GradientStop::new(0.0, BackgroundColor::parse("4472C4").unwrap()).unwrap(),
+    ///     GradientStop::new(1.0, BackgroundColor::parse("FFFFFF").unwrap()).unwrap(),
     /// ];
     /// let bg = SlideBackground::linear_gradient(90.0, stops);
     /// ```
-    #[must_use]
-    pub fn linear_gradient(angle: f64, stops: Vec<GradientStop>) -> Self {
-        SlideBackground::Gradient {
+    #[must_use = "use the validated gradient background"]
+    pub fn linear_gradient(angle: f64, stops: Vec<GradientStop>) -> crate::error::Result<Self> {
+        if !angle.is_finite() || !(0.0..=360.0).contains(&angle) {
+            return Err(crate::error::Error::Invalid(
+                "linear gradient angle must be finite and between 0 and 360 degrees".into(),
+            ));
+        }
+        Ok(SlideBackground::Gradient {
             gradient_type: GradientType::Linear,
             angle: Some(angle),
             stops,
-        }
+        })
     }
 
     /// Create a radial gradient background.
@@ -364,13 +421,13 @@ impl SlideBackground {
     #[must_use]
     pub fn pattern(
         pattern_type: PatternType,
-        fg_color: impl Into<BackgroundColor>,
-        bg_color: impl Into<BackgroundColor>,
+        fg_color: BackgroundColor,
+        bg_color: BackgroundColor,
     ) -> Self {
         SlideBackground::Pattern {
             pattern_type,
-            fg_color: fg_color.into(),
-            bg_color: bg_color.into(),
+            fg_color,
+            bg_color,
         }
     }
 

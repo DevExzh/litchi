@@ -25,8 +25,12 @@
 use litchi_pptx::transition::{
     Axis, InOut, Kind, Ms, Shape as TransitionShape, Side, Speed, Spokes, Transition,
 };
-use litchi_pptx::{GradientStop, PatternType, SlideBackground};
+use litchi_pptx::{BackgroundColor, GradientStop, PatternType, SlideBackground};
 use std::error::Error;
+
+fn background_color(value: &str) -> BackgroundColor {
+    BackgroundColor::parse(value).expect("example background color")
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("======================================================");
@@ -104,7 +108,7 @@ fn create_title_slide(pres: &mut litchi_pptx::builder::Presentation) -> Result<(
     slide.set_title("PPTX Writer Feature Showcase");
 
     // Dark blue background
-    slide.set_background(SlideBackground::solid("1F4E78"));
+    slide.set_background(SlideBackground::solid(background_color("1F4E78")));
 
     // Add subtitle
     slide.add_text_box(
@@ -143,7 +147,7 @@ fn create_solid_background_slides(
     for (color, name, transition) in colors {
         let slide = pres.add_slide()?;
         slide.set_title(&format!("Solid Background: {}", name));
-        slide.set_background(SlideBackground::solid(color));
+        slide.set_background(SlideBackground::solid(background_color(color)));
 
         slide.add_text_box(
             &format!("Background Color: #{}", color),
@@ -174,20 +178,11 @@ fn create_gradient_slides(
     let linear_gradient = SlideBackground::linear_gradient(
         90.0, // Vertical gradient
         vec![
-            GradientStop {
-                position: 0.0,
-                color: "4472C4".into(),
-            }, // Blue
-            GradientStop {
-                position: 0.5,
-                color: "70AD47".into(),
-            }, // Green
-            GradientStop {
-                position: 1.0,
-                color: "FFC000".into(),
-            }, // Yellow
+            GradientStop::new(0.0, background_color("4472C4")).unwrap(), // Blue
+            GradientStop::new(0.5, background_color("70AD47")).unwrap(), // Green
+            GradientStop::new(1.0, background_color("FFC000")).unwrap(), // Yellow
         ],
-    );
+    )?;
     slide.set_background(linear_gradient);
 
     slide.add_text_box(
@@ -207,14 +202,8 @@ fn create_gradient_slides(
     slide.set_title("Radial Gradient Background");
 
     let radial_gradient = SlideBackground::radial_gradient(vec![
-        GradientStop {
-            position: 0.0,
-            color: "FFFFFF".into(),
-        }, // White center
-        GradientStop {
-            position: 1.0,
-            color: "000000".into(),
-        }, // Black edges
+        GradientStop::new(0.0, background_color("FFFFFF")).unwrap(), // White center
+        GradientStop::new(1.0, background_color("000000")).unwrap(), // Black edges
     ]);
     slide.set_background(radial_gradient);
 
@@ -296,8 +285,8 @@ fn create_pattern_slides(
 
         slide.set_background(SlideBackground::pattern(
             pattern,
-            fg.to_string(),
-            bg.to_string(),
+            background_color(fg),
+            background_color(bg),
         ));
 
         slide.add_text_box(
@@ -326,7 +315,7 @@ fn create_shape_demos(pres: &mut litchi_pptx::builder::Presentation) -> Result<(
     // Slide with rectangles and ellipses
     let slide = pres.add_slide()?;
     slide.set_title("Shapes: Rectangles and Ellipses");
-    slide.set_background(SlideBackground::solid("F5F5F5"));
+    slide.set_background(SlideBackground::solid(background_color("F5F5F5")));
 
     // Add red rectangle
     slide.add_rectangle(
@@ -365,7 +354,7 @@ fn create_shape_demos(pres: &mut litchi_pptx::builder::Presentation) -> Result<(
     // Slide with multiple text boxes
     let slide = pres.add_slide()?;
     slide.set_title("Multiple Text Boxes");
-    slide.set_background(SlideBackground::solid("FFFFFF"));
+    slide.set_background(SlideBackground::solid(background_color("FFFFFF")));
 
     let texts = vec![
         ("Large Title Text", 914400, 1828800, 7315200, 914400),
@@ -395,14 +384,14 @@ fn create_transition_showcase(
     // Zoom transition
     let slide = pres.add_slide()?;
     slide.set_title("Zoom In Transition");
-    slide.set_background(SlideBackground::solid("E7E6E6"));
+    slide.set_background(SlideBackground::solid(background_color("E7E6E6")));
     slide.add_text_box("This slide zooms in", 914400, 2743200, 7315200, 914400);
     slide.set_transition(Transition::new(Kind::Zoom(InOut::In)).with_speed(Speed::Medium));
 
     // Wheel transition
     let slide = pres.add_slide()?;
     slide.set_title("Wheel Transition (8 spokes)");
-    slide.set_background(SlideBackground::solid("FFE699"));
+    slide.set_background(SlideBackground::solid(background_color("FFE699")));
     slide.add_text_box("Watch the wheel spin!", 914400, 2743200, 7315200, 914400);
     slide.set_transition(
         Transition::new(Kind::Wheel(Spokes::Eight))
@@ -413,7 +402,7 @@ fn create_transition_showcase(
     // Shape transition
     let slide = pres.add_slide()?;
     slide.set_title("Shape Transition (Circle)");
-    slide.set_background(SlideBackground::solid("C6E0B4"));
+    slide.set_background(SlideBackground::solid(background_color("C6E0B4")));
     slide.add_text_box("Circle reveal animation", 914400, 2743200, 7315200, 914400);
     slide.set_transition(
         Transition::new(Kind::Shape(TransitionShape::Circle)).with_speed(Speed::Slow),
@@ -428,7 +417,7 @@ fn create_notes_demo(pres: &mut litchi_pptx::builder::Presentation) -> Result<()
 
     let slide = pres.add_slide()?;
     slide.set_title("Speaker Notes Demonstration");
-    slide.set_background(SlideBackground::solid("D5E8D4"));
+    slide.set_background(SlideBackground::solid(background_color("D5E8D4")));
 
     slide.add_text_box(
         "This slide has comprehensive speaker notes.",
@@ -469,7 +458,7 @@ fn create_summary_slide(
 
     let slide = pres.add_slide()?;
     slide.set_title("Feature Summary");
-    slide.set_background(SlideBackground::solid("1F4E78"));
+    slide.set_background(SlideBackground::solid(background_color("1F4E78")));
 
     let features = vec![
         ("✓ Solid Backgrounds", 914400, 1828800),

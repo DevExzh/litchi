@@ -125,8 +125,8 @@ impl SlideBackground {
                         .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
                         .unwrap_or_default();
                     return Ok(Some(match tag_name.as_ref() {
-                        b"srgbClr" => BackgroundColor::srgb(&token),
-                        b"schemeClr" => BackgroundColor::scheme(&token),
+                        b"srgbClr" => BackgroundColor::srgb(&token).map_err(Error::Invalid)?,
+                        b"schemeClr" => BackgroundColor::scheme(&token).map_err(Error::Invalid)?,
                         _ => continue,
                     }));
                 },
@@ -141,9 +141,9 @@ impl SlideBackground {
                         .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
                         .unwrap_or_default();
                     let mut color = if tag_name.as_ref() == b"srgbClr" {
-                        BackgroundColor::srgb(&token)
+                        BackgroundColor::srgb(&token).map_err(Error::Invalid)?
                     } else {
-                        BackgroundColor::scheme(&token)
+                        BackgroundColor::scheme(&token).map_err(Error::Invalid)?
                     };
                     loop {
                         match reader.read_event() {
@@ -215,7 +215,10 @@ impl SlideBackground {
 
                         // Parse color for this stop
                         if let Some(color) = Self::parse_color(reader)? {
-                            stops.push(GradientStop { position, color });
+                            stops.push(
+                                GradientStop::new(position, color)
+                                    .map_err(|error| Error::Invalid(error.to_string()))?,
+                            );
                         }
                     } else if matches!(tag_name.as_ref(), b"lin" | b"path") {
                         Self::parse_gradient_descriptor(e, &mut gradient_type, &mut angle);
@@ -298,8 +301,8 @@ impl SlideBackground {
     ) -> Result<Option<SlideBackground>> {
         use quick_xml::events::Event;
 
-        let mut fg_color = BackgroundColor::srgb("000000");
-        let mut bg_color = BackgroundColor::srgb("FFFFFF");
+        let mut fg_color = BackgroundColor::srgb("000000").map_err(Error::Invalid)?;
+        let mut bg_color = BackgroundColor::srgb("FFFFFF").map_err(Error::Invalid)?;
 
         loop {
             match reader.read_event() {
