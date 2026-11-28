@@ -197,9 +197,10 @@ fn convert_cache(cache: &FormulaCachedValue) -> CellValue {
         FormulaCachedValue::Number(value) => CellValue::Float(value.get()),
         FormulaCachedValue::Text(value) => CellValue::String(value.clone()),
         FormulaCachedValue::Boolean(value) => CellValue::Bool(*value),
-        FormulaCachedValue::Date(value) | FormulaCachedValue::Duration(value) => {
-            CellValue::Float(value.get())
+        FormulaCachedValue::Date(value) => {
+            CellValue::DateTime(APPLE_EPOCH_SERIAL + value.get() / SECONDS_PER_DAY)
         },
+        FormulaCachedValue::Duration(value) => CellValue::Float(value.get() / SECONDS_PER_DAY),
     }
 }
 
@@ -364,6 +365,20 @@ mod tests {
         let formula = convert(&Value::Formula("=A1+1".to_owned()), None);
         assert!(
             matches!(formula, CellValue::Formula { ref formula, cached_value: None, .. } if formula == "A1+1")
+        );
+    }
+
+    #[test]
+    fn formula_cache_kinds_keep_their_cell_value_semantics() {
+        let date = FormulaCachedValue::date(86_400.0).unwrap();
+        assert_eq!(convert_cache(&date), CellValue::DateTime(36_893.0));
+        let duration = FormulaCachedValue::duration(43_200.0).unwrap();
+        assert_eq!(convert_cache(&duration), CellValue::Float(0.5));
+        let text = FormulaCachedValue::Text("cached".to_owned());
+        assert_eq!(convert_cache(&text), CellValue::String("cached".to_owned()));
+        assert_eq!(
+            convert_cache(&FormulaCachedValue::Boolean(true)),
+            CellValue::Bool(true)
         );
     }
 }
