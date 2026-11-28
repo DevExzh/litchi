@@ -20,6 +20,7 @@ use crate::sprm_operations::{
     SPRM_C_CV, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC,
     SPRM_C_ICO, SPRM_C_ISTD, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_P_CHG_TABS,
     SPRM_P_CHG_TABS_PAPX, SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90,
+    SPRM_S_C_COLUMNS, SPRM_S_F_EVENLY_SPACED,
 };
 use crate::tracked_revision::BookmarkRange;
 
@@ -1017,10 +1018,15 @@ impl Edit {
         for value in values {
             encoded.push(value.sprm()?);
         }
-        let opcodes = encoded
+        let has_columns = encoded.iter().any(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS);
+        let mut opcodes = encoded
             .iter()
             .map(|(opcode, _)| *opcode)
             .collect::<Vec<_>>();
+        if has_columns {
+            opcodes.push(SPRM_S_F_EVENLY_SPACED);
+            encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
+        }
         let mut after = grpprl_without(before, &opcodes)?;
         for (opcode, operand) in &encoded {
             after.extend_from_slice(&opcode.to_le_bytes());

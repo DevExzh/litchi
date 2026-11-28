@@ -183,7 +183,10 @@ fn apply_section(
                 litchi_doc::Error::InvalidFormat(error.to_string()),
             ));
         }
-        if !section.props.columns.explicit.is_empty() || section.props.columns.separator {
+        if section.props.columns.count != 1
+            || !section.props.columns.explicit.is_empty()
+            || section.props.columns.separator
+        {
             recorder.degraded(
                 Category::Sections,
                 Location::Section { index },
@@ -217,8 +220,6 @@ fn section_values(props: &SectionProps) -> Vec<SectionValue> {
         SectionValue::FooterDistance(clamp(props.footer_distance)),
         SectionValue::Gutter(clamp(props.gutter)),
         SectionValue::TitlePage(props.title_page),
-        SectionValue::Columns(props.columns.count.clamp(1, 45)),
-        SectionValue::ColumnSpace(clamp(props.columns.space)),
         SectionValue::VerticalAlignment(match props.vertical_align {
             SectionVerticalAlign::Top => litchi_doc::section::VerticalJustification::Top,
             SectionVerticalAlign::Center => litchi_doc::section::VerticalJustification::Center,
