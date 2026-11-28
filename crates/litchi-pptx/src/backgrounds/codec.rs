@@ -3,10 +3,32 @@
 //! This layer serializes and parses the semantic background model without
 //! resolving package relationships or loading image parts.
 
+use litchi_core::xml::escape_xml;
 use litchi_ooxml_common::xml::attributes::first_wins;
 
-use super::model::{GradientStop, GradientType, PatternType, PictureStyle, SlideBackground};
+use super::model::{
+    BackgroundColor, GradientStop, GradientType, PatternType, PictureStyle, SlideBackground,
+};
 use crate::error::{Error, Result};
+
+fn write_color(xml: &mut String, color: &BackgroundColor) {
+    xml.push_str("<a:");
+    xml.push_str(color.element());
+    xml.push_str(" val=\"");
+    xml.push_str(&escape_xml(&color.token()));
+    xml.push('"');
+    if let BackgroundColor::Rgb(value) = color
+        && let Some(alpha) = value.alpha()
+    {
+        xml.push_str("><a:alpha val=\"");
+        xml.push_str(&(u32::from(alpha) * 100_000 / 255).to_string());
+        xml.push_str("\"/></a:");
+        xml.push_str(color.element());
+        xml.push_str(">");
+    } else {
+        xml.push_str("/>");
+    }
+}
 
 impl SlideBackground {
     /// Parse a package-free `<p:bg>` fragment from slide XML.
@@ -90,32 +112,71 @@ impl SlideBackground {
     }
 
     /// Parse color from XML.
-    fn parse_color(reader: &mut quick_xml::Reader<&[u8]>) -> Result<Option<String>> {
+    fn parse_color(reader: &mut quick_xml::Reader<&[u8]>) -> Result<Option<BackgroundColor>> {
         use quick_xml::events::Event;
 
         loop {
             match reader.read_event() {
-                Ok(Event::Empty(ref e) | Event::Start(ref e)) => {
+                Ok(Event::Empty(ref e)) => {
                     let tag_name = e.local_name();
-                    if tag_name.as_ref() == b"srgbClr" {
-                        // RGB color
-                        for attr in first_wins(e).flatten() {
-                            if attr.key.as_ref() == b"val" {
-                                return Ok(Some(
-                                    std::str::from_utf8(&attr.value).unwrap_or("").to_string(),
-                                ));
-                            }
-                        }
-                    } else if tag_name.as_ref() == b"schemeClr" {
-                        // Scheme color - return the scheme name
-                        for attr in first_wins(e).flatten() {
-                            if attr.key.as_ref() == b"val" {
-                                return Ok(Some(
-                                    std::str::from_utf8(&attr.value).unwrap_or("").to_string(),
-                                ));
-                            }
+                    let token = first_wins(e)
+                        .flatten()
+                        .find(|attr| attr.key.as_ref() == b"val")
+                        .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
+                        .unwrap_or_default();
+                    return Ok(Some(match tag_name.as_ref() {
+                        b"srgbClr" => BackgroundColor::srgb(&token),
+                        b"schemeClr" => BackgroundColor::scheme(&token),
+                        _ => continue,
+                    }));
+                },
+                Ok(Event::Start(ref e)) => {
+                    let tag_name = e.local_name();
+                    if !matches!(tag_name.as_ref(), b"srgbClr" | b"schemeClr") {
+                        continue;
+                    }
+                    let token = first_wins(e)
+                        .flatten()
+                        .find(|attr| attr.key.as_ref() == b"val")
+                        .map(|attr| String::from_utf8_lossy(&attr.value).into_owned())
+                        .unwrap_or_default();
+                    let mut color = if tag_name.as_ref() == b"srgbClr" {
+                        BackgroundColor::srgb(&token)
+                    } else {
+                        BackgroundColor::scheme(&token)
+                    };
+                    loop {
+                        match reader.read_event() {
+                            Ok(Event::Empty(alpha)) if alpha.local_name().as_ref() == b"alpha" => {
+                                if let BackgroundColor::Rgb(rgb) = &color {
+                                    if let Some(value) = first_wins(&alpha)
+                                        .flatten()
+                                        .find(|attr| attr.key.as_ref() == b"val")
+                                        .and_then(|attr| {
+                                            String::from_utf8(attr.value.to_vec()).ok()
+                                        })
+                                        .and_then(|value| value.parse::<u32>().ok())
+                                    {
+                                        let alpha = u8::try_from(
+                                            value.saturating_mul(255).saturating_add(50_000)
+                                                / 100_000,
+                                        )
+                                        .unwrap_or(u8::MAX);
+                                        color = BackgroundColor::Rgb(
+                                            litchi_drawingml::color::Argb::with_alpha(
+                                                rgb.rgb(),
+                                                alpha,
+                                            ),
+                                        );
+                                    }
+                                }
+                            },
+                            Ok(Event::End(end)) if end.local_name() == tag_name => break,
+                            Ok(Event::Eof) => break,
+                            _ => {},
                         }
                     }
+                    return Ok(Some(color));
                 },
                 Ok(Event::End(_)) => break,
                 Ok(Event::Eof) => break,
@@ -237,8 +298,8 @@ impl SlideBackground {
     ) -> Result<Option<SlideBackground>> {
         use quick_xml::events::Event;
 
-        let mut fg_color = String::from("000000");
-        let mut bg_color = String::from("FFFFFF");
+        let mut fg_color = BackgroundColor::srgb("000000");
+        let mut bg_color = BackgroundColor::srgb("FFFFFF");
 
         loop {
             match reader.read_event() {
@@ -349,9 +410,7 @@ impl SlideBackground {
                 xml.push_str("<p:bg>");
                 xml.push_str("<p:bgPr>");
                 xml.push_str("<a:solidFill>");
-                xml.push_str("<a:srgbClr val=\"");
-                xml.push_str(color);
-                xml.push_str("\"/>");
+                write_color(&mut xml, color);
                 xml.push_str("</a:solidFill>");
                 xml.push_str("<a:effectLst/>");
                 xml.push_str("</p:bgPr>");
@@ -373,9 +432,7 @@ impl SlideBackground {
                         for stop in stops {
                             let pos = (stop.position * 100_000.0) as i32;
                             xml.push_str(&format!("<a:gs pos=\"{pos}\">"));
-                            xml.push_str("<a:srgbClr val=\"");
-                            xml.push_str(&stop.color);
-                            xml.push_str("\"/>");
+                            write_color(&mut xml, &stop.color);
                             xml.push_str("</a:gs>");
                         }
                         xml.push_str("</a:gsLst>");
@@ -391,9 +448,7 @@ impl SlideBackground {
                         for stop in stops {
                             let pos = (stop.position * 100_000.0) as i32;
                             xml.push_str(&format!("<a:gs pos=\"{pos}\">"));
-                            xml.push_str("<a:srgbClr val=\"");
-                            xml.push_str(&stop.color);
-                            xml.push_str("\"/>");
+                            write_color(&mut xml, &stop.color);
                             xml.push_str("</a:gs>");
                         }
                         xml.push_str("</a:gsLst>");
@@ -405,9 +460,7 @@ impl SlideBackground {
                         for stop in stops {
                             let pos = (stop.position * 100_000.0) as i32;
                             xml.push_str(&format!("<a:gs pos=\"{pos}\">"));
-                            xml.push_str("<a:srgbClr val=\"");
-                            xml.push_str(&stop.color);
-                            xml.push_str("\"/>");
+                            write_color(&mut xml, &stop.color);
                             xml.push_str("</a:gs>");
                         }
                         xml.push_str("</a:gsLst>");
@@ -465,12 +518,12 @@ impl SlideBackground {
                 xml.push_str("<a:pattFill prst=\"");
                 xml.push_str(Self::pattern_to_xml(*pattern_type));
                 xml.push_str("\">");
-                xml.push_str("<a:fgClr><a:srgbClr val=\"");
-                xml.push_str(fg_color);
-                xml.push_str("\"/></a:fgClr>");
-                xml.push_str("<a:bgClr><a:srgbClr val=\"");
-                xml.push_str(bg_color);
-                xml.push_str("\"/></a:bgClr>");
+                xml.push_str("<a:fgClr>");
+                write_color(&mut xml, fg_color);
+                xml.push_str("</a:fgClr>");
+                xml.push_str("<a:bgClr>");
+                write_color(&mut xml, bg_color);
+                xml.push_str("</a:bgClr>");
                 xml.push_str("</a:pattFill>");
                 xml.push_str("<a:effectLst/>");
                 xml.push_str("</p:bgPr>");

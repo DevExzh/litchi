@@ -5,6 +5,93 @@
 //! image-part loading remain responsibilities of the package host.
 
 use crate::format::ImageFormat;
+use litchi_drawingml::color::{Argb, Scheme};
+
+/// A background color choice with the source element retained for unknown
+/// producer tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackgroundColor {
+    /// Direct sRGB color, optionally with an explicit alpha byte.
+    Rgb(Argb),
+    /// Theme-bound color.
+    Scheme(Scheme),
+    /// A future token from an sRGB color element.
+    UnknownSrgb(String),
+    /// A future token from a scheme color element.
+    UnknownScheme(String),
+}
+
+impl BackgroundColor {
+    /// Parse a convenience token, retaining unknown values as scheme tokens.
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        if let Ok(color) = value.parse::<Argb>() {
+            Self::Rgb(color)
+        } else if let Some(scheme) = Scheme::from_token(value) {
+            Self::Scheme(scheme)
+        } else {
+            Self::UnknownScheme(value.to_owned())
+        }
+    }
+
+    /// Parse a direct sRGB token while retaining malformed producer values.
+    #[must_use]
+    pub fn srgb(value: &str) -> Self {
+        value
+            .parse::<Argb>()
+            .map(Self::Rgb)
+            .unwrap_or_else(|_| Self::UnknownSrgb(value.to_owned()))
+    }
+
+    /// Parse a scheme token while retaining future values.
+    #[must_use]
+    pub fn scheme(value: &str) -> Self {
+        Scheme::from_token(value)
+            .map(Self::Scheme)
+            .unwrap_or_else(|| Self::UnknownScheme(value.to_owned()))
+    }
+
+    /// Return the original lexical token.
+    #[must_use]
+    pub fn token(&self) -> String {
+        match self {
+            Self::Rgb(value) => value.to_string(),
+            Self::Scheme(value) => value.token().to_owned(),
+            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => value.clone(),
+        }
+    }
+
+    /// Return the element local name used on the wire.
+    #[must_use]
+    pub fn element(&self) -> &'static str {
+        match self {
+            Self::Rgb(_) | Self::UnknownSrgb(_) => "srgbClr",
+            Self::Scheme(_) | Self::UnknownScheme(_) => "schemeClr",
+        }
+    }
+}
+
+impl From<&str> for BackgroundColor {
+    fn from(value: &str) -> Self {
+        Self::parse(value)
+    }
+}
+
+impl From<String> for BackgroundColor {
+    fn from(value: String) -> Self {
+        Self::parse(&value)
+    }
+}
+
+impl std::fmt::Display for BackgroundColor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rgb(value) => write!(formatter, "{value}"),
+            Self::Scheme(value) => formatter.write_str(value.token()),
+            Self::UnknownSrgb(value) | Self::UnknownScheme(value) => formatter.write_str(value),
+        }
+    }
+}
 
 /// Slide background configuration.
 ///
@@ -16,7 +103,7 @@ pub enum SlideBackground {
     /// Solid color background
     Solid {
         /// RGB color in hexadecimal format (e.g., "FFFFFF" for white)
-        color: String,
+        color: BackgroundColor,
     },
     /// Gradient background
     Gradient {
@@ -41,9 +128,9 @@ pub enum SlideBackground {
         /// Pattern type
         pattern_type: PatternType,
         /// Foreground color
-        fg_color: String,
+        fg_color: BackgroundColor,
         /// Background color
-        bg_color: String,
+        bg_color: BackgroundColor,
     },
 }
 
@@ -66,7 +153,7 @@ pub struct GradientStop {
     /// Position from 0.0 to 1.0
     pub position: f64,
     /// RGB color in hex format
-    pub color: String,
+    pub color: BackgroundColor,
 }
 
 /// Picture display style for picture backgrounds.
@@ -208,7 +295,7 @@ impl SlideBackground {
     ///
     /// let bg = SlideBackground::solid("4472C4"); // Blue background
     /// ```
-    pub fn solid(color: impl Into<String>) -> Self {
+    pub fn solid(color: impl Into<BackgroundColor>) -> Self {
         SlideBackground::Solid {
             color: color.into(),
         }
@@ -226,8 +313,8 @@ impl SlideBackground {
     /// use litchi_pptx::{GradientStop, SlideBackground};
     ///
     /// let stops = vec![
-    ///     GradientStop { position: 0.0, color: "4472C4".to_string() },
-    ///     GradientStop { position: 1.0, color: "FFFFFF".to_string() },
+    ///     GradientStop { position: 0.0, color: "4472C4".into() },
+    ///     GradientStop { position: 1.0, color: "FFFFFF".into() },
     /// ];
     /// let bg = SlideBackground::linear_gradient(90.0, stops);
     /// ```
@@ -275,11 +362,15 @@ impl SlideBackground {
     /// * `fg_color` - Foreground color in hex
     /// * `bg_color` - Background color in hex
     #[must_use]
-    pub fn pattern(pattern_type: PatternType, fg_color: String, bg_color: String) -> Self {
+    pub fn pattern(
+        pattern_type: PatternType,
+        fg_color: impl Into<BackgroundColor>,
+        bg_color: impl Into<BackgroundColor>,
+    ) -> Self {
         SlideBackground::Pattern {
             pattern_type,
-            fg_color,
-            bg_color,
+            fg_color: fg_color.into(),
+            bg_color: bg_color.into(),
         }
     }
 

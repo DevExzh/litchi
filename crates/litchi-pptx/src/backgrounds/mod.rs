@@ -9,4 +9,6 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-pub use model::{GradientStop, GradientType, PatternType, PictureStyle, SlideBackground};
+pub use model::{
+    BackgroundColor, GradientStop, GradientType, PatternType, PictureStyle, SlideBackground,
+};

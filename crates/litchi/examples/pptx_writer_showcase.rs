@@ -176,15 +176,15 @@ fn create_gradient_slides(
         vec![
             GradientStop {
                 position: 0.0,
-                color: "4472C4".to_string(),
+                color: "4472C4".into(),
             }, // Blue
             GradientStop {
                 position: 0.5,
-                color: "70AD47".to_string(),
+                color: "70AD47".into(),
             }, // Green
             GradientStop {
                 position: 1.0,
-                color: "FFC000".to_string(),
+                color: "FFC000".into(),
             }, // Yellow
         ],
     );
@@ -209,11 +209,11 @@ fn create_gradient_slides(
     let radial_gradient = SlideBackground::radial_gradient(vec![
         GradientStop {
             position: 0.0,
-            color: "FFFFFF".to_string(),
+            color: "FFFFFF".into(),
         }, // White center
         GradientStop {
             position: 1.0,
-            color: "000000".to_string(),
+            color: "000000".into(),
         }, // Black edges
     ]);
     slide.set_background(radial_gradient);
