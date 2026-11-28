@@ -64,8 +64,8 @@ pub(super) fn payload_limit(workbook: &Workbook) -> usize {
 
 /// Census the aggregate materialized-part bytes of the transaction base.
 ///
-/// The census is charged against inflated bytes, so it decodes every payload
-/// (ADR 0030). A transaction therefore takes it only once it stages an SVG
+/// The census is charged against inflated bytes, so it decodes every payload.
+/// A transaction therefore takes it only once it stages an SVG
 /// lifecycle intent; an ordinary edit never pays for it.
 pub(super) fn materialized_part_bytes(workbook: &Workbook) -> Result<usize> {
     workbook
@@ -1452,7 +1452,7 @@ fn preflight_candidate_budget(
         .map_err(|source| allocation("SVG lifecycle candidate cleanup targets", source))?;
     for target in cleanup_targets {
         // Only `PartNotFound` proves a cleanup target absent; any other
-        // refusal propagates rather than dropping the target (ADR 0030).
+        // refusal propagates rather than dropping the target.
         let present = match workbook.inner.package.get_part(&target) {
             Ok(_) => true,
             Err(litchi_opc::OpcError::PartNotFound(_)) => false,
@@ -1650,7 +1650,7 @@ fn final_part_budget(
         .map_err(|source| allocation("SVG lifecycle candidate part index", source))?;
     let mut initial_bytes = 0usize;
     // Every part's inflated length enters the budget, so every payload is
-    // decoded (ADR 0030); the base census has already forced them.
+    // decoded; the base census has already forced them.
     for part in workbook.inner.package.try_iter_parts() {
         let part = part?;
         initial_bytes = initial_bytes
@@ -1903,7 +1903,7 @@ fn relationship_key(owner: &PackURI, relationship_id: &str) -> String {
 
 /// The stored spelling of `target` when the package holds it, found without
 /// decoding the part: a present part whose payload fails to decode is still
-/// that part (ADR 0030).
+/// that part.
 fn canonical_target_key(workbook: &Workbook, target: &PackURI) -> String {
     workbook.inner.package.part_metadata(target).map_or_else(
         || normalized_uri_key(target),

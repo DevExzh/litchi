@@ -567,7 +567,7 @@ fn ensure_word_font_settings(
         (document_uri, target, relationship.is_some())
     };
 
-    // Presence comes from metadata alone (ADR 0030): only an owned settings
+    // Presence comes from metadata alone: only an owned settings
     // part is decoded, and its decode failure is reported as one rather than
     // as a missing part or as room for a new one.
     let original = match (package.part_metadata(&target).is_some(), exists) {
@@ -826,7 +826,7 @@ impl Package {
     /// signed package keeps its signature byte for byte. Any other store
     /// changes the package, so a signed package is refused with
     /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] before
-    /// anything is changed (ADR 0006): remove the signature explicitly first
+    /// anything is changed: remove the signature explicitly first
     /// with [`Self::unsign`].
     ///
     /// # Errors
@@ -847,7 +847,7 @@ impl Package {
     ///
     /// An absent family leaves the package untouched and returns `false`,
     /// signed or not. Removing a family from a signed package is refused with
-    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006):
+    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
     /// remove the signature explicitly first with [`Self::unsign`].
     ///
     /// # Errors
@@ -951,7 +951,7 @@ mod font_settings_tests {
 
     /// A lazily opened package with a stored `/word/settings.xml`, owned by a
     /// settings relationship or not, and optionally corrupted so that only a
-    /// decode of its payload fails (ADR 0030).
+    /// decode of its payload fails.
     fn package(settings: Option<(bool, bool)>) -> OpcPackage {
         let content_types = format!(
             r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{}"/><Override PartName="/word/settings.xml" ContentType="{}"/></Types>"#,

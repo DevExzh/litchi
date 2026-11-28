@@ -1199,7 +1199,7 @@ fn capture_aggregate_metrics(package: &OpcPackage) -> Result<AggregateMetrics> {
     let limits = package.read_limits();
     let parts = package.part_count();
     // The aggregate is over actual payload bytes, so every part is decoded
-    // here (ADR 0030).
+    // here.
     let total_part_bytes = package.try_iter_parts().try_fold(0_u64, |total, part| {
         let part = part?;
         total
@@ -2039,7 +2039,7 @@ fn preflight_package_limits(
         limits.max_relationship_graph_nodes() as u64,
     )?;
     // The aggregate is over actual payload bytes, so every part is decoded
-    // here (ADR 0030).
+    // here.
     let mut total_part_bytes = 0u64;
     for part in package.try_iter_parts() {
         let part = part?;
@@ -2194,7 +2194,7 @@ fn relationship_graph_nodes(package: &OpcPackage) -> Result<usize> {
     }
     while let Some(owner) = work_queue.pop() {
         // Relationships are metadata: reading them never decodes the owner's
-        // payload (ADR 0030), and only a truly absent target ends the walk.
+        // payload, and only a truly absent target ends the walk.
         let Some(part) = package.part_metadata(&owner) else {
             continue;
         };
@@ -3077,7 +3077,7 @@ mod tests {
 
     /// A lazily opened chain `/` -> `/word/owner.xml` -> `/word/leaf.xml`,
     /// optionally with the owner's stored payload corrupted so that only a
-    /// decode of that payload fails (ADR 0030).
+    /// decode of that payload fails.
     fn lazy_relationship_chain(corrupt_owner: bool) -> OpcPackage {
         const MANIFEST: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
         const ROOT_RELATIONSHIPS: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rOwner" Type="urn:litchi:test" Target="word/owner.xml"/></Relationships>"#;

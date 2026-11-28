@@ -1,6 +1,6 @@
 //! The immutable XLSX package owner.
 //!
-//! [`Package`] is the ADR 0034 owner of every XLSX state verb: opening,
+//! [`Package`] is the owner of every XLSX state verb: opening,
 //! creation, the primary [`Package::edit`] transaction and its
 //! [`Package::apply`] replay, publication and the security verbs. It owns the
 //! validated OPC graph, delegates archive I/O to `litchi-opc`, and exposes the
@@ -251,7 +251,7 @@ impl Package {
     }
 
     /// A copy of this package with every package signature removed
-    /// explicitly (ADR 0006).
+    /// explicitly.
     ///
     /// Every signature relationship and signature part is removed, and the
     /// resulting unsigned graph is authorized for publication

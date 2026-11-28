@@ -120,7 +120,7 @@ struct SlideRootEntry {
 }
 
 /// Notes-root classifications proved by one opened-presentation capture,
-/// keyed by the payload allocation each one read (ADR 0032).
+/// keyed by the payload allocation each one read.
 ///
 /// An entry asserts *the slide payload at address `a` of length `l`,
 /// processed under the default markup-compatibility profile, classifies as
@@ -161,7 +161,7 @@ impl SlideRootMemo {
     /// allocation. The table is reserved once, fallibly, for one entry per
     /// proof, and a refused reservation is the typed [`Error::Allocation`] the
     /// capture reports for its other reservations, never an abort and never a
-    /// silently empty memo (ADR 0032 section 3).
+    /// silently empty memo.
     pub(crate) fn from_records(
         proofs: &[SlideRootProof<'_>],
         owner: impl Fn(RawKey) -> Option<Arc<Vec<u8>>>,
@@ -194,8 +194,8 @@ impl SlideRootMemo {
     /// snapshot's own package holds, each retaining the `Arc` `owner` returns.
     ///
     /// A rebind is infallible, so a table that cannot be reserved is an empty
-    /// memo, exactly as the part-digest projection beside it degrades (ADR 0032
-    /// section 3); an empty memo is only a miss.
+    /// memo, exactly as the part-digest projection beside it degrades; an empty
+    /// memo is only a miss.
     pub(crate) fn project(&self, owner: impl Fn(RawKey) -> Option<Arc<Vec<u8>>>) -> Self {
         let mut entries = Vec::new();
         if reserve_entries(&mut entries, self.entries.len()).is_err() {

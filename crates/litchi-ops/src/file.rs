@@ -1,5 +1,4 @@
-//! The flat [`File`] enum and its format-neutral read surface (design
-//! section 4).
+//! The flat [`File`] enum and its format-neutral read surface.
 
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;
@@ -30,11 +29,11 @@ use crate::format::xlsx::Xlsx;
 use litchi_core::{FileFormat, Metadata};
 
 use crate::error::{Error, Result};
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 use crate::view::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 use crate::view::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use crate::view::WorkbookView;
 use crate::{Locked, Signed, ToleranceReport};
 
@@ -97,7 +96,7 @@ impl Family {
 }
 
 /// One opened input: a flat enum with one variant per format, plus the
-/// not-yet-editable [`Locked`] and [`Signed`] states (ADR 0033 §4).
+/// not-yet-editable [`Locked`] and [`Signed`] states.
 ///
 /// Every variant is one `Arc`-backed handle, so a `File` is a tag and one
 /// pointer, is `Send + Sync`, and clones with one reference-count increment.
@@ -108,10 +107,9 @@ impl Family {
 /// which its content hides until it is unlocked.
 ///
 /// Tier 1 and tier 2 variants (DOCX, XLSX, PPTX, XLSB, DOC, XLS, PPT) retain
-/// the leaf's editable owner. RTF retains its native package and supports
-/// paragraph text, insertion and paragraph-ordering writes. ODS retains its
-/// leaf package and supports cell, sheet, row, named-range, annotation and
-/// metadata writes; ODT and ODP remain read-only for now.
+/// the leaf's editable owner. RTF, ODS, ODT (with OTH and ODM) and ODP
+/// retain their leaf packages and write through the leaf's transactions;
+/// flat `.fods` spreadsheets and `.fodp` presentations are read-only.
 /// The Apple iWork variants (`Pages`, `Keynote`, `Numbers`)
 /// retain the leaf `Package` and write through its focused transactions;
 /// an iWork package directory opens as its single-file form and saves back
@@ -674,7 +672,9 @@ impl File {
     }
 
     /// The word-processing view: paragraphs, tables and elements. Available
-    /// when a document format (`doc`, `docx`, `rtf`, `odt`) is enabled.
+    /// when a document format (`doc`, `docx`, `rtf`, `odt`, `pages`) is
+    /// enabled, and served for every format [`Family::of`] places in
+    /// [`Family::Document`]: DOC, DOCX, RTF, ODT, OTH, ODM and Pages.
     ///
     /// # Errors
     ///
@@ -692,7 +692,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+    #[cfg(document_view)]
     pub fn document(&self) -> Result<DocumentView<'_>> {
         match self {
             #[cfg(feature = "docx")]
@@ -705,6 +705,11 @@ impl File {
             Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
                 Ok(DocumentView::odt(handle))
             },
+            #[cfg(feature = "pages")]
+            Self::Pages(handle) => handle
+                .pages()
+                .map(|package| DocumentView::pages(handle, package))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Document)),
             Self::Signed(signed) => signed.file().document(),
             #[allow(
@@ -716,7 +721,9 @@ impl File {
     }
 
     /// The presentation view: slides and slide count. Available when a
-    /// presentation format (`ppt`, `pptx`, `odp`) is enabled.
+    /// presentation format (`ppt`, `pptx`, `odp`, `keynote`) is enabled, and
+    /// served for every format [`Family::of`] places in
+    /// [`Family::Presentation`]: PPT, PPTX, ODP and Keynote.
     ///
     /// # Errors
     ///
@@ -734,7 +741,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+    #[cfg(presentation_view)]
     pub fn presentation(&self) -> Result<PresentationView<'_>> {
         match self {
             #[cfg(feature = "pptx")]
@@ -743,6 +750,11 @@ impl File {
             Self::Ppt(handle) => Ok(PresentationView::ppt(handle)),
             #[cfg(feature = "odp")]
             Self::Odp(handle) => Ok(PresentationView::odp(handle)),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(handle) => handle
+                .keynote()
+                .map(|package| PresentationView::keynote(handle, package))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Presentation)),
             Self::Signed(signed) => signed.file().presentation(),
             #[allow(
@@ -755,7 +767,9 @@ impl File {
 
     /// The workbook view: worksheet names and count, and the generic
     /// [`litchi_core::sheet::WorkbookTrait`]. Available when a workbook
-    /// format (`xls`, `xlsx`, `xlsb`, `ods`) is enabled.
+    /// format (`xls`, `xlsx`, `xlsb`, `ods`, `numbers`) is enabled, and
+    /// served for every format [`Family::of`] places in
+    /// [`Family::Workbook`]: XLS, XLSX, XLSB, ODS and Numbers.
     ///
     /// # Errors
     ///
@@ -771,7 +785,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+    #[cfg(workbook_view)]
     pub fn workbook(&self) -> Result<WorkbookView<'_>> {
         match self {
             #[cfg(feature = "xlsx")]
@@ -782,6 +796,11 @@ impl File {
             Self::Xls(handle) => Ok(WorkbookView::xls(handle)),
             #[cfg(feature = "ods")]
             Self::Ods(handle) => Ok(WorkbookView::ods(handle)),
+            #[cfg(feature = "numbers")]
+            Self::Numbers(handle) => handle
+                .numbers_worksheets()
+                .map(|(package, catalog)| WorkbookView::numbers(package, catalog))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Workbook)),
             Self::Signed(signed) => signed.file().workbook(),
             #[allow(

@@ -311,3 +311,15 @@ fn parses_real_libreoffice_fixture() {
             .any(|p| p.margin_right.is_some())
     );
 }
+
+#[test]
+fn embedded_binary_data_keeps_character_references() {
+    let embedded = wrap(
+        r#"<s:default-style s:family="paragraph"><s:paragraph-properties f:padding="0cm"><s:background-image><o:binary-data>AQIDBA==</o:binary-data></s:background-image></s:paragraph-properties></s:default-style>"#,
+    );
+    let expected = parse(&embedded).unwrap();
+    let embedded = wrap(
+        r#"<s:default-style s:family="paragraph"><s:paragraph-properties f:padding="0cm"><s:background-image><o:binary-data>AQ&#73;D&#x42;A==&#10;</o:binary-data></s:background-image></s:paragraph-properties></s:default-style>"#,
+    );
+    assert_eq!(parse(&embedded).unwrap(), expected);
+}

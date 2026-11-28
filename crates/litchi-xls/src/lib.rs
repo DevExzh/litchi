@@ -1,3 +1,4 @@
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // BIFF record models and their public facades intentionally retain names,
 // boolean fields, and value widths from the specification. Reshaping these

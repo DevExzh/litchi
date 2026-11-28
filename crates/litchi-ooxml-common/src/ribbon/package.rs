@@ -68,7 +68,7 @@ pub fn load<'a>(package: &'a OpcPackage, limits: &Limits) -> Result<Set<'a>> {
 ///
 /// The XML allocation is moved into the OPC part. A byte-identical update is
 /// a true no-op and preserves package signatures; any other change to a
-/// signed package is refused before it mutates anything (ADR 0006): remove
+/// signed package is refused before it mutates anything: remove
 /// the signature explicitly first, with [`OpcPackage::unsign`] or the format
 /// facade's `unsign`. Input must be UTF-8 XML.
 /// # Errors
@@ -173,7 +173,7 @@ fn replace_root_relationship(
 /// The complete deletion plan is resolved before mutation. Shared Ribbon or
 /// image parts remain in the package. An absent family returns `Ok(false)` and
 /// preserves signatures; removing a present family from a signed package is
-/// refused before it mutates anything (ADR 0006): remove the signature
+/// refused before it mutates anything: remove the signature
 /// explicitly first, with [`OpcPackage::unsign`] or the format facade's
 /// `unsign`.
 /// # Errors

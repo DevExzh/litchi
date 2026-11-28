@@ -5,6 +5,7 @@
 //! and edits will be layered over them without exposing package identifiers in
 //! ordinary APIs.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).
@@ -114,7 +115,7 @@ pub(crate) mod writer;
 pub use builder::Builder;
 
 pub use open_options::{OpenOptions, OpenPolicy};
-pub use raw::Error;
+pub use raw::{Error, Result};
 pub use semantic_limits::SemanticLimits;
 
 pub use leniency::{

@@ -481,8 +481,9 @@ impl SourceBackedDocument {
     ///
     /// Headings are paragraph-like objects. Formatting is omitted, inline
     /// `text:line-break` controls remain `\n`, and separators come from
-    /// `options`. Tracked-change definitions, note bodies, and ruby
-    /// pronunciation runs are excluded from visible text. The ODT parser
+    /// `options`. Tracked-change definitions, note citations, and ruby
+    /// pronunciation runs are excluded from visible text; the paragraphs of a
+    /// note body follow the paragraph that carries the note. The ODT parser
     /// applies a hard 64 MiB decoded-text ceiling in addition to the shared
     /// output limits in `options`.
     ///
@@ -543,6 +544,8 @@ impl SourceBackedDocument {
     }
 
     /// Return paragraphs, headings, lists, and tables in source document order.
+    ///
+    /// Notes are handled as described for [`crate::Document::elements`].
     pub fn elements(&self) -> Result<Vec<crate::elements::parser::OrderElement>> {
         self.check_source()?;
         let result =

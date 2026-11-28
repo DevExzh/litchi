@@ -1,25 +1,27 @@
 name: Publish to crates.io
 
 on:
-  # Trigger on new releases
   release:
     types: [published]
-  # Allow manual trigger for testing
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Run publish in dry-run mode'
+        description: 'Package and verify every crate without uploading'
         required: false
-        default: 'true'
-        type: choice
-        options:
-          - 'true'
-          - 'false'
+        default: true
+        type: boolean
+      skip_published:
+        description: 'Skip crates whose version is already on crates.io (resume an interrupted release)'
+        required: false
+        default: false
+        type: boolean
 
-# Restrict workflow permissions to minimum required
 permissions:
-    contents: read
-    # No write permissions by default
+  contents: read
+
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,98 +29,97 @@ env:
   REPO_OWNER: DevExzh
 
 jobs:
-  publish:
-    name: Build and Publish
+  # Manifest checks, publication order and `cargo publish --workspace
+  # --dry-run`. The dry run resolves the not-yet-published workspace crates
+  # through a local overlay registry, so it needs no token.
+  dry-run:
+    name: Check and dry-run the ordered publish
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+
     steps:
-      - name: Verify repository owner
-        run: |
-          echo "Triggered by: ${{ github.actor }}"
-          echo "Repository owner: ${{ env.REPO_OWNER }}"
-          echo "Event name: ${{ github.event_name }}"
-          
-          # For releases, check if the release was created by the owner
-          if [ "${{ github.event_name }}" = "release" ]; then
-            if [ "${{ github.event.release.author.login }}" != "${{ env.REPO_OWNER }}" ]; then
-              echo "❌ Error: Only the repository owner (${{ env.REPO_OWNER }}) can publish releases."
-              echo "Release was created by: ${{ github.event.release.author.login }}"
-              exit 1
-            fi
-          fi
-          
-          # For manual workflow dispatch, check if triggered by owner
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${{ github.actor }}" != "${{ env.REPO_OWNER }}" ] && [ "${{ github.actor }}" != "${{ github.repository_owner }}" ]; then
-              echo "❌ Error: Only the repository owner (${{ env.REPO_OWNER }}) can manually trigger this workflow."
-              echo "Triggered by: ${{ github.actor }}"
-              exit 1
-            fi
-          fi
-          
-          echo "✅ Authorization check passed"
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h .
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
+
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@1.95.0
-        with:
-          components: clippy, rustfmt
 
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-registry-
+      - name: Test the publication planner
+        run: python3 -m unittest tools.test_publish_crates
 
-      - name: Cache cargo index
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-git-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-git-
+      - name: Print the publication order
+        run: python3 tools/publish_crates.py order
 
-      - name: Cache target directory
-        uses: actions/cache@v4
-        with:
-          path: target
-          key: ${{ runner.os }}-target-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-target-
+      - name: Check manifests for publication
+        run: python3 tools/publish_crates.py check
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Package and verify every crate
+        run: python3 tools/publish_crates.py publish --dry-run
 
-      - name: Run clippy
-        run: cargo lint
+  publish:
+    name: Publish crates in dependency order
+    needs: dry-run
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)
+    runs-on: ubuntu-latest
+    # New crates are rate limited by crates.io; the planner waits and retries,
+    # and a rerun with skip_published resumes where the last run stopped.
+    timeout-minutes: 360
+    environment: crates-io
 
-      - name: Build with all features
-        run: cargo build --release --all-features
+    steps:
+      - name: Verify who triggered the release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_AUTHOR: ${{ github.event.release.author.login }}
+          ACTOR: ${{ github.actor }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ] && [ "$RELEASE_AUTHOR" != "$REPO_OWNER" ]; then
+            echo "Only $REPO_OWNER can publish a release; it was created by $RELEASE_AUTHOR." >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ACTOR" != "$REPO_OWNER" ] && [ "$ACTOR" != "$REPOSITORY_OWNER" ]; then
+            echo "Only $REPO_OWNER can publish manually; triggered by $ACTOR." >&2
+            exit 1
+          fi
 
-      - name: Run tests with all features
-        run: cargo test --release --all-features
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Verify package can be built
-        run: cargo package --all-features --allow-dirty
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
-      - name: Publish to crates.io (dry-run)
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true'
-        run: cargo publish --all-features --dry-run --token ${{ secrets.CRATES_IO_TOKEN }}
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@1.95.0
 
-      - name: Publish to crates.io
-        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'false')
-        run: cargo publish --all-features --token ${{ secrets.CRATES_IO_TOKEN }}
+      - name: Publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          SKIP_PUBLISHED: ${{ inputs.skip_published }}
+        run: |
+          args=()
+          if [ "$SKIP_PUBLISHED" = "true" ]; then
+            args+=(--skip-published)
+          fi
+          python3 tools/publish_crates.py publish "${args[@]}"
 
-      - name: Create publication summary
+      - name: Summarize
         if: success()
         run: |
-          echo "## 📦 Publication Successful" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Package **litchi** has been successfully published to crates.io!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "🔗 [View on crates.io](https://crates.io/crates/litchi)" >> $GITHUB_STEP_SUMMARY
-          echo "📚 [View documentation](https://docs.rs/litchi)" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Published crates"
+            echo
+            python3 tools/publish_crates.py order | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"

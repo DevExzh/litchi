@@ -138,11 +138,11 @@ impl CreateOptions {
 
 /// Create a new package with the default options.
 ///
-/// DOC, DOCX, PPT, RTF, XLS, XLSX, XLSB, PPTX, ODS, ODT and ODP have native-backed unified creators.
+/// Every format has a unified creator when its feature is enabled: DOC,
+/// DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT, OTH, ODM, ODS, ODP, the ODF
+/// object formats (ODG, ODC, ODI, ODB, ODF) and Pages, Keynote and Numbers.
 /// The DOC creator emits one ordinary blank document paragraph; template and
-/// Strict options are refused explicitly. Other formats
-/// return a typed capability or format refusal according to the features and
-/// creators present in this build.
+/// Strict options are refused explicitly.
 ///
 /// # Errors
 ///

@@ -1188,14 +1188,14 @@
       "mode": "issues",
       "code": "unsupported_capability",
       "followUp": "validate",
-      "reason": "the issues view needs the validators `validate` adds"
+      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     {
       "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the forms view needs the validators `validate` adds"
+      "followUp": "form-fields",
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",
@@ -1262,7 +1262,7 @@
         "set": true,
         "writeGap": {
           "code": "unsupported_capability",
-          "followUp": "an owner-approved regular-expression dependency",
+          "followUp": "a regular-expression engine dependency",
           "reason": "Litchi has no approved regular-expression engine; `regex=true` and OfficeCLI's `r\"...\"` patterns are refused"
         }
       }

@@ -2784,7 +2784,7 @@ fn prove_package_dialect(package: &OpcPackage, presentation: &dyn Part) -> Resul
             continue;
         }
         // The dialect check reads every XML part's markup, so every XML part
-        // is decoded here (ADR 0030).
+        // is decoded here.
         let part_blob = package.get_part(part.partname()).map_err(Error::from)?;
         let (part_transitional, part_strict) = dialect_namespace_flags(part_blob.blob());
         if part_transitional && part_strict {

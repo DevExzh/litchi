@@ -160,7 +160,7 @@ impl std::error::Error for AuthorizationError {}
 ///
 /// [`Self::default`] enforces document protection. `AllowProtected` is an
 /// explicit, caller-created capability carrying the identity and reason
-/// required by ADR-0006. The record does not perform password verification,
+/// required to bypass protection. The record does not perform password verification,
 /// authentication, or cryptographic auditing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ProtectionPolicy {

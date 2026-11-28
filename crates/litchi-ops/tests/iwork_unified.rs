@@ -519,7 +519,7 @@ mod directories {
     }
 }
 
-/// ADR 0034 §7: Keynote and Numbers metadata writes are a typed unsupported
+/// Keynote and Numbers metadata writes are a typed unsupported
 /// capability until their native acceptance gates pass.
 #[cfg(all(feature = "keynote", feature = "numbers"))]
 mod iwork_metadata_write {

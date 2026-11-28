@@ -4,9 +4,9 @@
 //! The defect these tests guard: building the same eight-storage document in
 //! twelve separate processes produced twelve distinct files of identical
 //! length, because `OleWriter` held its storage paths in a `HashSet` whose
-//! iteration order is seeded per process. ADR 0006 requires serialization to be
-//! deterministic unless a `Clock`, actor identity, or cryptographic RNG is
-//! explicitly supplied, and the writer is supplied none.
+//! iteration order is seeded per process. Serialization must be deterministic
+//! unless a `Clock`, actor identity, or cryptographic RNG is explicitly supplied,
+//! and the writer is supplied none.
 //!
 //! Each `OleWriter::new()` builds its own `RandomState`, which Rust seeds from a
 //! per-thread counter that advances on every construction, so repeating a build

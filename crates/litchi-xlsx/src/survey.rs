@@ -1929,7 +1929,7 @@ pub(crate) fn load_with_limits(package: &OpcPackage, limits: &Limits) -> Result<
         }
     }
     for part in survey_parts {
-        // The survey payload is read, so it is decoded here (ADR 0030).
+        // The survey payload is read, so it is decoded here.
         let part = package.get_part(part.partname())?;
         if part.blob().len() > limits.max_part_bytes() {
             return Err(invalid(format!(
@@ -4078,7 +4078,7 @@ fn allocate_relationship_id(
 /// Whether the package holds a part named `name`.
 ///
 /// Only `PartNotFound` proves absence; any other refusal from an existing
-/// part propagates instead of reading as a free name (ADR 0030).
+/// part propagates instead of reading as a free name.
 fn part_exists(package: &OpcPackage, name: &PackURI) -> Result<bool> {
     match package.get_part(name) {
         Ok(_) => Ok(true),
@@ -4115,7 +4115,7 @@ fn find_table_part(package: &OpcPackage, table_name: &str) -> Result<PackURI> {
         .filter(|part| part.content_type() == ct::SML_TABLE)
     {
         // Only a table part's payload is parsed, so only table parts are
-        // decoded (ADR 0030).
+        // decoded.
         let Some(table) = crate::table::parse_table_xml(package.get_part(part.partname())?.blob())?
         else {
             continue;

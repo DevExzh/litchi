@@ -531,7 +531,7 @@ impl Pptx {
             error(Code::MissingProperty, "modern comments require an author")
                 .with_property("author")
         })?;
-        // The editor reads no clock (ADR 0034): the stamp is the caller's.
+        // The editor reads no clock: the stamp is the caller's.
         let created = values.created.ok_or_else(|| {
             error(
                 Code::MissingProperty,

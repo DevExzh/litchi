@@ -566,7 +566,7 @@ impl Edit {
         );
         let mut splices = Splices::default();
         splices.insert(offset, markup.cell(&cell.text, cell.width)?);
-        // Keep the grid in step (OfficeCLI BUG-R1-P0-2).
+        // Keep the table grid in step with the new cell, so every column has a grid entry.
         if let Some(grid) = &layout.grid {
             let span = target.cells.iter().map(|cell| cell.span).sum::<usize>() + 1;
             let missing = span.saturating_sub(grid.columns.len());

@@ -16,8 +16,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// What a `Workbook` reads: a unified file of the workbook family, or a
-/// Numbers document, which `litchi::File` opens without a family view.
+/// What a `Workbook` reads: a unified file of the workbook family, including
+/// a Numbers document whose binding-specific projections use its leaf package.
 enum Source {
     File(litchi::File),
     Numbers(litchi::File),
@@ -55,9 +55,8 @@ pub struct Workbook {
 impl Workbook {
     fn read(path: &std::path::Path) -> Result<Source, Failure> {
         match litchi::open(path) {
-            // `litchi::File` opens Numbers packages and package
-            // directories, but its family views do not cover them; this
-            // reader projects the package the file retains.
+            // Keep the binding's existing leaf-backed Numbers projection. The
+            // Rust facade also exposes a Numbers family view.
             Ok(file) if file.format() == Some(CoreFormat::Numbers) => Ok(Source::Numbers(file)),
             Ok(file) => match file.workbook() {
                 Ok(_) => Ok(Source::File(file)),

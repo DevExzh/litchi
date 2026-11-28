@@ -1,6 +1,5 @@
 //! The [`Locked`] state of [`File`](crate::File): an encrypted input that
-//! is neither readable nor editable until it is unlocked (ADR 0006
-//! `Locked<T>`).
+//! is neither readable nor editable until it is unlocked.
 
 use std::fmt;
 use std::sync::Arc;
@@ -42,7 +41,7 @@ pub enum EncryptionKind {
 }
 
 /// An encrypted input: recognized, but neither readable nor editable until
-/// it is unlocked with its password (ADR 0006 `Locked<T>`).
+/// it is unlocked with its password.
 ///
 /// Reads and family views of a [`File::Locked`](crate::File::Locked) return
 /// [`Code::DocumentProtected`](crate::Code::DocumentProtected). The handle
@@ -208,19 +207,7 @@ impl Locked {
     /// The error a `family` view of a locked file returns: the wrong-family
     /// refusal when the format is known and belongs to another family, and
     /// [`Self::read_error`] otherwise.
-    #[cfg(any(
-        feature = "doc",
-        feature = "docx",
-        feature = "rtf",
-        feature = "odt",
-        feature = "ppt",
-        feature = "pptx",
-        feature = "odp",
-        feature = "xls",
-        feature = "xlsx",
-        feature = "xlsb",
-        feature = "ods"
-    ))]
+    #[cfg(any(document_view, presentation_view, workbook_view))]
     pub(crate) fn view_error(&self, family: Family) -> Error {
         match self.family() {
             Some(known) if known != family => Error::unsupported_format(self.0.format),

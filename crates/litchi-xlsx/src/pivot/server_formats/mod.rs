@@ -2024,7 +2024,7 @@ fn validate_candidate_limits(package: &OpcPackage) -> Result<()> {
     let mut total = 0u64;
     let maximum_part_bytes = caller_part_limit(limits);
     // The per-Part and aggregate ceilings are charged against inflated
-    // bytes, so this census decodes every payload (ADR 0030).
+    // bytes, so this census decodes every payload.
     for part in package.try_iter_parts() {
         let bytes = part?.blob().len();
         if bytes > MAX_PART_BYTES || bytes > maximum_part_bytes {
@@ -2054,7 +2054,7 @@ fn caller_attribute_limit(limits: SourceLimits) -> usize {
 
 fn package_total_bytes(package: &OpcPackage) -> Result<u64> {
     // The aggregate Part ceiling is charged against inflated bytes, so this
-    // census decodes every payload (ADR 0030).
+    // census decodes every payload.
     package.try_iter_parts().try_fold(0u64, |total, part| {
         total
             .checked_add(u64::try_from(part?.blob().len()).unwrap_or(u64::MAX))

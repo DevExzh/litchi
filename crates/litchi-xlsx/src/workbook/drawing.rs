@@ -884,7 +884,7 @@ fn validate_svg<'a>(
 ///
 /// The index holds part metadata only. A lookup resolves the indexed exact
 /// name through the fallible accessor, so a batch read surfaces the same
-/// decode refusal as the one-owner read (ADR 0030) and still never takes the
+/// decode refusal as the one-owner read and still never takes the
 /// linear fallback.
 struct ContentPartTargetIndex<'a> {
     package: &'a OpcPackage,

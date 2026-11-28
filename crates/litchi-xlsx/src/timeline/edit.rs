@@ -11,7 +11,7 @@
 //! package. The source package never changes.
 //!
 //! An operation that would change a signed package is refused with
-//! [`Error::Signed`] and stages nothing (ADR 0006); an operation that changes
+//! [`Error::Signed`] and stages nothing; an operation that changes
 //! nothing (an absent name, a reorder into the stored bytes) keeps the
 //! signature byte for byte. Remove the signature explicitly first
 //! ([`crate::Package::unsign`]) to edit a signed workbook.

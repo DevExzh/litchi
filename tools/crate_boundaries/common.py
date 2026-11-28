@@ -308,7 +308,7 @@ IWA_IMAGE_ADJUSTMENTS_OWNER_MODULES = {
     ecosystem: re.compile(r"(?m)^\s*mod\s+(?:r#)?image_adjustments\s*;")
     for ecosystem in ("Numbers",)
 } | {
-    # ADR 0034: the Pages and Keynote owners are crate-visible so their
+    # The Pages and Keynote owners are crate-visible so their
     # focused family modules can re-export the short names; ``pub mod``
     # remains rejected.
     ecosystem: re.compile(
@@ -317,7 +317,7 @@ IWA_IMAGE_ADJUSTMENTS_OWNER_MODULES = {
     for ecosystem in ("Keynote", "Pages")
 }
 # Ecosystems whose semantic image-adjustment types are published through an
-# ADR 0034 transaction module (checked by the shared Pages family helper)
+# focused transaction module (checked by the shared Pages family helper)
 # rather than through the crate root.
 IWA_IMAGE_ADJUSTMENTS_TRANSACTION_FAMILY_OWNERS = {"Pages": "image_adjustments"}
 IWA_IMAGE_ADJUSTMENTS_RETIRED_WRITE_SEAM = (
@@ -356,7 +356,7 @@ IWA_IMAGE_ADJUSTMENTS_SEMANTIC_TYPES = {
         "Patch",
         "Diagnostics",
     ),
-    # ADR 0034 short names, published as ``litchi_pages::image::adjustments``.
+    # Canonical short names, published as ``litchi_pages::image::adjustments``.
     "Pages": (
         "Error",
         "Edit",
@@ -364,7 +364,7 @@ IWA_IMAGE_ADJUSTMENTS_SEMANTIC_TYPES = {
         "Patch",
         "Diagnostics",
     ),
-    # ADR 0034: short names in `shape::image::adjustments`.
+    # Short names in `shape::image::adjustments`.
     "Numbers": (
         "Error",
         "Edit",
@@ -903,7 +903,7 @@ RUST_SEMICOLON_ITEM_KEYWORDS = frozenset({"const", "mod", "static", "type", "use
 PAGES_SOURCE_ROOT = Path("crates/litchi-pages/src")
 PAGES_PACKAGE_SOURCE = PAGES_SOURCE_ROOT / "package.rs"
 
-# ADR 0034: every Pages transaction family lives in a
+# Every Pages transaction family lives in a
 # ``pub(crate) mod <owner>;`` under ``package/`` that defines the canonical
 # short names (``Edit``, ``Patch``, ``Commit``, ``Diagnostics``, ``Error``,
 # ``LimitKind`` plus a few family extras), and exactly one public module
@@ -1094,7 +1094,7 @@ FACADE_SOURCE_ROOT = Path("crates/litchi/src")
 # re-export shape and prevents a package alias from being hidden behind a
 # semantic namespace.
 SEMANTIC_FACADE_REQUIRED_EXPORTS = {
-    # ADR 0034: the Pages reader returns the leaf's
+    # The Pages reader returns the leaf's
     # ``PackageError`` and is configured by ``OpenOptions`` with the
     # ``SourceLimits``/``SemanticLimits`` profiles.  The retired
     # ``DocumentSourceLimits``/``ReadError`` family is listed in
@@ -1124,7 +1124,7 @@ SEMANTIC_FACADE_REQUIRED_EXPORTS = {
             "TextSpan",
         }
     ),
-    # ADR 0034: the deck projection is `Presentation`, its
+    # The deck projection is `Presentation`, its
     # reader errors live in `presentation`, and the ingress envelope is the
     # crate `OpenOptions` with checked source and semantic limits.
     "keynote": frozenset(
@@ -1155,7 +1155,7 @@ SEMANTIC_FACADE_REQUIRED_EXPORTS = {
             "Transition",
         }
     ),
-    # ADR 0034.
+    # 
     "numbers": frozenset(
         {
             "Workbook",
@@ -1208,7 +1208,7 @@ SEMANTIC_FACADE_OWNER_ALLOWED_NAMES = {
     "pages": frozenset({"PackageError"}),
 }
 # Per-owner names that must not reappear in a semantic facade.  For Pages these
-# are the ingress types deleted by ADR 0034.
+# are the removed prefixed ingress types.
 SEMANTIC_FACADE_OWNER_FORBIDDEN_NAMES = {
     "pages": frozenset(
         {
@@ -4559,7 +4559,7 @@ def _audit_focused_chart_arrangement_owner_source_topology(
 
     ``owner_module_visibility`` is the exact visibility the package owner
     module must carry: ``None`` for a private ``mod``, ``"pub(crate)"`` for
-    the ADR 0034 Pages owners.  A ``pub mod`` owner is always rejected.
+    the Pages owners.  A ``pub mod`` owner is always rejected.
 
     The ratchet is deliberately limited to the public package seam and a few
     stable ownership markers.  Native graph identifiers and wire helpers may
@@ -5298,7 +5298,7 @@ IWA_TABLE_MERGE_TRANSACTION_SPECS = (
         "library_path": Path("crates/litchi-numbers/src/lib.rs"),
         "module_name": "table_merges",
         "transaction_module": "transaction",
-        # ADR 0034: the family carries short names and is
+        # The family carries short names and is
         # published through one focused module instead of prefixed aliases.
         "prefix": "",
         "focused_module": Path("crates/litchi-numbers/src/table/merge.rs"),
@@ -5326,7 +5326,7 @@ IWA_TABLE_MERGE_TRANSACTION_SPECS = (
         "module_name": "body_table_merges",
         "transaction_module": "transaction",
         "prefix": "BodyTableMerges",
-        # ADR 0034: canonical short names published only by
+        # Canonical short names published only by
         # ``litchi_pages::table::merge::transaction``.
         "type_names": {
             suffix: suffix for suffix in ("Edit", "Patch", "Commit", "Diagnostics")
@@ -5359,7 +5359,7 @@ IWA_TABLE_MERGE_TRANSACTION_SPECS = (
             "crates/litchi-keynote/src/package/slide_table_merges/transaction.rs"
         ),
         "package_path": KEYNOTE_TABLE_MERGE_PACKAGE_SOURCE,
-        # ADR 0034: the family's public home is
+        # The family's public home is
         # `slide::table::merge::transaction` with unprefixed names.
         "package_export_path": Path("crates/litchi-keynote/src/slide/table/merge.rs"),
         "library_path": Path("crates/litchi-keynote/src/slide/table/merge.rs"),
@@ -7033,7 +7033,7 @@ def _audit_table_merge_transaction_source_topology(
 
     format_name = spec["format_name"]
     prefix = spec["prefix"]
-    # ADR 0034 Pages owners define the canonical short names (``Edit``,
+    # Pages owners define the canonical short names (``Edit``,
     # ``Patch``, ...); other formats still use ``<prefix><suffix>``.
     type_names = {
         suffix: spec.get("type_names", {}).get(suffix, f"{prefix}{suffix}")
@@ -7155,7 +7155,7 @@ def _audit_table_merge_transaction_source_topology(
             else [(public_file.relative_to(root), public_scope)]
         )
     elif package_source:
-        # A format whose focused family module is the public home (ADR 0034)
+        # A format whose focused family module is the public home
         # checks that module instead of the package
         # facade.
         export_path = spec.get("package_export_path", package_path)

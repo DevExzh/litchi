@@ -54,7 +54,7 @@ pub struct Json<'f> {
     inner: Inner<'f>,
 }
 
-/// One variant per format adapter (static dispatch, ADR 0004).
+/// One variant per format adapter (static dispatch).
 enum Inner<'f> {
     #[cfg(feature = "doc")]
     Doc(crate::format::doc::views::Json),
@@ -82,6 +82,8 @@ enum Inner<'f> {
     Object(crate::format::odf_tree::views::Json),
     #[cfg(iwork_adapter)]
     Iwork(crate::format::iwork::views::Json),
+    /// The `issues` view: a validation report.
+    Issues(Box<crate::raw::Validation>),
     /// Keeps `'f` in use; uninhabited.
     #[allow(dead_code, reason = "uninhabited: only keeps the lifetime in use")]
     Never(Infallible, PhantomData<&'f ()>),
@@ -176,6 +178,13 @@ impl Json<'_> {
         }
     }
 
+    /// The `issues` view of any validating format.
+    pub(crate) fn issues(validation: crate::raw::Validation) -> Self {
+        Self {
+            inner: Inner::Issues(Box::new(validation)),
+        }
+    }
+
     /// An iWork object-tree view (Pages, Keynote, Numbers).
     #[cfg(iwork_adapter)]
     pub(crate) fn iwork(json: crate::format::iwork::views::Json) -> Self {
@@ -214,6 +223,7 @@ impl Serialize for Json<'_> {
             Inner::Object(json) => json.serialize(serializer),
             #[cfg(iwork_adapter)]
             Inner::Iwork(json) => json.serialize(serializer),
+            Inner::Issues(validation) => validation.serialize(serializer),
             Inner::Never(never, _) => match *never {},
         }
     }

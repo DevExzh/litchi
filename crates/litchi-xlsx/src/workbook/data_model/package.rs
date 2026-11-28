@@ -85,7 +85,7 @@ fn load_shared_model(
             part.partname()
         )));
     }
-    // The Data Model payload is read, so it is decoded here (ADR 0030).
+    // The Data Model payload is read, so it is decoded here.
     let decoded = package.get_part(part.partname())?;
     let blob = decoded.blob();
     if blob.is_empty() {
@@ -173,7 +173,7 @@ fn publish_data_model(
             return Err(invalid("package contains multiple Data Model parts"));
         }
         // The content type is part metadata, so the exact-name part is
-        // inspected without decoding its payload (ADR 0030).
+        // inspected without decoding its payload.
         if package.iter_parts().any(|part| {
             part.partname().as_str() == DATA_MODEL_PART_NAME
                 && part.content_type() != DATA_MODEL_CONTENT_TYPE
@@ -242,7 +242,7 @@ fn publish_data_model(
     let uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(Error::Uri)?;
     match value {
         // Only `PartNotFound` proves the Data Model part absent; any other
-        // refusal propagates rather than reading as absence (ADR 0030).
+        // refusal propagates rather than reading as absence.
         Some(value) => match package.get_part_mut(&uri) {
             Ok(part) => {
                 if part.content_type() != DATA_MODEL_CONTENT_TYPE {
@@ -1315,7 +1315,7 @@ impl Patch {
         if self.before.source.connections_part.is_none() {
             if let Some(restored) = &self.after.source.connections_part {
                 // Only `PartNotFound` proves the restored owner absent; any
-                // other refusal propagates (ADR 0030).
+                // other refusal propagates.
                 match target.get_part(&restored.name) {
                     Ok(_) => {
                         return Err(Error::PatchConflict {
@@ -1407,7 +1407,7 @@ fn capture_source(
     let workbook = package.get_part(workbook_name)?;
     let model_uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(Error::Uri)?;
     // Only `PartNotFound` proves the model part absent; any other refusal
-    // propagates rather than capturing a source without it (ADR 0030).
+    // propagates rather than capturing a source without it.
     let model_part = match package.get_part(&model_uri) {
         Ok(part) => Some(source_part(package, part)?),
         Err(litchi_opc::OpcError::PartNotFound(_)) => None,
@@ -1552,7 +1552,7 @@ fn publish_snapshot(
 
 fn publish_source_part(package: &mut OpcPackage, part: &SourcePart) -> Result<()> {
     // Only `PartNotFound` proves the part absent; any other refusal
-    // propagates rather than taking the add path (ADR 0030).
+    // propagates rather than taking the add path.
     let existing = match package.get_part(&part.name) {
         Ok(existing) => Some(existing),
         Err(litchi_opc::OpcError::PartNotFound(_)) => None,

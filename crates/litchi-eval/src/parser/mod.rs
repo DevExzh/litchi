@@ -1,7 +1,7 @@
 //! Internal helpers for parsing simple Excel-style formulas.
 //!
 //! This module is intentionally small and focused. It currently provides
-//! minimal support for Phase 1 of the evaluator:
+//! minimal support:
 //!
 //! - Literal constants: numbers, strings, booleans.
 //! - Single-cell references in A1 notation, with optional sheet qualifiers.

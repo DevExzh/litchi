@@ -46,7 +46,7 @@ impl Source {
     /// Validate `staged` as a complete workbook and publish it as a new
     /// package under the source's policies.
     /// A changed graph of a signed package is refused with
-    /// [`crate::Error::Signed`] (ADR 0006).
+    /// [`crate::Error::Signed`].
     pub(crate) fn publish(&self, staged: OpcPackage) -> Result<Package> {
         crate::signature_policy::ensure_unsigned(self.package.opc())?;
         self.package.derive(staged)
@@ -100,7 +100,7 @@ pub(crate) fn replay<P: Record>(
 }
 
 /// The `Commit`, `Diagnostics` and `Error` members of a record family whose
-/// `Patch` implements [`Record`] (ADR 0034 §3).
+/// `Patch` implements [`Record`].
 macro_rules! record_family {
     ($what:literal) => {
         pub use crate::Error;

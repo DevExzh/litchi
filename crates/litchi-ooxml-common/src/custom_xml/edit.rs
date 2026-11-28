@@ -308,7 +308,7 @@ impl Edit {
     ///
     /// An unchanged edit publishes the source package itself, so a signed
     /// package keeps its signature; a changed one is refused for a signed
-    /// package (ADR 0006): remove the signature explicitly first, with
+    /// package: remove the signature explicitly first, with
     /// [`OpcPackage::unsign`] or the format facade's `unsign`.
     /// # Errors
     ///

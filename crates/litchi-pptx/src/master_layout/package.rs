@@ -93,7 +93,7 @@ pub(crate) fn preflight_add_slide_layout(
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -180,7 +180,7 @@ fn add_slide_master_inner(package: &mut OpcPackage) -> Result<AuthoredSlideMaste
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -285,7 +285,7 @@ fn add_slide_layout_inner(
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -329,7 +329,7 @@ pub(crate) fn store_placeholder_shape_with_shape_limits(
 ///
 /// A change to a signed package is refused with
 /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-/// (ADR 0006) before anything is mutated: remove the signature explicitly
+/// before anything is mutated: remove the signature explicitly
 /// first, with [`Package::unsign`](crate::Package::unsign) or, on a raw
 /// package, [`OpcPackage::unsign`](litchi_opc::OpcPackage::unsign). An exact
 /// no-op keeps the signature.
@@ -379,7 +379,7 @@ pub(crate) fn remove_slide_layout(
             continue;
         }
         // Only a slide-master part's payload is parsed, so only a slide
-        // master's payload is decoded (ADR 0030).
+        // master's payload is decoded.
         let master_blob = package.get_part(part.partname())?.blob();
         for reference in parse_layout_id_list(master_blob)? {
             let Some(relationship) = part.rels().get(reference.relationship_id()) else {

@@ -101,16 +101,13 @@
       "supported": true
     },
     "issues": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the issues view needs the validators `validate` adds"
+      "supported": true
     },
     "forms": {
       "supported": false,
       "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the forms view needs the validators `validate` adds"
+      "followUp": "form-fields",
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     "html": {
       "supported": false,
@@ -2842,7 +2839,7 @@
       "element": "document",
       "context": "signed-or-encrypted-package",
       "code": "unsupported_capability",
-      "followUp": "ADR 0034 ODF security vocabulary",
+      "followUp": "editing of signed and encrypted ODF packages",
       "reason": "the leaf preserves signed and encrypted packages only as exact no-ops; changed writes are refused"
     },
     {
@@ -2865,17 +2862,10 @@
     },
     {
       "subject": "view",
-      "mode": "issues",
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the issues view needs the validators `validate` adds"
-    },
-    {
-      "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "the forms view needs the validators `validate` adds"
+      "followUp": "form-fields",
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",

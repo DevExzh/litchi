@@ -497,8 +497,8 @@ fn the_durable_patch_is_untouched_by_retention() -> Result<()> {
 }
 
 /// Source ratchet: nothing on the retention path may reach the filesystem, a
-/// temporary file or a scratch provider.  ADR 0005 forbids litchi from
-/// spilling document content automatically, and a candidate archive is a
+/// temporary file or a scratch provider.  Litchi must never spill
+/// document content automatically, and a candidate archive is a
 /// complete presentation package.
 #[test]
 fn the_retention_path_never_spills() {

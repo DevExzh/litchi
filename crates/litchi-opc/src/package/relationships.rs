@@ -1675,7 +1675,7 @@ impl OpcPackage {
         if member_present {
             // The bytes become the owner's retained `.rels` source, which the
             // writer publishes without its audit. Audit them before mutating
-            // the package (ADR 0006).
+            // the package.
             super::verified_metadata_token(
                 &relationship_uri,
                 Arc::clone(&replacement),
@@ -1752,7 +1752,7 @@ impl OpcPackage {
         if replacement.member_present {
             // The token becomes the owner's retained `.rels` source, which the
             // writer publishes without its audit. Its bytes came from the
-            // caller, so audit them before any mutation (ADR 0006).
+            // caller, so audit them before any mutation.
             let member = replacement
                 .owner
                 .rels_uri()

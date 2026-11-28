@@ -52,7 +52,7 @@ fn drawing_error(error: litchi_drawingml::Error, context: &str) -> Error {
 /// Dropping this value discards all staged changes without changing its source.
 ///
 /// A signed package is edited only after its signature is removed
-/// explicitly with [`Package::unsign`](crate::Package::unsign) (ADR 0006):
+/// explicitly with [`Package::unsign`](crate::Package::unsign):
 /// [`Self::commit`] refuses a changed commit over a signed package, and the
 /// verbs that stage through the package-level edit families (comments,
 /// modern comments, table styles, charts, masters and layouts) refuse it
@@ -1856,8 +1856,8 @@ impl Edit {
     /// Create or replace the validated table-style catalog in this transaction.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -1872,8 +1872,8 @@ impl Edit {
     /// Remove the optional table-style catalog and its relationship.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -1948,8 +1948,8 @@ impl Edit {
     /// Returns the new frame's shape ID.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2103,8 +2103,7 @@ impl Edit {
     /// changed; identical bytes are an exact no-op.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006).
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy).
     ///
     /// # Errors
     ///
@@ -2192,8 +2191,8 @@ impl Edit {
     /// Add a slide master and all required theme relationships.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2209,8 +2208,8 @@ impl Edit {
     /// Add a typed slide layout to an existing master.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2232,8 +2231,8 @@ impl Edit {
     /// Remove an unreferenced slide layout and its exact graph edges.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2249,8 +2248,8 @@ impl Edit {
     /// Add a legacy comment author to the presentation comment graph.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2275,8 +2274,8 @@ impl Edit {
     /// Add a legacy comment owned by one selected slide.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2303,8 +2302,8 @@ impl Edit {
     /// Remove one legacy comment by stable author/index identity.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2336,8 +2335,8 @@ impl Edit {
     /// collision-safely by the modern-comment owner.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2359,8 +2358,8 @@ impl Edit {
     /// Replace a modern-comment author without changing its stable GUID.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2388,8 +2387,8 @@ impl Edit {
     /// Remove one unreferenced modern-comment author.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2410,8 +2409,8 @@ impl Edit {
     /// Reorder all modern-comment authors by a complete stable-GUID list.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2436,8 +2435,8 @@ impl Edit {
     /// Add a typed `PowerPoint` 2018 modern comment to one selected slide.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2465,8 +2464,8 @@ impl Edit {
     /// Replace one modern comment without changing its stable GUID.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2496,8 +2495,8 @@ impl Edit {
     /// Reorder all modern comments on one slide by a complete stable-GUID list.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2524,8 +2523,8 @@ impl Edit {
     /// Add a stable-ID reply to one modern-comment thread.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2555,8 +2554,8 @@ impl Edit {
     /// Replace one modern-comment reply without changing its stable GUID.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2589,8 +2588,8 @@ impl Edit {
     /// retaining opaque extension entries.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2623,8 +2622,8 @@ impl Edit {
     /// retaining opaque extension entries.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2658,8 +2657,8 @@ impl Edit {
     /// Remove one modern comment and its empty per-slide part when unshared.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2686,8 +2685,8 @@ impl Edit {
     /// Remove one modern-comment reply by stable identity.
     ///
     /// Staging a change to a signed package is refused with
-    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy)
-    /// (ADR 0006): remove the signature explicitly with
+    /// [`OpcError::SignedSourceRequiresExplicitPolicy`](litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy):
+    /// remove the signature explicitly with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts.
     ///
@@ -2767,7 +2766,7 @@ impl Edit {
     /// Validate and consume all staged edits into one atomic commit.
     ///
     /// A changed commit invalidates every package signature, so a changed
-    /// commit over a signed package is refused (ADR 0006): the signature must
+    /// commit over a signed package is refused: the signature must
     /// be removed explicitly first, with
     /// [`Package::unsign`](crate::Package::unsign) before the transaction
     /// starts. An exact no-op commits the unchanged source, signature
@@ -2986,7 +2985,7 @@ pub(crate) fn refuse_equation_shape(
     Ok(())
 }
 
-/// Refuse a changed commit over a signed package (ADR 0006).
+/// Refuse a changed commit over a signed package.
 ///
 /// The change invalidates every package signature, and removing one is an
 /// explicit operation ([`crate::Package::unsign`]), never a side effect of an

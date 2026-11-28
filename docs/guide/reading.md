@@ -1,0 +1,276 @@
+# Reading files
+
+## Opening
+
+`litchi::open(path)` reads a file and `litchi::open_bytes(bytes)` reads an
+in-memory input. Both detect the format from the content in one pass. Each
+returns a `File`: an enum with one
+variant per enabled format (`File::Docx`, `File::Xls`, `File::Numbers`, ...),
+plus `File::Locked` for an encrypted input and `File::Signed` for a signed
+one (see [Security model](security.md)).
+
+### What the file name changes
+
+The content decides the format; a misleading extension never makes Litchi
+read a file as another format. The name given to `open` has only these
+effects:
+
+- **OOXML extensions** (`.docx`, `.docm`, `.dotx`, `.dotm`, `.xlsx`, `.xlsm`,
+  `.xltx`, `.xltm`, `.xlsb`, `.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`,
+  `.potm`):
+  - the input must be a ZIP package or a compound file holding an encrypted
+    OOXML package. Anything else is first held to the OOXML input-size limit
+    (`OpenOptions::ooxml_limits`) and then fails with `corrupt_file`. An RTF
+    file renamed `notes.docx` fails with `open`, while `open_bytes` of the
+    same bytes opens it as RTF;
+  - a compound file that does not hold an encrypted OOXML package fails with
+    `corrupt_file` too;
+  - an encrypted OOXML package cannot be identified before it is decrypted,
+    so `Locked::format()` reports the format the extension names. From
+    `open_bytes`, or under another name, it is `None` until the file is
+    unlocked;
+  - with the default `SourceMode::Auto`, an OpenDocument text package under
+    such a name is held to the OOXML input-size limit, and a ZIP whose OOXML
+    probe fails (for example on a missing or malformed `[Content_Types].xml`)
+    fails with that error, where under another name Litchi would go on to try
+    the other ZIP-based formats, such as OpenDocument. With
+    `SourceMode::Eager` these two effects do not apply.
+- **`.doc`, `.dot` and `.wbk`**: with the default `SourceMode::Auto`, a
+  compound file under such a name is read into memory at once instead of on
+  demand. The result is the same.
+
+`litchi::open_with` and `litchi::open_bytes_with` take `OpenOptions` for
+limits and policy; the common case needs none (see
+[Errors and limits](errors-and-limits.md)).
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let same = litchi::open_bytes(std::fs::read("../../test-data/ooxml/docx/table-alignment.docx")?)?;
+    assert_eq!(file.format(), same.format());
+    Ok(())
+}
+```
+
+## Reads every format shares
+
+| Method | Returns |
+|---|---|
+| `format()` | The detected `FileFormat`. |
+| `family()` | `Family::Document`, `Family::Presentation` or `Family::Workbook`. |
+| `text()` | The plain text of the whole file. |
+| `metadata()` | Title, author, dates and other document properties, or `None` for a format that stores none. |
+| `tolerance_report()` | What the reader repaired while opening a damaged file. |
+| `capabilities()` | What this handle supports (see below). |
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    println!("{}", file.text()?);
+    if let Some(metadata) = file.metadata()? {
+        println!("{:?} by {:?}", metadata.title, metadata.author);
+    }
+    if !file.tolerance_report()?.is_clean() {
+        println!("repaired: {:?}", file.tolerance_report()?.repairs());
+    }
+    Ok(())
+}
+```
+
+## Family views
+
+Family reads go through the view of the file's family: `document()`,
+`presentation()` or `workbook()`. Every format has the view of its family:
+`document()` reads DOC, DOCX, RTF, ODT and Pages; `presentation()` reads PPT,
+PPTX, ODP and Keynote; `workbook()` reads XLS, XLSX, XLSB, ODS and Numbers. A
+view refuses a file of another family with the `unsupported_format` code, and
+`Error::detected` names the format it found.
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let document = file.document()?;
+    println!("{} paragraphs", document.paragraph_count()?);
+    for element in document.elements()? {
+        if let Some(paragraph) = element.as_paragraph() {
+            println!("{}", paragraph.text()?);
+        } else if let Some(table) = element.as_table() {
+            println!("table with {} rows", table.row_count()?);
+        }
+    }
+
+    let error = file.workbook().unwrap_err();
+    assert_eq!(error.code(), litchi::Code::UnsupportedFormat);
+    assert_eq!(error.detected(), Some(litchi::FileFormat::Docx));
+    Ok(())
+}
+```
+
+[Spreadsheets](spreadsheets.md), [Presentations](presentations.md) and
+[Word-processing documents](word-documents.md) cover each view.
+
+## Paths and queries
+
+Every element of a file has a path, such as `/body/p[3]`, `/Sheet1/B2` or
+`/slide[2]/shape[1]`. Positions in paths are one-based. `get` resolves a
+path and fails with `path_not_found` when nothing is there; `find` returns
+`None` instead. `query` takes a CSS-like selector and yields every match in
+document order.
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+
+    let paragraph = file.get("/body/p[1]")?;
+    assert_eq!(paragraph.kind(), "paragraph");
+    println!("{:?}", paragraph.view().text()?);
+
+    assert!(file.find("/body/p[9999]")?.is_none());
+
+    for heading in file.query("p[style=Heading1]")?.limit(10) {
+        let heading = heading?;
+        println!("{}: {:?}", heading.path(), heading.view().text()?);
+    }
+    Ok(())
+}
+```
+
+Paths and selectors use the same grammar as OfficeCLI, so OfficeCLI scripts
+and their paths carry over.
+
+## Views
+
+`view(mode)` renders the whole file as text in one of these modes;
+`view_json(mode)` returns the same view as a serializable value.
+
+| `Mode` | Output |
+|---|---|
+| `Text` | The text. |
+| `Annotated` | The text with each element's path and kind. |
+| `Outline` | The structure: sections, headings, sheets or slides. |
+| `Stats` | Counts of elements. |
+| `Issues` | The findings of `validate()`: a summary line, then one line per finding. |
+
+`Issues` works for every format with a structural validator (OOXML, the legacy
+binary formats, RTF and OpenDocument) and fails with `unsupported_capability`
+for iWork. Litchi does not render documents: the `Forms`, `Html`, `Svg`,
+`Screenshot` and `Pdf` modes exist so that requests for them fail with
+`unsupported_capability`.
+
+```rust
+use litchi::view::Mode;
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    println!("{}", file.view(Mode::Outline)?);
+    println!("{}", file.view(Mode::Issues)?);
+    Ok(())
+}
+```
+
+`view_with`, `view_json_with` and `view_to_with` take `view::Options` that
+bound a text or annotated view: a page of lines (`start`, `end`), a most
+number of lines (`max_lines`) and, for a workbook, some columns or one
+rectangle of one sheet. `Options::builder()` validates them. A bound a view
+cannot honour is refused instead of ignored: the outline and stats views take
+none, a document refuses columns and ranges, and a range naming a missing
+sheet is `not_found`.
+
+```rust
+use litchi::view::{Column, Mode, Options, SheetRange};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let page = Options::builder().start(2).end(4).build()?;
+    println!("{}", file.view_with(Mode::Text, &page)?);
+
+    let book = litchi::open("../../test-data/ooxml/xlsx/ExcelTables.xlsx")?;
+    let first = book.workbook()?.worksheet_names()?.remove(0);
+    // A quoted sheet name doubles its quotes, as in a spreadsheet formula.
+    let range = format!("'{}'!A1:C10", first.replace('\'', "''"));
+    let cells = Options::builder()
+        .columns([Column::from_letters("A")?, Column::from_letters("C")?])
+        .range(SheetRange::parse(&range)?)
+        .build()?;
+    println!("{}", book.view_with(Mode::Text, &cells)?);
+    Ok(())
+}
+```
+
+## Capabilities
+
+Coverage differs by format. `capabilities()` reports which verbs, elements
+and properties this handle supports, and the typed gaps it refuses. Anything
+it does not list fails with `unsupported_capability` instead of doing part of
+the work.
+
+```rust
+use litchi::FileFormat;
+use litchi::capabilities::{Capabilities, Verb};
+
+fn main() -> litchi::Result<()> {
+    let caps = Capabilities::of(FileFormat::Docx);
+    assert!(caps.verb(Verb::Set).is_supported());
+    if let Some(paragraph) = caps.element("paragraph") {
+        for property in paragraph.properties() {
+            println!("{} (set: {})", property.name(), property.set());
+        }
+    }
+    Ok(())
+}
+```
+
+Which formats support the operations beyond reading and the basic write
+verbs (`set`, `add`, `remove`, `move_to`, `swap`, transactions, batches,
+`save` and `create`, which every format supports):
+
+| Operation | Formats |
+|---|---|
+| Find and replace, template merge | DOC, DOCX, RTF, ODT, OTH, ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS |
+| Refresh | DOC, DOCX, ODT, OTH, ODM, PPTX, ODP, XLS, XLSX, XLSB |
+| CSV/TSV import | XLS, XLSX, XLSB, ODS |
+| Formula evaluation | XLS, XLSX, XLSB |
+| Dump as a batch | DOC, DOCX, RTF, ODT, PPTX, XLS, XLSX, XLSB, ODS |
+| Raw part reads | DOCX, PPTX, XLSX, XLSB, packaged OpenDocument |
+| Raw part writes (`raw_set`, `add_part`) | DOCX, PPTX, XLSX, XLSB |
+| Package validation | every format except Pages, Keynote and Numbers |
+
+`Capabilities::of(format)` describes a format; `file.capabilities()` also
+reflects the open handle's state, such as a locked or signed file.
+
+## Format-specific handles
+
+Each `File` variant carries the handle of its format, with reads that only
+that format has:
+
+```rust
+use litchi::File;
+
+fn main() -> litchi::Result<()> {
+    match litchi::open("../../test-data/ooxml/pptx/SmartArt.pptx")? {
+        File::Pptx(pptx) => println!("slide size: {:?} EMU", pptx.slide_size()?),
+        other => println!("{:?}", other.format()),
+    }
+    Ok(())
+}
+```
+
+The per-format modules (`litchi::docx`, `litchi::xlsx`, `litchi::ppt`, ...)
+are the format crates themselves, for work the unified API does not cover.
+They report their own error types.
+
+## Markdown
+
+With the `markdown` feature, documents and presentations convert to Markdown:
+
+```rust
+use litchi::markdown::ToMarkdown;
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    println!("{}", file.to_markdown()?);
+    Ok(())
+}
+```
+
+A workbook refuses Markdown output with `unsupported_capability`.

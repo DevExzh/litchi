@@ -4576,7 +4576,7 @@ fn attach_signature_graph(package: &mut Package) -> Result<PackURI> {
 }
 
 /// A changed commit invalidates every signature, so it refuses a signed
-/// package instead of stripping it (ADR 0006). After an explicit
+/// package instead of stripping it. After an explicit
 /// `Package::unsign` the commit binds the unsigned package it publishes.
 #[test]
 fn changed_commit_refuses_a_signed_package_until_it_is_unsigned() -> Result<()> {

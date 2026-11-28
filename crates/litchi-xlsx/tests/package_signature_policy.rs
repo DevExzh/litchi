@@ -1,5 +1,5 @@
 //! The package-level families refuse a change to a signed package instead of
-//! removing its signature (ADR 0006).
+//! removing its signature.
 //!
 //! Each family is checked three ways: a change to a signed package is refused
 //! with [`Error::Signed`] and leaves the package as it was (it still publishes

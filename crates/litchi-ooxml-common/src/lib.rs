@@ -1,5 +1,6 @@
 //! Shared OOXML functionality that is independent of DOCX, PPTX, XLSX, and XLSB.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).

@@ -4,6 +4,7 @@
 //! host-neutral `SmartArt` model and part grammar. Concrete formats retain only
 //! their package relationships and anchoring semantics.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 // quick-xml's checked attribute iteration is quadratic on hostile tags; read
 // attributes through `BytesStartExt` (workspace `clippy.toml`).

@@ -2,6 +2,12 @@
 name = "litchi-py"
 version = "0.0.1"
 edition = "2024"
+description = "Python bindings for Litchi"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Distributed as a Python wheel through maturin, not through crates.io.
+publish = false
 
 [lib]
 name = "litchi_py"
@@ -23,7 +29,7 @@ litchi = { path = "../litchi", default-features = false, features = [
     "eval",
 ] }
 # PyO3 for Python bindings
-pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
 # Builds Python objects from Litchi's `Serialize` values (view JSON, the
 # capability report, metadata) without writing JSON text.
 serde = { workspace = true }

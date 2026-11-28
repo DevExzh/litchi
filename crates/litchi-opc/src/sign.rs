@@ -356,7 +356,7 @@ impl<'a> PackageResolver<'a> {
             .map_err(|_err| limit("OPC part reference allocation failed"))?;
         // These references are read as bytes later, in `into_author_references`
         // and in `Resolver::get`, so each part's payload is decoded here where
-        // a refusal can still be reported (ADR 0030).
+        // a refusal can still be reported.
         for part in package.try_iter_parts() {
             let part = part?;
             if !is_infrastructure(part) {

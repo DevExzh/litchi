@@ -2,14 +2,14 @@
 
 Contract tier (keep green):
   * exception classes are checked with ``isinstance``, so the bindings may raise
-    subclasses (for example a ``LitchiError`` family, design §8) but must keep
+    subclasses (for example a ``LitchiError`` family) but must keep
     ``except OSError`` / ``except ValueError`` / ``except Exception`` working
     where they work today;
   * messages are checked only for semantic fragments: the detected format of
     a wrong-family input, "password", "source changed".
 
 Snapshot tier: ``MessageSnapshotTests`` pins the exact messages. They were changed
-deliberately (design §8: errors carry code/message/suggestion, and
+deliberately (errors carry code/message/suggestion, and
 ``str()`` is the message followed by the suggestion). Change the table only
 on purpose, and name the difference in the commit message.
 
@@ -24,13 +24,16 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from typing import Callable, Dict, List, Tuple, Type, Union, cast
 
 from _support import L, copy_fixture, fixture, modify_in_place, read_fixture
+from litchi_py import Document, Presentation, Workbook
 
-OPENERS = (L.Document, L.Presentation, L.Workbook)
+Opener = Union[Type[Document], Type[Presentation], Type[Workbook]]
+OPENERS: Tuple[Opener, ...] = (L.Document, L.Presentation, L.Workbook)
 
 #: One fixture per accepted format: (fixture, detected name, accepting opener).
-ACCEPTED = (
+ACCEPTED: Tuple[Tuple[str, str, Opener], ...] = (
     ("ooxml/docx/Hyperlink.docx", "Docx", L.Document),
     ("ole/doc/NoHeadFoot.doc", "Doc", L.Document),
     ("rtf/testStyles.rtf", "Rtf", L.Document),
@@ -64,9 +67,9 @@ DETECTED_NOT_OPENED = (
 )
 
 
-def write_non_office_inputs(directory: str) -> dict:
+def write_non_office_inputs(directory: str) -> Dict[str, str]:
     """Create inputs that are not Office files; return {label: path}."""
-    paths = {}
+    paths: Dict[str, str] = {}
 
     def put(name: str, payload: bytes) -> None:
         path = os.path.join(directory, name)
@@ -88,10 +91,10 @@ def write_non_office_inputs(directory: str) -> dict:
 
 
 class PathErrorTests(unittest.TestCase):
-    def test_missing_file(self):
+    def test_missing_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = os.path.join(directory, "missing.docx")
-            for opener in (L.Document, L.Presentation):
+            for opener in OPENERS[:2]:
                 with self.subTest(opener=opener.__name__):
                     with self.assertRaises(OSError):
                         opener.open(missing)
@@ -100,25 +103,27 @@ class PathErrorTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 L.Workbook.open(missing)
 
-    def test_directory(self):
+    def test_directory(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            for opener in (L.Document, L.Presentation):
+            for opener in OPENERS[:2]:
                 with self.subTest(opener=opener.__name__):
                     with self.assertRaises(OSError):
                         opener.open(directory)
             with self.assertRaises(Exception):
                 L.Workbook.open(directory)
 
-    def test_argument_types(self):
+    def test_argument_types(self) -> None:
+        arguments: Tuple[object, ...] = (None, 42, ["a.docx"])
         for opener in OPENERS:
-            for argument in (None, 42, ["a.docx"]):
+            for argument in arguments:
                 with self.subTest(opener=opener.__name__, argument=argument):
                     with self.assertRaises(TypeError):
-                        opener.open(argument)
+                        # Deliberately not a path: the runtime must refuse it.
+                        opener.open(cast(str, argument))
 
 
 class NonOfficeInputTests(unittest.TestCase):
-    def test_non_office_input_is_refused_as_a_format_error(self):
+    def test_non_office_input_is_refused_as_a_format_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             for label, path in write_non_office_inputs(directory).items():
                 for opener in OPENERS:
@@ -131,7 +136,7 @@ class NonOfficeInputTests(unittest.TestCase):
 
 
 class WrongFamilyTests(unittest.TestCase):
-    def test_wrong_family_refusal_names_the_detected_format(self):
+    def test_wrong_family_refusal_names_the_detected_format(self) -> None:
         for relative, detected, accepting in ACCEPTED:
             path = fixture(relative)
             for opener in OPENERS:
@@ -145,10 +150,10 @@ class WrongFamilyTests(unittest.TestCase):
 
 
 class UnsupportedInputTests(unittest.TestCase):
-    def test_flat_odf_is_refused_as_unsupported(self):
+    def test_flat_odf_is_refused_as_unsupported(self) -> None:
         for relative in FLAT_ODF:
             path = fixture(relative)
-            for opener in (L.Document, L.Presentation):
+            for opener in OPENERS[:2]:
                 with self.subTest(fixture=relative, opener=opener.__name__):
                     with self.assertRaises(ValueError):
                         opener.open(path)
@@ -158,7 +163,7 @@ class UnsupportedInputTests(unittest.TestCase):
                 with self.assertRaises(Exception):
                     L.Workbook.open(path)
 
-    def test_flat_odt_opens_as_a_document(self):
+    def test_flat_odt_opens_as_a_document(self) -> None:
         # Flat text documents read through the ODT adapter.
         document = L.Document.open(fixture(FLAT_ODT))
         self.assertIsInstance(document.text(), str)
@@ -167,7 +172,7 @@ class UnsupportedInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     opener.open(fixture(FLAT_ODT))
 
-    def test_flat_ods_opens_as_a_workbook(self):
+    def test_flat_ods_opens_as_a_workbook(self) -> None:
         names = L.Workbook.open(fixture(FLAT_ODS)).worksheet_names()
         self.assertEqual(names[:3], ["Padded", "Gaps", "Styled tail"])
         for opener in (L.Document, L.Presentation):
@@ -175,7 +180,7 @@ class UnsupportedInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     opener.open(fixture(FLAT_ODS))
 
-    def test_detected_odf_variants_without_an_opener_are_refused(self):
+    def test_detected_odf_variants_without_an_opener_are_refused(self) -> None:
         for relative in DETECTED_NOT_OPENED:
             path = fixture(relative)
             for opener in OPENERS:
@@ -184,12 +189,12 @@ class UnsupportedInputTests(unittest.TestCase):
                         opener.open(path)
                     self.assertNotIsInstance(caught.exception, OSError)
 
-    def test_password_protected_doc(self):
+    def test_password_protected_doc(self) -> None:
         with self.assertRaises(ValueError) as caught:
             L.Document.open(fixture("ole/doc/PasswordProtected.doc"))
         self.assertIn("password", str(caught.exception).lower())
 
-    def test_unsupported_word_version(self):
+    def test_unsupported_word_version(self) -> None:
         with self.assertRaises(ValueError):
             L.Document.open(fixture("ole/doc/word6-no-table-stream.doc"))
 
@@ -197,7 +202,7 @@ class UnsupportedInputTests(unittest.TestCase):
 class SourceChangeTests(unittest.TestCase):
     """Reads after the opened file changes in place (same inode)."""
 
-    SOURCE_BACKED = (
+    SOURCE_BACKED: Tuple[Tuple[Opener, str, Tuple[str, ...]], ...] = (
         (L.Document, "ooxml/docx/Hyperlink.docx", ("text", "paragraphs", "tables")),
         (L.Presentation, "ooxml/pptx/sample.pptx", ("text", "slides", "slide_count")),
         (L.Workbook, "ooxml/xlsx/SimpleNormal.xlsx", ("text", "worksheet_names", "worksheet_count")),
@@ -208,7 +213,7 @@ class SourceChangeTests(unittest.TestCase):
     )
 
     #: Read completely at open today, so a later change is not observed.
-    EAGER = (
+    EAGER: Tuple[Tuple[Opener, str], ...] = (
         (L.Document, "ole/doc/NoHeadFoot.doc"),
         (L.Document, "rtf/testStyles.rtf"),
         (L.Document, "iwork/pages/basic.pages"),
@@ -216,7 +221,7 @@ class SourceChangeTests(unittest.TestCase):
         (L.Workbook, "iwork/numbers/basic.numbers"),
     )
 
-    def test_source_backed_reads_refuse_a_changed_source(self):
+    def test_source_backed_reads_refuse_a_changed_source(self) -> None:
         for opener, relative, methods in self.SOURCE_BACKED:
             for method in methods:
                 with self.subTest(fixture=relative, method=method):
@@ -224,11 +229,12 @@ class SourceChangeTests(unittest.TestCase):
                         path = copy_fixture(relative, directory)
                         handle = opener.open(path)
                         modify_in_place(path)
+                        read: Callable[[], object] = getattr(handle, method)
                         with self.assertRaises(Exception) as caught:
-                            getattr(handle, method)()
+                            read()
                         self.assertIn("source changed", str(caught.exception).lower())
 
-    def test_eagerly_read_formats_ignore_a_changed_source(self):
+    def test_eagerly_read_formats_ignore_a_changed_source(self) -> None:
         # Snapshot of today's routing: if one of these becomes source-backed,
         # it must refuse like SOURCE_BACKED; move the row there deliberately.
         for opener, relative in self.EAGER:
@@ -249,17 +255,21 @@ class MessageSnapshotTests(unittest.TestCase):
     NO_ZIP_MAGIC = "ZIP error: OOXML-suffixed input does not have ZIP magic"
     FLAT = "flat OpenDocument {} is detected, but only packaged OpenDocument opens"
     DETECTED = "detected {}, which this operation does not handle"
-    OPENER = {L.Document: "Document.open", L.Presentation: "Presentation.open", L.Workbook: "Workbook.open"}
+    OPENER: Dict[Opener, str] = {
+        L.Document: "Document.open",
+        L.Presentation: "Presentation.open",
+        L.Workbook: "Workbook.open",
+    }
 
-    def _message(self, opener, path) -> str:
+    def _message(self, opener: Opener, path: str) -> str:
         with self.assertRaises(Exception) as caught:
             opener.open(path)
         return str(caught.exception)
 
-    def test_messages(self):
+    def test_messages(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             inputs = write_non_office_inputs(directory)
-            rows = [
+            rows: List[Tuple[Opener, str, str]] = [
                 (opener, os.path.join(directory, "missing.docx"),
                  "No such file or directory (os error 2)")
                 for opener in OPENERS
@@ -313,8 +323,8 @@ class MessageSnapshotTests(unittest.TestCase):
                 with self.subTest(opener=opener.__name__, input=os.path.basename(path)):
                     self.assertEqual(self._message(opener, path), expected)
 
-    def test_source_change_messages(self):
-        cases = (
+    def test_source_change_messages(self) -> None:
+        cases: Tuple[Tuple[Opener, str, str], ...] = (
             (L.Document, "ooxml/docx/Hyperlink.docx", "OPC error: OPC source changed from SourceVersion {"),
             (L.Workbook, "ooxml/xlsx/SimpleNormal.xlsx", "OPC package error: OPC source changed from SourceVersion {"),
             (L.Presentation, "ooxml/pptx/sample.pptx", "PPTX OPC error: OPC source changed from SourceVersion {"),
@@ -327,6 +337,51 @@ class MessageSnapshotTests(unittest.TestCase):
                 with self.assertRaises(Exception) as caught:
                     handle.text()
                 self.assertTrue(str(caught.exception).startswith(prefix), str(caught.exception))
+
+
+class IntegerRangeTests(unittest.TestCase):
+    """An ``int`` outside the Rust parameter's range is ``PropertyError``
+    (``invalid_argument``), as other bad argument values are, never the
+    built-in ``OverflowError``."""
+
+    def test_out_of_range_integers_are_property_errors(self) -> None:
+        file = L.create(L.FileFormat.Docx)
+        body = L.Path.root().child(L.ElementKind.Body)
+        calls: List[Callable[[], object]] = [
+            lambda: L.RGBColor(256, 0, 0),
+            lambda: L.RGBColor(-1, 0, 0),
+            lambda: L.Length.from_emus(2**63),
+            lambda: body.child(L.ElementKind.Paragraph, -1),
+            lambda: body.child(L.ElementKind.Paragraph, 2**63),
+            lambda: file.get("/", max_nodes=2**70),
+            lambda: file.query("paragraph", limit=2**70),
+            lambda: file.move("/body/p[1]", index=2**70),
+        ]
+        for index, call in enumerate(calls):
+            with self.subTest(call=index), self.assertRaises(L.PropertyError) as caught:
+                call()
+            self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+            self.assertNotIsInstance(caught.exception, OverflowError)
+
+    def test_the_message_names_the_parameter(self) -> None:
+        file = L.create(L.FileFormat.Docx)
+        body = L.Path.root().child(L.ElementKind.Body)
+        cases: List[Tuple[Callable[[], object], str]] = [
+            (lambda: L.RGBColor(0, 300, 0), "g"),
+            (lambda: file.get("/", max_nodes=2**70), "max_nodes"),
+            (lambda: body.child(L.ElementKind.Paragraph, -1), "ordinal"),
+        ]
+        for call, name in cases:
+            with self.subTest(parameter=name), self.assertRaises(L.PropertyError) as caught:
+                call()
+            self.assertTrue(caught.exception.message.startswith(f"{name} "), caught.exception.message)
+
+    def test_bool_is_no_integer_argument(self) -> None:
+        body = L.Path.root().child(L.ElementKind.Body)
+        with self.assertRaises(L.PropertyError) as caught:
+            body.child(L.ElementKind.Paragraph, True)
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
+        self.assertIn("ordinal", caught.exception.message)
 
 
 if __name__ == "__main__":

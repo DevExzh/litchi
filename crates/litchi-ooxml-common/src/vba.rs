@@ -2948,7 +2948,7 @@ mod tests {
         assert!(!edit.remove().unwrap());
         let _ = edit.commit().unwrap();
         assert!(package.is_signed());
-        // Storing changes the signed package, so it is refused (ADR 0006).
+        // Storing changes the signed package, so it is refused.
         let store = |package: &OpcPackage| {
             let mut edit = Edit::new(package, Host::Excel, EditOptions::new())?;
             edit.store(b"project".to_vec(), None)?;

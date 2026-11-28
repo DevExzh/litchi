@@ -289,8 +289,7 @@ pub enum Verb {
     Create,
     /// [`File::dump`]: the document as an OfficeCLI v2 batch.
     Dump,
-    /// [`File::raw`] and [`File::parts`]: package parts as bytes (design
-    /// §12).
+    /// [`File::raw`] and [`File::parts`]: package parts as bytes.
     Raw,
     /// [`File::validate`]: read-only structural validation.
     Validate,
@@ -1416,17 +1415,16 @@ fn pptx_shape_remove(file: &File) -> Option<bool> {
     }
 }
 
-/// The view modes no adapter renders, with their follow-ups (design
-/// §10).
+/// The view modes no adapter renders, with their follow-ups.
 static ISSUES_GAP: GapSpec = view_gap_spec(
     "issues",
     "validate",
-    "the issues view needs the validators `validate` adds",
+    "iWork packages have no structural validator for the issues view to render",
 );
 static FORMS_GAP: GapSpec = view_gap_spec(
     "forms",
-    "validate",
-    "the forms view needs the validators `validate` adds",
+    "form-fields",
+    "the forms view needs a form-field projection no adapter provides",
 );
 static HTML_GAP: GapSpec = view_gap_spec(
     "html",
@@ -2403,8 +2401,9 @@ const _: () = {
 };
 
 /// The gap of `mode` for `adapter`: every adapter renders the text,
-/// annotated, outline and stats views and refuses the others. The
-/// liveness tests check each adapter's views against it.
+/// annotated, outline and stats views, every adapter but iWork renders the
+/// issues view (through `File::validate`), and every adapter refuses the
+/// others. The liveness tests check each adapter's views against it.
 const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
     match adapter {
         #[cfg(feature = "doc")]
@@ -2440,19 +2439,28 @@ const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
         #[cfg(feature = "odf-formula")]
         Adapter::OdfFormula => shared_view_gap(mode),
         #[cfg(feature = "pages")]
-        Adapter::Pages => shared_view_gap(mode),
+        Adapter::Pages => iwork_view_gap(mode),
         #[cfg(feature = "keynote")]
-        Adapter::Keynote => shared_view_gap(mode),
+        Adapter::Keynote => iwork_view_gap(mode),
         #[cfg(feature = "numbers")]
-        Adapter::Numbers => shared_view_gap(mode),
+        Adapter::Numbers => iwork_view_gap(mode),
+    }
+}
+
+/// The rule of the iWork adapters: the shared rule, and the `issues` view
+/// refused, since iWork packages have no structural validator.
+#[cfg(iwork_adapter)]
+const fn iwork_view_gap(mode: Mode) -> Option<&'static GapSpec> {
+    match mode {
+        Mode::Issues => Some(&ISSUES_GAP),
+        _ => shared_view_gap(mode),
     }
 }
 
 /// The rule shared by the adapters.
 const fn shared_view_gap(mode: Mode) -> Option<&'static GapSpec> {
     match mode {
-        Mode::Text | Mode::Annotated | Mode::Outline | Mode::Stats => None,
-        Mode::Issues => Some(&ISSUES_GAP),
+        Mode::Text | Mode::Annotated | Mode::Outline | Mode::Stats | Mode::Issues => None,
         Mode::Forms => Some(&FORMS_GAP),
         Mode::Html => Some(&HTML_GAP),
         Mode::Svg => Some(&SVG_GAP),
