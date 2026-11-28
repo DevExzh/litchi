@@ -1,3 +1,5 @@
+# pyright: reportPrivateUsage=false
+# The family table is checked through the private error_class on purpose.
 """The ``LitchiError`` exception hierarchy.
 
 Every error the bindings raise for a file is a ``LitchiError`` carrying the
@@ -14,10 +16,15 @@ import os
 import pickle
 import tempfile
 import unittest
+from typing import Dict, Optional, Tuple, Type, Union
 
 from _support import L, copy_fixture, fixture, modify_in_place, read_fixture
+from litchi_py import Document, ErrorCode, LitchiError, Presentation, Workbook, _errors
 
-FAMILIES = {
+Opener = Union[Type[Document], Type[Presentation], Type[Workbook]]
+OPENERS: Tuple[Opener, ...] = (L.Document, L.Presentation, L.Workbook)
+
+FAMILIES: Dict[str, Type[Exception]] = {
     "PathError": LookupError,
     "PropertyError": ValueError,
     "UnsupportedError": ValueError,
@@ -26,108 +33,145 @@ FAMILIES = {
     "ProtectedError": ValueError,
 }
 
-DEFAULT_CODES = {
-    "LitchiError": "internal_error",
-    "PathError": "path_not_found",
-    "PropertyError": "invalid_value",
-    "UnsupportedError": "unsupported_capability",
-    "IoError": "io_error",
-    "CorruptFileError": "corrupt_file",
-    "ProtectedError": "document_protected",
+DEFAULT_CODES: Dict[str, ErrorCode] = {
+    "LitchiError": ErrorCode.InternalError,
+    "PathError": ErrorCode.PathNotFound,
+    "PropertyError": ErrorCode.InvalidValue,
+    "UnsupportedError": ErrorCode.UnsupportedCapability,
+    "IoError": ErrorCode.IoError,
+    "CorruptFileError": ErrorCode.CorruptFile,
+    "ProtectedError": ErrorCode.DocumentProtected,
 }
 
 
-def raised(opener, path):
+def family(name: str) -> Type[LitchiError]:
+    """The exception class ``litchi_py`` exports as ``name``."""
+    cls: object = getattr(L, name)
+    assert isinstance(cls, type) and issubclass(cls, LitchiError)
+    return cls
+
+
+def raised(opener: Opener, path: str) -> LitchiError:
     try:
         opener.open(path)
-    except Exception as error:  # noqa: BLE001 - the class is what is checked
+    except LitchiError as error:
         return error
     raise AssertionError(f"{opener.__name__}.open({path!r}) did not raise")
 
 
 class HierarchyTests(unittest.TestCase):
-    def test_base_class(self):
-        self.assertTrue(issubclass(L.LitchiError, Exception))
-        self.assertEqual(L.LitchiError.__module__, "litchi_py")
-        for name in ("code", "message", "suggestion"):
+    def test_base_class(self) -> None:
+        self.assertIn(Exception, L.LitchiError.__mro__)
+        # Defined in litchi_py._errors and published by the package.
+        self.assertEqual(L.LitchiError.__module__, "litchi_py._errors")
+        self.assertIs(L.LitchiError, family("LitchiError"))
+        for name in ("code", "message", "suggestion", "item"):
             self.assertIsInstance(getattr(L.LitchiError, name), property)
 
-    def test_family_classes(self):
+    def test_family_classes(self) -> None:
         for name, builtin in FAMILIES.items():
             with self.subTest(cls=name):
-                cls = getattr(L, name)
-                self.assertTrue(issubclass(cls, L.LitchiError))
+                cls = family(name)
+                self.assertIn(L.LitchiError, cls.__mro__)
                 self.assertTrue(issubclass(cls, builtin))
-                self.assertEqual(cls.__module__, "litchi_py")
+                self.assertEqual(cls.__module__, "litchi_py._errors")
 
-    def test_families_do_not_overlap_the_other_builtins(self):
+    def test_families_do_not_overlap_the_other_builtins(self) -> None:
         self.assertFalse(issubclass(L.IoError, ValueError))
         self.assertFalse(issubclass(L.LitchiError, (OSError, ValueError, LookupError)))
         self.assertFalse(issubclass(L.PathError, ValueError))
         for name in ("PropertyError", "UnsupportedError", "CorruptFileError", "ProtectedError"):
-            self.assertFalse(issubclass(getattr(L, name), (OSError, LookupError)), name)
+            self.assertFalse(issubclass(family(name), (OSError, LookupError)), name)
 
-    def test_construction(self):
+    def test_construction(self) -> None:
         for name, code in DEFAULT_CODES.items():
             with self.subTest(cls=name):
-                error = getattr(L, name)("went wrong")
-                self.assertEqual(error.code, code)
+                cls = family(name)
+                self.assertIs(cls.default_code, code)
+                error = cls("went wrong")
+                self.assertIs(error.code, code)
+                self.assertIsNone(error.item)
                 self.assertEqual(error.message, "went wrong")
                 self.assertIsNone(error.suggestion)
                 self.assertEqual(str(error), "went wrong")
                 self.assertEqual(error.args, ("went wrong",))
-        error = L.IoError("cannot read", "file_not_found", "check the path")
+        error = L.IoError("cannot read", ErrorCode.FileNotFound, "check the path", 3)
         self.assertEqual(
-            (error.code, error.message, error.suggestion),
-            ("file_not_found", "cannot read", "check the path"),
+            (error.code, error.message, error.suggestion, error.item),
+            (ErrorCode.FileNotFound, "cannot read", "check the path", 3),
         )
+        self.assertEqual(error.code.value, "file_not_found")
         self.assertEqual(str(error), "cannot read (suggestion: check the path)")
         self.assertIsNone(error.errno)
-        keyword = L.UnsupportedError(message="m", code="unsupported_format", suggestion="s")
-        self.assertEqual((keyword.code, keyword.suggestion), ("unsupported_format", "s"))
+        keyword = L.UnsupportedError(
+            message="m", code=ErrorCode.UnsupportedFormat, suggestion="s"
+        )
+        self.assertEqual((keyword.code, keyword.suggestion), (ErrorCode.UnsupportedFormat, "s"))
 
-    def test_attributes_are_read_only(self):
-        error = L.LitchiError("m", "internal_error")
-        for name in ("code", "message", "suggestion"):
+    def test_error_class_maps_every_code_to_its_family(self) -> None:
+        error_class = _errors.error_class
+        for code in ErrorCode:
+            with self.subTest(code=code):
+                cls = error_class(code)
+                self.assertIn(L.LitchiError, cls.__mro__)
+                if cls is not L.LitchiError:
+                    self.assertIn(cls.__name__, FAMILIES)
+        self.assertIs(error_class(ErrorCode.InvalidXpath), L.PathError)
+        self.assertIs(error_class(ErrorCode.CorruptBatch), L.PropertyError)
+        self.assertIs(error_class(ErrorCode.InvalidInput), L.CorruptFileError)
+        self.assertIs(error_class(ErrorCode.LimitExceeded), L.LitchiError)
+
+    def test_attributes_are_read_only(self) -> None:
+        error = L.LitchiError("m", ErrorCode.InternalError)
+        for name in ("code", "message", "suggestion", "item"):
             with self.assertRaises(AttributeError):
                 setattr(error, name, "x")
 
-    def test_pickle_and_copy_round_trip(self):
-        for error in (
-            L.IoError("cannot read", "file_not_found", "check the path"),
-            L.UnsupportedError("detected Docx", "unsupported_format", None),
+    def test_pickle_and_copy_round_trip(self) -> None:
+        errors: Tuple[LitchiError, ...] = (
+            L.IoError("cannot read", ErrorCode.FileNotFound, "check the path"),
+            L.UnsupportedError("detected Docx", ErrorCode.UnsupportedFormat, None, 2),
             raised(L.Presentation, fixture("ooxml/docx/Hyperlink.docx")),
-        ):
-            for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+        )
+        for error in errors:
+            unpickled: object = pickle.loads(pickle.dumps(error))
+            assert isinstance(unpickled, LitchiError)
+            for clone in (unpickled, copy.copy(error)):
                 with self.subTest(error=repr(error)):
                     self.assertIs(type(clone), type(error))
                     self.assertEqual(
-                        (clone.code, clone.message, clone.suggestion, str(clone)),
-                        (error.code, error.message, error.suggestion, str(error)),
+                        (clone.code, clone.message, clone.suggestion, clone.item, str(clone)),
+                        (error.code, error.message, error.suggestion, error.item, str(error)),
                     )
 
 
 class RaisedErrorTests(unittest.TestCase):
     """The class, code and suggestion of each kind of open and read failure."""
 
-    def assertError(self, error, cls, code, suggestion=None):
+    def assertError(
+        self,
+        error: LitchiError,
+        cls: Type[LitchiError],
+        code: ErrorCode,
+        suggestion: Optional[str] = None,
+    ) -> None:
         self.assertIs(type(error), cls, repr(error))
-        self.assertEqual(error.code, code)
+        self.assertIs(error.code, code)
         self.assertEqual(error.suggestion, suggestion)
         expected = error.message
         if suggestion is not None:
             expected += f" (suggestion: {suggestion})"
         self.assertEqual(str(error), expected)
 
-    def test_unreadable_paths(self):
+    def test_unreadable_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = os.path.join(directory, "missing.docx")
-            for opener in (L.Document, L.Presentation, L.Workbook):
+            for opener in OPENERS:
                 with self.subTest(opener=opener.__name__):
-                    self.assertError(raised(opener, missing), L.IoError, "file_not_found")
-                    self.assertError(raised(opener, directory), L.IoError, "io_error")
+                    self.assertError(raised(opener, missing), L.IoError, ErrorCode.FileNotFound)
+                    self.assertError(raised(opener, directory), L.IoError, ErrorCode.IoError)
 
-    def test_inputs_that_are_not_office_files(self):
+    def test_inputs_that_are_not_office_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             plain = os.path.join(directory, "notes.txt")
             with open(plain, "wb") as handle:
@@ -136,15 +180,15 @@ class RaisedErrorTests(unittest.TestCase):
             docx = read_fixture("ooxml/docx/Hyperlink.docx")
             with open(truncated, "wb") as handle:
                 handle.write(docx[: len(docx) // 2])
-            for opener in (L.Document, L.Presentation, L.Workbook):
+            for opener in OPENERS:
                 with self.subTest(opener=opener.__name__):
                     error = raised(opener, plain)
-                    self.assertError(error, L.UnsupportedError, "unsupported_format")
+                    self.assertError(error, L.UnsupportedError, ErrorCode.UnsupportedFormat)
                     self.assertEqual(error.message, "not a recognized Office file")
-                    self.assertError(raised(opener, truncated), L.CorruptFileError, "corrupt_file")
+                    self.assertError(raised(opener, truncated), L.CorruptFileError, ErrorCode.CorruptFile)
 
-    def test_wrong_opener_names_the_right_one(self):
-        cases = (
+    def test_wrong_opener_names_the_right_one(self) -> None:
+        cases: Tuple[Tuple[Opener, str, str, str], ...] = (
             (L.Presentation, "ooxml/docx/Hyperlink.docx", "Docx", "Document.open"),
             (L.Workbook, "iwork/pages/basic.pages", "Pages", "Document.open"),
             (L.Document, "ole/ppt/SampleShow.ppt", "Ppt", "Presentation.open"),
@@ -156,65 +200,66 @@ class RaisedErrorTests(unittest.TestCase):
             with self.subTest(opener=opener.__name__, fixture=relative):
                 error = raised(opener, fixture(relative))
                 self.assertError(
-                    error, L.UnsupportedError, "unsupported_format", f"open it with {right}"
+                    error, L.UnsupportedError, ErrorCode.UnsupportedFormat, f"open it with {right}"
                 )
                 self.assertEqual(
                     error.message, f"detected {detected}, which this operation does not handle"
                 )
 
-    def test_formats_no_opener_reads_get_no_suggestion(self):
+    def test_formats_no_opener_reads_get_no_suggestion(self) -> None:
         # Odg is detected, but no family opener reads OpenDocument drawings
         # (litchi_py.open holds them as File).
-        for opener in (L.Document, L.Presentation, L.Workbook):
+        for opener in OPENERS:
             with self.subTest(opener=opener.__name__):
                 error = raised(opener, fixture("libreoffice-core/desktop/qa/data/BlankDrawDocument.odg"))
-                self.assertError(error, L.UnsupportedError, "unsupported_format")
+                self.assertError(error, L.UnsupportedError, ErrorCode.UnsupportedFormat)
                 self.assertIsNone(error.suggestion)
 
-    def test_unsupported_variants(self):
+    def test_unsupported_variants(self) -> None:
         self.assertError(
             raised(L.Document, fixture("ole/doc/word6-no-table-stream.doc")),
             L.UnsupportedError,
-            "unsupported_format",
+            ErrorCode.UnsupportedFormat,
         )
-        for opener in (L.Document, L.Presentation, L.Workbook):
+        for opener in OPENERS:
             with self.subTest(opener=opener.__name__):
                 self.assertError(
                     raised(opener, fixture("odf/flat/minimal-formula.fodf")),
                     L.UnsupportedError,
-                    "unsupported_capability",
+                    ErrorCode.UnsupportedCapability,
                 )
 
-    def test_encrypted_document(self):
+    def test_encrypted_document(self) -> None:
         error = raised(L.Document, fixture("ole/doc/PasswordProtected.doc"))
         self.assertIs(type(error), L.ProtectedError)
-        self.assertEqual(error.code, "document_protected")
+        self.assertIs(error.code, ErrorCode.DocumentProtected)
         self.assertEqual(error.message, "the Doc document is encrypted")
-        self.assertIn("password", error.suggestion)
+        self.assertIn("password", error.suggestion or "")
         # The encrypted .doc is still a Doc: another opener names it.
         self.assertError(
             raised(L.Workbook, fixture("ole/doc/PasswordProtected.doc")),
             L.UnsupportedError,
-            "unsupported_format",
+            ErrorCode.UnsupportedFormat,
             "open it with Document.open",
         )
         # Legacy encryption of the other formats opens as File::Locked too,
         # among them PowerPoint's RC4 CryptoAPI, which a build without the
         # `encryption` feature cannot decrypt (before, it was an
         # UnsupportedError).
-        for opener, relative, name in (
+        encrypted: Tuple[Tuple[Opener, str, str], ...] = (
             (L.Workbook, "ole/xls/password.xls", "Xls"),
             (L.Workbook, "poi/test-data/spreadsheet/xor-encryption-abc.xls", "Xls"),
             (L.Document, "poi/test-data/document/password_password_cryptoapi.doc", "Doc"),
             (L.Presentation, "poi/test-data/slideshow/Password_Protected-hello.ppt", "Ppt"),
-        ):
+        )
+        for opener, relative, name in encrypted:
             with self.subTest(fixture=relative):
                 error = raised(opener, fixture(relative))
                 self.assertIs(type(error), L.ProtectedError)
                 self.assertEqual(error.message, f"the {name} document is encrypted")
 
-    def test_source_change_is_one_io_error_for_every_format(self):
-        cases = (
+    def test_source_change_is_one_io_error_for_every_format(self) -> None:
+        cases: Tuple[Tuple[Opener, str], ...] = (
             (L.Document, "ooxml/docx/Hyperlink.docx"),
             (L.Presentation, "ooxml/pptx/sample.pptx"),
             (L.Workbook, "ooxml/xlsx/SimpleNormal.xlsx"),
@@ -230,17 +275,23 @@ class RaisedErrorTests(unittest.TestCase):
                 modify_in_place(path)
                 with self.assertRaises(L.IoError) as caught:
                     handle.text()
-                self.assertError(caught.exception, L.IoError, "io_error")
+                self.assertError(caught.exception, L.IoError, ErrorCode.IoError)
                 self.assertIn("source changed", caught.exception.message)
 
-    def test_except_clauses(self):
+    def test_except_clauses(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = os.path.join(directory, "missing.xlsx")
-            for cls in (OSError, L.IoError, L.LitchiError, Exception):
+            classes: Tuple[Type[Exception], ...] = (OSError, L.IoError, L.LitchiError, Exception)
+            for cls in classes:
                 with self.assertRaises(cls):
                     L.Workbook.open(missing)
         wrong = fixture("ooxml/pptx/sample.pptx")
-        for cls in (ValueError, L.UnsupportedError, L.LitchiError):
+        format_classes: Tuple[Type[Exception], ...] = (
+            ValueError,
+            L.UnsupportedError,
+            L.LitchiError,
+        )
+        for cls in format_classes:
             with self.assertRaises(cls):
                 L.Workbook.open(wrong)
         try:
