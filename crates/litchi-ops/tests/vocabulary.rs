@@ -317,7 +317,6 @@ fn module_name(text: &str) -> String {
 enum KeyType {
     Plain(&'static str),
     Tokens(String),
-    OrText(String),
 }
 
 impl KeyType {
@@ -325,7 +324,6 @@ impl KeyType {
         match self {
             Self::Plain(ty) => (*ty).to_owned(),
             Self::Tokens(name) => format!("tokens::{name}"),
-            Self::OrText(inner) => format!("OrText<{inner}>"),
         }
     }
 }
@@ -348,13 +346,7 @@ fn key_type(property: &Property, enum_name: Option<&String>) -> KeyType {
     if or_text {
         types.retain(|ty| *ty != "string");
     }
-    let plain = |ty: &'static str| {
-        if or_text {
-            KeyType::OrText(ty.to_owned())
-        } else {
-            KeyType::Plain(ty)
-        }
-    };
+    let plain = |ty: &'static str| KeyType::Plain(ty);
     match types.as_slice() {
         ["bool"] => plain("bool"),
         ["int"] => plain("i64"),
@@ -365,7 +357,7 @@ fn key_type(property: &Property, enum_name: Option<&String>) -> KeyType {
         ["length"] => plain("Length"),
         ["color"] => plain("Color"),
         ["bool", "enum"] => KeyType::Tokens(enum_name.unwrap().clone()),
-        ["enum"] if or_text => KeyType::OrText(format!("tokens::{}", enum_name.unwrap())),
+        ["enum"] if or_text => KeyType::Tokens(enum_name.unwrap().clone()),
         ["enum"] => KeyType::Tokens(enum_name.unwrap().clone()),
         _ => KeyType::Plain("AnyValue"),
     }
@@ -378,7 +370,7 @@ fn scoped_key_type(
     enum_name: Option<&String>,
 ) -> KeyType {
     let terminal = name.rsplit('.').next().unwrap_or(name);
-    if matches!(terminal, "x" | "y" | "width" | "height")
+    if (matches!(terminal, "x" | "y" | "width" | "height")
         && matches!(
             element,
             "shape"
@@ -391,7 +383,8 @@ fn scoped_key_type(
                 | "group"
                 | "equation"
                 | "media"
-        )
+        ))
+        || (name.starts_with("padding.") && matches!(element, "cell" | "table" | "tc"))
     {
         return KeyType::Plain("Length");
     }
@@ -401,10 +394,6 @@ fn scoped_key_type(
 fn scoped_rust_type(element: &str, key_type: KeyType) -> String {
     match key_type {
         KeyType::Tokens(name) => format!("tokens::{}::{name}", module_name(element)),
-        KeyType::OrText(inner) if inner.starts_with("tokens::") => {
-            let name = inner.trim_start_matches("tokens::");
-            format!("OrText<tokens::{}::{name}>", module_name(element))
-        },
         other => other.rust(),
     }
 }
@@ -566,7 +555,14 @@ fn render_keys(registry: &Registry) -> String {
     let (_, property_enum) = token_enums(registry);
     let mut root = Namespace::default();
     for (name, property) in &registry.properties {
-        let ty = key_type(property, property_enum.get(name)).rust();
+        let flat_type = key_type(property, property_enum.get(name));
+        if matches!(
+            flat_type,
+            KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar") | KeyType::Tokens(_)
+        ) {
+            continue;
+        }
+        let ty = flat_type.rust();
         let mut segments: Vec<&str> = name.split('.').collect();
         let last = segments.pop().unwrap();
         let types: Vec<&str> = property.types.iter().map(String::as_str).collect();
@@ -667,7 +663,7 @@ fn vocabulary_is_generated_from_the_schema_export() {
 }
 
 #[test]
-fn dynamic_flat_keys_are_explicitly_accounted_for() {
+fn dynamic_keys_are_explicitly_accounted_for() {
     let registry = read_registry();
     let (_, property_enum) = token_enums(&registry);
     let allowed = [
@@ -698,6 +694,20 @@ fn dynamic_flat_keys_are_explicitly_accounted_for() {
                 allowed.contains(&name.as_str()),
                 "unaccounted dynamic property {name}"
             );
+        }
+    }
+    for (element, properties) in &registry.element_properties {
+        for (name, property) in properties {
+            let dynamic = matches!(
+                scoped_key_type(element, name, property, property_enum.get(name)),
+                KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
+            );
+            if dynamic {
+                assert!(
+                    allowed.contains(&name.as_str()),
+                    "unaccounted dynamic scoped property {element}.{name}"
+                );
+            }
         }
     }
 }

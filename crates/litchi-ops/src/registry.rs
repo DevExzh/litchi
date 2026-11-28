@@ -38,7 +38,7 @@ pub(crate) enum Access<S> {
 /// let schema = litchi_ops::schema(FileFormat::Xlsx);
 /// # #[cfg(feature = "xlsx")] {
 /// let row = schema.elements().find(|element| element.name() == "row").unwrap();
-/// let level = row.property(litchi_ops::keys::OUTLINE).unwrap();
+/// let level = row.property(litchi_ops::keys::row::OUTLINE).unwrap();
 /// assert_eq!(level.constraint(), Constraint::Int { min: 0, max: 7 });
 /// # }
 /// ```

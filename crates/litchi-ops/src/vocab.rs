@@ -11,19 +11,19 @@
 //!   the typed error a verb returns.
 //! - [`keys`] holds one [`PropKey`] constant per property name, typed with
 //!   the value the property takes: `keys::BOLD: PropKey<bool>`,
-//!   `keys::font::SIZE: PropKey<Length>`, `keys::ALIGN:
+//!   `keys::font::SIZE: PropKey<Length>`, `keys::paragraph::ALIGN:
 //!   PropKey<OrText<tokens::Align>>`. Dotted names nest as modules
 //!   (`font.latin` is [`keys::font::LATIN`]).
 //! - [`tokens`] holds one enum per closed vocabulary.
 //!
 //! A small set of names remains intentionally dynamic because one wire name
-//! spans unrelated value domains across elements. The flat compatibility
-//! keys are `cachedValue`, `col`, `height`, `highlight`, `hyperlink`,
-//! `indent`, `merge`, `outline`, `value`, `width`, `x` and `y`; the scoped
-//! keys carry the concrete type where the element declares one. `AnyScalar`
-//! also remains for the scalar wire fields `cachedValue`, `col`, `merge` and
-//! `value`. `OrText<T>` is retained where a format explicitly admits free
-//! text alongside `T`.
+//! spans unrelated value domains across elements. These names are available
+//! through explicit wire keys and their scoped forms carry the concrete type
+//! where the element declares one. The dynamic exceptions are
+//! `cachedValue`, `col`, `height`, `highlight`, `hyperlink`, `indent`,
+//! `merge`, `outline`, `value`, `width`, `x` and `y`. `AnyScalar` remains for
+//! scalar wire fields and `OrText<T>` remains available for a format that
+//! explicitly admits free text alongside `T`.
 //!
 //! A property name whose value type differs between formats or elements
 //! takes a union: integers and numbers widen to `f64`; a type that is free
@@ -40,15 +40,14 @@
 //! ```
 //! use litchi_ops::props::Props;
 //! use litchi_ops::value::Length;
-//! use litchi_ops::vocab::{ElementKind, OrText, keys, tokens};
+//! use litchi_ops::vocab::{ElementKind, keys, tokens};
 //!
 //! let props = Props::new()
 //!     .with(keys::BOLD, true)
-//!     .with(keys::SIZE, Length::from_points(12))
-//!     .with(keys::ALIGN, tokens::Align::Center);
+//!     .with(keys::run::SIZE, Length::from_points(12))
+//!     .with(keys::paragraph::ALIGN, tokens::Align::Center);
 //! assert_eq!(props.value(keys::BOLD), Some(true));
-//! // `size` is free text in one format, so its key takes `OrText<Length>`.
-//! assert_eq!(props.value(keys::SIZE), Some(OrText::Value(Length::from_points(12))));
+//! assert_eq!(props.value(keys::run::SIZE), Some(Length::from_points(12)));
 //! assert_eq!("paragraph".parse::<ElementKind>()?, ElementKind::Paragraph);
 //! assert_eq!(ElementKind::Paragraph.as_str(), "paragraph");
 //! # Ok::<(), litchi_ops::Error>(())

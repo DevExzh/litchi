@@ -621,7 +621,7 @@ impl File {
     /// let file = create(FileFormat::Docx)?;
     /// let commit = file.edit(|tx| {
     ///     let path = tx.add("/body", litchi_ops::NewNode::new(litchi_ops::ElementKind::Paragraph).prop(litchi_ops::keys::TEXT, "Hello"))?;
-    ///     tx.set(&path, props! { litchi_ops::keys::ALIGN => "center" })?;
+    ///     tx.set(&path, props! { litchi_ops::Key::wire("align") => "center" })?;
     ///     Ok(path)
     /// })?;
     /// assert!(commit.diagnostics().changed());

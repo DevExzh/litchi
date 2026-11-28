@@ -6,10 +6,7 @@ use litchi_core::FileFormat;
 use litchi_ops::path::PathBuilder;
 use litchi_ops::query::Selector;
 use litchi_ops::value::Length;
-use litchi_ops::vocab::{
-    OrText,
-    tokens::{Align, Underline},
-};
+use litchi_ops::vocab::tokens::{Align, Underline};
 use litchi_ops::{Code, ElementKind, NewNode, Props, keys, props};
 
 #[test]
@@ -20,24 +17,27 @@ fn typed_kinds_and_keys_round_trip_through_a_docx() {
             "/body",
             NewNode::new(ElementKind::Paragraph)
                 .prop(keys::TEXT, "Summary")
-                .prop(keys::ALIGN, Align::Center),
+                .prop(keys::paragraph::ALIGN, Align::Center),
         )
         .unwrap();
     let paragraph = added.file.get(&added.path).unwrap();
     assert_eq!(paragraph.kind(), ElementKind::Paragraph);
     assert_eq!(
-        paragraph.get(keys::ALIGN).unwrap(),
-        Some(OrText::Value(Align::Center))
+        paragraph.get(keys::paragraph::ALIGN).unwrap(),
+        Some(Align::Center)
     );
 
     let file = added
         .file
-        .set(&added.path, Props::new().with(keys::ALIGN, Align::Right))
+        .set(
+            &added.path,
+            Props::new().with(keys::paragraph::ALIGN, Align::Right),
+        )
         .unwrap();
     let paragraph = file.get(&added.path).unwrap();
     assert_eq!(
-        paragraph.get(keys::ALIGN).unwrap(),
-        Some(OrText::Value(Align::Right))
+        paragraph.get(keys::paragraph::ALIGN).unwrap(),
+        Some(Align::Right)
     );
     let run_path = format!("{}/r[1]", added.path);
     let run = file.get(run_path.as_str()).unwrap();
@@ -61,7 +61,10 @@ fn a_token_a_format_lacks_is_refused_with_invalid_value() {
     // `justLow` is a presentation alignment that WordprocessingML lacks.
     let error = added
         .file
-        .set(&added.path, props! { keys::ALIGN => Align::JustLow })
+        .set(
+            &added.path,
+            props! { keys::paragraph::ALIGN => Align::JustLow },
+        )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
@@ -93,11 +96,11 @@ fn typed_paths_and_selectors_resolve() {
     let run = file.get(first.clone().nth(ElementKind::Run, 1)).unwrap();
     assert_eq!(run.kind(), ElementKind::Run);
     let file = file
-        .set(&first, props! { keys::ALIGN => Align::Center })
+        .set(&first, props! { keys::paragraph::ALIGN => Align::Center })
         .unwrap();
 
     let matches: Vec<_> = file
-        .query(Selector::of(ElementKind::Paragraph).eq(keys::ALIGN, Align::Center))
+        .query(Selector::of(ElementKind::Paragraph).eq(keys::paragraph::ALIGN, Align::Center))
         .unwrap()
         .collect::<litchi_ops::Result<_>>()
         .unwrap();
@@ -142,7 +145,7 @@ fn typed_paths_resolve_in_workbooks_and_presentations() {
     let b2 = PathBuilder::root()
         .sheet(name)
         .cell(CellRef::parse("B2").unwrap());
-    let book = book.set(&b2, props! { keys::VALUE => 42 }).unwrap();
+    let book = book.set(&b2, props! { keys::cell::VALUE => 42 }).unwrap();
     let cell = book.get(&b2).unwrap();
     assert_eq!(cell.kind(), ElementKind::Cell);
 

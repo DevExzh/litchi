@@ -833,7 +833,7 @@ impl From<Color> for PropValue<'_> {
 ///
 /// let mut props = Props::new()
 ///     .with(keys::BOLD, true)
-///     .with(keys::SIZE, Length::from_points(12));
+///     .with(keys::run::SIZE, Length::from_points(12));
 /// props.push(keys::BOLD, false);
 /// assert_eq!(props.len(), 3);
 /// assert_eq!(props.value(keys::BOLD), Some(false));
@@ -1306,10 +1306,10 @@ macro_rules! wire_props {
 ///
 /// let assignments = props! {
 ///     keys::font::BOLD => true,
-///     keys::SIZE => Length::from_points(12),
-///     keys::COLOR => Color::rgb(0x1F, 0x4E, 0x79),
+///     keys::run::SIZE => Length::from_points(12),
+///     keys::run::COLOR => Color::rgb(0x1F, 0x4E, 0x79),
 ///     keys::TEXT => "Quarterly results",
-///     keys::ALIGN => tokens::Align::Center,
+///     keys::paragraph::ALIGN => tokens::Align::Center,
 /// };
 /// assert_eq!(assignments.len(), 5);
 /// let (key, value) = &assignments[1];

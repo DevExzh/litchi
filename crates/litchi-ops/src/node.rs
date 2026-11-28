@@ -265,11 +265,11 @@ impl<'f> Node<'f> {
     ///
     /// ```
     /// use litchi_ops::node::Node;
-    /// use litchi_ops::vocab::{OrText, keys, tokens::Align};
+    /// use litchi_ops::vocab::{keys, tokens::Align};
     ///
     /// fn is_bold_centered(node: &Node<'_>) -> litchi_ops::Result<bool> {
     ///     Ok(node.get(keys::BOLD)? == Some(true)
-    ///         && node.get(keys::ALIGN)? == Some(OrText::Value(Align::Center)))
+    ///         && node.get(keys::paragraph::ALIGN)? == Some(Align::Center))
     /// }
     /// # let _ = is_bold_centered;
     /// ```

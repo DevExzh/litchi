@@ -179,8 +179,9 @@ pub(crate) struct FormatSpec<K: 'static> {
 ///
 /// ```
 /// use litchi_ops::capabilities::Subject;
+/// use litchi_ops::ElementKind;
 ///
-/// let subject = Subject::property_key(ElementKind::Cell, crate::keys::VALUE);
+/// let subject = Subject::property_key(ElementKind::Cell, litchi_ops::keys::cell::VALUE);
 /// assert_eq!(subject.to_string(), "the `value` property of `cell`");
 /// ```
 #[derive(Debug, Clone, Copy)]

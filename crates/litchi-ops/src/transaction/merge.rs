@@ -37,7 +37,7 @@ impl File {
     /// use litchi_ops::props;
     ///
     /// let template = litchi_ops::create(FileFormat::Xlsx)?
-    ///     .set("/Sheet1/A1", props! { litchi_ops::keys::VALUE => "Invoice for {{client}}" })?;
+    ///     .set("/Sheet1/A1", props! { litchi_ops::keys::cell::VALUE => "Invoice for {{client}}" })?;
     /// let record: Record = [(FieldName::wire("client"), "Acme")].into_iter().collect();
     /// let commit = template.merge(&record, &Options::new())?;
     /// let cell = commit.file().get("/Sheet1/A1")?;
