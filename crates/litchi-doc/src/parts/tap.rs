@@ -357,11 +357,39 @@ impl TableStyleCondition {
     }
 }
 
+/// The row properties of one table, with the number of header rows before
+/// each row counted once, so that matching a cell's conditions costs the
+/// same for every row of a long table.
+pub(crate) struct StyleRows<'r> {
+    rows: Vec<&'r TableProperties>,
+    /// `headers_before[i]` counts the rows before row `i` that are header
+    /// rows: the first row and every row flagged as a header row.
+    headers_before: Vec<usize>,
+}
+
+impl<'r> StyleRows<'r> {
+    pub(crate) fn new(rows: Vec<&'r TableProperties>) -> Self {
+        let mut headers_before = Vec::with_capacity(rows.len());
+        let mut headers = 0usize;
+        for (index, row) in rows.iter().enumerate() {
+            headers_before.push(headers);
+            if index == 0 || row.is_header_row {
+                headers += 1;
+            }
+        }
+        Self {
+            rows,
+            headers_before,
+        }
+    }
+}
+
 pub(crate) fn matching_table_style_conditions(
-    rows: &[&TableProperties],
+    table: &StyleRows<'_>,
     row_position: usize,
     cell_index: usize,
 ) -> Vec<TableStyleCondition> {
+    let rows = &table.rows;
     let Some(row) = rows.get(row_position).copied() else {
         return Vec::new();
     };
@@ -394,13 +422,13 @@ pub(crate) fn matching_table_style_conditions(
         && !flags.contains(TableLookFlags::NO_ROW_BANDING)
         && let Some(size) = row.style_defaults.horizontal_band_size
     {
-        let preceding = rows[..row_position]
-            .iter()
-            .enumerate()
-            .filter(|(index, row)| {
-                !flags.contains(TableLookFlags::HEADER_ROW) || !(*index == 0 || row.is_header_row)
-            })
-            .count();
+        // The rows before this one, less the header rows when header rows
+        // are styled apart from the bands.
+        let preceding = if flags.contains(TableLookFlags::HEADER_ROW) {
+            row_position - table.headers_before[row_position]
+        } else {
+            row_position
+        };
         conditions.push(if (preceding / usize::from(size)) % 2 == 0 {
             TableStyleCondition::OddRowBand
         } else {
@@ -887,7 +915,7 @@ mod tests {
             ..TableProperties::default()
         };
         let rows = [row(), row(), row(), row()];
-        let rows = rows.iter().collect::<Vec<_>>();
+        let rows = StyleRows::new(rows.iter().collect());
 
         assert_eq!(
             matching_table_style_conditions(&rows, 1, 3),

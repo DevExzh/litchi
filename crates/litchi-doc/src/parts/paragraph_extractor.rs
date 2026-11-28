@@ -8,12 +8,12 @@ use super::chp_bin_table::ChpBinTable;
 use super::pap::ParagraphProperties;
 use super::pap_bin_table::PapBinTable;
 use super::styles::StyleSheet;
-use super::tap::{TableStyleCondition, matching_table_style_conditions};
+use super::tap::{StyleRows, TableStyleCondition, matching_table_style_conditions};
 use crate::cp_range::CpRange;
 use crate::sprm::parse_sprms;
 use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_type};
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// One extracted paragraph: its text without the mark, its properties, its
 /// merged character runs, and where it sits.
@@ -72,6 +72,25 @@ pub struct ParagraphExtractor<'a> {
     cp_range: Option<(u32, u32)>,
     /// Stylesheet used to apply paragraph-style character properties.
     stylesheet: Option<&'a StyleSheet>,
+    /// Ascending CPs of every cell mark (U+0007), built on first use so the
+    /// per-paragraph table lookup does not rescan the row's text.
+    cell_marks: OnceLock<Vec<u32>>,
+    /// The table block resolved for the previous table paragraph.
+    table_span: Mutex<Option<Arc<TableSpan<'a>>>>,
+}
+
+/// A block of consecutive PAP runs at one table depth or deeper.
+struct TableSpan<'a> {
+    depth: u32,
+    start: usize,
+    end: usize,
+    /// Indices of the runs that end a row at exactly `depth`.
+    row_ends: Vec<usize>,
+    /// Ascending CPs of the block's cell marks whose paragraph is at exactly
+    /// `depth`.
+    cell_marks: Vec<u32>,
+    /// The row-end runs' table properties, when every row carries them.
+    style_rows: Option<StyleRows<'a>>,
 }
 
 impl<'a> ParagraphExtractor<'a> {
@@ -97,6 +116,8 @@ impl<'a> ParagraphExtractor<'a> {
             text_ranges,
             cp_range: None,
             stylesheet: None,
+            cell_marks: OnceLock::new(),
+            table_span: Mutex::new(None),
         })
     }
 
@@ -157,6 +178,8 @@ impl<'a> ParagraphExtractor<'a> {
             text_ranges,
             cp_range: Some(cp_range),
             stylesheet,
+            cell_marks: OnceLock::new(),
+            table_span: Mutex::new(None),
         }
     }
 
@@ -170,6 +193,21 @@ impl<'a> ParagraphExtractor<'a> {
         }
         ranges.push(text.len());
         ranges
+    }
+
+    /// The CPs of every cell mark in the text, in ascending order.
+    fn cell_marks(&self) -> &[u32] {
+        self.cell_marks.get_or_init(|| {
+            let mut marks = Vec::new();
+            let mut cp = 0u32;
+            for ch in self.text.chars() {
+                if ch == '\u{7}' {
+                    marks.push(cp);
+                }
+                cp = cp.saturating_add(ch.len_utf16() as u32);
+            }
+            marks
+        })
     }
 
     /// The extractor's CP range: the configured one, or the whole text.
@@ -494,6 +532,78 @@ impl<'a> ParagraphExtractor<'a> {
         }
     }
 
+    /// The block of PAP runs at `depth` or deeper around `current`, with the
+    /// row-end runs at exactly `depth`.
+    ///
+    /// Every paragraph of a table resolves the same block, so the last block
+    /// is kept: without it each paragraph would rescan the whole table.
+    fn table_span(&self, table: &'a PapBinTable, current: usize, depth: u32) -> Arc<TableSpan<'a>> {
+        let runs = table.runs();
+        // A run shallower than `depth` bounds the block for every other run,
+        // so only a run inside the block may reuse or seed the cache.
+        let member = runs[current].properties.table_depth() >= depth;
+        if member
+            && let Ok(cache) = self.table_span.lock()
+            && let Some(span) = cache.as_ref()
+            && span.depth == depth
+            && (span.start..span.end).contains(&current)
+        {
+            return Arc::clone(span);
+        }
+
+        let mut start = current;
+        while start > 0 {
+            if runs[start - 1].properties.table_depth() < depth {
+                break;
+            }
+            start -= 1;
+        }
+        let mut end = current + 1;
+        while let Some(run) = runs.get(end) {
+            if run.properties.table_depth() < depth {
+                break;
+            }
+            end += 1;
+        }
+        let row_ends = (start..end)
+            .filter(|&index| {
+                let properties = &runs[index].properties;
+                properties.table_depth() == depth && properties.is_table_row_end
+            })
+            .collect::<Vec<_>>();
+        let marks = self.cell_marks();
+        let first_mark = marks.partition_point(|&mark| mark < runs[start].start_cp);
+        let last_mark = marks.partition_point(|&mark| mark < runs[end - 1].end_cp);
+        let cell_marks = marks
+            .get(first_mark..last_mark)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(|&mark| {
+                table
+                    .properties_at(mark)
+                    .is_some_and(|properties| properties.table_depth() == depth)
+            })
+            .collect();
+        let style_rows = row_ends
+            .iter()
+            .map(|&index| runs[index].properties.table_properties.as_ref())
+            .collect::<Option<Vec<_>>>()
+            .map(StyleRows::new);
+        let span = Arc::new(TableSpan {
+            depth,
+            start,
+            end,
+            row_ends,
+            cell_marks,
+            style_rows,
+        });
+        if member && let Ok(mut cache) = self.table_span.lock() {
+            *cache = Some(Arc::clone(&span));
+        }
+        span
+    }
+
     fn table_text_context(
         &self,
         cp: u32,
@@ -514,29 +624,10 @@ impl<'a> ParagraphExtractor<'a> {
             return None;
         }
 
-        let mut table_start = current;
-        while table_start > 0 {
-            if runs[table_start - 1].properties.table_depth() < depth {
-                break;
-            }
-            table_start -= 1;
-        }
-        let mut table_end = current + 1;
-        while let Some(run) = runs.get(table_end) {
-            if run.properties.table_depth() < depth {
-                break;
-            }
-            table_end += 1;
-        }
-
-        let row_ends = (table_start..table_end)
-            .filter(|&index| {
-                let properties = &runs[index].properties;
-                properties.table_depth() == depth && properties.is_table_row_end
-            })
-            .collect::<Vec<_>>();
-        let row_position = row_ends.iter().position(|&index| index >= current)?;
-        let row_end_index = row_ends[row_position];
+        let span = self.table_span(table, current, depth);
+        let (table_start, row_ends) = (span.start, &span.row_ends);
+        let row_position = row_ends.partition_point(|&index| index < current);
+        let row_end_index = *row_ends.get(row_position)?;
         let row_properties = runs[row_end_index].properties.table_properties.as_ref()?;
         let style_index = row_properties.table_style_index?;
 
@@ -545,23 +636,14 @@ impl<'a> ParagraphExtractor<'a> {
             .map_or(runs[table_start].start_cp, |previous| {
                 runs[row_ends[previous]].end_cp
             });
-        let mut cell_index = 0usize;
-        for marker_cp in row_start_cp..cp {
-            if self.extract_text_range(marker_cp, marker_cp + 1) != "\u{7}" {
-                continue;
-            }
-            if table
-                .properties_at(marker_cp)
-                .is_some_and(|marker| marker.table_depth() == depth)
-            {
-                cell_index += 1;
-            }
-        }
-        let table_rows = row_ends
-            .iter()
-            .map(|&index| runs[index].properties.table_properties.as_ref())
-            .collect::<Option<Vec<_>>>()?;
-        let conditions = matching_table_style_conditions(&table_rows, row_position, cell_index);
+        // The cell index counts this depth's cell marks between the row's
+        // start and this paragraph.
+        let cell_index = span
+            .cell_marks
+            .partition_point(|&mark| mark < cp)
+            .saturating_sub(span.cell_marks.partition_point(|&mark| mark < row_start_cp));
+        let conditions =
+            matching_table_style_conditions(span.style_rows.as_ref()?, row_position, cell_index);
 
         Some(TableTextContext {
             style_index,
@@ -1123,5 +1205,119 @@ mod tests {
             .unwrap();
         assert_eq!(context.style_index, 15);
         assert!(context.conditions.is_empty());
+    }
+
+    #[test]
+    fn long_tables_resolve_each_paragraph_without_rescanning_the_table() {
+        // Every paragraph of a table used to rescan the table's runs and its
+        // row's text, which made a long table quadratic: a real 850 KB
+        // document took over 30 seconds. Both shapes below finish at once.
+        fn properties(row_end: bool, cell_count: usize) -> ParagraphProperties {
+            ParagraphProperties {
+                in_table: true,
+                is_table_row_end: row_end,
+                table_nesting_level: 1,
+                table_properties: row_end.then(|| TableProperties {
+                    cell_count,
+                    style_defaults: TableStyleDefaults {
+                        horizontal_band_size: Some(1),
+                        ..TableStyleDefaults::default()
+                    },
+                    table_style_index: Some(3),
+                    table_look: Some(TableLook {
+                        autoformat_index: -1,
+                        flags: TableLookFlags::HEADER_ROW
+                            | TableLookFlags::LAST_ROW
+                            | TableLookFlags::HEADER_COLUMN,
+                    }),
+                    ..TableProperties::default()
+                }),
+                ..ParagraphProperties::default()
+            }
+        }
+        fn run(start_cp: u32, end_cp: u32, properties: ParagraphProperties) -> ParagraphRun {
+            ParagraphRun {
+                start_cp,
+                end_cp,
+                properties,
+                direct_grpprl: Vec::new(),
+                initial_style_index: None,
+                paragraph_height: None,
+            }
+        }
+
+        const COUNT: u32 = 20_000;
+
+        // Many one-cell rows: "x<cell><row end>" each.
+        let mut runs = Vec::new();
+        for row in 0..COUNT {
+            runs.push(run(row * 3, row * 3 + 2, properties(false, 1)));
+            runs.push(run(row * 3 + 2, row * 3 + 3, properties(true, 1)));
+        }
+        let rows = PapBinTable::from_runs_for_test(runs);
+        let text = Arc::new("x\u{7}\u{7}".repeat(COUNT as usize));
+        let extractor = ParagraphExtractor::new(text, Some(&rows), None).unwrap();
+        let mut conditions = Vec::new();
+        for row in 0..COUNT {
+            let cp = row * 3;
+            let context = extractor
+                .table_text_context(cp, rows.properties_at(cp).unwrap())
+                .unwrap();
+            conditions.push(context.conditions);
+        }
+        assert_eq!(
+            conditions[0],
+            [
+                TableStyleCondition::FirstColumn,
+                TableStyleCondition::HeaderRow,
+                TableStyleCondition::TopLeftCell,
+            ]
+        );
+        assert_eq!(
+            conditions[1],
+            [
+                TableStyleCondition::OddRowBand,
+                TableStyleCondition::FirstColumn
+            ]
+        );
+        assert_eq!(
+            conditions[2],
+            [
+                TableStyleCondition::EvenRowBand,
+                TableStyleCondition::FirstColumn
+            ]
+        );
+        assert_eq!(
+            conditions[COUNT as usize - 1],
+            [
+                TableStyleCondition::FirstColumn,
+                TableStyleCondition::FooterRow,
+                TableStyleCondition::BottomLeftCell,
+            ]
+        );
+
+        // One row of many cells: "x<cell>" each, then the row end.
+        let cells = COUNT as usize;
+        let mut runs = (0..COUNT)
+            .map(|cell| run(cell * 2, cell * 2 + 2, properties(false, cells)))
+            .collect::<Vec<_>>();
+        runs.push(run(COUNT * 2, COUNT * 2 + 1, properties(true, cells)));
+        let row = PapBinTable::from_runs_for_test(runs);
+        let text = Arc::new(format!("{}\u{7}", "x\u{7}".repeat(cells)));
+        let extractor = ParagraphExtractor::new(text, Some(&row), None).unwrap();
+        for cell in 0..COUNT {
+            let cp = cell * 2;
+            let context = extractor
+                .table_text_context(cp, row.properties_at(cp).unwrap())
+                .unwrap();
+            let first = cell == 0;
+            assert_eq!(
+                context
+                    .conditions
+                    .contains(&TableStyleCondition::FirstColumn),
+                first,
+                "cell {cell}"
+            );
+        }
     }
 }
