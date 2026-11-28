@@ -11,7 +11,7 @@ use super::{MAX_OUTLINE_LEVELS, MAX_VALUE_BYTES, invalid, namespace_kind};
 
 /// A positive XML Schema integer retained without narrowing its value.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PositiveInteger(String);
+pub struct PositiveInteger(Box<str>);
 
 impl PositiveInteger {
     pub fn new(value: impl Into<String>) -> Result<Self> {
@@ -23,7 +23,7 @@ impl PositiveInteger {
         {
             return invalid("outline integer must be a positive XML Schema integer");
         }
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -33,13 +33,13 @@ impl PositiveInteger {
 
 /// Number-format lexical value. ODF explicitly permits the empty string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NumberFormat(String);
+pub struct NumberFormat(Box<str>);
 
 impl NumberFormat {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_text(&value, "style:num-format", true)?;
-        Ok(Self(value))
+        Ok(Self(value.into_boxed_str()))
     }
 
     pub fn as_str(&self) -> &str {
