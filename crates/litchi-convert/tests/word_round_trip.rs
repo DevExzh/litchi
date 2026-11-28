@@ -364,3 +364,25 @@ fn doc_builder_preserves_formatted_comment_runs() {
             .any(|run| run.text().unwrap() == "italic" && run.italic() == Some(true))
     );
 }
+
+#[test]
+fn doc_builder_preserves_editing_protection_mode() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("protected").unwrap();
+    builder
+        .set_protection(litchi_doc::ProtectionSettings {
+            form_fields: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let document = builder.build().unwrap().document();
+    let protection = document
+        .document_properties()
+        .unwrap()
+        .unwrap()
+        .base()
+        .protection();
+    assert!(protection.form_fields);
+    assert!(!protection.comments_or_read_only);
+    assert!(!protection.tracked_revisions);
+}

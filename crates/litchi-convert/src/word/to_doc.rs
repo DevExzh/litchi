@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::SectionValue;
 use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
+use litchi_doc::parts::document_properties::ProtectionSettings;
 use litchi_doc::parts::pap::{
     Border as DocBorder, BorderStyle as DocBorderStyle, Borders as DocBorders,
     TabAlignment as DocTabAlignment, TabLeader as DocTabLeader, TabStop as DocTabStop,
@@ -488,12 +489,32 @@ impl Writer<'_, '_, '_> {
     }
 
     fn settings(&mut self) -> Result<()> {
-        if self.model.settings.protection.is_some() {
-            self.recorder.dropped(
-                Category::Protection,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
+        if let Some(protection) = self.model.settings.protection {
+            let settings = match protection {
+                litchi_docx::compose::Protection::ReadOnly
+                | litchi_docx::compose::Protection::Comments => ProtectionSettings {
+                    comments_or_read_only: true,
+                    ..ProtectionSettings::default()
+                },
+                litchi_docx::compose::Protection::TrackedChanges => ProtectionSettings {
+                    tracked_revisions: true,
+                    track_revisions: true,
+                    ..ProtectionSettings::default()
+                },
+                litchi_docx::compose::Protection::Forms => ProtectionSettings {
+                    form_fields: true,
+                    ..ProtectionSettings::default()
+                },
+            };
+            self.builder.set_protection(settings).map_err(write_error)?;
+            self.recorder.converted(Category::Protection, 1);
+        } else if self.model.settings.track_revisions {
+            let settings = ProtectionSettings {
+                track_revisions: true,
+                ..ProtectionSettings::default()
+            };
+            self.builder.set_protection(settings).map_err(write_error)?;
+            self.recorder.converted(Category::Protection, 1);
         }
         Ok(())
     }

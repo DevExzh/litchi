@@ -89,6 +89,9 @@ pub struct Builder {
     /// Document properties for the `\x05SummaryInformation` and
     /// `\x05DocumentSummaryInformation` streams; none are written while empty.
     pub(in crate::writer::core) properties: litchi_ole_common::property_set::SummaryProperties,
+    /// Typed document-editing protection flags written to the DOP.
+    pub(in crate::writer::core) protection:
+        Option<crate::parts::document_properties::ProtectionSettings>,
 }
 
 pub(in crate::writer::core) struct WriterEncryption {

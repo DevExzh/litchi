@@ -60,7 +60,24 @@ impl Builder {
             encryption: None,
             vba_project: None,
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
+            protection: None,
         }
+    }
+
+    /// Set the typed document-editing protection flags for the generated DOP.
+    pub fn set_protection(
+        &mut self,
+        protection: crate::parts::document_properties::ProtectionSettings,
+    ) -> Result<(), WriteError> {
+        let mut dop = crate::parts::document_properties::DocumentProperties::parse_bytes(
+            &crate::writer::dop::generate_minimal_dop(),
+        )
+        .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        dop.base_mut()
+            .set_protection(protection)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        self.protection = Some(protection);
+        Ok(())
     }
 
     /// Protect the generated document with a password-to-open profile.

@@ -772,11 +772,22 @@ impl Builder {
             doc_grpf_ihdt |= 0x20;
         }
         let facing_pages = self.header_even.is_some() || self.footer_even.is_some();
-        let dop_data = crate::writer::dop::generate_dop(
+        let mut dop_data = crate::writer::dop::generate_dop(
             facing_pages,
             doc_grpf_ihdt,
             !smart_tag_tables.is_empty(),
         );
+        if let Some(protection) = self.protection {
+            let mut dop =
+                crate::parts::document_properties::DocumentProperties::parse_bytes(&dop_data)
+                    .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+            dop.base_mut()
+                .set_protection(protection)
+                .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+            dop_data = dop
+                .to_bytes()
+                .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        }
         fib.set_dop(table_offset, dop_data.len() as u32);
         table_stream.extend_from_slice(&dop_data);
         table_offset = table_stream.len() as u32;
