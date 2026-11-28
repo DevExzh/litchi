@@ -389,8 +389,7 @@ fn parse_hatch(reader: &ResolvedReader<'_>, element: &BytesStart<'_>) -> Result<
     let distance = take(&mut values, "distance")
         .map(|value| value.parse())
         .transpose()?;
-    let rotation = take(&mut values, "rotation")
-        .and_then(|value| Rotation::new(value).ok());
+    let rotation = take(&mut values, "rotation").and_then(|value| Rotation::new(value).ok());
     reject_attributes(&values)?;
     let value = Definition {
         name,

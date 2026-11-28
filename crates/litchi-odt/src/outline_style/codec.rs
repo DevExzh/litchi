@@ -255,11 +255,7 @@ fn write_descriptors(
     Ok(())
 }
 
-fn write_optional_attribute<S: AsRef<str>>(
-    output: &mut String,
-    name: &str,
-    value: Option<S>,
-) {
+fn write_optional_attribute<S: AsRef<str>>(output: &mut String, name: &str, value: Option<S>) {
     if let Some(value) = value {
         write_attribute(output, name, value.as_ref());
     }

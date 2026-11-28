@@ -249,9 +249,9 @@ fn parse_measure(value: &str, percent: bool) -> Result<(f64, LengthUnit)> {
             ("pc", LengthUnit::Pc),
             ("px", LengthUnit::Px),
         ]
-            .into_iter()
-            .find(|(unit, _)| value.ends_with(unit))
-            .ok_or_else(|| Error::InvalidFormat(format!("invalid ODF length '{value}'")))?;
+        .into_iter()
+        .find(|(unit, _)| value.ends_with(unit))
+        .ok_or_else(|| Error::InvalidFormat(format!("invalid ODF length '{value}'")))?;
         (&value[..value.len() - suffix.len()], unit)
     };
     let number = number.strip_prefix('-').unwrap_or(number);

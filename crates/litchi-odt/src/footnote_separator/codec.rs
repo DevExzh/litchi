@@ -42,18 +42,10 @@ impl Separator {
             attr(&mut xml, "style:adjustment", value.as_str());
         }
         if let Some(value) = &self.distance_before {
-            attr(
-                &mut xml,
-                "style:distance-before-sep",
-                &value.as_str(),
-            );
+            attr(&mut xml, "style:distance-before-sep", &value.as_str());
         }
         if let Some(value) = &self.distance_after {
-            attr(
-                &mut xml,
-                "style:distance-after-sep",
-                &value.as_str(),
-            );
+            attr(&mut xml, "style:distance-after-sep", &value.as_str());
         }
         xml.push_str("/>");
         Ok(xml)
@@ -238,12 +230,9 @@ fn parse_separator(
         // ODF readers ignore malformed or producer-extension values while
         // retaining the rest of a readable page layout.
         width: take(&mut values, "width").and_then(|value| Length::new(value).ok()),
-        relative_width: take(&mut values, "rel-width")
-            .and_then(|value| Percent::new(value).ok()),
-        color: take(&mut values, "color")
-            .and_then(|value| parse_color(&value).ok()),
-        line_style: take(&mut values, "line-style")
-            .and_then(|value| LineStyle::parse(&value).ok()),
+        relative_width: take(&mut values, "rel-width").and_then(|value| Percent::new(value).ok()),
+        color: take(&mut values, "color").and_then(|value| parse_color(&value).ok()),
+        line_style: take(&mut values, "line-style").and_then(|value| LineStyle::parse(&value).ok()),
         adjustment: take(&mut values, "adjustment")
             .and_then(|value| Adjustment::parse(&value).ok()),
         distance_before: take(&mut values, "distance-before-sep")

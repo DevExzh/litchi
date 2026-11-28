@@ -490,8 +490,8 @@ fn parse_opacity(
     let center_y = take_geometry_percent(&mut values, "cy")?;
     let start = take_bounded_percent(&mut values, "start")?;
     let end = take_bounded_percent(&mut values, "end")?;
-    let angle = take(&mut values, NamespaceKind::Draw, "angle")
-        .and_then(|value| Angle::new(value).ok());
+    let angle =
+        take(&mut values, NamespaceKind::Draw, "angle").and_then(|value| Angle::new(value).ok());
     let border = take_geometry_percent(&mut values, "border")?;
     reject_attributes(&values, "draw:opacity")?;
     Ok(Definition {

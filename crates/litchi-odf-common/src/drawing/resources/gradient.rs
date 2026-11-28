@@ -787,8 +787,8 @@ fn parse_legacy_gradient(reader: &ResolvedReader<'_>, element: &BytesStart<'_>) 
     let end_intensity = take(&mut values, NamespaceKind::Draw, "end-intensity")
         .map(|value| parse_intensity(&value, "draw:end-intensity"))
         .transpose()?;
-    let angle = take(&mut values, NamespaceKind::Draw, "angle")
-        .and_then(|value| Angle::new(value).ok());
+    let angle =
+        take(&mut values, NamespaceKind::Draw, "angle").and_then(|value| Angle::new(value).ok());
     let border = take(&mut values, NamespaceKind::Draw, "border")
         .map(|value| parse_percent(&value, "draw:border"))
         .transpose()?;
