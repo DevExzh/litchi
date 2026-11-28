@@ -1,7 +1,12 @@
 //! Native nested-table ownership and the bounded RTF catalog/query surface.
 #![cfg(feature = "rtf")]
 
-use litchi::{File, OpenOptions, SourceMode, capabilities::Subject, props, view::document::Table};
+use litchi::{
+    ElementKind, File, OpenOptions, SourceMode,
+    capabilities::{Subject, Verb},
+    props,
+    view::document::Table,
+};
 
 fn catalog(file: &File, fruit: &str) {
     let tables = file.document().unwrap().tables().unwrap();
@@ -84,13 +89,13 @@ fn catalog(file: &File, fruit: &str) {
     );
     for subject in [
         Subject::Operation {
-            verb: "get",
-            element: "body",
+            verb: Verb::Get,
+            element: ElementKind::Body,
             context: "table-order",
         },
         Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "nested-table-cells",
         },
     ] {

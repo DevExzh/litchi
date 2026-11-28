@@ -18,13 +18,16 @@
 #[allow(unused_imports, reason = "used by a subset of the format features")]
 use litchi_core::FileFormat;
 #[allow(unused_imports, reason = "used by a subset of the format features")]
-use litchi_ops::merge::{Missing, Options, Record};
+use litchi_ops::merge::{FieldName, Missing, Options, Record};
 #[allow(unused_imports, reason = "used by a subset of the format features")]
 use litchi_ops::{BatchItem, Code, File, NewNode, create, open_bytes, props};
 
 #[allow(dead_code, reason = "used by a subset of the format features")]
 fn record(pairs: &[(&str, &str)]) -> Record {
-    pairs.iter().copied().collect()
+    pairs
+        .iter()
+        .map(|(key, value)| (FieldName::wire(*key), *value))
+        .collect()
 }
 
 #[allow(dead_code, reason = "used by a subset of the format features")]

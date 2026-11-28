@@ -219,7 +219,10 @@ fn latex_writes_word_omml() {
 #[test]
 fn latex_needs_the_equation_feature() {
     let error = fixture(true)
-        .set("/body/oMathPara[1]", props! { "latex" => "x" })
+        .set(
+            "/body/oMathPara[1]",
+            props! { litchi_ops::Key::wire("latex") => "x" },
+        )
         .expect_err("no converter");
     assert_eq!(error.code(), Code::UnsupportedCapability);
 }

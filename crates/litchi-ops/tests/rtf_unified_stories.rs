@@ -4,8 +4,9 @@
 //! hyperlinks, pictures, styles and lists.
 
 use litchi_core::selector::{Path, Scope};
+use litchi_ops::capabilities::Verb;
 use litchi_ops::query::Query;
-use litchi_ops::{BatchItem, BatchMode, Code, File, Props, open_bytes, props};
+use litchi_ops::{BatchItem, BatchMode, Code, ElementKind, File, Props, open_bytes, props};
 
 const PNG: &str = "89504e470d0a1a0a0000000d49484452";
 
@@ -391,46 +392,65 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
     }
     assert!(
         capabilities
-            .element(litchi_ops::ElementKind::Cell)
+            .element(ElementKind::Cell)
             .unwrap()
             .operations()
             .set
     );
     assert!(
         capabilities
-            .element(litchi_ops::ElementKind::Footnote)
+            .element(ElementKind::Footnote)
             .unwrap()
             .operations()
             .set
     );
     assert!(
         !capabilities
-            .element(litchi_ops::ElementKind::Hyperlink)
+            .element(ElementKind::Hyperlink)
             .unwrap()
             .operations()
             .set
     );
     assert!(
         capabilities
-            .element(litchi_ops::ElementKind::Picture)
+            .element(ElementKind::Picture)
             .unwrap()
             .operations()
             .remove
     );
     assert!(
         !capabilities
-            .element(litchi_ops::ElementKind::Picture)
+            .element(ElementKind::Picture)
             .unwrap()
             .operations()
             .add
     );
     let gap = |verb: &'static str, element: &'static str| {
-        capabilities.gaps().any(|gap| {
-            matches!(
-                gap.subject(),
-                litchi_ops::capabilities::Subject::Operation { verb: v, element: e, .. }
-                    if v == verb && e == element
-            )
+        let verb = match verb {
+            "add" => Verb::Add,
+            "set" => Verb::Set,
+            _ => unreachable!("the test only names add and set"),
+        };
+        let element = match element {
+            "table" => ElementKind::Table,
+            "picture" => ElementKind::Picture,
+            "hyperlink" => ElementKind::Hyperlink,
+            "style" => ElementKind::Style,
+            "abstractNum" => ElementKind::AbstractNum,
+            _ => unreachable!("the test only names known element kinds"),
+        };
+        capabilities.gaps().any(|gap| match gap.subject() {
+            litchi_ops::capabilities::Subject::Operation {
+                verb: v,
+                element: e,
+                ..
+            } => v == verb && e == element,
+            litchi_ops::capabilities::Subject::OperationWire {
+                verb: v,
+                element: e,
+                ..
+            } => v == verb.as_str() && e.eq_ignore_ascii_case(element.as_str()),
+            _ => false,
         })
     };
     assert!(gap("add", "table"));

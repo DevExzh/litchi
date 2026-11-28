@@ -65,12 +65,17 @@ fn the_powerpoint_equation_is_read() {
 #[test]
 fn writes_need_the_equation_feature() {
     for file in owners(FIXTURE) {
-        let error = file.set(EQUATION, props! { "latex" => "x" }).unwrap_err();
+        let error = file
+            .set(EQUATION, props! { litchi_ops::Key::wire("latex") => "x" })
+            .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file.remove(EQUATION).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/slide[1]", NewNode::wire("equation").prop("latex", "x"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }

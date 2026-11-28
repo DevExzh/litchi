@@ -21,7 +21,7 @@
 use std::io::{Cursor, Read as _, Write as _};
 
 use litchi_core::Position;
-use litchi_ops::merge::{Options, Record};
+use litchi_ops::merge::{FieldName, Options, Record};
 use litchi_ops::{
     BatchItem, Code, File, NewNode, OpenOptions, Placement, Props, SourceMode, props,
 };
@@ -444,7 +444,7 @@ fn merge_fills_placeholders_beside_wrappers_and_never_inside_them() {
         );
         let kept = wrappers(&document_xml(&template));
         assert_eq!(kept[0].matches("{{name}}").count(), 2);
-        let record: Record = [("name", "Ada")].into_iter().collect();
+        let record: Record = [(FieldName::wire("name"), "Ada")].into_iter().collect();
         let commit = template
             .merge(&record, &Options::new())
             .unwrap_or_else(|error| panic!("{owner}: {error}"));

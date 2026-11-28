@@ -60,13 +60,19 @@ fn equation_paths(file: &File) -> Vec<String> {
 fn writes_need_the_equation_feature() {
     for file in owners(HANDOUT) {
         let error = file
-            .set("/slide[2]/equation[1]", props! { "latex" => "x" })
+            .set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => "x" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file.remove("/slide[2]/equation[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
-            .add("/slide[1]", NewNode::wire("equation").prop("latex", "x"))
+            .add(
+                "/slide[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }

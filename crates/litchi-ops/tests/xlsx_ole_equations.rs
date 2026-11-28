@@ -34,8 +34,8 @@ fn equation_objects_need_the_equation_feature() {
             .add(
                 "/Sheet1",
                 NewNode::wire("equation")
-                    .prop("progId", "Equation.DSMT4")
-                    .prop("latex", "x"),
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
         assert_ne!(error.code(), Code::InternalError);

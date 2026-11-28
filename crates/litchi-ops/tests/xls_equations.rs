@@ -51,7 +51,10 @@ const EQUATION3: &str = "HAAAAAIAbcENAAAAAAAAAAAAAAAAAAAAAAAAAAMBAQMACgECiDIAAAA
 fn writes_need_the_equation_feature() {
     for file in owners(&blank()) {
         let error = file
-            .add("/Sheet1", NewNode::wire("equation").prop("latex", "x"))
+            .add(
+                "/Sheet1",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         // Without the feature the content keys are read-only.
         assert_eq!(error.code(), Code::UnsupportedProperty);

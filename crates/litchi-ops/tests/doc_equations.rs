@@ -63,7 +63,10 @@ fn mtef(file: &File, path: &str) -> Vec<u8> {
 fn equations_need_the_equation_feature() {
     for file in owners(TRIGONOMETRIC_RATIOS) {
         let error = file
-            .add("/body/p[1]", NewNode::wire("equation").prop("latex", "x"))
+            .add(
+                "/body/p[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
     }

@@ -2,7 +2,7 @@
 
 use litchi_ops::capabilities::Verb;
 use litchi_ops::view::Mode;
-use litchi_ops::{Code, File, open_bytes};
+use litchi_ops::{Code, ElementKind, File, open_bytes};
 use std::borrow::Cow;
 
 fn fixture() -> File {
@@ -112,11 +112,9 @@ fn native_substories_are_read_and_unprojected_concepts_stay_pending() {
         file.get("/body/p[1]/shape[1]").unwrap_err().code(),
         Code::UnsupportedPath
     );
-    assert!(
-        file.capabilities()
-            .gaps()
-            .any(|gap| gap.subject() == litchi_ops::capabilities::Subject::Element("equation"))
-    );
+    assert!(file.capabilities().gaps().any(|gap| {
+        gap.subject() == litchi_ops::capabilities::Subject::Element(ElementKind::Equation)
+    }));
 }
 
 #[test]

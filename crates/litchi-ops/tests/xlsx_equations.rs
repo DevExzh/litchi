@@ -79,7 +79,10 @@ fn equations_are_listed_with_their_cell_and_omml() {
 fn writes_need_the_equation_feature() {
     for file in owners(ONLYOFFICE) {
         let error = file
-            .set("/Basic features/equation[1]", props! { "latex" => "x" })
+            .set(
+                "/Basic features/equation[1]",
+                props! { litchi_ops::Key::wire("latex") => "x" },
+            )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file.remove("/Basic features/equation[1]").unwrap_err();
@@ -87,7 +90,7 @@ fn writes_need_the_equation_feature() {
         let error = file
             .add(
                 "/Basic features",
-                NewNode::wire("equation").prop("latex", "x"),
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);

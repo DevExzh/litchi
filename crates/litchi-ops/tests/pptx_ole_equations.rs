@@ -412,7 +412,9 @@ fn bad_ole_equation_writes_are_typed_and_leave_the_input_intact() {
 fn ole_equation_writes_need_the_equation_feature() {
     for file in owners(FIXTURE) {
         let path = "/slide[1]/equation[1]";
-        let error = file.set(path, props! { "latex" => "x" }).unwrap_err();
+        let error = file
+            .set(path, props! { litchi_ops::Key::wire("latex") => "x" })
+            .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file.remove(path).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -420,8 +422,8 @@ fn ole_equation_writes_need_the_equation_feature() {
             .add(
                 "/slide[1]",
                 NewNode::wire("equation")
-                    .prop("progId", "Equation.DSMT4")
-                    .prop("latex", "x"),
+                    .prop(litchi_ops::Key::wire("progId"), "Equation.DSMT4")
+                    .prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);

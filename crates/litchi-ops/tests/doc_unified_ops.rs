@@ -429,8 +429,8 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
     assert!(capabilities.gaps().any(|gap| {
         gap.subject()
             == Subject::Operation {
-                verb: "create",
-                element: "document",
+                verb: Verb::Create,
+                element: litchi_ops::ElementKind::Document,
                 context: "template",
             }
     }));

@@ -337,7 +337,7 @@ fn merge_keeps_rich_runs() {
     .unwrap()
     .0;
     let mut record = litchi_ops::merge::Record::new();
-    record.insert("name", "Ada");
+    record.insert(litchi_ops::merge::FieldName::wire("name"), "Ada");
     let commit = file
         .merge(&record, &litchi_ops::merge::Options::new())
         .unwrap();

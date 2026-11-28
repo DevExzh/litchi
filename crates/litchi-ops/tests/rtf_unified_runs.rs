@@ -3,7 +3,7 @@
 use litchi_core::{FileFormat, Position};
 use litchi_ops::capabilities::Subject;
 use litchi_ops::query::{Plan, Query};
-use litchi_ops::{Code, File, NewNode, Placement, open_bytes, props};
+use litchi_ops::{Code, ElementKind, File, NewNode, Placement, open_bytes, props};
 use std::borrow::Cow;
 
 const INPUT: &[u8] =
@@ -42,7 +42,7 @@ fn borrowed_run_paths_children_and_positions_match_native_paragraph_axes() {
         for (r, run) in expected.iter().enumerate() {
             let path = format!("/body/p[{}]/r[{}]", p + 1, r + 1);
             let node = file.get(path.as_str()).unwrap();
-            assert_eq!(node.kind(), litchi_ops::ElementKind::Run);
+            assert_eq!(node.kind(), ElementKind::Run);
             assert_eq!(node.path().to_string(), path);
             assert_eq!(
                 node.as_rtf().unwrap().paragraph_position(),
@@ -186,7 +186,7 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
     assert!(
         file.capabilities()
             .gaps()
-            .any(|gap| matches!(gap.subject(), Subject::Operation { element: "run", .. }))
+            .any(|gap| matches!(gap.subject(), Subject::OperationWire { element: "run", .. }))
     );
     assert!(
         file.set(
