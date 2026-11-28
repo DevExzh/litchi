@@ -1039,22 +1039,18 @@ fn character<'a>(
         "italic" => properties.italic().map(Value::Bool),
         "underline" => properties.underline().map(Value::Bool),
         "size" => {
-            let raw = properties.size()?;
-            Length::parse_in(raw, crate::value::LengthContext::FontSize)
-                .or_else(|_| Length::parse(raw))
+            let raw = properties.size()?.to_string();
+            Length::parse_in(&raw, crate::value::LengthContext::FontSize)
+                .or_else(|_| Length::parse(&raw))
                 .ok()
                 .map(Value::Length)
         },
         "color" => {
-            let hex = properties.color()?.strip_prefix('#')?;
-            if hex.len() != 6 {
-                return None;
-            }
-            let channel = |offset: usize| u8::from_str_radix(hex.get(offset..offset + 2)?, 16).ok();
+            let color = properties.color()?;
             Some(Value::Color(crate::value::Color::rgb(
-                channel(0)?,
-                channel(2)?,
-                channel(4)?,
+                color.red(),
+                color.green(),
+                color.blue(),
             )))
         },
         "font" => properties

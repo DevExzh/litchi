@@ -374,19 +374,19 @@ impl Frame {
         frame.media_type.clone_from(&image.declared_media_type);
         frame.image_xml_id.clone_from(&image.xml_id);
         frame.filter_name.clone_from(&image.filter_name);
-        frame.link_type.clone_from(&image.link_type);
-        frame.show.clone_from(&image.show);
-        frame.actuate.clone_from(&image.actuate);
+        frame.link_type = image.link_type.map(|value| value.as_str().to_owned());
+        frame.show = image.show.map(|value| value.as_str().to_owned());
+        frame.actuate = image.actuate.map(|value| value.as_str().to_owned());
         if let Some(context) = &image.frame {
             frame.name.clone_from(&context.name);
             frame.xml_id.clone_from(&context.xml_id);
             frame.title.clone_from(&context.title);
             frame.description.clone_from(&context.description);
-            frame.anchor_type.clone_from(&context.anchor_type);
-            frame.x.clone_from(&context.x);
-            frame.y.clone_from(&context.y);
-            frame.width.clone_from(&context.width);
-            frame.height.clone_from(&context.height);
+            frame.anchor_type = context.anchor_type.map(|value| value.as_str().to_owned());
+            frame.x = context.x.map(|value| value.to_string());
+            frame.y = context.y.map(|value| value.to_string());
+            frame.width = context.width.map(|value| value.to_string());
+            frame.height = context.height.map(|value| value.to_string());
         }
         frame
     }

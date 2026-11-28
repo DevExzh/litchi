@@ -626,13 +626,57 @@ fn resolves_transition_styles_across_package_parts_and_inheritance() {
     assert_eq!(transition.smil_type(), Some("fade"));
     assert_eq!(transition.smil_subtype(), Some("crossfade"));
     assert_eq!(transition.direction(), Some(Direction::Reverse));
-    assert_eq!(transition.fade_color(), Some("#aB09fF"));
-    assert_eq!(transition.duration(), Some("PT8S"));
+    assert_eq!(
+        transition
+            .fade_color()
+            .map(crate::model::transition::FadeColor::as_str),
+        Some("#aB09fF")
+    );
+    assert_eq!(
+        transition
+            .duration()
+            .map(litchi_odf_common::datatype::DurationValue::as_str),
+        Some("PT8S")
+    );
     let sound = transition.sound().unwrap();
     assert_eq!(sound.href, "Sounds/a&b.ogg");
     assert_eq!(sound.play_full, Some(true));
     assert!(sound.actuate_on_request);
     assert_eq!(sound.show, Some(SoundShow::Replace));
+}
+
+#[test]
+fn preserves_unknown_transition_values_and_rewrites_them() {
+    let styles = r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"><o:styles><s:style s:name="Vendor" s:family="drawing-page"><s:drawing-page-properties p:transition-type="vendor-type" p:transition-speed="vendor-speed" m:direction="vendor-direction" m:fadeColor="vendor-color" p:duration="vendor-duration"/></s:style></o:styles></o:document-styles>"#;
+    let content = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><o:body><o:presentation><d:page d:style-name="Vendor"/></o:presentation></o:body></o:document-content>"#;
+    let slides = Parser::parse_slides_with_styles(content, Some(styles)).unwrap();
+    let slide = &slides[0];
+    let transition = slide.transition().unwrap();
+    assert_eq!(transition.transition_type(), None);
+    assert_eq!(transition.speed(), None);
+    assert_eq!(transition.direction(), None);
+    assert!(
+        matches!(transition.transition_type_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-type")
+    );
+    assert!(
+        matches!(transition.speed_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-speed")
+    );
+    assert!(
+        matches!(transition.direction_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-direction")
+    );
+    assert!(
+        matches!(transition.fade_color_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-color")
+    );
+    assert!(
+        matches!(transition.duration_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-duration")
+    );
+    let mut output = String::new();
+    crate::authoring::builder::push_transition_style(&mut output, slide, 0);
+    assert!(output.contains("transition-type=\"vendor-type\""));
+    assert!(output.contains("transition-speed=\"vendor-speed\""));
+    assert!(output.contains("direction=\"vendor-direction\""));
+    assert!(output.contains("fadeColor=\"vendor-color\""));
+    assert!(output.contains("duration=\"vendor-duration\""));
 }
 
 #[test]
@@ -800,7 +844,6 @@ fn rejects_invalid_shape_hyperlinks_and_event_bindings() {
         r##"<d:a x:type="simple" x:href="#p"><d:rect/><d:rect/></d:a>"##,
         r#"<p:event-listener sc:event-name="dom:click" p:action="next-page"/>"#,
         r#"<d:rect><o:event-listeners><sc:event-listener sc:event-name="dom:click" sc:language="ooo:script" sc:macro-name="M" x:type="simple" x:href="S"/></o:event-listeners></d:rect>"#,
-        r#"<d:rect><o:event-listeners><p:event-listener sc:event-name="dom:click" p:action="invalid"/></o:event-listeners></d:rect>"#,
         r#"<d:rect><o:event-listeners><p:event-listener sc:event-name="dom:click" p:action="sound"><p:sound x:href="a" x:type="extended"/></p:event-listener></o:event-listeners></d:rect>"#,
         r"<d:rect><o:event-listeners/><o:event-listeners/></d:rect>",
     ];
@@ -810,6 +853,31 @@ fn rejects_invalid_shape_hyperlinks_and_event_bindings() {
         );
         assert!(Parser::parse_slides(&xml).is_err(), "accepted {fragment}");
     }
+}
+
+#[test]
+fn preserves_unknown_presentation_event_values() {
+    let xml = r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:sc="urn:oasis:names:tc:opendocument:xmlns:script:1.0"><o:body><o:presentation><d:page><d:rect><o:event-listeners><p:event-listener sc:event-name="dom:click" p:action="vendor-action" p:speed="vendor-speed"/></o:event-listeners></d:rect></d:page></o:presentation></o:body></o:document-content>"#;
+    let slides = Parser::parse_slides(xml).unwrap();
+    let ShapeEventListener::Action(action) = &slides[0].shapes[0].event_listeners()[0] else {
+        panic!("expected presentation action");
+    };
+    assert_eq!(action.action_unknown.as_deref(), Some("vendor-action"));
+    assert_eq!(action.speed_unknown.as_deref(), Some("vendor-speed"));
+    assert!(
+        matches!(action.action_value(), crate::model::transition::KnownOrUnknown::Unknown(value) if value.as_ref() == "vendor-action")
+    );
+    assert!(
+        matches!(action.speed_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-speed")
+    );
+    let mut output = String::new();
+    crate::model::action::write_event_listeners(
+        &mut output,
+        &slides[0].shapes[0].event_listeners(),
+    )
+    .unwrap();
+    assert!(output.contains("presentation:action=\"vendor-action\""));
+    assert!(output.contains("presentation:speed=\"vendor-speed\""));
 }
 
 #[test]

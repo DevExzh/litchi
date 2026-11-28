@@ -1,5 +1,6 @@
 use super::*;
 use crate::Package;
+use litchi_odf_common::value::{Length, LengthOrPercent, LineStyle, TabStopType, TextAlign};
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -161,22 +162,28 @@ fn run_formatting_derives_automatic_styles() {
         assert_eq!(run.kind(), Kind::Text);
         let mut bold = TextPropertyUpdate::new();
         bold.bold = Some(true);
-        bold.size = Some("14pt".to_owned());
+        bold.size = Some(length("14pt"));
         edit.set_text_properties(run.id(), &bold).unwrap();
         let mut align = ParagraphPropertyUpdate::new();
-        align.align = Some("center".to_owned());
+        align.align = Some(TextAlign::Center);
         edit.set_paragraph_properties(paragraph.id(), &align)
             .unwrap();
     });
     let document = after.document().unwrap();
     let body = document.body().unwrap();
     let paragraph = body.root().children().nth(1).unwrap();
-    assert_eq!(paragraph.paragraph_properties().align(), Some("center"));
+    assert_eq!(
+        paragraph.paragraph_properties().align(),
+        Some(TextAlign::Center)
+    );
     let run = paragraph.children().next().unwrap();
     assert_eq!(run.kind(), Kind::Span);
     assert_eq!(run.text().unwrap(), "First paragraph");
     assert_eq!(run.text_properties().bold(), Some(true));
-    assert_eq!(run.text_properties().size(), Some("14pt"));
+    assert_eq!(
+        run.text_properties().size(),
+        Some(LengthOrPercent::Length(length("14pt")))
+    );
 }
 
 #[test]
@@ -490,7 +497,7 @@ fn paragraph_formatting_rewrites_the_one_paragraph_properties() {
     let package = built();
     let align = |value: &str| {
         let mut edit = ParagraphPropertyUpdate::new();
-        edit.align = Some(value.to_owned());
+        edit.align = TextAlign::parse(value);
         edit
     };
     let once = commit(&package, |edit, body| {
@@ -508,19 +515,22 @@ fn paragraph_formatting_rewrites_the_one_paragraph_properties() {
     let paragraph = body.root().children().nth(1).unwrap();
     let style = paragraph.automatic_style().unwrap();
     assert_eq!(style.xml().matches("paragraph-properties").count(), 1);
-    assert_eq!(paragraph.paragraph_properties().align(), Some("right"));
+    assert_eq!(
+        paragraph.paragraph_properties().align(),
+        Some(TextAlign::Right)
+    );
 }
 
 #[test]
 fn tab_stops_replace_the_declared_ones() {
     let package = built();
     let mut first = ParagraphPropertyUpdate::new();
-    let mut right = TabStopSpec::new("10cm");
-    right.kind = Some("right".to_owned());
-    right.leader_style = Some("dotted".to_owned());
-    right.leader_text = Some(".".to_owned());
-    first.tab_stops = Some(vec![TabStopSpec::new("2.5cm"), right]);
-    first.align = Some("center".to_owned());
+    let mut right = TabStopSpec::new(length("10cm"));
+    right.kind = Some(TabStopType::Right);
+    right.leader_style = Some(LineStyle::Dotted);
+    right.leader_text = Some('.');
+    first.tab_stops = Some(vec![TabStopSpec::new(length("2.5cm")), right]);
+    first.align = Some(TextAlign::Center);
     let once = commit(&package, |edit, body| {
         let paragraph = body.root().children().nth(1).unwrap();
         edit.set_paragraph_properties(paragraph.id(), &first)
@@ -544,7 +554,7 @@ fn tab_stops_replace_the_declared_ones() {
     );
     // A second edit of the derived style replaces the list in place.
     let mut second = ParagraphPropertyUpdate::new();
-    second.tab_stops = Some(vec![TabStopSpec::new("3cm")]);
+    second.tab_stops = Some(vec![TabStopSpec::new(length("3cm"))]);
     let twice = commit(&once, |edit, body| {
         let paragraph = body.root().children().nth(1).unwrap();
         edit.set_paragraph_properties(paragraph.id(), &second)
@@ -557,7 +567,10 @@ fn tab_stops_replace_the_declared_ones() {
     let document = twice.document().unwrap();
     let body = document.body().unwrap();
     let paragraph = body.root().children().nth(1).unwrap();
-    assert_eq!(paragraph.paragraph_properties().align(), Some("center"));
+    assert_eq!(
+        paragraph.paragraph_properties().align(),
+        Some(TextAlign::Center)
+    );
     let xml = paragraph.automatic_style().unwrap().xml();
     assert_eq!(xml.matches("<style:tab-stops").count(), 1);
     // An empty list declares none.
@@ -571,7 +584,10 @@ fn tab_stops_replace_the_declared_ones() {
     assert!(stops_of(&cleared).is_empty());
     // Invalid stops are refused at staging.
     let mut bad = ParagraphPropertyUpdate::new();
-    bad.tab_stops = Some(vec![TabStopSpec::new("ten")]);
+    bad.tab_stops = Some(vec![TabStopSpec::new(Length::new(
+        -1.0,
+        litchi_odf_common::value::LengthUnit::Centimeter,
+    ))]);
     let mut edit = cleared.edit();
     let document = cleared.document().unwrap();
     let body = document.body().unwrap();
@@ -633,4 +649,8 @@ fn region_text_replaces_header_and_footer_paragraphs() {
         edit.commit().unwrap().into_package()
     };
     assert_eq!(again.as_bytes(), edited.as_bytes());
+}
+
+fn length(text: &str) -> Length {
+    litchi_odf_common::value::parse_length(text).expect("test length")
 }

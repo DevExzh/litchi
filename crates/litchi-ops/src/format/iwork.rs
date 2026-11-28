@@ -1312,15 +1312,10 @@ fn ensure_pages_table_query(file: &Iwork, selector: &crate::query::QueryArg<'_>)
                 })
         })
     {
-        match file.owner() {
-            Owner::Pages(package) => package.body_tables().map(|_| ()).map_err(|error| {
+        if let Owner::Pages(package) = file.owner() {
+            package.body_tables().map(|_| ()).map_err(|error| {
                 leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
-            })?,
-            #[allow(
-                unreachable_patterns,
-                reason = "other iWork owners are off in a Pages-only build"
-            )]
-            _ => {},
+            })?;
         }
     }
     #[cfg(not(feature = "pages"))]

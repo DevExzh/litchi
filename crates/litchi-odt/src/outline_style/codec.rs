@@ -1,5 +1,6 @@
 //! Bounded XML codecs and snapshot-preserving edits for outline styles.
 
+use litchi_odf_common::value::{VerticalPos, VerticalRel};
 use std::{
     collections::{BTreeSet, HashSet},
     ops::Range,
@@ -141,12 +142,12 @@ fn write_list_properties(
     write_optional_attribute(
         output,
         "style:vertical-rel",
-        properties.vertical_relation.as_deref(),
+        properties.vertical_relation.map(VerticalRel::as_str),
     );
     write_optional_attribute(
         output,
         "style:vertical-pos",
-        properties.vertical_position.as_deref(),
+        properties.vertical_position.map(VerticalPos::as_str),
     );
     write_optional_attribute(
         output,
@@ -254,9 +255,9 @@ fn write_descriptors(
     Ok(())
 }
 
-fn write_optional_attribute(output: &mut String, name: &str, value: Option<&str>) {
+fn write_optional_attribute<S: AsRef<str>>(output: &mut String, name: &str, value: Option<S>) {
     if let Some(value) = value {
-        write_attribute(output, name, value);
+        write_attribute(output, name, value.as_ref());
     }
 }
 
@@ -1022,16 +1023,11 @@ fn parse_list_properties(
     }
     let width = length(&mut attributes, NamespaceKind::Fo, "width", true, true)?;
     let height = length(&mut attributes, NamespaceKind::Fo, "height", true, true)?;
-    let vertical_relation = take(&mut attributes, NamespaceKind::Style, "vertical-rel");
-    let vertical_position = take(&mut attributes, NamespaceKind::Style, "vertical-pos");
-    for (value, name) in [
-        (vertical_relation.as_deref(), "style:vertical-rel"),
-        (vertical_position.as_deref(), "style:vertical-pos"),
-    ] {
-        if let Some(value) = value {
-            validate_text(value, name, false)?;
-        }
-    }
+    // Out-of-vocabulary positions read as absent.
+    let vertical_relation = take(&mut attributes, NamespaceKind::Style, "vertical-rel")
+        .and_then(|value| VerticalRel::parse(&value));
+    let vertical_position = take(&mut attributes, NamespaceKind::Style, "vertical-pos")
+        .and_then(|value| VerticalPos::parse(&value));
     let position_mode = take(
         &mut attributes,
         NamespaceKind::Text,

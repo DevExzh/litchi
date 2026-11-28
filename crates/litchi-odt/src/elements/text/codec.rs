@@ -133,7 +133,7 @@ fn namespace_attributes(element: &BytesStart<'_>) -> Result<Vec<(String, String)
     let mut output = Vec::new();
     for attribute in element.attributes() {
         let attribute = attribute.map_err(|error| {
-            Error::InvalidFormat(format!("invalid ODF namespace attribute: {error}"))
+            Error::InvalidFormat(format!("invalid ODF text attribute: {error}"))
         })?;
         let key = attribute.key.as_ref();
         if key != b"xmlns" && !key.starts_with(b"xmlns:") {

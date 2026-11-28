@@ -3,6 +3,7 @@
 use crate::style::paragraph::tab_stop::Style as TabStyle;
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::value::{LengthUnit, parse_length};
 use quick_xml::XmlVersion;
 use quick_xml::{
     events::{BytesStart, Event},
@@ -61,18 +62,45 @@ impl Length {
 }
 
 /// Valid ODF physical length lexical value for `style:distance`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Distance(String);
+#[derive(Debug, Clone)]
+pub struct Distance {
+    value: f64,
+    unit: LengthUnit,
+    lexical: Box<str>,
+}
+
+impl PartialEq for Distance {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexical == other.lexical
+    }
+}
+
+impl Eq for Distance {}
+
 impl Distance {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
+        let parsed = parse_length(&value)
+            .map_err(|_| bad("style:distance must be an ODF physical length"))?;
         if value.len() > MAX_VALUE || !physical_length(&value) {
             return Err(bad("style:distance must be an ODF physical length"));
         }
-        Ok(Self(value))
+        Ok(Self {
+            value: parsed.value(),
+            unit: parsed.unit(),
+            lexical: value.into(),
+        })
     }
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.lexical
+    }
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+    #[must_use]
+    pub fn unit(&self) -> LengthUnit {
+        self.unit
     }
 }
 fn physical_length(value: &str) -> bool {

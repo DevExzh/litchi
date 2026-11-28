@@ -2,6 +2,7 @@
 
 use super::{FO_S, MAX_LEVEL, MAX_VALUE, STYLE_S, TEXT_S, bad};
 use litchi_core::{Result, xml::escape_xml};
+use std::{fmt, hash::Hash};
 
 /// What separates a list label from the following text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,45 +31,100 @@ impl FollowedBy {
     }
 }
 
-/// A validated ODF length lexical value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+/// Unit of a list-label geometry length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LengthUnit {
+    Cm,
+    Mm,
+    In,
+    Pt,
+    Pc,
+    Px,
+}
+
+impl LengthUnit {
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Cm => "cm",
+            Self::Mm => "mm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Px => "px",
+        }
+    }
+}
+
+/// A validated ODF length value.
+#[derive(Debug, Clone, Copy, PartialOrd)]
+pub struct Length {
+    value: f64,
+    unit: LengthUnit,
+}
+
+impl PartialEq for Length {
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits() && self.unit == other.unit
+    }
+}
+impl Eq for Length {}
+impl Hash for Length {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.value.to_bits().hash(state);
+        self.unit.hash(state);
+    }
+}
 
 impl Length {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        if value.len() > MAX_VALUE || !is_length(&value) {
+        if value.len() > MAX_VALUE {
             return Err(bad("invalid ODF list label length"));
         }
-        Ok(Self(value))
+        let (value, unit) = parse_length(&value)?;
+        Ok(Self { value, unit })
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn value(self) -> f64 {
+        self.value
+    }
+
+    pub fn unit(self) -> LengthUnit {
+        self.unit
+    }
+
+    pub fn as_str(&self) -> String {
+        self.to_string()
     }
 }
 
-fn is_length(value: &str) -> bool {
-    let Some(number) = ["cm", "mm", "in", "pt", "pc", "px"]
-        .iter()
-        .find_map(|unit| value.strip_suffix(unit))
-    else {
-        return false;
-    };
-    let number = number.strip_prefix('-').unwrap_or(number);
-    let mut parts = number.split('.');
-    let integer = parts.next().unwrap_or("");
-    let fraction = parts.next();
-    if parts.next().is_some() {
-        return false;
+impl fmt::Display for Length {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}{}", self.value, self.unit.suffix())
     }
-    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
-    match fraction {
-        None => !integer.is_empty() && digits(integer),
-        Some(fraction) => {
-            digits(integer) && digits(fraction) && (!integer.is_empty() || !fraction.is_empty())
-        },
+}
+
+fn parse_length(value: &str) -> Result<(f64, LengthUnit)> {
+    let (suffix, unit) = [
+        ("cm", LengthUnit::Cm),
+        ("mm", LengthUnit::Mm),
+        ("in", LengthUnit::In),
+        ("pt", LengthUnit::Pt),
+        ("pc", LengthUnit::Pc),
+        ("px", LengthUnit::Px),
+    ]
+    .into_iter()
+    .find(|(suffix, _)| value.ends_with(suffix))
+    .ok_or_else(|| bad("invalid ODF list label length"))?;
+    let number = value
+        .strip_suffix(suffix)
+        .ok_or_else(|| bad("invalid ODF list label length"))?
+        .parse::<f64>()
+        .map_err(|_| bad("invalid ODF list label length"))?;
+    if !number.is_finite() {
+        return Err(bad("invalid ODF list label length"));
     }
+    Ok((number, unit))
 }
 
 /// Label alignment properties attached to one list level.
@@ -99,7 +155,7 @@ impl Alignment {
         .into_iter()
         .flatten()
         {
-            if !is_length(value.as_str()) {
+            if Length::new(value.as_str()).is_err() {
                 return Err(bad("invalid ODF list label length"));
             }
         }
@@ -115,19 +171,19 @@ impl Alignment {
         if let Some(value) = &self.list_tab_stop_position {
             xml.push_str(&format!(
                 r#" text:list-tab-stop-position="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = &self.text_indent {
             xml.push_str(&format!(
                 r#" fo:text-indent="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         if let Some(value) = &self.margin_left {
             xml.push_str(&format!(
                 r#" fo:margin-left="{}""#,
-                escape_xml(value.as_str())
+                escape_xml(&value.as_str())
             ));
         }
         xml.push_str("/>");

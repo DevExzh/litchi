@@ -112,7 +112,7 @@ impl MutableDocument {
                 .any(|extension| taken(&format!("{stem}{extension}")))
         })?;
         let name = format!("Frame {}", self.next_frame_number);
-        let frame = frame::Frame::new(&name, width.clone(), height.clone(), anchor)?;
+        let frame = frame::Frame::new(&name, *width, *height, anchor)?;
         let frame_element = frame::image_element(&frame, &path);
         let mut paragraph_element = crate::elements::element::Element::new("text:p");
         paragraph_element.add_child(frame_element);
@@ -148,7 +148,7 @@ impl MutableDocument {
     ) -> Result<String> {
         use crate::frame;
         let name = format!("Text Box {}", self.next_frame_number);
-        let frame = frame::Frame::new(&name, width.clone(), height.clone(), anchor)?;
+        let frame = frame::Frame::new(&name, *width, *height, anchor)?;
         let frame_element = frame::text_box_element(&frame, text)?;
 
         if index > self.elements.len() {
