@@ -1,4 +1,4 @@
-//! Focused tests for the proved slide-root classification memo (ADR 0032).
+//! Focused tests for the proved slide-root classification memo.
 //!
 //! An opened capture classifies every slide root with the complete notes-graph
 //! scan. The snapshot keeps those classifications keyed by the payload

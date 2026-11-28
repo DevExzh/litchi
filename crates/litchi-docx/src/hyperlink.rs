@@ -56,7 +56,7 @@ impl Hyperlink {
     /// Create a new Hyperlink.
     ///
     /// Package-internal constructor: the raw relationship ID used to resolve
-    /// `url` is transient OPC plumbing (ADR-0004) and is not retained.
+    /// `url` is transient OPC plumbing and is not retained.
     ///
     /// # Arguments
     ///

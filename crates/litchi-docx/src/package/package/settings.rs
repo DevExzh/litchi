@@ -280,7 +280,7 @@ impl Package {
     /// Returns `false` when the graph is already identical, preserving package
     /// bytes and digital signatures. A different graph changes the package,
     /// so a signed package is refused with
-    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006)
+    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
     /// until [`Self::unsign`] removes the signature.
     ///
     /// # Errors
@@ -307,7 +307,7 @@ impl Package {
     ///
     /// A package without a glossary is left untouched, signed or not. Removing
     /// one from a signed package is refused with
-    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] (ADR 0006)
+    /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
     /// until [`Self::unsign`] removes the signature.
     ///
     /// # Errors

@@ -184,7 +184,7 @@ fn custom_property_noops_preserve_and_changes_require_explicit_unsign() {
     assert!(package.clone().into_plain_opc().is_signed());
 
     // A change refuses the signed package and leaves it unchanged until the
-    // signature is removed explicitly (ADR 0006; the shared owner used to
+    // signature is removed explicitly (the shared owner used to
     // remove it).
     let project = || {
         let mut props = Props::new();

@@ -22,7 +22,7 @@ const MAX_CODE_LENGTH: usize = 255;
 /// Error returned when a number format fails authoring validation.
 ///
 /// Deserialization never produces this error: `NumberFormat::from_raw`
-/// preserves authored file content losslessly (ADR-0006).
+/// preserves authored file content losslessly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidNumberFormat {
@@ -89,7 +89,7 @@ impl std::error::Error for InvalidNumberFormat {}
 /// Excel number formats control how cell values are displayed.
 /// This includes both built-in formats (IDs below [`FIRST_CUSTOM_ID`]) and
 /// custom formats. Construction through [`NumberFormat::new`] and
-/// [`NumberFormat::custom`] validates the format code (ADR-0004); the
+/// [`NumberFormat::custom`] validates the format code; the
 /// stylesheet deserializer uses `NumberFormat::from_raw` to preserve
 /// authored content losslessly.
 #[derive(Debug, Clone, PartialEq, Eq)]

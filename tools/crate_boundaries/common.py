@@ -7155,7 +7155,7 @@ def _audit_table_merge_transaction_source_topology(
             else [(public_file.relative_to(root), public_scope)]
         )
     elif package_source:
-        # A format whose focused family module is the public home (ADR 0034)
+        # A format whose focused family module is the public home
         # checks that module instead of the package
         # facade.
         export_path = spec.get("package_export_path", package_path)

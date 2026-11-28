@@ -1775,7 +1775,7 @@ fn package_fingerprint_with_bounds(
         b"root-rels-present",
         &[u8::from(root.member_present())],
     );
-    // Every payload is hashed, so every part is decoded here (ADR 0030).
+    // Every payload is hashed, so every part is decoded here.
     let mut parts = BTreeMap::new();
     for part in package.try_iter_parts() {
         let part = part.map_err(|_| PatchError::InvalidText {
@@ -2229,7 +2229,7 @@ fn validate_delta_source(package: &OpcPackage, records: &[Record]) -> Result<()>
                 let name = PackURI::new(record.name.clone()).map_err(Error::Uri)?;
                 // Presence comes from metadata alone. A present part is
                 // decoded only to compare its payload, and a decode failure
-                // is reported as such, never as an absent part (ADR 0030).
+                // is reported as such, never as an absent part.
                 match (&record.before, package.part_metadata(&name).is_some()) {
                     (None, true) => {
                         return Err(invalid_durable("unexpected Ink durable source part"));
@@ -3136,7 +3136,7 @@ mod tests {
 
     /// A lazily opened package with one changed XML part and, optionally, a
     /// stored member whose payload fails its CRC on first decode. Deferred
-    /// open accepts it; only a read of that member's payload fails (ADR 0030).
+    /// open accepts it; only a read of that member's payload fails.
     fn lazy_package(good: &[u8], corrupt_member: bool) -> OpcPackage {
         const MANIFEST: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/></Types>"#;
         const ROOT_RELATIONSHIPS: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>"#;

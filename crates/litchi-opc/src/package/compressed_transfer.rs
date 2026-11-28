@@ -325,7 +325,7 @@ impl OpcPackage {
             if !Arc::ptr_eq(deferred.source().bytes(), source_archive) {
                 return Ok(None);
             }
-            // The decode's index caches its refusal (ADR 0030) as an
+            // The decode's index caches its refusal as an
             // `OpcError` that no longer says whether the bytes caused it, so a
             // refusal is classified again through the transfer index below.
             if let Ok(index) = deferred.source().index() {

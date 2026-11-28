@@ -390,7 +390,7 @@ pub mod eval {
 ))]
 pub use litchi_ops::calc;
 
-// The unified operations API (ADR 0033, `litchi-ops`): `open` and `File`
+// The unified operations API (`litchi-ops`): `open` and `File`
 // are the entry point. The openers wrap the `litchi-ops` ones with the
 // facade's iWork classifier.
 #[cfg(litchi_unified)]

@@ -761,7 +761,7 @@ mod tests {
         );
 
         // A changed value refuses the signed package and leaves the slot dirty
-        // until the signature is removed explicitly (ADR 0006).
+        // until the signature is removed explicitly.
         slot.get_mut().unwrap().title = Some("Changed".to_owned());
         assert!(matches!(slot.flush(&mut package), Err(Error::Signed)));
         assert!(slot.is_dirty());

@@ -211,7 +211,7 @@ pub use view::PresentationView;
 pub use view::WorkbookView;
 
 /// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted
-/// in `Debug`, and zeroized on drop (ADR 0006).
+/// in `Debug`, and zeroized on drop.
 ///
 /// ```
 /// let password = litchi_ops::Password::new("pa55word".to_owned());

@@ -22,7 +22,7 @@ use crate::{Error, Result};
 ///
 /// This holds while the package carries signature infrastructure, and also
 /// while its OPC policy still requires a disposition: a signature graph that
-/// generic part removal took apart does not count as removed (ADR 0006).
+/// generic part removal took apart does not count as removed.
 pub(crate) fn requires_disposition(package: &OpcPackage) -> bool {
     package.is_signed() || package.requires_signature_edit_policy()
 }

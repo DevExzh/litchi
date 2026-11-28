@@ -368,7 +368,7 @@ pub struct Edit {
     pub(in crate::workbook::edit) svg_staged_payload_bytes: usize,
     /// Materialized part-byte census of `base`, taken when the transaction
     /// stages its first SVG lifecycle intent. The census decodes every part
-    /// payload (ADR 0030), so an edit that stages no SVG lifecycle intent never
+    /// payload, so an edit that stages no SVG lifecycle intent never
     /// takes it.
     pub(in crate::workbook::edit) svg_base_part_bytes: Option<usize>,
     #[allow(dead_code, reason = "the facade consumes the native capture budget")]
@@ -3967,7 +3967,7 @@ impl Edit {
     /// Validate and atomically publish a new immutable snapshot.
     ///
     /// An edit that staged nothing returns its source snapshot, a signed one
-    /// included (ADR 0006); a changed edit of a signed workbook is refused
+    /// included; a changed edit of a signed workbook is refused
     /// with [`Error::Signed`].
     pub fn commit(mut self) -> Result<Commit> {
         self.normalize_effects()?;

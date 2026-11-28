@@ -1,4 +1,4 @@
-//! The immutable ODC `Package` owner (ADR 0034): atomic save, typed
+//! The immutable ODC `Package` owner: atomic save, typed
 //! caller-selected limits, deterministic fresh creation and exact no-op
 //! publication.
 

@@ -449,7 +449,7 @@ pub struct Snapshot {
     /// snapshot clones without changing the snapshot's semantic meaning.
     pub(crate) retained_mce: Option<Arc<RetainedMce>>,
     /// Notes-root classifications this snapshot's capture proved, keyed by
-    /// the payload allocation each one read (ADR 0032).
+    /// the payload allocation each one read.
     ///
     /// Every entry names an allocation `package` holds, so the memo pins no
     /// bytes the snapshot does not already own. A capture of a package that
@@ -736,7 +736,7 @@ impl Snapshot {
         // Like the MCE table, the slide-root memo keeps only the entries whose
         // allocation the rebound package itself holds, each retaining that
         // package's own `Arc`; like the digest projection, a table that cannot
-        // be reserved is empty, which only costs a later scan (ADR 0032).
+        // be reserved is empty, which only costs a later scan.
         // A slide-root memo also carries the source-profile admission proved
         // while its entries were captured. Byte-identical rebinding under a
         // tighter physical profile must not inherit those proofs; dropping
@@ -1137,7 +1137,7 @@ fn capture_internal(
     // alive while the memo is built. Each successful classification is kept
     // only when the owned package's digest memo holds, and hands over, the
     // very allocation it read; a refused reservation fails the capture with a
-    // typed error after every capture validation has passed (ADR 0032).
+    // typed error after every capture validation has passed.
     let slide_roots = Arc::new(SlideRootMemo::from_records(
         slide_root_proofs.as_deref().unwrap_or_default(),
         |key| part_digests.owner_for(key),
@@ -1328,8 +1328,7 @@ pub(crate) fn package_fingerprint_v1(package: &OpcPackage) -> Result<[u8; 32]> {
             resource: "opened-presentation fingerprint parts",
             source,
         })?;
-    // The fingerprint feeds every payload, so every payload is decoded here
-    // (ADR 0030).
+    // The fingerprint feeds every payload, so every payload is decoded here.
     for part in package.try_iter_parts() {
         parts.push(part?);
     }
@@ -1405,7 +1404,7 @@ pub(crate) fn packages_equal(left: &OpcPackage, right: &OpcPackage) -> bool {
         return false;
     }
     // A payload that cannot be decoded proves nothing, so it reads as unequal
-    // and the caller falls back to the ordinary capture (ADR 0030).
+    // and the caller falls back to the ordinary capture.
     left.try_iter_parts().all(|part| {
         part.is_ok_and(|part| {
             right.get_part(part.partname()).is_ok_and(|other| {

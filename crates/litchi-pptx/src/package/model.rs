@@ -1024,7 +1024,7 @@ impl Package {
         })
     }
 
-    /// A new package with every signature removed explicitly (ADR 0006);
+    /// A new package with every signature removed explicitly;
     /// this package is unchanged.
     ///
     /// Every signature relationship and signature part is removed, and the

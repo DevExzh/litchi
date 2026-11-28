@@ -120,7 +120,7 @@ struct SlideRootEntry {
 }
 
 /// Notes-root classifications proved by one opened-presentation capture,
-/// keyed by the payload allocation each one read (ADR 0032).
+/// keyed by the payload allocation each one read.
 ///
 /// An entry asserts *the slide payload at address `a` of length `l`,
 /// processed under the default markup-compatibility profile, classifies as

@@ -1,4 +1,4 @@
-//! The signature policy of changed publications (ADR 0006).
+//! The signature policy of changed publications.
 //!
 //! A change to a signed package invalidates every package signature. Removing
 //! a signature is an explicit operation, [`crate::Workbook::unsign`] or

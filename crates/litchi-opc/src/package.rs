@@ -1847,7 +1847,7 @@ impl OpcPackage {
         }
         // The token becomes the retained manifest, which the writer publishes
         // without its audit. Its bytes came from the caller, so audit them
-        // before any mutation (ADR 0006).
+        // before any mutation.
         verified_metadata_token(
             &replacement.xml.name,
             Arc::clone(&replacement.xml.bytes),
@@ -2670,7 +2670,7 @@ impl OpcPackage {
         let current = self.get_part(&replacement.name)?;
         let canonical_name = current.partname().clone();
         // A deferred payload reports its own refusal rather than comparing as
-        // an empty member (ADR 0030).
+        // an empty member.
         current.ensure_payload()?;
         if current.content_type() != replacement.content_type || current.blob() != expected {
             return Err(OpcError::XmlError(
@@ -2934,7 +2934,7 @@ impl OpcPackage {
     /// Names resolve exactly as in [`Self::get_part`]: exact match first,
     /// then ASCII case-insensitive. `None` therefore means exactly "no such
     /// part". Do not use `get_part(..).is_err()` as an absence test: an
-    /// owned-source package decodes a payload on first access (ADR 0030), so
+    /// owned-source package decodes a payload on first access, so
     /// that error also covers a present part whose payload fails to decode.
     /// The returned [`PartMetadata`] gives the stored name, content type and
     /// relationships, and cannot reach the payload.
@@ -3283,7 +3283,7 @@ impl OpcPackage {
             let target = relationship.target_partname()?;
             // Existence is a question about names: decoding the target here
             // would report a present part whose payload fails to decode as
-            // missing (ADR 0030).
+            // missing.
             let existing = self.part_metadata(&target).is_some()
                 || new_names
                     .binary_search_by(|name| {
@@ -3690,7 +3690,7 @@ impl OpcPackage {
     /// and has no route to its payload. A package opened from an owned source
     /// decodes a part's payload on first access, and that decode can fail;
     /// this iterator is infallible and has nowhere to report the refusal, so
-    /// it must not be able to reach a payload (ADR 0030). Use
+    /// it must not be able to reach a payload. Use
     /// [`Self::try_iter_parts`] when the iteration needs bytes.
     pub fn iter_parts(&self) -> impl Iterator<Item = PartMetadata<'_>> {
         self.parts.values().map(|b| PartMetadata::new(&**b))

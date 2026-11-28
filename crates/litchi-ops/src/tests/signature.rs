@@ -584,7 +584,7 @@ fn assert_exact_noop(input: &Input) {
             assert_eq!(&output, bytes, "{label}: source-backed no-op");
 
             // The eager semantic transaction returns a signed workbook
-            // unchanged for an exact no-op (ADR 0006) and refuses a change:
+            // unchanged for an exact no-op and refuses a change:
             // it never strips the signature.
             let workbook = litchi_xlsx::Package::from_bytes(bytes).unwrap();
             let commit = workbook.edit().unwrap().commit().unwrap();

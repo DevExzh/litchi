@@ -1,4 +1,4 @@
-//! Checked ingress profiles for Numbers packages and workbooks (ADR 0034 §5).
+//! Checked ingress profiles for Numbers packages and workbooks.
 //!
 //! [`SourceLimits`] bounds physical ingress (the captured input, its ZIP
 //! members and decoded IWA components); [`SemanticLimits`] bounds the

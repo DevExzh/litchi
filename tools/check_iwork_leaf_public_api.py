@@ -438,7 +438,7 @@ def _document_ids(
     """Return the public semantic-projection module and its root re-export
     targets.
 
-    The projection module is named for its family (ADR 0034 §2): `document`
+    The projection module is named for its family: `document`
     for word processing, `workbook` for spreadsheets and
     `presentation` for decks; each crate is checked at its own family module.
     """

@@ -427,7 +427,7 @@ pub(crate) fn execution_io_error(error: litchi_core::ExecutionError) -> std::io:
 /// Reproduce a refusal a deferred part decode recorded.
 ///
 /// A deferred payload records its decode outcome once so the refusal is
-/// stable across repeated accesses (ADR 0030). `OpcError` is not `Clone`,
+/// stable across repeated accesses. `OpcError` is not `Clone`,
 /// because [`OpcError::IoError`] wraps a [`std::io::Error`], so the recorded
 /// error is reproduced rather than cloned. Every variant a decode can produce
 /// — the closed set that `From<soapberry_zip::Error>` and this crate's own

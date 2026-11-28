@@ -251,7 +251,7 @@ impl Package {
     }
 
     /// A copy of this package with every package signature removed
-    /// explicitly (ADR 0006).
+    /// explicitly.
     ///
     /// Every signature relationship and signature part is removed, and the
     /// resulting unsigned graph is authorized for publication

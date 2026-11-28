@@ -130,7 +130,7 @@ fn custom_property_no_ops_preserve_signatures_and_changes_require_explicit_unsig
     assert!(package.opc.is_signed());
 
     // A change is refused with the crate's typed signed error and leaves the
-    // package unchanged until the signature is removed explicitly (ADR 0006;
+    // package unchanged until the signature is removed explicitly (
     // the shared owner used to remove it).
     let owner = || {
         let mut props = Props::new();

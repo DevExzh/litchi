@@ -682,7 +682,7 @@ pub(super) fn relationship_graph_digest_opc(
         .partname()
         .clone();
     // Every part except the main document contributes its payload digest, so
-    // this pass decodes them (ADR 0030).
+    // this pass decodes them.
     let mut parts = package
         .try_iter_parts()
         .collect::<Result<Vec<_>, _>>()

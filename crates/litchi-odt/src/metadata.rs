@@ -1,4 +1,4 @@
-//! Document properties of `meta.xml` as a scoped transaction (ADR 0034 §7).
+//! Document properties of `meta.xml` as a scoped transaction.
 //!
 //! [`Package::edit_metadata`](crate::Package::edit_metadata) stages an
 //! [`Edit`]; [`Edit::commit`] publishes a new [`Package`](crate::Package)

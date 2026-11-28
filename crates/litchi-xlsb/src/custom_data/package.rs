@@ -1665,8 +1665,7 @@ fn package_size(package: &OpcPackage) -> Result<usize> {
         )
         .ok_or_else(|| invalid("Custom Data package relationship byte count overflow"))?;
     // The package ceiling is charged against inflated part bytes, so this
-    // pass decodes every payload, where a decode refusal is still reported
-    // (ADR 0030).
+    // pass decodes every payload, where a decode refusal is still reported.
     for part in package.try_iter_parts() {
         let part = part?;
         total = total
@@ -1843,8 +1842,7 @@ fn load_entries(
     for properties_part in properties_parts {
         check_context(context)?;
         // The metadata view carries the name, content type and relationships;
-        // only the Properties payload itself is read, so only it is decoded
-        // (ADR 0030).
+        // only the Properties payload itself is read, so only it is decoded.
         let properties_xml = package.get_part(properties_part.partname())?.blob();
         if properties_xml.len() > limits.max_properties_xml_bytes() {
             return Err(Error::limit(
@@ -2455,7 +2453,7 @@ fn validate_connection_ids(
 ///
 /// A payload decode refusal is propagated rather than read as absence: a
 /// collision probe that swallowed it would let a new part shadow an existing
-/// one whose payload could not be read (ADR 0030).
+/// one whose payload could not be read.
 fn part_exists(package: &OpcPackage, name: &PackURI) -> Result<bool> {
     match package.get_part(name) {
         Ok(_) => Ok(true),
@@ -3008,7 +3006,7 @@ fn preflight_output_budget(package: &OpcPackage, before: &Snapshot, limits: Limi
             continue;
         }
         // Only the parts this owner leaves untouched are charged here, so
-        // only their payloads are decoded (ADR 0030).
+        // only their payloads are decoded.
         immutable = immutable
             .checked_add(package.get_part(part.partname())?.blob().len())
             .ok_or_else(|| invalid("Custom Data output byte count overflow"))?;

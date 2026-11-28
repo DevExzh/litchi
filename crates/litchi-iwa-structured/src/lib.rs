@@ -179,7 +179,7 @@ impl SemanticLimitsBuilder {
     /// # Errors
     ///
     /// None today; the setters already validated each dimension. The
-    /// `Result` keeps the glossary's fallible `build()` (ADR 0034 §4).
+    /// `Result` keeps the glossary's fallible `build()`.
     pub const fn build(self) -> Result<SemanticLimits> {
         Ok(self.limits)
     }

@@ -15,7 +15,7 @@
 //!
 //! The handle carries the *validated main-part content type* rather than a
 //! neutral format enum. Mapping content types to a neutral classification
-//! belongs to the coordinator (ADR 0010), so this crate stores the evidence and
+//! belongs to the coordinator, so this crate stores the evidence and
 //! leaves the interpretation alone.
 
 use litchi_core::SourceVersion;

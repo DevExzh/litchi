@@ -43,7 +43,7 @@ pub fn load(package: &OpcPackage) -> Result<Package> {
             name: source.partname().as_str().to_owned(),
             kind,
             // Only a rich-value part's payload is parsed, so only a
-            // rich-value part's payload is decoded (ADR 0030).
+            // rich-value part's payload is decoded.
             document: codec::parse_part(kind, package.get_part(source.partname())?.blob())?,
             relationships,
         });

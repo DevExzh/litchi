@@ -4,7 +4,7 @@
 //! common case, and every knob left unset keeps the leaf crate's own bounded
 //! default. Options never carry credentials: an encrypted input opens as
 //! [`Locked`](crate::Locked), and the password is passed to its consuming
-//! `unlock` transition instead (ADR 0006).
+//! `unlock` transition instead.
 
 use litchi_core::ExecutionContext;
 
