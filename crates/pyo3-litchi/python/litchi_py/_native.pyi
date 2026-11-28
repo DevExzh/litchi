@@ -116,30 +116,30 @@ def _vocabularies() -> Dict[str, List[str]]:
 @final
 class RGBColor:
     """RGB color representation
-    
+
     Represents a color in RGB format with values from 0-255.
     """
-    
+
     def __new__(cls, r: int, g: int, b: int) -> RGBColor:
         """Create a new RGB color
-        
+
         Args:
             r: Red component (0-255)
             g: Green component (0-255)
             b: Blue component (0-255)
         """
         ...
-    
+
     @property
     def r(self) -> int:
         """Red component (0-255)"""
         ...
-    
+
     @property
     def g(self) -> int:
         """Green component (0-255)"""
         ...
-    
+
     @property
     def b(self) -> int:
         """Blue component (0-255)"""
@@ -150,45 +150,45 @@ class RGBColor:
 @final
 class Length:
     """Length with units
-    
+
     Represents a measurement with associated units (EMUs, points, inches, etc.).
     """
-    
+
     @staticmethod
     def from_emus(emus: int) -> Length:
         """Create a length from EMUs (English Metric Units)
-        
+
         Args:
             emus: Length in EMUs (914400 EMUs = 1 inch)
         """
         ...
-    
+
     @staticmethod
     def from_points(points: float) -> Length:
         """Create a length from points
-        
+
         Args:
             points: Length in points (72 points = 1 inch)
         """
         ...
-    
+
     @staticmethod
     def from_inches(inches: float) -> Length:
         """Create a length from inches
-        
+
         Args:
             inches: Length in inches
         """
         ...
-    
+
     def to_emus(self) -> int:
         """Convert to EMUs"""
         ...
-    
+
     def to_points(self) -> float:
         """Convert to points"""
         ...
-    
+
     def to_inches(self) -> float:
         """Convert to inches"""
         ...
@@ -227,30 +227,30 @@ def detect_file_format_from_bytes(data: bytes) -> Optional[FileFormat]:
 @final
 class Run:
     """A run of text with consistent formatting
-    
+
     Represents a contiguous section of text that shares the same formatting properties.
     """
-    
+
     def text(self) -> str:
         """Extract text from the run"""
         ...
-    
+
     def bold(self) -> Optional[bool]:
         """Check if the run is bold
-        
+
         Returns:
             True if bold, False if not bold, None if unspecified
         """
         ...
-    
+
     def italic(self) -> Optional[bool]:
         """Check if the run is italic
-        
+
         Returns:
             True if italic, False if not italic, None if unspecified
         """
         ...
-    
+
     def underline(self) -> Optional[bool]:
         """Check if the run is underlined
 
@@ -266,14 +266,14 @@ class Run:
 @final
 class Paragraph:
     """A paragraph in a document
-    
+
     Represents a single paragraph with text and formatting.
     """
-    
+
     def text(self) -> str:
         """Extract text from the paragraph"""
         ...
-    
+
     def runs(self) -> List[Run]:
         """Get all runs in the paragraph
 
@@ -288,10 +288,10 @@ class Paragraph:
 @final
 class TableCell:
     """A cell in a table
-    
+
     Represents a single cell containing text and possibly other content.
     """
-    
+
     def text(self) -> str:
         """Extract text from the cell"""
         ...
@@ -299,10 +299,10 @@ class TableCell:
 @final
 class TableRow:
     """A row in a table
-    
+
     Represents a single row containing cells.
     """
-    
+
     def cells(self) -> List[TableCell]:
         """Get all cells in the row"""
         ...
@@ -310,14 +310,14 @@ class TableRow:
 @final
 class Table:
     """A table in a document
-    
+
     Represents a table with rows and cells.
     """
-    
+
     def row_count(self) -> int:
         """Get the number of rows in the table"""
         ...
-    
+
     def rows(self) -> List[TableRow]:
         """Get all rows in the table"""
         ...
@@ -340,7 +340,7 @@ class Document:
         >>> for para in doc.paragraphs():
         ...     print(para.text())
     """
-    
+
     @staticmethod
     def open(path: StrPath) -> Document:
         """Open a Word document from a file path
@@ -377,15 +377,15 @@ class Document:
             IoError: (an OSError) If the file changed after it was opened
         """
         ...
-    
+
     def paragraphs(self) -> List[Paragraph]:
         """Get all paragraphs in the document
-        
+
         Returns:
             List of Paragraph objects
         """
         ...
-    
+
     def tables(self) -> List[Table]:
         """Get all tables in the document
 
@@ -401,10 +401,10 @@ class Document:
 @final
 class Slide:
     """A slide in a presentation
-    
+
     Represents a single slide with text and shapes.
     """
-    
+
     def text(self) -> str:
         """Extract all text from the slide"""
         ...
@@ -427,7 +427,7 @@ class Presentation:
         >>> for slide in pres.slides():
         ...     print(slide.text())
     """
-    
+
     @staticmethod
     def open(path: StrPath) -> Presentation:
         """Open a PowerPoint presentation from a file path
@@ -461,14 +461,14 @@ class Presentation:
             IoError: (an OSError) If the file changed after it was opened
         """
         ...
-    
+
     def slide_count(self) -> int:
         """Get the number of slides in the presentation"""
         ...
-    
+
     def slides(self) -> List[Slide]:
         """Get all slides in the presentation
-        
+
         Returns:
             List of Slide objects
         """
@@ -506,7 +506,7 @@ class Workbook:
         >>> text = wb.text()
         >>> print(text)
     """
-    
+
     @staticmethod
     def open(path: StrPath) -> Workbook:
         """Open an Excel workbook from a file path
@@ -529,19 +529,19 @@ class Workbook:
             ProtectedError: (a ValueError) If the workbook is encrypted
         """
         ...
-    
+
     def worksheet_count(self) -> int:
         """Get the number of worksheets in the workbook"""
         ...
-    
+
     def worksheet_names(self) -> List[str]:
         """Get all worksheet names
-        
+
         Returns:
             List of worksheet names
         """
         ...
-    
+
     def text(self) -> str:
         """Extract all text from all worksheets
 

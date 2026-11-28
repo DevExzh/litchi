@@ -59,7 +59,7 @@ const _: () = assert!(DEFAULT_MAX_NODES == 100_000);
 /// is opened.
 ///
 /// Args:
-///     path: Path to the file (str or os.PathArg)
+///     path: Path to the file (str or os.PathLike)
 ///
 /// Returns:
 ///     A File
