@@ -437,11 +437,16 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
     assert!(!sheet.property("hidden").unwrap().set());
     assert!(!sheet.property("visibility").unwrap().set());
 
-    for mode in [Mode::Text, Mode::Annotated, Mode::Outline, Mode::Stats] {
+    for mode in [
+        Mode::Text,
+        Mode::Annotated,
+        Mode::Outline,
+        Mode::Stats,
+        Mode::Issues,
+    ] {
         assert!(capabilities.view(mode).is_supported(), "XLS {mode:?}");
     }
     for mode in [
-        Mode::Issues,
         Mode::Forms,
         Mode::Html,
         Mode::Svg,

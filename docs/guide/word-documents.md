@@ -6,7 +6,8 @@ files are covered in [Apple iWork](iwork.md).
 ## The document view
 
 `document()` returns paragraphs, tables, or both in body order through
-`elements()`. Runs carry their direct formatting.
+`elements()`; Pages documents read through it too (see
+[Apple iWork](iwork.md)). Runs carry their direct formatting.
 
 ```rust
 fn main() -> litchi::Result<()> {

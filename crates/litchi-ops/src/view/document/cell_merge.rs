@@ -1,5 +1,4 @@
-//! Format-neutral table-cell merge state, moved from the facade's
-//! `document::cell_merge`.
+//! Format-neutral table-cell merge state.
 //!
 //! Word documents record cell merges in two structurally different ways:
 //!
@@ -23,8 +22,6 @@
 ///
 /// The variants are ordered from "not merged" to "covered by an earlier
 /// cell", and are produced identically for DOC, DOCX, RTF and ODF sources.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 #[non_exhaustive]
 pub enum CellMerge {
@@ -43,10 +40,8 @@ pub enum CellMerge {
 impl CellMerge {
     /// Whether the cell takes part in a merge on this axis at all.
     ///
-    /// Scheduled for deletion.
-    ///
     /// ```
-    /// use litchi_ops::compat::word::CellMerge;
+    /// use litchi_ops::view::document::CellMerge;
     ///
     /// assert!(CellMerge::Start.is_merged());
     /// assert!(!CellMerge::None.is_merged());
@@ -61,10 +56,8 @@ impl CellMerge {
     /// [`CellMerge::None`] and [`CellMerge::Start`]; use it to skip covered
     /// cells when reading text.
     ///
-    /// Scheduled for deletion.
-    ///
     /// ```
-    /// use litchi_ops::compat::word::CellMerge;
+    /// use litchi_ops::view::document::CellMerge;
     ///
     /// assert!(CellMerge::None.owns_content());
     /// assert!(!CellMerge::Continuation.owns_content());

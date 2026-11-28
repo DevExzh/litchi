@@ -9,16 +9,28 @@
 //!
 //! `iwork-adapter` is the internal umbrella of the iWork adapter
 //! (`format::iwork`) in the same way: its code is gated on
-//! `cfg(iwork_adapter)`, so `--features iwork-adapter` alone reports only the
-//! crate's `compile_error!` that names the iWork format features.
+//! `cfg(iwork_adapter)`. The umbrella alone selects no format and therefore
+//! exposes no iWork APIs until `pages`, `keynote` or `numbers` is enabled.
+//!
+//! `cfg(document_view)`, `cfg(presentation_view)` and `cfg(workbook_view)`
+//! are set when a format of that family is enabled: they gate
+//! `File::document`, `File::presentation` and `File::workbook` and the view
+//! types they return, so every format `Family::of` places in a family is
+//! served by that family's view.
 
 const OBJECT_FORMATS: [&str; 5] = ["ODG", "ODC", "ODI", "ODB", "ODF_FORMULA"];
 const IWORK_FORMATS: [&str; 3] = ["PAGES", "KEYNOTE", "NUMBERS"];
+const DOCUMENT_FORMATS: [&str; 5] = ["DOC", "DOCX", "RTF", "ODT", "PAGES"];
+const PRESENTATION_FORMATS: [&str; 4] = ["PPT", "PPTX", "ODP", "KEYNOTE"];
+const WORKBOOK_FORMATS: [&str; 5] = ["XLS", "XLSX", "XLSB", "ODS", "NUMBERS"];
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     emit_if_any("odf_objects", &OBJECT_FORMATS);
     emit_if_any("iwork_adapter", &IWORK_FORMATS);
+    emit_if_any("document_view", &DOCUMENT_FORMATS);
+    emit_if_any("presentation_view", &PRESENTATION_FORMATS);
+    emit_if_any("workbook_view", &WORKBOOK_FORMATS);
 }
 
 /// Declare `cfg(name)` and set it when one of `features` is enabled.

@@ -14,9 +14,9 @@ use std::io::Write as _;
 use super::test_data;
 #[cfg(feature = "docx")]
 use super::{content_type, minimal_ooxml};
-use crate::compat::word::{CellMerge, Paragraph};
+use crate::view::document::{CellMerge, Paragraph};
 #[cfg(any(feature = "docx", feature = "odt"))]
-use crate::compat::word::{DocumentElement, Table};
+use crate::view::document::{DocumentElement, Table};
 use crate::{Code, File};
 
 fn open(relative: &str) -> File {

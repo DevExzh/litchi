@@ -5,30 +5,37 @@
 //! `File::presentation` and
 //! `File::workbook` return them, refusing a file of
 //! another family with [`Code::UnsupportedFormat`](crate::Code::UnsupportedFormat).
-//! The views carry the reads the facade's `Document`, `Presentation` and
-//! `sheet::Workbook` types offered, with the same per-format behavior; the
-//! element values they return are the [`crate::compat`] wrappers, which the
-//! node view replaces.
+//! Every format [`Family::of`](crate::Family::of) places in a family is
+//! served by that family's view.
+//!
+//! The views are the typed, family-level model of a file: `document`
+//! returns paragraphs, runs and tables, `presentation` returns slides, and
+//! the workbook view lends worksheets and cells through the generic
+//! [`litchi_core::sheet`] traits (`sheet`). Each element keeps its
+//! format's own value, so format-specific detail stays one match away. The
+//! node view (`File::get`, `File::query`) is the element-level model that
+//! addresses and edits individual nodes by path.
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
-pub(crate) mod document;
+#[cfg(document_view)]
+pub mod document;
 pub(crate) mod mode;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
-pub(crate) mod presentation;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(presentation_view)]
+pub mod presentation;
+#[cfg(workbook_view)]
 pub mod sheet;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 mod workbook;
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub use document::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub use presentation::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub use workbook::WorkbookView;
 
-/// Unified document rendering mode.
-pub use mode::Mode;
+/// Unified document rendering mode and the bounds of a rendered view.
+pub use mode::{Column, Mode, Options, OptionsBuilder, SheetRange};
 
+pub(crate) mod issues;
 mod json;
 pub use json::Json;

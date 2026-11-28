@@ -242,7 +242,7 @@ class B3DocxTextDropsParagraphBoundaries(unittest.TestCase):
 
 class B4UnderlineIsAPlaceholder(unittest.TestCase):
     """``Run.underline`` in src/document.rs returned ``None`` unconditionally.
-    The fix reads it through ``litchi::compat::word::Run::underline``."""
+    The fix reads it through ``litchi::view::document::Run::underline``."""
 
     UNDERLINED = "libreoffice-core/sw/qa/extras/rtfimport/data/tdf108947.rtf"
 

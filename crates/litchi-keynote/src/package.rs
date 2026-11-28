@@ -930,6 +930,18 @@ impl Package {
         self.state.source.source_bytes()
     }
 
+    /// The exact package artifact as one owned byte buffer.
+    ///
+    /// # Errors
+    ///
+    /// Infallible in practice (an in-memory sink); the result keeps the
+    /// output verbs uniform.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, WriteError> {
+        let mut bytes = Vec::with_capacity(self.source_bytes().len());
+        self.write_to(&mut bytes)?;
+        Ok(bytes)
+    }
+
     /// Write this exact immutable package artifact to a caller-owned sink.
     ///
     /// Unsupported ZIP members and unmodeled protobuf fields are emitted

@@ -70,6 +70,12 @@ pub enum LeafError {
     /// A Pages section add or remove failed.
     #[cfg(feature = "pages")]
     PagesSectionLifecycle(litchi_pages::section::lifecycle::Error),
+    /// The Pages body-table catalog could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableCatalog(litchi_pages::table::catalog::Error),
+    /// The cells of a Pages body table could not be read.
+    #[cfg(feature = "pages")]
+    PagesTableCells(litchi_pages::table::cells::Error),
     /// The Keynote package could not be read.
     #[cfg(feature = "keynote")]
     Keynote(litchi_keynote::ReadError),
@@ -181,6 +187,10 @@ impl fmt::Display for LeafError {
             Self::PagesTableCreation(error) => error.fmt(formatter),
             #[cfg(feature = "pages")]
             Self::PagesSectionLifecycle(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCatalog(error) => error.fmt(formatter),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCells(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => error.fmt(formatter),
             #[cfg(feature = "keynote")]
@@ -269,6 +279,10 @@ impl std::error::Error for LeafError {
             Self::PagesTableCreation(error) => Some(error),
             #[cfg(feature = "pages")]
             Self::PagesSectionLifecycle(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCatalog(error) => Some(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCells(error) => Some(error),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => Some(error),
             #[cfg(feature = "keynote")]
@@ -368,6 +382,10 @@ impl LeafError {
             Self::PagesTableCreation(error) => pages_creation_code(error),
             #[cfg(feature = "pages")]
             Self::PagesSectionLifecycle(error) => pages_section_lifecycle_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCatalog(error) => pages_table_catalog_code(error),
+            #[cfg(feature = "pages")]
+            Self::PagesTableCells(error) => pages_table_cells_code(error),
             #[cfg(feature = "keynote")]
             Self::Keynote(error) => keynote_code(error),
             #[cfg(feature = "keynote")]
@@ -582,6 +600,30 @@ fn pages_table_values_code(error: &litchi_pages::table::values::Error) -> Code {
         E::Limit { .. } => Code::LimitExceeded,
         E::InvalidSource | E::PatchConflict => Code::InvalidInput,
         _ => Code::InternalError,
+    }
+}
+
+#[cfg(feature = "pages")]
+fn pages_table_catalog_code(error: &litchi_pages::table::catalog::Error) -> Code {
+    use litchi_pages::table::catalog::Error as E;
+    match error {
+        E::Limit { .. } => Code::LimitExceeded,
+        E::Allocation { .. } => Code::InternalError,
+        E::AmbiguousTableName => Code::InvalidValue,
+        _ => Code::CorruptFile,
+    }
+}
+
+#[cfg(feature = "pages")]
+fn pages_table_cells_code(error: &litchi_pages::table::cells::Error) -> Code {
+    use litchi_pages::table::cells::Error as E;
+    match error {
+        E::TableNotFound => Code::NotFound,
+        E::AmbiguousTableName | E::AmbiguousSelector => Code::InvalidValue,
+        E::UnsupportedSource => Code::UnsupportedCapability,
+        E::Limit { .. } => Code::LimitExceeded,
+        E::Allocation { .. } => Code::InternalError,
+        _ => Code::CorruptFile,
     }
 }
 

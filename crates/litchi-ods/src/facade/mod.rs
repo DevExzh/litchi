@@ -1479,7 +1479,9 @@ mod tests {
             match index % 4 {
                 0 => assert!(matches!(
                     value,
-                    Some(crate::worksheet::CellView::Stored(cell)) if cell.text == "existing"
+                    // The cell holds only an annotation, which is its note,
+                    // not its text.
+                    Some(crate::worksheet::CellView::Stored(cell)) if cell.text.is_empty()
                 )),
                 1 | 3 => assert!(matches!(value, Some(crate::worksheet::CellView::Missing))),
                 _ => assert_eq!(*value, None),
