@@ -1,19 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
   <title id="title">Keynote batch-add timings</title>
-  <desc id="desc">Twenty drawable additions measured at two generated document sizes.</desc>
+  <desc id="desc">One hundred and one thousand drawable additions at generated document size one hundred.</desc>
   <rect width="640" height="360" fill="white"/>
   <text x="40" y="32" font-family="sans-serif" font-size="20" fill="#172033">Keynote batch_add</text>
-  <text x="40" y="55" font-family="sans-serif" font-size="12" fill="#536176">20 additions, one native commit</text>
+  <text x="40" y="55" font-family="sans-serif" font-size="12" fill="#536176">n=100, one native commit</text>
   <line x1="74" y1="300" x2="600" y2="300" stroke="#172033"/>
   <line x1="74" y1="80" x2="74" y2="300" stroke="#172033"/>
   <line x1="74" y1="190" x2="600" y2="190" stroke="#d7dde7"/>
   <text x="44" y="305" font-family="sans-serif" font-size="11" fill="#536176">0</text>
-  <text x="34" y="195" font-family="sans-serif" font-size="11" fill="#536176">5</text>
-  <text x="28" y="85" font-family="sans-serif" font-size="11" fill="#536176">10 ms</text>
-  <rect x="180" y="249" width="110" height="51" rx="4" fill="#3b82f6"/>
-  <rect x="390" y="76" width="110" height="224" rx="4" fill="#2563eb"/>
-  <text x="214" y="239" font-family="sans-serif" font-size="13" fill="#172033">2.3</text>
-  <text x="424" y="68" font-family="sans-serif" font-size="13" fill="#172033">10.2</text>
-  <text x="209" y="324" font-family="sans-serif" font-size="13" fill="#172033">n=10</text>
-  <text x="419" y="324" font-family="sans-serif" font-size="13" fill="#172033">n=100</text>
+  <text x="34" y="195" font-family="sans-serif" font-size="11" fill="#536176">1.5 s</text>
+  <text x="28" y="85" font-family="sans-serif" font-size="11" fill="#536176">3 s</text>
+  <rect x="180" y="295" width="110" height="5" rx="4" fill="#3b82f6"/>
+  <rect x="390" y="82" width="110" height="218" rx="4" fill="#2563eb"/>
+  <text x="214" y="285" font-family="sans-serif" font-size="13" fill="#172033">64.7 ms</text>
+  <text x="424" y="74" font-family="sans-serif" font-size="13" fill="#172033">2.98 s</text>
+  <text x="209" y="324" font-family="sans-serif" font-size="13" fill="#172033">100 ops</text>
+  <text x="419" y="324" font-family="sans-serif" font-size="13" fill="#172033">1000 ops</text>
 </svg>

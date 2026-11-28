@@ -203,6 +203,10 @@ mod bench {
                         } else {
                             support::set_items(&spec, n, count, 1)
                         };
+                        if let Err(error) = file.batch(&items, BatchMode::Atomic) {
+                            eprintln!("skip {label}/{name}/n={n},ops={count}: {error}");
+                            continue;
+                        }
                         group.throughput(Throughput::Elements(count as u64));
                         group.bench_with_input(
                             BenchmarkId::from_parameter(format!("n={n},ops={count}")),

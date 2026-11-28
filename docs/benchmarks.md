@@ -57,6 +57,29 @@ their packages and semantic models have different sizes.
 | Litchi XLSX open plus cells | 3,053-byte fixture | 131.2 µs |
 | Calamine XLSX open plus cells | 3,053-byte fixture | 54.5 µs |
 
+The scaling sweep below used the same generated inputs, CPU pinning, and ten
+Criterion samples for every point. The operation count was 100 unless shown
+otherwise.
+
+| Workload | n=100 | n=1000 |
+| --- | ---: | ---: |
+| Keynote `batch_set` | 47.4 ms | 818.7 ms |
+| Keynote `batch_add` | 64.7 ms |  — |
+| DOC `batch_set` | 17.5 ms | 1.09 s |
+| ODG `batch_set` | 35.9 ms | 348 ms |
+| ODC `batch_set` | 0.782 ms | 6.60 ms |
+| ODB `batch_set` | 12.4 ms | 109 ms |
+| DOC `batch_add` | 78.2 ms | skipped by the format's operation limit |
+| ODG `batch_add` | 203 ms | 1.35 s |
+| ODC `batch_add` | 112 ms | 705 ms |
+| ODB `batch_add` | 47.3 ms | 300 ms |
+
+Keynote `batch_add` at 1,000 operations took 2.98 s with n=100. The n=1000
+case was not run because the generated document exceeded its semantic limit.
+The DOC n=1000 structural case was also refused by its operation limit. These
+refusals are reported by the benchmark runner instead of being timed as
+successful operations.
+
 The Keynote batch path stages consecutive drawable additions in one leaf
 transaction. Structural additions in DOC and the ODF object formats retain one
 leaf commit per item, so their totals are not used as a cross-family ranking.
