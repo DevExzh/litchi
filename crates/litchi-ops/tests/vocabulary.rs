@@ -379,7 +379,6 @@ fn scoped_key_type(
                 | "connector"
                 | "textbox"
                 | "image"
-                | "chart"
                 | "group"
                 | "equation"
                 | "media"

@@ -2081,7 +2081,7 @@ pub mod chart {
 
     /// `height` (int | length), scoped to the `chart` element.
     /// Declared by docx, keynote, odc, odp, ppt, pptx, xlsb, xlsx.
-    pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+    pub const HEIGHT: PropKey<AnyValue> = PropKey::new("height");
 
     /// `holeSize` (int), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsx.
@@ -2277,15 +2277,15 @@ pub mod chart {
 
     /// `width` (int | length), scoped to the `chart` element.
     /// Declared by docx, keynote, odc, odp, ppt, pptx, xlsb, xlsx.
-    pub const WIDTH: PropKey<Length> = PropKey::new("width");
+    pub const WIDTH: PropKey<AnyValue> = PropKey::new("width");
 
     /// `x` (int | length), scoped to the `chart` element.
     /// Declared by keynote, odp, ppt, pptx, xlsb, xlsx.
-    pub const X: PropKey<Length> = PropKey::new("x");
+    pub const X: PropKey<AnyValue> = PropKey::new("x");
 
     /// `y` (int | length), scoped to the `chart` element.
     /// Declared by keynote, odp, ppt, pptx, xlsb, xlsx.
-    pub const Y: PropKey<Length> = PropKey::new("y");
+    pub const Y: PropKey<AnyValue> = PropKey::new("y");
 
     /// `zorder` (int, read only), scoped to the `chart` element.
     /// Declared by keynote, odp, pptx.

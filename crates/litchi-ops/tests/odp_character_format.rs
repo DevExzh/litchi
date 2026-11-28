@@ -47,7 +47,7 @@ fn run_formatting_derives_a_style_and_keeps_the_rest() {
     let changed = file
         .set(
             RUN,
-            props! { litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
+            props! { litchi_ops::Key::wire("underline") => true, litchi_ops::Key::wire("bold") => true, litchi_ops::Key::wire("italic") => true, litchi_ops::Key::wire("color") => "C00000", litchi_ops::Key::wire("font") => "Liberation Serif" },
         )
         .unwrap();
     let changed = reopen(&changed);

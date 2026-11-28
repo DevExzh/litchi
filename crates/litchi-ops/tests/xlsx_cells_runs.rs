@@ -3,7 +3,7 @@
 #![cfg(feature = "xlsx")]
 
 use litchi_core::FileFormat;
-use litchi_ops::{Code, File, NewNode, OpenOptions, PropValue, SourceMode, props};
+use litchi_ops::{Code, File, NewNode, OpenOptions, PropValue, SourceMode, keys, props};
 
 fn workbook() -> File {
     litchi_ops::create(FileFormat::Xlsx).unwrap()
@@ -541,12 +541,22 @@ fn chart_series_values_come_from_another_sheet() {
             "/1-Line Charts",
             NewNode::wire("chart")
                 .prop(litchi_ops::Key::wire("chartType"), "line")
+                .prop(keys::chart::WIDTH, 4)
+                .prop(keys::chart::HEIGHT, 5)
                 .prop(litchi_ops::Key::wire("series1.name"), "East")
                 .prop(litchi_ops::Key::wire("series1.values"), "Sheet1!B2:B4")
                 .prop(litchi_ops::Key::wire("series2"), "West:1,2,3"),
         )
         .unwrap();
     let file = added.file;
+    assert_eq!(
+        prop(&file, "/1-Line Charts/chart[1]", "width").as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        prop(&file, "/1-Line Charts/chart[1]", "height").as_deref(),
+        Some("5")
+    );
     let xml = part(&file, "xl/charts/chart1.xml");
     assert!(xml.contains("<c:f>Sheet1!$B$2:$B$4</c:f>"), "{xml}");
     for eager in [true, false] {

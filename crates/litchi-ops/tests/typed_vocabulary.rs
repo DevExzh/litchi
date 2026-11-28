@@ -43,10 +43,20 @@ fn typed_kinds_and_keys_round_trip_through_a_docx() {
     let run = file.get(run_path.as_str()).unwrap();
     assert_eq!(run.kind(), ElementKind::Run);
     let file = file
-        .set(run_path.as_str(), props! { keys::BOLD => true })
+        .set(
+            run_path.as_str(),
+            props! {
+                keys::BOLD => true,
+                keys::run::UNDERLINE => Underline::Single,
+            },
+        )
         .unwrap();
     let run = file.get(run_path.as_str()).unwrap();
     assert_eq!(run.get(keys::BOLD).unwrap(), Some(true));
+    assert_eq!(
+        run.get(keys::run::UNDERLINE).unwrap(),
+        Some(Underline::Single)
+    );
 }
 
 #[test]
