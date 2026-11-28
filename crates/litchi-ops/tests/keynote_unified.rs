@@ -877,7 +877,10 @@ fn atomic_batch_drawable_additions_coalesce() {
         let mut item = BatchItem::new("add");
         item.parent = Some("/slide[1]".into());
         item.kind = Some("shape".into());
-        item.props = Some(litchi_ops::Props::new().with("text", format!("batch shape {index}")));
+        item.props = Some(litchi_ops::Props::new().with(
+            litchi_ops::Key::wire("text"),
+            format!("batch shape {index}"),
+        ));
         item
     });
     let batch = file
