@@ -899,16 +899,18 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         &mut self,
         dxf: &crate::sheet::model::Dxf,
     ) -> Result<litchi_xls::sheet_features::edit::Style> {
-        let mut style = litchi_xls::sheet_features::edit::Style::default();
-        style.bold = dxf.bold;
-        style.italic = dxf.italic;
-        style.strike = dxf.strike;
-        style.underline = dxf.underline.map(|underline| match underline {
-            crate::sheet::model::Underline::None => 0,
-            crate::sheet::model::Underline::Double
-            | crate::sheet::model::Underline::DoubleAccounting => 2,
-            _ => 1,
-        });
+        let mut style = litchi_xls::sheet_features::edit::Style {
+            bold: dxf.bold,
+            italic: dxf.italic,
+            strike: dxf.strike,
+            underline: dxf.underline.map(|underline| match underline {
+                crate::sheet::model::Underline::None => 0,
+                crate::sheet::model::Underline::Double
+                | crate::sheet::model::Underline::DoubleAccounting => 2,
+                _ => 1,
+            }),
+            ..litchi_xls::sheet_features::edit::Style::default()
+        };
         if let Some(color) = &dxf.font_color {
             style.font_color = Some(self.color_index(color, 0x7FFF)?);
         }
