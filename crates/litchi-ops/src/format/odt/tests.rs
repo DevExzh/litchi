@@ -325,3 +325,43 @@ mod unified {
         assert_eq!(paths(&file), paths(&eager));
     }
 }
+
+/// Notes and character references read the same through the unified layer
+/// as through the leaf.
+mod notes_and_references {
+    const BODY: &str = concat!(
+        "<text:p>Smith &amp; Jones",
+        r#"<text:note text:id="ftn1" text:note-class="footnote">"#,
+        "<text:note-citation>1</text:note-citation>",
+        "<text:note-body><text:p>A note, 5 &lt; 6.</text:p></text:note-body>",
+        "</text:note> said caf&#233;.</text:p>",
+    );
+
+    fn package() -> Vec<u8> {
+        let content = format!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3"><office:body><office:text>{BODY}</office:text></office:body></office:document-content>"#
+        );
+        let mut writer = litchi_odt::core::PackageWriter::new(
+            litchi_odt::core::StreamingArchiveLimits::default(),
+        );
+        writer
+            .set_mimetype("application/vnd.oasis.opendocument.text")
+            .unwrap();
+        writer.add_file("content.xml", content.as_bytes()).unwrap();
+        writer.finish_to_bytes().unwrap()
+    }
+
+    #[test]
+    fn text_and_paragraph_nodes_leave_the_citation_out() {
+        let file = crate::open_bytes(package()).expect("open");
+        assert_eq!(
+            file.text().expect("text"),
+            "Smith & Jones said café.\nA note, 5 < 6."
+        );
+        let paragraph = file.get("/body/p[1]").expect("first paragraph");
+        assert_eq!(
+            paragraph.view().text().unwrap().as_deref(),
+            Some("Smith & Jones said café.")
+        );
+    }
+}

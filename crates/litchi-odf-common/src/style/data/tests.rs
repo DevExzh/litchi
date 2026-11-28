@@ -248,3 +248,28 @@ fn expands_empty_target_container_and_enforces_caps() {
     style.parts = vec![Token::Text(huge)];
     assert!(style.validate(Version::V1_3).is_err());
 }
+
+#[test]
+fn number_text_keeps_entity_and_character_references() {
+    let referenced = doc13(
+        r#"<number:number-style style:name="n"><number:number/><number:text> &amp; caf&#233; &lt;</number:text></number:number-style>"#,
+    );
+    let literal = doc13(
+        r#"<number:number-style style:name="n"><number:number/><number:text><![CDATA[ & café <]]></number:text></number:number-style>"#,
+    );
+    let referenced = test_ok(parse_data_styles_xml(&referenced, Part::Flat))
+        .styles
+        .remove(0);
+    let literal = test_ok(parse_data_styles_xml(&literal, Part::Flat))
+        .styles
+        .remove(0);
+    assert_eq!(referenced.parts, literal.parts);
+    let fragment = test_ok(referenced.to_xml_fragment(Version::V1_3));
+    let reparsed = test_ok(parse_data_styles_xml(&doc13(&fragment), Part::Flat));
+    assert_eq!(reparsed.styles[0].parts, referenced.parts);
+
+    let undeclared = doc13(
+        r#"<number:number-style style:name="n"><number:number/><number:text>&nbsp;</number:text></number:number-style>"#,
+    );
+    assert!(parse_data_styles_xml(&undeclared, Part::Flat).is_err());
+}

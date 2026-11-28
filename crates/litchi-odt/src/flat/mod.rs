@@ -21,6 +21,7 @@ use quick_xml::events::Event;
 
 use crate::elements::parser::{OrderElement, Parser};
 use crate::elements::table::Table;
+use crate::elements::text::TextElements;
 use crate::generic::{Family, FlatDocument};
 
 type FamilyResult<T> = std::result::Result<T, OdfError>;
@@ -394,24 +395,14 @@ impl Document {
         Ok(Parser::parse_tables_in_order(self.xml())?)
     }
 
-    /// Extracts modeled paragraph and heading text.
+    /// Extracts the visible paragraph and heading text, one block per line.
+    ///
+    /// This is the same projection as the packaged `Document::text`: blocks
+    /// nested in lists, tables, sections and text boxes are included, note
+    /// citations are left out, and the paragraphs of a note body follow the
+    /// paragraph that carries the note.
     pub fn text(&self) -> FamilyResult<String> {
-        let mut result = String::new();
-        for element in self.elements()? {
-            let text = match element {
-                OrderElement::Paragraph(paragraph) => paragraph.text()?,
-                OrderElement::Heading(heading) => heading.text()?,
-                _ => continue,
-            };
-            result
-                .try_reserve(text.len())
-                .map_err(|source| CoreError::Allocation {
-                    resource: "flat ODT extracted text",
-                    source,
-                })?;
-            result.push_str(&text);
-        }
-        Ok(result)
+        Ok(TextElements::extract_text(self.xml())?)
     }
 
     /// Starts a detached failure-atomic edit over this snapshot.
