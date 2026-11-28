@@ -84,11 +84,13 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     let package = builder
         .build()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
-    if let Ok(report) = package
+    let presentation = package
         .presentation()
-        .and_then(|presentation| presentation.collect_tolerance_report())
-        && !report.is_clean()
-    {
+        .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    let report = presentation
+        .collect_tolerance_report()
+        .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    if !report.is_clean() {
         recorder.dropped(
             Category::Shapes,
             Location::Document,
