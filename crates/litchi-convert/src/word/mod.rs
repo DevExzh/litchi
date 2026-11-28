@@ -19,6 +19,45 @@ use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
+fn bounded_usize(value: u64) -> Result<usize> {
+    usize::try_from(value).map_err(|_| {
+        Error::read(
+            FileFormat::Doc,
+            litchi_doc::Error::InvalidFormat(
+                "reopen limit exceeds the platform addressable range".to_owned(),
+            ),
+        )
+    })
+}
+
+fn doc_open_options(options: &Options) -> Result<litchi_doc::OpenOptions> {
+    let limits = &options.reopen_limits;
+    let limits = litchi_doc::SourceLimits::builder()
+        .max_input_bytes(bounded_usize(limits.max_input_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Doc, error))?
+        .max_entry_bytes(bounded_usize(limits.max_entry_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Doc, error))?
+        .max_aggregate_bytes(bounded_usize(limits.max_aggregate_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Doc, error))?
+        .build()
+        .map_err(|error| Error::read(FileFormat::Doc, error))?;
+    Ok(litchi_doc::OpenOptions::default().source_limits(limits))
+}
+
+fn docx_open_options(options: &Options) -> Result<litchi_docx::OpenOptions> {
+    let limits = &options.reopen_limits;
+    let limits = litchi_docx::SourceLimits::builder()
+        .max_input_bytes(limits.max_input_bytes)
+        .map_err(|error| Error::read(FileFormat::Docx, litchi_docx::Error::from(error)))?
+        .max_entry_bytes(limits.max_entry_bytes)
+        .map_err(|error| Error::read(FileFormat::Docx, litchi_docx::Error::from(error)))?
+        .max_aggregate_bytes(limits.max_aggregate_bytes)
+        .map_err(|error| Error::read(FileFormat::Docx, litchi_docx::Error::from(error)))?
+        .build()
+        .map_err(|error| Error::read(FileFormat::Docx, litchi_docx::Error::from(error)))?;
+    Ok(litchi_docx::OpenOptions::default().source_limits(limits))
+}
+
 /// Converts a DOC document into a DOCX package.
 ///
 /// # Errors
@@ -98,8 +137,9 @@ pub(crate) fn convert_bytes(
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
         (FileFormat::Doc, FileFormat::Docx) => {
-            let package = litchi_doc::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_doc::Package::from_bytes_with_options(input, doc_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             doc_to_docx(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -107,8 +147,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Docx, FileFormat::Doc) => {
-            let package = litchi_docx::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_docx::Package::from_bytes_with_options(input, docx_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             docx_to_doc(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -140,5 +181,37 @@ mod tests {
         let converted = docx_to_doc(&source, &Options::new()).unwrap();
         let bytes = converted.output.to_bytes().unwrap();
         assert!(litchi_doc::Package::from_bytes(&bytes).is_ok());
+    }
+
+    #[test]
+    fn reopen_limits_reach_the_doc_reader() {
+        let source = litchi_doc::Package::new().unwrap();
+        let bytes = source.to_bytes().unwrap();
+        let options = Options::new().reopen_limits(crate::ReopenLimits::new().max_entry_bytes(1));
+        let error = convert_bytes(FileFormat::Doc, FileFormat::Docx, &bytes, &options)
+            .expect_err("the selected DOC entry ceiling must be enforced");
+        assert!(matches!(
+            error,
+            Error::Read {
+                format: FileFormat::Doc,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn reopen_limits_reach_the_docx_reader() {
+        let source = litchi_docx::Package::new().unwrap();
+        let bytes = source.to_bytes().unwrap();
+        let options = Options::new().reopen_limits(crate::ReopenLimits::new().max_entry_bytes(1));
+        let error = convert_bytes(FileFormat::Docx, FileFormat::Doc, &bytes, &options)
+            .expect_err("the selected DOCX entry ceiling must be enforced");
+        assert!(matches!(
+            error,
+            Error::Read {
+                format: FileFormat::Docx,
+                ..
+            }
+        ));
     }
 }
