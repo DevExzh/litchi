@@ -10,12 +10,15 @@ use std::collections::HashMap;
 
 use litchi_core::{FileFormat, RGBColor};
 use litchi_ppt::odraw::Native;
-use litchi_ppt::writer::shape_style::{ArrowSize as PptArrowSize, ArrowStyle, FillType, LineDashStyle};
+use litchi_ppt::writer::shape_style::{
+    ArrowSize as PptArrowSize, ArrowStyle, FillType, LineDashStyle,
+};
 use litchi_ppt::writer::{
     Builder, CommentDateTime, CustomShow as PptCustomShow, FillStyle, FontEntity, FreeformGeometry,
-    GeometryRect, Hyperlink, HyperlinkTarget, LineStyleConfig, Paragraph as PptParagraph, PictureKind, ShapeColor,
-    ShapeOptions, ShapePathType, ShapeProperties, ShapeType, SlideComment, SlideTiming, Table as PptTable,
-    TextAlign, TextAnchor, TextColor, TextInsets, TextLayout, TextRun as PptTextRun,
+    GeometryRect, Hyperlink, HyperlinkTarget, LineStyleConfig, Paragraph as PptParagraph,
+    PictureKind, ShapeColor, ShapeOptions, ShapePathType, ShapeProperties, ShapeType, SlideComment,
+    SlideTiming, Table as PptTable, TextAlign, TextAnchor, TextColor, TextInsets, TextLayout,
+    TextRun as PptTextRun,
 };
 
 use super::model::{
@@ -27,7 +30,10 @@ use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, ShapeContainer};
 
 fn write_error(error: litchi_ppt::writer::WriteError) -> Error {
-    Error::write(FileFormat::Ppt, litchi_ppt::Error::Corrupted(error.to_string()))
+    Error::write(
+        FileFormat::Ppt,
+        litchi_ppt::Error::Corrupted(error.to_string()),
+    )
 }
 
 /// Writes `deck` as a PPT presentation.
@@ -68,7 +74,11 @@ struct Space {
 }
 
 impl Space {
-    const IDENTITY: Self = Self { offset: (0.0, 0.0), scale: (1.0, 1.0), child: (0.0, 0.0) };
+    const IDENTITY: Self = Self {
+        offset: (0.0, 0.0),
+        scale: (1.0, 1.0),
+        child: (0.0, 0.0),
+    };
 
     fn apply(self, xfrm: Xfrm) -> Xfrm {
         let x = self.offset.0 + (xfrm.x as f64 - self.child.0) * self.scale.0;
@@ -92,38 +102,55 @@ impl Writer<'_, '_, '_> {
             let location = Location::Slide { slide: index };
             // The background, then the layout and master decorations.
             let master = deck.masters.get(slide.master);
-            let layout = master.and_then(|master| slide.layout.and_then(|layout| master.layouts.get(layout)));
+            let layout = master
+                .and_then(|master| slide.layout.and_then(|layout| master.layouts.get(layout)));
             let background = slide
                 .background
                 .clone()
                 .or_else(|| layout.and_then(|layout| layout.background.clone()))
                 .or_else(|| master.and_then(|master| master.background.clone()));
             let white = |fill: &Fill| matches!(fill, Fill::Solid { color, alpha: 100_000 } if color.rgb() == RGBColor::new(0xFF, 0xFF, 0xFF));
-            if let Some(fill) = background.filter(|fill| !matches!(fill, Fill::Inherit | Fill::None) && !white(fill)) {
+            if let Some(fill) = background
+                .filter(|fill| !matches!(fill, Fill::Inherit | Fill::None) && !white(fill))
+            {
                 let mut shape = Shape::new(0, ShapeKind::Shape { text_box: false });
-                shape.xfrm = Some(Xfrm { cx: deck.width, cy: deck.height, ..Xfrm::default() });
+                shape.xfrm = Some(Xfrm {
+                    cx: deck.width,
+                    cy: deck.height,
+                    ..Xfrm::default()
+                });
                 shape.fill = fill;
                 shape.line = Line::None;
                 shape.name = Some("Background".to_owned());
                 self.shape(number, &shape, Space::IDENTITY, location)?;
-                self.recorder.degraded(Category::Backgrounds, location, Reason::Approximated)?;
+                self.recorder
+                    .degraded(Category::Backgrounds, location, Reason::Approximated)?;
             }
             for decoration in master
                 .map(|master| master.shapes.as_slice())
                 .unwrap_or_default()
                 .iter()
-                .chain(layout.map(|layout| layout.shapes.as_slice()).unwrap_or_default())
+                .chain(
+                    layout
+                        .map(|layout| layout.shapes.as_slice())
+                        .unwrap_or_default(),
+                )
                 .filter(|shape| shape.placeholder.is_none())
             {
                 self.shape(number, decoration, Space::IDENTITY, location)?;
                 flattened_masters = true;
             }
             for (shape_index, shape) in slide.shapes.iter().enumerate() {
-                let location = Location::Shape { container: ShapeContainer::Slide(index), index: shape_index };
+                let location = Location::Shape {
+                    container: ShapeContainer::Slide(index),
+                    index: shape_index,
+                };
                 self.shape(number, shape, Space::IDENTITY, location)?;
             }
             if let Some(notes) = &slide.notes {
-                self.builder.set_slide_notes(number, &notes.text()).map_err(write_error)?;
+                self.builder
+                    .set_slide_notes(number, &notes.text())
+                    .map_err(write_error)?;
                 self.recorder.converted(Category::SpeakerNotes, 1);
             }
             for comment in &slide.comments {
@@ -142,13 +169,16 @@ impl Writer<'_, '_, '_> {
                         minute: date.4,
                         second: date.5,
                         millisecond: 0,
-                        ..CommentDateTime::default()
                     },
                 };
                 if self.builder.add_comment(number, converted).is_ok() {
                     self.recorder.converted(Category::Comments, 1);
                 } else {
-                    self.recorder.dropped(Category::Comments, location, Reason::UnreadableSource)?;
+                    self.recorder.dropped(
+                        Category::Comments,
+                        location,
+                        Reason::UnreadableSource,
+                    )?;
                 }
             }
             if let Some(transition) = slide.transition {
@@ -160,33 +190,58 @@ impl Writer<'_, '_, '_> {
                     advance_on_click: true,
                     ..SlideTiming::default()
                 };
-                self.builder.set_slide_timing(number, timing).map_err(write_error)?;
+                self.builder
+                    .set_slide_timing(number, timing)
+                    .map_err(write_error)?;
             }
         }
         if flattened_masters {
-            self.recorder.degraded(Category::MastersLayouts, Location::Document, Reason::Approximated)?;
+            self.recorder.degraded(
+                Category::MastersLayouts,
+                Location::Document,
+                Reason::Approximated,
+            )?;
         }
         if deck.masters.iter().any(|master| !master.layouts.is_empty()) {
             // PPT has no layout parts; slides keep their placeholders and
             // resolved formatting, the builder's single master replaces them.
-            self.recorder.degraded(Category::MastersLayouts, Location::Document, Reason::NotRepresentable)?;
-            self.recorder.degraded(Category::Themes, Location::Document, Reason::Approximated)?;
+            self.recorder.degraded(
+                Category::MastersLayouts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+            self.recorder
+                .degraded(Category::Themes, Location::Document, Reason::Approximated)?;
         }
         for show in &deck.custom_shows {
-            self.builder.add_custom_show(PptCustomShow { name: show.name.clone(), slide_indices: show.slides.clone() });
+            self.builder.add_custom_show(PptCustomShow {
+                name: show.name.clone(),
+                slide_indices: show.slides.clone(),
+            });
             self.recorder.converted(Category::SlideShows, 1);
         }
         if let Some(metadata) = &deck.metadata {
             match self.builder.set_metadata(metadata.clone()) {
                 Ok(()) => self.recorder.converted(Category::Metadata, 1),
-                Err(_) => self.recorder.dropped(Category::Metadata, Location::Document, Reason::NotRepresentable)?,
+                Err(_) => self.recorder.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?,
             }
         }
         Ok(())
     }
 
-    fn transition(&mut self, slide: usize, transition: super::model::Transition, location: Location) -> Result<()> {
-        use litchi_ppt::transition::{AdvanceMode, TransitionDirection, TransitionInfo, TransitionSpeed, TransitionType};
+    fn transition(
+        &mut self,
+        slide: usize,
+        transition: super::model::Transition,
+        location: Location,
+    ) -> Result<()> {
+        use litchi_ppt::transition::{
+            AdvanceMode, TransitionDirection, TransitionInfo, TransitionSpeed, TransitionType,
+        };
         let kind = match transition.effect {
             TransitionEffect::None => TransitionType::None,
             TransitionEffect::Fade => TransitionType::Fade,
@@ -220,15 +275,26 @@ impl Writer<'_, '_, '_> {
             (_, Some(Direction::RightUp)) => TransitionDirection::RightUp,
             (_, Some(Direction::LeftDown)) => TransitionDirection::LeftDown,
             (_, Some(Direction::RightDown)) => TransitionDirection::RightDown,
-            (TransitionEffect::Split, Some(Direction::Vertical)) => TransitionDirection::VerticalOut,
+            (TransitionEffect::Split, Some(Direction::Vertical)) => {
+                TransitionDirection::VerticalOut
+            },
             (TransitionEffect::Split, _) => TransitionDirection::HorizontalOut,
             (_, Some(Direction::Horizontal)) => TransitionDirection::Horizontal,
             (_, Some(Direction::Vertical)) => TransitionDirection::Vertical,
             (_, Some(Direction::In)) => TransitionDirection::In,
             (_, Some(Direction::Out)) => TransitionDirection::Out,
-            (TransitionEffect::Blinds | TransitionEffect::Checker | TransitionEffect::RandomBar, None) => TransitionDirection::Horizontal,
+            (
+                TransitionEffect::Blinds | TransitionEffect::Checker | TransitionEffect::RandomBar,
+                None,
+            ) => TransitionDirection::Horizontal,
             (TransitionEffect::Strips, None) => TransitionDirection::LeftDown,
-            (TransitionEffect::Push | TransitionEffect::Wipe | TransitionEffect::Cover | TransitionEffect::Pull, None) => TransitionDirection::FromLeft,
+            (
+                TransitionEffect::Push
+                | TransitionEffect::Wipe
+                | TransitionEffect::Cover
+                | TransitionEffect::Pull,
+                None,
+            ) => TransitionDirection::FromLeft,
             _ => TransitionDirection::None,
         };
         let mut info = TransitionInfo::with_type(kind);
@@ -247,12 +313,19 @@ impl Writer<'_, '_, '_> {
         match self.builder.set_slide_transition(slide, info) {
             Ok(()) => {
                 if transition.effect == TransitionEffect::Zoom {
-                    self.recorder.degraded(Category::Transitions, location, Reason::Approximated)?;
+                    self.recorder.degraded(
+                        Category::Transitions,
+                        location,
+                        Reason::Approximated,
+                    )?;
                 } else {
                     self.recorder.converted(Category::Transitions, 1);
                 }
             },
-            Err(_) => self.recorder.dropped(Category::Transitions, location, Reason::NotRepresentable)?,
+            Err(_) => {
+                self.recorder
+                    .dropped(Category::Transitions, location, Reason::NotRepresentable)?
+            },
         }
         Ok(())
     }
@@ -261,13 +334,20 @@ impl Writer<'_, '_, '_> {
         if let Some(index) = self.fonts.get(name) {
             return *index;
         }
-        let entity = FontEntity { name: name.to_owned(), ..FontEntity::arial() };
+        let entity = FontEntity {
+            name: name.to_owned(),
+            ..FontEntity::arial()
+        };
         let index = self.builder.add_font_checked(entity).unwrap_or(0);
         self.fonts.insert(name.to_owned(), index);
         index
     }
 
-    fn picture(&mut self, image: usize, location: Location) -> Result<Option<litchi_ppt::writer::PictureId>> {
+    fn picture(
+        &mut self,
+        image: usize,
+        location: Location,
+    ) -> Result<Option<litchi_ppt::writer::PictureId>> {
         if let Some(known) = self.pictures.get(&image) {
             return Ok(*known);
         }
@@ -275,7 +355,13 @@ impl Writer<'_, '_, '_> {
             return Ok(None);
         };
         // An SVG never reaches here: the reader keeps the PNG fallback.
-        let prepared = crate::shared::image::prepare(&source.bytes, source.kind, FileFormat::Ppt, location, self.recorder)?;
+        let prepared = crate::shared::image::prepare(
+            &source.bytes,
+            source.kind,
+            FileFormat::Ppt,
+            location,
+            self.recorder,
+        )?;
         let id = match prepared {
             Some(picture) => {
                 let kind = match picture.kind {
@@ -301,7 +387,11 @@ impl Writer<'_, '_, '_> {
                 match added {
                     Ok(id) => Some(id),
                     Err(_) => {
-                        self.recorder.dropped(Category::Images, location, Reason::ImageConversionFailed { from: picture.kind })?;
+                        self.recorder.dropped(
+                            Category::Images,
+                            location,
+                            Reason::ImageConversionFailed { from: picture.kind },
+                        )?;
                         None
                     },
                 }
@@ -312,13 +402,28 @@ impl Writer<'_, '_, '_> {
         Ok(id)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one dispatch over the shape families")]
-    fn shape(&mut self, slide: usize, shape: &Shape, space: Space, location: Location) -> Result<()> {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one dispatch over the shape families"
+    )]
+    fn shape(
+        &mut self,
+        slide: usize,
+        shape: &Shape,
+        space: Space,
+        location: Location,
+    ) -> Result<()> {
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
-                let scale = |outer: i64, inner: i64| if inner > 0 { outer as f64 / inner as f64 } else { 1.0 };
+                let scale = |outer: i64, inner: i64| {
+                    if inner > 0 {
+                        outer as f64 / inner as f64
+                    } else {
+                        1.0
+                    }
+                };
                 let inner = Space {
                     offset: (group.x as f64, group.y as f64),
                     scale: (scale(group.cx, child.2), scale(group.cy, child.3)),
@@ -333,11 +438,13 @@ impl Writer<'_, '_, '_> {
                     self.shape(slide, child_shape, composed, location)?;
                 }
                 if group.rotation != 0 || group.flip_h || group.flip_v {
-                    self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
                 }
                 // The builder writes no groups: the children are placed on
                 // the slide individually.
-                self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                self.recorder
+                    .degraded(Category::Shapes, location, Reason::Approximated)?;
                 return Ok(());
             },
             ShapeKind::Table(table) => {
@@ -348,11 +455,15 @@ impl Writer<'_, '_, '_> {
                     return Ok(());
                 }
                 let Ok(mut converted) = PptTable::new(rows, columns) else {
-                    self.recorder.dropped(Category::Tables, location, Reason::ExceedsTargetLimit {
-                        limit: crate::report::TargetLimit::TableColumns,
-                        value: columns as u64,
-                        maximum: litchi_ppt::writer::MAX_TABLE_DIMENSION as u64,
-                    })?;
+                    self.recorder.dropped(
+                        Category::Tables,
+                        location,
+                        Reason::ExceedsTargetLimit {
+                            limit: crate::report::TargetLimit::TableColumns,
+                            value: columns as u64,
+                            maximum: litchi_ppt::writer::MAX_TABLE_DIMENSION as u64,
+                        },
+                    )?;
                     return Ok(());
                 };
                 for (column, width) in table.columns.iter().enumerate() {
@@ -366,25 +477,38 @@ impl Writer<'_, '_, '_> {
                         if !text.is_empty() {
                             let _ = converted.set_cell_text(row, column, &text);
                         }
-                        if cell.grid_span != 1 || cell.row_span != 1 || cell.fill.is_some() || cell.borders.iter().any(Option::is_some) {
+                        if cell.grid_span != 1
+                            || cell.row_span != 1
+                            || cell.fill.is_some()
+                            || cell.borders.iter().any(Option::is_some)
+                        {
                             lossy = true;
                         }
                     }
                 }
                 self.builder
-                    .add_table(slide, emu_to_points(xfrm.x), emu_to_points(xfrm.y), converted)
+                    .add_table(
+                        slide,
+                        emu_to_points(xfrm.x),
+                        emu_to_points(xfrm.y),
+                        converted,
+                    )
                     .map_err(write_error)?;
                 self.recorder.converted(Category::Tables, 1);
                 if lossy {
                     // Cell fills, borders, merges and character formatting.
-                    self.recorder.degraded(Category::Tables, location, Reason::Approximated)?;
+                    self.recorder
+                        .degraded(Category::Tables, location, Reason::Approximated)?;
                 }
                 return Ok(());
             },
             ShapeKind::Opaque { fallback, .. } => {
                 if let Some(image) = fallback {
                     let mut picture = shape.clone();
-                    picture.kind = ShapeKind::Picture { image: *image, crop: super::model::Crop::default() };
+                    picture.kind = ShapeKind::Picture {
+                        image: *image,
+                        crop: super::model::Crop::default(),
+                    };
                     return self.shape(slide, &picture, space, location);
                 }
                 return Ok(());
@@ -393,7 +517,8 @@ impl Writer<'_, '_, '_> {
         }
         let Some(mut xfrm) = xfrm else {
             if shape.text.as_ref().is_some_and(|text| !text.is_empty()) {
-                self.recorder.dropped(Category::Text, location, Reason::UnreadableSource)?;
+                self.recorder
+                    .dropped(Category::Text, location, Reason::UnreadableSource)?;
             }
             return Ok(());
         };
@@ -407,7 +532,9 @@ impl Writer<'_, '_, '_> {
             xfrm.x = (center_x - xfrm.cx) / 2;
             xfrm.y = (center_y - xfrm.cy) / 2;
         }
-        let clamp = |value: i64| i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX });
+        let clamp = |value: i64| {
+            i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
+        };
         let mut properties = ShapeProperties {
             shape_type: ShapeType::Rectangle,
             x: clamp(xfrm.x),
@@ -423,17 +550,21 @@ impl Writer<'_, '_, '_> {
         let linear;
         match &shape.kind {
             ShapeKind::Picture { image, crop } => {
-                let Some(id) = self.picture(image.0, location)? else { return Ok(()) };
+                let Some(id) = self.picture(image.0, location)? else {
+                    return Ok(());
+                };
                 properties.shape_type = ShapeType::Picture;
                 properties.picture_index = Some(id);
                 properties.fill = Some(FillStyle::picture(id));
                 if *crop != super::model::Crop::default() {
-                    self.recorder.degraded(Category::Images, location, Reason::NotYetSupported)?;
+                    self.recorder
+                        .degraded(Category::Images, location, Reason::NotYetSupported)?;
                 }
                 linear = false;
             },
             ShapeKind::Shape { text_box } => {
-                linear = self.geometry(shape, *text_box, &mut properties, &mut options, location)?;
+                linear =
+                    self.geometry(shape, *text_box, &mut properties, &mut options, location)?;
             },
             ShapeKind::Connector => {
                 linear = true;
@@ -445,7 +576,7 @@ impl Writer<'_, '_, '_> {
             _ => return Ok(()),
         }
         if !matches!(shape.kind, ShapeKind::Picture { .. }) {
-            properties.fill = Some(self.fill(&shape.fill, linear, location)?);
+            properties.fill = Some(self.fill(&shape.fill, location)?);
             properties.line = Some(self.line(&shape.line, linear));
         } else if let Line::Solid { .. } = shape.line {
             properties.line = Some(self.line(&shape.line, false));
@@ -467,8 +598,14 @@ impl Writer<'_, '_, '_> {
                 Link::Slide(index) => Some(Hyperlink::slide(u32::try_from(index + 1).unwrap_or(1))),
                 Link::NextSlide => Some(Hyperlink::next_slide()),
                 Link::PreviousSlide => Some(Hyperlink::prev_slide()),
-                Link::FirstSlide => Some(Hyperlink { target: HyperlinkTarget::FirstSlide, ..Hyperlink::next_slide() }),
-                Link::LastSlide => Some(Hyperlink { target: HyperlinkTarget::LastSlide, ..Hyperlink::next_slide() }),
+                Link::FirstSlide => Some(Hyperlink {
+                    target: HyperlinkTarget::FirstSlide,
+                    ..Hyperlink::next_slide()
+                }),
+                Link::LastSlide => Some(Hyperlink {
+                    target: HyperlinkTarget::LastSlide,
+                    ..Hyperlink::next_slide()
+                }),
                 Link::EndShow => None,
             };
             match hyperlink {
@@ -476,26 +613,45 @@ impl Writer<'_, '_, '_> {
                     properties.hyperlink_id = Some(self.builder.add_hyperlink(hyperlink));
                     self.recorder.converted(Category::Hyperlinks, 1);
                 },
-                None => self.recorder.dropped(Category::Actions, location, Reason::NotYetSupported)?,
+                None => {
+                    self.recorder
+                        .dropped(Category::Actions, location, Reason::NotYetSupported)?
+                },
             }
         }
         let freeform = properties.freeform_geometry.is_some();
-        match self.builder.add_shape_with(slide, properties.clone(), options.clone()) {
+        match self
+            .builder
+            .add_shape_with(slide, properties.clone(), options.clone())
+        {
             Ok(()) => self.recorder.converted(Category::Shapes, 1),
             Err(_) if freeform => {
                 // Geometry OfficeArt refuses becomes its bounding rectangle.
                 properties.freeform_geometry = None;
                 properties.shape_type = ShapeType::Rectangle;
-                self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
-                self.builder.add_shape_with(slide, properties, options).map_err(write_error)?;
+                self.recorder
+                    .degraded(Category::Shapes, location, Reason::Approximated)?;
+                self.builder
+                    .add_shape_with(slide, properties, options)
+                    .map_err(write_error)?;
             },
-            Err(_) => self.recorder.dropped(Category::Shapes, location, Reason::UnreadableSource)?,
+            Err(_) => {
+                self.recorder
+                    .dropped(Category::Shapes, location, Reason::UnreadableSource)?
+            },
         }
         Ok(())
     }
 
     /// Sets the shape type and geometry; returns whether the shape is a line.
-    fn geometry(&mut self, shape: &Shape, text_box: bool, properties: &mut ShapeProperties, options: &mut ShapeOptions, location: Location) -> Result<bool> {
+    fn geometry(
+        &mut self,
+        shape: &Shape,
+        text_box: bool,
+        properties: &mut ShapeProperties,
+        options: &mut ShapeOptions,
+        location: Location,
+    ) -> Result<bool> {
         match &shape.geometry {
             None if text_box => {
                 properties.shape_type = ShapeType::TextBox;
@@ -509,27 +665,44 @@ impl Writer<'_, '_, '_> {
                 }
                 let spt = preset.nearest_officeart();
                 if preset.officeart().is_none() {
-                    self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
                 }
                 *options = std::mem::take(options).officeart_type(Native::from_raw(spt));
                 if let Some((_, value)) = adjust.first() {
                     if *preset == super::presets::Preset::ROUND_RECT {
-                        properties.adjust_values = vec![i32::try_from(value * 21_600 / 100_000).unwrap_or(3600)];
+                        properties.adjust_values =
+                            vec![i32::try_from(value * 21_600 / 100_000).unwrap_or(3600)];
                     } else {
-                        self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                        self.recorder
+                            .degraded(Category::Shapes, location, Reason::Approximated)?;
                     }
                 }
                 Ok(preset.is_linear())
             },
             Some(Geometry::Custom(paths)) => {
-                let (width, height) = paths.first().map_or((21_600, 21_600), |path| (path.width.max(1), path.height.max(1)));
+                let (width, height) = paths.first().map_or((21_600, 21_600), |path| {
+                    (path.width.max(1), path.height.max(1))
+                });
                 let mut vertices = Vec::new();
                 let mut segments = Vec::new();
                 let mut closed = false;
                 let mut curves = false;
                 for path in paths {
-                    let sx = |x: i64| if path.width > 0 { x * width / path.width } else { x };
-                    let sy = |y: i64| if path.height > 0 { y * height / path.height } else { y };
+                    let sx = |x: i64| {
+                        if path.width > 0 {
+                            x * width / path.width
+                        } else {
+                            x
+                        }
+                    };
+                    let sy = |y: i64| {
+                        if path.height > 0 {
+                            y * height / path.height
+                        } else {
+                            y
+                        }
+                    };
                     for command in &path.commands {
                         match command {
                             PathCommand::MoveTo(x, y) => {
@@ -562,7 +735,12 @@ impl Writer<'_, '_, '_> {
                     (true, true) => ShapePathType::CurvesClosed,
                 };
                 let geometry = FreeformGeometry::new(
-                    GeometryRect { left: 0, top: 0, right: clamp32(width), bottom: clamp32(height) },
+                    GeometryRect {
+                        left: 0,
+                        top: 0,
+                        right: clamp32(width),
+                        bottom: clamp32(height),
+                    },
                     path_type,
                     vertices,
                     segments,
@@ -574,9 +752,8 @@ impl Writer<'_, '_, '_> {
         }
     }
 
-    fn fill(&mut self, fill: &Fill, linear: bool, location: Location) -> Result<FillStyle> {
+    fn fill(&mut self, fill: &Fill, location: Location) -> Result<FillStyle> {
         Ok(match fill {
-            Fill::Inherit if linear || true => FillStyle::none(),
             Fill::None | Fill::Inherit => FillStyle::none(),
             Fill::Solid { color, alpha } => {
                 let style = FillStyle::solid(shape_color(*color));
@@ -587,19 +764,30 @@ impl Writer<'_, '_, '_> {
                 }
             },
             Fill::Gradient { stops, angle } => {
-                let first = stops.first().map_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)), |stop| stop.1);
+                let first = stops
+                    .first()
+                    .map_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)), |stop| stop.1);
                 let last = stops.last().map_or(first, |stop| stop.1);
                 if stops.len() > 2 {
-                    self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
                 }
                 let degrees = (360 - (angle / 60000).rem_euclid(360)).rem_euclid(360);
-                FillStyle::gradient(shape_color(first), shape_color(last), i16::try_from(degrees).unwrap_or(0))
+                FillStyle::gradient(
+                    shape_color(first),
+                    shape_color(last),
+                    i16::try_from(degrees).unwrap_or(0),
+                )
             },
-            Fill::Pattern { foreground, background } => {
+            Fill::Pattern {
+                foreground,
+                background,
+            } => {
                 let mut style = FillStyle::solid(shape_color(*foreground));
                 style.fill_type = FillType::Pattern;
                 style.back_color = Some(shape_color(*background));
-                self.recorder.degraded(Category::Shapes, location, Reason::Approximated)?;
+                self.recorder
+                    .degraded(Category::Shapes, location, Reason::Approximated)?;
                 style
             },
             Fill::Picture(image) => match self.picture(image.0, location)? {
@@ -617,7 +805,13 @@ impl Writer<'_, '_, '_> {
         match line {
             Line::Inherit if linear => LineStyleConfig::default_line(),
             Line::Inherit | Line::None => LineStyleConfig::none(),
-            Line::Solid { color, width, dash, head, tail } => {
+            Line::Solid {
+                color,
+                width,
+                dash,
+                head,
+                tail,
+            } => {
                 let mut config = LineStyleConfig::default_line();
                 config.color = shape_color(*color);
                 if let Some(width) = width {
@@ -637,7 +831,7 @@ impl Writer<'_, '_, '_> {
                     Dash::LongDashDotDot => LineDashStyle::LongDashDotDot,
                 };
                 let arrow = |kind: Arrow| match kind {
-                                    Arrow::Triangle => ArrowStyle::Triangle,
+                    Arrow::Triangle => ArrowStyle::Triangle,
                     Arrow::Stealth => ArrowStyle::Stealth,
                     Arrow::Diamond => ArrowStyle::Diamond,
                     Arrow::Oval => ArrowStyle::Oval,
@@ -672,7 +866,8 @@ impl Writer<'_, '_, '_> {
                 if run.field.is_some() {
                     // The builder writes no field metacharacters; the
                     // field's current text stays.
-                    self.recorder.degraded(Category::Fields, location, Reason::CachedValueOnly)?;
+                    self.recorder
+                        .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
                 }
                 runs.push(self.run(run, &mut lossy));
             }
@@ -684,7 +879,8 @@ impl Writer<'_, '_, '_> {
                 runs.push(empty);
             }
             let props = &paragraph.props;
-            let mut converted = PptParagraph::with_runs(runs).indent_level(u16::from(props.level.min(4)));
+            let mut converted =
+                PptParagraph::with_runs(runs).indent_level(u16::from(props.level.min(4)));
             if let Some(align) = props.align {
                 converted = converted.align(match align {
                     Align::Left => TextAlign::Left,
@@ -696,7 +892,8 @@ impl Writer<'_, '_, '_> {
             }
             if let Some(margin) = props.margin_left {
                 converted = converted.left_margin(emu_to_master(margin));
-                converted = converted.first_line_indent(emu_to_master(margin + props.indent.unwrap_or(0)));
+                converted =
+                    converted.first_line_indent(emu_to_master(margin + props.indent.unwrap_or(0)));
             }
             if let Some(spacing) = props.line_spacing {
                 converted = converted.line_spacing(ppt_spacing(spacing));
@@ -710,18 +907,27 @@ impl Writer<'_, '_, '_> {
             match &props.bullet {
                 Bullet::Inherit => {},
                 Bullet::None => converted = converted.bullet_enabled(false),
-                Bullet::Char { character, font, size, color } => {
+                Bullet::Char {
+                    character,
+                    font,
+                    size,
+                    color,
+                } => {
                     converted = converted.with_bullet(*character);
                     if let Some(font) = font {
                         let index = self.font(font);
                         converted = converted.bullet_font(index).bullet_font_enabled(true);
                     }
                     if let Some(size) = size {
-                        converted = converted.bullet_size(i16::try_from(size / 1000).unwrap_or(100)).bullet_size_enabled(true);
+                        converted = converted
+                            .bullet_size(i16::try_from(size / 1000).unwrap_or(100))
+                            .bullet_size_enabled(true);
                     }
                     if let Some(color) = color {
                         let rgb = color.rgb();
-                        converted = converted.bullet_color_rgb(rgb.r, rgb.g, rgb.b).bullet_color_enabled(true);
+                        converted = converted
+                            .bullet_color_rgb(rgb.r, rgb.g, rgb.b)
+                            .bullet_color_enabled(true);
                     }
                 },
                 Bullet::Number { .. } => {
@@ -734,20 +940,33 @@ impl Writer<'_, '_, '_> {
             paragraphs.push(converted);
         }
         if lossy {
-            self.recorder.degraded(Category::ParagraphFormatting, location, Reason::Approximated)?;
+            self.recorder.degraded(
+                Category::ParagraphFormatting,
+                location,
+                Reason::Approximated,
+            )?;
         }
         if std::mem::take(&mut self.links_dropped) > 0 {
-            self.recorder.dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::Hyperlinks, location, Reason::NotYetSupported)?;
         }
         Ok(paragraphs)
     }
 
     fn run(&mut self, run: &Run, lossy: &mut bool) -> PptTextRun {
-        let text = if run.line_break { "\u{b}".to_owned() } else { run.text.replace(['\r', '\n'], "\u{b}") };
+        let text = if run.line_break {
+            "\u{b}".to_owned()
+        } else {
+            run.text.replace(['\r', '\n'], "\u{b}")
+        };
         let props = &run.props;
         let mut converted = PptTextRun::new(text);
         if let Some(size) = props.size {
-            converted = converted.size(u16::try_from(size.div_ceil(100).max(1)).unwrap_or(4000).min(4000));
+            converted = converted.size(
+                u16::try_from(size.div_ceil(100).max(1))
+                    .unwrap_or(4000)
+                    .min(4000),
+            );
             if size % 100 != 0 {
                 *lossy = true;
             }
@@ -829,7 +1048,12 @@ fn text_layout(body: &TextBody) -> TextLayout {
         }),
         insets: props.insets.map(|[left, top, right, bottom]| {
             let inset = |value: i64| u32::try_from(value.max(0)).unwrap_or(0);
-            TextInsets { left: inset(left), top: inset(top), right: inset(right), bottom: inset(bottom) }
+            TextInsets {
+                left: inset(left),
+                top: inset(top),
+                right: inset(right),
+                bottom: inset(bottom),
+            }
         }),
         wrap: props.wrap,
         fit_shape_to_text: props.autofit.map(|autofit| autofit == Autofit::Shape),

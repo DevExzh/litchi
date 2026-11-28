@@ -62,7 +62,8 @@ impl Element {
                         alternates.push((stack.len(), false, has_fallback));
                         continue;
                     }
-                    if element.prefix == "mc" && (element.name == "Choice" || element.name == "Fallback")
+                    if element.prefix == "mc"
+                        && (element.name == "Choice" || element.name == "Fallback")
                     {
                         if let Some(state) = alternates.last_mut() {
                             let take = if element.name == "Fallback" {
@@ -105,10 +106,7 @@ impl Element {
                     let qualified = name.as_ref();
                     if qualified == b"mc:AlternateContent" {
                         // Pop the transparent marker of a taken branch if any.
-                        while alternates
-                            .last()
-                            .is_some_and(|state| state.0 == usize::MAX)
-                        {
+                        while alternates.last().is_some_and(|state| state.0 == usize::MAX) {
                             alternates.pop();
                         }
                         alternates.pop();
@@ -144,7 +142,9 @@ impl Element {
                 Event::GeneralRef(reference) if skipping == 0 => {
                     if let Some(current) = stack.last_mut() {
                         let name = reference.decode().map_err(|_| TreeError)?;
-                        current.text.push(resolve_reference(&name).ok_or(TreeError)?);
+                        current
+                            .text
+                            .push(resolve_reference(&name).ok_or(TreeError)?);
                     }
                 },
                 Event::DocType(_) => return Err(TreeError),
@@ -259,7 +259,10 @@ fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
         let key = std::str::from_utf8(attribute.key.as_ref())
             .map_err(|_| TreeError)?
             .to_owned();
-        let value = attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0).map_err(|_| TreeError)?.into_owned();
+        let value = attribute
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+            .map_err(|_| TreeError)?
+            .into_owned();
         attributes.push((key, value));
     }
     Ok(Element {

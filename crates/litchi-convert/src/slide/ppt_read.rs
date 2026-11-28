@@ -16,12 +16,11 @@ use litchi_ppt::text_run::{
 use litchi_ppt::{Presentation, Record, RecordType};
 
 use super::model::{
-    Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell,
-    Color, ColorScheme, Comment, Crop, CustomShow, Dash, Deck, Direction, Fill, Geometry,
-    Image, ImageRef, Layout, LayoutRole, Line, Link, ListStyle, Master, Opaque,
-    ParaProps, Paragraph, Path, PathCommand, Placeholder, PlaceholderKind, Run, RunProps,
-    SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table, TextBody, Theme, Transition,
-    TransitionEffect, Xfrm,
+    Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, Color, ColorScheme, Comment, Crop,
+    CustomShow, Dash, Deck, Direction, Fill, Geometry, Image, ImageRef, Layout, LayoutRole, Line,
+    Link, ListStyle, Master, Opaque, ParaProps, Paragraph, Path, PathCommand, Placeholder,
+    PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table,
+    TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
 use super::presets::{self, Preset};
 use crate::error::{Error, Result};
@@ -231,7 +230,7 @@ fn layout_role(geometry: u32) -> LayoutRole {
         0x00 => LayoutRole::Title,
         0x01 => LayoutRole::TitleAndContent,
         0x07 => LayoutRole::TitleOnly,
-        0x08 | 0x09 | 0x0A | 0x0B | 0x0C => LayoutRole::TwoContent,
+        0x08..=0x0C => LayoutRole::TwoContent,
         0x0D => LayoutRole::Blank,
         0x0E => LayoutRole::Comparison,
         0x0F => LayoutRole::TitleAndContent,
@@ -329,8 +328,11 @@ impl Reader<'_, '_, '_> {
         }
 
         if inventory.handout().is_some() {
-            self.recorder
-                .dropped(Category::Handouts, Location::Document, Reason::NotYetSupported)?;
+            self.recorder.dropped(
+                Category::Handouts,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
         }
         let custom_shows = presentation.custom_shows().unwrap_or_default();
         let header_footers = presentation.header_footers().ok();
@@ -338,17 +340,17 @@ impl Reader<'_, '_, '_> {
         let slides = presentation.slides().map_err(read_error)?;
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());
-            let (master, title_master) = match master_ids.iter().position(|id| *id == atom.master_id)
-            {
-                Some(master) => (master, None),
-                None => match title_masters
-                    .iter()
-                    .position(|(id, ..)| *id == atom.master_id)
-                {
-                    Some(title) => (title_masters[title].1, Some(title)),
-                    None => (0, None),
-                },
-            };
+            let (master, title_master) =
+                match master_ids.iter().position(|id| *id == atom.master_id) {
+                    Some(master) => (master, None),
+                    None => match title_masters
+                        .iter()
+                        .position(|(id, ..)| *id == atom.master_id)
+                    {
+                        Some(title) => (title_masters[title].1, Some(title)),
+                        None => (0, None),
+                    },
+                };
             let role = if title_master.is_some() {
                 LayoutRole::Title
             } else {
@@ -450,7 +452,10 @@ impl Reader<'_, '_, '_> {
                 .collect::<Vec<_>>();
             self.recorder
                 .converted(Category::Comments, comments.len() as u64);
-            if slide.animations().is_ok_and(|animations| !animations.is_empty()) {
+            if slide
+                .animations()
+                .is_ok_and(|animations| !animations.is_empty())
+            {
                 self.recorder.dropped(
                     Category::Animations,
                     Location::Slide { slide: index },
@@ -480,8 +485,11 @@ impl Reader<'_, '_, '_> {
         }
         if presentation.has_vba_project() {
             // A .pptx cannot hold a VBA project.
-            self.recorder
-                .dropped(Category::Macros, Location::Document, Reason::NotRepresentable)?;
+            self.recorder.dropped(
+                Category::Macros,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
         }
         if presentation
             .fonts()
@@ -522,8 +530,10 @@ impl Reader<'_, '_, '_> {
                 let value = |collection: &litchi_ppt::TextPropCollection, name: &str| {
                     collection.get_value(name)
                 };
-                let mut para = ParaProps::default();
-                para.align = value(paragraph, "alignment").and_then(alignment_from_raw);
+                let mut para = ParaProps {
+                    align: value(paragraph, "alignment").and_then(alignment_from_raw),
+                    ..ParaProps::default()
+                };
                 let margin = value(paragraph, "text.offset");
                 let bullet_offset = value(paragraph, "bullet.offset");
                 para.margin_left = margin.map(|value| master_to_emu(i64::from(value)));
@@ -576,7 +586,10 @@ impl Reader<'_, '_, '_> {
 
     fn font_name(&self, index: i32) -> Option<String> {
         let index = usize::try_from(index).ok()?;
-        self.fonts.get(index).filter(|name| !name.is_empty()).cloned()
+        self.fonts
+            .get(index)
+            .filter(|name| !name.is_empty())
+            .cloned()
     }
 
     /// A text `ColorIndexStruct`: the high byte selects a scheme entry, or
@@ -601,9 +614,8 @@ impl Reader<'_, '_, '_> {
         let flags = color.flags();
         if flags & 0x08 != 0 {
             let index = (raw & 0xFF) as u8;
-            return (index < 8).then(|| {
-                Color::Scheme(scheme_slot(index), self.scheme[usize::from(index)])
-            });
+            return (index < 8)
+                .then(|| Color::Scheme(scheme_slot(index), self.scheme[usize::from(index)]));
         }
         if flags & 0x10 != 0 {
             // A system color index or a reference to another property.
@@ -754,10 +766,7 @@ impl Reader<'_, '_, '_> {
             .ok()
             .flatten()
             .and_then(|placeholder| placeholder_kind(placeholder.kind))
-            .map(|kind| Placeholder {
-                kind,
-                index: 0,
-            });
+            .map(|kind| Placeholder { kind, index: 0 });
         let click = self.click(shape);
 
         let kind = shape.kind();
@@ -775,7 +784,9 @@ impl Reader<'_, '_, '_> {
                 }
                 let mut children = Vec::new();
                 for (child_index, child) in shape.children().iter().enumerate() {
-                    if let Some(converted) = self.shape(child, host, child_index, outline, depth + 1)? {
+                    if let Some(converted) =
+                        self.shape(child, host, child_index, outline, depth + 1)?
+                    {
                         children.push(converted);
                     }
                 }
@@ -827,8 +838,11 @@ impl Reader<'_, '_, '_> {
                         )
                     },
                     (odraw::FrameKind::Media, image) => {
-                        self.recorder
-                            .degraded(Category::Media, location, Reason::ReplacedByPicture)?;
+                        self.recorder.degraded(
+                            Category::Media,
+                            location,
+                            Reason::ReplacedByPicture,
+                        )?;
                         Shape::new(
                             shape.id(),
                             ShapeKind::Opaque {
@@ -865,8 +879,10 @@ impl Reader<'_, '_, '_> {
             converted.text = self.text(shape, outline, location)?;
             // The `*` a slide-number placeholder holds is the slide-number
             // field ([MS-PPT] 2.13.27 SlideNumberMCAtom).
-            if matches!(placeholder.map(|p| p.kind), Some(PlaceholderKind::SlideNumber))
-                && let Some(text) = &mut converted.text
+            if matches!(
+                placeholder.map(|p| p.kind),
+                Some(PlaceholderKind::SlideNumber)
+            ) && let Some(text) = &mut converted.text
             {
                 for run in text.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
                     if run.text == "*" {
@@ -898,7 +914,8 @@ impl Reader<'_, '_, '_> {
             .iter()
             .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;
         let hyperlinks = self.hyperlinks.as_ref()?;
-        let click = litchi_ppt::hyperlink::Click::resolve(interaction, hyperlinks, &self.slide_ids)?;
+        let click =
+            litchi_ppt::hyperlink::Click::resolve(interaction, hyperlinks, &self.slide_ids)?;
         let link = match click.target {
             litchi_ppt::hyperlink::Target::Url(url) => Link::Url(url),
             litchi_ppt::hyperlink::Target::Slide(position) => Link::Slide(position.get()),
@@ -921,7 +938,10 @@ impl Reader<'_, '_, '_> {
             return Ok(*known);
         }
         let file = self.presentation.image_at(blip).ok().flatten();
-        let bytes = file.as_ref().and_then(|file| file.data().ok()).map(<[u8]>::to_vec);
+        let bytes = file
+            .as_ref()
+            .and_then(|file| file.data().ok())
+            .map(<[u8]>::to_vec);
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
                 let mut kind = crate::shared::image::sniff(&bytes);
@@ -1029,7 +1049,9 @@ impl Reader<'_, '_, '_> {
                             });
                         }
                     },
-                    Instruction::Escape(_) | Instruction::ClientEscape(_) | Instruction::Unknown(_) => {
+                    Instruction::Escape(_)
+                    | Instruction::ClientEscape(_)
+                    | Instruction::Unknown(_) => {
                         lossy = true;
                     },
                 }
@@ -1097,11 +1119,9 @@ impl Reader<'_, '_, '_> {
             .get_color(Id::FillColor)
             .and_then(|color| self.office_color(color))
             .unwrap_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)));
-        let alpha = props
-            .get_int(Id::FillOpacity)
-            .map_or(100_000, |opacity| {
-                (i64::from(opacity) * 100_000 / 65_536).clamp(0, 100_000) as u32
-            });
+        let alpha = props.get_int(Id::FillOpacity).map_or(100_000, |opacity| {
+            (i64::from(opacity) * 100_000 / 65_536).clamp(0, 100_000) as u32
+        });
         let fill_type = props.get_int(Id::FillType).unwrap_or(0);
         Ok(match fill_type {
             1 => Fill::Pattern {
@@ -1139,7 +1159,8 @@ impl Reader<'_, '_, '_> {
                     for stop in shade.iter() {
                         if let Some(color) = self.office_color(stop.color()) {
                             let position = (i64::from(stop.position().raw()) * 100_000 / 65_536)
-                                .clamp(0, 100_000) as u32;
+                                .clamp(0, 100_000)
+                                as u32;
                             stops.push((position, color));
                         }
                     }
@@ -1292,7 +1313,9 @@ impl Reader<'_, '_, '_> {
         let paragraph_at = |position: usize| {
             paragraph_runs
                 .iter()
-                .find(|run| position >= run.start_index && position < run.start_index + run.length.max(1))
+                .find(|run| {
+                    position >= run.start_index && position < run.start_index + run.length.max(1)
+                })
                 .map(|run| &run.formatting)
         };
         let link_at = |position: usize| {
@@ -1314,9 +1337,11 @@ impl Reader<'_, '_, '_> {
                     end_props: None,
                 };
                 let mut current: Option<(RunProps, String)> = None;
-                for position in start..index {
-                    let character = characters[position];
-                    let mut props = run_at(position).map(|f| self.run_props(f)).unwrap_or_default();
+                for (position, &character) in characters.iter().enumerate().take(index).skip(start)
+                {
+                    let mut props = run_at(position)
+                        .map(|f| self.run_props(f))
+                        .unwrap_or_default();
                     props.link = link_at(position);
                     if character == '\u{b}' {
                         if let Some((props, text)) = current.take() {
@@ -1331,7 +1356,9 @@ impl Reader<'_, '_, '_> {
                         continue;
                     }
                     match &mut current {
-                        Some((current_props, text)) if *current_props == props => text.push(character),
+                        Some((current_props, text)) if *current_props == props => {
+                            text.push(character)
+                        },
                         _ => {
                             if let Some((props, text)) = current.take() {
                                 paragraph.runs.push(text_run(text, props));
@@ -1510,8 +1537,14 @@ impl Reader<'_, '_, '_> {
         if cells.is_empty() {
             return Ok(None);
         }
-        let mut xs: Vec<i64> = cells.iter().flat_map(|cell| [cell.left, cell.right]).collect();
-        let mut ys: Vec<i64> = cells.iter().flat_map(|cell| [cell.top, cell.bottom]).collect();
+        let mut xs: Vec<i64> = cells
+            .iter()
+            .flat_map(|cell| [cell.left, cell.right])
+            .collect();
+        let mut ys: Vec<i64> = cells
+            .iter()
+            .flat_map(|cell| [cell.top, cell.bottom])
+            .collect();
         xs.sort_unstable();
         xs.dedup();
         ys.sort_unstable();
@@ -1529,7 +1562,10 @@ impl Reader<'_, '_, '_> {
             ) else {
                 continue;
             };
-            let end_column = xs.iter().position(|x| *x == cell.right).unwrap_or(column + 1);
+            let end_column = xs
+                .iter()
+                .position(|x| *x == cell.right)
+                .unwrap_or(column + 1);
             let end_row = ys.iter().position(|y| *y == cell.bottom).unwrap_or(row + 1);
             let span_columns = end_column.saturating_sub(column).max(1);
             let span_rows = end_row.saturating_sub(row).max(1);
@@ -1537,7 +1573,12 @@ impl Reader<'_, '_, '_> {
                 continue;
             }
             for (r, row_cells) in grid.iter_mut().enumerate().skip(row).take(span_rows) {
-                for (c, slot) in row_cells.iter_mut().enumerate().skip(column).take(span_columns) {
+                for (c, slot) in row_cells
+                    .iter_mut()
+                    .enumerate()
+                    .skip(column)
+                    .take(span_columns)
+                {
                     if r == row && c == column {
                         continue;
                     }
@@ -1566,7 +1607,10 @@ impl Reader<'_, '_, '_> {
         // its right and the right border of those to its left; likewise for
         // horizontal lines.
         let mut table = Table {
-            columns: xs.windows(2).map(|pair| master_to_emu(pair[1] - pair[0])).collect(),
+            columns: xs
+                .windows(2)
+                .map(|pair| master_to_emu(pair[1] - pair[0]))
+                .collect(),
             rows: Vec::with_capacity(rows),
         };
         for (row, cells) in grid.into_iter().enumerate() {
@@ -1660,7 +1704,10 @@ impl Reader<'_, '_, '_> {
                 TransitionEffect::Fade
             },
         };
-        if matches!(info.transition_type, TransitionType::Comb | TransitionType::Box) {
+        if matches!(
+            info.transition_type,
+            TransitionType::Comb | TransitionType::Box
+        ) {
             exact = false;
         }
         if exact {
@@ -1672,7 +1719,10 @@ impl Reader<'_, '_, '_> {
                 Reason::Approximated,
             )?;
         }
-        let automatic = matches!(info.advance_mode, AdvanceMode::Automatic | AdvanceMode::Both);
+        let automatic = matches!(
+            info.advance_mode,
+            AdvanceMode::Automatic | AdvanceMode::Both
+        );
         let after_ms = if automatic {
             info.advance_time_ms
                 .or_else(|| timing.map(|timing| timing.advance_time_ms))
@@ -1694,7 +1744,10 @@ impl Reader<'_, '_, '_> {
 }
 
 /// Text hyperlinks of a shape, as character ranges.
-fn text_links(reader: &mut Reader<'_, '_, '_>, shape: &odraw::Shape<'_>) -> Vec<(usize, usize, Link)> {
+fn text_links(
+    reader: &mut Reader<'_, '_, '_>,
+    shape: &odraw::Shape<'_>,
+) -> Vec<(usize, usize, Link)> {
     let Ok(interactions) = shape.text_interactions() else {
         return Vec::new();
     };
@@ -1703,9 +1756,11 @@ fn text_links(reader: &mut Reader<'_, '_, '_>, shape: &odraw::Shape<'_>) -> Vec<
     };
     let mut links = Vec::new();
     for interaction in interactions {
-        let Some(click) =
-            litchi_ppt::hyperlink::Click::resolve(&interaction.interaction, hyperlinks, &reader.slide_ids)
-        else {
+        let Some(click) = litchi_ppt::hyperlink::Click::resolve(
+            &interaction.interaction,
+            hyperlinks,
+            &reader.slide_ids,
+        ) else {
             continue;
         };
         let link = match click.target {
@@ -1782,7 +1837,9 @@ fn spacing(value: i32) -> Option<Spacing> {
         Some(Spacing::Percent(value.unsigned_abs().min(13_200) * 1000))
     } else {
         // Master units (eighths of a point) as hundredths of a point.
-        Some(Spacing::Points(value.unsigned_abs().saturating_mul(100) / 8))
+        Some(Spacing::Points(
+            value.unsigned_abs().saturating_mul(100) / 8,
+        ))
     }
 }
 

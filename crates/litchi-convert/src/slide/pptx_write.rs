@@ -17,8 +17,7 @@ use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color, Dash,
     Deck, Direction, Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master,
     Numbering, ParaProps, Paragraph, PathCommand, PlaceholderKind, Run, RunProps, SchemeSlot,
-    Shape, ShapeKind, Spacing, Speed, Table, TextBody, Theme, Transition,
-    TransitionEffect, Xfrm,
+    Shape, ShapeKind, Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
 use super::xml::escape;
 use crate::error::{Error, Result};
@@ -58,9 +57,15 @@ impl PartDraft {
     }
 
     /// Adds a relationship and returns its id.
-    fn relate(&mut self, reltype: &'static str, target: impl Into<String>, external: bool) -> String {
+    fn relate(
+        &mut self,
+        reltype: &'static str,
+        target: impl Into<String>,
+        external: bool,
+    ) -> String {
         let id = format!("rId{}", self.rels.len() + 1);
-        self.rels.push((id.clone(), reltype, target.into(), external));
+        self.rels
+            .push((id.clone(), reltype, target.into(), external));
         id
     }
 }
@@ -86,8 +91,12 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
             .map_err(|error| write_error(error.to_string()))?;
     }
     for (name, content_type, bytes) in std::mem::take(&mut writer.media_parts) {
-        opc.try_add_part(Box::new(BlobPart::new(uri(&name)?, content_type.to_owned(), bytes)))
-            .map_err(|error| write_error(error.to_string()))?;
+        opc.try_add_part(Box::new(BlobPart::new(
+            uri(&name)?,
+            content_type.to_owned(),
+            bytes,
+        )))
+        .map_err(|error| write_error(error.to_string()))?;
     }
     opc.rels_mut().add_relationship(
         rt::OFFICE_DOCUMENT.to_owned(),
@@ -121,22 +130,26 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         description: metadata.description.clone(),
         last_modified_by: metadata.last_modified_by.clone(),
         revision: metadata.revision.clone(),
-        created: metadata.created.clone(),
-        modified: metadata.modified.clone(),
+        created: metadata.created,
+        modified: metadata.modified,
         category: metadata.category.clone(),
         ..litchi_core::Metadata::default()
     };
     match apply(core) {
         Some(done) => {
-            writer
-                .recorder
-                .degraded(Category::Metadata, Location::Document, Reason::NotRepresentable)?;
+            writer.recorder.degraded(
+                Category::Metadata,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
             Ok(done)
         },
         None => {
-            writer
-                .recorder
-                .dropped(Category::Metadata, Location::Document, Reason::NotRepresentable)?;
+            writer.recorder.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
             Ok(package)
         },
     }
@@ -195,8 +208,16 @@ impl Writer<'_, '_, '_> {
                 let name = format!("/ppt/slideLayouts/slideLayout{layout_number}.xml");
                 layout_number += 1;
                 let mut part = PartDraft::new(name.clone(), ct::PML_SLIDE_LAYOUT);
-                part.relate(rt::SLIDE_MASTER, format!("../slideMasters/slideMaster{number}.xml"), false);
-                let tree = self.tree(&layout.shapes, &mut part, Location::Layout { index: names.len() })?;
+                part.relate(
+                    rt::SLIDE_MASTER,
+                    format!("../slideMasters/slideMaster{number}.xml"),
+                    false,
+                );
+                let tree = self.tree(
+                    &layout.shapes,
+                    &mut part,
+                    Location::Layout { index: names.len() },
+                )?;
                 let background = self.background(layout.background.as_ref(), &mut part)?;
                 part.body = format!(
                     "{DECL}<p:sldLayout {NS} type=\"{}\" preserve=\"1\"><p:cSld name=\"{}\">{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
@@ -205,8 +226,15 @@ impl Writer<'_, '_, '_> {
                     group_header(),
                 )
                 .into_bytes();
-                let id = master_part.relate(rt::SLIDE_LAYOUT, format!("../slideLayouts/{}", file_name(&name)), false);
-                let _ = write!(layout_ids, "<p:sldLayoutId id=\"{next_id}\" r:id=\"{id}\"/>");
+                let id = master_part.relate(
+                    rt::SLIDE_LAYOUT,
+                    format!("../slideLayouts/{}", file_name(&name)),
+                    false,
+                );
+                let _ = write!(
+                    layout_ids,
+                    "<p:sldLayoutId id=\"{next_id}\" r:id=\"{id}\"/>"
+                );
                 next_id += 1;
                 names.push(name);
                 parts.push(part);
@@ -215,7 +243,8 @@ impl Writer<'_, '_, '_> {
             let tree = self.tree(&master.shapes, &mut master_part, Location::Master { index })?;
             let background = match self.background(master.background.as_ref(), &mut master_part)? {
                 text if text.is_empty() => {
-                    "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>".to_owned()
+                    "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>"
+                        .to_owned()
                 },
                 text => text,
             };
@@ -227,8 +256,15 @@ impl Writer<'_, '_, '_> {
                 list_style("p:otherStyle", &master.other_style, &OTHER_SIZES),
             )
             .into_bytes();
-            let id = presentation.relate(rt::SLIDE_MASTER, format!("slideMasters/slideMaster{number}.xml"), false);
-            let _ = write!(master_ids, "<p:sldMasterId id=\"{master_id}\" r:id=\"{id}\"/>");
+            let id = presentation.relate(
+                rt::SLIDE_MASTER,
+                format!("slideMasters/slideMaster{number}.xml"),
+                false,
+            );
+            let _ = write!(
+                master_ids,
+                "<p:sldMasterId id=\"{master_id}\" r:id=\"{id}\"/>"
+            );
             parts.push(master_part);
             layout_parts.push(names);
         }
@@ -237,11 +273,17 @@ impl Writer<'_, '_, '_> {
         let has_notes = deck.slides.iter().any(|slide| slide.notes.is_some());
         let notes_master_ref = if has_notes {
             let theme_number = masters.len() + 1;
-            let mut theme = PartDraft::new(format!("/ppt/theme/theme{theme_number}.xml"), ct::OFC_THEME);
+            let mut theme =
+                PartDraft::new(format!("/ppt/theme/theme{theme_number}.xml"), ct::OFC_THEME);
             theme.body = theme_xml(&deck.theme).into_bytes();
             parts.push(theme);
-            let mut notes_master = PartDraft::new("/ppt/notesMasters/notesMaster1.xml", ct::PML_NOTES_MASTER);
-            notes_master.relate(rt::THEME, format!("../theme/theme{theme_number}.xml"), false);
+            let mut notes_master =
+                PartDraft::new("/ppt/notesMasters/notesMaster1.xml", ct::PML_NOTES_MASTER);
+            notes_master.relate(
+                rt::THEME,
+                format!("../theme/theme{theme_number}.xml"),
+                false,
+            );
             notes_master.body = format!(
                 "{DECL}<p:notesMaster {NS}><p:cSld><p:spTree>{}{}</p:spTree></p:cSld>{CLR_MAP}</p:notesMaster>",
                 group_header(),
@@ -277,7 +319,14 @@ impl Writer<'_, '_, '_> {
                 .layout
                 .unwrap_or(0)
                 .min(layout_parts[master].len().saturating_sub(1));
-            part.relate(rt::SLIDE_LAYOUT, format!("../slideLayouts/{}", file_name(&layout_parts[master][layout])), false);
+            part.relate(
+                rt::SLIDE_LAYOUT,
+                format!(
+                    "../slideLayouts/{}",
+                    file_name(&layout_parts[master][layout])
+                ),
+                false,
+            );
             let tree = self.tree(&slide.shapes, &mut part, Location::Slide { slide: index })?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
             let transition = slide.transition.map(transition_xml).unwrap_or_default();
@@ -294,15 +343,24 @@ impl Writer<'_, '_, '_> {
                 )
                 .into_bytes();
                 parts.push(notes_part);
-                part.relate(rt::NOTES_SLIDE, format!("../notesSlides/notesSlide{number}.xml"), false);
+                part.relate(
+                    rt::NOTES_SLIDE,
+                    format!("../notesSlides/notesSlide{number}.xml"),
+                    false,
+                );
             }
             if !slide.comments.is_empty() {
                 let mut comments = String::new();
                 for (ordinal, comment) in slide.comments.iter().enumerate() {
-                    let author = authors.iter().position(|(name, _)| *name == comment.author).unwrap_or(0);
+                    let author = authors
+                        .iter()
+                        .position(|(name, _)| *name == comment.author)
+                        .unwrap_or(0);
                     let date = comment.date.map_or_else(
                         || "2000-01-01T00:00:00.000".to_owned(),
-                        |(y, mo, d, h, mi, s)| format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.000"),
+                        |(y, mo, d, h, mi, s)| {
+                            format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.000")
+                        },
                     );
                     let _ = write!(
                         comments,
@@ -313,10 +371,18 @@ impl Writer<'_, '_, '_> {
                         escape(&comment.text)
                     );
                 }
-                let mut comment_part = PartDraft::new(format!("/ppt/comments/comment{number}.xml"), ct::PML_COMMENTS);
-                comment_part.body = format!("{DECL}<p:cmLst {NS}>{comments}</p:cmLst>").into_bytes();
+                let mut comment_part = PartDraft::new(
+                    format!("/ppt/comments/comment{number}.xml"),
+                    ct::PML_COMMENTS,
+                );
+                comment_part.body =
+                    format!("{DECL}<p:cmLst {NS}>{comments}</p:cmLst>").into_bytes();
                 parts.push(comment_part);
-                part.relate(rt::COMMENTS, format!("../comments/comment{number}.xml"), false);
+                part.relate(
+                    rt::COMMENTS,
+                    format!("../comments/comment{number}.xml"),
+                    false,
+                );
             }
             part.body = format!(
                 "{DECL}<p:sld {NS}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>",
@@ -365,9 +431,28 @@ impl Writer<'_, '_, '_> {
         }
 
         for (name, content_type, body, reltype) in [
-            ("/ppt/presProps.xml", ct::PML_PRES_PROPS, format!("{DECL}<p:presentationPr {NS}/>"), rt::PRES_PROPS),
-            ("/ppt/viewProps.xml", ct::PML_VIEW_PROPS, format!("{DECL}<p:viewPr {NS}><p:normalViewPr/><p:gridSpacing cx=\"76200\" cy=\"76200\"/></p:viewPr>"), rt::VIEW_PROPS),
-            ("/ppt/tableStyles.xml", ct::PML_TABLE_STYLES, format!("{DECL}<a:tblStyleLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" def=\"{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}\"/>"), rt::TABLE_STYLES),
+            (
+                "/ppt/presProps.xml",
+                ct::PML_PRES_PROPS,
+                format!("{DECL}<p:presentationPr {NS}/>"),
+                rt::PRES_PROPS,
+            ),
+            (
+                "/ppt/viewProps.xml",
+                ct::PML_VIEW_PROPS,
+                format!(
+                    "{DECL}<p:viewPr {NS}><p:normalViewPr/><p:gridSpacing cx=\"76200\" cy=\"76200\"/></p:viewPr>"
+                ),
+                rt::VIEW_PROPS,
+            ),
+            (
+                "/ppt/tableStyles.xml",
+                ct::PML_TABLE_STYLES,
+                format!(
+                    "{DECL}<a:tblStyleLst xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" def=\"{{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}}\"/>"
+                ),
+                rt::TABLE_STYLES,
+            ),
         ] {
             let mut part = PartDraft::new(name, content_type);
             part.body = body.into_bytes();
@@ -386,12 +471,20 @@ impl Writer<'_, '_, '_> {
         )
         .into_bytes();
         parts.insert(0, presentation);
-        if deck.width < 914_400 || deck.height < 914_400 || deck.width > 51_206_400 || deck.height > 51_206_400 {
-            self.recorder.degraded(Category::SlideSize, Location::Document, Reason::ExceedsTargetLimit {
-                limit: crate::report::TargetLimit::NumericRange,
-                value: u64::try_from(deck.width.max(deck.height)).unwrap_or(0),
-                maximum: 51_206_400,
-            })?;
+        if deck.width < 914_400
+            || deck.height < 914_400
+            || deck.width > 51_206_400
+            || deck.height > 51_206_400
+        {
+            self.recorder.degraded(
+                Category::SlideSize,
+                Location::Document,
+                Reason::ExceedsTargetLimit {
+                    limit: crate::report::TargetLimit::NumericRange,
+                    value: u64::try_from(deck.width.max(deck.height)).unwrap_or(0),
+                    maximum: 51_206_400,
+                },
+            )?;
         }
         Ok(parts)
     }
@@ -407,7 +500,12 @@ impl Writer<'_, '_, '_> {
         Ok(format!("<p:bg><p:bgPr>{xml}<a:effectLst/></p:bgPr></p:bg>"))
     }
 
-    fn tree(&mut self, shapes: &[Shape], part: &mut PartDraft, location: Location) -> Result<String> {
+    fn tree(
+        &mut self,
+        shapes: &[Shape],
+        part: &mut PartDraft,
+        location: Location,
+    ) -> Result<String> {
         let mut xml = String::new();
         let mut ids = IdAllocator::default();
         for shape in shapes {
@@ -423,7 +521,8 @@ impl Writer<'_, '_, '_> {
         let Some(Image { bytes, kind }) = self.deck.images.get(image) else {
             return Ok(None);
         };
-        let prepared = crate::shared::image::prepare(bytes, *kind, FileFormat::Pptx, location, self.recorder)?;
+        let prepared =
+            crate::shared::image::prepare(bytes, *kind, FileFormat::Pptx, location, self.recorder)?;
         let name = prepared.map(|picture| {
             let (extension, content_type) = match picture.kind {
                 ImageKind::Png => ("png", ct::PNG),
@@ -438,14 +537,20 @@ impl Writer<'_, '_, '_> {
             };
             let name = format!("/ppt/media/image{}.{extension}", self.next_media);
             self.next_media += 1;
-            self.media_parts.push((name.clone(), content_type, picture.bytes.into_owned()));
+            self.media_parts
+                .push((name.clone(), content_type, picture.bytes.into_owned()));
             name
         });
         self.media.insert(image, name.clone());
         Ok(name)
     }
 
-    fn image_rel(&mut self, image: usize, part: &mut PartDraft, location: Location) -> Result<Option<String>> {
+    fn image_rel(
+        &mut self,
+        image: usize,
+        part: &mut PartDraft,
+        location: Location,
+    ) -> Result<Option<String>> {
         Ok(self
             .media(image, location)?
             .map(|name| part.relate(rt::IMAGE, format!("../media/{}", file_name(&name)), false)))
@@ -469,7 +574,11 @@ impl Writer<'_, '_, '_> {
         let c_nv_pr = format!(
             "<p:cNvPr id=\"{id}\" name=\"{}\"{}{}>{click}</p:cNvPr>",
             escape(&name),
-            shape.description.as_deref().map(|text| format!(" descr=\"{}\"", escape(text))).unwrap_or_default(),
+            shape
+                .description
+                .as_deref()
+                .map(|text| format!(" descr=\"{}\"", escape(text)))
+                .unwrap_or_default(),
             if shape.hidden { " hidden=\"1\"" } else { "" }
         );
         let placeholder = shape.placeholder.map(placeholder_xml).unwrap_or_default();
@@ -490,11 +599,15 @@ impl Writer<'_, '_, '_> {
             },
             ShapeKind::Connector => {
                 let sp_pr = self.sp_pr(shape, part)?;
-                let _ = write!(xml, "<p:cxnSp><p:nvCxnSpPr>{c_nv_pr}<p:cNvCxnSpPr/>{nv_pr}</p:nvCxnSpPr>{sp_pr}</p:cxnSp>");
+                let _ = write!(
+                    xml,
+                    "<p:cxnSp><p:nvCxnSpPr>{c_nv_pr}<p:cNvCxnSpPr/>{nv_pr}</p:nvCxnSpPr>{sp_pr}</p:cxnSp>"
+                );
                 if let Some(body) = &shape.text
                     && !body.is_empty()
                 {
-                    self.recorder.dropped(Category::Text, location, Reason::NotRepresentable)?;
+                    self.recorder
+                        .dropped(Category::Text, location, Reason::NotRepresentable)?;
                 }
             },
             ShapeKind::Picture { image, crop } => {
@@ -504,11 +617,17 @@ impl Writer<'_, '_, '_> {
                 let src = if *crop == super::model::Crop::default() {
                     String::new()
                 } else {
-                    format!("<a:srcRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/>", crop.left, crop.top, crop.right, crop.bottom)
+                    format!(
+                        "<a:srcRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/>",
+                        crop.left, crop.top, crop.right, crop.bottom
+                    )
                 };
                 let mut pic = shape.clone();
                 if pic.geometry.is_none() {
-                    pic.geometry = Some(Geometry::Preset { preset: super::presets::Preset::RECT, adjust: Vec::new() });
+                    pic.geometry = Some(Geometry::Preset {
+                        preset: super::presets::Preset::RECT,
+                        adjust: Vec::new(),
+                    });
                 }
                 let sp_pr = self.sp_pr(&pic, part)?;
                 let _ = write!(
@@ -525,7 +644,15 @@ impl Writer<'_, '_, '_> {
                 let _ = write!(
                     xml,
                     "<p:grpSp><p:nvGrpSpPr>{c_nv_pr}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/><a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>",
-                    xfrm_attributes(&xfrm), xfrm.x, xfrm.y, xfrm.cx.max(0), xfrm.cy.max(0), child.0, child.1, child.2.max(0), child.3.max(0)
+                    xfrm_attributes(&xfrm),
+                    xfrm.x,
+                    xfrm.y,
+                    xfrm.cx.max(0),
+                    xfrm.cy.max(0),
+                    child.0,
+                    child.1,
+                    child.2.max(0),
+                    child.3.max(0)
                 );
             },
             ShapeKind::Table(table) => {
@@ -534,7 +661,10 @@ impl Writer<'_, '_, '_> {
                 let _ = write!(
                     xml,
                     "<p:graphicFrame><p:nvGraphicFramePr>{c_nv_pr}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>{nv_pr}</p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">{body}</a:graphicData></a:graphic></p:graphicFrame>",
-                    xfrm.x, xfrm.y, xfrm.cx.max(0), xfrm.cy.max(0)
+                    xfrm.x,
+                    xfrm.y,
+                    xfrm.cx.max(0),
+                    xfrm.cy.max(0)
                 );
                 self.recorder.converted(Category::Tables, 1);
             },
@@ -543,11 +673,16 @@ impl Writer<'_, '_, '_> {
                 match fallback {
                     Some(image) => {
                         let mut picture = shape.clone();
-                        picture.kind = ShapeKind::Picture { image: *image, crop: super::model::Crop::default() };
+                        picture.kind = ShapeKind::Picture {
+                            image: *image,
+                            crop: super::model::Crop::default(),
+                        };
                         picture.placeholder = None;
                         self.shape(&picture, part, location, ids, xml)?;
                     },
-                    None => self.recorder.dropped(category, location, Reason::NotYetSupported)?,
+                    None => self
+                        .recorder
+                        .dropped(category, location, Reason::NotYetSupported)?,
                 }
             },
         }
@@ -560,14 +695,22 @@ impl Writer<'_, '_, '_> {
             let _ = write!(
                 xml,
                 "<a:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm>",
-                xfrm_attributes(xfrm), xfrm.x, xfrm.y, xfrm.cx.max(0), xfrm.cy.max(0)
+                xfrm_attributes(xfrm),
+                xfrm.x,
+                xfrm.y,
+                xfrm.cx.max(0),
+                xfrm.cy.max(0)
             );
         }
         match &shape.geometry {
             Some(Geometry::Preset { preset, adjust }) => {
                 let _ = write!(xml, "<a:prstGeom prst=\"{}\"><a:avLst>", preset.token());
                 for (name, value) in adjust {
-                    let _ = write!(xml, "<a:gd name=\"{}\" fmla=\"val {value}\"/>", escape(name));
+                    let _ = write!(
+                        xml,
+                        "<a:gd name=\"{}\" fmla=\"val {value}\"/>",
+                        escape(name)
+                    );
                 }
                 xml.push_str("</a:avLst></a:prstGeom>");
             },
@@ -585,7 +728,8 @@ impl Writer<'_, '_, '_> {
                     for command in &path.commands {
                         match command {
                             PathCommand::MoveTo(x, y) => {
-                                let _ = write!(xml, "<a:moveTo><a:pt x=\"{x}\" y=\"{y}\"/></a:moveTo>");
+                                let _ =
+                                    write!(xml, "<a:moveTo><a:pt x=\"{x}\" y=\"{y}\"/></a:moveTo>");
                             },
                             PathCommand::LineTo(x, y) => {
                                 let _ = write!(xml, "<a:lnTo><a:pt x=\"{x}\" y=\"{y}\"/></a:lnTo>");
@@ -616,23 +760,40 @@ impl Writer<'_, '_, '_> {
         Ok(match fill {
             Fill::Inherit => String::new(),
             Fill::None => "<a:noFill/>".to_owned(),
-            Fill::Solid { color, alpha } => format!("<a:solidFill>{}</a:solidFill>", color_xml(*color, *alpha)),
+            Fill::Solid { color, alpha } => {
+                format!("<a:solidFill>{}</a:solidFill>", color_xml(*color, *alpha))
+            },
             Fill::Gradient { stops, angle } => {
                 let mut xml = String::from("<a:gradFill rotWithShape=\"1\"><a:gsLst>");
                 for (position, color) in stops {
-                    let _ = write!(xml, "<a:gs pos=\"{position}\">{}</a:gs>", color_xml(*color, 100_000));
+                    let _ = write!(
+                        xml,
+                        "<a:gs pos=\"{position}\">{}</a:gs>",
+                        color_xml(*color, 100_000)
+                    );
                 }
-                let _ = write!(xml, "</a:gsLst><a:lin ang=\"{}\" scaled=\"0\"/></a:gradFill>", angle.rem_euclid(21_600_000));
+                let _ = write!(
+                    xml,
+                    "</a:gsLst><a:lin ang=\"{}\" scaled=\"0\"/></a:gradFill>",
+                    angle.rem_euclid(21_600_000)
+                );
                 xml
             },
-            Fill::Pattern { foreground, background } => format!(
+            Fill::Pattern {
+                foreground,
+                background,
+            } => format!(
                 "<a:pattFill prst=\"pct50\"><a:fgClr>{}</a:fgClr><a:bgClr>{}</a:bgClr></a:pattFill>",
                 color_xml(*foreground, 100_000),
                 color_xml(*background, 100_000)
             ),
-            Fill::Picture(image) => match self.image_rel(image.0, part, Location::Image { index: image.0 })? {
-                Some(rel) => format!("<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"{rel}\"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"),
-                None => "<a:noFill/>".to_owned(),
+            Fill::Picture(image) => {
+                match self.image_rel(image.0, part, Location::Image { index: image.0 })? {
+                    Some(rel) => format!(
+                        "<a:blipFill dpi=\"0\" rotWithShape=\"1\"><a:blip r:embed=\"{rel}\"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"
+                    ),
+                    None => "<a:noFill/>".to_owned(),
+                }
             },
         })
     }
@@ -647,7 +808,11 @@ impl Writer<'_, '_, '_> {
         for (height, cells) in &table.rows {
             let _ = write!(xml, "<a:tr h=\"{}\">", height.max(&0));
             for column in 0..columns {
-                let default = Cell { grid_span: 1, row_span: 1, ..Cell::default() };
+                let default = Cell {
+                    grid_span: 1,
+                    row_span: 1,
+                    ..Cell::default()
+                };
                 let cell = cells.get(column).unwrap_or(&default);
                 let mut attributes = String::new();
                 if cell.grid_span > 1 {
@@ -670,13 +835,17 @@ impl Writer<'_, '_, '_> {
                 let mut properties = String::new();
                 for (index, border) in cell.borders.iter().enumerate() {
                     if let Some(line) = border {
-                        properties.push_str(&line_xml(line, ["a:lnL", "a:lnT", "a:lnR", "a:lnB"][index]));
+                        properties
+                            .push_str(&line_xml(line, ["a:lnL", "a:lnT", "a:lnR", "a:lnB"][index]));
                     }
                 }
                 if let Some(fill) = &cell.fill {
                     properties.push_str(&self.fill(fill, part)?);
                 }
-                let _ = write!(xml, "<a:tc{attributes}>{body}<a:tcPr>{properties}</a:tcPr></a:tc>");
+                let _ = write!(
+                    xml,
+                    "<a:tc{attributes}>{body}<a:tcPr>{properties}</a:tcPr></a:tc>"
+                );
             }
             xml.push_str("</a:tr>");
         }
@@ -684,7 +853,12 @@ impl Writer<'_, '_, '_> {
         Ok(xml)
     }
 
-    fn text_body(&mut self, body: &TextBody, part: &mut PartDraft, element: &str) -> Result<String> {
+    fn text_body(
+        &mut self,
+        body: &TextBody,
+        part: &mut PartDraft,
+        element: &str,
+    ) -> Result<String> {
         let mut xml = format!("<{element}>{}<a:lstStyle/>", body_pr(&body.props));
         if body.paragraphs.is_empty() {
             xml.push_str("<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
@@ -748,12 +922,16 @@ fn file_name(part: &str) -> &str {
 }
 
 fn empty_body() -> String {
-    "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\"/></a:p></p:txBody>".to_owned()
+    "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\"/></a:p></p:txBody>"
+        .to_owned()
 }
 
 fn notes_placeholder(id: u32, body: Option<&str>, xfrm: &Xfrm) -> String {
     let sp_pr = if xfrm.cx > 0 {
-        format!("<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>", xfrm.x, xfrm.y, xfrm.cx, xfrm.cy)
+        format!(
+            "<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>",
+            xfrm.x, xfrm.y, xfrm.cx, xfrm.cy
+        )
     } else {
         "<p:spPr/>".to_owned()
     };
@@ -817,7 +995,9 @@ fn placeholder_xml(placeholder: super::model::Placeholder) -> String {
         PlaceholderKind::VerticalObject => (None, true),
     };
     let index = match placeholder.kind {
-        PlaceholderKind::Title | PlaceholderKind::CenterTitle | PlaceholderKind::VerticalTitle => None,
+        PlaceholderKind::Title | PlaceholderKind::CenterTitle | PlaceholderKind::VerticalTitle => {
+            None
+        },
         PlaceholderKind::Date => Some(10),
         PlaceholderKind::Footer => Some(11),
         PlaceholderKind::SlideNumber => Some(12),
@@ -855,10 +1035,20 @@ fn scheme_name(slot: SchemeSlot) -> &'static str {
 }
 
 fn color_xml(color: Color, alpha: u32) -> String {
-    let alpha = if alpha < 100_000 { format!("<a:alpha val=\"{alpha}\"/>") } else { String::new() };
+    let alpha = if alpha < 100_000 {
+        format!("<a:alpha val=\"{alpha}\"/>")
+    } else {
+        String::new()
+    };
     match color {
-        Color::Rgb(rgb) => format!("<a:srgbClr val=\"{}\">{alpha}</a:srgbClr>", crate::shared::color::rgb_hex(rgb)),
-        Color::Scheme(slot, _) => format!("<a:schemeClr val=\"{}\">{alpha}</a:schemeClr>", scheme_name(slot)),
+        Color::Rgb(rgb) => format!(
+            "<a:srgbClr val=\"{}\">{alpha}</a:srgbClr>",
+            crate::shared::color::rgb_hex(rgb)
+        ),
+        Color::Scheme(slot, _) => format!(
+            "<a:schemeClr val=\"{}\">{alpha}</a:schemeClr>",
+            scheme_name(slot)
+        ),
     }
 }
 
@@ -866,8 +1056,16 @@ fn line_xml(line: &Line, element: &str) -> String {
     match line {
         Line::Inherit => String::new(),
         Line::None => format!("<{element}><a:noFill/></{element}>"),
-        Line::Solid { color, width, dash, head, tail } => {
-            let width = width.map(|width| format!(" w=\"{}\"", width.clamp(0, 20_116_800))).unwrap_or_default();
+        Line::Solid {
+            color,
+            width,
+            dash,
+            head,
+            tail,
+        } => {
+            let width = width
+                .map(|width| format!(" w=\"{}\"", width.clamp(0, 20_116_800)))
+                .unwrap_or_default();
             let dash = match dash {
                 Dash::Solid => String::new(),
                 other => format!("<a:prstDash val=\"{}\"/>", dash_name(*other)),
@@ -877,7 +1075,13 @@ fn line_xml(line: &Line, element: &str) -> String {
                     let size = |size: ArrowSize, short: &str| match size {
                         ArrowSize::Small => short.to_owned(),
                         ArrowSize::Medium => "med".to_owned(),
-                        ArrowSize::Large => if short == "sm" { "lg".to_owned() } else { "lg".to_owned() },
+                        ArrowSize::Large => {
+                            if short == "sm" {
+                                "lg".to_owned()
+                            } else {
+                                "lg".to_owned()
+                            }
+                        },
                     };
                     format!(
                         "<{name} type=\"{}\" w=\"{}\" len=\"{}\"/>",
@@ -927,10 +1131,17 @@ pub(super) fn arrow_name(arrow: Arrow) -> &'static str {
 fn body_pr(props: &BodyProps) -> String {
     let mut xml = String::from("<a:bodyPr");
     if let Some(wrap) = props.wrap {
-        xml.push_str(if wrap { " wrap=\"square\"" } else { " wrap=\"none\"" });
+        xml.push_str(if wrap {
+            " wrap=\"square\""
+        } else {
+            " wrap=\"none\""
+        });
     }
     if let Some([left, top, right, bottom]) = props.insets {
-        let _ = write!(xml, " lIns=\"{left}\" tIns=\"{top}\" rIns=\"{right}\" bIns=\"{bottom}\"");
+        let _ = write!(
+            xml,
+            " lIns=\"{left}\" tIns=\"{top}\" rIns=\"{right}\" bIns=\"{bottom}\""
+        );
     }
     if let Some(anchor) = props.anchor {
         xml.push_str(match anchor {
@@ -953,8 +1164,14 @@ fn body_pr(props: &BodyProps) -> String {
 
 fn spacing_xml(element: &str, spacing: Spacing) -> String {
     match spacing {
-        Spacing::Percent(value) => format!("<{element}><a:spcPct val=\"{}\"/></{element}>", value.min(13_200_000)),
-        Spacing::Points(value) => format!("<{element}><a:spcPts val=\"{}\"/></{element}>", value.min(158_400)),
+        Spacing::Percent(value) => format!(
+            "<{element}><a:spcPct val=\"{}\"/></{element}>",
+            value.min(13_200_000)
+        ),
+        Spacing::Points(value) => format!(
+            "<{element}><a:spcPts val=\"{}\"/></{element}>",
+            value.min(158_400)
+        ),
     }
 }
 
@@ -964,7 +1181,11 @@ fn para_pr(element: &str, props: &ParaProps, default_run: Option<String>) -> Str
         let _ = write!(attributes, " marL=\"{}\"", margin.clamp(0, 51_206_400));
     }
     if let Some(indent) = props.indent {
-        let _ = write!(attributes, " indent=\"{}\"", indent.clamp(-51_206_400, 51_206_400));
+        let _ = write!(
+            attributes,
+            " indent=\"{}\"",
+            indent.clamp(-51_206_400, 51_206_400)
+        );
     }
     if props.level > 0 && element == "a:pPr" {
         let _ = write!(attributes, " lvl=\"{}\"", props.level.min(8));
@@ -994,24 +1215,45 @@ fn para_pr(element: &str, props: &ParaProps, default_run: Option<String>) -> Str
     match &props.bullet {
         Bullet::Inherit => {},
         Bullet::None => children.push_str("<a:buNone/>"),
-        Bullet::Char { character, font, size, color } => {
+        Bullet::Char {
+            character,
+            font,
+            size,
+            color,
+        } => {
             if let Some(color) = color {
-                let _ = write!(children, "<a:buClr>{}</a:buClr>", color_xml(*color, 100_000));
+                let _ = write!(
+                    children,
+                    "<a:buClr>{}</a:buClr>",
+                    color_xml(*color, 100_000)
+                );
             }
             if let Some(size) = size {
-                let _ = write!(children, "<a:buSzPct val=\"{}\"/>", size.clamp(&25_000, &400_000));
+                let _ = write!(
+                    children,
+                    "<a:buSzPct val=\"{}\"/>",
+                    size.clamp(&25_000, &400_000)
+                );
             }
             if let Some(font) = font {
                 let _ = write!(children, "<a:buFont typeface=\"{}\"/>", escape(font));
             }
-            let _ = write!(children, "<a:buChar char=\"{}\"/>", escape(&character.to_string()));
+            let _ = write!(
+                children,
+                "<a:buChar char=\"{}\"/>",
+                escape(&character.to_string())
+            );
         },
         Bullet::Number { scheme, start_at } => {
             let _ = write!(
                 children,
                 "<a:buAutoNum type=\"{}\"{}/>",
                 numbering_name(*scheme),
-                if *start_at > 1 { format!(" startAt=\"{start_at}\"") } else { String::new() }
+                if *start_at > 1 {
+                    format!(" startAt=\"{start_at}\"")
+                } else {
+                    String::new()
+                }
             );
         },
     }
@@ -1041,27 +1283,56 @@ pub(super) fn numbering_name(scheme: Numbering) -> &'static str {
 }
 
 fn run_pr(element: &str, props: &RunProps, link: Option<String>) -> String {
-    let mut attributes = String::from(if element == "a:defRPr" { "" } else { " lang=\"en-US\"" });
+    let mut attributes = String::from(if element == "a:defRPr" {
+        ""
+    } else {
+        " lang=\"en-US\""
+    });
     if let Some(size) = props.size {
         let _ = write!(attributes, " sz=\"{}\"", size.clamp(100, 400_000));
     }
-    let flag = |name: &str, value: Option<bool>| value.map(|value| format!(" {name}=\"{}\"", u8::from(value))).unwrap_or_default();
+    let flag = |name: &str, value: Option<bool>| {
+        value
+            .map(|value| format!(" {name}=\"{}\"", u8::from(value)))
+            .unwrap_or_default()
+    };
     attributes.push_str(&flag("b", props.bold));
     attributes.push_str(&flag("i", props.italic));
     if let Some(underline) = props.underline {
-        attributes.push_str(if underline { " u=\"sng\"" } else { " u=\"none\"" });
+        attributes.push_str(if underline {
+            " u=\"sng\""
+        } else {
+            " u=\"none\""
+        });
     }
     if let Some(strike) = props.strike {
-        attributes.push_str(if strike { " strike=\"sngStrike\"" } else { " strike=\"noStrike\"" });
+        attributes.push_str(if strike {
+            " strike=\"sngStrike\""
+        } else {
+            " strike=\"noStrike\""
+        });
     }
     if let Some(baseline) = props.baseline {
-        let _ = write!(attributes, " baseline=\"{}\"", baseline.clamp(-100_000, 100_000));
+        let _ = write!(
+            attributes,
+            " baseline=\"{}\"",
+            baseline.clamp(-100_000, 100_000)
+        );
     }
     let mut children = String::new();
     if let Some(color) = props.color {
-        let _ = write!(children, "<a:solidFill>{}</a:solidFill>", color_xml(color, 100_000));
+        let _ = write!(
+            children,
+            "<a:solidFill>{}</a:solidFill>",
+            color_xml(color, 100_000)
+        );
     }
-    for (name, font) in [("a:latin", &props.latin), ("a:ea", &props.east_asian), ("a:cs", &props.complex), ("a:sym", &props.symbol)] {
+    for (name, font) in [
+        ("a:latin", &props.latin),
+        ("a:ea", &props.east_asian),
+        ("a:cs", &props.complex),
+        ("a:sym", &props.symbol),
+    ] {
         if let Some(font) = font {
             let _ = write!(children, "<{name} typeface=\"{}\"/>", escape(font));
         }
@@ -1077,17 +1348,28 @@ fn run_pr(element: &str, props: &RunProps, link: Option<String>) -> String {
 }
 
 fn run_xml(run: &Run, part: &mut PartDraft) -> String {
-    let link = run.props.link.as_ref().map(|link| link_xml("a:hlinkClick", link, part));
+    let link = run
+        .props
+        .link
+        .as_ref()
+        .map(|link| link_xml("a:hlinkClick", link, part));
     let r_pr = run_pr("a:rPr", &run.props, link);
     if run.line_break {
         return format!("<a:br>{r_pr}</a:br>");
     }
     if let Some(field) = run.field {
         let (kind, guid) = match field {
-            super::model::FieldKind::SlideNumber => ("slidenum", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}"),
-            super::model::FieldKind::DateTime => ("datetime1", "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}"),
+            super::model::FieldKind::SlideNumber => {
+                ("slidenum", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}")
+            },
+            super::model::FieldKind::DateTime => {
+                ("datetime1", "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}")
+            },
         };
-        return format!("<a:fld id=\"{guid}\" type=\"{kind}\">{r_pr}<a:t>{}</a:t></a:fld>", escape(&run.text));
+        return format!(
+            "<a:fld id=\"{guid}\" type=\"{kind}\">{r_pr}<a:t>{}</a:t></a:fld>",
+            escape(&run.text)
+        );
     }
     format!("<a:r>{r_pr}<a:t>{}</a:t></a:r>", escape(&run.text))
 }
@@ -1099,20 +1381,34 @@ fn link_xml(element: &str, link: &Link, part: &mut PartDraft) -> String {
             format!("<{element} r:id=\"{id}\"/>")
         },
         Link::Slide(index) => {
-            let id = part.relate(rt::SLIDE, format!("../slides/slide{}.xml", index + 1), false);
+            let id = part.relate(
+                rt::SLIDE,
+                format!("../slides/slide{}.xml", index + 1),
+                false,
+            );
             format!("<{element} r:id=\"{id}\" action=\"ppaction://hlinksldjump\"/>")
         },
-        Link::NextSlide => format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=nextslide\"/>"),
-        Link::PreviousSlide => format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=previousslide\"/>"),
-        Link::FirstSlide => format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=firstslide\"/>"),
-        Link::LastSlide => format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=lastslide\"/>"),
-        Link::EndShow => format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=endshow\"/>"),
+        Link::NextSlide => {
+            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=nextslide\"/>")
+        },
+        Link::PreviousSlide => {
+            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=previousslide\"/>")
+        },
+        Link::FirstSlide => {
+            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=firstslide\"/>")
+        },
+        Link::LastSlide => {
+            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=lastslide\"/>")
+        },
+        Link::EndShow => {
+            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=endshow\"/>")
+        },
     }
 }
 
 fn list_style(element: &str, style: &ListStyle, sizes: &[u32; 9]) -> String {
     let mut xml = format!("<{element}>");
-    for level in 0..9 {
+    for (level, default_size) in sizes.iter().enumerate() {
         let (para, run) = style
             .levels
             .get(level)
@@ -1121,13 +1417,20 @@ fn list_style(element: &str, style: &ListStyle, sizes: &[u32; 9]) -> String {
             .unwrap_or_default();
         let mut run = run;
         if run.size.is_none() {
-            run.size = Some(sizes[level]);
+            run.size = Some(*default_size);
         }
         if run.latin.is_none() {
-            run.latin = Some(if element == "p:titleStyle" { "+mj-lt".to_owned() } else { "+mn-lt".to_owned() });
+            run.latin = Some(if element == "p:titleStyle" {
+                "+mj-lt".to_owned()
+            } else {
+                "+mn-lt".to_owned()
+            });
         }
         if run.color.is_none() {
-            run.color = Some(Color::Scheme(SchemeSlot::Dark1, litchi_core::RGBColor::new(0, 0, 0)));
+            run.color = Some(Color::Scheme(
+                SchemeSlot::Dark1,
+                litchi_core::RGBColor::new(0, 0, 0),
+            ));
         }
         let mut para = para;
         para.level = 0;
@@ -1160,8 +1463,12 @@ fn transition_xml(transition: Transition) -> String {
     };
     let edge = |default: &str| -> String {
         match transition.direction {
-            Some(Direction::Left | Direction::LeftUp | Direction::LeftDown) => " dir=\"l\"".to_owned(),
-            Some(Direction::Right | Direction::RightUp | Direction::RightDown) => " dir=\"r\"".to_owned(),
+            Some(Direction::Left | Direction::LeftUp | Direction::LeftDown) => {
+                " dir=\"l\"".to_owned()
+            },
+            Some(Direction::Right | Direction::RightUp | Direction::RightDown) => {
+                " dir=\"r\"".to_owned()
+            },
             Some(Direction::Up) => " dir=\"u\"".to_owned(),
             Some(Direction::Down) => " dir=\"d\"".to_owned(),
             _ => format!(" dir=\"{default}\""),
@@ -1175,8 +1482,16 @@ fn transition_xml(transition: Transition) -> String {
         TransitionEffect::Wipe => format!("<p:wipe{}/>", edge("l")),
         TransitionEffect::Split => format!(
             "<p:split orient=\"{}\" dir=\"{}\"/>",
-            if transition.direction == Some(Direction::Vertical) { "vert" } else { "horz" },
-            if transition.direction == Some(Direction::In) { "in" } else { "out" }
+            if transition.direction == Some(Direction::Vertical) {
+                "vert"
+            } else {
+                "horz"
+            },
+            if transition.direction == Some(Direction::In) {
+                "in"
+            } else {
+                "out"
+            }
         ),
         TransitionEffect::Pull => format!("<p:pull{}/>", direction("l")),
         TransitionEffect::Cover => format!("<p:cover{}/>", direction("l")),
@@ -1196,7 +1511,11 @@ fn transition_xml(transition: Transition) -> String {
         ),
         TransitionEffect::Zoom => format!(
             "<p:zoom dir=\"{}\"/>",
-            if transition.direction == Some(Direction::Out) { "out" } else { "in" }
+            if transition.direction == Some(Direction::Out) {
+                "out"
+            } else {
+                "in"
+            }
         ),
         TransitionEffect::Random => "<p:random/>".to_owned(),
         TransitionEffect::Diamond => "<p:diamond/>".to_owned(),
@@ -1236,7 +1555,12 @@ pub(super) fn theme_xml(theme: &Theme) -> String {
     let hex = crate::shared::color::rgb_hex;
     let mut accents = String::new();
     for (index, accent) in colors.accent.iter().enumerate() {
-        let _ = write!(accents, "<a:accent{n}><a:srgbClr val=\"{}\"/></a:accent{n}>", hex(*accent), n = index + 1);
+        let _ = write!(
+            accents,
+            "<a:accent{n}><a:srgbClr val=\"{}\"/></a:accent{n}>",
+            hex(*accent),
+            n = index + 1
+        );
     }
     let major = escape(theme.major_latin.as_deref().unwrap_or("Calibri"));
     let minor = escape(theme.minor_latin.as_deref().unwrap_or("Calibri"));

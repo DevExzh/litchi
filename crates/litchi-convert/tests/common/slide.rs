@@ -81,8 +81,8 @@ pub(crate) fn summarize(bytes: &[u8], format: FileFormat) -> DeckSummary {
 }
 
 fn ppt(bytes: &[u8]) -> DeckSummary {
-    use litchi_ppt::shapes::ShapeEnum;
     use litchi_ppt::shapes::Shape as _;
+    use litchi_ppt::shapes::ShapeEnum;
 
     let package = litchi_ppt::Package::from_bytes(bytes).expect("PPT opens");
     let presentation = package.presentation().expect("PPT presentation");
@@ -190,8 +190,15 @@ fn pptx(bytes: &[u8]) -> DeckSummary {
             };
             summary.shapes.push(class);
             let text = normalize(shape.text().unwrap_or_default());
-            if let (false, Some(bounds), Shape::Auto(_)) = (text.is_empty(), shape.bounds(), shape) {
-                summary.text_frames.push((text, bounds.x(), bounds.y(), bounds.width(), bounds.height()));
+            if let (false, Some(bounds), Shape::Auto(_)) = (text.is_empty(), shape.bounds(), shape)
+            {
+                summary.text_frames.push((
+                    text,
+                    bounds.x(),
+                    bounds.y(),
+                    bounds.width(),
+                    bounds.height(),
+                ));
             }
         }
         slides.push(summary);

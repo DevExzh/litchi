@@ -72,18 +72,38 @@ fn allowed(stem: &str, to: FileFormat) -> Vec<Allowed> {
 fn fields(text: &str, slide: usize) -> String {
     let number = (slide + 1).to_string();
     text.split(' ')
-        .map(|token| if token == "*" || token == number { "#" } else { token })
+        .map(|token| {
+            if token == "*" || token == number {
+                "#"
+            } else {
+                token
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn compare(converted: &DeckSummary, twin: &DeckSummary, allowed: &[Allowed], context: &str) -> Vec<String> {
+fn compare(
+    converted: &DeckSummary,
+    twin: &DeckSummary,
+    allowed: &[Allowed],
+    context: &str,
+) -> Vec<String> {
     let mut problems = Vec::new();
-    if (converted.size.0 - twin.size.0).abs() > TOLERANCE || (converted.size.1 - twin.size.1).abs() > TOLERANCE {
-        problems.push(format!("{context}: slide size {:?} != {:?}", converted.size, twin.size));
+    if (converted.size.0 - twin.size.0).abs() > TOLERANCE
+        || (converted.size.1 - twin.size.1).abs() > TOLERANCE
+    {
+        problems.push(format!(
+            "{context}: slide size {:?} != {:?}",
+            converted.size, twin.size
+        ));
     }
     if converted.slides.len() != twin.slides.len() {
-        problems.push(format!("{context}: {} slides != {}", converted.slides.len(), twin.slides.len()));
+        problems.push(format!(
+            "{context}: {} slides != {}",
+            converted.slides.len(),
+            twin.slides.len()
+        ));
         return problems;
     }
     for (index, (left, right)) in converted.slides.iter().zip(&twin.slides).enumerate() {
@@ -92,22 +112,44 @@ fn compare(converted: &DeckSummary, twin: &DeckSummary, allowed: &[Allowed], con
     problems
 }
 
-fn compare_slide(index: usize, left: &SlideSummary, right: &SlideSummary, allowed: &[Allowed], context: &str, problems: &mut Vec<String>) {
+fn compare_slide(
+    index: usize,
+    left: &SlideSummary,
+    right: &SlideSummary,
+    allowed: &[Allowed],
+    context: &str,
+    problems: &mut Vec<String>,
+) {
     let ok = |what: Allowed| allowed.contains(&what);
     if fields(&left.text, index) != fields(&right.text, index) && !ok(Allowed::SlideText(index)) {
-        problems.push(format!("{context} slide {index}: text {:?} != {:?}", left.text, right.text));
+        problems.push(format!(
+            "{context} slide {index}: text {:?} != {:?}",
+            left.text, right.text
+        ));
     }
     if left.notes != right.notes && !ok(Allowed::Notes(index)) {
-        problems.push(format!("{context} slide {index}: notes {:?} != {:?}", left.notes, right.notes));
+        problems.push(format!(
+            "{context} slide {index}: notes {:?} != {:?}",
+            left.notes, right.notes
+        ));
     }
     if left.hidden != right.hidden {
-        problems.push(format!("{context} slide {index}: hidden {} != {}", left.hidden, right.hidden));
+        problems.push(format!(
+            "{context} slide {index}: hidden {} != {}",
+            left.hidden, right.hidden
+        ));
     }
     if left.comments != right.comments && !ok(Allowed::Comments(index)) {
-        problems.push(format!("{context} slide {index}: {} comments != {}", left.comments, right.comments));
+        problems.push(format!(
+            "{context} slide {index}: {} comments != {}",
+            left.comments, right.comments
+        ));
     }
     if left.transition != right.transition && !ok(Allowed::Transition(index)) {
-        problems.push(format!("{context} slide {index}: transition {} != {}", left.transition, right.transition));
+        problems.push(format!(
+            "{context} slide {index}: transition {} != {}",
+            left.transition, right.transition
+        ));
     }
     if !ok(Allowed::Shapes(index)) {
         let mut a = left.shapes.clone();
@@ -119,7 +161,11 @@ fn compare_slide(index: usize, left: &SlideSummary, right: &SlideSummary, allowe
         }
     }
     if left.count(ShapeClass::Table) != right.count(ShapeClass::Table) {
-        problems.push(format!("{context} slide {index}: tables {} != {}", left.count(ShapeClass::Table), right.count(ShapeClass::Table)));
+        problems.push(format!(
+            "{context} slide {index}: tables {} != {}",
+            left.count(ShapeClass::Table),
+            right.count(ShapeClass::Table)
+        ));
     }
     if !ok(Allowed::Geometry(index)) {
         geometry(index, left, right, context, problems);
@@ -128,7 +174,13 @@ fn compare_slide(index: usize, left: &SlideSummary, right: &SlideSummary, allowe
 
 /// Text frames present on both sides, matched by text, sit within the
 /// tolerance of each other.
-fn geometry(index: usize, left: &SlideSummary, right: &SlideSummary, context: &str, problems: &mut Vec<String>) {
+fn geometry(
+    index: usize,
+    left: &SlideSummary,
+    right: &SlideSummary,
+    context: &str,
+    problems: &mut Vec<String>,
+) {
     for frame in &left.text_frames {
         if let Some(other) = right.text_frames.iter().find(|other| other.0 == frame.0) {
             let close = (frame.1 - other.1).abs() <= TOLERANCE
@@ -136,7 +188,12 @@ fn geometry(index: usize, left: &SlideSummary, right: &SlideSummary, context: &s
                 && (frame.3 - other.3).abs() <= TOLERANCE
                 && (frame.4 - other.4).abs() <= TOLERANCE;
             if !close {
-                problems.push(format!("{context} slide {index}: frame {:?} at {:?} != {:?}", frame.0, (frame.1, frame.2, frame.3, frame.4), (other.1, other.2, other.3, other.4)));
+                problems.push(format!(
+                    "{context} slide {index}: frame {:?} at {:?} != {:?}",
+                    frame.0,
+                    (frame.1, frame.2, frame.3, frame.4),
+                    (other.1, other.2, other.3, other.4)
+                ));
             }
         }
     }
@@ -148,7 +205,11 @@ fn convert_ok(bytes: &[u8], to: FileFormat, context: &str) -> litchi_convert::Co
 
 fn oracle(from: FileFormat, to: FileFormat) {
     let pairs = common::pairs(from, to);
-    assert!(pairs.len() >= 7, "{from:?} -> {to:?}: {} pairs", pairs.len());
+    assert!(
+        pairs.len() >= 7,
+        "{from:?} -> {to:?}: {} pairs",
+        pairs.len()
+    );
     let mut problems = Vec::new();
     for pair in pairs {
         let converted = convert_ok(&pair.source_bytes(), to, &pair.stem);
@@ -157,18 +218,32 @@ fn oracle(from: FileFormat, to: FileFormat) {
         problems.extend(compare(&left, &right, &allowed(&pair.stem, to), &pair.stem));
         // Text both formats hold survives in every slide.
         let source = summarize(&pair.source_bytes(), from);
-        for (index, (converted_slide, source_slide)) in left.slides.iter().zip(&source.slides).enumerate() {
-            for word in source_slide.text.split(' ').filter(|word| word.len() > 3 && *word != "*") {
+        for (index, (converted_slide, source_slide)) in
+            left.slides.iter().zip(&source.slides).enumerate()
+        {
+            for word in source_slide
+                .text
+                .split(' ')
+                .filter(|word| word.len() > 3 && *word != "*")
+            {
                 if !converted_slide.text.contains(word) {
                     problems.push(format!("{}: slide {index} lost {word:?}", pair.stem));
                 }
             }
             if converted_slide.notes != source_slide.notes {
-                problems.push(format!("{}: slide {index} notes {:?} != {:?}", pair.stem, converted_slide.notes, source_slide.notes));
+                problems.push(format!(
+                    "{}: slide {index} notes {:?} != {:?}",
+                    pair.stem, converted_slide.notes, source_slide.notes
+                ));
             }
         }
     }
-    assert!(problems.is_empty(), "{} problem(s):\n{}", problems.len(), problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "{} problem(s):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
 }
 
 #[test]
@@ -194,16 +269,25 @@ fn round_trip(from: FileFormat, to: FileFormat) {
         let original = summarize(&source, from);
         let returned = summarize(&back.output, from);
         if original.slides.len() != returned.slides.len() {
-            problems.push(format!("{}: slide count {} != {}", pair.stem, returned.slides.len(), original.slides.len()));
+            problems.push(format!(
+                "{}: slide count {} != {}",
+                pair.stem,
+                returned.slides.len(),
+                original.slides.len()
+            ));
             continue;
         }
         for (index, (a, b)) in returned.slides.iter().zip(&original.slides).enumerate() {
             // Flattened master decorations and SmartArt drawings add text
             // around the original.
             let (a_text, b_text) = (fields(&a.text, index), fields(&b.text, index));
-            let superset = ROUND_TRIP_ADDS_TEXT.contains(&pair.stem.as_str()) && a_text.contains(&b_text);
+            let superset =
+                ROUND_TRIP_ADDS_TEXT.contains(&pair.stem.as_str()) && a_text.contains(&b_text);
             if a_text != b_text && !superset {
-                problems.push(format!("{} slide {index}: text {:?} != {:?}", pair.stem, a.text, b.text));
+                problems.push(format!(
+                    "{} slide {index}: text {:?} != {:?}",
+                    pair.stem, a.text, b.text
+                ));
             }
             if a.notes != b.notes {
                 problems.push(format!("{} slide {index}: notes", pair.stem));
@@ -216,7 +300,12 @@ fn round_trip(from: FileFormat, to: FileFormat) {
             }
         }
     }
-    assert!(problems.is_empty(), "{} problem(s):\n{}", problems.len(), problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "{} problem(s):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
 }
 
 #[test]
@@ -234,8 +323,15 @@ fn outputs_reopen_without_tolerated_defects() {
     for pair in common::pairs(FileFormat::Ppt, FileFormat::Pptx) {
         let pptx = convert_ok(&pair.source_bytes(), FileFormat::Pptx, &pair.stem).output;
         let package = litchi_pptx::Package::from_bytes(&pptx).expect("PPTX reopens");
-        assert!(package.tolerance_report().is_clean(), "{}: {:?}", pair.stem, package.tolerance_report());
-        package.validate_master_layout_graph().unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
+        assert!(
+            package.tolerance_report().is_clean(),
+            "{}: {:?}",
+            pair.stem,
+            package.tolerance_report()
+        );
+        package
+            .validate_master_layout_graph()
+            .unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
         let presentation = package.presentation().unwrap();
         for slide in presentation.slides().unwrap() {
             slide.shapes().unwrap();
@@ -260,32 +356,75 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
     let pptx = fixture("powerpoint-visual-objects.pptx");
     let converted = convert_ok(&pptx, FileFormat::Ppt, "visual-objects");
     let report = &converted.report;
-    assert!(report.findings_in(Category::Charts).any(|finding| finding.severity == Severity::Dropped), "{report:?}");
-    assert!(report.findings_in(Category::Diagrams).next().is_some(), "{report:?}");
+    assert!(
+        report
+            .findings_in(Category::Charts)
+            .any(|finding| finding.severity == Severity::Dropped),
+        "{report:?}"
+    );
+    assert!(
+        report.findings_in(Category::Diagrams).next().is_some(),
+        "{report:?}"
+    );
     assert!(report.converted(Category::Shapes) > 0);
-    let refused = convert(&pptx, FileFormat::Ppt, &Options::new().on_loss(OnLoss::Fail));
-    assert!(matches!(refused, Err(Error::LossRefused { .. })), "{refused:?}");
+    let refused = convert(
+        &pptx,
+        FileFormat::Ppt,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(
+        matches!(refused, Err(Error::LossRefused { .. })),
+        "{refused:?}"
+    );
 
     // Media and OLE frames keep only their preview pictures.
     let ppt = fixture("powerpoint-media-objects.ppt");
     let converted = convert_ok(&ppt, FileFormat::Pptx, "media-objects");
-    assert!(converted.report.findings_in(Category::Media).next().is_some());
-    assert!(converted.report.findings_in(Category::EmbeddedObjects).next().is_some());
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Media)
+            .next()
+            .is_some()
+    );
+    assert!(
+        converted
+            .report
+            .findings_in(Category::EmbeddedObjects)
+            .next()
+            .is_some()
+    );
     assert!(matches!(
-        convert(&ppt, FileFormat::Pptx, &Options::new().on_loss(OnLoss::Fail)),
+        convert(
+            &ppt,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
         Err(Error::LossRefused { .. })
     ));
 
     // Modern comment threads become legacy comments.
     let pptx = fixture("powerpoint-navigation-review.pptx");
     let converted = convert_ok(&pptx, FileFormat::Ppt, "navigation-review");
-    assert!(converted.report.findings_in(Category::Comments).next().is_some());
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Comments)
+            .next()
+            .is_some()
+    );
     assert!(converted.report.converted(Category::SpeakerNotes) > 0);
 
     // Animations are reported, not silently dropped.
     let pptx = fixture("powerpoint-media-objects.pptx");
     let converted = convert_ok(&pptx, FileFormat::Ppt, "media-objects");
-    assert!(converted.report.findings_in(Category::Animations).next().is_some());
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Animations)
+            .next()
+            .is_some()
+    );
 }
 
 #[test]
@@ -293,7 +432,10 @@ fn macros_are_reported() {
     let ppt = fixture("powerpoint-passive-macro.ppt");
     let converted = convert_ok(&ppt, FileFormat::Pptx, "passive-macro");
     assert!(
-        converted.report.findings_in(Category::Macros).any(|finding| finding.severity == Severity::Dropped),
+        converted
+            .report
+            .findings_in(Category::Macros)
+            .any(|finding| finding.severity == Severity::Dropped),
         "{:?}",
         converted.report
     );
@@ -305,9 +447,18 @@ fn authored_pptx_converts_losslessly_in_text() {
     let presentation = builder.presentation().unwrap();
     let slide = presentation.add_slide().unwrap();
     slide.add_text_box("Hello from PPTX", 914_400, 914_400, 3_657_600, 914_400);
-    slide.add_rectangle(914_400, 2_743_200, 1_828_800, 914_400, Some("FF0000".to_owned()));
+    slide.add_rectangle(
+        914_400,
+        2_743_200,
+        1_828_800,
+        914_400,
+        Some("FF0000".to_owned()),
+    );
     slide.set_notes("Speaker words");
-    presentation.add_slide().unwrap().add_text_box("Second", 0, 0, 1_828_800, 457_200);
+    presentation
+        .add_slide()
+        .unwrap()
+        .add_text_box("Second", 0, 0, 1_828_800, 457_200);
     let mut bytes = Vec::new();
     builder.build().unwrap().write_to(&mut bytes).unwrap();
     let ppt = convert_ok(&bytes, FileFormat::Ppt, "authored").output;
@@ -317,7 +468,10 @@ fn authored_pptx_converts_losslessly_in_text() {
     assert_eq!(summary.slides[0].notes, "Speaker words");
     assert_eq!(summary.slides[0].count(ShapeClass::Shape), 2);
     let frame = &summary.slides[0].text_frames[0];
-    assert!((frame.1 - 914_400).abs() <= TOLERANCE && (frame.3 - 3_657_600).abs() <= TOLERANCE, "{frame:?}");
+    assert!(
+        (frame.1 - 914_400).abs() <= TOLERANCE && (frame.3 - 3_657_600).abs() <= TOLERANCE,
+        "{frame:?}"
+    );
     let back = convert_ok(&ppt, FileFormat::Pptx, "authored back").output;
     let summary = summarize(&back, FileFormat::Pptx);
     assert_eq!(summary.slides[1].text, "Second");

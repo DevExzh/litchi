@@ -329,10 +329,10 @@ pub(super) fn convert_shape_to_escher_with_sound_mapping(
     }
 
     UserShapeData {
-        shape_type: shape
-            .options
-            .officeart_type
-            .map_or_else(|| shape_type_to_escher(props.shape_type), |native| native.raw()),
+        shape_type: shape.options.officeart_type.map_or_else(
+            || shape_type_to_escher(props.shape_type),
+            |native| native.raw(),
+        ),
         x: props.x,
         y: props.y,
         width: props.width,

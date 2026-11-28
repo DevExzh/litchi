@@ -71,7 +71,9 @@ impl PlaceholderRole {
             | PlaceholderKind::Title
             | PlaceholderKind::VerticalTitle => 0,
             PlaceholderKind::MasterCenterTitle | PlaceholderKind::CenterTitle => 6,
-            PlaceholderKind::MasterBody | PlaceholderKind::Body | PlaceholderKind::VerticalBody => 1,
+            PlaceholderKind::MasterBody | PlaceholderKind::Body | PlaceholderKind::VerticalBody => {
+                1
+            },
             PlaceholderKind::MasterSubTitle | PlaceholderKind::SubTitle => 5,
             PlaceholderKind::MasterNotesBody | PlaceholderKind::NotesBody => 2,
             PlaceholderKind::Object | PlaceholderKind::VerticalObject => 1,
@@ -204,11 +206,20 @@ mod tests {
         let package = builder.build().unwrap();
         let presentation = package.presentation().unwrap();
         let slide = presentation.slide_at(0).unwrap().unwrap();
-        let drawing = slide.record().find_child(crate::RecordType::PPDrawing).unwrap();
+        let drawing = slide
+            .record()
+            .find_child(crate::RecordType::PPDrawing)
+            .unwrap();
         let shapes = crate::odraw::parse(drawing.data.as_slice(), &Default::default()).unwrap();
-        let shape = shapes.iter().find(|shape| shape.native_kind().raw() == 5).unwrap();
+        let shape = shapes
+            .iter()
+            .find(|shape| shape.native_kind().raw() == 5)
+            .unwrap();
         assert_eq!(
-            shape.placeholder().unwrap().map(|placeholder| placeholder.kind),
+            shape
+                .placeholder()
+                .unwrap()
+                .map(|placeholder| placeholder.kind),
             Some(PlaceholderKind::Title)
         );
         assert_eq!(shape.text().unwrap().as_deref(), Some("Title text"));

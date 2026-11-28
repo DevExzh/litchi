@@ -157,14 +157,24 @@ pub(crate) enum Fill {
     Solid { color: Color, alpha: u32 },
     /// A linear gradient: stops as (position 0..=100000, color), angle in
     /// 60000ths of a degree clockwise from left-to-right.
-    Gradient { stops: Vec<(u32, Color)>, angle: i32 },
+    Gradient {
+        stops: Vec<(u32, Color)>,
+        angle: i32,
+    },
     /// A two-color pattern, by OfficeArt pattern index.
-    Pattern { foreground: Color, background: Color },
+    Pattern {
+        foreground: Color,
+        background: Color,
+    },
     /// A stretched picture.
     Picture(ImageRef),
 }
 
 /// Line dash style.
+#[allow(
+    clippy::enum_variant_names,
+    reason = "the variants are the DrawingML preset dash names"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dash {
     Solid,
@@ -444,7 +454,13 @@ impl Paragraph {
     pub(crate) fn text(&self) -> String {
         self.runs
             .iter()
-            .map(|run| if run.line_break { "\u{b}" } else { run.text.as_str() })
+            .map(|run| {
+                if run.line_break {
+                    "\u{b}"
+                } else {
+                    run.text.as_str()
+                }
+            })
             .collect()
     }
 }

@@ -29,7 +29,10 @@ const REL_NOTES: &str = "/notesSlide";
 const REL_COMMENTS: &str = "/comments";
 
 fn read_error(message: impl Into<String>) -> Error {
-    Error::read(FileFormat::Pptx, litchi_pptx::Error::Invalid(message.into()))
+    Error::read(
+        FileFormat::Pptx,
+        litchi_pptx::Error::Invalid(message.into()),
+    )
 }
 
 /// Reads `package` into a [`Deck`].
@@ -68,7 +71,11 @@ struct Inherited {
 }
 
 impl Inherited {
-    fn find(&self, kind: &str, index: Option<u32>) -> Option<&(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)> {
+    fn find(
+        &self,
+        kind: &str,
+        index: Option<u32>,
+    ) -> Option<&(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)> {
         fn family(token: &str) -> &str {
             match token {
                 "ctrTitle" | "title" => "title",
@@ -87,7 +94,11 @@ impl Inherited {
                         .find(|entry| entry.1 == Some(index) && family(&entry.0) == family(kind))
                 })
             })
-            .or_else(|| self.placeholders.iter().find(|entry| family(&entry.0) == family(kind)))
+            .or_else(|| {
+                self.placeholders
+                    .iter()
+                    .find(|entry| family(&entry.0) == family(kind))
+            })
     }
 }
 
@@ -152,8 +163,14 @@ impl Reader<'_, '_, '_> {
             .ok_or_else(|| read_error("presentation part is not well-formed"))?;
         let root = &presentation.root;
         let mut deck = Deck {
-            width: root.child("sldSz").and_then(|size| size.attr_i64("cx")).unwrap_or(9_144_000),
-            height: root.child("sldSz").and_then(|size| size.attr_i64("cy")).unwrap_or(6_858_000),
+            width: root
+                .child("sldSz")
+                .and_then(|size| size.attr_i64("cx"))
+                .unwrap_or(9_144_000),
+            height: root
+                .child("sldSz")
+                .and_then(|size| size.attr_i64("cy"))
+                .unwrap_or(6_858_000),
             notes_size: root
                 .child("notesSz")
                 .and_then(|size| Some((size.attr_i64("cx")?, size.attr_i64("cy")?))),
@@ -177,7 +194,10 @@ impl Reader<'_, '_, '_> {
                     .collect()
             })
             .unwrap_or_default();
-        self.slide_parts = slide_names.iter().map(|name| name.as_str().to_owned()).collect();
+        self.slide_parts = slide_names
+            .iter()
+            .map(|name| name.as_str().to_owned())
+            .collect();
 
         // Masters and layouts.
         let master_names: Vec<PackURI> = root
@@ -194,7 +214,11 @@ impl Reader<'_, '_, '_> {
         let mut contexts: Vec<MasterContext> = Vec::new();
         for (index, name) in master_names.iter().enumerate() {
             let Some(master) = self.load(name) else {
-                self.recorder.dropped(Category::MastersLayouts, Location::Master { index }, Reason::UnreadableSource)?;
+                self.recorder.dropped(
+                    Category::MastersLayouts,
+                    Location::Master { index },
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             };
             let theme = self
@@ -209,14 +233,34 @@ impl Reader<'_, '_, '_> {
             }
             self.theme = theme.clone();
             let styles = master.root.child("txStyles");
-            let title = styles.and_then(|s| s.child("titleStyle")).map(|s| self.list_style(s)).unwrap_or_default();
-            let body = styles.and_then(|s| s.child("bodyStyle")).map(|s| self.list_style(s)).unwrap_or_default();
-            let other = styles.and_then(|s| s.child("otherStyle")).map(|s| self.list_style(s)).unwrap_or_default();
+            let title = styles
+                .and_then(|s| s.child("titleStyle"))
+                .map(|s| self.list_style(s))
+                .unwrap_or_default();
+            let body = styles
+                .and_then(|s| s.child("bodyStyle"))
+                .map(|s| self.list_style(s))
+                .unwrap_or_default();
+            let other = styles
+                .and_then(|s| s.child("otherStyle"))
+                .map(|s| self.list_style(s))
+                .unwrap_or_default();
             let tree = master.root.path(&["cSld", "spTree"]);
             let inherited = tree.map(|tree| self.inherited(tree)).unwrap_or_default();
-            let context = MasterContext { inherited, title, body, other };
+            let context = MasterContext {
+                inherited,
+                title,
+                body,
+                other,
+            };
             let shapes = match tree {
-                Some(tree) => self.tree(tree, &master.name, ShapeContainer::Master(index), None, &context)?,
+                Some(tree) => self.tree(
+                    tree,
+                    &master.name,
+                    ShapeContainer::Master(index),
+                    None,
+                    &context,
+                )?,
                 None => Vec::new(),
             };
             let background = self.background(&master.root, &master.name);
@@ -248,19 +292,32 @@ impl Reader<'_, '_, '_> {
                 let mut inherited = tree.map(|tree| self.inherited(tree)).unwrap_or_default();
                 complete(&mut inherited, &context.inherited);
                 let shapes = match tree {
-                    Some(tree) => self.tree(tree, &layout.name, ShapeContainer::Layout(layout_number), Some(&context.inherited), &context)?,
+                    Some(tree) => self.tree(
+                        tree,
+                        &layout.name,
+                        ShapeContainer::Layout(layout_number),
+                        Some(&context.inherited),
+                        &context,
+                    )?,
                     None => Vec::new(),
                 };
                 let role = role_from(layout.root.attr("type").unwrap_or("cust"));
                 let background = self.background(&layout.root, &layout.name);
                 converted.layouts.push(Layout {
-                    name: layout.root.child("cSld").and_then(|c| c.attr("name")).map(str::to_owned),
+                    name: layout
+                        .root
+                        .child("cSld")
+                        .and_then(|c| c.attr("name"))
+                        .map(str::to_owned),
                     role,
                     shapes,
                     background,
                 });
                 self.recorder.converted(Category::MastersLayouts, 1);
-                layout_index.insert(layout_name.as_str().to_owned(), (deck.masters.len(), converted.layouts.len() - 1, inherited));
+                layout_index.insert(
+                    layout_name.as_str().to_owned(),
+                    (deck.masters.len(), converted.layouts.len() - 1, inherited),
+                );
             }
             deck.masters.push(converted);
             contexts.push(context);
@@ -268,13 +325,22 @@ impl Reader<'_, '_, '_> {
         }
         if deck.masters.is_empty() {
             deck.masters.push(Master::default());
-            contexts.push(MasterContext { inherited: Inherited::default(), title: ListStyle::default(), body: ListStyle::default(), other: ListStyle::default() });
+            contexts.push(MasterContext {
+                inherited: Inherited::default(),
+                title: ListStyle::default(),
+                body: ListStyle::default(),
+                other: ListStyle::default(),
+            });
         }
 
         let authors = self.comment_authors(&main_name);
         for (index, name) in slide_names.iter().enumerate() {
             let Some(slide) = self.load(name) else {
-                self.recorder.dropped(Category::Text, Location::Slide { slide: index }, Reason::UnreadableSource)?;
+                self.recorder.dropped(
+                    Category::Text,
+                    Location::Slide { slide: index },
+                    Reason::UnreadableSource,
+                )?;
                 continue;
             };
             let layout = self.related(name, REL_LAYOUT).into_iter().next();
@@ -282,12 +348,22 @@ impl Reader<'_, '_, '_> {
                 .and_then(|layout| layout_index.get(layout.as_str()).cloned())
                 .unwrap_or((0, 0, Inherited::default()));
             let context = &contexts[master.min(contexts.len() - 1)];
-            self.theme = deck.masters[master.min(deck.masters.len() - 1)].theme.clone();
+            self.theme = deck.masters[master.min(deck.masters.len() - 1)]
+                .theme
+                .clone();
             // The slide inherits from its layout, then its master.
             let mut inherited = layout_inherited.clone();
-            inherited.placeholders.extend(context.inherited.placeholders.iter().cloned());
+            inherited
+                .placeholders
+                .extend(context.inherited.placeholders.iter().cloned());
             let shapes = match slide.root.path(&["cSld", "spTree"]) {
-                Some(tree) => self.tree(tree, name, ShapeContainer::Slide(index), Some(&inherited), context)?,
+                Some(tree) => self.tree(
+                    tree,
+                    name,
+                    ShapeContainer::Slide(index),
+                    Some(&inherited),
+                    context,
+                )?,
                 None => Vec::new(),
             };
             let background = self.background(&slide.root, name);
@@ -299,13 +375,29 @@ impl Reader<'_, '_, '_> {
                 Some(element) => self.transition(element, index)?,
                 None => None,
             };
-            if slide.root.child("timing").is_some_and(|timing| timing.descendant("par").is_some()) {
-                self.recorder.dropped(Category::Animations, Location::Slide { slide: index }, Reason::NotYetSupported)?;
+            if slide
+                .root
+                .child("timing")
+                .is_some_and(|timing| timing.descendant("par").is_some())
+            {
+                self.recorder.dropped(
+                    Category::Animations,
+                    Location::Slide { slide: index },
+                    Reason::NotYetSupported,
+                )?;
             }
             let comments = self.comments(name, &authors, index)?;
-            if self.opc.get_part(name).is_ok_and(|part| contains(part.blob(), b"<a14:m")) {
+            if self
+                .opc
+                .get_part(name)
+                .is_ok_and(|part| contains(part.blob(), b"<a14:m"))
+            {
                 // Office Math keeps only its fallback picture.
-                self.recorder.degraded(Category::Equations, Location::Slide { slide: index }, Reason::ReplacedByPicture)?;
+                self.recorder.degraded(
+                    Category::Equations,
+                    Location::Slide { slide: index },
+                    Reason::ReplacedByPicture,
+                )?;
             }
             deck.slides.push(Slide {
                 hidden: slide.root.attr_bool("show") == Some(false),
@@ -327,22 +419,36 @@ impl Reader<'_, '_, '_> {
                         list.children_named("sld")
                             .filter_map(|sld| sld.attr("r:id"))
                             .filter_map(|id| self.target(&main_name, id))
-                            .filter_map(|(target, ..)| self.slide_parts.iter().position(|name| *name == target))
+                            .filter_map(|(target, ..)| {
+                                self.slide_parts.iter().position(|name| *name == target)
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
-                deck.custom_shows.push(CustomShow { name: show.attr("name").unwrap_or_default().to_owned(), slides });
+                deck.custom_shows.push(CustomShow {
+                    name: show.attr("name").unwrap_or_default().to_owned(),
+                    slides,
+                });
                 self.recorder.converted(Category::SlideShows, 1);
             }
         }
         if !self.related(&main_name, "/handoutMaster").is_empty() {
-            self.recorder.dropped(Category::Handouts, Location::Document, Reason::NotRepresentable)?;
+            self.recorder.dropped(
+                Category::Handouts,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
         }
         if root.child("embeddedFontLst").is_some() {
-            self.recorder.dropped(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
         }
         if !self.related(&main_name, "/vbaProject").is_empty() {
-            self.recorder.dropped(Category::Macros, Location::Document, Reason::NotYetSupported)?;
+            self.recorder.dropped(
+                Category::Macros,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
         }
         Ok(deck)
     }
@@ -354,7 +460,10 @@ impl Reader<'_, '_, '_> {
                 for author in list.root.children_named("cmAuthor") {
                     authors.insert(
                         author.attr("id").unwrap_or_default().to_owned(),
-                        (author.attr("name").unwrap_or_default().to_owned(), author.attr("initials").unwrap_or_default().to_owned()),
+                        (
+                            author.attr("name").unwrap_or_default().to_owned(),
+                            author.attr("initials").unwrap_or_default().to_owned(),
+                        ),
                     );
                 }
             }
@@ -364,7 +473,10 @@ impl Reader<'_, '_, '_> {
                 for author in list.root.children_named("author") {
                     authors.insert(
                         author.attr("id").unwrap_or_default().to_owned(),
-                        (author.attr("name").unwrap_or_default().to_owned(), author.attr("initials").unwrap_or_default().to_owned()),
+                        (
+                            author.attr("name").unwrap_or_default().to_owned(),
+                            author.attr("initials").unwrap_or_default().to_owned(),
+                        ),
                     );
                 }
             }
@@ -372,29 +484,69 @@ impl Reader<'_, '_, '_> {
         authors
     }
 
-    fn comments(&mut self, slide: &PackURI, authors: &HashMap<String, (String, String)>, index: usize) -> Result<Vec<Comment>> {
+    fn comments(
+        &mut self,
+        slide: &PackURI,
+        authors: &HashMap<String, (String, String)>,
+        index: usize,
+    ) -> Result<Vec<Comment>> {
         let mut comments = Vec::new();
         for name in self.related(slide, REL_COMMENTS) {
-            let Some(list) = self.load(&name) else { continue };
+            let Some(list) = self.load(&name) else {
+                continue;
+            };
             let modern = list.root.prefix != "p";
             for comment in list.root.children_named("cm") {
-                let author = comment.attr("authorId").and_then(|id| authors.get(id)).cloned().unwrap_or_default();
+                let author = comment
+                    .attr("authorId")
+                    .and_then(|id| authors.get(id))
+                    .cloned()
+                    .unwrap_or_default();
                 let text = if modern {
-                    comment.child("txBody").map(|body| self.body(body, None, None).text()).unwrap_or_default()
+                    comment
+                        .child("txBody")
+                        .map(|body| self.body(body, None, None).text())
+                        .unwrap_or_default()
                 } else {
-                    comment.child("text").map(|text| text.text.clone()).unwrap_or_default()
+                    comment
+                        .child("text")
+                        .map(|text| text.text.clone())
+                        .unwrap_or_default()
                 };
                 let (x, y) = comment
                     .child("pos")
-                    .map(|pos| (pos.attr_i64("x").unwrap_or(0) * 3175 / 2, pos.attr_i64("y").unwrap_or(0) * 3175 / 2))
+                    .map(|pos| {
+                        (
+                            pos.attr_i64("x").unwrap_or(0) * 3175 / 2,
+                            pos.attr_i64("y").unwrap_or(0) * 3175 / 2,
+                        )
+                    })
                     .unwrap_or((0, 0));
-                let date = comment.attr("dt").or_else(|| comment.attr("created")).and_then(parse_date);
-                comments.push(Comment { author: author.0, initials: author.1, text, x, y, date });
+                let date = comment
+                    .attr("dt")
+                    .or_else(|| comment.attr("created"))
+                    .and_then(parse_date);
+                comments.push(Comment {
+                    author: author.0,
+                    initials: author.1,
+                    text,
+                    x,
+                    y,
+                    date,
+                });
                 if modern {
                     // Threads, replies and status have no legacy equivalent.
-                    self.recorder.degraded(Category::Comments, Location::Slide { slide: index }, Reason::Approximated)?;
+                    self.recorder.degraded(
+                        Category::Comments,
+                        Location::Slide { slide: index },
+                        Reason::Approximated,
+                    )?;
                     if comment.child("replyLst").is_some() {
-                        self.recorder.dropped(Category::Comments, Location::Slide { slide: index }, Reason::NotRepresentable)?;
+                        self.recorder.dropped(
+                            Category::Comments,
+                            Location::Slide { slide: index },
+                            Reason::NotRepresentable,
+                        )?;
                     }
                 } else {
                     self.recorder.converted(Category::Comments, 1);
@@ -424,7 +576,10 @@ impl Reader<'_, '_, '_> {
             self.fill_of(properties, owner)
         } else {
             let reference = bg.child("bgRef")?;
-            self.color_of(reference).map(|color| Fill::Solid { color, alpha: 100_000 })
+            self.color_of(reference).map(|color| Fill::Solid {
+                color,
+                alpha: 100_000,
+            })
         };
         let fill = fill?;
         self.recorder.converted(Category::Backgrounds, 1);
@@ -434,13 +589,23 @@ impl Reader<'_, '_, '_> {
     fn inherited(&self, tree: &Element) -> Inherited {
         let mut inherited = Inherited::default();
         for shape in tree.children.iter().filter(|shape| shape.is("sp")) {
-            let Some(ph) = shape.path(&["nvSpPr", "nvPr", "ph"]) else { continue };
+            let Some(ph) = shape.path(&["nvSpPr", "nvPr", "ph"]) else {
+                continue;
+            };
             let kind = ph.attr("type").unwrap_or("obj").to_owned();
             let index = ph.attr_i64("idx").and_then(|idx| u32::try_from(idx).ok());
             let xfrm = shape.path(&["spPr", "xfrm"]).and_then(xfrm_of);
-            let style = shape.path(&["txBody", "lstStyle"]).map(|style| self.list_style(style)).unwrap_or_default();
-            let body = shape.path(&["txBody", "bodyPr"]).map(body_props_of).unwrap_or_default();
-            inherited.placeholders.push((kind, index, xfrm, style, body));
+            let style = shape
+                .path(&["txBody", "lstStyle"])
+                .map(|style| self.list_style(style))
+                .unwrap_or_default();
+            let body = shape
+                .path(&["txBody", "bodyPr"])
+                .map(body_props_of)
+                .unwrap_or_default();
+            inherited
+                .placeholders
+                .push((kind, index, xfrm, style, body));
         }
         inherited
     }
@@ -463,7 +628,10 @@ impl Reader<'_, '_, '_> {
         Ok(shapes)
     }
 
-    #[allow(clippy::too_many_lines, reason = "one dispatch over the PresentationML shape elements")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one dispatch over the PresentationML shape elements"
+    )]
     fn shape(
         &mut self,
         element: &Element,
@@ -474,40 +642,65 @@ impl Reader<'_, '_, '_> {
         depth: usize,
     ) -> Result<Option<Shape>> {
         if depth > 32 {
-            self.recorder.dropped(Category::Shapes, location, Reason::UnreadableSource)?;
+            self.recorder
+                .dropped(Category::Shapes, location, Reason::UnreadableSource)?;
             return Ok(None);
         }
-        let nv = element.children.iter().find(|child| child.name.starts_with("nv"));
+        let nv = element
+            .children
+            .iter()
+            .find(|child| child.name.starts_with("nv"));
         let c_nv_pr = nv.and_then(|nv| nv.child("cNvPr"));
-        let id = c_nv_pr.and_then(|c| c.attr_i64("id")).and_then(|id| u32::try_from(id).ok()).unwrap_or(0);
+        let id = c_nv_pr
+            .and_then(|c| c.attr_i64("id"))
+            .and_then(|id| u32::try_from(id).ok())
+            .unwrap_or(0);
         let ph = nv.and_then(|nv| nv.path(&["nvPr", "ph"]));
         let ph_type = ph.map(|ph| ph.attr("type").unwrap_or("obj").to_owned());
-        let ph_index = ph.and_then(|ph| ph.attr_i64("idx")).and_then(|idx| u32::try_from(idx).ok());
+        let ph_index = ph
+            .and_then(|ph| ph.attr_i64("idx"))
+            .and_then(|idx| u32::try_from(idx).ok());
         let from = match (&ph_type, inherited) {
             (Some(kind), Some(inherited)) => inherited.find(kind, ph_index).cloned(),
             _ => None,
         };
         let mut shape = match element.name.as_str() {
-            "sp" => Shape::new(id, ShapeKind::Shape { text_box: nv.and_then(|nv| nv.child("cNvSpPr")).and_then(|c| c.attr_bool("txBox")) == Some(true) }),
+            "sp" => Shape::new(
+                id,
+                ShapeKind::Shape {
+                    text_box: nv
+                        .and_then(|nv| nv.child("cNvSpPr"))
+                        .and_then(|c| c.attr_bool("txBox"))
+                        == Some(true),
+                },
+            ),
             "cxnSp" => Shape::new(id, ShapeKind::Connector),
             "pic" => {
-                let blip = element.path(&["blipFill", "blip"]).and_then(|blip| blip.attr("r:embed").or_else(|| blip.attr("r:link")));
+                let blip = element
+                    .path(&["blipFill", "blip"])
+                    .and_then(|blip| blip.attr("r:embed").or_else(|| blip.attr("r:link")));
                 let image = match blip {
                     Some(id) => self.image(owner, id, location)?,
                     None => None,
                 };
                 let is_media = nv.and_then(|nv| nv.child("nvPr")).is_some_and(|nv_pr| {
-                    nv_pr.child("videoFile").is_some() || nv_pr.child("audioFile").is_some() || nv_pr.descendant("media").is_some()
+                    nv_pr.child("videoFile").is_some()
+                        || nv_pr.child("audioFile").is_some()
+                        || nv_pr.descendant("media").is_some()
                 });
                 if is_media {
-                    self.recorder.degraded(Category::Media, location, Reason::ReplacedByPicture)?;
+                    self.recorder
+                        .degraded(Category::Media, location, Reason::ReplacedByPicture)?;
                 }
-                let crop = element.path(&["blipFill", "srcRect"]).map_or_else(Crop::default, |rect| Crop {
-                    left: rect.attr_i64("l").unwrap_or(0) as i32,
-                    top: rect.attr_i64("t").unwrap_or(0) as i32,
-                    right: rect.attr_i64("r").unwrap_or(0) as i32,
-                    bottom: rect.attr_i64("b").unwrap_or(0) as i32,
-                });
+                let crop =
+                    element
+                        .path(&["blipFill", "srcRect"])
+                        .map_or_else(Crop::default, |rect| Crop {
+                            left: rect.attr_i64("l").unwrap_or(0) as i32,
+                            top: rect.attr_i64("t").unwrap_or(0) as i32,
+                            right: rect.attr_i64("r").unwrap_or(0) as i32,
+                            bottom: rect.attr_i64("b").unwrap_or(0) as i32,
+                        });
                 match image {
                     Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
                     None => return Ok(None),
@@ -517,10 +710,15 @@ impl Reader<'_, '_, '_> {
                 let mut children = Vec::new();
                 for (child_index, child) in element.children.iter().enumerate() {
                     let child_location = match location {
-                        Location::Shape { container, .. } => Location::Shape { container, index: child_index },
+                        Location::Shape { container, .. } => Location::Shape {
+                            container,
+                            index: child_index,
+                        },
                         other => other,
                     };
-                    if let Some(converted) = self.shape(child, owner, child_location, None, context, depth + 1)? {
+                    if let Some(converted) =
+                        self.shape(child, owner, child_location, None, context, depth + 1)?
+                    {
                         children.push(converted);
                     }
                 }
@@ -545,51 +743,83 @@ impl Reader<'_, '_, '_> {
             },
             "graphicFrame" => return self.graphic_frame(element, owner, location, id, context),
             "contentPart" => {
-                self.recorder.dropped(Category::Ink, location, Reason::NotYetSupported)?;
+                self.recorder
+                    .dropped(Category::Ink, location, Reason::NotYetSupported)?;
                 return Ok(None);
             },
             "nvGrpSpPr" | "grpSpPr" | "extLst" => return Ok(None),
             _ => {
-                self.recorder.dropped(Category::Other, location, Reason::NotYetSupported)?;
+                self.recorder
+                    .dropped(Category::Other, location, Reason::NotYetSupported)?;
                 return Ok(None);
             },
         };
         shape.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
         shape.description = c_nv_pr.and_then(|c| c.attr("descr")).map(str::to_owned);
         shape.hidden = c_nv_pr.and_then(|c| c.attr_bool("hidden")) == Some(true);
-        shape.click = c_nv_pr.and_then(|c| c.child("hlinkClick")).and_then(|link| self.link(link, owner));
+        shape.click = c_nv_pr
+            .and_then(|c| c.child("hlinkClick"))
+            .and_then(|link| self.link(link, owner));
         if shape.click.is_some() {
             self.recorder.converted(Category::Hyperlinks, 1);
         }
         let properties = element.child("spPr");
-        shape.xfrm = properties.and_then(|p| p.child("xfrm")).and_then(xfrm_of).or_else(|| from.as_ref().and_then(|entry| entry.2));
+        shape.xfrm = properties
+            .and_then(|p| p.child("xfrm"))
+            .and_then(xfrm_of)
+            .or_else(|| from.as_ref().and_then(|entry| entry.2));
         shape.geometry = properties.and_then(|p| self.geometry(p, location));
         if let Some(properties) = properties {
             shape.fill = self.fill_of(properties, owner).unwrap_or(Fill::Inherit);
-            shape.line = properties.child("ln").map_or(Line::Inherit, |line| self.line_of(line));
+            shape.line = properties
+                .child("ln")
+                .map_or(Line::Inherit, |line| self.line_of(line));
         }
         if matches!(shape.fill, Fill::Inherit) || matches!(shape.line, Line::Inherit) {
             if let Some(style) = element.child("style") {
                 if matches!(shape.fill, Fill::Inherit) {
-                    if let Some(color) = style.child("fillRef").filter(|r| r.attr_i64("idx").unwrap_or(0) > 0).and_then(|r| self.color_of(r)) {
-                        shape.fill = Fill::Solid { color, alpha: 100_000 };
+                    if let Some(color) = style
+                        .child("fillRef")
+                        .filter(|r| r.attr_i64("idx").unwrap_or(0) > 0)
+                        .and_then(|r| self.color_of(r))
+                    {
+                        shape.fill = Fill::Solid {
+                            color,
+                            alpha: 100_000,
+                        };
                     }
                 }
                 if matches!(shape.line, Line::Inherit) {
-                    if let Some(color) = style.child("lnRef").filter(|r| r.attr_i64("idx").unwrap_or(0) > 0).and_then(|r| self.color_of(r)) {
-                        shape.line = Line::Solid { color, width: Some(12_700), dash: Dash::Solid, head: None, tail: None };
+                    if let Some(color) = style
+                        .child("lnRef")
+                        .filter(|r| r.attr_i64("idx").unwrap_or(0) > 0)
+                        .and_then(|r| self.color_of(r))
+                    {
+                        shape.line = Line::Solid {
+                            color,
+                            width: Some(12_700),
+                            dash: Dash::Solid,
+                            head: None,
+                            tail: None,
+                        };
                     }
                 }
             }
         }
         if let Some(kind) = &ph_type {
-            shape.placeholder = Some(Placeholder { kind: placeholder_kind(kind, ph.and_then(|ph| ph.attr("orient")) == Some("vert")), index: ph_index.unwrap_or(0) });
+            shape.placeholder = Some(Placeholder {
+                kind: placeholder_kind(kind, ph.and_then(|ph| ph.attr("orient")) == Some("vert")),
+                index: ph_index.unwrap_or(0),
+            });
             self.recorder.converted(Category::Placeholders, 1);
         }
         if let Some(body) = element.child("txBody") {
             let level_style = self.effective_style(ph_type.as_deref(), from.as_ref(), context);
             let mut text = self.body(body, Some(&level_style), Some(owner));
-            if body.child("bodyPr").is_some_and(|b| b.attributes.is_empty() && b.children.is_empty()) {
+            if body
+                .child("bodyPr")
+                .is_some_and(|b| b.attributes.is_empty() && b.children.is_empty())
+            {
                 if let Some(entry) = &from {
                     text.props = entry.4;
                 }
@@ -605,7 +835,12 @@ impl Reader<'_, '_, '_> {
 
     /// The list style text in a shape inherits: the master text style for
     /// its placeholder family, overlaid with the layout placeholder's.
-    fn effective_style(&self, ph_type: Option<&str>, from: Option<&(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)>, context: &MasterContext) -> ListStyle {
+    fn effective_style(
+        &self,
+        ph_type: Option<&str>,
+        from: Option<&(String, Option<u32>, Option<Xfrm>, ListStyle, BodyProps)>,
+        context: &MasterContext,
+    ) -> ListStyle {
         let mut base = match ph_type {
             Some("title" | "ctrTitle") => context.title.clone(),
             Some("body" | "obj" | "subTitle") => context.body.clone(),
@@ -618,10 +853,20 @@ impl Reader<'_, '_, '_> {
         base
     }
 
-    fn graphic_frame(&mut self, element: &Element, owner: &PackURI, location: Location, id: u32, context: &MasterContext) -> Result<Option<Shape>> {
+    fn graphic_frame(
+        &mut self,
+        element: &Element,
+        owner: &PackURI,
+        location: Location,
+        id: u32,
+        context: &MasterContext,
+    ) -> Result<Option<Shape>> {
         let _ = context;
         let xfrm = element.child("xfrm").and_then(xfrm_of);
-        let name = element.path(&["nvGraphicFramePr", "cNvPr"]).and_then(|c| c.attr("name")).map(str::to_owned);
+        let name = element
+            .path(&["nvGraphicFramePr", "cNvPr"])
+            .and_then(|c| c.attr("name"))
+            .map(str::to_owned);
         let Some(data) = element.path(&["graphic", "graphicData"]) else {
             return Ok(None);
         };
@@ -629,26 +874,52 @@ impl Reader<'_, '_, '_> {
         if let Some(table) = data.child("tbl") {
             let mut converted = Table::default();
             if let Some(grid) = table.child("tblGrid") {
-                converted.columns = grid.children_named("gridCol").map(|col| col.attr_i64("w").unwrap_or(0)).collect();
+                converted.columns = grid
+                    .children_named("gridCol")
+                    .map(|col| col.attr_i64("w").unwrap_or(0))
+                    .collect();
             }
             for row in table.children_named("tr") {
                 let mut cells = Vec::new();
                 for cell in row.children_named("tc") {
                     let properties = cell.child("tcPr");
-                    let borders = ["lnL", "lnT", "lnR", "lnB"].map(|side| properties.and_then(|p| p.child(side)).map(|line| self.line_of(line)));
+                    let borders = ["lnL", "lnT", "lnR", "lnB"].map(|side| {
+                        properties
+                            .and_then(|p| p.child(side))
+                            .map(|line| self.line_of(line))
+                    });
                     cells.push(Cell {
-                        text: cell.child("txBody").map(|body| self.body(body, None, Some(owner))).unwrap_or_default(),
+                        text: cell
+                            .child("txBody")
+                            .map(|body| self.body(body, None, Some(owner)))
+                            .unwrap_or_default(),
                         fill: properties.and_then(|p| self.fill_of(p, owner)),
-                        grid_span: if cell.attr_bool("hMerge") == Some(true) { 0 } else { cell.attr_i64("gridSpan").and_then(|v| u32::try_from(v).ok()).unwrap_or(1) },
-                        row_span: if cell.attr_bool("vMerge") == Some(true) { 0 } else { cell.attr_i64("rowSpan").and_then(|v| u32::try_from(v).ok()).unwrap_or(1) },
+                        grid_span: if cell.attr_bool("hMerge") == Some(true) {
+                            0
+                        } else {
+                            cell.attr_i64("gridSpan")
+                                .and_then(|v| u32::try_from(v).ok())
+                                .unwrap_or(1)
+                        },
+                        row_span: if cell.attr_bool("vMerge") == Some(true) {
+                            0
+                        } else {
+                            cell.attr_i64("rowSpan")
+                                .and_then(|v| u32::try_from(v).ok())
+                                .unwrap_or(1)
+                        },
                         borders,
                     });
                 }
                 converted.rows.push((row.attr_i64("h").unwrap_or(0), cells));
             }
-            if table.child("tblPr").is_some_and(|p| p.child("tableStyleId").is_some()) {
+            if table
+                .child("tblPr")
+                .is_some_and(|p| p.child("tableStyleId").is_some())
+            {
                 // Table styles are not resolved into explicit cell formatting.
-                self.recorder.degraded(Category::Tables, location, Reason::Approximated)?;
+                self.recorder
+                    .degraded(Category::Tables, location, Reason::Approximated)?;
             }
             let mut shape = Shape::new(id, ShapeKind::Table(converted));
             shape.xfrm = xfrm;
@@ -667,7 +938,10 @@ impl Reader<'_, '_, '_> {
         };
         // An OLE object carries its preview picture.
         let fallback = match data.descendant("pic") {
-            Some(picture) => match picture.path(&["blipFill", "blip"]).and_then(|blip| blip.attr("r:embed")) {
+            Some(picture) => match picture
+                .path(&["blipFill", "blip"])
+                .and_then(|blip| blip.attr("r:embed"))
+            {
                 Some(rel) => self.image(owner, rel, location)?,
                 None => None,
             },
@@ -675,8 +949,15 @@ impl Reader<'_, '_, '_> {
         };
         if what == Opaque::Diagram {
             if let Some(shapes) = self.diagram_drawing(owner, data, location, context)? {
-                self.recorder.degraded(Category::Diagrams, location, Reason::FlattenedToText)?;
-                let mut group = Shape::new(id, ShapeKind::Group { children: shapes, child: xfrm.map_or((0, 0, 0, 0), |x| (0, 0, x.cx, x.cy)) });
+                self.recorder
+                    .degraded(Category::Diagrams, location, Reason::FlattenedToText)?;
+                let mut group = Shape::new(
+                    id,
+                    ShapeKind::Group {
+                        children: shapes,
+                        child: xfrm.map_or((0, 0, 0, 0), |x| (0, 0, x.cx, x.cy)),
+                    },
+                );
                 group.xfrm = xfrm;
                 group.name = name;
                 return Ok(Some(group));
@@ -689,9 +970,11 @@ impl Reader<'_, '_, '_> {
             _ => Category::Other,
         };
         if fallback.is_some() {
-            self.recorder.degraded(category, location, Reason::ReplacedByPicture)?;
+            self.recorder
+                .degraded(category, location, Reason::ReplacedByPicture)?;
         } else {
-            self.recorder.dropped(category, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(category, location, Reason::NotYetSupported)?;
         }
         let mut shape = Shape::new(id, ShapeKind::Opaque { what, fallback });
         shape.xfrm = xfrm;
@@ -700,9 +983,21 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The drawing fallback PowerPoint saves beside a SmartArt diagram.
-    fn diagram_drawing(&mut self, owner: &PackURI, data: &Element, location: Location, context: &MasterContext) -> Result<Option<Vec<Shape>>> {
-        let Some(ids) = data.child("relIds") else { return Ok(None) };
-        let Some(data_part) = ids.attr("r:dm").and_then(|id| self.target(owner, id)).and_then(|(t, ..)| PackURI::new(t).ok()) else {
+    fn diagram_drawing(
+        &mut self,
+        owner: &PackURI,
+        data: &Element,
+        location: Location,
+        context: &MasterContext,
+    ) -> Result<Option<Vec<Shape>>> {
+        let Some(ids) = data.child("relIds") else {
+            return Ok(None);
+        };
+        let Some(data_part) = ids
+            .attr("r:dm")
+            .and_then(|id| self.target(owner, id))
+            .and_then(|(t, ..)| PackURI::new(t).ok())
+        else {
             return Ok(None);
         };
         let drawing = self
@@ -710,8 +1005,12 @@ impl Reader<'_, '_, '_> {
             .into_iter()
             .next()
             .or_else(|| self.related(owner, "/diagramDrawing").into_iter().next());
-        let Some(drawing) = drawing.and_then(|name| self.load(&name)) else { return Ok(None) };
-        let Some(tree) = drawing.root.child("spTree") else { return Ok(None) };
+        let Some(drawing) = drawing.and_then(|name| self.load(&name)) else {
+            return Ok(None);
+        };
+        let Some(tree) = drawing.root.child("spTree") else {
+            return Ok(None);
+        };
         let mut shapes = Vec::new();
         for element in &tree.children {
             if let Some(shape) = self.shape(element, &drawing.name, location, None, context, 1)? {
@@ -723,17 +1022,22 @@ impl Reader<'_, '_, '_> {
 
     fn image(&mut self, owner: &PackURI, id: &str, location: Location) -> Result<Option<ImageRef>> {
         let Some((target, external, _)) = self.target(owner, id) else {
-            self.recorder.dropped(Category::Images, location, Reason::UnreadableSource)?;
+            self.recorder
+                .dropped(Category::Images, location, Reason::UnreadableSource)?;
             return Ok(None);
         };
         if external {
-            self.recorder.dropped(Category::Images, location, Reason::NotYetSupported)?;
+            self.recorder
+                .dropped(Category::Images, location, Reason::NotYetSupported)?;
             return Ok(None);
         }
         if let Some(known) = self.images.get(&target) {
             return Ok(*known);
         }
-        let bytes = PackURI::new(target.clone()).ok().and_then(|name| self.opc.get_part(&name).ok()).map(|part| part.blob().to_vec());
+        let bytes = PackURI::new(target.clone())
+            .ok()
+            .and_then(|name| self.opc.get_part(&name).ok())
+            .map(|part| part.blob().to_vec());
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
                 let mut kind = crate::shared::image::sniff(&bytes);
@@ -744,7 +1048,8 @@ impl Reader<'_, '_, '_> {
                 Some(ImageRef(self.deck_images.len() - 1))
             },
             _ => {
-                self.recorder.dropped(Category::Images, location, Reason::UnreadableSource)?;
+                self.recorder
+                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
                 None
             },
         };
@@ -770,7 +1075,11 @@ impl Reader<'_, '_, '_> {
             return Some(Link::Url(target));
         }
         if action.starts_with("ppaction://hlinksldjump") || action.is_empty() {
-            return self.slide_parts.iter().position(|name| *name == target).map(Link::Slide);
+            return self
+                .slide_parts
+                .iter()
+                .position(|name| *name == target)
+                .map(Link::Slide);
         }
         None
     }
@@ -779,28 +1088,39 @@ impl Reader<'_, '_, '_> {
         if let Some(preset) = properties.child("prstGeom") {
             let token = preset.attr("prst").unwrap_or("rect");
             let Some(preset_value) = Preset::from_token(token) else {
-                let _ = self.recorder.degraded(Category::Shapes, location, Reason::Approximated);
-                return Some(Geometry::Preset { preset: Preset::RECT, adjust: Vec::new() });
+                let _ = self
+                    .recorder
+                    .degraded(Category::Shapes, location, Reason::Approximated);
+                return Some(Geometry::Preset {
+                    preset: Preset::RECT,
+                    adjust: Vec::new(),
+                });
             };
             let adjust = preset
                 .child("avLst")
                 .map(|list| {
                     list.children_named("gd")
                         .filter_map(|gd| {
-                            let value = gd.attr("fmla")?.strip_prefix("val ")?.trim().parse().ok()?;
+                            let value =
+                                gd.attr("fmla")?.strip_prefix("val ")?.trim().parse().ok()?;
                             Some((gd.attr("name")?.to_owned(), value))
                         })
                         .collect()
                 })
                 .unwrap_or_default();
-            return Some(Geometry::Preset { preset: preset_value, adjust });
+            return Some(Geometry::Preset {
+                preset: preset_value,
+                adjust,
+            });
         }
         let custom = properties.child("custGeom")?;
         let mut paths = Vec::new();
         for path in custom.child("pathLst")?.children_named("path") {
             let width = path.attr_i64("w").unwrap_or(0);
             let height = path.attr_i64("h").unwrap_or(0);
-            let point = |element: &Element| -> (i64, i64) { (coordinate(element.attr("x")), coordinate(element.attr("y"))) };
+            let point = |element: &Element| -> (i64, i64) {
+                (coordinate(element.attr("x")), coordinate(element.attr("y")))
+            };
             let mut commands = Vec::new();
             let mut current = (0i64, 0i64);
             for command in &path.children {
@@ -828,15 +1148,25 @@ impl Reader<'_, '_, '_> {
                         let points: Vec<_> = command.children_named("pt").map(point).collect();
                         if points.len() == 2 {
                             // Elevate the quadratic to a cubic.
-                            let c1 = (current.0 + 2 * (points[0].0 - current.0) / 3, current.1 + 2 * (points[0].1 - current.1) / 3);
-                            let c2 = (points[1].0 + 2 * (points[0].0 - points[1].0) / 3, points[1].1 + 2 * (points[0].1 - points[1].1) / 3);
+                            let c1 = (
+                                current.0 + 2 * (points[0].0 - current.0) / 3,
+                                current.1 + 2 * (points[0].1 - current.1) / 3,
+                            );
+                            let c2 = (
+                                points[1].0 + 2 * (points[0].0 - points[1].0) / 3,
+                                points[1].1 + 2 * (points[0].1 - points[1].1) / 3,
+                            );
                             current = points[1];
                             commands.push(PathCommand::CubicTo([c1, c2, points[1]]));
                         }
                     },
                     "close" => commands.push(PathCommand::Close),
                     _ => {
-                        let _ = self.recorder.degraded(Category::Shapes, location, Reason::Approximated);
+                        let _ = self.recorder.degraded(
+                            Category::Shapes,
+                            location,
+                            Reason::Approximated,
+                        );
                     },
                 }
             }
@@ -869,20 +1199,37 @@ impl Reader<'_, '_, '_> {
                         .child("gsLst")
                         .map(|list| {
                             list.children_named("gs")
-                                .filter_map(|gs| Some((gs.attr_i64("pos").unwrap_or(0).clamp(0, 100_000) as u32, self.color_of(gs)?)))
+                                .filter_map(|gs| {
+                                    Some((
+                                        gs.attr_i64("pos").unwrap_or(0).clamp(0, 100_000) as u32,
+                                        self.color_of(gs)?,
+                                    ))
+                                })
                                 .collect()
                         })
                         .unwrap_or_default();
                     if stops.is_empty() {
                         return None;
                     }
-                    let angle = child.child("lin").and_then(|lin| lin.attr_i64("ang")).unwrap_or(0) as i32;
+                    let angle = child
+                        .child("lin")
+                        .and_then(|lin| lin.attr_i64("ang"))
+                        .unwrap_or(0) as i32;
                     return Some(Fill::Gradient { stops, angle });
                 },
                 "pattFill" => {
-                    let foreground = child.child("fgClr").and_then(|c| self.color_of(c)).unwrap_or(Color::Rgb(RGBColor::new(0, 0, 0)));
-                    let background = child.child("bgClr").and_then(|c| self.color_of(c)).unwrap_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)));
-                    return Some(Fill::Pattern { foreground, background });
+                    let foreground = child
+                        .child("fgClr")
+                        .and_then(|c| self.color_of(c))
+                        .unwrap_or(Color::Rgb(RGBColor::new(0, 0, 0)));
+                    let background = child
+                        .child("bgClr")
+                        .and_then(|c| self.color_of(c))
+                        .unwrap_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)));
+                    return Some(Fill::Pattern {
+                        foreground,
+                        background,
+                    });
                 },
                 "blipFill" => {
                     let id = child.child("blip").and_then(|blip| blip.attr("r:embed"))?;
@@ -903,10 +1250,24 @@ impl Reader<'_, '_, '_> {
         let color = line
             .child("solidFill")
             .and_then(|fill| self.color_of(fill))
-            .or_else(|| line.child("gradFill").and_then(|g| g.descendant("gs")).and_then(|gs| self.color_of(gs)));
+            .or_else(|| {
+                line.child("gradFill")
+                    .and_then(|g| g.descendant("gs"))
+                    .and_then(|gs| self.color_of(gs))
+            });
         let width = line.attr_i64("w");
         let Some(color) = color else {
-            return if width.is_some() { Line::Solid { color: Color::Rgb(RGBColor::new(0, 0, 0)), width, dash: Dash::Solid, head: None, tail: None } } else { Line::Inherit };
+            return if width.is_some() {
+                Line::Solid {
+                    color: Color::Rgb(RGBColor::new(0, 0, 0)),
+                    width,
+                    dash: Dash::Solid,
+                    head: None,
+                    tail: None,
+                }
+            } else {
+                Line::Inherit
+            };
         };
         let dash = match line.child("prstDash").and_then(|d| d.attr("val")) {
             Some("dot") => Dash::Dot,
@@ -936,14 +1297,32 @@ impl Reader<'_, '_, '_> {
                 Some("lg") => ArrowSize::Large,
                 _ => ArrowSize::Medium,
             };
-            Some(ArrowHead { kind, width: size(end.attr("w")), length: size(end.attr("len")) })
+            Some(ArrowHead {
+                kind,
+                width: size(end.attr("w")),
+                length: size(end.attr("len")),
+            })
         };
-        Line::Solid { color, width, dash, head: arrow("headEnd"), tail: arrow("tailEnd") }
+        Line::Solid {
+            color,
+            width,
+            dash,
+            head: arrow("headEnd"),
+            tail: arrow("tailEnd"),
+        }
     }
 
     fn color_with_alpha(&self, holder: &Element) -> Option<(Color, u32)> {
-        let element = holder.children.iter().find(|c| matches!(c.name.as_str(), "srgbClr" | "schemeClr" | "sysClr" | "prstClr" | "scrgbClr" | "hslClr"))?;
-        let alpha = element.child("alpha").and_then(|a| a.attr_i64("val")).map_or(100_000, |v| v.clamp(0, 100_000) as u32);
+        let element = holder.children.iter().find(|c| {
+            matches!(
+                c.name.as_str(),
+                "srgbClr" | "schemeClr" | "sysClr" | "prstClr" | "scrgbClr" | "hslClr"
+            )
+        })?;
+        let alpha = element
+            .child("alpha")
+            .and_then(|a| a.attr_i64("val"))
+            .map_or(100_000, |v| v.clamp(0, 100_000) as u32);
         Some((self.color_element(element)?, alpha))
     }
 
@@ -954,7 +1333,9 @@ impl Reader<'_, '_, '_> {
     fn color_element(&self, element: &Element) -> Option<Color> {
         let base = match element.name.as_str() {
             "srgbClr" => Color::Rgb(crate::shared::color::parse_hex(element.attr("val")?)?),
-            "sysClr" => Color::Rgb(crate::shared::color::parse_hex(element.attr("lastClr").unwrap_or("000000"))?),
+            "sysClr" => Color::Rgb(crate::shared::color::parse_hex(
+                element.attr("lastClr").unwrap_or("000000"),
+            )?),
             "prstClr" => Color::Rgb(match element.attr("val")? {
                 "white" => RGBColor::new(0xFF, 0xFF, 0xFF),
                 "red" => RGBColor::new(0xFF, 0, 0),
@@ -998,11 +1379,19 @@ impl Reader<'_, '_, '_> {
             rgb = luminance(rgb, modulate.unwrap_or(100_000), offset.unwrap_or(0));
         }
         if let Some(shade) = shade {
-            let scale = |c: u8| (f64::from(c) * shade as f64 / 100_000.0).round().clamp(0.0, 255.0) as u8;
+            let scale = |c: u8| {
+                (f64::from(c) * shade as f64 / 100_000.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
             rgb = RGBColor::new(scale(rgb.r), scale(rgb.g), scale(rgb.b));
         }
         if let Some(tint) = tint {
-            let scale = |c: u8| (255.0 - (255.0 - f64::from(c)) * tint as f64 / 100_000.0).round().clamp(0.0, 255.0) as u8;
+            let scale = |c: u8| {
+                (255.0 - (255.0 - f64::from(c)) * tint as f64 / 100_000.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
             rgb = RGBColor::new(scale(rgb.r), scale(rgb.g), scale(rgb.b));
         }
         Some(Color::Rgb(rgb))
@@ -1015,10 +1404,15 @@ impl Reader<'_, '_, '_> {
             match element.child(&name) {
                 Some(properties) => {
                     let para = self.para_props(properties);
-                    let run = properties.child("defRPr").map(|r| self.run_props(r, None)).unwrap_or_default();
+                    let run = properties
+                        .child("defRPr")
+                        .map(|r| self.run_props(r, None))
+                        .unwrap_or_default();
                     style.levels.push((para, run));
                 },
-                None => style.levels.push((ParaProps::default(), RunProps::default())),
+                None => style
+                    .levels
+                    .push((ParaProps::default(), RunProps::default())),
             }
         }
         style
@@ -1028,18 +1422,39 @@ impl Reader<'_, '_, '_> {
         let spacing = |name: &str| {
             let holder = element.child(name)?;
             if let Some(pct) = holder.child("spcPct") {
-                return Some(Spacing::Percent(pct.attr_i64("val")?.clamp(0, 13_200_000) as u32));
+                return Some(Spacing::Percent(
+                    pct.attr_i64("val")?.clamp(0, 13_200_000) as u32
+                ));
             }
-            holder.child("spcPts").and_then(|pts| Some(Spacing::Points(pts.attr_i64("val")?.clamp(0, 158_400) as u32)))
+            holder.child("spcPts").and_then(|pts| {
+                Some(Spacing::Points(
+                    pts.attr_i64("val")?.clamp(0, 158_400) as u32
+                ))
+            })
         };
         let mut bullet = Bullet::Inherit;
         let color = element.child("buClr").and_then(|c| self.color_of(c));
-        let size = element.child("buSzPct").and_then(|s| s.attr_i64("val")).map(|v| v.clamp(25_000, 400_000) as u32);
-        let font = element.child("buFont").and_then(|f| f.attr("typeface")).map(str::to_owned);
+        let size = element
+            .child("buSzPct")
+            .and_then(|s| s.attr_i64("val"))
+            .map(|v| v.clamp(25_000, 400_000) as u32);
+        let font = element
+            .child("buFont")
+            .and_then(|f| f.attr("typeface"))
+            .map(str::to_owned);
         if element.child("buNone").is_some() {
             bullet = Bullet::None;
-        } else if let Some(character) = element.child("buChar").and_then(|c| c.attr("char")).and_then(|c| c.chars().next()) {
-            bullet = Bullet::Char { character, font, size, color };
+        } else if let Some(character) = element
+            .child("buChar")
+            .and_then(|c| c.attr("char"))
+            .and_then(|c| c.chars().next())
+        {
+            bullet = Bullet::Char {
+                character,
+                font,
+                size,
+                color,
+            };
         } else if let Some(number) = element.child("buAutoNum") {
             let scheme = match number.attr("type").unwrap_or_default() {
                 "arabicParenR" => Numbering::ArabicParenRight,
@@ -1050,10 +1465,20 @@ impl Reader<'_, '_, '_> {
                 "alphaLcParenR" => Numbering::AlphaLowerParenRight,
                 _ => Numbering::ArabicPeriod,
             };
-            bullet = Bullet::Number { scheme, start_at: number.attr_i64("startAt").and_then(|v| u16::try_from(v).ok()).unwrap_or(1) };
+            bullet = Bullet::Number {
+                scheme,
+                start_at: number
+                    .attr_i64("startAt")
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(1),
+            };
         }
         ParaProps {
-            level: element.attr_i64("lvl").and_then(|v| u8::try_from(v).ok()).unwrap_or(0).min(8),
+            level: element
+                .attr_i64("lvl")
+                .and_then(|v| u8::try_from(v).ok())
+                .unwrap_or(0)
+                .min(8),
             align: element.attr("algn").and_then(|a| match a {
                 "l" => Some(Align::Left),
                 "ctr" => Some(Align::Center),
@@ -1074,7 +1499,11 @@ impl Reader<'_, '_, '_> {
 
     fn run_props(&self, element: &Element, owner: Option<&PackURI>) -> RunProps {
         let font = |name: &str| {
-            element.child(name).and_then(|f| f.attr("typeface")).filter(|f| !f.is_empty()).map(|typeface| self.theme_font(typeface))
+            element
+                .child(name)
+                .and_then(|f| f.attr("typeface"))
+                .filter(|f| !f.is_empty())
+                .map(|typeface| self.theme_font(typeface))
         };
         RunProps {
             bold: element.attr_bool("b"),
@@ -1088,14 +1517,26 @@ impl Reader<'_, '_, '_> {
             complex: font("cs"),
             symbol: font("sym"),
             baseline: element.attr_i64("baseline").map(|b| b as i32),
-            link: owner.and_then(|owner| element.child("hlinkClick").and_then(|link| self.link(link, owner))),
+            link: owner.and_then(|owner| {
+                element
+                    .child("hlinkClick")
+                    .and_then(|link| self.link(link, owner))
+            }),
         }
     }
 
     fn theme_font(&self, typeface: &str) -> String {
         match typeface {
-            "+mj-lt" => self.theme.major_latin.clone().unwrap_or_else(|| "Calibri".to_owned()),
-            "+mn-lt" => self.theme.minor_latin.clone().unwrap_or_else(|| "Calibri".to_owned()),
+            "+mj-lt" => self
+                .theme
+                .major_latin
+                .clone()
+                .unwrap_or_else(|| "Calibri".to_owned()),
+            "+mn-lt" => self
+                .theme
+                .minor_latin
+                .clone()
+                .unwrap_or_else(|| "Calibri".to_owned()),
             "+mj-ea" => self.theme.major_east_asian.clone().unwrap_or_default(),
             "+mn-ea" => self.theme.minor_east_asian.clone().unwrap_or_default(),
             other => other.to_owned(),
@@ -1104,15 +1545,33 @@ impl Reader<'_, '_, '_> {
 
     /// A text body; `style` supplies inherited per-level formatting that
     /// fills what runs and paragraphs leave unstated.
-    fn body(&self, element: &Element, style: Option<&ListStyle>, owner: Option<&PackURI>) -> TextBody {
-        let mut body = TextBody { props: element.child("bodyPr").map(body_props_of).unwrap_or_default(), paragraphs: Vec::new() };
+    fn body(
+        &self,
+        element: &Element,
+        style: Option<&ListStyle>,
+        owner: Option<&PackURI>,
+    ) -> TextBody {
+        let mut body = TextBody {
+            props: element
+                .child("bodyPr")
+                .map(body_props_of)
+                .unwrap_or_default(),
+            paragraphs: Vec::new(),
+        };
         let mut local = style.cloned().unwrap_or_default();
         if let Some(list) = element.child("lstStyle") {
             overlay(&mut local, &self.list_style(list));
         }
         for paragraph in element.children_named("p") {
-            let mut props = paragraph.child("pPr").map(|p| self.para_props(p)).unwrap_or_default();
-            let (level_para, level_run) = local.levels.get(usize::from(props.level)).cloned().unwrap_or_default();
+            let mut props = paragraph
+                .child("pPr")
+                .map(|p| self.para_props(p))
+                .unwrap_or_default();
+            let (level_para, level_run) = local
+                .levels
+                .get(usize::from(props.level))
+                .cloned()
+                .unwrap_or_default();
             fill_para(&mut props, &level_para);
             let mut runs = Vec::new();
             for run in &paragraph.children {
@@ -1122,16 +1581,28 @@ impl Reader<'_, '_, '_> {
                     "fld" => (false, field_kind(run.attr("type").unwrap_or_default())),
                     _ => continue,
                 };
-                let mut run_props = run.child("rPr").map(|r| self.run_props(r, owner)).unwrap_or_default();
+                let mut run_props = run
+                    .child("rPr")
+                    .map(|r| self.run_props(r, owner))
+                    .unwrap_or_default();
                 fill_run(&mut run_props, &level_run);
-                runs.push(Run { text: run.child("t").map(|t| t.text.clone()).unwrap_or_default(), props: run_props, line_break, field });
+                runs.push(Run {
+                    text: run.child("t").map(|t| t.text.clone()).unwrap_or_default(),
+                    props: run_props,
+                    line_break,
+                    field,
+                });
             }
             let end_props = paragraph.child("endParaRPr").map(|r| {
                 let mut props = self.run_props(r, None);
                 fill_run(&mut props, &level_run);
                 props
             });
-            body.paragraphs.push(Paragraph { props, runs, end_props });
+            body.paragraphs.push(Paragraph {
+                props,
+                runs,
+                end_props,
+            });
         }
         body
     }
@@ -1143,23 +1614,30 @@ impl Reader<'_, '_, '_> {
             _ => Speed::Fast,
         };
         let on_click = element.attr_bool("advClick") != Some(false);
-        let after_ms = element.attr_i64("advTm").and_then(|v| u32::try_from(v).ok());
-        let effect_element = element.children.iter().find(|c| !matches!(c.name.as_str(), "sndAc" | "extLst"));
-        let direction = effect_element.and_then(|e| e.attr("dir")).and_then(|dir| match dir {
-            "l" => Some(Direction::Left),
-            "r" => Some(Direction::Right),
-            "u" => Some(Direction::Up),
-            "d" => Some(Direction::Down),
-            "lu" => Some(Direction::LeftUp),
-            "ru" => Some(Direction::RightUp),
-            "ld" => Some(Direction::LeftDown),
-            "rd" => Some(Direction::RightDown),
-            "horz" => Some(Direction::Horizontal),
-            "vert" => Some(Direction::Vertical),
-            "in" => Some(Direction::In),
-            "out" => Some(Direction::Out),
-            _ => None,
-        });
+        let after_ms = element
+            .attr_i64("advTm")
+            .and_then(|v| u32::try_from(v).ok());
+        let effect_element = element
+            .children
+            .iter()
+            .find(|c| !matches!(c.name.as_str(), "sndAc" | "extLst"));
+        let direction = effect_element
+            .and_then(|e| e.attr("dir"))
+            .and_then(|dir| match dir {
+                "l" => Some(Direction::Left),
+                "r" => Some(Direction::Right),
+                "u" => Some(Direction::Up),
+                "d" => Some(Direction::Down),
+                "lu" => Some(Direction::LeftUp),
+                "ru" => Some(Direction::RightUp),
+                "ld" => Some(Direction::LeftDown),
+                "rd" => Some(Direction::RightDown),
+                "horz" => Some(Direction::Horizontal),
+                "vert" => Some(Direction::Vertical),
+                "in" => Some(Direction::In),
+                "out" => Some(Direction::Out),
+                _ => None,
+            });
         let mut exact = true;
         let effect = match effect_element.map(|e| e.name.as_str()) {
             None => TransitionEffect::None,
@@ -1193,9 +1671,19 @@ impl Reader<'_, '_, '_> {
         if exact {
             self.recorder.converted(Category::Transitions, 1);
         } else {
-            self.recorder.degraded(Category::Transitions, Location::Slide { slide }, Reason::Approximated)?;
+            self.recorder.degraded(
+                Category::Transitions,
+                Location::Slide { slide },
+                Reason::Approximated,
+            )?;
         }
-        Ok(Some(Transition { effect, direction, speed, on_click, after_ms }))
+        Ok(Some(Transition {
+            effect,
+            direction,
+            speed,
+            on_click,
+            after_ms,
+        }))
     }
 }
 
@@ -1218,7 +1706,9 @@ fn complete(layout: &mut Inherited, master: &Inherited) {
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 fn coordinate(value: Option<&str>) -> i64 {
@@ -1241,8 +1731,17 @@ fn xfrm_of(element: &Element) -> Option<Xfrm> {
 
 fn body_props_of(element: &Element) -> BodyProps {
     let inset = |name: &str| element.attr_i64(name);
-    let insets = (inset("lIns").is_some() || inset("tIns").is_some() || inset("rIns").is_some() || inset("bIns").is_some()).then(|| {
-        [inset("lIns").unwrap_or(91_440), inset("tIns").unwrap_or(45_720), inset("rIns").unwrap_or(91_440), inset("bIns").unwrap_or(45_720)]
+    let insets = (inset("lIns").is_some()
+        || inset("tIns").is_some()
+        || inset("rIns").is_some()
+        || inset("bIns").is_some())
+    .then(|| {
+        [
+            inset("lIns").unwrap_or(91_440),
+            inset("tIns").unwrap_or(45_720),
+            inset("rIns").unwrap_or(91_440),
+            inset("bIns").unwrap_or(45_720),
+        ]
     });
     BodyProps {
         anchor: element.attr("anchor").map(|a| match a {
@@ -1261,7 +1760,10 @@ fn body_props_of(element: &Element) -> BodyProps {
         } else {
             None
         },
-        vertical: matches!(element.attr("vert"), Some("vert" | "eaVert" | "vert270" | "wordArtVert")),
+        vertical: matches!(
+            element.attr("vert"),
+            Some("vert" | "eaVert" | "vert270" | "wordArtVert")
+        ),
     }
 }
 
@@ -1326,7 +1828,8 @@ fn fill_run(target: &mut RunProps, from: &RunProps) {
 /// Overlays the stated values of `top` onto `base`.
 fn overlay(base: &mut ListStyle, top: &ListStyle) {
     while base.levels.len() < top.levels.len() {
-        base.levels.push((ParaProps::default(), RunProps::default()));
+        base.levels
+            .push((ParaProps::default(), RunProps::default()));
     }
     for (index, (para, run)) in top.levels.iter().enumerate() {
         let (base_para, base_run) = &mut base.levels[index];
@@ -1340,7 +1843,11 @@ fn overlay(base: &mut ListStyle, top: &ListStyle) {
 }
 
 fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
-    let (r, g, b) = (f64::from(rgb.r) / 255.0, f64::from(rgb.g) / 255.0, f64::from(rgb.b) / 255.0);
+    let (r, g, b) = (
+        f64::from(rgb.r) / 255.0,
+        f64::from(rgb.g) / 255.0,
+        f64::from(rgb.b) / 255.0,
+    );
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let mut lightness = (max + min) / 2.0;
@@ -1348,7 +1855,11 @@ fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
     let (hue, saturation) = if delta == 0.0 {
         (0.0, 0.0)
     } else {
-        let saturation = if lightness > 0.5 { delta / (2.0 - max - min) } else { delta / (max + min) };
+        let saturation = if lightness > 0.5 {
+            delta / (2.0 - max - min)
+        } else {
+            delta / (max + min)
+        };
         let hue = if max == r {
             ((g - b) / delta).rem_euclid(6.0)
         } else if max == g {
@@ -1358,7 +1869,8 @@ fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
         };
         (hue / 6.0, saturation)
     };
-    lightness = (lightness * modulate as f64 / 100_000.0 + offset as f64 / 100_000.0).clamp(0.0, 1.0);
+    lightness =
+        (lightness * modulate as f64 / 100_000.0 + offset as f64 / 100_000.0).clamp(0.0, 1.0);
     let convert = |p: f64, q: f64, mut t: f64| {
         t = t.rem_euclid(1.0);
         if t < 1.0 / 6.0 {
@@ -1374,9 +1886,17 @@ fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
     let (r, g, b) = if saturation == 0.0 {
         (lightness, lightness, lightness)
     } else {
-        let q = if lightness < 0.5 { lightness * (1.0 + saturation) } else { lightness + saturation - lightness * saturation };
+        let q = if lightness < 0.5 {
+            lightness * (1.0 + saturation)
+        } else {
+            lightness + saturation - lightness * saturation
+        };
         let p = 2.0 * lightness - q;
-        (convert(p, q, hue + 1.0 / 3.0), convert(p, q, hue), convert(p, q, hue - 1.0 / 3.0))
+        (
+            convert(p, q, hue + 1.0 / 3.0),
+            convert(p, q, hue),
+            convert(p, q, hue - 1.0 / 3.0),
+        )
     };
     let byte = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     RGBColor::new(byte(r), byte(g), byte(b))
@@ -1384,7 +1904,14 @@ fn luminance(rgb: RGBColor, modulate: i64, offset: i64) -> RGBColor {
 
 fn parse_date(text: &str) -> Option<(u16, u16, u16, u16, u16, u16)> {
     let digits = |range: std::ops::Range<usize>| text.get(range)?.parse::<u16>().ok();
-    Some((digits(0..4)?, digits(5..7)?, digits(8..10)?, digits(11..13).unwrap_or(0), digits(14..16).unwrap_or(0), digits(17..19).unwrap_or(0)))
+    Some((
+        digits(0..4)?,
+        digits(5..7)?,
+        digits(8..10)?,
+        digits(11..13).unwrap_or(0),
+        digits(14..16).unwrap_or(0),
+        digits(17..19).unwrap_or(0),
+    ))
 }
 
 fn theme_from(root: &Element) -> Theme {
@@ -1492,7 +2019,10 @@ mod tests {
 
     #[test]
     fn dates_parse_from_iso_text() {
-        assert_eq!(parse_date("2024-03-05T06:07:08.000"), Some((2024, 3, 5, 6, 7, 8)));
+        assert_eq!(
+            parse_date("2024-03-05T06:07:08.000"),
+            Some((2024, 3, 5, 6, 7, 8))
+        );
         assert_eq!(parse_date("bad"), None);
     }
 }
