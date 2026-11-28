@@ -27,6 +27,7 @@
 
 mod model;
 mod reader;
+mod text;
 mod tree;
 mod writer;
 

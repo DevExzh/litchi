@@ -11,13 +11,14 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
 
 use super::model::{
-    Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color, Dash,
-    Deck, Direction, Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master,
-    Numbering, ParaProps, Paragraph, PathCommand, PlaceholderKind, Run, RunProps, SchemeSlot,
-    Shape, ShapeKind, Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
+    Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Cell, Color, Dash, Deck, Direction,
+    Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master, Paragraph,
+    PathCommand, PlaceholderKind, SchemeSlot, Shape, ShapeKind, Speed, Table, TextBody, Theme,
+    Transition, TransitionEffect, Xfrm,
 };
 use super::tree::escape;
 use crate::{Error, Result};
+use litchi_drawingml::text::body::rich as dml_rich;
 
 const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main""#;
 const DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
@@ -32,7 +33,7 @@ fn uri(name: &str) -> Result<PackURI> {
 }
 
 /// One part being assembled, with its relationships.
-struct PartDraft {
+pub(super) struct PartDraft {
     name: String,
     content_type: &'static str,
     body: Vec<u8>,
@@ -50,7 +51,7 @@ impl PartDraft {
     }
 
     /// Adds a relationship and returns its id.
-    fn relate(
+    pub(super) fn relate(
         &mut self,
         reltype: &'static str,
         target: impl Into<String>,
@@ -770,18 +771,10 @@ impl Writer<'_> {
     }
 
     fn paragraph(&mut self, paragraph: &Paragraph, part: &mut PartDraft) -> String {
-        let mut xml = String::from("<a:p>");
-        let p_pr = para_pr("a:pPr", &paragraph.props, None);
-        xml.push_str(&p_pr);
-        for run in &paragraph.runs {
-            xml.push_str(&run_xml(run, part));
-        }
-        let end = paragraph.end_props.as_ref().map_or_else(
-            || "<a:endParaRPr lang=\"en-US\" dirty=\"0\"/>".to_owned(),
-            |props| run_pr("a:endParaRPr", props, None),
-        );
-        xml.push_str(&end);
-        xml.push_str("</a:p>");
+        let converted = super::text::paragraph(paragraph, part);
+        let mut xml = String::new();
+        // Every value the model holds is a valid DrawingML value.
+        let _ = dml_rich::write_paragraphs(&mut xml, std::slice::from_ref(&converted));
         xml
     }
 }
@@ -1058,218 +1051,6 @@ fn body_pr(props: &BodyProps) -> String {
     xml
 }
 
-fn spacing_xml(element: &str, spacing: Spacing) -> String {
-    match spacing {
-        Spacing::Percent(value) => format!(
-            "<{element}><a:spcPct val=\"{}\"/></{element}>",
-            value.min(13_200_000)
-        ),
-        Spacing::Points(value) => format!(
-            "<{element}><a:spcPts val=\"{}\"/></{element}>",
-            value.min(158_400)
-        ),
-    }
-}
-
-fn para_pr(element: &str, props: &ParaProps, default_run: Option<String>) -> String {
-    let mut attributes = String::new();
-    if let Some(margin) = props.margin_left {
-        let _ = write!(attributes, " marL=\"{}\"", margin.clamp(0, 51_206_400));
-    }
-    if let Some(indent) = props.indent {
-        let _ = write!(
-            attributes,
-            " indent=\"{}\"",
-            indent.clamp(-51_206_400, 51_206_400)
-        );
-    }
-    if props.level > 0 && element == "a:pPr" {
-        let _ = write!(attributes, " lvl=\"{}\"", props.level.min(8));
-    }
-    if let Some(align) = props.align {
-        attributes.push_str(match align {
-            Align::Left => " algn=\"l\"",
-            Align::Center => " algn=\"ctr\"",
-            Align::Right => " algn=\"r\"",
-            Align::Justify => " algn=\"just\"",
-            Align::Distributed => " algn=\"dist\"",
-        });
-    }
-    if props.right_to_left == Some(true) {
-        attributes.push_str(" rtl=\"1\"");
-    }
-    let mut children = String::new();
-    if let Some(spacing) = props.line_spacing {
-        children.push_str(&spacing_xml("a:lnSpc", spacing));
-    }
-    if let Some(spacing) = props.space_before {
-        children.push_str(&spacing_xml("a:spcBef", spacing));
-    }
-    if let Some(spacing) = props.space_after {
-        children.push_str(&spacing_xml("a:spcAft", spacing));
-    }
-    match &props.bullet {
-        Bullet::Inherit => {},
-        Bullet::None => children.push_str("<a:buNone/>"),
-        Bullet::Char {
-            character,
-            font,
-            size,
-            color,
-        } => {
-            if let Some(color) = color {
-                let _ = write!(
-                    children,
-                    "<a:buClr>{}</a:buClr>",
-                    color_xml(*color, 100_000)
-                );
-            }
-            if let Some(size) = size {
-                let _ = write!(
-                    children,
-                    "<a:buSzPct val=\"{}\"/>",
-                    size.clamp(&25_000, &400_000)
-                );
-            }
-            if let Some(font) = font {
-                let _ = write!(children, "<a:buFont typeface=\"{}\"/>", escape(font));
-            }
-            let _ = write!(
-                children,
-                "<a:buChar char=\"{}\"/>",
-                escape(&character.to_string())
-            );
-        },
-        Bullet::Number { scheme, start_at } => {
-            let _ = write!(
-                children,
-                "<a:buAutoNum type=\"{}\"{}/>",
-                numbering_name(*scheme),
-                if *start_at > 1 {
-                    format!(" startAt=\"{start_at}\"")
-                } else {
-                    String::new()
-                }
-            );
-        },
-    }
-    if let Some(run) = default_run {
-        children.push_str(&run);
-    }
-    if attributes.is_empty() && children.is_empty() {
-        return String::new();
-    }
-    if children.is_empty() {
-        format!("<{element}{attributes}/>")
-    } else {
-        format!("<{element}{attributes}>{children}</{element}>")
-    }
-}
-
-pub(super) fn numbering_name(scheme: Numbering) -> &'static str {
-    match scheme {
-        Numbering::ArabicPeriod => "arabicPeriod",
-        Numbering::ArabicParenRight => "arabicParenR",
-        Numbering::RomanUpperPeriod => "romanUcPeriod",
-        Numbering::RomanLowerPeriod => "romanLcPeriod",
-        Numbering::AlphaUpperPeriod => "alphaUcPeriod",
-        Numbering::AlphaLowerPeriod => "alphaLcPeriod",
-        Numbering::AlphaLowerParenRight => "alphaLcParenR",
-    }
-}
-
-fn run_pr(element: &str, props: &RunProps, link: Option<String>) -> String {
-    let mut attributes = String::from(if element == "a:defRPr" {
-        ""
-    } else {
-        " lang=\"en-US\""
-    });
-    if let Some(size) = props.size {
-        let _ = write!(attributes, " sz=\"{}\"", size.clamp(100, 400_000));
-    }
-    let flag = |name: &str, value: Option<bool>| {
-        value
-            .map(|value| format!(" {name}=\"{}\"", u8::from(value)))
-            .unwrap_or_default()
-    };
-    attributes.push_str(&flag("b", props.bold));
-    attributes.push_str(&flag("i", props.italic));
-    if let Some(underline) = props.underline {
-        attributes.push_str(if underline {
-            " u=\"sng\""
-        } else {
-            " u=\"none\""
-        });
-    }
-    if let Some(strike) = props.strike {
-        attributes.push_str(if strike {
-            " strike=\"sngStrike\""
-        } else {
-            " strike=\"noStrike\""
-        });
-    }
-    if let Some(baseline) = props.baseline {
-        let _ = write!(
-            attributes,
-            " baseline=\"{}\"",
-            baseline.clamp(-100_000, 100_000)
-        );
-    }
-    let mut children = String::new();
-    if let Some(color) = props.color {
-        let _ = write!(
-            children,
-            "<a:solidFill>{}</a:solidFill>",
-            color_xml(color, 100_000)
-        );
-    }
-    for (name, font) in [
-        ("a:latin", &props.latin),
-        ("a:ea", &props.east_asian),
-        ("a:cs", &props.complex),
-        ("a:sym", &props.symbol),
-    ] {
-        if let Some(font) = font {
-            let _ = write!(children, "<{name} typeface=\"{}\"/>", escape(font));
-        }
-    }
-    if let Some(link) = link {
-        children.push_str(&link);
-    }
-    if children.is_empty() {
-        format!("<{element}{attributes}/>")
-    } else {
-        format!("<{element}{attributes}>{children}</{element}>")
-    }
-}
-
-fn run_xml(run: &Run, part: &mut PartDraft) -> String {
-    let link = run
-        .props
-        .link
-        .as_ref()
-        .map(|link| link_xml("a:hlinkClick", link, part));
-    let r_pr = run_pr("a:rPr", &run.props, link);
-    if run.line_break {
-        return format!("<a:br>{r_pr}</a:br>");
-    }
-    if let Some(field) = run.field {
-        let (kind, guid) = match field {
-            super::model::FieldKind::SlideNumber => {
-                ("slidenum", "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}")
-            },
-            super::model::FieldKind::DateTime => {
-                ("datetime1", "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}")
-            },
-        };
-        return format!(
-            "<a:fld id=\"{guid}\" type=\"{kind}\">{r_pr}<a:t>{}</a:t></a:fld>",
-            escape(&run.text)
-        );
-    }
-    format!("<a:r>{r_pr}<a:t>{}</a:t></a:r>", escape(&run.text))
-}
-
 fn link_xml(element: &str, link: &Link, part: &mut PartDraft) -> String {
     match link {
         Link::Url(url) => {
@@ -1330,9 +1111,10 @@ fn list_style(element: &str, style: &ListStyle, sizes: &[u32; 9]) -> String {
         }
         let mut para = para;
         para.level = 0;
+        let mut properties = super::text::paragraph_properties(&para);
+        properties.default_run = Some(Box::new(super::text::run_properties(&run, None)));
         let name = format!("a:lvl{}pPr", level + 1);
-        let p = para_pr(&name, &para, Some(run_pr("a:defRPr", &run, None)));
-        xml.push_str(&p);
+        let _ = dml_rich::write_paragraph_properties(&mut xml, &name, &properties);
     }
     let _ = write!(xml, "</{element}>");
     xml
