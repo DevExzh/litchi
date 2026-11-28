@@ -4,9 +4,10 @@ use super::{
     FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderKind,
     ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable, NumberingWriter,
     ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable,
-    SmartTagEntry, SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph,
-    WritableTable, WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
-    validate_header_footer_paragraphs, validate_writer_password, writable_paragraph_from_runs,
+    SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange,
+    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriteError, WriterEncryption,
+    WriterPicture, WriterShape, Zeroizing, validate_header_footer_paragraphs,
+    validate_writer_password, writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -30,6 +31,7 @@ impl Builder {
             footer_even: None,
             footer_odd: None,
             footer_first: None,
+            section_header_footers: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
             comments: Vec::new(),
@@ -808,6 +810,30 @@ impl Builder {
     ) -> Result<(), WriteError> {
         validate_header_footer_paragraphs(&paragraphs)?;
         self.footer_first = Some(paragraphs);
+        Ok(())
+    }
+
+    /// Set formatted header or footer paragraphs for one main-story section.
+    pub fn set_section_header_footer(
+        &mut self,
+        section: usize,
+        kind: SectionHeaderFooterKind,
+        paragraphs: Vec<HeaderFooterParagraph>,
+    ) -> Result<(), WriteError> {
+        validate_header_footer_paragraphs(&paragraphs)?;
+        if self.section_header_footers.len() <= section {
+            self.section_header_footers
+                .resize_with(section + 1, SectionHeaderFooter::default);
+        }
+        let target = &mut self.section_header_footers[section];
+        match kind {
+            SectionHeaderFooterKind::OddHeader => target.odd_header = Some(paragraphs),
+            SectionHeaderFooterKind::EvenHeader => target.even_header = Some(paragraphs),
+            SectionHeaderFooterKind::FirstHeader => target.first_header = Some(paragraphs),
+            SectionHeaderFooterKind::OddFooter => target.odd_footer = Some(paragraphs),
+            SectionHeaderFooterKind::EvenFooter => target.even_footer = Some(paragraphs),
+            SectionHeaderFooterKind::FirstFooter => target.first_footer = Some(paragraphs),
+        }
         Ok(())
     }
 

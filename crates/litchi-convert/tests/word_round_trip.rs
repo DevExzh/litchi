@@ -238,3 +238,42 @@ fn docx_to_doc_preserves_multiple_sections() {
     let package = litchi_doc::Package::from_bytes(&converted.output).expect("DOC reopens");
     assert!(package.document().sections().len() >= 2);
 }
+
+#[test]
+fn doc_builder_preserves_section_specific_headers() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("one").unwrap();
+    builder.add_section_break_at_cp(4).unwrap();
+    builder.add_paragraph("two").unwrap();
+    builder
+        .set_section_header_footer(
+            0,
+            litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+            vec![litchi_doc::writer::HeaderFooterParagraph::plain("first")],
+        )
+        .unwrap();
+    builder
+        .set_section_header_footer(
+            1,
+            litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+            vec![litchi_doc::writer::HeaderFooterParagraph::plain("second")],
+        )
+        .unwrap();
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let headers = document
+        .header_footer_slots()
+        .into_iter()
+        .filter(|slot| {
+            slot.kind() == litchi_doc::HeaderFooterType::OddPageHeader && !slot.is_empty()
+        })
+        .filter_map(|slot| {
+            document
+                .section_header_footer(slot.section(), slot.kind())
+                .ok()
+                .flatten()
+                .map(|header| header.text().to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(headers, ["first\r\r", "second\r\r"]);
+}

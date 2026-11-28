@@ -1,8 +1,8 @@
 use super::{
     BookmarkEntry, CommentEntry, DocumentAssociatedStrings, FootnoteEntry, FormattingRevision,
     GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, NumberingWriter, ProofingTables,
-    SavedByTable, SmartTagEntry, SmartTagRecognizerRange, WritableParagraph, WritableTable,
-    WriterPicture, WriterShape,
+    SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange, WritableParagraph,
+    WritableTable, WriterPicture, WriterShape,
 };
 use crate::encryption::EncryptionProfile;
 use zeroize::Zeroizing;
@@ -29,6 +29,8 @@ pub struct Builder {
     pub(in crate::writer::core) footer_even: Option<Vec<HeaderFooterParagraph>>,
     pub(in crate::writer::core) footer_odd: Option<Vec<HeaderFooterParagraph>>,
     pub(in crate::writer::core) footer_first: Option<Vec<HeaderFooterParagraph>>,
+    /// Section-specific header/footer stories.
+    pub(in crate::writer::core) section_header_footers: Vec<SectionHeaderFooter>,
     /// Footnote entries
     pub(in crate::writer::core) footnotes: Vec<FootnoteEntry>,
     /// Endnote entries

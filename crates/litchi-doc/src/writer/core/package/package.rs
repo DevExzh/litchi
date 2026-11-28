@@ -956,27 +956,47 @@ impl Builder {
         fib.set_plcfbte_papx(table_offset, papx_bin_table.len() as u32);
         table_stream.extend_from_slice(&papx_bin_table);
 
-        // Write SEPX to WordDocument stream (after text and FKPs)
-        let mut grpf_ihdt: u8 = 0;
-        if self.header_even.is_some() {
-            grpf_ihdt |= 0x01;
-        }
-        if self.header_odd.is_some() {
-            grpf_ihdt |= 0x02;
-        }
-        if self.footer_even.is_some() {
-            grpf_ihdt |= 0x04;
-        }
-        if self.footer_odd.is_some() {
-            grpf_ihdt |= 0x08;
-        }
-        if self.header_first.is_some() {
-            grpf_ihdt |= 0x10;
-        }
-        if self.footer_first.is_some() {
-            grpf_ihdt |= 0x20;
-        }
-        let first_page = self.header_first.is_some() || self.footer_first.is_some();
+        // Write SEPX to WordDocument stream (after text and FKPs).
+        let section_count = self
+            .section_breaks
+            .len()
+            .saturating_add(1)
+            .max(self.section_header_footers.len())
+            .max(1);
+        let section_header_flags = |index: usize| {
+            let selected = self.section_header_footers.get(index);
+            let even_header = selected
+                .and_then(|value| value.even_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_even.is_some());
+            let odd_header = selected
+                .and_then(|value| value.odd_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_odd.is_some());
+            let first_header = selected
+                .and_then(|value| value.first_header.as_ref())
+                .is_some()
+                || (index == 0 && self.header_first.is_some());
+            let even_footer = selected
+                .and_then(|value| value.even_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_even.is_some());
+            let odd_footer = selected
+                .and_then(|value| value.odd_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_odd.is_some());
+            let first_footer = selected
+                .and_then(|value| value.first_footer.as_ref())
+                .is_some()
+                || (index == 0 && self.footer_first.is_some());
+            let flags = u8::from(even_header)
+                | u8::from(odd_header) << 1
+                | u8::from(even_footer) << 2
+                | u8::from(odd_footer) << 3
+                | u8::from(first_header) << 4
+                | u8::from(first_footer) << 5;
+            (flags, first_header || first_footer)
+        };
         let section_revision = self
             .section_formatting_revision
             .as_ref()
@@ -990,16 +1010,21 @@ impl Builder {
                 ))
             })
             .transpose()?;
-        let sepx_data = crate::writer::section::generate_sepx_with_properties(
-            first_page,
-            grpf_ihdt,
-            section_revision,
-            self.section_columns.as_ref(),
-            self.section_right_to_left,
-            self.section_text_flow,
-            self.section_page_borders.as_ref(),
-        )
-        .map_err(|error| WriteError::InvalidData(error.clone()))?;
+        let sepx_data = (0..section_count)
+            .map(|index| {
+                let (flags, first_page) = section_header_flags(index);
+                crate::writer::section::generate_sepx_with_properties(
+                    first_page,
+                    flags,
+                    section_revision,
+                    self.section_columns.as_ref(),
+                    self.section_right_to_left,
+                    self.section_text_flow,
+                    self.section_page_borders.as_ref(),
+                )
+                .map_err(|error| WriteError::InvalidData(error.clone()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         let total_cp = current_cp;
         let mut section_ends = self
@@ -1014,11 +1039,13 @@ impl Builder {
         let section_count = section_ends.len();
         let mut sepx_offsets = Vec::with_capacity(section_count);
         for index in 0..section_count {
-            sepx_offsets.push(u32::try_from(sepx_start + index * sepx_data.len()).map_err(
-                |_| WriteError::InvalidData("DOC section properties exceed 32-bit FC space".into()),
-            )?);
+            let offset = sepx_start + sepx_data.iter().take(index).map(Vec::len).sum::<usize>();
+            sepx_offsets.push(u32::try_from(offset).map_err(|_| {
+                WriteError::InvalidData("DOC section properties exceed 32-bit FC space".into())
+            })?);
         }
-        let word_document_len = sepx_start + sepx_data.len() * section_count;
+        let sepx_bytes = sepx_data.iter().map(Vec::len).sum::<usize>();
+        let word_document_len = sepx_start + sepx_bytes;
         let mut word_document_stream = text_stream.into_stream();
         // Within the capacity reserved up front unless the estimate was short.
         word_document_stream.reserve_exact(
@@ -1030,8 +1057,8 @@ impl Builder {
         for page in chpx_pages.pages.iter().chain(&papx_pages.pages) {
             word_document_stream.extend_from_slice(page);
         }
-        for _ in 0..section_count {
-            word_document_stream.extend_from_slice(&sepx_data);
+        for data in &sepx_data {
+            word_document_stream.extend_from_slice(data);
         }
         debug_assert_eq!(word_document_stream.len(), word_document_len);
 

@@ -1117,55 +1117,37 @@ impl Writer<'_, '_, '_> {
 
     fn headers_footers(&mut self) -> Result<()> {
         let model = self.model;
-        let Some(section) = model
-            .sections
-            .iter()
-            .find(|section| !section.headers.is_empty() || !section.footers.is_empty())
-        else {
-            return Ok(());
-        };
-        if model
-            .sections
-            .iter()
-            .skip(1)
-            .any(|other| other.headers != section.headers || other.footers != section.footers)
-            && model.sections.len() > 1
-        {
-            self.loss_once(
-                Category::HeadersFooters,
-                Location::Section { index: 1 },
-                Reason::NotYetSupported,
-            )?;
-        }
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
-        for (header, set) in [(true, &section.headers), (false, &section.footers)] {
-            for (kind, blocks) in [(0u8, &set.default), (1, &set.first), (2, &set.even)] {
-                let Some(blocks) = blocks else { continue };
-                let mut paragraphs = Vec::new();
-                for (index, paragraph) in self
-                    .cell_paragraphs(blocks, Location::Document)?
-                    .into_iter()
-                    .enumerate()
-                {
-                    let (runs, formatting) =
-                        self.story_runs(paragraph, story_for(header), index)?;
-                    paragraphs.push(HeaderFooterParagraph::from_runs(runs, formatting));
-                }
-                let result = match (header, kind) {
-                    (true, 0) => self.builder.set_odd_header_paragraphs(paragraphs),
-                    (true, 1) => self.builder.set_first_header_paragraphs(paragraphs),
-                    (true, _) => self.builder.set_even_header_paragraphs(paragraphs),
-                    (false, 0) => self.builder.set_odd_footer_paragraphs(paragraphs),
-                    (false, 1) => self.builder.set_first_footer_paragraphs(paragraphs),
-                    (false, _) => self.builder.set_even_footer_paragraphs(paragraphs),
-                };
-                if result.is_err() {
-                    self.recorder.dropped(
-                        Category::HeadersFooters,
-                        Location::Document,
-                        Reason::NotRepresentable,
-                    )?;
-                } else {
+        for (section_index, section) in model.sections.iter().enumerate() {
+            for (header, set) in [(true, &section.headers), (false, &section.footers)] {
+                for (kind, blocks) in [(0u8, &set.default), (1, &set.first), (2, &set.even)] {
+                    let Some(blocks) = blocks else { continue };
+                    let mut paragraphs = Vec::new();
+                    for (index, paragraph) in self
+                        .cell_paragraphs(
+                            blocks,
+                            Location::Section {
+                                index: section_index,
+                            },
+                        )?
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let (runs, formatting) =
+                            self.story_runs(paragraph, story_for(header), index)?;
+                        paragraphs.push(HeaderFooterParagraph::from_runs(runs, formatting));
+                    }
+                    let kind = match (header, kind) {
+                        (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+                        (true, 1) => litchi_doc::writer::SectionHeaderFooterKind::FirstHeader,
+                        (true, _) => litchi_doc::writer::SectionHeaderFooterKind::EvenHeader,
+                        (false, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddFooter,
+                        (false, 1) => litchi_doc::writer::SectionHeaderFooterKind::FirstFooter,
+                        (false, _) => litchi_doc::writer::SectionHeaderFooterKind::EvenFooter,
+                    };
+                    self.builder
+                        .set_section_header_footer(section_index, kind, paragraphs)
+                        .map_err(write_error)?;
                     self.recorder.converted(Category::HeadersFooters, 1);
                 }
             }

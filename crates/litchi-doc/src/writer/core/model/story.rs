@@ -36,6 +36,28 @@ pub enum HeaderKind {
     FirstPage,
 }
 
+/// One section-specific header or footer story kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionHeaderFooterKind {
+    OddHeader,
+    EvenHeader,
+    FirstHeader,
+    OddFooter,
+    EvenFooter,
+    FirstFooter,
+}
+
+/// Header/footer paragraphs selected for one main-story section.
+#[derive(Debug, Default)]
+pub(in crate::writer::core) struct SectionHeaderFooter {
+    pub odd_header: Option<Vec<HeaderFooterParagraph>>,
+    pub even_header: Option<Vec<HeaderFooterParagraph>>,
+    pub first_header: Option<Vec<HeaderFooterParagraph>>,
+    pub odd_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub even_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub first_footer: Option<Vec<HeaderFooterParagraph>>,
+}
+
 impl HeaderKind {
     /// The `PlcfHdd` slot holding this header kind's story.
     pub(in crate::writer::core) fn slot(self) -> usize {

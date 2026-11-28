@@ -102,11 +102,11 @@ pub use crate::parts::tap::{
 };
 pub use bookmarks::BookmarkEntry;
 pub use comments::CommentEntry;
-pub use core::HeaderKind;
 pub use core::{
     Builder, CharacterFormatting, HeaderFooterParagraph, LineSpacing, ParagraphFormatting,
     ParagraphItem, WriteError,
 };
+pub use core::{HeaderKind, SectionHeaderFooterKind};
 pub use fib::FibBuilder;
 pub use fkp::{ChpxFkpBuilder, PapxFkpBuilder};
 pub use footnotes::{EndnotesWriter, FootnoteEntry, FootnotesWriter};
