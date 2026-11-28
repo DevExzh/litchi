@@ -1,0 +1,281 @@
+//! The family views of the iWork formats: a Pages document through
+//! `File::document`, a Keynote presentation through `File::presentation` and
+//! a Numbers workbook through `File::workbook`, each read against the node
+//! view of the same file.
+
+#![cfg(any(feature = "pages", feature = "keynote", feature = "numbers"))]
+#![allow(clippy::expect_used, clippy::unwrap_used, reason = "test assertions")]
+
+use std::borrow::Cow;
+
+use litchi_ops::File;
+
+fn read(relative: &str) -> File {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/iwork")
+        .join(relative);
+    litchi_ops::open_bytes(std::fs::read(path).expect("read fixture")).expect("open")
+}
+
+fn text(file: &File, path: &str) -> Option<String> {
+    file.get(path)
+        .expect("path")
+        .view()
+        .text()
+        .expect("text")
+        .map(Cow::into_owned)
+}
+
+fn prop(file: &File, path: &str, key: &str) -> Option<String> {
+    let node = file.get(path).expect("path");
+    node.view()
+        .format()
+        .expect("format")
+        .into_iter()
+        .find(|prop| prop.key() == key)
+        .map(|prop| prop.value().to_string())
+}
+
+#[cfg(feature = "pages")]
+mod pages {
+    use litchi_ops::Family;
+
+    use super::*;
+
+    #[test]
+    fn the_document_view_reads_the_paragraphs_and_tables_the_node_view_addresses() {
+        let file = read("pages/body-table-catalog-native.pages");
+        assert_eq!(file.family(), Some(Family::Document));
+        let document = file.document().expect("a Pages document has a document view");
+        assert_eq!(document.format(), litchi_core::FileFormat::Pages);
+
+        let expected: Vec<String> = file
+            .query("p")
+            .expect("query paragraphs")
+            .map(|node| {
+                node.expect("paragraph")
+                    .view()
+                    .text()
+                    .expect("text")
+                    .map(Cow::into_owned)
+                    .unwrap_or_default()
+            })
+            .collect();
+        let paragraphs = document.paragraphs().expect("paragraphs");
+        let texts: Vec<String> = paragraphs
+            .iter()
+            .map(|paragraph| paragraph.text().expect("text"))
+            .collect();
+        assert_eq!(texts, expected);
+        assert_eq!(document.paragraph_count().unwrap(), expected.len());
+        assert_eq!(
+            document.paragraph_text(0usize).unwrap(),
+            expected.first().cloned()
+        );
+        assert!(document.paragraph(expected.len()).unwrap().is_none());
+
+        let tables = document.tables().expect("tables");
+        let table_count = file.query("tbl").expect("query tables").count();
+        assert!(table_count > 0, "the fixture holds body tables");
+        assert_eq!(tables.len(), table_count);
+        for (index, table) in tables.iter().enumerate() {
+            let path = format!("/body/tbl[{}]", index + 1);
+            let rows = table.row_count().unwrap();
+            assert_eq!(prop(&file, &path, "rows"), Some(rows.to_string()));
+            for (row_index, row) in table.rows().unwrap().iter().enumerate() {
+                for (column_index, cell) in row.cells().unwrap().iter().enumerate() {
+                    let cell_path =
+                        format!("{path}/tr[{}]/tc[{}]", row_index + 1, column_index + 1);
+                    assert_eq!(
+                        Some(cell.text().unwrap()),
+                        text(&file, &cell_path).or(Some(String::new())),
+                        "{cell_path}"
+                    );
+                }
+            }
+        }
+
+        // Paragraphs come first, then the body tables.
+        let elements = document.elements().expect("elements");
+        assert_eq!(elements.len(), expected.len() + table_count);
+        assert!(elements[..expected.len()].iter().all(|e| e.is_paragraph()));
+        assert!(elements[expected.len()..].iter().all(|e| e.is_table()));
+    }
+
+    #[test]
+    fn a_pages_paragraph_is_one_unstyled_run() {
+        let file = read("pages/body-table-catalog-native.pages");
+        let document = file.document().unwrap();
+        let paragraph = document
+            .paragraphs()
+            .unwrap()
+            .into_iter()
+            .find(|paragraph| !paragraph.text().unwrap().is_empty())
+            .expect("a paragraph with text");
+        let runs = paragraph.runs().unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text().unwrap(), paragraph.text().unwrap());
+        assert_eq!(runs[0].bold().unwrap(), None);
+        assert_eq!(runs[0].italic().unwrap(), None);
+    }
+}
+
+#[cfg(feature = "keynote")]
+mod keynote {
+    use litchi_ops::Family;
+
+    use super::*;
+
+    #[test]
+    fn the_presentation_view_reads_every_slide_with_its_title_and_notes() {
+        let file = read("keynote/slide-table-read-native.key");
+        assert_eq!(file.family(), Some(Family::Presentation));
+        let presentation = file.presentation().expect("a Keynote file has a view");
+        assert_eq!(presentation.format(), litchi_core::FileFormat::Keynote);
+        let count = file.query("slide").expect("query slides").count();
+        assert_eq!(presentation.slide_count().unwrap(), count);
+        let slides = presentation.slides().unwrap();
+        assert_eq!(slides.len(), count);
+        for (index, slide) in slides.iter().enumerate() {
+            let path = format!("/slide[{}]", index + 1);
+            assert_eq!(slide.title().unwrap(), prop(&file, &path, "title"));
+            assert_eq!(slide.name().unwrap(), prop(&file, &path, "name"));
+            let notes = file
+                .get(format!("{path}/notes").as_str())
+                .ok()
+                .and_then(|node| node.view().text().unwrap().map(Cow::into_owned));
+            assert_eq!(slide.notes().map(str::to_owned), notes, "{path}");
+            if let Some(title) = slide.title().unwrap() {
+                assert!(slide.text().unwrap().starts_with(&title));
+            }
+        }
+        assert!(presentation.slide(count).unwrap().is_none());
+    }
+}
+
+#[cfg(feature = "numbers")]
+mod numbers {
+    use litchi_core::FileFormat;
+    use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait, Worksheet as _};
+    use litchi_ops::{Family, NewNode, create};
+
+    use super::*;
+
+    /// The worksheet names the module documentation of the view promises,
+    /// built from the node view's sheets and tables, with the node path of
+    /// each worksheet's table.
+    fn expected(file: &File) -> Vec<(String, Option<String>)> {
+        let mut worksheets = Vec::new();
+        let sheets = file.query("sheet").unwrap().count();
+        for sheet in 1..=sheets {
+            let sheet_path = format!("/sheet[{sheet}]");
+            let name = prop(file, &sheet_path, "name").unwrap();
+            let tables: usize = prop(file, &sheet_path, "tableCount").unwrap().parse().unwrap();
+            match tables {
+                0 => worksheets.push((name, None)),
+                1 => worksheets.push((name, Some(format!("{sheet_path}/table[1]")))),
+                _ => {
+                    for table in 1..=tables {
+                        let table_path = format!("{sheet_path}/table[{table}]");
+                        let table_name = prop(file, &table_path, "name").unwrap();
+                        worksheets.push((format!("{name}: {table_name}"), Some(table_path)));
+                    }
+                },
+            }
+        }
+        worksheets
+    }
+
+    fn check(file: &File) {
+        assert_eq!(file.family(), Some(Family::Workbook));
+        let workbook = file.workbook().expect("a Numbers file has a workbook view");
+        assert_eq!(workbook.format(), FileFormat::Numbers);
+        let expected = expected(file);
+        let names: Vec<String> = expected.iter().map(|(name, _)| name.clone()).collect();
+        assert_eq!(workbook.worksheet_names().unwrap(), names);
+        assert_eq!(WorkbookTrait::worksheet_names(&workbook), names.as_slice());
+        assert_eq!(WorkbookTrait::worksheet_count(&workbook), names.len());
+        assert_eq!(workbook.worksheets().count(), names.len());
+
+        for (index, (name, table)) in expected.iter().enumerate() {
+            let sheet = WorkbookTrait::worksheet_by_index(&workbook, index).unwrap();
+            assert_eq!(sheet.name(), name);
+            let Some(table) = table else {
+                assert_eq!(sheet.row_count(), 0);
+                assert_eq!(sheet.dimensions(), None);
+                continue;
+            };
+            let rows: usize = prop(file, table, "rowCount").unwrap().parse().unwrap();
+            let columns: usize = prop(file, table, "columnCount").unwrap().parse().unwrap();
+            assert_eq!((sheet.row_count(), sheet.column_count()), (rows, columns));
+            assert_eq!(sheet.rows().count(), rows);
+            for cell in sheet.cells() {
+                let cell = cell.unwrap();
+                let path = format!("{table}/{}", cell.coordinate());
+                let value = prop(file, &path, "value");
+                match cell.value() {
+                    CellValue::String(text) => assert_eq!(value.as_deref(), Some(text.as_str())),
+                    CellValue::Float(number) => {
+                        assert_eq!(value.unwrap().parse::<f64>().unwrap(), *number, "{path}");
+                    },
+                    CellValue::Bool(flag) => assert_eq!(value, Some(flag.to_string()), "{path}"),
+                    CellValue::Formula { formula, .. } => {
+                        let stored = prop(file, &path, "formula").unwrap();
+                        assert_eq!(stored.trim_start_matches('='), formula, "{path}");
+                    },
+                    _ => {},
+                }
+                let again = sheet.cell(cell.row(), cell.column()).unwrap();
+                assert_eq!(again.value(), cell.value());
+                assert_eq!(
+                    sheet.cell_by_coordinate(&cell.coordinate()).unwrap().value(),
+                    cell.value()
+                );
+            }
+        }
+        let by_name = WorkbookTrait::worksheet_by_name(&workbook, &names[0]).unwrap();
+        assert_eq!(by_name.name(), names[0]);
+        assert!(WorkbookTrait::worksheet_by_index(&workbook, names.len()).is_err());
+    }
+
+    #[test]
+    fn every_table_is_a_worksheet_of_the_workbook_view() {
+        check(&read("numbers/chart-font-size-two-sheet.numbers"));
+    }
+
+    #[test]
+    fn a_sheet_with_several_tables_lends_one_worksheet_per_table() {
+        let file = create(FileFormat::Numbers).unwrap();
+        let file = file
+            .set("/sheet[1]/table[1]/A1", litchi_ops::props! { "value" => "first" })
+            .unwrap();
+        let file = file
+            .add(
+                "/sheet[1]",
+                NewNode::new("table")
+                    .prop("name", "Data")
+                    .prop("rowCount", 3_i64)
+                    .prop("columnCount", 2_i64),
+            )
+            .unwrap()
+            .into_file();
+        let file = file
+            .set("/sheet[1]/table[2]/B3", litchi_ops::props! { "value" => 7_i64 })
+            .unwrap();
+        let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        let expected = expected(&file);
+        assert_eq!(expected.len(), 2, "{expected:?}");
+        assert!(expected[1].0.ends_with(": Data"), "{expected:?}");
+        check(&file);
+
+        let workbook = file.workbook().unwrap();
+        let data = WorkbookTrait::worksheet_by_name(&workbook, &expected[1].0).unwrap();
+        assert_eq!(data.cell_value(3, 2).unwrap().as_ref(), &CellValue::Float(7.0));
+        assert_eq!(data.dimensions(), Some((1, 1, 3, 2)));
+        let first = WorkbookTrait::worksheet_by_index(&workbook, 0).unwrap();
+        assert_eq!(
+            first.cell_by_coordinate("A1").unwrap().value(),
+            &CellValue::String("first".to_owned())
+        );
+    }
+}

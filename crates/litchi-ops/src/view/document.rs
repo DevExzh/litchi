@@ -3,7 +3,7 @@
 
 use litchi_core::FileFormat;
 
-#[cfg(any(feature = "docx", feature = "odt"))]
+#[cfg(any(feature = "docx", feature = "odt", feature = "pages"))]
 use crate::Error;
 use crate::Result;
 use crate::compat::word::{DocumentElement, Paragraph, Table};
@@ -17,7 +17,8 @@ use crate::format::odt::{Odt, OdtOwner};
 use crate::format::rtf::Rtf;
 
 /// The word-processing view of a [`File`](crate::File): paragraphs, tables
-/// and the ordered elements of DOC, DOCX, RTF and ODT documents.
+/// and the ordered elements of DOC, DOCX, RTF, ODT (with OTH and ODM) and
+/// Pages documents.
 ///
 /// [`File::document`](crate::File::document) returns it. Reads keep the
 /// facade's per-format behavior: DOCX and ODT select single paragraphs
@@ -25,6 +26,11 @@ use crate::format::rtf::Rtf;
 /// asked for and reports a source changed after open as
 /// [`Code::IoError`](crate::Code::IoError); DOC and RTF project all
 /// paragraphs, as their readers do.
+///
+/// A Pages document's paragraphs are the lines of its sections' body text,
+/// section by section, with the anchor characters of inline objects
+/// removed: the same paragraphs `/body/p[N]` addresses. Its tables are the
+/// body tables, read through the leaf's cell reader.
 ///
 /// ```no_run
 /// # fn main() -> litchi_ops::Result<()> {
@@ -54,6 +60,53 @@ pub(crate) enum Inner<'a> {
     Rtf(&'a Rtf),
     #[cfg(feature = "odt")]
     Odt(&'a Odt),
+    #[cfg(feature = "pages")]
+    Pages {
+        /// The unified handle, which Markdown output converts through.
+        #[cfg_attr(
+            not(feature = "markdown"),
+            expect(dead_code, reason = "the Markdown adapter is the only reader")
+        )]
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_pages::Package,
+    },
+}
+
+/// Type a Pages leaf failure.
+#[cfg(feature = "pages")]
+fn pages_error(error: crate::format::iwork::LeafError) -> Error {
+    crate::format::iwork::leaf_error(error, FileFormat::Pages)
+}
+
+/// The visible text of every Pages body paragraph, section by section.
+#[cfg(feature = "pages")]
+fn pages_paragraphs(package: &litchi_pages::Package) -> Vec<String> {
+    use crate::format::iwork::pages::{section_text, visible};
+
+    let mut paragraphs = Vec::new();
+    for index in 0..package.sections().len() {
+        let text = section_text(package, index);
+        paragraphs.extend(text.split('\n').map(|line| visible(line).0));
+    }
+    paragraphs
+}
+
+/// Every Pages body table with its values, in catalog order.
+#[cfg(feature = "pages")]
+fn pages_tables(package: &litchi_pages::Package) -> Result<Vec<Table>> {
+    use crate::format::iwork::LeafError;
+
+    let catalog = package
+        .body_tables()
+        .map_err(|error| pages_error(LeafError::PagesTableCatalog(error)))?;
+    (0..catalog.len())
+        .map(|index| {
+            package
+                .body_table_cells(litchi_pages::BodyTableSelector::index(index))
+                .map(|table| Table::Pages(Box::new(table)))
+                .map_err(|error| pages_error(LeafError::PagesTableCells(error)))
+        })
+        .collect()
 }
 
 /// Type an ODT element read: the ODT leaf reports `litchi_core::Error`.
@@ -167,6 +220,14 @@ impl<'a> DocumentView<'a> {
         Self(Inner::Odt(handle))
     }
 
+    #[cfg(feature = "pages")]
+    pub(crate) fn pages(
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_pages::Package,
+    ) -> Self {
+        Self(Inner::Pages { handle, package })
+    }
+
     /// The handle this view reads.
     #[cfg_attr(
         not(feature = "markdown"),
@@ -188,6 +249,8 @@ impl<'a> DocumentView<'a> {
             Inner::Rtf(_) => FileFormat::Rtf,
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.format(),
+            #[cfg(feature = "pages")]
+            Inner::Pages { .. } => FileFormat::Pages,
         }
     }
 
@@ -220,6 +283,8 @@ impl<'a> DocumentView<'a> {
             Inner::Rtf(rtf) => Ok(rtf.document().paragraph_count()),
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt.paragraph_count(),
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => Ok(pages_paragraphs(package).len()),
         }
     }
 
@@ -286,6 +351,8 @@ impl<'a> DocumentView<'a> {
                     }))
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => Ok(pages_paragraphs(package).into_iter().nth(index)),
         }
     }
 
@@ -339,6 +406,11 @@ impl<'a> DocumentView<'a> {
                         .map(|paragraph| paragraph.map(Paragraph::Odt)),
                 ),
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => Ok(pages_paragraphs(package)
+                .into_iter()
+                .nth(index)
+                .map(Paragraph::Pages)),
         }
     }
 
@@ -408,6 +480,11 @@ impl<'a> DocumentView<'a> {
                     Ok(projected)
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => Ok(pages_paragraphs(package)
+                .into_iter()
+                .map(Paragraph::Pages)
+                .collect()),
         }
     }
 
@@ -480,13 +557,16 @@ impl<'a> DocumentView<'a> {
                     Ok(projected)
                 },
             },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => pages_tables(package),
         }
     }
 
     /// Every paragraph and table for sequential processing such as Markdown
-    /// conversion. DOC and DOCX retain document order; RTF exposes its separate
-    /// catalogs as paragraphs followed by tables (the `table-order` capability
-    /// gap).
+    /// conversion. DOC, DOCX and ODT retain document order; RTF exposes its
+    /// separate catalogs as paragraphs followed by tables (the `table-order`
+    /// capability gap), and so does Pages, whose body tables are anchored
+    /// objects the paragraph text does not place.
     ///
     /// DOCX section properties are skipped; any other unmodeled DOCX body
     /// block is refused rather than dropped. ODT headings become paragraphs;
@@ -545,6 +625,19 @@ impl<'a> DocumentView<'a> {
                 .collect()),
             #[cfg(feature = "odt")]
             Inner::Odt(odt) => odt_elements(odt),
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => {
+                let tables = pages_tables(package)?;
+                Ok(pages_paragraphs(package)
+                    .into_iter()
+                    .map(|paragraph| DocumentElement::Paragraph(Box::new(Paragraph::Pages(paragraph))))
+                    .chain(
+                        tables
+                            .into_iter()
+                            .map(|table| DocumentElement::Table(Box::new(table))),
+                    )
+                    .collect())
+            },
         }
     }
 }

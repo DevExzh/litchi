@@ -409,6 +409,8 @@ impl MarkdownWriter {
             Paragraph::Rtf(_) => Ok(ParagraphBlock::Normal),
             #[cfg(feature = "odt")]
             Paragraph::Odt(_) => Ok(ParagraphBlock::Normal),
+            #[cfg(feature = "pages")]
+            Paragraph::Pages(_) => Ok(ParagraphBlock::Normal),
         }
     }
 
@@ -474,6 +476,8 @@ impl MarkdownWriter {
                 .and_then(|level| level.checked_add(1)),
             #[cfg(feature = "odt")]
             Paragraph::Odt(_) => None,
+            #[cfg(feature = "pages")]
+            Paragraph::Pages(_) => None,
         };
         Ok(level.filter(|level| (1..=6).contains(level)))
     }
@@ -493,6 +497,8 @@ impl MarkdownWriter {
             Paragraph::Rtf(_) => false,
             #[cfg(feature = "odt")]
             Paragraph::Odt(_) => false,
+            #[cfg(feature = "pages")]
+            Paragraph::Pages(_) => false,
         };
         if unresolved {
             return Err(unrepresentable(
@@ -512,6 +518,8 @@ impl MarkdownWriter {
             Paragraph::Rtf(_) => true,
             #[cfg(feature = "odt")]
             Paragraph::Odt(_) => true,
+            #[cfg(feature = "pages")]
+            Paragraph::Pages(_) => true,
         }
     }
 
@@ -1079,6 +1087,8 @@ impl MarkdownWriter {
             // ODT spans do not resolve named-style formatting, so claiming an
             // underline here would be a guess.
             Run::Odt(_) => Ok(false),
+            #[cfg(feature = "pages")]
+            Run::Pages(_) => Ok(false),
         }
     }
 

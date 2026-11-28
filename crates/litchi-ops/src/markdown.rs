@@ -27,9 +27,9 @@ mod tests;
 use litchi_core::FileFormat;
 use litchi_markdown::{MarkdownOptions, ToMarkdown};
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 use crate::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 use crate::PresentationView;
 use crate::{Code, Error, File, Result};
 
@@ -109,33 +109,59 @@ fn workbook_unsupported(format: Option<FileFormat>) -> Error {
     }
 }
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 impl ToMarkdown for DocumentView<'_> {
     type Error = Error;
 
     /// Convert the document: optional YAML front matter, then every
     /// paragraph and table in document order, then DOCX note definitions.
+    /// A Pages document converts as [`File`] converts it.
     ///
     /// # Errors
     ///
     /// As the [crate documentation](crate#markdown) lists.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        document::convert(self, options)
+        match self.inner() {
+            #[cfg(feature = "pages")]
+            crate::view::document::Inner::Pages { handle, .. } => {
+                iwork::convert(&File::Pages(handle.clone()), handle, options)
+                    .map_err(|error| in_format(error, FileFormat::Pages))
+            },
+            #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+            #[allow(
+                unreachable_patterns,
+                reason = "Pages is the only document format in a pages-only build"
+            )]
+            _ => document::convert(self, options),
+        }
     }
 }
 
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 impl ToMarkdown for PresentationView<'_> {
     type Error = Error;
 
     /// Convert the presentation: optional YAML front matter, then one
-    /// `# Slide N` section per slide.
+    /// `# Slide N` section per slide. A Keynote presentation converts as
+    /// [`File`] converts it.
     ///
     /// # Errors
     ///
     /// As the [crate documentation](crate#markdown) lists.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        presentation::convert(self, options)
+        match self.inner() {
+            #[cfg(feature = "keynote")]
+            crate::view::presentation::Inner::Keynote { handle, .. } => {
+                iwork::convert(&File::Keynote(handle.clone()), handle, options)
+                    .map_err(|error| in_format(error, FileFormat::Keynote))
+            },
+            #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+            #[allow(
+                unreachable_patterns,
+                reason = "Keynote is the only presentation format in a keynote-only build"
+            )]
+            _ => presentation::convert(self, options),
+        }
     }
 }
 

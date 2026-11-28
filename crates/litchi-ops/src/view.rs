@@ -10,21 +10,21 @@
 //! element values they return are the [`crate::compat`] wrappers, which the
 //! node view replaces.
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub(crate) mod document;
 pub(crate) mod mode;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub(crate) mod presentation;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub mod sheet;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 mod workbook;
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub use document::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub use presentation::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub use workbook::WorkbookView;
 
 /// Unified document rendering mode.

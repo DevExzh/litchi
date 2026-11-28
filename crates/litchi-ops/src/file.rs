@@ -30,11 +30,11 @@ use crate::format::xlsx::Xlsx;
 use litchi_core::{FileFormat, Metadata};
 
 use crate::error::{Error, Result};
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 use crate::view::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 use crate::view::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 use crate::view::WorkbookView;
 use crate::{Locked, Signed, ToleranceReport};
 
@@ -674,7 +674,9 @@ impl File {
     }
 
     /// The word-processing view: paragraphs, tables and elements. Available
-    /// when a document format (`doc`, `docx`, `rtf`, `odt`) is enabled.
+    /// when a document format (`doc`, `docx`, `rtf`, `odt`, `pages`) is
+    /// enabled, and served for every format [`Family::of`] places in
+    /// [`Family::Document`]: DOC, DOCX, RTF, ODT, OTH, ODM and Pages.
     ///
     /// # Errors
     ///
@@ -692,7 +694,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+    #[cfg(document_view)]
     pub fn document(&self) -> Result<DocumentView<'_>> {
         match self {
             #[cfg(feature = "docx")]
@@ -705,6 +707,11 @@ impl File {
             Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
                 Ok(DocumentView::odt(handle))
             },
+            #[cfg(feature = "pages")]
+            Self::Pages(handle) => handle
+                .pages()
+                .map(|package| DocumentView::pages(handle, package))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Document)),
             Self::Signed(signed) => signed.file().document(),
             #[allow(
@@ -716,7 +723,9 @@ impl File {
     }
 
     /// The presentation view: slides and slide count. Available when a
-    /// presentation format (`ppt`, `pptx`, `odp`) is enabled.
+    /// presentation format (`ppt`, `pptx`, `odp`, `keynote`) is enabled, and
+    /// served for every format [`Family::of`] places in
+    /// [`Family::Presentation`]: PPT, PPTX, ODP and Keynote.
     ///
     /// # Errors
     ///
@@ -734,7 +743,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+    #[cfg(presentation_view)]
     pub fn presentation(&self) -> Result<PresentationView<'_>> {
         match self {
             #[cfg(feature = "pptx")]
@@ -743,6 +752,11 @@ impl File {
             Self::Ppt(handle) => Ok(PresentationView::ppt(handle)),
             #[cfg(feature = "odp")]
             Self::Odp(handle) => Ok(PresentationView::odp(handle)),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(handle) => handle
+                .keynote()
+                .map(|package| PresentationView::keynote(handle, package))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Presentation)),
             Self::Signed(signed) => signed.file().presentation(),
             #[allow(
@@ -755,7 +769,9 @@ impl File {
 
     /// The workbook view: worksheet names and count, and the generic
     /// [`litchi_core::sheet::WorkbookTrait`]. Available when a workbook
-    /// format (`xls`, `xlsx`, `xlsb`, `ods`) is enabled.
+    /// format (`xls`, `xlsx`, `xlsb`, `ods`, `numbers`) is enabled, and
+    /// served for every format [`Family::of`] places in
+    /// [`Family::Workbook`]: XLS, XLSX, XLSB, ODS and Numbers.
     ///
     /// # Errors
     ///
@@ -771,7 +787,7 @@ impl File {
     /// # Ok(())
     /// # }
     /// ```
-    #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+    #[cfg(workbook_view)]
     pub fn workbook(&self) -> Result<WorkbookView<'_>> {
         match self {
             #[cfg(feature = "xlsx")]
@@ -782,6 +798,11 @@ impl File {
             Self::Xls(handle) => Ok(WorkbookView::xls(handle)),
             #[cfg(feature = "ods")]
             Self::Ods(handle) => Ok(WorkbookView::ods(handle)),
+            #[cfg(feature = "numbers")]
+            Self::Numbers(handle) => handle
+                .numbers_worksheets()
+                .map(|(package, catalog)| WorkbookView::numbers(package, catalog))
+                .ok_or_else(|| Error::unsupported_format(Some(handle.format()))),
             Self::Locked(locked) => Err(locked.view_error(Family::Workbook)),
             Self::Signed(signed) => signed.file().workbook(),
             #[allow(

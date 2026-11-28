@@ -16,8 +16,8 @@ use crate::format::ppt::Ppt;
 #[cfg(feature = "pptx")]
 use crate::format::pptx::Pptx;
 
-/// The presentation view of a [`File`](crate::File): the slides of PPT, PPTX
-/// and ODP presentations.
+/// The presentation view of a [`File`](crate::File): the slides of PPT, PPTX,
+/// ODP and Keynote presentations.
 ///
 /// [`File::presentation`](crate::File::presentation) returns it. A
 /// source-backed PPTX reads only the slides it is asked for and reports a
@@ -47,6 +47,27 @@ pub(crate) enum Inner<'a> {
     Ppt(&'a Ppt),
     #[cfg(feature = "odp")]
     Odp(&'a Odp),
+    #[cfg(feature = "keynote")]
+    Keynote {
+        /// The unified handle, which Markdown output converts through.
+        #[cfg_attr(
+            not(feature = "markdown"),
+            expect(dead_code, reason = "the Markdown adapter is the only reader")
+        )]
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_keynote::Package,
+    },
+}
+
+/// The slides of a Keynote package.
+#[cfg(feature = "keynote")]
+fn keynote_slides(package: &litchi_keynote::Package) -> Result<&[litchi_keynote::Slide]> {
+    package.slides().map_err(|error| {
+        crate::format::iwork::leaf_error(
+            crate::format::iwork::LeafError::Keynote(error),
+            FileFormat::Keynote,
+        )
+    })
 }
 
 #[cfg(feature = "pptx")]
@@ -83,10 +104,18 @@ impl<'a> PresentationView<'a> {
         Self(Inner::Odp(handle))
     }
 
+    #[cfg(feature = "keynote")]
+    pub(crate) fn keynote(
+        handle: &'a crate::format::iwork::Iwork,
+        package: &'a litchi_keynote::Package,
+    ) -> Self {
+        Self(Inner::Keynote { handle, package })
+    }
+
     /// The handle this view reads.
     #[cfg_attr(
-        not(all(feature = "markdown", feature = "yaml")),
-        expect(dead_code, reason = "the Markdown front matter is the only reader")
+        not(feature = "markdown"),
+        expect(dead_code, reason = "the Markdown adapter is the only reader")
     )]
     pub(crate) fn inner(&self) -> Inner<'a> {
         self.0
@@ -102,6 +131,8 @@ impl<'a> PresentationView<'a> {
             Inner::Ppt(_) => FileFormat::Ppt,
             #[cfg(feature = "odp")]
             Inner::Odp(_) => FileFormat::Odp,
+            #[cfg(feature = "keynote")]
+            Inner::Keynote { .. } => FileFormat::Keynote,
         }
     }
 
@@ -120,6 +151,8 @@ impl<'a> PresentationView<'a> {
             Inner::Ppt(ppt) => ppt.slide_count(),
             #[cfg(feature = "odp")]
             Inner::Odp(odp) => odp.slide_count(),
+            #[cfg(feature = "keynote")]
+            Inner::Keynote { package, .. } => Ok(keynote_slides(package)?.len()),
         }
     }
 
@@ -137,6 +170,12 @@ impl<'a> PresentationView<'a> {
             Inner::Ppt(ppt) => ppt.reader().slides()?.iter().map(ppt_slide).collect(),
             #[cfg(feature = "odp")]
             Inner::Odp(odp) => Ok(odp.slides()?.into_iter().map(Slide::Odp).collect()),
+            #[cfg(feature = "keynote")]
+            Inner::Keynote { package, .. } => Ok(keynote_slides(package)?
+                .iter()
+                .cloned()
+                .map(Slide::Keynote)
+                .collect()),
         }
     }
 
@@ -159,6 +198,11 @@ impl<'a> PresentationView<'a> {
                 .transpose(),
             #[cfg(feature = "odp")]
             Inner::Odp(odp) => Ok(odp.slide(position)?.map(Slide::Odp)),
+            #[cfg(feature = "keynote")]
+            Inner::Keynote { package, .. } => Ok(keynote_slides(package)?
+                .get(position)
+                .cloned()
+                .map(Slide::Keynote)),
         }
     }
 
@@ -171,7 +215,10 @@ impl<'a> PresentationView<'a> {
     ///
     /// As [`Self::slides`].
     #[cfg(any(
-        feature = "markdown",
+        all(
+            feature = "markdown",
+            any(feature = "ppt", feature = "pptx", feature = "odp")
+        ),
         all(test, any(feature = "ppt", feature = "pptx"))
     ))]
     pub(crate) fn extract_text_for_markdown(&self) -> Result<Vec<(usize, String)>> {

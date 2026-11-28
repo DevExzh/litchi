@@ -54,10 +54,15 @@ pub enum Slide {
     /// An OpenDocument Presentation slide.
     #[cfg(feature = "odp")]
     Odp(litchi_odp::Slide),
+    /// An Apple Keynote slide.
+    #[cfg(feature = "keynote")]
+    Keynote(litchi_keynote::Slide),
 }
 
 impl Slide {
-    /// The text content of the slide.
+    /// The text content of the slide. A Keynote slide's text is its title,
+    /// its text blocks and its non-empty text storages, one per line; its
+    /// speaker notes are [`Self::notes`].
     ///
     /// Scheduled for deletion.
     ///
@@ -72,6 +77,8 @@ impl Slide {
             Self::Pptx(data) => Ok(data.text.clone()),
             #[cfg(feature = "odp")]
             Self::Odp(slide) => Ok(slide.all_text()),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => Ok(keynote_text(slide)),
         }
     }
 
@@ -88,12 +95,14 @@ impl Slide {
             Self::Pptx(_) => None,
             #[cfg(feature = "odp")]
             Self::Odp(_) => None,
+            #[cfg(feature = "keynote")]
+            Self::Keynote(_) => None,
         }
     }
 
-    /// The title visible on the slide canvas, for ODP slides with a semantic
-    /// title; `None` for legacy PowerPoint and PPTX slides, whose extracted
-    /// data does not model a distinct title.
+    /// The title visible on the slide canvas, for ODP and Keynote slides with
+    /// a semantic title; `None` for legacy PowerPoint and PPTX slides, whose
+    /// extracted data does not model a distinct title.
     ///
     /// Scheduled for deletion.
     ///
@@ -113,6 +122,8 @@ impl Slide {
                     crate::Error::from(error).with_format(litchi_core::FileFormat::Odp)
                 })?
                 .map(str::to_owned)),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => Ok(slide.title().map(str::to_owned)),
         }
     }
 
@@ -129,11 +140,14 @@ impl Slide {
             Self::Pptx(_) => None,
             #[cfg(feature = "odp")]
             Self::Odp(_) => None,
+            #[cfg(feature = "keynote")]
+            Self::Keynote(_) => None,
         }
     }
 
-    /// The slide's non-content name, for PPTX slides; `None` when the format
-    /// does not expose a name or the slide has none.
+    /// The slide's non-content name, for PPTX slides and Keynote navigator
+    /// names; `None` when the format does not expose a name or the slide has
+    /// none.
     ///
     /// Scheduled for deletion.
     ///
@@ -148,6 +162,40 @@ impl Slide {
             Self::Pptx(data) => Ok(data.name.clone()),
             #[cfg(feature = "odp")]
             Self::Odp(_) => Ok(None),
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => Ok(slide.name().map(str::to_owned)),
         }
     }
+
+    /// The slide's speaker notes, for Keynote slides that have them; `None`
+    /// for the other formats, whose view slides do not carry notes (read
+    /// them through the node view, at `/slide[N]/notes`).
+    #[must_use]
+    pub fn notes(&self) -> Option<&str> {
+        match self {
+            #[cfg(feature = "keynote")]
+            Self::Keynote(slide) => slide.notes(),
+            #[allow(
+                unreachable_patterns,
+                reason = "only Keynote slides carry notes, and a Keynote-only build has no other"
+            )]
+            _ => None,
+        }
+    }
+}
+
+/// The text of a Keynote slide without its speaker notes.
+#[cfg(feature = "keynote")]
+fn keynote_text(slide: &litchi_keynote::Slide) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    lines.extend(slide.title());
+    lines.extend(slide.text_content().iter().map(String::as_str));
+    lines.extend(
+        slide
+            .text_storages()
+            .iter()
+            .filter(|storage| !storage.is_empty())
+            .map(|storage| storage.text()),
+    );
+    lines.join("\n")
 }

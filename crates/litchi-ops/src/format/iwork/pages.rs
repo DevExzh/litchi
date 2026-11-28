@@ -441,7 +441,7 @@ fn failure(error: LeafError) -> crate::Error {
 
 /// The text of section `index`: the section's own body text when the leaf
 /// can address it, else its rendered plain text.
-fn section_text(package: &Package, index: usize) -> String {
+pub(crate) fn section_text(package: &Package, index: usize) -> String {
     match package.section_text(index) {
         Ok(text) => text.to_owned(),
         Err(_) => package
@@ -453,7 +453,7 @@ fn section_text(package: &Package, index: usize) -> String {
 }
 
 /// A paragraph's visible text (without anchors) and its anchor count.
-fn visible(paragraph: &str) -> (String, usize) {
+pub(crate) fn visible(paragraph: &str) -> (String, usize) {
     let objects = paragraph.chars().filter(|c| is_anchor(*c)).count();
     if objects == 0 {
         return (paragraph.to_owned(), 0);

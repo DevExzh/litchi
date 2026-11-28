@@ -25,6 +25,11 @@ pub enum Paragraph {
     /// An OpenDocument Text paragraph.
     #[cfg(feature = "odt")]
     Odt(litchi_odt::elements::text::Paragraph),
+    /// An Apple Pages body paragraph: its visible text, without the anchor
+    /// characters of inline objects. Pages paragraphs carry one unstyled
+    /// run; the view does not project character styles.
+    #[cfg(feature = "pages")]
+    Pages(String),
 }
 
 impl Paragraph {
@@ -46,6 +51,8 @@ impl Paragraph {
             Self::Rtf(paragraph) => Ok(paragraph.text()),
             #[cfg(feature = "odt")]
             Self::Odt(paragraph) => paragraph.text().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) => Ok(text.clone()),
         }
     }
 
@@ -75,6 +82,10 @@ impl Paragraph {
                 .into_iter()
                 .map(Run::Odt)
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) if text.is_empty() => Ok(Vec::new()),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) => Ok(vec![Run::Pages(text.clone())]),
         }
     }
 }

@@ -9,6 +9,10 @@
 //! enum over the concrete per-format types, so a read dispatches statically
 //! with one match and allocates nothing for dispatch.
 //!
+//! ODS and Numbers worksheets borrow the handle's parsed worksheets and
+//! tables and convert each value as a read reaches it: their cells own the
+//! converted [`CellValue`], and their rows are built one at a time.
+//!
 //! ```no_run
 //! use litchi_core::sheet::{Cell as _, WorkbookTrait, Worksheet as _};
 //!
@@ -28,9 +32,14 @@
 // With ODS alone the per-format enums are uninhabited: every read refuses
 // before reaching them.
 #![cfg_attr(
-    not(any(feature = "xlsx", feature = "xlsb", feature = "xls")),
+    not(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "numbers")),
     allow(unreachable_code, unused_variables)
 )]
+
+#[cfg(feature = "numbers")]
+pub(crate) mod numbers;
+#[cfg(feature = "numbers")]
+mod owned;
 
 use std::borrow::Cow;
 #[cfg(feature = "xlsb")]
@@ -58,6 +67,8 @@ macro_rules! each {
             $kind::XlsbEager($inner) => $body,
             #[cfg(feature = "xls")]
             $kind::Xls($inner) => $body,
+            #[cfg(feature = "numbers")]
+            $kind::Numbers($inner) => $body,
             $($extra => $other,)*
         }
     };
@@ -78,6 +89,8 @@ enum SheetInner<'a> {
     XlsbEager(Arc<litchi_xlsb::Worksheet>),
     #[cfg(feature = "xls")]
     Xls(&'a litchi_xls::Worksheet),
+    #[cfg(feature = "numbers")]
+    Numbers(numbers::NumbersSheet<'a>),
     #[allow(
         dead_code,
         reason = "uninhabited: carries the lifetime when no borrowing format is enabled"
@@ -105,6 +118,11 @@ impl<'a> Worksheet<'a> {
     pub(crate) fn xls(sheet: &'a litchi_xls::Worksheet) -> Self {
         Self(SheetInner::Xls(sheet))
     }
+
+    #[cfg(feature = "numbers")]
+    pub(crate) fn numbers(sheet: numbers::NumbersSheet<'a>) -> Self {
+        Self(SheetInner::Numbers(sheet))
+    }
 }
 
 impl std::fmt::Debug for Worksheet<'_> {
@@ -130,6 +148,8 @@ enum CellInner<'a> {
     XlsbEager(Stored<'a, litchi_xlsb::Cell>),
     #[cfg(feature = "xls")]
     Xls(Stored<'a, litchi_xls::Cell>),
+    #[cfg(feature = "numbers")]
+    Numbers(owned::OwnedCell),
     #[allow(
         dead_code,
         reason = "uninhabited: carries the lifetime when no borrowing format is enabled"
@@ -314,6 +334,8 @@ enum CellsInner<'a> {
     XlsbEager(litchi_xlsb::sheet::StoredCells<'a>),
     #[cfg(feature = "xls")]
     Xls(litchi_xls::worksheet::Cells<'a>),
+    #[cfg(feature = "numbers")]
+    Numbers(numbers::Cells<'a>),
     #[allow(
         dead_code,
         reason = "uninhabited: carries the lifetime when no borrowing format is enabled"
@@ -340,6 +362,8 @@ impl<'a> Iterator for Cells<'a> {
                 .next()?
                 .map(|cell| CellInner::Xls(Stored::new(cell)))
                 .map_err(Into::into),
+            #[cfg(feature = "numbers")]
+            CellsInner::Numbers(cells) => cells.next()?.map(CellInner::Numbers),
             CellsInner::Never(never, _) => match *never {},
         };
         Some(cell.map(Cell))
@@ -359,6 +383,8 @@ enum RowsInner<'a> {
     XlsbEager(litchi_xlsb::sheet::Rows<'a>),
     #[cfg(feature = "xls")]
     Xls(litchi_xls::worksheet::Rows<'a>),
+    #[cfg(feature = "numbers")]
+    Numbers(numbers::Rows<'a>),
     #[allow(
         dead_code,
         reason = "uninhabited: carries the lifetime when no borrowing format is enabled"
@@ -429,6 +455,8 @@ impl CoreWorksheet for Worksheet<'_> {
                 let (row, column) = biff_cell(row, column, litchi_core::FileFormat::Xls)?;
                 CellInner::Xls(Stored::at(sheet.get_cell(row, column), row, column))
             },
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => CellInner::Numbers(sheet.cell(row, column)?),
             SheetInner::Never(never, _) => match *never {},
         };
         Ok(Cell(cell))
@@ -449,6 +477,10 @@ impl CoreWorksheet for Worksheet<'_> {
             #[cfg(feature = "xls")]
             SheetInner::Xls(sheet) => {
                 CellInner::Xls(Stored::new(sheet.cell_by_coordinate(coordinate)?))
+            },
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => {
+                CellInner::Numbers(sheet.cell_by_coordinate(coordinate)?)
             },
             SheetInner::Never(never, _) => match *never {},
         };
@@ -472,6 +504,8 @@ impl CoreWorksheet for Worksheet<'_> {
                 biff_cell(row, column, litchi_core::FileFormat::Xls)?;
                 sheet.cell_value(row, column).map_err(Into::into)
             },
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => sheet.cell_value(row, column),
             SheetInner::Never(never, _) => match *never {},
         }
     }
@@ -486,6 +520,8 @@ impl CoreWorksheet for Worksheet<'_> {
             SheetInner::XlsbEager(sheet) => CellsInner::XlsbEager(sheet.cells()),
             #[cfg(feature = "xls")]
             SheetInner::Xls(sheet) => CellsInner::Xls(sheet.cells()),
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => CellsInner::Numbers(sheet.cells()),
             SheetInner::Never(never, _) => match *never {},
         })
     }
@@ -504,6 +540,8 @@ impl CoreWorksheet for Worksheet<'_> {
             SheetInner::XlsbEager(sheet) => sheet.dimensions(),
             #[cfg(feature = "xls")]
             SheetInner::Xls(sheet) => sheet.dimensions(),
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => sheet.dimensions(),
             SheetInner::Never(never, _) => match *never {},
         }
     }
@@ -534,6 +572,8 @@ impl CoreWorksheet for Worksheet<'_> {
             SheetInner::XlsbEager(sheet) => RowsInner::XlsbEager(sheet.rows()),
             #[cfg(feature = "xls")]
             SheetInner::Xls(sheet) => RowsInner::Xls(sheet.rows()),
+            #[cfg(feature = "numbers")]
+            SheetInner::Numbers(sheet) => RowsInner::Numbers(sheet.rows()),
             SheetInner::Never(never, _) => match *never {},
         })
     }
@@ -553,6 +593,13 @@ pub(crate) enum WorksheetsInner<'a> {
     XlsbEager(litchi_xlsb::workbook::Worksheets<'a>),
     #[cfg(feature = "xls")]
     Xls(crate::format::xls::Worksheets<'a>),
+    /// The worksheets of a Numbers catalog, from `next` on.
+    #[cfg(feature = "numbers")]
+    Numbers {
+        catalog: &'a numbers::Catalog,
+        package: &'a litchi_numbers::Package,
+        next: usize,
+    },
     /// Yields one error, then ends.
     #[cfg(any(feature = "ods", feature = "xlsb"))]
     Refused(Option<crate::Error>),
@@ -585,6 +632,19 @@ impl<'a> Iterator for Worksheets<'a> {
                 .map_err(Into::into),
             #[cfg(feature = "xls")]
             WorksheetsInner::Xls(sheets) => sheets.next()?.map(SheetInner::Xls),
+            #[cfg(feature = "numbers")]
+            WorksheetsInner::Numbers {
+                catalog,
+                package,
+                next,
+            } => {
+                if *next >= catalog.names().len() {
+                    return None;
+                }
+                let sheet = catalog.sheet(package, *next).map(SheetInner::Numbers);
+                *next += 1;
+                sheet
+            },
             #[cfg(any(feature = "ods", feature = "xlsb"))]
             WorksheetsInner::Refused(error) => return error.take().map(Err),
             WorksheetsInner::Never(never, _) => match *never {},

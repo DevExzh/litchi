@@ -88,33 +88,76 @@ fn fixtures() -> Vec<(&'static str, litchi_core::FileFormat)> {
 
 /// Wrong-family refusals: every family view of every enabled format, and
 /// the unrecognized input (`unexpected_format.rs` for the facade's openers).
-#[cfg(any(
-    feature = "doc",
-    feature = "docx",
-    feature = "rtf",
-    feature = "odt",
-    feature = "ppt",
-    feature = "pptx",
-    feature = "odp",
-    feature = "xls",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "ods"
-))]
+#[cfg(any(document_view, presentation_view, workbook_view))]
 mod families {
     use litchi_core::FileFormat;
 
     use super::super::test_data;
     use crate::{Code, Family, File};
 
+    /// [`super::fixtures`], plus the formats whose family view is reached
+    /// through another format's model (OTH and ODM read as ODT) or through
+    /// the iWork adapter.
+    fn fixtures() -> Vec<(&'static str, FileFormat)> {
+        #[cfg_attr(
+            not(any(feature = "oth", feature = "odm", iwork_adapter)),
+            allow(unused_mut, reason = "only the extra formats are pushed")
+        )]
+        let mut fixtures = {
+            #[cfg(any(
+                feature = "doc",
+                feature = "docx",
+                feature = "rtf",
+                feature = "odt",
+                feature = "ppt",
+                feature = "pptx",
+                feature = "odp",
+                feature = "xls",
+                feature = "xlsx",
+                feature = "xlsb",
+                feature = "ods"
+            ))]
+            {
+                super::fixtures()
+            }
+            #[cfg(not(any(
+                feature = "doc",
+                feature = "docx",
+                feature = "rtf",
+                feature = "odt",
+                feature = "ppt",
+                feature = "pptx",
+                feature = "odp",
+                feature = "xls",
+                feature = "xlsx",
+                feature = "xlsb",
+                feature = "ods"
+            )))]
+            {
+                Vec::new()
+            }
+        };
+        #[cfg(feature = "oth")]
+        fixtures.push(("unified-ops/acceptance-fixtures/parts.oth", FileFormat::Oth));
+        #[cfg(feature = "odm")]
+        fixtures.push(("unified-ops/acceptance-fixtures/parts.odm", FileFormat::Odm));
+        #[cfg(feature = "pages")]
+        fixtures.push(("iwork/pages/body-table-catalog-native.pages", FileFormat::Pages));
+        #[cfg(feature = "keynote")]
+        fixtures.push(("iwork/keynote/slide-table-read-native.key", FileFormat::Keynote));
+        #[cfg(feature = "numbers")]
+        fixtures.push(("iwork/numbers/chart-font-size-two-sheet.numbers", FileFormat::Numbers));
+        fixtures
+    }
+
     /// Each family view this build has, applied to `file`.
     fn views(file: &File) -> Vec<(Family, crate::Result<()>)> {
         vec![
-            #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+            #[cfg(document_view)]
             (Family::Document, file.document().map(drop)),
-            #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+            #[cfg(presentation_view)]
             (Family::Presentation, file.presentation().map(drop)),
-            #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+            #[cfg(workbook_view)]
             (Family::Workbook, file.workbook().map(drop)),
         ]
     }
@@ -140,7 +183,7 @@ mod families {
 
     #[test]
     fn every_view_refuses_every_other_family_with_the_detected_format() {
-        for (relative, format) in super::fixtures() {
+        for (relative, format) in fixtures() {
             let path = test_data(relative);
             let file = crate::open(&path).unwrap_or_else(|error| panic!("{relative}: {error:?}"));
             assert_views(&file, format);
@@ -156,7 +199,7 @@ mod families {
     #[test]
     fn refusals_name_each_wrong_format_distinctly() {
         let mut named = Vec::new();
-        for (relative, format) in super::fixtures() {
+        for (relative, format) in fixtures() {
             let file = crate::open(test_data(relative)).unwrap();
             if views(&file)
                 .into_iter()

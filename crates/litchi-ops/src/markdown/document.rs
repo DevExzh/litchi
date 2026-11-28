@@ -130,6 +130,8 @@ fn metadata(view: &DocumentView<'_>) -> Result<Metadata> {
         Inner::Rtf(rtf) => rtf.metadata()?,
         #[cfg(feature = "odt")]
         Inner::Odt(odt) => odt.metadata()?,
+        #[cfg(feature = "pages")]
+        Inner::Pages { handle, .. } => handle.metadata()?,
     };
     Ok(metadata.unwrap_or_default())
 }
@@ -249,6 +251,9 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
             };
             finish_odt(odt.owner(), result)?;
         },
+        // Pages converts through the iWork adapter before reaching here.
+        #[cfg(feature = "pages")]
+        Inner::Pages { .. } => {},
     }
     Ok(())
 }

@@ -203,11 +203,11 @@ pub use signed::{SignatureOrigin, Signed};
 pub use target::{IntoTarget, TargetArg};
 pub use tolerance::ToleranceReport;
 pub use transaction::EditOptions;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub use view::DocumentView;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub use view::PresentationView;
-#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+#[cfg(workbook_view)]
 pub use view::WorkbookView;
 
 /// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted

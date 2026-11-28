@@ -12,8 +12,8 @@
 //! generic node view and the per-format ADR 0007 vocabulary replace these
 //! wrapper enums (design §16.1). New code should not build on them.
 
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(document_view)]
 pub mod word;
 
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
+#[cfg(presentation_view)]
 pub mod slide;

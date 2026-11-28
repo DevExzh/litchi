@@ -24,6 +24,11 @@ pub enum Table {
     /// An OpenDocument Text table.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::Table>),
+    /// An Apple Pages body table: its values and comments. Pages cells
+    /// report no merge state; the view does not read body-table merged
+    /// ranges.
+    #[cfg(feature = "pages")]
+    Pages(Box<litchi_pages::table::read::TableRead>),
 }
 
 impl Table {
@@ -44,6 +49,8 @@ impl Table {
             Self::Rtf(table) => Ok(table.row_count()),
             #[cfg(feature = "odt")]
             Self::Odt(table) => table.row_count().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok(table.table().row_count() as usize),
         }
     }
 
@@ -85,6 +92,10 @@ impl Table {
                 .into_iter()
                 .map(|row| Row::Odt(Box::new(row)))
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok((0..table.table().row_count())
+                .map(|row| Row::Pages(pages_row(table, row)))
+                .collect()),
         }
     }
 
@@ -123,6 +134,11 @@ impl Table {
                 .get(index)
                 .cloned()
                 .map(|row| Row::Odt(Box::new(row)))),
+            #[cfg(feature = "pages")]
+            Self::Pages(table) => Ok(u32::try_from(index)
+                .ok()
+                .filter(|row| *row < table.table().row_count())
+                .map(|row| Row::Pages(pages_row(table, row)))),
         }
     }
 }
@@ -145,6 +161,10 @@ pub enum Row {
     /// An OpenDocument Text row.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::TableRow>),
+    /// A row of an Apple Pages body table: one value per column, an absent
+    /// cell read as empty.
+    #[cfg(feature = "pages")]
+    Pages(Box<[litchi_pages::table::read::Value]>),
 }
 
 impl Row {
@@ -165,6 +185,8 @@ impl Row {
             Self::Rtf(row) => Ok(row.cell_count()),
             #[cfg(feature = "odt")]
             Self::Odt(row) => row.cell_count().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row.len()),
         }
     }
 
@@ -200,6 +222,13 @@ impl Row {
                 .map(Box::new)
                 .map(Cell::Odt)
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row
+                .iter()
+                .cloned()
+                .map(Box::new)
+                .map(Cell::Pages)
+                .collect()),
         }
     }
 
@@ -227,6 +256,8 @@ impl Row {
                 .cloned()
                 .map(Box::new)
                 .map(Cell::Odt)),
+            #[cfg(feature = "pages")]
+            Self::Pages(row) => Ok(row.get(index).cloned().map(Box::new).map(Cell::Pages)),
         }
     }
 
@@ -292,6 +323,9 @@ pub enum Cell {
     /// An OpenDocument Text cell.
     #[cfg(feature = "odt")]
     Odt(Box<litchi_odt::elements::table::TableCell>),
+    /// A cell of an Apple Pages body table: its value.
+    #[cfg(feature = "pages")]
+    Pages(Box<litchi_pages::table::read::Value>),
 }
 
 impl Cell {
@@ -313,6 +347,8 @@ impl Cell {
             Self::Rtf(cell) => Ok(cell.text().to_owned()),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => cell.text().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(value) => Ok(pages_text(value)),
         }
     }
 
@@ -345,6 +381,8 @@ impl Cell {
             Self::Rtf(_) => Ok(1),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(cell.colspan().max(1)),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(UNMERGED_SPAN),
         }
     }
 
@@ -371,6 +409,8 @@ impl Cell {
             Self::Rtf(_) => Ok(None),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(Some(cell.rowspan().max(1))),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
@@ -399,6 +439,8 @@ impl Cell {
             // the reader does not surface, so only owners remain.
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(span_merge(cell.colspan())),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(CellMerge::None),
         }
     }
 
@@ -426,6 +468,8 @@ impl Cell {
             Self::Rtf(cell) => Ok(rtf_merge(cell.merge().vertical)),
             #[cfg(feature = "odt")]
             Self::Odt(cell) => Ok(span_merge(cell.rowspan())),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(CellMerge::None),
         }
     }
 
@@ -448,7 +492,35 @@ impl Cell {
             Self::Rtf(_) => Ok(None),
             #[cfg(feature = "odt")]
             Self::Odt(_) => Ok(None),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
+    }
+}
+
+/// The values of row `row` of a Pages table, one per column.
+#[cfg(feature = "pages")]
+fn pages_row(
+    table: &litchi_pages::table::read::TableRead,
+    row: u32,
+) -> Box<[litchi_pages::table::read::Value]> {
+    let table = table.table();
+    (0..table.column_count())
+        .map(|column| {
+            table
+                .get(litchi_pages::table::format::At::new(row, column))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The displayed text of a Pages cell value; an empty value has none.
+#[cfg(feature = "pages")]
+fn pages_text(value: &litchi_pages::table::read::Value) -> String {
+    match value {
+        litchi_pages::table::read::Value::Empty => String::new(),
+        value => value.to_string(),
     }
 }
 

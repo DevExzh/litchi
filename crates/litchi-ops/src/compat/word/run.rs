@@ -26,6 +26,10 @@ pub enum Run {
     /// An OpenDocument Text span.
     #[cfg(feature = "odt")]
     Odt(litchi_odt::elements::text::Span),
+    /// The single, unstyled run of an Apple Pages paragraph: its text. Every
+    /// formatting read reports `None`.
+    #[cfg(feature = "pages")]
+    Pages(String),
 }
 
 impl Run {
@@ -47,6 +51,8 @@ impl Run {
             Self::Rtf(run) => Ok(run.text().to_owned()),
             #[cfg(feature = "odt")]
             Self::Odt(run) => run.text().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) => Ok(text.clone()),
         }
     }
 
@@ -67,6 +73,8 @@ impl Run {
             Self::Rtf(run) => Ok(run.bold()),
             #[cfg(feature = "odt")]
             Self::Odt(run) => Ok(run.bold()),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
@@ -87,6 +95,8 @@ impl Run {
             Self::Rtf(run) => Ok(run.italic()),
             #[cfg(feature = "odt")]
             Self::Odt(run) => Ok(run.italic()),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
@@ -112,6 +122,8 @@ impl Run {
             Self::Rtf(run) => Ok(Some(run.underline())),
             #[cfg(feature = "odt")]
             Self::Odt(_) => Ok(None),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
@@ -132,6 +144,8 @@ impl Run {
             Self::Rtf(run) => Ok(run.strikethrough()),
             #[cfg(feature = "odt")]
             Self::Odt(run) => Ok(run.strikethrough()),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 
@@ -160,6 +174,8 @@ impl Run {
             Self::Rtf(run) => Ok(run.vertical_position()),
             #[cfg(feature = "odt")]
             Self::Odt(run) => Ok(run.vertical_position()),
+            #[cfg(feature = "pages")]
+            Self::Pages(_) => Ok(None),
         }
     }
 }
