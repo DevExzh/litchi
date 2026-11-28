@@ -12,7 +12,7 @@ impl File {
     /// atomic commit. See [`crate::import`] for the text, type and limit
     /// rules.
     ///
-    /// Supported for XLSX, XLSB and XLS. Empty input is an exact no-op that
+    /// Supported for XLSX, XLSB, XLS and ODS. Empty input is an exact no-op that
     /// still validates the target.
     ///
     /// # Errors

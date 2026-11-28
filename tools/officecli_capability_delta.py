@@ -371,8 +371,8 @@ class Dispositions:
         return cls(json.loads(path.read_text(encoding="utf-8")), path.as_posix())
 
     def effective(self, fmt: str, tier: str) -> str:
-        """Design §13's v1 boundary binds the formats the goal's definition of
-        done names (``p0Formats``); elsewhere a P0 or v1 feature is P1."""
+        """The v1 boundary binds the formats listed in ``p0Formats``; elsewhere a
+        P0 or v1 feature is P1."""
         if tier in V1_TIERS and fmt not in self.p0_formats:
             return "P1"
         return tier

@@ -1,5 +1,4 @@
-//! The explicit signature policy of the package-level edit families (ADR
-//! 0006).
+//! The explicit signature policy of the package-level edit families.
 //!
 //! A changed edit invalidates every package signature, and removing one is an
 //! explicit operation: [`Package::unsign`](crate::Package::unsign), or

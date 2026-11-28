@@ -6,8 +6,7 @@
 //! [`Builder::build`]. The drafts reached from it live in this module without
 //! a prefix ([`Document`], [`Paragraph`], [`Run`], [`Table`], [`Row`],
 //! [`Cell`], [`Style`], …). An opened package never hydrates into this writer:
-//! it changes through [`Package::edit`] and its scoped `edit_*` families (ADR
-//! 0034 §9).
+//! it changes through [`Package::edit`] and its scoped `edit_*` families.
 
 pub use crate::writer::bookmark::Bookmark;
 pub use crate::writer::comment::Comment;

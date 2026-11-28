@@ -34,8 +34,8 @@ const CORE_CLOSE: &str = "</cp:coreProperties>";
 /// Existing nonstandard target paths, relationship IDs, and Strict versus
 /// Transitional dialects are retained. Returns whether package bytes changed.
 /// An equal value publishes nothing, so a signed package keeps its signature;
-/// a change to a signed package is refused before it mutates anything (ADR
-/// 0006): remove the signature explicitly first, with
+/// a change to a signed package is refused before it mutates anything:
+/// remove the signature explicitly first, with
 /// [`OpcPackage::unsign`] or the format facade's `unsign`.
 /// # Errors
 ///
@@ -53,8 +53,8 @@ pub(crate) fn write_core(package: &mut OpcPackage, props: Core) -> Result<bool> 
 ///
 /// Absence is a successful no-op, which keeps a signed package's signature.
 /// Shared or ambiguous parts are rejected before mutation. Removing a present
-/// graph from a signed package is refused before it mutates anything (ADR
-/// 0006): remove the signature explicitly first, with
+/// graph from a signed package is refused before it mutates anything:
+/// remove the signature explicitly first, with
 /// [`OpcPackage::unsign`] or the format facade's `unsign`.
 /// # Errors
 ///

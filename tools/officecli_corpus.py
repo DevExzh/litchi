@@ -990,7 +990,7 @@ def render_subset(subset: Subset, calls: list[Call], dispositions) -> list[str]:
     open_lines = [line for line in subset.lines if line[1] == "open"]
     status = "green" if subset.green else "red"
     out += [
-        "Design §14 requires the v1-scope subset of the corpus green, with every remaining "
+        "The v1-scope subset of the corpus must be green, with every remaining "
         "delta recorded. The subset is every counted line of the scripts whose tier "
         f"(`corpusScripts` in `{capability_delta.DISPOSITIONS.as_posix()}`) is P0 or v1 "
         "(the dispositions file). A line is **accounted** when every gap class it carries (its delta, "
