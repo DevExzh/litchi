@@ -1018,7 +1018,9 @@ impl Edit {
         for value in values {
             encoded.push(value.sprm()?);
         }
-        let has_columns = encoded.iter().any(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS);
+        let has_columns = encoded
+            .iter()
+            .any(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS);
         let mut opcodes = encoded
             .iter()
             .map(|(opcode, _)| *opcode)
