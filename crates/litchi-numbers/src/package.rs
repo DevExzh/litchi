@@ -884,6 +884,18 @@ impl Package {
         self.state.source.as_ref()
     }
 
+    /// The exact package artifact as one owned byte buffer.
+    ///
+    /// # Errors
+    ///
+    /// Infallible in practice (an in-memory sink); the result keeps the
+    /// output verbs uniform.
+    pub fn to_bytes(&self) -> std::result::Result<Vec<u8>, WriteError> {
+        let mut bytes = Vec::with_capacity(self.source_bytes().len());
+        self.write_to(&mut bytes)?;
+        Ok(bytes)
+    }
+
     /// Write this validated package artifact to a byte sink.
     ///
     /// The emitted bytes are the exact source retained by this immutable

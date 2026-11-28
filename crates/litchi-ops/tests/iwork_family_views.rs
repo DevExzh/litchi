@@ -152,6 +152,12 @@ mod keynote {
             }
         }
         assert!(presentation.slide(count).unwrap().is_none());
+
+        let File::Keynote(handle) = &file else {
+            panic!("a Keynote file")
+        };
+        let package = handle.keynote().expect("the Keynote package");
+        assert_eq!(package.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 }
 
@@ -248,7 +254,13 @@ mod numbers {
 
     #[test]
     fn every_table_is_a_worksheet_of_the_workbook_view() {
-        check(&read("numbers/chart-font-size-two-sheet.numbers"));
+        let file = read("numbers/chart-font-size-two-sheet.numbers");
+        check(&file);
+        let File::Numbers(handle) = &file else {
+            panic!("a Numbers file")
+        };
+        let package = handle.numbers().expect("the Numbers package");
+        assert_eq!(package.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 
     #[test]
