@@ -76,13 +76,13 @@ fn the_root_names_the_unified_api() {
     {
         let _: Option<litchi::DocumentView<'_>> = None;
         let _: Option<litchi::format::docx::Docx> = None;
-        let _: Option<litchi::compat::word::Paragraph> = None;
+        let _: Option<litchi::view::document::Paragraph> = None;
     }
     #[cfg(feature = "pptx")]
     {
         let _: Option<litchi::PresentationView<'_>> = None;
         let _: Option<litchi::format::pptx::SlideDescriptor> = None;
-        let _: Option<litchi::compat::slide::Slide> = None;
+        let _: Option<litchi::view::presentation::Slide> = None;
     }
     #[cfg(feature = "xlsx")]
     let _: Option<litchi::WorkbookView<'_>> = None;

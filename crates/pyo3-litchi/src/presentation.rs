@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use litchi::FileFormat as CoreFormat;
-use litchi::compat::slide;
+use litchi::view::presentation as slide;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -19,7 +19,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// What a `Presentation` reads: a unified file of the presentation family,
-/// or a Keynote `File`, which has no family view (its leaf package is read).
+/// including a Keynote file whose binding-specific projections use its leaf
+/// package.
 enum Source {
     File(litchi::File),
     Keynote(litchi::File),
@@ -61,9 +62,8 @@ pub struct Presentation {
 impl Presentation {
     fn read(path: &std::path::Path) -> Result<Source, Failure> {
         match litchi::open(path) {
-            // `litchi::File` opens Keynote packages and package
-            // directories, but its family views do not cover them; this
-            // reader projects the package the file retains.
+            // Keep the binding's existing leaf-backed Keynote projection. The
+            // Rust facade also exposes a Keynote family view.
             Ok(file) if file.format() == Some(CoreFormat::Keynote) => Ok(Source::Keynote(file)),
             Ok(file) => match file.presentation() {
                 Ok(_) => Ok(Source::File(file)),

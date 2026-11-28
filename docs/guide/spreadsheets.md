@@ -29,8 +29,11 @@ fn main() -> litchi::Result<()> {
 
 `File::workbook()` lists the worksheets. It also implements the generic
 `litchi::sheet::WorkbookTrait`, so code written against the sheet traits,
-and the formula evaluator, work on XLS, XLSX, XLSB and ODS alike. The traits report
-boxed errors.
+and the formula evaluator, work on XLS, XLSX, XLSB, ODS and Numbers alike. The traits report
+boxed errors. An ODS worksheet ends at its last content cell: the padding runs
+of empty, styled cells that producers write are not cells. A Numbers sheet can
+hold several tables; [Apple iWork](iwork.md) describes how they map to
+worksheets.
 
 ```rust
 use litchi::sheet::{WorkbookTrait, Worksheet as _};

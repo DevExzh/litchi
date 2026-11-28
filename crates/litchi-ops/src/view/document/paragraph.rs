@@ -1,15 +1,13 @@
-//! Paragraph wrapper, moved from the facade's `document::paragraph`.
+//! The paragraphs of a word-processing document.
 
 use super::Run;
 use crate::Result;
 
 /// A paragraph of a word-processing document.
-///
-/// **Scheduled for deletion**, with the rest of [`crate::compat`].
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
-    reason = "moved unchanged from the facade, where boxing the large variant would have broken the public API"
+    reason = "variants hold the leaf element by value, so projecting an element allocates nothing beyond it"
 )]
 #[non_exhaustive]
 pub enum Paragraph {
@@ -25,12 +23,15 @@ pub enum Paragraph {
     /// An OpenDocument Text paragraph.
     #[cfg(feature = "odt")]
     Odt(litchi_odt::elements::text::Paragraph),
+    /// An Apple Pages body paragraph: its visible text, without the anchor
+    /// characters of inline objects. Pages paragraphs carry one unstyled
+    /// run; the view does not project character styles.
+    #[cfg(feature = "pages")]
+    Pages(String),
 }
 
 impl Paragraph {
     /// The text content of the paragraph.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -46,12 +47,12 @@ impl Paragraph {
             Self::Rtf(paragraph) => Ok(paragraph.text()),
             #[cfg(feature = "odt")]
             Self::Odt(paragraph) => paragraph.text().map_err(super::odt_error),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) => Ok(text.clone()),
         }
     }
 
     /// The runs of the paragraph.
-    ///
-    /// Scheduled for deletion.
     ///
     /// # Errors
     ///
@@ -75,6 +76,10 @@ impl Paragraph {
                 .into_iter()
                 .map(Run::Odt)
                 .collect()),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) if text.is_empty() => Ok(Vec::new()),
+            #[cfg(feature = "pages")]
+            Self::Pages(text) => Ok(vec![Run::Pages(text.clone())]),
         }
     }
 }
