@@ -134,7 +134,7 @@ impl Package {
 
     /// Remove all package signatures.
     ///
-    /// This is the explicit authorization ADR 0006 requires: a package-level
+    /// This is the explicit authorization a signed package requires: a package-level
     /// edit never removes a signature itself, so a change to a signed package
     /// (mail merge, glossary, web settings, fonts, Ribbon, document patches,
     /// and edited core or custom properties at a managed save) is refused

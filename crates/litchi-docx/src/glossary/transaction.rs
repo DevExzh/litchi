@@ -516,7 +516,7 @@ impl Transaction {
     /// keeps its signature byte for byte. A changed commit over a signed
     /// package is refused with
     /// [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`] and leaves
-    /// it untouched (ADR 0006): remove the signature explicitly first
+    /// it untouched: remove the signature explicitly first
     /// ([`OpcPackage::unsign`]).
     ///
     /// # Errors
@@ -695,8 +695,8 @@ impl Patch {
     ///
     /// An empty patch publishes nothing and keeps a signed target exactly as
     /// it was. Any other patch changes the target, so a signed target is
-    /// refused with [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]
-    /// (ADR 0006): remove its signature explicitly first
+    /// refused with [`litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy`]:
+    /// remove its signature explicitly first
     /// ([`OpcPackage::unsign`]). The inverse never restores a signature.
     ///
     /// # Errors

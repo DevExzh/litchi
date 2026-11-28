@@ -10,7 +10,7 @@
 //!
 //! Each part is read once per handle and kept in the handle's [`Cache`];
 //! a source-backed owner's reads are still fenced against the source.
-//! Values are local (ADR 0004): a style's properties are its own, not
+//! Values are local: a style's properties are its own, not
 //! inherited through `w:basedOn`. Story and note nodes have no listed
 //! children, so unscoped `p` and `r` queries stay in the main story.
 
@@ -1989,7 +1989,7 @@ fn internal(message: &'static str) -> Error {
 /// A paragraph's `styleName`, `numFmt`, `listStyle` or `start`, read through
 /// the styles and numbering parts. Only the paragraph's own
 /// `w:pStyle` and `w:numPr` are followed, never the style's inherited
-/// numbering (ADR 0004).
+/// numbering.
 pub(super) fn paragraph_part_value<'a>(
     docx: &Docx,
     paragraph: &direct::Paragraph,

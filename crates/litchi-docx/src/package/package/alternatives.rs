@@ -153,7 +153,7 @@ impl Package {
     fn alt_chunk_namespace(&self) -> Result<Conformance> {
         let document_uri = self.alt_document_uri()?;
         // The namespace scan needs the payload, so a failure to read it is
-        // reported rather than taken for a Transitional document (ADR 0030).
+        // reported rather than taken for a Transitional document.
         let strict = self
             .opc
             .get_part(&document_uri)?

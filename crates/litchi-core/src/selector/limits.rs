@@ -1,7 +1,7 @@
 //! Explicit bounds on path and selector parsing.
 //!
 //! Paths and selectors arrive from agents, batch files, and command lines, so
-//! the parser treats them as adversarial input (ADR 0006): every dimension that
+//! the parser treats them as adversarial input: every dimension that
 //! could grow work or memory is capped, and exceeding a cap is a typed
 //! [`ParseError`](super::ParseError) carrying the [`Limit`](super::Limit) that
 //! tripped, never a panic or unbounded recursion.

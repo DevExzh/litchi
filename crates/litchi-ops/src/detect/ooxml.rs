@@ -112,7 +112,7 @@ impl OoxmlFamily {
 
 /// Classify one validated main-part content type into its OOXML family.
 ///
-/// This is the single content-type table the coordinator owns under ADR 0010.
+/// This is the single content-type table the coordinator owns.
 /// Both the forward catalog scan and the reverse lookup used by the
 /// prepared-source adopters read it, so a prepared handle can never disagree
 /// with the classification that produced it.

@@ -345,7 +345,7 @@ fn present_empty_and_loaded_false_flag_round_trip_exactly() {
     assert!(empty.is_signed());
     assert_eq!(empty.get_part(&uri).unwrap().blob(), before);
     // Removing the empty list changes the presentation, so it refuses the
-    // signed package until the signature is removed explicitly (ADR 0006).
+    // signed package until the signature is removed explicitly.
     assert!(matches!(
         remove(&mut empty),
         Err(Error::Opc(
@@ -517,8 +517,8 @@ fn generated_crud_allocates_collisions_and_preserves_unknown_xml_atomically() {
         .with_charset(Charset::DEFAULT);
     replacement.rename("Renamed").unwrap();
     changed.add(replacement).unwrap();
-    // A changed collection refuses the signed package before any mutation
-    // (ADR 0006); it is published after the signature is removed explicitly.
+    // A changed collection refuses the signed package before any mutation;
+    // it is published after the signature is removed explicitly.
     assert!(matches!(
         put(&mut package, changed.clone()),
         Err(Error::Opc(

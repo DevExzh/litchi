@@ -1,5 +1,5 @@
 //! `Workbook::unsigned` is the explicit signature removal that authorizes
-//! editing a signed workbook (ADR 0006).
+//! editing a signed workbook.
 
 use std::path::PathBuf;
 
@@ -23,7 +23,7 @@ fn an_unsigned_copy_authorizes_an_edit_and_publishes_no_signature() {
     for name in SIGNED {
         let bytes = fixture(name);
         let workbook = Package::from_bytes(&bytes).unwrap();
-        // An exact no-op returns the signed source unchanged (ADR 0006).
+        // An exact no-op returns the signed source unchanged.
         let noop = workbook.edit().and_then(Edit::commit).unwrap();
         assert!(!noop.diagnostics().changed(), "{name}");
         assert_eq!(noop.package().to_bytes().unwrap(), bytes, "{name}: no-op");

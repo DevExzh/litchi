@@ -1,4 +1,3 @@
-//! Internal per-format operation handlers, dispatched statically (design
-//! section 7).
+//! Internal per-format operation handlers, dispatched statically.
 //!
 //! Scaffold placeholder: no items yet.

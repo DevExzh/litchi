@@ -1,4 +1,4 @@
-//! The raw escape layer (design §12): package parts read as bytes, a
+//! The raw escape layer: package parts read as bytes, a
 //! part added with its content type and relationship, an audited
 //! XPath-addressed XML edit, and a read-only structural validation.
 //!
@@ -444,7 +444,7 @@ impl Serialize for Validation {
 }
 
 impl File {
-    /// The package parts, in name order (design §12).
+    /// The package parts, in name order.
     ///
     /// # Errors
     /// Returns `unsupported_capability`, naming the format, for formats
@@ -489,7 +489,7 @@ impl File {
         }
     }
 
-    /// Read one package part (design §12; OfficeCLI `raw`).
+    /// Read one package part (OfficeCLI `raw`).
     ///
     /// `part` is a part name or an alias (see the [module](crate::raw)
     /// documentation). The bytes are those the handle would publish.
@@ -529,7 +529,7 @@ impl File {
     }
 
     /// Add a part under `parent`, with its content type override and a
-    /// relationship from the parent part (design §12; OfficeCLI
+    /// relationship from the parent part (OfficeCLI
     /// `add-part`). `parent` is a part name or alias; `/` relates the part
     /// from the package itself. For an XLSX sheet parent a chart is related
     /// from the sheet's drawing, as OfficeCLI does.
@@ -569,8 +569,8 @@ impl File {
         }
     }
 
-    /// Edit the XML of one part at every element `xpath` matches (design
-    /// §12; OfficeCLI `raw-set`).
+    /// Edit the XML of one part at every element `xpath` matches (
+    /// OfficeCLI `raw-set`).
     ///
     /// The XPath is a location path: `/` and `//` steps of prefixed names
     /// or `*`, each with optional `[n]`, `[last()]` and `[@attr='value']`
@@ -609,7 +609,7 @@ impl File {
     }
 
     /// Validate the package structure this handle publishes, read-only
-    /// (design §12; OfficeCLI `validate`). See [`Validation`] for what is
+    /// (OfficeCLI `validate`). See [`Validation`] for what is
     /// checked.
     ///
     /// # Errors

@@ -1,4 +1,4 @@
-//! Fresh Numbers workbooks (ADR 0034 §4).
+//! Fresh Numbers workbooks.
 //!
 //! [`Package::new`] returns the minimal native-shaped workbook: one sheet
 //! (`Sheet 1`) holding one empty 10 × 5 table (`Table 1`). Every artifact it

@@ -2,7 +2,7 @@
 //!
 //! Each handle is one `Arc` newtype over its format's state: cheap to clone,
 //! `Send + Sync`, retaining the read owner plus the shared source an editor can
-//! later be built from (§2.3). `crate::open` builds them; the read methods here
+//! later be built from. `crate::open` builds them; the read methods here
 //! are the per-format surface, including the format-specific reads the generic
 //! family views do not cover.
 //!

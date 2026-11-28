@@ -846,7 +846,7 @@ fn generated_fixtures_are_current() {
     let bless = std::env::var_os("LITCHI_BLESS").is_some();
     let mut stale = Vec::new();
     for (name, bytes) in fixtures() {
-        // Two generations are byte-identical (ADR 0006), so the check below
+        // Two generations are byte-identical, so the check below
         // is meaningful.
         let again = fixtures()
             .into_iter()

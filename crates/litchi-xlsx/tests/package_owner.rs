@@ -1,4 +1,4 @@
-//! The ADR 0034 owner contract: `Package` owns every state verb, `Workbook`
+//! The owner contract: `Package` owns every state verb, `Workbook`
 //! is the read-only projection, and commits carry the package, patch and
 //! diagnostics triad.
 

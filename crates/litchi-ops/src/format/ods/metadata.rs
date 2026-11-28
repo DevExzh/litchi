@@ -1,14 +1,14 @@
 //! ODS document properties: initial metadata at creation and the
 //! `/metadata` set path.
 //!
-//! `set("/metadata", props)` commits through the leaf's ADR 0034 §7
-//! metadata family (`Package::edit_metadata`; the shared
+//! `set("/metadata", props)` commits through the leaf's opened-package
+//! metadata transaction family (`Package::edit_metadata`; the shared
 //! `format::odf_metadata` path): `title`, `subject`, `description`,
 //! `author`, `lastModifiedBy`, `language` and `keywords`; `null` removes a
 //! field. Every other root-metadata key the OLE and OOXML formats accept is
 //! a typed `unsupported_capability` naming the property, and an unknown key
-//! is `unsupported_property`. A set never stamps `modified` (determinism,
-//! ADR 0034 §9).
+//! is `unsupported_property`. A set never stamps `modified`, so it stays
+//! deterministic.
 
 use litchi_core::{FileFormat, Metadata};
 use litchi_ods::Package;

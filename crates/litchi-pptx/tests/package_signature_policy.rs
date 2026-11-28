@@ -1,4 +1,4 @@
-//! The package-level edit families refuse a signed package (ADR 0006). A
+//! The package-level edit families refuse a signed package. A
 //! changed edit is refused with `SignedSourceRequiresExplicitPolicy` (or the
 //! format-owned `Error::Signed` for the shared VBA owner) and leaves the
 //! package untouched; after an explicit `Package::unsign` the same edit
@@ -1314,7 +1314,7 @@ fn shape_put_no_ops_keep_a_signed_package_exact() {
 }
 
 /// Generic removal of a signed source's signature parts is not an explicit
-/// removal (ADR 0006): the OPC policy requirement survives it, and the
+/// removal: the OPC policy requirement survives it, and the
 /// families keep refusing until `OpcPackage::unsign`.
 #[test]
 fn generic_removal_of_signature_parts_does_not_authorize_a_change() {

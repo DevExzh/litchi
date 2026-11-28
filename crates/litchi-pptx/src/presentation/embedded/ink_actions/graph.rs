@@ -394,7 +394,7 @@ impl<'package> RelationshipIndex<'package> {
         };
         // Only an absent part reads as a non-ECMA target. A payload decode
         // refusal is propagated: reading it as `false` would skip the typed
-        // conformance refusal above (ADR 0030).
+        // conformance refusal above.
         let part = match self.package.get_part(canonical) {
             Ok(part) => part,
             Err(OpcError::PartNotFound(_)) => return Ok(false),
@@ -511,7 +511,7 @@ fn validate_package_part_bytes(
 ) -> Result<()> {
     let mut total = 0u64;
     // Every part's inflated byte count is charged, so this pass decodes every
-    // payload, where a decode refusal is still reported (ADR 0030).
+    // payload, where a decode refusal is still reported.
     for part in package.try_iter_parts() {
         let part = part?;
         let actual = to_u64(part.blob().len(), "ink-action part byte count")?;

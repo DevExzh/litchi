@@ -1,4 +1,4 @@
-//! Focused tests for the proved slide-root classification memo (ADR 0032).
+//! Focused tests for the proved slide-root classification memo.
 //!
 //! An opened capture classifies every slide root with the complete notes-graph
 //! scan. The snapshot keeps those classifications keyed by the payload
@@ -6,8 +6,8 @@
 //! slide the transaction did not rewrite. These tests pin that the reuse is
 //! real (the scan is skipped), that it is exact (a memo-assisted capture
 //! equals a cold one, value and refusal alike), that it can never answer for
-//! bytes it did not classify, and every condition ADR 0032 and ADR 0005's
-//! retained-digest-memo rule place on it:
+//! bytes it did not classify, and every condition a snapshot-derived
+//! retained-digest memo must meet:
 //!
 //! * keyed on allocation identity with a strong reference;
 //! * entries only for allocations the owning snapshot's package holds;
@@ -34,7 +34,7 @@ use crate::notes::{
 use crate::parts::{take_proved_root_hits, take_root_scans, take_source_xml_scans};
 use crate::{Error, Package, Result};
 
-/// Resource named by a refused memo reservation (ADR 0032 section 4).
+/// Resource named by a refused memo reservation.
 const MEMO_RESOURCE: &str = "opened-presentation slide-root memo";
 
 fn text_box_package(slides: usize, boxes: usize) -> Result<Package> {
@@ -814,10 +814,10 @@ fn a_source_profile_change_drops_the_memo_before_recapture() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// ADR 0032 conditions, each proven by behaviour rather than asserted.
+// Memo conditions, each proven by behaviour rather than asserted.
 // ---------------------------------------------------------------------------
 
-/// ADR 0032 section 1: the classification is a function of the payload bytes
+/// The classification is a function of the payload bytes
 /// alone, never of the part that holds them. A slide made to share another
 /// slide's allocation hits that slide's entry under its own part name, and the
 /// capture equals the plain and the cold one.
@@ -1072,7 +1072,7 @@ fn a_rebind_projects_the_memo_and_never_inherits_a_moved_allocation() -> Result<
     Ok(())
 }
 
-/// ADR 0032 section 3: a rebind is infallible, so a projection that cannot
+/// A rebind is infallible, so a projection that cannot
 /// reserve its table is an empty memo, exactly as the digest projection
 /// degrades; the rebound snapshot means the same and later commits only miss.
 #[test]
@@ -1097,7 +1097,7 @@ fn a_refused_projection_is_an_empty_memo_like_the_digest_projection() -> Result<
     Ok(())
 }
 
-/// ADR 0032 section 3 and verification 2: a refused reservation while building
+/// A refused reservation while building
 /// the memo is the typed `Error::Allocation`, and no snapshot, facade memo or
 /// published byte is left behind.
 #[test]

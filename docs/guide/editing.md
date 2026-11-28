@@ -1,0 +1,182 @@
+# Editing and transactions
+
+## Snapshots
+
+A `File` is an immutable snapshot. The write verbs take `&self` and return a
+new `File`; the input stays readable and unchanged, including when a write
+fails. Untouched content is preserved as it was read: parts, records and
+markup that an edit does not reach are carried over, not regenerated.
+
+## The write verbs
+
+| Verb | Effect |
+|---|---|
+| `set(path, props)` | Set properties on the element at a path. |
+| `add(parent, node)` | Add a new element under a parent; returns the new file and the new element's path. |
+| `remove(path)` | Remove an element. |
+| `move_to(path, placement)` | Move an element to another position or parent. |
+| `swap(a, b)` | Swap two elements. |
+
+Properties are `(key, value)` pairs, most easily written with the `props!`
+macro. Keys use OfficeCLI's names (`"text"`, `"bold"`, `"font.size"`,
+`"value"`, `"formula"`, ...); `capabilities()` lists the properties each
+element accepts. A new element is a `NewNode`: an element type plus its
+properties.
+
+```rust
+use litchi::{FileFormat, NewNode, Placement, props};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?;
+    let file = file.add("/body", NewNode::new("paragraph").prop("text", "Introduction"))?.file;
+    let added = file.add("/body", NewNode::new("paragraph").prop("text", "Details"))?;
+    println!("added {}", added.path);
+
+    let file = added.file.set("/body/p[1]", props! { "text" => "Summary" })?;
+    let file = file.move_to("/body/p[1]", Placement::End)?;
+    let file = file.swap("/body/p[1]", "/body/p[2]")?;
+    let file = file.remove("/body/p[1]")?;
+    assert_eq!(file.text()?.trim(), "Details");
+    Ok(())
+}
+```
+
+`Placement` positions an element: `Start`, `End`, a zero-based `Position`,
+`Before(path)`, `After(path)` or `Into(parent, position)`.
+
+Not every element supports every verb in every format. An unsupported
+request fails with `unsupported_capability` or `unsupported_property` before
+anything is written; a write never applies part of a change.
+
+## Find and replace
+
+Find and replace is a `set` whose properties include `find`. Without
+`replace` the other properties format the matched text; with it, the
+replacement.
+
+| Key | Meaning |
+|---|---|
+| `find` | The literal text to search for. |
+| `replace` | The replacement; empty deletes each match. |
+| `matchCase` | `false` compares case-insensitively (default `true`). |
+| `wholeWord` | `true` keeps only matches not adjacent to a letter, digit or `_`. |
+
+Matches never cross a tab, line break, field or hyperlink boundary, and runs
+without a match are left byte-for-byte as they were. Regular expressions are
+not supported.
+
+```rust
+use litchi::{FileFormat, NewNode, props};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?
+        .add("/body", NewNode::new("paragraph").prop("text", "Draft: the draft plan"))?
+        .file;
+    let file = file.set("/body", props! { "find" => "draft", "replace" => "final", "matchCase" => false })?;
+    assert_eq!(file.text()?.trim(), "final: the final plan");
+    Ok(())
+}
+```
+
+## Transactions and patches
+
+`File::edit` stages several operations as one transaction. If the closure
+returns an error, nothing is committed. A successful transaction returns a
+`Commit` holding the new file, a reversible `Patch` and diagnostics.
+
+```rust
+use litchi::{FileFormat, NewNode, props};
+
+fn main() -> litchi::Result<()> {
+    let original = litchi::create(FileFormat::Docx)?;
+    let commit = original.edit(|edit| {
+        edit.add("/body", NewNode::new("paragraph").prop("text", "Hello"))?;
+        edit.set("/body/p[1]", props! { "text" => "Hello, world" })?;
+        Ok(())
+    })?;
+    assert_eq!(commit.file().text()?.trim(), "Hello, world");
+
+    // The inverse patch undoes the transaction exactly.
+    let undone = commit.patch().inverse().apply(commit.file())?;
+    assert_eq!(undone.text()?, original.text()?);
+    Ok(())
+}
+```
+
+A patch applies to the snapshot it was made against, or to a byte-identical
+copy of it. Applying it to changed content fails with a conflict instead of
+guessing.
+
+## Batches
+
+A batch is a list of OfficeCLI batch items, for example decoded from JSON.
+`BatchMode::Atomic` (the default) discards every change when any item fails;
+`BatchMode::BestEffort` keeps the items that succeed and reports each failure
+in input order.
+
+```rust
+use litchi::{BatchMode, FileFormat, batch};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::create(FileFormat::Docx)?;
+    let items = batch::from_bytes(
+        br#"[
+          {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Hello"}},
+          {"command":"set","path":"/body/p[1]/r[1]","props":{"bold":true}}
+        ]"#,
+        &batch::SourceLimits::default(),
+    )?;
+    let commit = file.batch(items, BatchMode::Atomic)?;
+    assert_eq!(commit.value().len(), 2);
+    Ok(())
+}
+```
+
+`File::dump` (DOC, DOCX, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes a
+document out as such a batch: replaying it onto
+`litchi::create(format)` rebuilds the body, sheets or slides. Content the
+write verbs cannot rebuild is listed in the dump's warnings, never dropped
+silently.
+
+```rust
+use litchi::{BatchMode, FileFormat};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
+    let dump = file.dump()?;
+    let copy = litchi::create(FileFormat::Docx)?.batch(dump.items().iter().cloned(), BatchMode::Atomic)?;
+    assert_eq!(copy.file().text()?, file.text()?);
+    Ok(())
+}
+```
+
+## Template merge
+
+`File::merge` fills `{{key}}` placeholders, and Word merge fields, from one
+record; the template is unchanged. It works on DOC, DOCX, RTF, ODT, OTH, ODM,
+PPT, PPTX, ODP, XLS, XLSX, XLSB and ODS.
+
+```rust
+use litchi::merge::{Options, Record};
+use litchi::{FileFormat, props};
+
+fn main() -> litchi::Result<()> {
+    let template = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1", props! { "value" => "Invoice for {{client}}" })?;
+    let record: Record = [("client", "Acme")].into_iter().collect();
+    let commit = template.merge(&record, &Options::new())?;
+    assert_eq!(commit.value().replacements(), 1);
+    Ok(())
+}
+```
+
+`litchi::merge::Data` reads many records from JSON or CSV.
+
+## Refreshing derived content
+
+`File::refresh` recomputes derived results: tables of contents and fields in
+DOC, DOCX, ODT, OTH and ODM documents, slide numbers and dates in PPTX and
+ODP presentations, and cached formula results in XLS, XLSX and XLSB workbooks
+(with the `eval` feature). Litchi never
+reads the system clock: date and time fields change only when the options
+supply a clock.
