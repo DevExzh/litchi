@@ -423,9 +423,9 @@ pub struct ImportSummary {
     /// The zero-based origin column.
     column: u32,
     /// Records imported, the header included.
-    rows: usize,
+    rows: u32,
     /// Fields in the longest record.
-    columns: usize,
+    columns: u32,
     /// Non-empty fields written.
     cells: usize,
     /// Fields written as text.

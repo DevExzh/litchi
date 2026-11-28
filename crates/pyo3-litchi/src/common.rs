@@ -19,7 +19,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// RGB color representation
 ///
 /// Represents a color in RGB format with values from 0-255.
-#[pyclass(frozen, eq, hash, module = "litchi_py")]
+#[pyclass(frozen, eq, hash, from_py_object, module = "litchi_py")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RGBColor {
     inner: litchi::RGBColor,
@@ -77,7 +77,7 @@ impl RGBColor {
 /// Length with units
 ///
 /// Represents a measurement with associated units (EMUs, points, inches, etc.).
-#[pyclass(frozen, eq, hash, module = "litchi_py")]
+#[pyclass(frozen, eq, hash, from_py_object, module = "litchi_py")]
 #[derive(Clone, Debug)]
 pub struct Length {
     inner: litchi::Length,

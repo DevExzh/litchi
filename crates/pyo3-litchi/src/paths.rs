@@ -67,7 +67,7 @@ impl Kind {
 ///     >>> from litchi_py import ElementKind, Path
 ///     >>> Path.root().child(ElementKind.Body).child(ElementKind.Paragraph, 3)
 ///     Path('/body/paragraph[3]')
-#[pyclass(frozen, eq, hash, str, module = "litchi_py")]
+#[pyclass(frozen, eq, hash, str, from_py_object, module = "litchi_py")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Path {
     text: String,
@@ -199,7 +199,7 @@ impl Path {
 ///     >>> from litchi_py import Comparison, ElementKind, Selector
 ///     >>> Selector.of(ElementKind.Paragraph).where("style", Comparison.Eq, "Heading1")
 ///     Selector('paragraph[style=Heading1]')
-#[pyclass(frozen, eq, hash, str, module = "litchi_py")]
+#[pyclass(frozen, eq, hash, str, from_py_object, module = "litchi_py")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Selector {
     text: String,

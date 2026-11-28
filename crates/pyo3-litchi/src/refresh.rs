@@ -1,51 +1,70 @@
 //! `File.refresh`: the options from keyword arguments, the refresh with the
-//! GIL released, and the summary as a dict.
+//! GIL released, and the summary as a `RefreshSummary`.
 
-use litchi::refresh::{Clock, Options, PageNumbers, Summary};
+use litchi::refresh::{Clock, Options, Summary};
 use litchi::transaction::SemanticLimits;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::PyType;
 
+use crate::enums::PageNumbers;
 use crate::errors::Failure;
+use crate::results::RefreshSummary;
 use crate::write::Commit;
 
-/// The clock text of `clock`: a str as given, a `datetime.datetime` as its
-/// local wall time to the second, a `datetime.date` as its date.
-pub(crate) fn clock_text(clock: &Bound<'_, PyAny>) -> PyResult<String> {
-    if clock.is_instance_of::<PyString>() {
-        return clock.extract();
+/// The `clock` argument: text as given, or a `datetime.date` (a
+/// `datetime.datetime` is one) whose wall time is formatted to the second.
+pub(crate) enum ClockArg {
+    Text(String),
+    Date(Py<PyAny>),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ClockArg {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        static DATE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+        if let Ok(text) = object.extract::<String>() {
+            return Ok(Self::Text(text));
+        }
+        let date = DATE.import(object.py(), "datetime", "date")?;
+        if object.is_instance(date)? {
+            return Ok(Self::Date(object.to_owned().unbind()));
+        }
+        Err(Failure::argument("clock must be a str, a datetime.datetime or a datetime.date").into())
     }
-    let pattern = if clock.hasattr("hour")? {
-        "%Y-%m-%dT%H:%M:%S"
-    } else {
-        "%Y-%m-%d"
-    };
-    let text = clock.call_method1("strftime", (pattern,)).map_err(|_| {
-        Failure::argument("clock must be a str, a datetime.datetime or a datetime.date")
-    })?;
-    text.extract()
+}
+
+impl ClockArg {
+    /// The clock text `Clock::parse` reads.
+    pub(crate) fn text(self) -> PyResult<String> {
+        match self {
+            Self::Text(text) => Ok(text),
+            Self::Date(date) => Python::attach(|py| {
+                static DATETIME: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+                let date = date.bind(py);
+                let pattern = if date.is_instance(DATETIME.import(py, "datetime", "datetime")?)? {
+                    "%Y-%m-%dT%H:%M:%S"
+                } else {
+                    "%Y-%m-%d"
+                };
+                date.call_method1("strftime", (pattern,))?.extract()
+            }),
+        }
+    }
 }
 
 /// The options and limits from the keyword arguments.
 pub(crate) fn options(
     clock: Option<&str>,
     write_cache: bool,
-    page_numbers: &str,
+    page_numbers: PageNumbers,
     mark_dirty: bool,
     max_changes: Option<usize>,
     max_bytes: Option<usize>,
 ) -> Result<(Options, SemanticLimits), Failure> {
     let read = |error: litchi::Error| Failure::read(&error);
-    let policy = match page_numbers {
-        "keep" => PageNumbers::Keep,
-        "require" => PageNumbers::Require,
-        other => {
-            return Err(
-                Failure::argument(format!("unknown page_numbers policy {other:?}"))
-                    .with_suggestion("use \"keep\" or \"require\""),
-            );
-        },
-    };
+    let policy = page_numbers.to_core();
     let mut options = Options::new()
         .write_cache(write_cache)
         .mark_dirty(mark_dirty)
@@ -70,20 +89,7 @@ pub(crate) fn commit(
 ) -> PyResult<Commit> {
     let diagnostics = *commit.diagnostics();
     let (file, patch, summary) = commit.into_parts();
-    let fields = PyList::empty(py);
-    for field in summary.fields() {
-        let entry = PyDict::new(py);
-        entry.set_item("type", field.kind())?;
-        entry.set_item("path", field.location())?;
-        entry.set_item("status", field.status().as_str())?;
-        entry.set_item("reason", field.reason())?;
-        fields.append(entry)?;
-    }
-    let dict = PyDict::new(py);
-    dict.set_item("refreshed", summary.refreshed())?;
-    dict.set_item("bookmarks", summary.bookmarks())?;
-    dict.set_item("missing_page_numbers", summary.missing_page_numbers())?;
-    dict.set_item("fields", fields)?;
+    let value = Bound::new(py, RefreshSummary::of(&summary)?)?;
     Commit::new(
         py,
         file,
@@ -91,6 +97,6 @@ pub(crate) fn commit(
         diagnostics.changed(),
         diagnostics.operations(),
         None,
-        Some(dict.into_any().unbind()),
+        Some(value.into_any().unbind()),
     )
 }

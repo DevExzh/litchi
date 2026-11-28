@@ -37,20 +37,24 @@ _E = TypeVar("_E", bound=enum.Enum)
 
 
 def _parse(cls: Type[_E], text: str, aliases: Dict[str, str]) -> _E:
-    """The member of ``cls`` whose value, name or alias is ``text``, ASCII
-    case-insensitively; ``PropertyError`` (``invalid_argument``) otherwise."""
+    """The member of ``cls`` whose value (the values are lower case), name or
+    alias is ``text``, ASCII case-insensitively; ``PropertyError``
+    (``invalid_argument``) otherwise."""
     key = text.strip().lower()
     key = aliases.get(key, key)
-    for member in cls:
-        if key in (str(member.value).lower(), member.name.lower()):
+    for name, member in cls.__members__.items():
+        if key == name.lower():
             return member
+    try:
+        return cls(key)
+    except ValueError:
+        pass
     from ._errors import PropertyError
 
-    names = ", ".join(str(member.value) for member in cls)
     raise PropertyError(
         f"unknown {cls.__name__} {text!r}",
         ErrorCode.InvalidArgument,
-        f"use one of: {names}",
+        f"use a {cls.__name__} member: {', '.join(cls.__members__)}",
     )
 
 

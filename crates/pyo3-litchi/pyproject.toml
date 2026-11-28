@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.9,<2.0"]
 build-backend = "maturin"
 
 [project]
@@ -10,23 +10,32 @@ readme = "README.md"
 authors = [
     { name = "Ryker Zhu" }
 ]
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 keywords = ["office", "docx", "xlsx", "pptx", "parser"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries",
     "Topic :: Text Processing",
+    "Typing :: Typed",
 ]
-requires-python = ">=3.9"
+# The extension is built for the stable ABI of Python 3.10 (abi3-py310 in
+# Cargo.toml); `inspect.signature` reads PyO3 signatures from 3.10 on, and
+# the type checkers target 3.10.
+requires-python = ">=3.10"
+# NotRequired and TypeAlias in the typed result shapes.
+dependencies = ["typing_extensions>=4.7"]
+
+[project.optional-dependencies]
+# What CI uses to type-check the package and the test-suite.
+typecheck = ["mypy>=1.19", "pyright>=1.1.400"]
 
 [project.urls]
 Homepage = "https://github.com/DevExzh/litchi"
@@ -34,7 +43,31 @@ Repository = "https://github.com/DevExzh/litchi"
 Documentation = "https://docs.rs/litchi"
 
 [tool.maturin]
-# Use abi3 for Python 3.9+ compatibility
-# Include type stubs
-include = ["python/litchi_py/__init__.pyi", "python/litchi_py/py.typed"]
+# A mixed Rust/Python package: python/litchi_py is the package, the Rust
+# crate is its extension module litchi_py._native, and the stubs and
+# py.typed ship inside the package.
+python-source = "python"
+module-name = "litchi_py._native"
 
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_unreachable = true
+mypy_path = "python:tests"
+files = ["python/litchi_py", "tests", "scripts"]
+explicit_package_bases = true
+
+# The public package admits no Any at all: not written, not inferred.
+[[tool.mypy.overrides]]
+module = "litchi_py.*"
+disallow_any_explicit = true
+disallow_any_expr = true
+disallow_any_decorated = true
+disallow_any_unimported = true
+
+[tool.pyright]
+pythonVersion = "3.10"
+typeCheckingMode = "strict"
+include = ["python/litchi_py", "tests", "scripts"]
+extraPaths = ["python", "tests"]
+reportMissingModuleSource = false

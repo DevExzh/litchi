@@ -15,20 +15,22 @@
 //! reference; a call already running on another thread keeps reading its
 //! clone.
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
 
 use litchi::node::{DEFAULT_MAX_NODES, ViewOptions};
-use litchi::view::Mode;
 use litchi::{Overwrite, SaveOptions, SaveTo};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBytes, PyDict, PyList, PyModule, PyString};
 
-use crate::common::FileFormat;
+use crate::enums::{
+    BatchMode, CsvEncoding, FileFormat, MissingPolicy, PageNumbers, PartType, RawAction, ViewMode,
+};
 use crate::errors::Failure;
-use crate::write::{self, Commit, Edit, Items, Where};
+use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
+use crate::results::{AddedPart, Evaluated, PartInfo, RawSetResult, Recalculation};
+use crate::write::{self, Commit, Edit, Items, ItemsArg, Where};
 use crate::{import_eval, merge, nodes, props, pyser, refresh};
 
 /// Registers `File`, `open` and `open_bytes`.
@@ -110,8 +112,8 @@ fn open_bytes(py: Python<'_>, data: &[u8]) -> PyResult<File> {
 ///         ("invalid_argument")
 ///     UnsupportedError: (a ValueError) If Litchi cannot create the format
 #[pyfunction]
-fn create(py: Python<'_>, format: Bound<'_, PyAny>) -> PyResult<File> {
-    let format = FileFormat::extract(&format)?.to_core();
+fn create(py: Python<'_>, format: FileFormat) -> PyResult<File> {
+    let format = format.to_core();
     let file = py.detach(|| litchi::create(format).map_err(|error| Failure::read(&error)))?;
     Ok(File::new(file))
 }
@@ -139,9 +141,8 @@ fn create(py: Python<'_>, format: Bound<'_, PyAny>) -> PyResult<File> {
 ///     PropertyError: (a ValueError) If format names no format
 ///         ("invalid_argument")
 #[pyfunction]
-fn schema<'py>(py: Python<'py>, format: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let format = FileFormat::extract(&format)?.to_core();
-    pyser::to_py(py, &litchi::schema(format))
+fn schema(py: Python<'_>, format: FileFormat) -> PyResult<Bound<'_, PyAny>> {
+    pyser::to_py(py, &litchi::schema(format.to_core()))
 }
 
 /// An open document, workbook or presentation: the unified API.
@@ -253,14 +254,14 @@ impl File {
     fn get<'py>(
         &self,
         py: Python<'py>,
-        path: PyBackedStr,
+        path: PathLike,
         depth: i64,
         max_nodes: i64,
         dense: Option<i64>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let file = self.handle()?;
         let options = view_options(depth, max_nodes, dense)?;
-        nodes::get(py, &file, &path, options)
+        nodes::get(py, &file, path.as_str(), options)
     }
 
     /// The node view of the element at ``path``, or None when nothing is
@@ -282,14 +283,14 @@ impl File {
     fn find<'py>(
         &self,
         py: Python<'py>,
-        path: PyBackedStr,
+        path: PathLike,
         depth: i64,
         max_nodes: i64,
         dense: Option<i64>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let file = self.handle()?;
         let options = view_options(depth, max_nodes, dense)?;
-        nodes::find(py, &file, &path, options)
+        nodes::find(py, &file, path.as_str(), options)
     }
 
     /// The node views of the elements ``selector`` matches, in document
@@ -328,7 +329,7 @@ impl File {
     fn query<'py>(
         &self,
         py: Python<'py>,
-        selector: PyBackedStr,
+        selector: SelectorLike,
         limit: Option<i64>,
         depth: i64,
         max_nodes: i64,
@@ -337,7 +338,7 @@ impl File {
         let file = self.handle()?;
         let options = view_options(depth, max_nodes, dense)?;
         let limit = limit_of(limit)?;
-        nodes::query(py, &file, &selector, limit, options)
+        nodes::query(py, &file, selector.as_str(), limit, options)
     }
 
     /// One of OfficeCLI's semantic views of the whole document.
@@ -367,18 +368,12 @@ impl File {
     fn view<'py>(
         &self,
         py: Python<'py>,
-        mode: PyBackedStr,
+        mode: ViewMode,
         json: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         let file = self.handle()?;
         let read = |error: litchi::Error| Failure::read(&error);
-        let mode = Mode::parse(&mode).ok_or_else(|| {
-            let suggestion = match nearest_mode(&mode) {
-                Some(name) => format!("did you mean '{name}'?").into(),
-                None => Cow::Borrowed("use text, annotated, outline or stats (or t, a, o, s)"),
-            };
-            Failure::argument("unknown view mode").with_suggestion(suggestion)
-        })?;
+        let mode = mode.to_core()?;
         if json {
             let view = py.detach(|| file.view_json(mode).map_err(read))?;
             pyser::to_py(py, &view)
@@ -471,11 +466,11 @@ impl File {
     ///     ProtectedError: (a ValueError) If the file is encrypted or signed
     ///         (call ``unsign()`` first)
     ///     IoError: (an OSError) If the file is closed or changed on disk
-    fn set(&self, py: Python<'_>, target: PyBackedStr, props: Bound<'_, PyAny>) -> PyResult<File> {
+    fn set(&self, py: Python<'_>, target: TargetLike, props: Bound<'_, PyAny>) -> PyResult<File> {
         let file = self.handle()?;
         let props = props::props(Some(&props))?;
         let next = py.detach(|| {
-            file.set(&*target, &props)
+            file.set(target.as_str(), &props)
                 .map_err(|error| Failure::read(&error))
         })?;
         Ok(Self::new(next))
@@ -506,27 +501,27 @@ impl File {
     fn add(
         &self,
         py: Python<'_>,
-        parent: PyBackedStr,
-        r#type: PyBackedStr,
+        parent: PathLike,
+        r#type: Kind,
         props: Option<Bound<'_, PyAny>>,
         index: Option<i64>,
-        after: Option<String>,
-        before: Option<String>,
-    ) -> PyResult<(File, String)> {
+        after: Option<PathLike>,
+        before: Option<PathLike>,
+    ) -> PyResult<(File, Path)> {
         let file = self.handle()?;
         let props = props::props(props.as_ref())?;
         let place = Where {
             to: None,
             index,
-            after,
-            before,
+            after: after.map(PathLike::into_string),
+            before: before.map(PathLike::into_string),
         };
         let added = py.detach(|| {
-            let node = write::new_node(&r#type, &props, &place)?;
-            file.add(&*parent, node)
+            let node = write::new_node(r#type.as_str(), &props, &place)?;
+            file.add(parent.as_str(), node)
                 .map_err(|error| Failure::read(&error))
         })?;
-        let path = added.path.to_string();
+        let path = Path::from_text(&added.path.to_string())?;
         Ok((Self::new(added.file), path))
     }
 
@@ -540,9 +535,12 @@ impl File {
     ///
     /// Raises:
     ///     As ``set``
-    fn remove(&self, py: Python<'_>, target: PyBackedStr) -> PyResult<File> {
+    fn remove(&self, py: Python<'_>, target: TargetLike) -> PyResult<File> {
         let file = self.handle()?;
-        let next = py.detach(|| file.remove(&*target).map_err(|error| Failure::read(&error)))?;
+        let next = py.detach(|| {
+            file.remove(target.as_str())
+                .map_err(|error| Failure::read(&error))
+        })?;
         Ok(Self::new(next))
     }
 
@@ -569,22 +567,22 @@ impl File {
     fn move_(
         &self,
         py: Python<'_>,
-        path: PyBackedStr,
-        to: Option<String>,
+        path: PathLike,
+        to: Option<PathLike>,
         index: Option<i64>,
-        after: Option<String>,
-        before: Option<String>,
+        after: Option<PathLike>,
+        before: Option<PathLike>,
     ) -> PyResult<File> {
         let file = self.handle()?;
         let place = Where {
-            to,
+            to: to.map(PathLike::into_string),
             index,
-            after,
-            before,
+            after: after.map(PathLike::into_string),
+            before: before.map(PathLike::into_string),
         };
         let next = py.detach(|| {
             let placement = place.placement()?;
-            file.move_to(&*path, placement)
+            file.move_to(path.as_str(), placement)
                 .map_err(|error| Failure::read(&error))
         })?;
         Ok(Self::new(next))
@@ -594,10 +592,10 @@ impl File {
     ///
     /// Raises:
     ///     As ``set``
-    fn swap(&self, py: Python<'_>, path: PyBackedStr, path2: PyBackedStr) -> PyResult<File> {
+    fn swap(&self, py: Python<'_>, path: PathLike, path2: PathLike) -> PyResult<File> {
         let file = self.handle()?;
         let next = py.detach(|| {
-            file.swap(&*path, &*path2)
+            file.swap(path.as_str(), path2.as_str())
                 .map_err(|error| Failure::read(&error))
         })?;
         Ok(Self::new(next))
@@ -667,13 +665,13 @@ impl File {
     ///         ("corrupt_batch") or mode is unknown
     ///     LitchiError: The first failed item's error in atomic mode, and in
     ///         either mode a protection, I/O or resource-limit failure
-    #[pyo3(signature = (items, *, mode = "atomic"))]
-    fn batch(&self, py: Python<'_>, items: Bound<'_, PyAny>, mode: &str) -> PyResult<Commit> {
+    #[pyo3(signature = (items, *, mode = BatchMode::Atomic))]
+    fn batch(&self, py: Python<'_>, items: ItemsArg<'_>, mode: BatchMode) -> PyResult<Commit> {
         let file = self.handle()?;
-        let mode = write::mode(mode)?;
-        let items = Items::extract(&items)?;
+        let mode = mode.to_core();
+        let items = Items::of(items)?;
         let commit = py.detach(|| items.run(&file, mode))?;
-        let results = write::results(py, commit.value())?;
+        let results = crate::results::item_results(py, commit.value())?;
         let diagnostics = *commit.diagnostics();
         let (file, patch, _) = commit.into_parts();
         Commit::new(
@@ -704,7 +702,7 @@ impl File {
         let diagnostics = *commit.diagnostics();
         let (file, patch, applied) = commit.into_parts();
         let result = litchi::ItemResult::Applied(applied);
-        let results = write::results(py, std::slice::from_ref(&result))?;
+        let results = crate::results::item_results(py, std::slice::from_ref(&result))?;
         Commit::new(
             py,
             file,
@@ -758,7 +756,7 @@ impl File {
         delimiter = None,
         quote = Some("\""),
         header = false,
-        encoding = "auto",
+        encoding = CsvEncoding::Auto,
         infer = true,
         formulas = false,
         max_cells = None,
@@ -767,26 +765,26 @@ impl File {
     fn import_csv(
         &self,
         py: Python<'_>,
-        target: PyBackedStr,
-        data: Bound<'_, PyAny>,
+        target: PathLike,
+        data: import_eval::Source,
         delimiter: Option<&str>,
         quote: Option<&str>,
         header: bool,
-        encoding: &str,
+        encoding: CsvEncoding,
         infer: bool,
         formulas: bool,
         max_cells: Option<usize>,
         max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let data = import_eval::source(&data)?;
+        let data = data.bytes();
         let (options, limits) = import_eval::options(
             delimiter, quote, header, encoding, infer, formulas, max_cells, max_bytes,
         )?;
         let commit = py.detach(|| {
             file.import_with_options(
-                &*target,
-                &data,
+                target.as_str(),
+                data,
                 &options,
                 litchi::EditOptions::new().semantic_limits(limits),
             )
@@ -830,7 +828,7 @@ impl File {
     #[pyo3(signature = (
         data,
         *,
-        missing = "keep",
+        missing = MissingPolicy::Keep,
         fields = true,
         max_replacements = None,
         max_bytes = None
@@ -838,14 +836,14 @@ impl File {
     fn merge(
         &self,
         py: Python<'_>,
-        data: Bound<'_, PyAny>,
-        missing: &str,
+        data: merge::Data<'_>,
+        missing: MissingPolicy,
         fields: bool,
         max_replacements: Option<usize>,
         max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let source = merge::json_text(&data)?;
+        let source = data.json_text()?;
         let (options, limits) = merge::options(missing, fields, max_replacements, max_bytes)?;
         let commit = py.detach(|| {
             let record = merge::record(&source, &limits)?;
@@ -900,7 +898,7 @@ impl File {
         *,
         clock = None,
         write_cache = false,
-        page_numbers = "keep",
+        page_numbers = PageNumbers::Keep,
         mark_dirty = true,
         max_changes = None,
         max_bytes = None
@@ -908,15 +906,15 @@ impl File {
     fn refresh(
         &self,
         py: Python<'_>,
-        clock: Option<Bound<'_, PyAny>>,
+        clock: Option<refresh::ClockArg>,
         write_cache: bool,
-        page_numbers: &str,
+        page_numbers: PageNumbers,
         mark_dirty: bool,
         max_changes: Option<usize>,
         max_bytes: Option<usize>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let clock = clock.as_ref().map(refresh::clock_text).transpose()?;
+        let clock = clock.map(refresh::ClockArg::text).transpose()?;
         let (options, limits) = refresh::options(
             clock.as_deref(),
             write_cache,
@@ -958,16 +956,17 @@ impl File {
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
-        path: PyBackedStr,
+        path: PathLike,
         recalculate: bool,
-    ) -> PyResult<Bound<'py, PyDict>> {
+    ) -> PyResult<Evaluated> {
+        let _ = py;
         let file = self.handle()?;
         let options = import_eval::calc_options(recalculate);
         let evaluated = py.detach(|| {
-            file.evaluate(&*path, &options)
+            file.evaluate(path.as_str(), &options)
                 .map_err(|error| Failure::read(&error))
         })?;
-        import_eval::evaluated(py, &evaluated)
+        Ok(Evaluated::of(&evaluated)?)
     }
 
     /// Recalculate every formula of the workbook and compare each result
@@ -979,14 +978,14 @@ impl File {
     ///     ``uncached``, ``unsupported`` and ``volatile``, and ``cells``: one
     ///     dict per formula (``sheet``, ``row``, ``column`` zero-based,
     ///     ``formula``, ``cached_value``, ``computed_value``, ``status``)
-    fn recalculate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    fn recalculate(&self, py: Python<'_>) -> PyResult<Recalculation> {
         let file = self.handle()?;
         let options = import_eval::calc_options(true);
         let report = py.detach(|| {
             file.recalculate(&options)
                 .map_err(|error| Failure::read(&error))
         })?;
-        import_eval::report(py, &report)
+        Recalculation::of(py, &report)
     }
 
     /// Save the File atomically, in its own format; return the bytes
@@ -1106,10 +1105,10 @@ impl File {
     ///     UnsupportedError: (a ValueError) If the format has no package
     ///         parts (legacy binary, RTF, flat ODF, iWork)
     ///     IoError: (an OSError) If the file is closed
-    fn parts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn parts(&self, py: Python<'_>) -> PyResult<Vec<PartInfo>> {
         let file = self.handle()?;
         let parts = py.detach(|| file.parts().map_err(|error| Failure::read(&error)))?;
-        pyser::to_py(py, &parts)
+        Ok(parts.iter().map(PartInfo::of).collect())
     }
 
     /// One package part's bytes, as the File would publish them (OfficeCLI
@@ -1150,22 +1149,20 @@ impl File {
     fn add_part(
         &self,
         py: Python<'_>,
-        parent: PyBackedStr,
-        r#type: Option<PyBackedStr>,
+        parent: PathLike,
+        r#type: Option<PartType>,
         content_type: Option<String>,
         relationship: Option<String>,
         data: Option<Vec<u8>>,
         name: Option<String>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let part = crate::raw::new_part(r#type.as_deref(), content_type, relationship, data, name)?;
+        let part = crate::raw::new_part(r#type, content_type, relationship, data, name)?;
         let added = py.detach(|| {
-            file.add_part(&parent, part)
+            file.add_part(parent.as_str(), part)
                 .map_err(|error| Failure::read(&error))
         })?;
-        let value = PyDict::new(py);
-        value.set_item("part", &added.part)?;
-        value.set_item("relationshipId", &added.relationship_id)?;
+        let value = Bound::new(py, AddedPart::new(added.part, added.relationship_id))?;
         Commit::new(
             py,
             added.file,
@@ -1199,17 +1196,16 @@ impl File {
         py: Python<'_>,
         part: PyBackedStr,
         xpath: PyBackedStr,
-        action: PyBackedStr,
+        action: RawAction,
         xml: Option<PyBackedStr>,
     ) -> PyResult<Commit> {
         let file = self.handle()?;
-        let action: litchi::raw::Action = action.parse().map_err(|error| Failure::read(&error))?;
+        let action = action.to_core();
         let edited = py.detach(|| {
             file.raw_set(&part, &xpath, action, xml.as_deref())
                 .map_err(|error| Failure::read(&error))
         })?;
-        let value = PyDict::new(py);
-        value.set_item("matched", edited.matched)?;
+        let value = Bound::new(py, RawSetResult::new(edited.matched))?;
         Commit::new(
             py,
             edited.file,
@@ -1346,37 +1342,6 @@ pub(crate) fn view_options(
         options = options.dense(count("dense", cells)?);
     }
     Ok(options)
-}
-
-/// The view mode nearest to an unknown `name`, within two edits; only on
-/// the error path.
-fn nearest_mode(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    Mode::ALL
-        .iter()
-        .map(|mode| mode.name())
-        .map(|candidate| (distance(&name, candidate), candidate))
-        .filter(|(distance, _)| *distance <= 2)
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, candidate)| candidate)
-}
-
-/// The Levenshtein distance of two short ASCII names.
-fn distance(a: &str, b: &str) -> usize {
-    let b = b.as_bytes();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, &left) in a.as_bytes().iter().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, &right) in b.iter().enumerate() {
-            let above = row[j + 1];
-            row[j + 1] = (above + 1)
-                .min(row[j] + 1)
-                .min(diagonal + usize::from(left != right));
-            diagonal = above;
-        }
-    }
-    row[b.len()]
 }
 
 /// `query`'s `limit` argument: negative is `invalid_argument`.
