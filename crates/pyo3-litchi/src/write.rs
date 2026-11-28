@@ -130,11 +130,34 @@ pub(crate) struct AddArgs {
 
 /// Batch items as `File.batch` received them: a sequence of dicts, or
 /// OfficeCLI JSON text (`str` or `bytes`) holding the array.
-#[derive(FromPyObject)]
 pub(crate) enum ItemsArg<'py> {
     Text(PyBackedStr),
     Bytes(PyBackedBytes),
     Items(Vec<Bound<'py, PyAny>>),
+}
+
+/// The three forms, tried in order; anything else is `invalid_argument`.
+#[derive(FromPyObject)]
+enum ItemsForm<'py> {
+    Text(PyBackedStr),
+    Bytes(PyBackedBytes),
+    Items(Vec<Bound<'py, PyAny>>),
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ItemsArg<'py> {
+    type Error = PyErr;
+
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        match object.extract::<ItemsForm<'py>>() {
+            Ok(ItemsForm::Text(text)) => Ok(Self::Text(text)),
+            Ok(ItemsForm::Bytes(bytes)) => Ok(Self::Bytes(bytes)),
+            Ok(ItemsForm::Items(items)) => Ok(Self::Items(items)),
+            Err(_) => Err(Failure::argument(
+                "batch items must be a list of dicts, or JSON text holding an array",
+            )
+            .into()),
+        }
+    }
 }
 
 /// Batch items ready to run: dicts already converted, or OfficeCLI JSON
