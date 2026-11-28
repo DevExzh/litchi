@@ -276,20 +276,21 @@ fn doc_builder_preserves_a_nested_table_in_a_cell() {
     let mut builder = litchi_doc::Builder::new();
     let outer = builder.add_table_in_flow(1, 1).unwrap();
     builder.set_table_cell_text(outer, 0, 0, "outer").unwrap();
-    let mut nested = builder.add_nested_table_in_cell(outer, 0, 0, 2, 2).unwrap();
-    for row in 0..2 {
-        for col in 0..2 {
-            nested
-                .set_cell_paragraph_runs(
-                    row,
-                    col,
-                    vec![(format!("inner-{row}-{col}"), Default::default())],
-                    Default::default(),
-                )
-                .unwrap();
+    {
+        let mut nested = builder.add_nested_table_in_cell(outer, 0, 0, 2, 2).unwrap();
+        for row in 0..2 {
+            for col in 0..2 {
+                nested
+                    .set_cell_paragraph_runs(
+                        row,
+                        col,
+                        vec![(format!("inner-{row}-{col}"), Default::default())],
+                        Default::default(),
+                    )
+                    .unwrap();
+            }
         }
     }
-    drop(nested);
     let package = builder.build().unwrap();
     let document = package.document();
     let paragraphs = document.paragraphs().unwrap();
@@ -317,8 +318,10 @@ fn doc_builder_preserves_a_nested_table_in_a_cell() {
 fn doc_builder_preserves_formatted_note_runs() {
     let mut builder = litchi_doc::Builder::new();
     builder.add_paragraph("body").unwrap();
-    let mut bold = litchi_doc::writer::CharacterFormatting::default();
-    bold.bold = Some(true);
+    let bold = litchi_doc::writer::CharacterFormatting {
+        bold: Some(true),
+        ..Default::default()
+    };
     builder.add_footnote(
         litchi_doc::writer::FootnoteEntry::new(1, "plain", 1).with_runs(vec![
             ("bold".to_owned(), bold),
@@ -340,8 +343,10 @@ fn doc_builder_preserves_formatted_note_runs() {
 fn doc_builder_preserves_formatted_comment_runs() {
     let mut builder = litchi_doc::Builder::new();
     builder.add_paragraph("body").unwrap();
-    let mut italic = litchi_doc::writer::CharacterFormatting::default();
-    italic.italic = Some(true);
+    let italic = litchi_doc::writer::CharacterFormatting {
+        italic: Some(true),
+        ..Default::default()
+    };
     builder.add_comment(
         litchi_doc::writer::CommentEntry::new(1, "plain", "Author", "A").with_runs(vec![
             ("italic".to_owned(), italic),

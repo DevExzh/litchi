@@ -335,6 +335,10 @@ impl Builder {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the serializer threads shared bounded output tables through one write step"
+    )]
     pub(in crate::writer::core::package) fn append_table_paragraph_with_depth(
         paragraph: &WritableParagraph,
         terminator: u16,

@@ -1265,10 +1265,7 @@ impl Writer<'_, '_, '_> {
             .collect();
         let mut prepared = Vec::with_capacity(table.rows.len());
         for (row_index, row) in table.rows.iter().enumerate() {
-            let mut formatting = litchi_doc::writer::TableRow::default();
-            formatting.is_header = row.props.header;
-            formatting.allow_break = !row.props.cant_split;
-            formatting.height = match row.props.height {
+            let height = match row.props.height {
                 Some(crate::word::model::RowHeight::AtLeast(value)) => {
                     i16::try_from(value).unwrap_or(i16::MAX)
                 },
@@ -1276,6 +1273,12 @@ impl Writer<'_, '_, '_> {
                     -i16::try_from(value).unwrap_or(i16::MAX)
                 },
                 None => 0,
+            };
+            let mut formatting = litchi_doc::writer::TableRow {
+                is_header: row.props.header,
+                allow_break: !row.props.cant_split,
+                height,
+                ..Default::default()
             };
             let mut column = 0usize;
             for cell in &row.cells {
@@ -1357,42 +1360,44 @@ impl Writer<'_, '_, '_> {
             }
             prepared.push((row_formatting, prepared_cells));
         }
-        let mut nested = self
-            .builder
-            .add_nested_table_in_cell(
-                parent_table,
-                parent_row,
-                parent_column,
-                table.rows.len(),
-                columns,
-            )
-            .map_err(write_error)?;
-        for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
-            nested
-                .set_row_formatting(row_index, formatting)
+        {
+            let mut nested = self
+                .builder
+                .add_nested_table_in_cell(
+                    parent_table,
+                    parent_row,
+                    parent_column,
+                    table.rows.len(),
+                    columns,
+                )
                 .map_err(write_error)?;
-            for (column, paragraphs) in cells {
-                for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
-                    let result = if number == 0 {
-                        nested.set_cell_paragraph_runs(
-                            row_index,
-                            column,
-                            runs,
-                            paragraph_formatting,
-                        )
-                    } else {
-                        nested.append_cell_paragraph_runs(
-                            row_index,
-                            column,
-                            runs,
-                            paragraph_formatting,
-                        )
-                    };
-                    result.map_err(write_error)?;
+            for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
+                nested
+                    .set_row_formatting(row_index, formatting)
+                    .map_err(write_error)?;
+                for (column, paragraphs) in cells {
+                    for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate()
+                    {
+                        let result = if number == 0 {
+                            nested.set_cell_paragraph_runs(
+                                row_index,
+                                column,
+                                runs,
+                                paragraph_formatting,
+                            )
+                        } else {
+                            nested.append_cell_paragraph_runs(
+                                row_index,
+                                column,
+                                runs,
+                                paragraph_formatting,
+                            )
+                        };
+                        result.map_err(write_error)?;
+                    }
                 }
             }
         }
-        drop(nested);
         self.recorder.converted(Category::Tables, 1);
         Ok(())
     }
