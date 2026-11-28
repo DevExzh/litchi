@@ -88,31 +88,17 @@ pub(crate) fn convert_bytes(
 mod tests {
     use super::*;
 
-    fn assert_not_implemented<T>(result: Result<T>, from: FileFormat, to: FileFormat) {
-        assert!(matches!(
-            result,
-            Err(Error::Unsupported { from: f, to: t, reason: Unsupported::NotImplemented })
-                if f == from && t == to
-        ));
-    }
-
     #[test]
-    fn ppt_to_pptx_is_not_implemented_yet() {
-        let source = litchi_ppt::Package::new().unwrap();
-        assert_not_implemented(
-            ppt_to_pptx(&source, &Options::new()),
-            FileFormat::Ppt,
-            FileFormat::Pptx,
-        );
-    }
-
-    #[test]
-    fn pptx_to_ppt_is_not_implemented_yet() {
-        let source = litchi_pptx::Package::new().unwrap();
-        assert_not_implemented(
-            pptx_to_ppt(&source, &Options::new()),
-            FileFormat::Pptx,
-            FileFormat::Ppt,
-        );
+    fn empty_presentations_convert_both_ways() {
+        let mut builder = litchi_ppt::Builder::new();
+        builder.add_slide().unwrap();
+        let ppt = builder.build().unwrap();
+        let pptx = ppt_to_pptx(&ppt, &Options::new()).unwrap().output;
+        assert_eq!(pptx.presentation().unwrap().slide_count().unwrap(), 1);
+        let back = pptx_to_ppt(&pptx, &Options::new()).unwrap().output;
+        assert_eq!(back.presentation().unwrap().slide_count(), 1);
+        let empty = litchi_pptx::Package::new().unwrap();
+        let ppt = pptx_to_ppt(&empty, &Options::new()).unwrap().output;
+        assert_eq!(ppt.presentation().unwrap().slide_count(), 0);
     }
 }

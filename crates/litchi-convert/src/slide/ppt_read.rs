@@ -474,6 +474,18 @@ impl Reader<'_, '_, '_> {
                 Reason::Approximated,
             )?;
         }
+        if presentation.has_vba_project() {
+            // A .pptx cannot hold a VBA project.
+            self.recorder
+                .dropped(Category::Macros, Location::Document, Reason::NotRepresentable)?;
+        }
+        if presentation
+            .fonts()
+            .is_ok_and(|fonts| fonts.has_embedded_fonts())
+        {
+            self.recorder
+                .dropped(Category::Fonts, Location::Document, Reason::NotYetSupported)?;
+        }
         for show in custom_shows {
             deck.custom_shows.push(CustomShow {
                 name: show.name,
@@ -717,7 +729,9 @@ impl Reader<'_, '_, '_> {
                 y = (center_y - cy) / 2;
             }
             let scale = depth == 0;
-            let convert = |value: i64| if scale { master_to_emu(value) } else { master_to_emu(value) };
+            // Top-level anchors are in master units; group children use their
+            // group's own coordinate space, kept as it is.
+            let convert = |value: i64| if scale { master_to_emu(value) } else { value };
             Xfrm {
                 x: convert(x),
                 y: convert(y),
@@ -763,10 +777,10 @@ impl Reader<'_, '_, '_> {
                 }
                 let child = bounds.map_or((0, 0, 0, 0), |bounds| {
                     (
-                        master_to_emu(i64::from(bounds.left)),
-                        master_to_emu(i64::from(bounds.top)),
-                        master_to_emu(i64::from(bounds.width().unwrap_or(0))),
-                        master_to_emu(i64::from(bounds.height().unwrap_or(0))),
+                        i64::from(bounds.left),
+                        i64::from(bounds.top),
+                        i64::from(bounds.width().unwrap_or(0)),
+                        i64::from(bounds.height().unwrap_or(0)),
                     )
                 });
                 Shape::new(shape.id(), ShapeKind::Group { children, child })
@@ -845,6 +859,21 @@ impl Reader<'_, '_, '_> {
             };
             converted.line = self.line(shape, spt);
             converted.text = self.text(shape, outline, location)?;
+            // The `*` a slide-number placeholder holds is the slide-number
+            // field ([MS-PPT] 2.13.27 SlideNumberMCAtom).
+            if matches!(placeholder.map(|p| p.kind), Some(PlaceholderKind::SlideNumber))
+                && let Some(text) = &mut converted.text
+            {
+                for run in text.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
+                    if run.text == "*" {
+                        run.field = Some(super::model::FieldKind::SlideNumber);
+                        run.text = match host {
+                            Host::Slide(index) => (index + 1).to_string(),
+                            Host::Master(_) => "\u{2039}#\u{203A}".to_owned(),
+                        };
+                    }
+                }
+            }
             if let Some(text) = &mut converted.text {
                 text.props = body_props(props);
             }

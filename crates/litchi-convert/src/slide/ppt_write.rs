@@ -667,7 +667,9 @@ impl Writer<'_, '_, '_> {
             let mut runs = Vec::new();
             for run in &paragraph.runs {
                 if run.field.is_some() {
-                    lossy = true;
+                    // The builder writes no field metacharacters; the
+                    // field's current text stays.
+                    self.recorder.degraded(Category::Fields, location, Reason::CachedValueOnly)?;
                 }
                 runs.push(self.run(run, &mut lossy));
             }
