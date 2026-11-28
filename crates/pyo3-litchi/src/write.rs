@@ -26,13 +26,14 @@ use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
 
 use litchi::common::Position;
-use litchi::{BatchItem, BatchMode, ItemResult, NewNode, Placement, Props};
+use litchi::{BatchItem, BatchMode, NewNode, Placement, Props};
 use pyo3::prelude::*;
 use pyo3::pybacked::{PyBackedBytes, PyBackedStr};
-use pyo3::types::{PyBytes, PyDict, PyList, PyString};
+use pyo3::types::{PyDict, PyList};
 
 use crate::errors::Failure;
 use crate::file::{File, view_options};
+use crate::paths::{Kind, Path, PathLike, SelectorLike, TargetLike};
 use crate::{nodes, props, pyde};
 
 /// Registers `Commit`, `Patch` and `Edit`.
@@ -126,8 +127,17 @@ pub(crate) struct AddArgs {
 // Batches
 // ---------------------------------------------------------------------------
 
-/// Batch items as `File.batch` received them: dicts already converted, or
-/// OfficeCLI JSON text, decoded with the GIL released.
+/// Batch items as `File.batch` received them: a sequence of dicts, or
+/// OfficeCLI JSON text (`str` or `bytes`) holding the array.
+#[derive(FromPyObject)]
+pub(crate) enum ItemsArg<'py> {
+    Text(PyBackedStr),
+    Bytes(PyBackedBytes),
+    Items(Vec<Bound<'py, PyAny>>),
+}
+
+/// Batch items ready to run: dicts already converted, or OfficeCLI JSON
+/// text, decoded with the GIL released.
 pub(crate) enum Items {
     Converted(Vec<BatchItem<'static>>),
     Json(Json),
@@ -149,26 +159,19 @@ impl Json {
 }
 
 impl Items {
-    /// The items of `value`: a list or tuple of dicts, or JSON text (`str`
-    /// or `bytes`) holding an array of items, as OfficeCLI's `batch` reads.
-    pub(crate) fn extract(value: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if let Ok(text) = value.cast::<PyString>() {
-            return Ok(Self::Json(Json::Text(text.clone().try_into()?)));
+    /// The items of the argument; each dict is converted now, with the GIL
+    /// held, and a malformed one is `corrupt_batch` naming its index.
+    pub(crate) fn of(items: ItemsArg<'_>) -> Result<Self, Failure> {
+        match items {
+            ItemsArg::Text(text) => Ok(Self::Json(Json::Text(text))),
+            ItemsArg::Bytes(bytes) => Ok(Self::Json(Json::Bytes(bytes))),
+            ItemsArg::Items(items) => items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| item_of(item).map_err(|failure| failure.with_item(index)))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Self::Converted),
         }
-        if let Ok(bytes) = value.cast::<PyBytes>() {
-            return Ok(Self::Json(Json::Bytes(bytes.clone().into())));
-        }
-        if !(value.is_instance_of::<PyList>() || value.is_instance_of::<pyo3::types::PyTuple>()) {
-            return Err(Failure::argument(
-                "batch items must be a list of dicts, or JSON text holding an array",
-            )
-            .into());
-        }
-        let mut items = Vec::with_capacity(value.len().unwrap_or(0));
-        for (index, item) in value.try_iter()?.enumerate() {
-            items.push(item_of(&item?).map_err(|failure| failure.with_item(index))?);
-        }
-        Ok(Self::Converted(items))
     }
 
     /// Run the batch on `file`; call with the GIL released.
@@ -204,75 +207,23 @@ pub(crate) fn item_of(value: &Bound<'_, PyAny>) -> Result<BatchItem<'static>, Fa
         .map_err(|error: pyde::Error| Failure::new(litchi::Code::CorruptBatch, error.0))
 }
 
-/// The batch mode a Python caller names.
-pub(crate) fn mode(name: &str) -> Result<BatchMode, Failure> {
-    if name.eq_ignore_ascii_case("atomic") {
-        Ok(BatchMode::Atomic)
-    } else if name.eq_ignore_ascii_case("best_effort") || name.eq_ignore_ascii_case("besteffort") {
-        Ok(BatchMode::BestEffort)
-    } else {
-        Err(Failure::argument(format!("unknown batch mode {name:?}"))
-            .with_suggestion("use \"atomic\" or \"best_effort\""))
-    }
-}
-
-/// One dict per item result, in input order: OfficeCLI's `BatchResult`
-/// members `index` and `success`, then `changed`, for `add` the new
-/// element's `path`, and for a `set` with `find` the match count `matched`;
-/// a failed item has `code`, `error` (the message) and `suggestion`
-/// instead.
-pub(crate) fn results<'py>(
-    py: Python<'py>,
-    results: &[ItemResult],
-) -> PyResult<Bound<'py, PyList>> {
-    let list = PyList::empty(py);
-    for (index, result) in results.iter().enumerate() {
-        let dict = PyDict::new(py);
-        dict.set_item(pyo3::intern!(py, "index"), index)?;
-        match result {
-            ItemResult::Applied(applied) => {
-                dict.set_item(pyo3::intern!(py, "success"), true)?;
-                dict.set_item(pyo3::intern!(py, "changed"), applied.changed)?;
-                if let Some(path) = applied.path.as_deref() {
-                    dict.set_item(pyo3::intern!(py, "path"), path.to_string())?;
-                }
-                if let Some(matched) = applied.matched() {
-                    dict.set_item(pyo3::intern!(py, "matched"), matched)?;
-                }
-            },
-            ItemResult::Failed(error) => {
-                let failure = Failure::read(error);
-                dict.set_item(pyo3::intern!(py, "success"), false)?;
-                dict.set_item(pyo3::intern!(py, "code"), failure.code())?;
-                dict.set_item(pyo3::intern!(py, "error"), failure.message())?;
-                dict.set_item(pyo3::intern!(py, "suggestion"), failure.suggestion())?;
-            },
-            _ => {
-                dict.set_item(pyo3::intern!(py, "success"), false)?;
-                dict.set_item(pyo3::intern!(py, "code"), "internal_error")?;
-                dict.set_item(pyo3::intern!(py, "error"), "an unknown item result")?;
-                dict.set_item(pyo3::intern!(py, "suggestion"), py.None())?;
-            },
-        }
-        list.append(dict)?;
-    }
-    Ok(list)
-}
-
 // ---------------------------------------------------------------------------
 // Commit
 // ---------------------------------------------------------------------------
 
-/// The result of ``File.edit``, ``File.batch``, ``File.apply`` and
-/// ``Edit.commit``: the new File and what the change did.
+/// The result of a write verb that commits: the new File and what the
+/// change did.
 ///
 /// ``file`` is the new File; the File the change started from is
 /// unchanged. ``changed`` says whether the document changed (False for a
 /// change that wrote what was already there). ``operations`` counts the
-/// successful operations. ``results`` lists one dict per batch item (None
-/// for ``edit``), and ``value`` is what ``edit``'s callable returned (None
-/// otherwise). ``patch`` is the change's reversible Patch.
-#[pyclass(frozen, module = "litchi_py")]
+/// successful operations. ``results`` lists one ``ItemResult`` per batch
+/// item (None otherwise). ``value`` is the verb's own result: what
+/// ``edit``'s callable returned, the summary of ``import_csv``, ``merge``
+/// and ``refresh``, the ``AddedPart`` of ``add_part``, the ``RawSetResult``
+/// of ``raw_set``, and None for ``batch``, ``apply`` and ``Edit.commit``;
+/// ``Commit[T]`` types it. ``patch`` is the change's reversible Patch.
+#[pyclass(frozen, generic, module = "litchi_py")]
 pub struct Commit {
     file: Py<File>,
     patch: Option<Py<Patch>>,
@@ -325,13 +276,14 @@ impl Commit {
         self.operations
     }
 
-    /// One dict per batch item, in input order; None for ``edit``.
+    /// One ``ItemResult`` per batch item, in input order; None for the
+    /// other verbs.
     #[getter]
     fn results(&self, py: Python<'_>) -> Option<Py<PyList>> {
         self.results.as_ref().map(|results| results.clone_ref(py))
     }
 
-    /// What ``edit``'s callable returned; None otherwise.
+    /// The verb's own result (see the class).
     #[getter]
     fn value(&self, py: Python<'_>) -> Py<PyAny> {
         self.value.clone_ref(py)
@@ -723,7 +675,8 @@ impl Edit {
     ///     PropertyError: (a ValueError) If props is not a dict or list
     ///     LitchiError: If the transaction already failed, was committed or
     ///         was discarded
-    fn set(&self, py: Python<'_>, target: String, props: Bound<'_, PyAny>) -> PyResult<()> {
+    fn set(&self, py: Python<'_>, target: TargetLike, props: Bound<'_, PyAny>) -> PyResult<()> {
+        let target = target.into_string();
         let props = props::props(Some(&props))?;
         Ok(self.with(py, move |state| state.stage(Op::Set { target, props }))?)
     }
@@ -744,31 +697,34 @@ impl Edit {
     fn add(
         &self,
         py: Python<'_>,
-        parent: String,
-        r#type: String,
+        parent: PathLike,
+        r#type: Kind,
         props: Option<Bound<'_, PyAny>>,
         index: Option<i64>,
-        after: Option<String>,
-        before: Option<String>,
-    ) -> PyResult<String> {
+        after: Option<PathLike>,
+        before: Option<PathLike>,
+    ) -> PyResult<Path> {
         let add = AddArgs {
-            parent,
-            kind: r#type,
+            parent: parent.into_string(),
+            kind: r#type.as_str().to_owned(),
             props: props::props(props.as_ref())?,
             place: Where {
                 to: None,
                 index,
-                after,
-                before,
+                after: after.map(PathLike::into_string),
+                before: before.map(PathLike::into_string),
             },
         };
         new_node(&add.kind, &add.props, &add.place)?;
         let path = self.with(py, move |state| state.run(Some(&add)))?;
-        path.ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path").into())
+        let path = path
+            .ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path"))?;
+        Ok(Path::from_text(&path)?)
     }
 
     /// Stage removing the element(s) ``target`` names.
-    fn remove(&self, py: Python<'_>, target: String) -> PyResult<()> {
+    fn remove(&self, py: Python<'_>, target: TargetLike) -> PyResult<()> {
+        let target = target.into_string();
         Ok(self.with(py, move |state| state.stage(Op::Remove { target }))?)
     }
 
@@ -784,17 +740,18 @@ impl Edit {
     fn move_(
         &self,
         py: Python<'_>,
-        path: String,
-        to: Option<String>,
+        path: PathLike,
+        to: Option<PathLike>,
         index: Option<i64>,
-        after: Option<String>,
-        before: Option<String>,
+        after: Option<PathLike>,
+        before: Option<PathLike>,
     ) -> PyResult<()> {
+        let path = path.into_string();
         let place = Where {
-            to,
+            to: to.map(PathLike::into_string),
             index,
-            after,
-            before,
+            after: after.map(PathLike::into_string),
+            before: before.map(PathLike::into_string),
         };
         // Refuse a malformed placement now, not when the run executes it.
         place.placement()?;
@@ -802,13 +759,9 @@ impl Edit {
     }
 
     /// Stage swapping the elements at ``path`` and ``path2``.
-    fn swap(&self, py: Python<'_>, path: String, path2: String) -> PyResult<()> {
-        Ok(self.with(py, move |state| {
-            state.stage(Op::Swap {
-                first: path,
-                second: path2,
-            })
-        })?)
+    fn swap(&self, py: Python<'_>, path: PathLike, path2: PathLike) -> PyResult<()> {
+        let (first, second) = (path.into_string(), path2.into_string());
+        Ok(self.with(py, move |state| state.stage(Op::Swap { first, second }))?)
     }
 
     /// The node view at ``path`` in the transaction's current state, as
@@ -817,14 +770,14 @@ impl Edit {
     fn get<'py>(
         &self,
         py: Python<'py>,
-        path: PyBackedStr,
+        path: PathLike,
         depth: i64,
         max_nodes: i64,
         dense: Option<i64>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let options = view_options(depth, max_nodes, dense)?;
         let file = self.snapshot(py)?;
-        nodes::get(py, &file, &path, options)
+        nodes::get(py, &file, path.as_str(), options)
     }
 
     /// As ``get``, or None when nothing is there.
@@ -832,14 +785,14 @@ impl Edit {
     fn find<'py>(
         &self,
         py: Python<'py>,
-        path: PyBackedStr,
+        path: PathLike,
         depth: i64,
         max_nodes: i64,
         dense: Option<i64>,
     ) -> PyResult<Option<Bound<'py, PyDict>>> {
         let options = view_options(depth, max_nodes, dense)?;
         let file = self.snapshot(py)?;
-        nodes::find(py, &file, &path, options)
+        nodes::find(py, &file, path.as_str(), options)
     }
 
     /// The node views ``selector`` matches in the transaction's current
@@ -848,7 +801,7 @@ impl Edit {
     fn query<'py>(
         &self,
         py: Python<'py>,
-        selector: PyBackedStr,
+        selector: SelectorLike,
         limit: Option<i64>,
         depth: i64,
         max_nodes: i64,
@@ -857,7 +810,7 @@ impl Edit {
         let options = view_options(depth, max_nodes, dense)?;
         let limit = crate::file::limit_of(limit)?;
         let file = self.snapshot(py)?;
-        nodes::query(py, &file, &selector, limit, options)
+        nodes::query(py, &file, selector.as_str(), limit, options)
     }
 
     /// Run what is staged and finish the transaction.
