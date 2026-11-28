@@ -1195,8 +1195,7 @@ impl Reader<'_, '_, '_> {
 
     fn line(&self, shape: &odraw::Shape<'_>, spt: u16) -> Line {
         let props = shape.props();
-        let default_line =
-            spt != presets::TEXT_BOX && shape.placeholder().ok().flatten().is_none();
+        let default_line = spt != presets::TEXT_BOX && shape.placeholder().ok().flatten().is_none();
         if !props.get_bool(Id::AnyLine).unwrap_or(default_line) {
             return Line::None;
         }
