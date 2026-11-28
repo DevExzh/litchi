@@ -544,6 +544,8 @@ impl SourceBackedDocument {
     }
 
     /// Return paragraphs, headings, lists, and tables in source document order.
+    ///
+    /// Notes are handled as described for [`crate::Document::elements`].
     pub fn elements(&self) -> Result<Vec<crate::elements::parser::OrderElement>> {
         self.check_source()?;
         let result =

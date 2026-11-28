@@ -688,6 +688,24 @@ mod tests {
     }
 
     #[test]
+    fn signature_values_keep_character_references() {
+        let xml = concat!(
+            r#"<document-signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0">"#,
+            r#"<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo>"#,
+            r#"<CanonicalizationMethod Algorithm="c"/><SignatureMethod Algorithm="s"/>"#,
+            r#"<Reference URI="content.xml"><DigestMethod Algorithm="d"/><DigestValue>AA&#65;A</DigestValue></Reference>"#,
+            r#"</SignedInfo><SignatureValue>AAAA&#13;&#10;&#x42;BBB</SignatureValue></Signature>"#,
+            "</document-signatures>",
+        );
+        let signatures = parse_signature_container(xml.as_bytes())
+            .unwrap_or_else(|error| panic!("character references must parse: {error}"));
+        assert_eq!(signatures[0].signature_value, "AAAABBBB");
+        assert_eq!(signatures[0].references[0].digest_value, "AAAA");
+        let undeclared = xml.replace("&#65;", "&nbsp;");
+        assert!(parse_signature_container(undeclared.as_bytes()).is_err());
+    }
+
+    #[test]
     fn rejects_spoofed_incomplete_and_active_signature_xml() {
         let valid_start = concat!(
             r#"<document-signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0">"#,

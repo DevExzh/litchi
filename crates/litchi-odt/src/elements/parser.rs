@@ -82,6 +82,13 @@ impl Parser {
     /// This function reads through the XML content once and extracts all major
     /// document elements (paragraphs, headings, tables, lists) in the order they appear.
     ///
+    /// Footnotes and endnotes: inside a top-level paragraph or heading, the
+    /// note citation is left out of the paragraph text and the paragraphs of
+    /// the note body follow the carrying paragraph as elements of their own.
+    /// Inside a list item or table cell, where the element tree is kept for
+    /// saving edits, the note stays in place, so the item or cell text still
+    /// contains the citation and the note body.
+    ///
     /// # Arguments
     ///
     /// * `xml_content` - The XML content to parse (typically from content.xml)
@@ -125,6 +132,11 @@ impl Parser {
         let mut slots: Vec<usize> = Vec::new();
         // Depth inside a note citation, whose number is not running text.
         let mut citation_depth = 0usize;
+        // Whether each open start tag is a non-text child of a paragraph, such
+        // as a drawing shape or form control anchored in it. Indentation
+        // between such a child's own children is markup layout, not paragraph
+        // text.
+        let mut foreign: Vec<bool> = Vec::new();
 
         loop {
             let (namespace, event) =
@@ -144,6 +156,7 @@ impl Parser {
                     if citation_depth > 0 {
                         citation_depth += 1;
                         try_push(&mut pushed, false, "ODT ordered-element push stack")?;
+                        try_push(&mut foreign, false, "ODT ordered-element shape stack")?;
                         buf.clear();
                         continue;
                     }
@@ -153,6 +166,7 @@ impl Parser {
                         e.name().as_ref(),
                     )?;
                     let stack_len = element_stack.len();
+                    let mut opens_foreign = false;
 
                     match tag_name.as_str() {
                         "text:p" if table_depth == 0 && list_depth == 0 => {
@@ -241,6 +255,7 @@ impl Parser {
                                 // paragraph text so it never joins a word.
                                 citation_depth = 1;
                             } else if let Some((_, element)) = element_stack.last_mut() {
+                                opens_foreign = !tag_name.starts_with("text:");
                                 append_text_control(&reader, &tag_name, e, element)?;
                             }
                         },
@@ -263,6 +278,11 @@ impl Parser {
                         element_stack.len() > stack_len,
                         "ODT ordered-element push stack",
                     )?;
+                    try_push(
+                        &mut foreign,
+                        opens_foreign,
+                        "ODT ordered-element shape stack",
+                    )?;
                 },
                 Event::Text(ref t) if citation_depth == 0 => {
                     // Add text content to the current element
@@ -270,7 +290,11 @@ impl Parser {
                         let text = t.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
                             Error::InvalidFormat(format!("invalid ODF element text: {error}"))
                         })?;
-                        element.try_append_text(&text, "ODT ordered-element text")?;
+                        let layout = foreign.last() == Some(&true)
+                            && text.bytes().all(|byte| byte.is_ascii_whitespace());
+                        if !layout {
+                            element.try_append_text(&text, "ODT ordered-element text")?;
+                        }
                     }
                 },
                 Event::CData(ref value) if citation_depth == 0 => {
@@ -294,6 +318,7 @@ impl Parser {
                         Error::InvalidFormat("ODF document element stack underflow".to_string())
                     })?;
                     let was_pushed = pushed.pop().unwrap_or(false);
+                    foreign.pop();
                     if citation_depth > 0 {
                         citation_depth -= 1;
                         buf.clear();

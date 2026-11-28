@@ -41,6 +41,10 @@ pub(crate) struct MutableDocument {
     pub(super) xml_limits: XmlStreamLimits,
     /// Monotonic counter for authored frame names.
     pub(super) next_frame_number: usize,
+    /// Whether the source content holds footnotes or endnotes. The paragraph
+    /// model does not carry notes, so content regenerated from it would drop
+    /// them; regeneration is refused instead.
+    pub(super) source_has_notes: bool,
 }
 
 impl MutableDocument {
@@ -56,6 +60,7 @@ impl MutableDocument {
             pending_images: Vec::new(),
             xml_limits: XmlStreamLimits::default(),
             next_frame_number: 1,
+            source_has_notes: false,
         }
     }
 }

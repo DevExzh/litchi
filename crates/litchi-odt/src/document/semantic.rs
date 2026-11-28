@@ -181,6 +181,13 @@ impl Document {
     /// iterate through document content than calling `paragraphs()` and `tables()` separately,
     /// and preserves the exact document order.
     ///
+    /// Footnotes and endnotes: inside a top-level paragraph or heading, the
+    /// note citation is left out of the paragraph text and the paragraphs of
+    /// the note body follow the carrying paragraph as elements of their own.
+    /// Inside a list item or table cell, where the element tree is kept for
+    /// saving edits, the note stays in place, so the item or cell text still
+    /// contains the citation and the note body.
+    ///
     /// # Returns
     ///
     /// A vector of `OrderElement` containing all paragraphs, headings, tables, and

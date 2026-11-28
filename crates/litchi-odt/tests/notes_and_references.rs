@@ -131,3 +131,76 @@ fn generic_element_tree_decodes_references() {
     assert_eq!(element.get_text_recursive(), "Fish & chips café!");
     assert!(Element::from_bytes(b"<text:p>a&nbsp;b</text:p>").is_err());
 }
+
+#[test]
+fn ordered_elements_ignore_layout_whitespace_inside_anchored_shapes() {
+    let xml = format!(
+        r#"<office:document-content {NAMESPACES} xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:text><text:p>
+     <draw:frame>
+       <draw:control draw:control="c1"/>
+     </draw:frame>
+     </text:p><text:p>a <draw:frame>
+       <draw:text-box><text:p><text:span>x</text:span> <text:span>y</text:span></text:p></draw:text-box>
+     </draw:frame> b</text:p></office:text></office:body></office:document-content>"#
+    );
+    let elements = Parser::parse_elements_in_order(&xml).unwrap();
+    let texts: Vec<String> = elements
+        .iter()
+        .map(|element| match element {
+            OrderElement::Paragraph(paragraph) => paragraph.text().unwrap(),
+            other => panic!("unexpected element {other:?}"),
+        })
+        .collect();
+    // Whitespace directly in the paragraph is kept; whitespace between a
+    // shape's children is not; spaces in a framed paragraph's text are kept.
+    assert_eq!(texts, ["\n     \n     ", "a  b", "x y"]);
+}
+
+/// Paragraph-model edits rebuild `content.xml` from a model that has no
+/// notes; on a document with notes they are refused rather than silently
+/// dropping every footnote and endnote.
+#[test]
+fn paragraph_model_edits_refuse_to_drop_notes() {
+    use litchi_odt::transaction::Position;
+
+    type Stage = fn(&mut litchi_odt::transaction::Edit);
+    let stages: [(&str, Stage); 4] = [
+        ("replace", |edit| {
+            edit.replace_paragraph(Position::new(1), "changed").unwrap();
+        }),
+        ("insert", |edit| {
+            edit.insert_paragraph(Position::new(0), "new").unwrap();
+        }),
+        ("remove", |edit| {
+            edit.remove_paragraph(Position::new(1)).unwrap();
+        }),
+        ("append run", |edit| {
+            edit.append_run(Position::new(1), " more", None).unwrap();
+        }),
+    ];
+    let with_notes = Package::from_bytes(&package()).unwrap();
+    for (name, stage) in stages {
+        let mut edit = with_notes.edit();
+        stage(&mut edit);
+        let error = edit.commit().map(|_| ()).unwrap_err().to_string();
+        assert!(error.contains("footnotes or endnotes"), "{name}: {error}");
+    }
+    // The source itself is untouched and still carries its note.
+    let document = with_notes.document().unwrap();
+    assert_eq!(document.text().unwrap(), EXPECTED);
+
+    // Without notes the same edits still succeed.
+    let plain = format!(
+        r#"<office:document-content {NAMESPACES} office:version="1.3"><office:body><office:text><text:p>one</text:p><text:p>two</text:p></office:text></office:body></office:document-content>"#
+    );
+    let plain = Package::from_bytes(&support::package(
+        MIMETYPE,
+        &[("content.xml", plain.as_bytes())],
+    ))
+    .unwrap();
+    for (name, stage) in stages {
+        let mut edit = plain.edit();
+        stage(&mut edit);
+        assert!(edit.commit().is_ok(), "{name}");
+    }
+}
