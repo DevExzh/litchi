@@ -69,18 +69,30 @@ pub fn round_trip(file: &File, formats: &[FileFormat]) {
     }
 
     let marker = "LitchiFuzzMarker";
-    if let Ok(edited) = file.set("/metadata", litchi::props! { "title" => marker }) {
+    if let Ok(edited) = file.set(
+        "/metadata",
+        litchi::props! { litchi::Key::wire("title") => marker },
+    ) {
         if let Some(reopened) = reopen(&edited, "metadata edit") {
             let _ = reopened.text();
         }
     }
 
     let edited = match file.family() {
-        Some(Family::Document) => file.set("/body/p[1]", litchi::props! { "text" => marker }),
+        Some(Family::Document) => file.set(
+            "/body/p[1]",
+            litchi::props! { litchi::Key::wire("text") => marker },
+        ),
         Some(Family::Presentation) => {
-            file.set("/slide[1]/shape[1]", litchi::props! { "text" => marker })
+            file.set(
+                "/slide[1]/shape[1]",
+                litchi::props! { litchi::Key::wire("text") => marker },
+            )
         },
-        Some(Family::Workbook) => file.set("/sheet[1]/A1", litchi::props! { "value" => marker }),
+        Some(Family::Workbook) => file.set(
+            "/sheet[1]/A1",
+            litchi::props! { litchi::Key::wire("value") => marker },
+        ),
         _ => return,
     };
     if let Ok(edited) = edited {
