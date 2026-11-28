@@ -160,7 +160,7 @@ pub(crate) const MERGE_PROPS: &[PropSpec] = &[{
 const FOLLOW_UP: &str = "not supported yet";
 
 static GAPS: [GapSpec; 1] = [GapSpec {
-    subject: Subject::Operation {
+    subject: Subject::OperationWire {
         verb: "set",
         element: "cell",
         context: "cross-table formula references",
@@ -172,7 +172,7 @@ static GAPS: [GapSpec; 1] = [GapSpec {
 
 static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "table",
             context: "a workbook without a table",
@@ -182,7 +182,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "a new table copies the structure (styles, sizes, storage layout) of the workbook's first table; a workbook with no table has no template yet",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "row",
             context: "formulas the coordinate shift refuses, merges",
@@ -192,7 +192,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "rows and columns move every formula reference into the table, the table's own formulas and other tables'; a removed row or column a surviving formula reads turns into #REF! (ranges shrink), and a shared formula whose cells diverge is split; refused: a chart or other non-table owner reading the table, volatile, spanning, error or spill dependency state, a removal whose cells the cell writer cannot clear under a range that reads them, merged cells, filters, categories, pivots and (for columns) sort rules, and removing a hidden or bordered row or column",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "row",
             context: "height and visibility",
@@ -202,7 +202,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "rows and columns are structural only here: their sizes and hidden states are not wired to the leaf's dimension transaction",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "row",
             context: "rows and columns",
@@ -212,7 +212,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "the leaf topology transaction inserts and removes rows and columns but does not reorder them; reordering must carry storage, headers, UIDs, borders, merges and every formula coordinate that reads the table",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "swap",
             element: "row",
             context: "rows and columns",
@@ -1270,7 +1270,7 @@ fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
 /// The typed refusal of a property the spec declares as a gap.
 fn property_gap(element: &str, key: &str) -> Option<crate::Error> {
     GAPS.iter().find_map(|gap| match gap.subject {
-        Subject::Property {
+        Subject::PropertyWire {
             element: gap_element,
             key: gap_key,
         } if gap_element == element && gap_key.eq_ignore_ascii_case(key) => Some(

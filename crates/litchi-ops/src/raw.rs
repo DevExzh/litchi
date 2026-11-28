@@ -32,7 +32,7 @@
 //! use litchi_ops::raw::Action;
 //!
 //! let file = litchi_ops::create(FileFormat::Docx)?;
-//! let document = file.raw("/document")?;
+//! let document = file.raw_wire("/document")?;
 //! assert_eq!(document.name(), "/word/document.xml");
 //! assert!(document.text()?.contains("<w:body"));
 //!
@@ -160,6 +160,38 @@ impl fmt::Debug for Part {
 pub struct PartInfo {
     name: String,
     content_type: String,
+}
+
+/// A validated package-part selector. It accepts an OPC part name or one of
+/// the format's stable aliases such as `/document` and `/sheet[1]`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PartSelector(String);
+
+impl PartSelector {
+    /// Parse a selector received from a CLI, batch payload or binding.
+    ///
+    /// # Errors
+    /// Returns `invalid_path` when the selector is not rooted.
+    pub fn parse(text: &str) -> Result<Self> {
+        if !text.starts_with('/') || text.bytes().any(|byte| byte.is_ascii_control()) {
+            return Err(
+                OpsError::new(Code::InvalidPath, "a part selector starts with '/'")
+                    .with_suggestion("for example /document or /word/document.xml"),
+            );
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    /// The selector as supplied to the wire layer.
+    pub fn wire(text: &str) -> Result<Self> {
+        Self::parse(text)
+    }
+
+    /// The canonical selector text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl PartInfo {
@@ -541,7 +573,12 @@ impl File {
     /// Returns `path_not_found` for an unknown part or alias,
     /// `invalid_path` for a name that is not absolute, and the errors of
     /// [`Self::parts`].
-    pub fn raw(&self, part: &str) -> Result<Part> {
+    pub fn raw(&self, part: &PartSelector) -> Result<Part> {
+        self.raw_wire(part.as_str())
+    }
+
+    /// Read a part from a wire selector supplied by an external caller.
+    pub fn raw_wire(&self, part: &str) -> Result<Part> {
         #[cfg(any(
             feature = "docx",
             feature = "xlsx",
@@ -593,14 +630,19 @@ impl File {
     /// use litchi_ops::raw::{NewPart, PartType};
     ///
     /// let file = litchi_ops::create(litchi_core::FileFormat::Docx)?;
-    /// let added = file.add_part("/document", NewPart::of_type(PartType::Header))?;
+    /// let added = file.add_part_wire("/document", NewPart::of_type(PartType::Header))?;
     /// assert_eq!(added.part, "/word/header1.xml");
     /// assert!(added.relationship_id.starts_with("rId"));
-    /// assert!(added.file.raw("/header[1]").is_ok());
+    /// assert!(added.file.raw_wire("/header[1]").is_ok());
     /// # }
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
-    pub fn add_part(&self, parent: &str, part: NewPart) -> Result<AddedPart> {
+    pub fn add_part(&self, parent: &PartSelector, part: NewPart) -> Result<AddedPart> {
+        self.add_part_wire(parent.as_str(), part)
+    }
+
+    /// Add a part under a wire parent selector supplied by a CLI or binding.
+    pub fn add_part_wire(&self, parent: &str, part: NewPart) -> Result<AddedPart> {
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
         {
             parts::add_part(self, parent, part)

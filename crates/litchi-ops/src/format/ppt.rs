@@ -89,7 +89,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
 /// Operation gaps of the PPT write surface, listed in `capabilities()`.
 pub(crate) const WRITE_GAPS: &[GapSpec] = &[
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "ole",
             context: "object-storage",
@@ -99,7 +99,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "embedding an OLE object needs a new ExOleObjStg storage, an ExOleEmbedContainer and a picture frame with its preview; OLE frames are read (progId, linked, frame) only",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "ole",
             context: "object-storage",
@@ -109,7 +109,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "OLE frame geometry and object replacement are not written; the frame is read only",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "media",
             context: "media-objects",
@@ -119,7 +119,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "a movie or sound needs an external-media object, its sound collection entry and a media picture frame; media frames are read only",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "media",
             context: "media-objects",
@@ -129,7 +129,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "media frame geometry and playback are not written through the media element; the frame is read only",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "theme",
             context: "theme-package",
@@ -139,7 +139,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "the theme is an OPC package inside each master's RoundTripThemeAtom; re-encoding it (and the masters' legacy color schemes that PowerPoint 97-2003 reads) is not modeled",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "chart",
             context: "graph-object",
@@ -149,7 +149,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; chart, series and axis writes are not integrated",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "run",
             context: "text-positions",
@@ -159,7 +159,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "inserting or removing a run or line break changes the text length, which every position-dependent record (style, special-information and interaction runs, fields) of the body would have to follow; runs are formatted and their text replaced in place",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "run",
             context: "text-positions",
@@ -169,7 +169,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "removing a run changes the text length that the body's position-dependent records hold",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "linebreak",
             context: "text-positions",
@@ -179,7 +179,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "a line break is a vertical-tab character of the text atom; inserting one changes the text length that the body's position-dependent records hold",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "tr",
             context: "table-layout",
@@ -189,7 +189,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a row would re-lay out every later cell, line and the group anchor, which the leaf does not model",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "col",
             context: "table-layout",
@@ -199,7 +199,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "a legacy table is a group of positioned cell shapes and border lines; inserting a column would re-lay out every later cell, line and the group anchor, which the leaf does not model",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "tr",
             context: "table-layout",
@@ -209,7 +209,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "removing a row would re-lay out the table group's later cells and border lines, which the leaf does not model",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "col",
             context: "table-layout",
@@ -219,7 +219,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "removing a column would re-lay out the table group's later cells and border lines, which the leaf does not model",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "tc",
             context: "native-cell-text",
@@ -229,7 +229,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "cell text follows the shape-text closure rules (a changed length refuses over several formatting runs or position-dependent records); tables inside groups and merged-away cells are refused",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "get",
             element: "metadata",
             context: "path-read",
@@ -239,7 +239,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "slide",
             context: "native-slide-dependencies",
@@ -249,7 +249,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "slide removal requires native closure admission; unsupported dependent records refuse atomically",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "slide",
             context: "native-visibility-record",
@@ -259,7 +259,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "slide visibility writes require one native-admitted SSSlideInfoAtom; insertion of missing timing records is not integrated",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "shape",
             context: "native-shape-preservation",
@@ -269,7 +269,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: a changed text length refuses where interactions, field metacharacters or several formatting or language runs hold character positions; nested groups, new text bodies and rich-text formatting remain unsupported",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "batch",
             element: "presentation",
             context: "native-write-coalescing",

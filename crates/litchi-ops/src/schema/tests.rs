@@ -124,7 +124,7 @@ fn property_gaps_attach_to_their_element() {
             .sum();
         let declared = export
             .gaps()
-            .filter(|gap| matches!(gap.subject(), Subject::Property { .. }))
+            .filter(|gap| matches!(gap.subject(), Subject::PropertyWire { .. }))
             .count();
         assert_eq!(attached, declared, "{format:?}");
         // No gap is lost: each is listed with its element or at the top.

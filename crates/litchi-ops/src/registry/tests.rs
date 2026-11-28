@@ -10,7 +10,7 @@ enum Setter {
 }
 
 const GAP: GapSpec = GapSpec {
-    subject: Subject::Property {
+    subject: Subject::PropertyWire {
         element: "run",
         key: "fill",
     },

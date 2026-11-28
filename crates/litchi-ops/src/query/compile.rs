@@ -958,7 +958,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
             return Ok((TargetKey::Type, Target::Type(test(None))));
         }
         for gap in N::SPEC.gaps {
-            if let Subject::Property { element, key } = gap.subject {
+            if let Subject::PropertyWire { element, key } = gap.subject {
                 if element == spec.name() && key.eq_ignore_ascii_case(name) {
                     return Err(gap.error().with_format(N::FORMAT));
                 }
@@ -1008,7 +1008,7 @@ impl<'q, 'f, N: Inspect<'f>> Compiler<'q, 'f, N> {
         }
         if !any {
             for gap in N::SPEC.gaps {
-                if let Subject::Property { element, key } = gap.subject {
+                if let Subject::PropertyWire { element, key } = gap.subject {
                     if key == "alt"
                         && ordinals(kinds).any(|ordinal| self.spec(ordinal).name() == element)
                     {

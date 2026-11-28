@@ -209,6 +209,12 @@ fn attribution_metadata_defaults_and_round_trips() {
 }
 
 #[test]
+fn typed_property_keys_can_attribute_an_error() {
+    let error = Error::new(Code::InvalidValue, "bad value").with_property_key(crate::keys::BOLD);
+    assert_eq!(error.property(), Some("bold"));
+}
+
+#[test]
 fn attribution_metadata_preserves_classification_source_and_clone() {
     let error = Error::from(litchi_core::Error::ResourceLimit(resource_limit()))
         .with_item(usize::MAX)

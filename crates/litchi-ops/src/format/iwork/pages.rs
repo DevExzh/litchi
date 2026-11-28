@@ -171,13 +171,13 @@ const FOOTNOTE_PROPS: &[PropSpec] = &[
 
 static GAPS: [GapSpec; 2] = [
     GapSpec {
-        subject: Subject::Element("r"),
+        subject: Subject::ElementWire("r"),
         code: Code::UnsupportedCapability,
         follow_up: "follow-up: Pages run elements",
         reason: "Pages body text has no run elements in the tree yet; character properties are written on a whole paragraph (`font.*` on `p`) through the leaf's section::text_style family, and Package::section_text_runs reads the runs",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "get",
             element: "metadata",
             context: "path-read",
@@ -190,7 +190,7 @@ static GAPS: [GapSpec; 2] = [
 
 static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "tc",
             context: "cells in a formula graph",
@@ -200,7 +200,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "body-table cells take text, numbers, booleans and clears through table::values; a formula cell, or one a formula or chart reads, is refused so no calculation cache goes stale",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "tbl",
             context: "a document without a body table",
@@ -210,7 +210,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "a new body table copies the structure (styles, header counts, storage layout) of the document's first body table; a document without one has none to copy",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "p",
             context: "a paragraph that anchors a chart, image or footnote",
@@ -220,7 +220,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "a paragraph whose anchors are all body tables is removed with its tables; removing one that anchors a chart, image or footnote, or moving any anchored paragraph, would delete or move an object the leaf has no transaction for here",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "create",
             element: "document",
             context: "a document with a fresh identity",

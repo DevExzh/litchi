@@ -129,7 +129,7 @@ fn xls_capabilities_expose_write_surface() {
         assert!(
             caps.gaps().any(|gap| {
                 gap.subject()
-                    == Subject::Operation {
+                    == Subject::OperationWire {
                         verb,
                         element,
                         context,
@@ -495,7 +495,12 @@ fn docx_write_context_gaps_are_explicit() {
     let caps = Capabilities::of(FileFormat::Docx);
     let operation_gaps: Vec<_> = caps
         .gaps()
-        .filter(|gap| matches!(gap.subject(), Subject::Operation { .. }))
+        .filter(|gap| {
+            matches!(
+                gap.subject(),
+                Subject::Operation { .. } | Subject::OperationWire { .. }
+            )
+        })
         .collect();
     assert_eq!(
         operation_gaps.len(),
@@ -504,97 +509,97 @@ fn docx_write_context_gaps_are_explicit() {
 
     let subjects: Vec<_> = operation_gaps.iter().map(|gap| gap.subject()).collect();
     for expected in [
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "set",
             element: "paragraph",
             context: "wrapped-or-unproven-selection",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "set",
             element: "run",
             context: "wrapped-or-unproven-selection",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
             context: "mixed-paragraph-run-fanout",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
             context: "managed-transaction",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "set",
             element: "paragraph/run",
             context: "complex-leaf-content",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "add",
             element: "paragraph/run",
             context: "managed-transaction",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "add",
             element: "paragraph",
             context: "wrapped-or-unproven-parent",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "add",
             element: "run",
             context: "wrapped-or-unproven-parent",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "remove",
             element: "paragraph/run",
             context: "managed-transaction",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "remove",
             element: "paragraph/run",
             context: "wrapped-or-unproven-selection",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "remove",
             element: "paragraph/run",
             context: "complex-leaf-content",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
             context: "managed-transaction",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
             context: "wrapped-or-unproven-selection",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "move",
             element: "paragraph/run",
             context: "complex-leaf-content",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "swap",
             element: "paragraph/run",
             context: "managed-transaction",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "swap",
             element: "paragraph/run",
             context: "nested-or-unproven-selection",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "swap",
             element: "paragraph/run",
             context: "complex-leaf-content",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "create",
             element: "document",
             context: "strict-conformance",
         },
-        Subject::Operation {
+        Subject::OperationWire {
             verb: "create",
             element: "document",
             context: "noncore-initial-metadata",
@@ -603,7 +608,7 @@ fn docx_write_context_gaps_are_explicit() {
         assert!(subjects.contains(&expected), "missing {expected:?}");
     }
     #[cfg(feature = "encryption")]
-    assert!(subjects.contains(&Subject::Operation {
+    assert!(subjects.contains(&Subject::OperationWire {
         verb: "save",
         element: "document",
         context: "encrypted-without-reencrypt",
@@ -638,7 +643,7 @@ fn docx_write_context_gaps_are_explicit() {
             .iter()
             .find(|gap| {
                 gap.subject()
-                    == Subject::Operation {
+                    == Subject::OperationWire {
                         verb: "save",
                         element: "document",
                         context: "encrypted-without-reencrypt",
@@ -1177,7 +1182,7 @@ fn pptx_reports_selection_and_structural_writes() {
         caps.gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb: "add",
                         element: "slide",
                         context: "source-owner",
@@ -1189,7 +1194,7 @@ fn pptx_reports_selection_and_structural_writes() {
         caps.gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb: "add",
                         element: "shape",
                         context: "source-owner",
@@ -1201,7 +1206,7 @@ fn pptx_reports_selection_and_structural_writes() {
         .gaps()
         .find(|gap| {
             gap.subject()
-                == litchi_ops::capabilities::Subject::Operation {
+                == litchi_ops::capabilities::Subject::OperationWire {
                     verb: "add",
                     element: "shape",
                     context: "non-append-placement",
@@ -1214,7 +1219,7 @@ fn pptx_reports_selection_and_structural_writes() {
             .gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb,
                         element: "slide",
                         context,
@@ -1232,7 +1237,7 @@ fn pptx_reports_selection_and_structural_writes() {
         caps.gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb: "remove",
                         element: "slide",
                         context: "source-owner",
@@ -1261,7 +1266,7 @@ fn pptx_reports_selection_and_structural_writes() {
             .gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb: "remove",
                         element: "slide",
                         context,
@@ -1295,7 +1300,7 @@ fn pptx_reports_selection_and_structural_writes() {
             .gaps()
             .find(|gap| {
                 gap.subject()
-                    == litchi_ops::capabilities::Subject::Operation {
+                    == litchi_ops::capabilities::Subject::OperationWire {
                         verb: "remove",
                         element: "shape",
                         context,
@@ -1828,7 +1833,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         .find(|gap| {
             matches!(
                 gap.subject(),
-                litchi_ops::capabilities::Subject::Property {
+                litchi_ops::capabilities::Subject::PropertyWire {
                     element: "cell",
                     key: "computedValue"
                 }
@@ -1851,9 +1856,16 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             caps.gaps().any(|gap| {
                 matches!(
                     gap.subject(),
-                    litchi_ops::capabilities::Subject::Operation {
+                    litchi_ops::capabilities::Subject::OperationWire {
                         verb: "remove",
                         element: "sheet",
+                        context: actual,
+                    } if actual == context
+                ) || matches!(
+                    gap.subject(),
+                    litchi_ops::capabilities::Subject::Operation {
+                        verb: Verb::Remove,
+                        element: litchi_ops::ElementKind::Sheet,
                         context: actual,
                     } if actual == context
                 )

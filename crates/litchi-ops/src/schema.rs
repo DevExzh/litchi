@@ -597,7 +597,7 @@ impl PropertyGapsJson {
         self.schema
             .gaps()
             .filter_map(move |gap| match gap.subject() {
-                Subject::Property {
+                Subject::PropertyWire {
                     element: owner,
                     key,
                 } if owner == element => Some((key, gap)),
@@ -660,10 +660,10 @@ impl Serialize for FormatGapsJson {
         for gap in self.0.gaps() {
             let subject: Vec<(&'static str, &'static str)> = match gap.subject() {
                 // Reported with the element (`propertyGaps`).
-                Subject::Property { .. } => continue,
+                Subject::PropertyWire { .. } => continue,
                 // An element's own gap is reported with the element (`gap`);
                 // an element the table does not declare stays listed here.
-                Subject::Element(name) => {
+                Subject::ElementWire(name) => {
                     if self
                         .0
                         .element_named(name)
@@ -673,8 +673,22 @@ impl Serialize for FormatGapsJson {
                     }
                     vec![("subject", "element"), ("element", name)]
                 },
+                Subject::Element(kind) => {
+                    vec![("subject", "element"), ("element", kind.as_str())]
+                },
                 Subject::Axis(axis) => vec![("subject", "axis"), ("axis", axis)],
+                Subject::Property { .. } => continue,
                 Subject::Operation {
+                    verb,
+                    element,
+                    context,
+                } => vec![
+                    ("subject", "operation"),
+                    ("verb", verb.as_str()),
+                    ("element", element.as_str()),
+                    ("context", context),
+                ],
+                Subject::OperationWire {
                     verb,
                     element,
                     context,
@@ -684,7 +698,8 @@ impl Serialize for FormatGapsJson {
                     ("element", element),
                     ("context", context),
                 ],
-                Subject::View(mode) => vec![("subject", "view"), ("mode", mode)],
+                Subject::View(mode) => vec![("subject", "view"), ("mode", mode.name())],
+                Subject::ViewWire(mode) => vec![("subject", "view"), ("mode", mode)],
             };
             let mut entry = subject;
             entry.push(("code", gap.code().as_str()));

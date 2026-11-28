@@ -57,7 +57,7 @@ pub(crate) const METADATA_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 4] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "frame",
             context: "an ODI image holds exactly one frame",
@@ -67,7 +67,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "the ODI leaf admits exactly one image frame",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "remove",
             element: "frame",
             context: "an ODI image holds exactly one frame",
@@ -77,7 +77,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "an image package without its frame is not an ODI image",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "frame",
             context: "a position other than the frame's own",
@@ -87,7 +87,7 @@ static OPERATION_GAPS: [GapSpec; 4] = [
         reason: "the frame and the metadata are singletons, so a move or swap names only their own position (an exact no-op)",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "frame",
             context: "the `source` property (the image payload)",

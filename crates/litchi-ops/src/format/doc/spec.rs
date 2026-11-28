@@ -1138,7 +1138,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         // Equation objects are `equation` nodes; the legacy `EQ` field
         // equations are not.
         GapSpec {
-            subject: Subject::Property {
+            subject: Subject::PropertyWire {
                 element: "equation",
                 key: "eqField",
             },
@@ -1158,7 +1158,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         element_gap("revision", "DOC revision nodes and accept/reject"),
         element_gap("watermark", "the DOC header WordArt watermark"),
         GapSpec {
-            subject: Subject::Element("sdt"),
+            subject: Subject::ElementWire("sdt"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: content controls are DOCX-only",
             reason: "Word 97-2003 binary documents have no structured document tags",
@@ -1210,7 +1210,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "a complex field is one field node; its field-character and instruction parts are not separate elements",
         ),
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API",
@@ -1249,7 +1249,7 @@ const fn word_family_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -1258,7 +1258,7 @@ const fn word_family_gap(
 
 const fn element_gap(element: &'static str, follow_up: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up,
         reason: "this native DOC concept is not yet projected into generic paths and queries",

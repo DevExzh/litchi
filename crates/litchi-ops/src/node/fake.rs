@@ -154,7 +154,7 @@ const ITEM_PROPS: &[PropSpec] = &[
 ];
 
 static CHART_GAP: GapSpec = GapSpec {
-    subject: Subject::Element("chart"),
+    subject: Subject::ElementWire("chart"),
     code: Code::UnsupportedCapability,
     follow_up: "not supported yet",
     reason: "the fake leaf has no chart reader",

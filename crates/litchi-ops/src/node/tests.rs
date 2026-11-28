@@ -1325,7 +1325,7 @@ fn spec_checks_reject_bad_tables() {
     assert_eq!(bold.ty.schema_type(), "bool");
 
     let gap = |code, follow_up, reason| GapSpec {
-        subject: Subject::Property {
+        subject: Subject::PropertyWire {
             element: "run",
             key: "color",
         },
@@ -1364,7 +1364,7 @@ fn spec_checks_reject_bad_tables() {
         "the `color` property of `run` is not supported yet"
     );
     let view = GapSpec {
-        subject: Subject::View("html"),
+        subject: Subject::ViewWire("html"),
         code: Code::UnsupportedCapability,
         follow_up: "not supported yet",
         reason: "rendering is out of scope",
@@ -1374,7 +1374,7 @@ fn spec_checks_reject_bad_tables() {
         "the `html` view is not supported yet"
     );
     assert_eq!(
-        format!("{}", Subject::Element("chart")),
+        format!("{}", Subject::ElementWire("chart")),
         "the `chart` element"
     );
 }

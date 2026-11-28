@@ -98,7 +98,7 @@ impl PropSpec {
 /// Registry entries set `set` and `add` where the write
 /// kernel has a typed setter; `capabilities()` reports the flags as they
 /// are.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Access {
     /// `get` and `query` read the key.
     pub(crate) get: bool,
@@ -180,18 +180,27 @@ pub(crate) struct FormatSpec<K: 'static> {
 /// ```
 /// use litchi_ops::capabilities::Subject;
 ///
-/// let subject = Subject::Property { element: "cell", key: "computedValue" };
-/// assert_eq!(subject.to_string(), "the `computedValue` property of `cell`");
+/// let subject = Subject::property_key(ElementKind::Cell, crate::keys::VALUE);
+/// assert_eq!(subject.to_string(), "the `value` property of `cell`");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum Subject {
     /// An element kind (`comment`).
-    Element(&'static str),
+    Element(ElementKind),
+    /// An element name received from a format-specific wire table.
+    ElementWire(&'static str),
     /// A path axis (`/header`).
     Axis(&'static str),
     /// One property key of an element kind.
     Property {
+        /// The element kind.
+        element: ElementKind,
+        /// The property key.
+        key: &'static str,
+    },
+    /// A property name received from a format-specific wire table.
+    PropertyWire {
         /// The element's OfficeCLI type.
         element: &'static str,
         /// The property key.
@@ -205,30 +214,111 @@ pub enum Subject {
     /// allocation-free during capability discovery.
     Operation {
         /// The unified operation (`set`, `add`, `remove`, ...).
-        verb: &'static str,
+        verb: crate::capabilities::Verb,
         /// The element kind whose operation is conditional.
+        element: ElementKind,
+        /// The selection or leaf context that is refused.
+        context: &'static str,
+    },
+    /// A wire operation retained for format-specific specification text.
+    OperationWire {
+        /// The unified operation's wire name.
+        verb: &'static str,
+        /// The element kind's wire name.
         element: &'static str,
         /// The selection or leaf context that is refused.
         context: &'static str,
     },
     /// A `view` mode (`html`).
-    View(&'static str),
+    View(crate::view::Mode),
+    /// A wire view name retained for format-specific specification text.
+    ViewWire(&'static str),
+}
+
+impl Subject {
+    /// A gap subject built from the typed element vocabulary.
+    #[must_use]
+    pub const fn element_kind(kind: ElementKind) -> Self {
+        Self::Element(kind)
+    }
+
+    /// A gap subject built from a typed property key. The key's canonical
+    /// spelling is retained without allocation.
+    #[must_use]
+    pub const fn property_key<V: ?Sized>(
+        element: ElementKind,
+        key: crate::vocab::PropKey<V>,
+    ) -> Self {
+        Self::Property {
+            element,
+            key: key.name(),
+        }
+    }
+
+    /// A gap subject built from the typed operation and element vocabularies.
+    #[must_use]
+    pub const fn operation(
+        verb: crate::capabilities::Verb,
+        element: ElementKind,
+        context: &'static str,
+    ) -> Self {
+        Self::Operation {
+            verb,
+            element,
+            context,
+        }
+    }
+
+    /// A gap subject built from a typed view mode.
+    #[must_use]
+    pub const fn view(mode: crate::view::Mode) -> Self {
+        Self::View(mode)
+    }
+}
+
+impl PartialEq for Subject {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_string() == other.to_string()
+    }
+}
+
+impl Eq for Subject {}
+
+impl std::hash::Hash for Subject {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.to_string().hash(state);
+    }
 }
 
 impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Element(name) => write!(f, "the `{name}` element"),
+            Self::Element(kind) => write!(f, "the `{}` element", kind.as_str()),
+            Self::ElementWire(name) => write!(f, "the `{name}` element"),
             Self::Axis(axis) => write!(f, "the `{axis}` axis"),
             Self::Property { element, key } => {
+                write!(f, "the `{key}` property of `{}`", element.as_str())
+            },
+            Self::PropertyWire { element, key } => {
                 write!(f, "the `{key}` property of `{element}`")
             },
             Self::Operation {
                 verb,
                 element,
                 context,
+            } => write!(
+                f,
+                "the `{}` operation on `{}` in `{context}`",
+                verb.as_str(),
+                element.as_str()
+            ),
+            Self::OperationWire {
+                verb,
+                element,
+                context,
             } => write!(f, "the `{verb}` operation on `{element}` in `{context}`"),
-            Self::View(mode) => write!(f, "the `{mode}` view"),
+            Self::View(mode) => write!(f, "the `{}` view", mode.name()),
+            Self::ViewWire(mode) => write!(f, "the `{mode}` view"),
         }
     }
 }
@@ -363,9 +453,14 @@ pub(crate) const fn gaps_valid(gaps: &[GapSpec]) -> bool {
 /// Whether one gap carries a gap code and a follow-up.
 pub(crate) const fn gap_valid(gap: &GapSpec) -> bool {
     let subject_valid = match gap.subject {
-        Subject::Element(name) | Subject::Axis(name) | Subject::View(name) => !name.is_empty(),
-        Subject::Property { element, key } => !element.is_empty() && !key.is_empty(),
-        Subject::Operation {
+        Subject::Element(_) | Subject::View(_) => true,
+        Subject::ElementWire(name) | Subject::Axis(name) | Subject::ViewWire(name) => {
+            !name.is_empty()
+        },
+        Subject::Property { key, .. } => !key.is_empty(),
+        Subject::PropertyWire { element, key } => !element.is_empty() && !key.is_empty(),
+        Subject::Operation { .. } => true,
+        Subject::OperationWire {
             verb,
             element,
             context,
@@ -373,7 +468,10 @@ pub(crate) const fn gap_valid(gap: &GapSpec) -> bool {
     };
     let code_valid = match gap.code {
         Code::UnsupportedPath | Code::UnsupportedCapability => true,
-        Code::DocumentProtected => matches!(gap.subject, Subject::Operation { .. }),
+        Code::DocumentProtected => matches!(
+            gap.subject,
+            Subject::Operation { .. } | Subject::OperationWire { .. }
+        ),
         _ => false,
     };
     subject_valid && code_valid && !gap.follow_up.is_empty() && !gap.reason.is_empty()

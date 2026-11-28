@@ -3,7 +3,7 @@
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "odt"))]
 use super::Action;
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
-use super::{NewPart, PartType};
+use super::{NewPart, PartSelector, PartType};
 use crate::Code;
 use litchi_core::FileFormat;
 
@@ -11,18 +11,26 @@ use litchi_core::FileFormat;
 #[test]
 fn docx_parts_and_aliases() {
     let file = crate::create(FileFormat::Docx).unwrap();
+    let selector = PartSelector::parse("/document").unwrap();
+    assert_eq!(file.raw(&selector).unwrap().name(), "/word/document.xml");
     let parts = file.parts().unwrap();
     assert!(parts.iter().any(|part| part.name() == "/word/document.xml"));
     assert!(parts.windows(2).all(|pair| pair[0].name() < pair[1].name()));
-    let document = file.raw("/document").unwrap();
+    let document = file.raw_wire("/document").unwrap();
     assert_eq!(document.name(), "/word/document.xml");
     assert!(document.content_type().contains("document.main+xml"));
     assert!(document.is_xml());
-    assert_eq!(file.raw("/word/document.xml").unwrap(), document);
-    assert_eq!(file.raw("/styles").unwrap().name(), "/word/styles.xml");
-    assert_eq!(file.raw("/nothing").unwrap_err().code(), Code::PathNotFound);
-    assert_eq!(file.raw("document").unwrap_err().code(), Code::InvalidPath);
-    assert_eq!(file.raw("/").unwrap_err().code(), Code::InvalidPath);
+    assert_eq!(file.raw_wire("/word/document.xml").unwrap(), document);
+    assert_eq!(file.raw_wire("/styles").unwrap().name(), "/word/styles.xml");
+    assert_eq!(
+        file.raw_wire("/nothing").unwrap_err().code(),
+        Code::PathNotFound
+    );
+    assert_eq!(
+        file.raw_wire("document").unwrap_err().code(),
+        Code::InvalidPath
+    );
+    assert_eq!(file.raw_wire("/").unwrap_err().code(), Code::InvalidPath);
 }
 
 #[cfg(feature = "docx")]
@@ -41,7 +49,7 @@ fn docx_raw_set_actions() {
     assert_eq!(edited.file.text().unwrap().trim_end(), "Hello");
     // The original handle is unchanged.
     assert_eq!(file.text().unwrap().trim(), "");
-    let xml = edited.file.raw("/document").unwrap();
+    let xml = edited.file.raw_wire("/document").unwrap();
     assert!(
         xml.text()
             .unwrap()
@@ -85,7 +93,7 @@ fn docx_raw_set_actions() {
         )
         .unwrap();
     assert_eq!(centered.matched, 1);
-    let xml = centered.file.raw("/document").unwrap();
+    let xml = centered.file.raw_wire("/document").unwrap();
     assert!(xml.text().unwrap().contains("<w:jc w:val=\"right\"/>"));
     // Setting the same value again is an exact no-op on the same handle.
     let same = centered
@@ -152,23 +160,24 @@ fn docx_raw_set_refusals() {
 #[test]
 fn docx_add_part() {
     let file = crate::create(FileFormat::Docx).unwrap();
+    let parent = PartSelector::parse("/document").unwrap();
     let added = file
-        .add_part("/document", NewPart::of_type(PartType::Header))
+        .add_part(&parent, NewPart::of_type(PartType::Header))
         .unwrap();
     assert_eq!(added.part, "/word/header1.xml");
-    let header = added.file.raw("/header[1]").unwrap();
+    let header = added.file.raw_wire("/header[1]").unwrap();
     assert_eq!(header.name(), "/word/header1.xml");
     assert!(header.content_type().ends_with("header+xml"));
     let again = added
         .file
-        .add_part("/document", NewPart::of_type(PartType::Header))
+        .add_part_wire("/document", NewPart::of_type(PartType::Header))
         .unwrap();
     assert_eq!(again.part, "/word/header2.xml");
     assert_ne!(again.relationship_id, added.relationship_id);
     assert!(again.file.validate().unwrap().is_valid());
 
     let custom = file
-        .add_part(
+        .add_part_wire(
             "/",
             NewPart::new(
                 "application/xml",
@@ -179,17 +188,21 @@ fn docx_add_part() {
         )
         .unwrap();
     assert_eq!(
-        custom.file.raw("/customXml/item9.xml").unwrap().bytes(),
+        custom
+            .file
+            .raw_wire("/customXml/item9.xml")
+            .unwrap()
+            .bytes(),
         b"<root/>"
     );
-    let taken = custom.file.add_part(
+    let taken = custom.file.add_part_wire(
         "/",
         NewPart::new("application/xml", "urn:x", "<root/>").named("/customXml/item9.xml"),
     );
     assert_eq!(taken.unwrap_err().code(), Code::FileExists);
-    let unnamed = file.add_part("/", NewPart::new("application/xml", "urn:x", "<root/>"));
+    let unnamed = file.add_part_wire("/", NewPart::new("application/xml", "urn:x", "<root/>"));
     assert_eq!(unnamed.unwrap_err().code(), Code::MissingArgument);
-    let broken = file.add_part(
+    let broken = file.add_part_wire(
         "/",
         NewPart::new("application/xml", "urn:x", "<root>").named("/customXml/item8.xml"),
     );
@@ -204,15 +217,18 @@ fn docx_add_part() {
 #[test]
 fn xlsx_sheet_aliases() {
     let file = crate::create(FileFormat::Xlsx).unwrap();
-    let sheet = file.raw("/Sheet1").unwrap();
+    let sheet = file.raw_wire("/Sheet1").unwrap();
     assert!(sheet.content_type().ends_with("worksheet+xml"));
-    assert_eq!(file.raw("/sheet1").unwrap().name(), sheet.name());
-    assert_eq!(file.raw("/sheet[1]").unwrap().name(), sheet.name());
-    assert_eq!(file.raw("/workbook").unwrap().name(), "/xl/workbook.xml");
+    assert_eq!(file.raw_wire("/sheet1").unwrap().name(), sheet.name());
+    assert_eq!(file.raw_wire("/sheet[1]").unwrap().name(), sheet.name());
+    assert_eq!(
+        file.raw_wire("/workbook").unwrap().name(),
+        "/xl/workbook.xml"
+    );
     // A sheet without a drawing has nowhere to relate a chart from.
-    let chart = file.add_part("/Sheet1", NewPart::of_type(PartType::Chart));
+    let chart = file.add_part_wire("/Sheet1", NewPart::of_type(PartType::Chart));
     assert_eq!(chart.unwrap_err().code(), Code::UnsupportedCapability);
-    let header = file.add_part("/Sheet1", NewPart::of_type(PartType::Header));
+    let header = file.add_part_wire("/Sheet1", NewPart::of_type(PartType::Header));
     assert_eq!(header.unwrap_err().code(), Code::UnsupportedType);
     let edited = file
         .raw_set("/Sheet1", "//x:sheetData", Action::Append, Some(r#"<x:row r="1"><x:c r="A1" t="inlineStr"><x:is><x:t>raw</x:t></x:is></x:c></x:row>"#))
@@ -236,11 +252,11 @@ fn xlsx_sheet_aliases() {
 fn pptx_slide_aliases_and_append() {
     let file = crate::create(FileFormat::Pptx).unwrap();
     let file = file.set_command_free_slide().unwrap();
-    let slide = file.raw("/slide[1]").unwrap();
+    let slide = file.raw_wire("/slide[1]").unwrap();
     assert!(slide.content_type().ends_with("slide+xml"));
-    assert!(file.raw("/slideMaster[1]").is_ok());
-    assert!(file.raw("/slideLayout[1]").is_ok());
-    assert!(file.raw("/presentation").is_ok());
+    assert!(file.raw_wire("/slideMaster[1]").is_ok());
+    assert!(file.raw_wire("/slideLayout[1]").is_ok());
+    assert!(file.raw_wire("/presentation").is_ok());
     let shapes = |file: &crate::File| file.get("/slide[1]").unwrap().children().count();
     let before = shapes(&file);
     let edited = file
@@ -256,11 +272,11 @@ fn pptx_slide_aliases_and_append() {
     assert!(edited.file.validate().unwrap().is_valid());
     let chart = edited
         .file
-        .add_part("/slide[1]", NewPart::of_type(PartType::Chart))
+        .add_part_wire("/slide[1]", NewPart::of_type(PartType::Chart))
         .unwrap();
     assert_eq!(chart.part, "/ppt/charts/chart1.xml");
     assert_eq!(
-        chart.file.raw("/slide[1]/chart[1]").unwrap().name(),
+        chart.file.raw_wire("/slide[1]/chart[1]").unwrap().name(),
         chart.part
     );
 }
@@ -282,10 +298,10 @@ impl crate::File {
 #[test]
 fn odf_raw_reads_and_refused_writes() {
     let file = crate::create(FileFormat::Odt).unwrap();
-    let content = file.raw("/content").unwrap();
+    let content = file.raw_wire("/content").unwrap();
     assert_eq!(content.name(), "/content.xml");
     assert_eq!(content.content_type(), "text/xml");
-    assert!(file.raw("/META-INF/manifest.xml").is_ok());
+    assert!(file.raw_wire("/META-INF/manifest.xml").is_ok());
     assert!(
         file.parts()
             .unwrap()
@@ -304,7 +320,7 @@ fn odf_raw_reads_and_refused_writes() {
 #[test]
 fn rtf_has_no_parts_but_validates() {
     let file = crate::create(FileFormat::Rtf).unwrap();
-    let refused = file.raw("/document").unwrap_err();
+    let refused = file.raw_wire("/document").unwrap_err();
     assert_eq!(refused.code(), Code::UnsupportedCapability);
     assert_eq!(refused.format(), Some(FileFormat::Rtf));
     assert!(file.validate().unwrap().is_valid());

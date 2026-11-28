@@ -477,7 +477,7 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         .filter(|gap| {
             matches!(
                 gap.subject(),
-                crate::node::spec::Subject::Operation {
+                crate::node::spec::Subject::OperationWire {
                     verb: "create",
                     element: "workbook",
                     ..
@@ -499,7 +499,7 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         assert!(
             capabilities.gaps().any(|gap| {
                 gap.subject()
-                    == crate::node::spec::Subject::Operation {
+                    == crate::node::spec::Subject::OperationWire {
                         verb,
                         element,
                         context,
@@ -559,7 +559,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
 
     let add_gap = capabilities.gaps().find(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "add",
                 element: "paragraph",
                 context: "native-source-closure",
@@ -568,7 +568,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(add_gap.is_some(), "missing RTF paragraph add closure gap");
     let swap_gap = capabilities.gaps().find(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "swap",
                 element: "body",
                 context: "native-source-closure",
@@ -577,7 +577,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     assert!(swap_gap.is_some(), "missing RTF paragraph swap closure gap");
     assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "swap",
                 element: "body",
                 context: "paragraph-text-only",
@@ -585,7 +585,7 @@ fn rtf_advertises_native_paragraph_structural_writes_and_keeps_closure_gaps() {
     }));
     assert!(!capabilities.gaps().any(|gap| {
         gap.subject()
-            == crate::node::spec::Subject::Operation {
+            == crate::node::spec::Subject::OperationWire {
                 verb: "add",
                 element: "body",
                 context: "paragraph-text-only",
@@ -753,7 +753,7 @@ fn doc_enumerates_its_unprojected_element_gaps() {
         assert!(
             capabilities
                 .gaps()
-                .any(|gap| gap.subject() == crate::node::spec::Subject::Element(element)),
+                .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire(element)),
             "missing DOC element gap {element}"
         );
     }

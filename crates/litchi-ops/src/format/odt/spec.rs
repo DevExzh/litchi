@@ -1107,7 +1107,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         read_gap("chart"),
         read_gap("ole"),
         GapSpec {
-            subject: Subject::Element("revision"),
+            subject: Subject::ElementWire("revision"),
             code: crate::Code::UnsupportedCapability,
             follow_up: "follow-up: ODT tracked changes as revision nodes",
             reason: "the ODT body index skips text:tracked-changes",
@@ -1115,20 +1115,20 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         read_gap("break"),
         read_gap("group"),
         GapSpec {
-            subject: Subject::Element("formfield"),
+            subject: Subject::ElementWire("formfield"),
             code: crate::Code::UnsupportedCapability,
             follow_up: "follow-up: ODT form controls as formfield nodes and their writes",
             reason: "the ODT body index skips office:forms and its controls",
         },
         read_gap("settings"),
         GapSpec {
-            subject: Subject::Element("sdt"),
+            subject: Subject::ElementWire("sdt"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: content controls are DOCX-only",
             reason: "OpenDocument text has no structured document tags",
         },
         GapSpec {
-            subject: Subject::Element("watermark"),
+            subject: Subject::ElementWire("watermark"),
             code: crate::Code::UnsupportedCapability,
             follow_up: "follow-up: the ODT header text-art watermark",
             reason: "a watermark is a header drawing shape the region reads do not project",
@@ -1136,49 +1136,49 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         // OfficeCLI Word elements the navigator refuses as `ABSENT`: typed
         // gaps, so `capabilities()` lists them.
         GapSpec {
-            subject: Subject::Element("bookmarkEnd"),
+            subject: Subject::ElementWire("bookmarkEnd"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: not an OpenDocument text element",
             reason: "a bookmark is one node over its start and end (text:bookmark-start, text:bookmark-end); a standalone end marker is not an element",
         },
         GapSpec {
-            subject: Subject::Element("permStart"),
+            subject: Subject::ElementWire("permStart"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: not an OpenDocument text element",
             reason: "OpenDocument text has no editing-permission ranges",
         },
         GapSpec {
-            subject: Subject::Element("ptab"),
+            subject: Subject::ElementWire("ptab"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: not an OpenDocument text element",
             reason: "OpenDocument text has no positional tabs",
         },
         GapSpec {
-            subject: Subject::Element("fieldChar"),
+            subject: Subject::ElementWire("fieldChar"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: not an OpenDocument text element",
             reason: "an OpenDocument field is one element; there are no field-character runs",
         },
         GapSpec {
-            subject: Subject::Element("instrText"),
+            subject: Subject::ElementWire("instrText"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: not an OpenDocument text element",
             reason: "an OpenDocument field is one element; there are no field-instruction runs",
         },
         GapSpec {
-            subject: Subject::Element("series"),
+            subject: Subject::ElementWire("series"),
             code: crate::Code::UnsupportedPath,
             follow_up: "ODT body index, with the chart gap",
             reason: "chart series are not nodes: embedded charts are a gap of the ODT body index",
         },
         GapSpec {
-            subject: Subject::Element("axis"),
+            subject: Subject::ElementWire("axis"),
             code: crate::Code::UnsupportedPath,
             follow_up: "ODT body index, with the chart gap",
             reason: "chart axes are not nodes: embedded charts are a gap of the ODT body index",
         },
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: crate::Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API",
@@ -1198,7 +1198,7 @@ const _: () = {
 
 const fn read_gap(element: &'static str) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: crate::Code::UnsupportedCapability,
         follow_up: "ODT body index",
         reason: "the ODT body index does not model this element yet",
@@ -1291,7 +1291,7 @@ const fn operation_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb,
             element,
             context,

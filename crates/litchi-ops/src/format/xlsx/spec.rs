@@ -1264,7 +1264,7 @@ const fn with_props(
 
 const fn is_range_merge_gap(gap: &GapSpec) -> bool {
     match gap.subject {
-        Subject::Property { element, key } => {
+        Subject::PropertyWire { element, key } => {
             // Cell hyperlinks and the sheet auto-filter are write-only
             // setters; their read gaps stay.
             same_name(element, "range") && same_name(key, "merge")
@@ -1294,13 +1294,13 @@ const XLSX_GAP_COUNT: usize =
 /// OfficeCLI's heuristic table node and SmartArt.
 const XLSX_ELEMENT_GAPS: [GapSpec; 2] = [
     GapSpec {
-        subject: Subject::Element("detectedtable"),
+        subject: Subject::ElementWire("detectedtable"),
         code: crate::error::Code::UnsupportedCapability,
         follow_up: "header-row table detection in queries",
         reason: "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
     },
     GapSpec {
-        subject: Subject::Element("smartart"),
+        subject: Subject::ElementWire("smartart"),
         code: crate::error::Code::UnsupportedCapability,
         follow_up: "a worksheet-drawing diagram model in litchi-xlsx",
         reason: "litchi-xlsx reads and writes pictures, shapes and charts in worksheet drawings but has no diagram model; a SmartArt frame is kept as it is and is not a node",
@@ -1321,7 +1321,7 @@ const fn xlsx_gaps() -> [GapSpec; XLSX_GAP_COUNT] {
         source_index += 1;
     }
     result[result_index] = GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "get",
             element: "cell",
             context: "gradient-fill-projection",
@@ -1539,7 +1539,7 @@ mod tests {
 
         assert!(!SPEC.gaps.iter().any(|gap| matches!(
             gap.subject,
-            crate::node::spec::Subject::Property {
+            crate::node::spec::Subject::PropertyWire {
                 element: "range",
                 key: "merge"
             }

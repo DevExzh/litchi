@@ -1128,7 +1128,7 @@ impl File {
     ///     UnsupportedError: (a ValueError) As ``parts``
     fn raw<'py>(&self, py: Python<'py>, part: PyBackedStr) -> PyResult<Bound<'py, PyBytes>> {
         let file = self.handle()?;
-        let part = py.detach(|| file.raw(&part).map_err(|error| Failure::read(&error)))?;
+        let part = py.detach(|| file.raw_wire(&part).map_err(|error| Failure::read(&error)))?;
         Ok(PyBytes::new(py, part.bytes()))
     }
 
@@ -1160,7 +1160,7 @@ impl File {
         let file = self.handle()?;
         let part = crate::raw::new_part(r#type.as_deref(), content_type, relationship, data, name)?;
         let added = py.detach(|| {
-            file.add_part(&parent, part)
+            file.add_part_wire(&parent, part)
                 .map_err(|error| Failure::read(&error))
         })?;
         let value = PyDict::new(py);

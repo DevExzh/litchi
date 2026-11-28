@@ -71,7 +71,7 @@ const LEGEND_PROPS: &[PropSpec] = &[addable("position", ValueType::Text)];
 
 static OPERATION_GAPS: [GapSpec; 5] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "chart",
             context: "a chart outside the leaf's lossless typed definition surface",
@@ -81,7 +81,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "title, type, size, series and axis writes replace the chart through its typed definition; a producer chart the leaf cannot project losslessly is refused rather than rewritten",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "series",
             context: "data points, data labels, regressions and series styles",
@@ -91,7 +91,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "the unified registry writes a series' ranges, label, class and axis; its data points, labels, regression curves and styles stay as authored",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "series",
             context: "a chart outside the leaf's lossless typed definition surface",
@@ -101,7 +101,7 @@ static OPERATION_GAPS: [GapSpec; 5] = [
         reason: "series and axes reorder, and the legend is added or removed, through the chart's typed definition; a producer chart the leaf cannot project losslessly is refused rather than rewritten",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "move",
             element: "legend",
             context: "the chart's single legend",

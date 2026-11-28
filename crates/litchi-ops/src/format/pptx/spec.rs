@@ -967,7 +967,7 @@ const fn element_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Element(element),
+        subject: Subject::ElementWire(element),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -996,7 +996,7 @@ const fn property_gap(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::Property { element, key },
+        subject: Subject::PropertyWire { element, key },
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -1549,7 +1549,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     gaps: &[
         // OfficeCLI's Mermaid `diagram`.
         GapSpec {
-            subject: Subject::Element("diagram"),
+            subject: Subject::ElementWire("diagram"),
             code: Code::UnsupportedPath,
             follow_up: "none: out of scope",
             reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element",

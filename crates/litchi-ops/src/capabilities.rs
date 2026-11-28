@@ -1475,8 +1475,8 @@ static PDF_GAP: GapSpec = view_gap_spec(
 static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "template",
         },
         code: Code::UnsupportedCapability,
@@ -1485,8 +1485,8 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "strict-conformance",
         },
         code: Code::UnsupportedCapability,
@@ -1495,8 +1495,8 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "unrepresentable-initial-metadata",
         },
         code: Code::UnsupportedCapability,
@@ -1510,8 +1510,8 @@ static DOC_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "template",
         },
         code: Code::UnsupportedCapability,
@@ -1520,8 +1520,8 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "strict-conformance",
         },
         code: Code::UnsupportedCapability,
@@ -1530,8 +1530,8 @@ static RTF_CREATION_OPTION_GAPS: [GapSpec; 3] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "initial-metadata",
         },
         code: Code::UnsupportedCapability,
@@ -1571,8 +1571,8 @@ const fn ppt_creation_gap(
 ) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "presentation",
+            verb: Verb::Create,
+            element: ElementKind::Presentation,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -1599,8 +1599,8 @@ const _: () = {
 static DOC_WRITE_GAPS: [GapSpec; 6] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "get",
-            element: "metadata",
+            verb: Verb::Get,
+            element: ElementKind::Metadata,
             context: "path-read",
         },
         code: Code::UnsupportedCapability,
@@ -1609,8 +1609,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "body",
+            verb: Verb::Add,
+            element: ElementKind::Body,
             context: "structural-edit",
         },
         code: Code::UnsupportedCapability,
@@ -1619,8 +1619,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "body",
+            verb: Verb::Remove,
+            element: ElementKind::Body,
             context: "structural-edit",
         },
         code: Code::UnsupportedCapability,
@@ -1629,8 +1629,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "body",
+            verb: Verb::Move,
+            element: ElementKind::Body,
             context: "structural-edit",
         },
         code: Code::UnsupportedCapability,
@@ -1639,8 +1639,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "body",
+            verb: Verb::Swap,
+            element: ElementKind::Body,
             context: "structural-edit",
         },
         code: Code::UnsupportedCapability,
@@ -1649,8 +1649,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "batch",
-            element: "body",
+            verb: Verb::Batch,
+            element: ElementKind::Body,
             context: "non-text-command",
         },
         code: Code::UnsupportedCapability,
@@ -1667,8 +1667,8 @@ static DOC_WRITE_GAPS: [GapSpec; 6] = [
 static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "strict-conformance",
         },
         code: Code::UnsupportedCapability,
@@ -1677,8 +1677,8 @@ static DOCX_CREATION_OPTION_GAPS: [GapSpec; 2] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "document",
+            verb: Verb::Create,
+            element: ElementKind::Document,
             context: "noncore-initial-metadata",
         },
         code: Code::UnsupportedCapability,
@@ -1755,8 +1755,8 @@ static XLSB_CREATION_OPTION_GAPS: [GapSpec; 3] = [
 static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "get",
-            element: "metadata",
+            verb: Verb::Get,
+            element: ElementKind::Metadata,
             context: "path-read",
         },
         code: Code::UnsupportedCapability,
@@ -1765,8 +1765,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "workbook",
+            verb: Verb::Add,
+            element: ElementKind::Workbook,
             context: "non-sheet-elements",
         },
         code: Code::UnsupportedElement,
@@ -1775,8 +1775,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "sheet",
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
             context: "order-opaque-dependencies",
         },
         code: Code::UnsupportedCapability,
@@ -1785,8 +1785,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "sheet",
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
             context: "vba-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1795,8 +1795,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "sheet",
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
             context: "calculation-chain-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1805,8 +1805,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "sheet",
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
             context: "noncontiguous-3d-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1815,8 +1815,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "workbook",
+            verb: Verb::Remove,
+            element: ElementKind::Workbook,
             context: "non-sheet-elements",
         },
         code: Code::UnsupportedElement,
@@ -1825,8 +1825,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "sheet",
+            verb: Verb::Remove,
+            element: ElementKind::Sheet,
             context: "order-opaque-dependencies",
         },
         code: Code::UnsupportedCapability,
@@ -1835,8 +1835,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "sheet",
+            verb: Verb::Remove,
+            element: ElementKind::Sheet,
             context: "removed-scoped-names",
         },
         code: Code::UnsupportedCapability,
@@ -1845,8 +1845,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "sheet",
+            verb: Verb::Remove,
+            element: ElementKind::Sheet,
             context: "textual-references",
         },
         code: Code::UnsupportedCapability,
@@ -1855,8 +1855,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "cell",
+            verb: Verb::Remove,
+            element: ElementKind::Cell,
             context: "formula-groups",
         },
         code: Code::UnsupportedCapability,
@@ -1865,8 +1865,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "cell",
+            verb: Verb::Remove,
+            element: ElementKind::Cell,
             context: "calculation-chain",
         },
         code: Code::UnsupportedCapability,
@@ -1875,8 +1875,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "cell",
+            verb: Verb::Remove,
+            element: ElementKind::Cell,
             context: "unmodeled-cell-records",
         },
         code: Code::UnsupportedCapability,
@@ -1885,8 +1885,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "sheet",
+            verb: Verb::Set,
+            element: ElementKind::Sheet,
             context: "unbound-tab-visibility",
         },
         code: Code::UnsupportedCapability,
@@ -1895,8 +1895,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "sheet",
+            verb: Verb::Set,
+            element: ElementKind::Sheet,
             context: "unmodeled-tab-views",
         },
         code: Code::UnsupportedCapability,
@@ -1905,8 +1905,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "sheet",
+            verb: Verb::Set,
+            element: ElementKind::Sheet,
             context: "sheet-name-markup-compatibility",
         },
         code: Code::UnsupportedCapability,
@@ -1915,8 +1915,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "sheet",
+            verb: Verb::Set,
+            element: ElementKind::Sheet,
             context: "sheet-name-unmodeled-reference",
         },
         code: Code::UnsupportedCapability,
@@ -1925,8 +1925,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "sheet",
+            verb: Verb::Move,
+            element: ElementKind::Sheet,
             context: "order-opaque-dependencies",
         },
         code: Code::UnsupportedCapability,
@@ -1935,8 +1935,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "sheet",
+            verb: Verb::Swap,
+            element: ElementKind::Sheet,
             context: "order-opaque-dependencies",
         },
         code: Code::UnsupportedCapability,
@@ -1945,8 +1945,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "sheet",
+            verb: Verb::Move,
+            element: ElementKind::Sheet,
             context: "vba-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1955,8 +1955,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "sheet",
+            verb: Verb::Swap,
+            element: ElementKind::Sheet,
             context: "vba-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1965,8 +1965,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "sheet",
+            verb: Verb::Move,
+            element: ElementKind::Sheet,
             context: "calculation-chain-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1975,8 +1975,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "sheet",
+            verb: Verb::Swap,
+            element: ElementKind::Sheet,
             context: "calculation-chain-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1985,8 +1985,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "sheet",
+            verb: Verb::Move,
+            element: ElementKind::Sheet,
             context: "noncontiguous-3d-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -1995,8 +1995,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "sheet",
+            verb: Verb::Swap,
+            element: ElementKind::Sheet,
             context: "noncontiguous-3d-dependency",
         },
         code: Code::UnsupportedCapability,
@@ -2008,8 +2008,8 @@ static XLSB_WRITE_GAPS: [GapSpec; 25] = [
 #[cfg(feature = "xlsx")]
 static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
     subject: Subject::Operation {
-        verb: "save",
-        element: "workbook",
+        verb: Verb::Save,
+        element: ElementKind::Workbook,
         context: "execution-context-budgeting",
     },
     code: Code::UnsupportedCapability,
@@ -2019,13 +2019,13 @@ static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
 
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
 static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 4] = [
-    encrypted_xlsx_edit_gap("set"),
-    encrypted_xlsx_edit_gap("edit"),
-    encrypted_xlsx_edit_gap("batch"),
+    encrypted_xlsx_edit_gap(Verb::Set),
+    encrypted_xlsx_edit_gap(Verb::Edit),
+    encrypted_xlsx_edit_gap(Verb::Batch),
     GapSpec {
         subject: Subject::Operation {
-            verb: "save",
-            element: "workbook",
+            verb: Verb::Save,
+            element: ElementKind::Workbook,
             context: "encrypted-without-reencrypt",
         },
         code: Code::DocumentProtected,
@@ -2035,11 +2035,11 @@ static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 4] = [
 ];
 
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
-const fn encrypted_xlsx_edit_gap(verb: &'static str) -> GapSpec {
+const fn encrypted_xlsx_edit_gap(verb: Verb) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
             verb,
-            element: "workbook",
+            element: ElementKind::Workbook,
             context: "unlocked-encrypted-owner",
         },
         code: Code::DocumentProtected,
@@ -2056,8 +2056,8 @@ const fn xlsx_creation_gap(
 ) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "workbook",
+            verb: Verb::Create,
+            element: ElementKind::Workbook,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -2074,8 +2074,8 @@ const fn xls_creation_gap(
 ) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "workbook",
+            verb: Verb::Create,
+            element: ElementKind::Workbook,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -2092,8 +2092,8 @@ const fn xlsb_creation_gap(
 ) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "workbook",
+            verb: Verb::Create,
+            element: ElementKind::Workbook,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -2106,8 +2106,8 @@ const fn xlsb_creation_gap(
 static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "get",
-            element: "metadata",
+            verb: Verb::Get,
+            element: ElementKind::Metadata,
             context: "path-read",
         },
         code: Code::UnsupportedCapability,
@@ -2116,8 +2116,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "range",
+            verb: Verb::Set,
+            element: ElementKind::Range,
             context: "merge-native-preservation-guards",
         },
         code: Code::UnsupportedCapability,
@@ -2126,8 +2126,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "column",
+            verb: Verb::Set,
+            element: ElementKind::Column,
             context: "unit-qualified-width-input",
         },
         code: Code::UnsupportedCapability,
@@ -2136,8 +2136,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "workbook",
+            verb: Verb::Set,
+            element: ElementKind::Workbook,
             context: "row-column-table-targets",
         },
         code: Code::UnsupportedCapability,
@@ -2146,8 +2146,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "batch",
-            element: "workbook",
+            verb: Verb::Batch,
+            element: ElementKind::Workbook,
             context: "structural-and-coalesced-commands",
         },
         code: Code::UnsupportedCapability,
@@ -2156,8 +2156,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "officecli-input-conventions",
         },
         code: Code::UnsupportedCapability,
@@ -2166,8 +2166,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "number-format-input-repair",
         },
         code: Code::UnsupportedCapability,
@@ -2176,8 +2176,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "fill-replacement-opaque-content",
         },
         code: Code::UnsupportedCapability,
@@ -2186,8 +2186,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "border-color-without-line",
         },
         code: Code::UnsupportedCapability,
@@ -2196,8 +2196,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "border-opaque-content",
         },
         code: Code::UnsupportedCapability,
@@ -2206,8 +2206,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "get",
-            element: "cell",
+            verb: Verb::Get,
+            element: ElementKind::Cell,
             context: "border-color-projection",
         },
         code: Code::UnsupportedCapability,
@@ -2216,8 +2216,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "border-native-only-edges",
         },
         code: Code::UnsupportedCapability,
@@ -2226,8 +2226,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "style-resource-compaction",
         },
         code: Code::UnsupportedCapability,
@@ -2236,8 +2236,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "cell",
+            verb: Verb::Set,
+            element: ElementKind::Cell,
             context: "font-authoring-profile",
         },
         code: Code::UnsupportedCapability,
@@ -2246,8 +2246,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "sheet",
+            verb: Verb::Remove,
+            element: ElementKind::Sheet,
             context: "non-worksheet-tabs",
         },
         code: Code::UnsupportedCapability,
@@ -2256,8 +2256,8 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "sheet",
+            verb: Verb::Add,
+            element: ElementKind::Sheet,
             context: "officecli-sheet-input-conventions",
         },
         code: Code::UnsupportedCapability,
@@ -2299,8 +2299,8 @@ static DOCX_BATCH_GAPS: [GapSpec; 6] = [
 const fn batch_gap(context: &'static str, reason: &'static str) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "batch",
-            element: "document",
+            verb: Verb::Batch,
+            element: ElementKind::Document,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -2314,17 +2314,17 @@ const fn batch_gap(context: &'static str, reason: &'static str) -> GapSpec {
 /// builds that expose encryption.
 #[cfg(all(feature = "docx", feature = "encryption"))]
 static DOCX_SECURITY_OPTION_GAPS: [GapSpec; 8] = [
-    encrypted_docx_edit_gap("set"),
-    encrypted_docx_edit_gap("add"),
-    encrypted_docx_edit_gap("remove"),
-    encrypted_docx_edit_gap("move"),
-    encrypted_docx_edit_gap("swap"),
-    encrypted_docx_edit_gap("edit"),
-    encrypted_docx_edit_gap("batch"),
+    encrypted_docx_edit_gap(Verb::Set),
+    encrypted_docx_edit_gap(Verb::Add),
+    encrypted_docx_edit_gap(Verb::Remove),
+    encrypted_docx_edit_gap(Verb::Move),
+    encrypted_docx_edit_gap(Verb::Swap),
+    encrypted_docx_edit_gap(Verb::Edit),
+    encrypted_docx_edit_gap(Verb::Batch),
     GapSpec {
         subject: Subject::Operation {
-            verb: "save",
-            element: "document",
+            verb: Verb::Save,
+            element: ElementKind::Document,
             context: "encrypted-without-reencrypt",
         },
         code: Code::DocumentProtected,
@@ -2334,11 +2334,11 @@ static DOCX_SECURITY_OPTION_GAPS: [GapSpec; 8] = [
 ];
 
 #[cfg(all(feature = "docx", feature = "encryption"))]
-const fn encrypted_docx_edit_gap(verb: &'static str) -> GapSpec {
+const fn encrypted_docx_edit_gap(verb: Verb) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
             verb,
-            element: "document",
+            element: ElementKind::Document,
             context: "unlocked-encrypted-owner",
         },
         code: Code::UnsupportedCapability,
@@ -2395,7 +2395,7 @@ const fn view_gap_spec(
     reason: &'static str,
 ) -> GapSpec {
     GapSpec {
-        subject: Subject::View(mode),
+        subject: Subject::ViewWire(mode),
         code: Code::UnsupportedCapability,
         follow_up,
         reason,
@@ -2537,7 +2537,7 @@ macro_rules! check_capabilities {
                 }
                 if let Some(gap) = element.gap {
                     match gap.subject {
-                        $crate::node::spec::Subject::Element(name) => {
+                        $crate::node::spec::Subject::ElementWire(name) => {
                             assert!(
                                 same(name, element.name()),
                                 "an element gap names another element"
@@ -2550,7 +2550,8 @@ macro_rules! check_capabilities {
             }
             let mut g = 0;
             while g < spec.gaps.len() {
-                if let $crate::node::spec::Subject::Property { element, key } = spec.gaps[g].subject
+                if let $crate::node::spec::Subject::PropertyWire { element, key } =
+                    spec.gaps[g].subject
                 {
                     let mut found = false;
                     let mut e = 0;
@@ -3414,8 +3415,8 @@ fn format_gap(adapter: Adapter, index: usize) -> Option<&'static GapSpec> {
 const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec {
     GapSpec {
         subject: Subject::Operation {
-            verb: "create",
-            element: "presentation",
+            verb: Verb::Create,
+            element: ElementKind::Presentation,
             context,
         },
         code: Code::UnsupportedCapability,
@@ -3428,8 +3429,8 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     GapSpec {
         subject: Subject::Operation {
-            verb: "get",
-            element: "metadata",
+            verb: Verb::Get,
+            element: ElementKind::Metadata,
             context: "path-read",
         },
         code: Code::UnsupportedCapability,
@@ -3447,8 +3448,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     ),
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "shape",
+            verb: Verb::Add,
+            element: ElementKind::Shape,
             context: "non-append-placement",
         },
         code: Code::UnsupportedCapability,
@@ -3457,8 +3458,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "add",
-            element: "shape",
+            verb: Verb::Add,
+            element: ElementKind::Shape,
             context: "non-slide-parent",
         },
         code: Code::UnsupportedCapability,
@@ -3467,8 +3468,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "move",
-            element: "slide",
+            verb: Verb::Move,
+            element: ElementKind::Slide,
             context: "positional-owner",
         },
         code: Code::UnsupportedCapability,
@@ -3477,8 +3478,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "swap",
-            element: "slide",
+            verb: Verb::Swap,
+            element: ElementKind::Slide,
             context: "positional-owner",
         },
         code: Code::UnsupportedCapability,
@@ -3487,8 +3488,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "slide",
+            verb: Verb::Remove,
+            element: ElementKind::Slide,
             context: "dependency-topology",
         },
         code: Code::UnsupportedCapability,
@@ -3497,8 +3498,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "slide",
+            verb: Verb::Remove,
+            element: ElementKind::Slide,
             context: "final-slide",
         },
         code: Code::InvalidValue,
@@ -3507,8 +3508,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "slide",
+            verb: Verb::Remove,
+            element: ElementKind::Slide,
             context: "canonical-target",
         },
         code: Code::UnsupportedCapability,
@@ -3517,8 +3518,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "shape",
+            verb: Verb::Remove,
+            element: ElementKind::Shape,
             context: "dependency-topology",
         },
         code: Code::UnsupportedCapability,
@@ -3527,8 +3528,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "remove",
-            element: "shape",
+            verb: Verb::Remove,
+            element: ElementKind::Shape,
             context: "non-top-level",
         },
         code: Code::UnsupportedCapability,
@@ -3537,8 +3538,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "shape",
+            verb: Verb::Set,
+            element: ElementKind::Shape,
             context: "native-shape-text-preservation",
         },
         code: Code::UnsupportedCapability,
@@ -3547,8 +3548,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
     },
     GapSpec {
         subject: Subject::Operation {
-            verb: "set",
-            element: "presentation",
+            verb: Verb::Set,
+            element: ElementKind::Presentation,
             context: "managed-signature-removal",
         },
         code: Code::UnsupportedCapability,
@@ -3930,7 +3931,7 @@ impl Iterator for Gaps {
                 GapPhase::Elements => element_gap(adapter, index),
                 GapPhase::Format => format_gap(adapter, index).map(|gap| {
                     // View-mode dispatch supplies the authoritative view refusal.
-                    (!matches!(gap.subject, Subject::View(_))).then_some(gap)
+                    (!matches!(gap.subject, Subject::View(_) | Subject::ViewWire(_))).then_some(gap)
                 }),
                 GapPhase::Options => option_gap(adapter, index),
                 GapPhase::Views => Mode::ALL.get(index).map(|mode| view_gap(adapter, *mode)),
@@ -4294,20 +4295,39 @@ impl Serialize for GapJson {
         let mut map = serializer.serialize_map(None)?;
         if self.subject {
             match gap.subject() {
-                Subject::Element(element) => {
+                Subject::ElementWire(element) => {
                     map.serialize_entry("subject", "element")?;
                     map.serialize_entry("element", element)?;
+                },
+                Subject::Element(element) => {
+                    map.serialize_entry("subject", "element")?;
+                    map.serialize_entry("element", element.as_str())?;
                 },
                 Subject::Axis(axis) => {
                     map.serialize_entry("subject", "axis")?;
                     map.serialize_entry("axis", axis)?;
                 },
-                Subject::Property { element, key } => {
+                Subject::PropertyWire { element, key } => {
                     map.serialize_entry("subject", "property")?;
                     map.serialize_entry("element", element)?;
                     map.serialize_entry("key", key)?;
                 },
+                Subject::Property { element, key } => {
+                    map.serialize_entry("subject", "property")?;
+                    map.serialize_entry("element", element.as_str())?;
+                    map.serialize_entry("key", key)?;
+                },
                 Subject::Operation {
+                    verb,
+                    element,
+                    context,
+                } => {
+                    map.serialize_entry("subject", "operation")?;
+                    map.serialize_entry("verb", &verb.as_str())?;
+                    map.serialize_entry("element", &element.as_str())?;
+                    map.serialize_entry("context", context)?;
+                },
+                Subject::OperationWire {
                     verb,
                     element,
                     context,
@@ -4318,6 +4338,10 @@ impl Serialize for GapJson {
                     map.serialize_entry("context", context)?;
                 },
                 Subject::View(mode) => {
+                    map.serialize_entry("subject", "view")?;
+                    map.serialize_entry("mode", mode.name())?;
+                },
+                Subject::ViewWire(mode) => {
                     map.serialize_entry("subject", "view")?;
                     map.serialize_entry("mode", mode)?;
                 },

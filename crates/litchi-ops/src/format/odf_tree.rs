@@ -704,7 +704,7 @@ impl fmt::Debug for OdfTree {
     feature = "odf-formula"
 ))]
 pub(crate) const METADATA_PATH_GAP: crate::node::spec::GapSpec = crate::node::spec::GapSpec {
-    subject: crate::node::spec::Subject::Operation {
+    subject: crate::node::spec::Subject::OperationWire {
         verb: "get",
         element: "metadata",
         context: "path-read",

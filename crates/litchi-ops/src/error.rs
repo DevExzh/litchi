@@ -772,6 +772,13 @@ impl Error {
         self
     }
 
+    /// Sets a typed property key that failed. External command and document
+    /// text should use [`Self::with_property`] at that wire boundary.
+    #[must_use]
+    pub fn with_property_key<V: ?Sized>(self, property: crate::vocab::PropKey<V>) -> Self {
+        self.with_property(property.name())
+    }
+
     /// The zero-based index of the batch item that failed, when this error was
     /// attributed to one.
     #[must_use]

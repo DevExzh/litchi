@@ -52,7 +52,7 @@ const ELEMENT_PROPS: &[PropSpec] = &[
 
 static OPERATION_GAPS: [GapSpec; 3] = [
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "add",
             element: "element",
             context: "a MathML element with attributes other than `mathvariant`, or a subtree",
@@ -62,7 +62,7 @@ static OPERATION_GAPS: [GapSpec; 3] = [
         reason: "`add` creates one element from `tag`, `text` and `mathvariant`; nested subtrees are built by further adds, and other attributes need typed values",
     },
     GapSpec {
-        subject: Subject::Operation {
+        subject: Subject::OperationWire {
             verb: "set",
             element: "element",
             context: "the `text` of a layout (non-token) element",
