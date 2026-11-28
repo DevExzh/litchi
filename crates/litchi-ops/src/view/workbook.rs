@@ -35,9 +35,8 @@ use crate::format::xlsx::Xlsx;
 /// worksheet named after the sheet. The worksheet grid is the table's
 /// declared extent, header rows included, with `A1` at its top-left cell.
 ///
-/// ODS has no sheet adapter yet: through the trait, an ODS view
-/// reports its worksheet names and count, and refuses worksheet access with
-/// [`Code::UnsupportedCapability`](crate::Code::UnsupportedCapability).
+/// ODS worksheets end at their last content cell: the padding runs of
+/// empty, styled cells producers write are not cells of the worksheet.
 ///
 /// ```no_run
 /// use litchi_core::sheet::WorkbookTrait;
@@ -168,22 +167,11 @@ impl<'a> WorkbookView<'a> {
     }
 }
 
-/// The refusal of access to `what` on an ODS view through the trait.
-#[cfg(feature = "ods")]
-fn ods_unsupported() -> crate::Error {
-    crate::Error::new(
-        crate::Code::UnsupportedCapability,
-        "ODS worksheets are not available through the generic sheet traits",
-    )
-    .with_format(FileFormat::Ods)
-    .with_suggestion("read ODS worksheets through `WorkbookView::worksheet_names` and `File::text`")
-}
-
 /// Static dispatch to the format handle's [`WorkbookTrait`]: XLSX and XLSB
 /// as their handles implement it, XLS through its eager reader (read once
 /// from the file on first use when the workbook was opened from a path),
-/// Numbers through its table mapping, and ODS refused as described on
-/// [`WorkbookView`].
+/// ODS through its content index, and Numbers through its table mapping, as
+/// [`WorkbookView`] describes.
 impl WorkbookTrait for WorkbookView<'_> {
     type Error = crate::Error;
     type Worksheet<'b>
@@ -219,7 +207,7 @@ impl WorkbookTrait for WorkbookView<'_> {
             #[cfg(feature = "xls")]
             Inner::Xls(handle) => WorkbookTrait::active_worksheet(handle),
             #[cfg(feature = "ods")]
-            Inner::Ods(_) => Err(ods_unsupported()),
+            Inner::Ods(handle) => super::sheet::ods::OdsSheet::at(handle, 0).map(Worksheet::ods),
             #[cfg(feature = "numbers")]
             Inner::Numbers { package, catalog } => {
                 catalog.sheet(package, 0).map(Worksheet::numbers)
@@ -251,9 +239,8 @@ impl WorkbookTrait for WorkbookView<'_> {
             #[cfg(feature = "xls")]
             Inner::Xls(handle) => WorkbookTrait::worksheet_by_index(handle, index),
             #[cfg(feature = "ods")]
-            Inner::Ods(_) => {
-                let _ = index;
-                Err(ods_unsupported())
+            Inner::Ods(handle) => {
+                super::sheet::ods::OdsSheet::at(handle, index).map(Worksheet::ods)
             },
             #[cfg(feature = "numbers")]
             Inner::Numbers { package, catalog } => {
@@ -271,9 +258,8 @@ impl WorkbookTrait for WorkbookView<'_> {
             #[cfg(feature = "xls")]
             Inner::Xls(handle) => WorkbookTrait::worksheet_by_name(handle, name),
             #[cfg(feature = "ods")]
-            Inner::Ods(_) => {
-                let _ = name;
-                Err(ods_unsupported())
+            Inner::Ods(handle) => {
+                super::sheet::ods::OdsSheet::named(handle, name).map(Worksheet::ods)
             },
             #[cfg(feature = "numbers")]
             Inner::Numbers { package, catalog } => {
@@ -321,9 +307,9 @@ impl WorkbookTrait for WorkbookView<'_> {
             #[cfg(feature = "xls")]
             Inner::Xls(handle) => WorkbookTrait::worksheets(handle),
             #[cfg(feature = "ods")]
-            Inner::Ods(_) => Worksheets::new(super::sheet::WorksheetsInner::Refused(Some(
-                ods_unsupported(),
-            ))),
+            Inner::Ods(handle) => Worksheets::new(super::sheet::WorksheetsInner::Ods(
+                super::sheet::ods::Worksheets::new(handle),
+            )),
             #[cfg(feature = "numbers")]
             Inner::Numbers { package, catalog } => {
                 Worksheets::new(super::sheet::WorksheetsInner::Numbers {
