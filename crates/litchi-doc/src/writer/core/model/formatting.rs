@@ -89,6 +89,9 @@ pub struct CharacterFormatting {
     pub italic_complex_script: Option<bool>,
     /// Complex-script size in half-points.
     pub complex_script_size: Option<u16>,
+    /// The symbol-font character a special character draws
+    /// (`sprmCSymbol`): the font name and the character code.
+    pub symbol: Option<(String, u16)>,
     // Future enhancement: Additional properties (color, strikethrough, subscript, superscript, etc.)
 }
 

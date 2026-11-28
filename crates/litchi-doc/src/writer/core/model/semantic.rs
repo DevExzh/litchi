@@ -363,6 +363,68 @@ impl Builder {
     /// points to an `OfficeArtWordDrawing` block (PICF + `OfficeArtSpContainer` +
     /// `OfficeArtFBSE` with an embedded BLIP) in the Data stream. The image
     /// bytes are stored verbatim — no re-encoding is performed.
+    /// Adds a paragraph of text runs and pictures in reading order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WriteError::InvalidData`] when the picture or shape count
+    /// leaves the 32-bit range.
+    pub fn add_paragraph_items(
+        &mut self,
+        items: Vec<super::ParagraphItem>,
+        para_fmt: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let mut runs = Vec::with_capacity(items.len());
+        for item in items {
+            let (text, formatting, picture) = match item {
+                super::ParagraphItem::Text(text, formatting) => (text, formatting, None),
+                super::ParagraphItem::Picture(picture, mut formatting) => {
+                    formatting.special = Some(true);
+                    ("\u{0001}".to_string(), formatting, Some((picture, None)))
+                },
+                super::ParagraphItem::FloatingPicture(picture, position, mut formatting) => {
+                    formatting.special = Some(true);
+                    (
+                        "\u{0008}".to_string(),
+                        formatting,
+                        Some((picture, Some(position))),
+                    )
+                },
+            };
+            let picture_index = match picture {
+                Some((picture, floating)) => {
+                    let index = u32::try_from(self.pictures.len()).map_err(|_| {
+                        WriteError::InvalidData(
+                            "DOC picture count exceeds the 32-bit range".to_string(),
+                        )
+                    })?;
+                    let shape_id = self.allocate_shape_id()?;
+                    self.pictures.push(WriterPicture {
+                        picture,
+                        shape_id,
+                        floating,
+                    });
+                    Some(index)
+                },
+                None => None,
+            };
+            runs.push(TextRun {
+                text,
+                formatting,
+                picture_index,
+                shape_index: None,
+            });
+        }
+        if runs.is_empty() {
+            return self.add_paragraph_with_format("", CharacterFormatting::default(), para_fmt);
+        }
+        self.paragraphs.push(WritableParagraph {
+            runs,
+            formatting: para_fmt,
+        });
+        Ok(())
+    }
+
     pub fn insert_picture(
         &mut self,
         picture: crate::writer::images::Picture,

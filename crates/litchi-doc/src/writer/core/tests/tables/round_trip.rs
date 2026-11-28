@@ -331,6 +331,13 @@ fn extended_character_formatting_round_trips() {
                     spacing: Some(20),
                     ..CharacterFormatting::default()
                 },
+            ), (
+                "(".to_string(),
+                CharacterFormatting {
+                    special: Some(true),
+                    symbol: Some(("Wingdings".to_string(), 0xF0E0)),
+                    ..CharacterFormatting::default()
+                },
             )],
             ParagraphFormatting::default(),
         )
@@ -347,4 +354,7 @@ fn extended_character_formatting_round_trips() {
     assert_eq!(chp.char_spacing, Some(20));
     let font = chp.font_index_fe.and_then(|index| document.font_name(index).unwrap());
     assert_eq!(font, Some("MS Mincho"));
+    let symbol = paragraph.runs().unwrap()[1].properties().symbol.unwrap();
+    assert_eq!(symbol.character, 0xF0E0);
+    assert_eq!(document.font_name(symbol.font_index).unwrap(), Some("Wingdings"));
 }

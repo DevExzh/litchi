@@ -169,7 +169,12 @@ fn hyperlink_target(code: &str) -> Option<String> {
     let rest: Vec<&str> = words.collect();
     let rest = rest.join(" ");
     if let Some(anchor) = rest.strip_prefix("\\l ") {
-        return Some(format!("#{}", anchor.trim_matches('"')));
+        let anchor = anchor.trim_start();
+        let anchor = match anchor.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or(""),
+            None => anchor.split_whitespace().next().unwrap_or(""),
+        };
+        return Some(format!("#{anchor}"));
     }
     let target = rest.split('"').nth(1).map_or(rest.as_str(), |target| target);
     Some(target.to_owned())

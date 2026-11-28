@@ -7,8 +7,10 @@
 #![allow(dead_code, reason = "the DOCX to DOC direction uses the rest as it lands")]
 
 mod from_doc;
+mod from_docx;
 mod lang;
 mod model;
+mod to_doc;
 mod to_docx;
 mod vocab;
 
@@ -44,8 +46,10 @@ pub fn docx_to_doc(
     source: &litchi_docx::Package,
     options: &Options,
 ) -> Result<Converted<litchi_doc::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Docx, FileFormat::Doc))
+    let mut recorder = Recorder::new(options);
+    let document = from_docx::read(source, &mut recorder)?;
+    let package = to_doc::write(&document, &mut recorder)?;
+    Ok(recorder.finish(package))
 }
 
 /// Reads `input` as `source`, converts it and serializes it as `target`.
@@ -86,31 +90,18 @@ pub(crate) fn convert_bytes(
 mod tests {
     use super::*;
 
-    fn assert_not_implemented<T>(result: Result<T>, from: FileFormat, to: FileFormat) {
-        assert!(matches!(
-            result,
-            Err(Error::Unsupported { from: f, to: t, reason: Unsupported::NotImplemented })
-                if f == from && t == to
-        ));
-    }
-
     #[test]
-    fn doc_to_docx_is_not_implemented_yet() {
+    fn empty_doc_converts_to_docx() {
         let source = litchi_doc::Package::new().unwrap();
-        assert_not_implemented(
-            doc_to_docx(&source, &Options::new()),
-            FileFormat::Doc,
-            FileFormat::Docx,
-        );
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        assert!(converted.output.document().is_ok());
     }
 
     #[test]
-    fn docx_to_doc_is_not_implemented_yet() {
+    fn empty_docx_converts_to_doc() {
         let source = litchi_docx::Package::new().unwrap();
-        assert_not_implemented(
-            docx_to_doc(&source, &Options::new()),
-            FileFormat::Docx,
-            FileFormat::Doc,
-        );
+        let converted = docx_to_doc(&source, &Options::new()).unwrap();
+        let bytes = converted.output.to_bytes().unwrap();
+        assert!(litchi_doc::Package::from_bytes(&bytes).is_ok());
     }
 }

@@ -1,0 +1,126 @@
+//! Round trips, output validity and loss reporting of word conversion.
+
+#![cfg(feature = "word")]
+
+mod common;
+
+use common::word::word_snapshot;
+use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, convert};
+
+/// Snapshot fields a round trip through the other format may change, per
+/// direction and fixture, with the reason.
+const ROUND_TRIP_DIFFERENCES: &[(&str, &str, &str)] = &[
+    ("word-math-navigation", "*", "equations and the TOC content control do not survive DOC"),
+    ("word-tables-layout", "sections", "the DOC writer produces one section"),
+    ("word-tables-layout", "footers", "a positional tab, which the DOCX text reader skips, becomes a plain tab in DOC"),
+    ("word-tables-layout", "body", "nested tables are flattened by the DOC writer"),
+    ("word-vector-diagram", "*", "drawings and SmartArt are dropped with findings"),
+    ("word-visual-objects", "*", "OLE objects, charts and text boxes are dropped with findings"),
+    ("word-mailmerge-fields", "fields", "nested field shape differs between the formats"),
+    ("word-tracked-moves", "body", "revisions are flattened to hidden deleted text in DOC"),
+    ("word-review-controls", "body", "revisions are flattened to hidden deleted text in DOC"),
+    ("word-layout-extensions", "*", "content controls are flattened in DOC"),
+];
+
+fn tolerated(stem: &str, field: &str) -> bool {
+    ROUND_TRIP_DIFFERENCES
+        .iter()
+        .any(|(fixture, name, _)| *fixture == stem && (*name == field || *name == "*"))
+}
+
+fn round_trip(from: FileFormat, via: FileFormat) {
+    let mut failures = Vec::new();
+    for pair in common::pairs(from, via) {
+        let source = pair.source_bytes();
+        let there = convert(&source, via, &Options::new())
+            .unwrap_or_else(|error| panic!("{} -> {via:?}: {error:?}", pair.stem));
+        let back = convert(&there.output, from, &Options::new())
+            .unwrap_or_else(|error| panic!("{} -> {from:?}: {error:?}", pair.stem));
+        let before = word_snapshot(&source, from);
+        let after = word_snapshot(&back.output, from);
+        for (field, left, right) in before.fields_differing(&after) {
+            if !tolerated(&pair.stem, field) {
+                failures.push(format!("{} {field}:\n  before: {left}\n  after:  {right}", pair.stem));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn doc_round_trips_through_docx() {
+    round_trip(FileFormat::Doc, FileFormat::Docx);
+}
+
+#[test]
+fn docx_round_trips_through_doc() {
+    round_trip(FileFormat::Docx, FileFormat::Doc);
+}
+
+#[test]
+fn outputs_reopen_cleanly() {
+    for pair in common::pairs(FileFormat::Doc, FileFormat::Docx) {
+        let docx = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        let package = litchi_docx::Package::from_bytes(&docx.output).expect("DOCX reopens");
+        let source: std::sync::Arc<dyn litchi_core::ReadAt> =
+            std::sync::Arc::new(litchi_core::OwnedSource::from(docx.output.clone()));
+        let report = litchi_docx::validation::validate_read_at(
+            source,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )
+        .expect("DOCX validation runs");
+        assert!(!report.has_errors(), "{}: {:?}", pair.stem, report.issues());
+        let document = package.document().expect("DOCX document");
+        assert!(document.tolerance_report().is_clean(), "{}", pair.stem);
+    }
+    for pair in common::pairs(FileFormat::Docx, FileFormat::Doc) {
+        let doc = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+        let package = litchi_doc::Package::from_bytes(&doc.output).expect("DOC reopens");
+        let document = package.document();
+        let tolerance = document.tolerance_report();
+        assert!(tolerance.is_clean(), "{}: {tolerance:?}", pair.stem);
+    }
+}
+
+#[test]
+fn lossy_inputs_report_findings_and_fail_policy_refuses() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-visual-objects")
+        .expect("visual objects fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let report = &converted.report;
+    assert!(report.findings_in(Category::Charts).next().is_some(), "{report:?}");
+    assert!(report.converted(Category::Images) > 0);
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+
+    let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
+        .into_iter()
+        .find(|pair| pair.stem == "word-visual-objects")
+        .expect("visual objects fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(converted.report.findings_in(Category::EmbeddedObjects).next().is_some());
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+}
+
+#[test]
+fn plain_text_converts_losslessly_both_ways() {
+    let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
+        .into_iter()
+        .find(|pair| pair.stem == "word-text-structure")
+        .expect("text structure fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(converted.report.is_lossless(), "{:?}", converted.report.findings());
+}

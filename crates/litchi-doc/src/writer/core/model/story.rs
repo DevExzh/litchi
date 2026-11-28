@@ -275,3 +275,19 @@ pub(in crate::writer::core) enum FloatingAnchorKind {
     /// Index into `Builder::shapes`.
     Shape(u32),
 }
+
+/// One item of a paragraph added with
+/// [`Builder::add_paragraph_items`](super::Builder::add_paragraph_items).
+#[derive(Debug, Clone)]
+pub enum ParagraphItem {
+    /// Text with its character formatting.
+    Text(String, CharacterFormatting),
+    /// An inline picture.
+    Picture(crate::writer::images::Picture, CharacterFormatting),
+    /// A floating picture anchored at this point.
+    FloatingPicture(
+        crate::writer::images::Picture,
+        crate::writer::images::FloatingPosition,
+        CharacterFormatting,
+    ),
+}

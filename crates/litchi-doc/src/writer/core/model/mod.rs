@@ -39,7 +39,7 @@ mod validation;
 pub use error::WriteError;
 pub use formatting::{CharacterFormatting, LineSpacing, ParagraphFormatting};
 pub use state::Builder;
-pub use story::{HeaderFooterParagraph, HeaderKind};
+pub use story::{HeaderFooterParagraph, HeaderKind, ParagraphItem};
 
 pub(crate) use codec::pack_dttm;
 pub(super) use codec::{TextStream, contains_field_character, utf16_code_unit_len, utf16_units};

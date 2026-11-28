@@ -242,6 +242,12 @@ fn append_extended_character_sprms(
     if let Some(size) = fmt.complex_script_size {
         word(grp, op::SPRM_C_HPS_BI, size);
     }
+    if let Some((font, character)) = &fmt.symbol {
+        let index = font_builder.get_or_add(font);
+        grp.extend_from_slice(&op::SPRM_C_SYMBOL.to_le_bytes());
+        grp.extend_from_slice(&index.to_le_bytes());
+        grp.extend_from_slice(&character.to_le_bytes());
+    }
 }
 
 /// The `kul` code of an underline kind ([MS-DOC] 2.9.133).

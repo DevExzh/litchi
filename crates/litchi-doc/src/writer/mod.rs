@@ -105,7 +105,7 @@ pub use comments::CommentEntry;
 pub use core::HeaderKind;
 pub use core::{
     Builder, CharacterFormatting, HeaderFooterParagraph, LineSpacing, ParagraphFormatting,
-    WriteError,
+    ParagraphItem, WriteError,
 };
 pub use fib::FibBuilder;
 pub use fkp::{ChpxFkpBuilder, PapxFkpBuilder};
