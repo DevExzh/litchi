@@ -487,6 +487,36 @@ mod standalone_odf_facade_tests {
     }
 }
 
+/// The user guide under `docs/`: `cargo test --doc --all-features` compiles
+/// (and, where they need no input file, runs) every Rust example in it.
+#[cfg(all(doctest, feature = "all"))]
+mod user_guide {
+    #[doc = include_str!("../../../docs/getting-started.md")]
+    mod getting_started {}
+    #[doc = include_str!("../../../docs/guide/reading.md")]
+    mod reading {}
+    #[doc = include_str!("../../../docs/guide/editing.md")]
+    mod editing {}
+    #[doc = include_str!("../../../docs/guide/saving.md")]
+    mod saving {}
+    #[doc = include_str!("../../../docs/guide/raw-parts.md")]
+    mod raw_parts {}
+    #[doc = include_str!("../../../docs/guide/spreadsheets.md")]
+    mod spreadsheets {}
+    #[doc = include_str!("../../../docs/guide/presentations.md")]
+    mod presentations {}
+    #[doc = include_str!("../../../docs/guide/word-documents.md")]
+    mod word_documents {}
+    #[doc = include_str!("../../../docs/guide/iwork.md")]
+    mod iwork {}
+    #[doc = include_str!("../../../docs/guide/odf.md")]
+    mod odf {}
+    #[doc = include_str!("../../../docs/guide/errors-and-limits.md")]
+    mod errors_and_limits {}
+    #[doc = include_str!("../../../docs/guide/security.md")]
+    mod security {}
+}
+
 #[cfg(test)]
 #[path = "../build/format_features.rs"]
 mod format_features;
