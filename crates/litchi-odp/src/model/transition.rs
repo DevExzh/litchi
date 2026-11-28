@@ -547,6 +547,10 @@ mod tests {
             assert_eq!(Style::new(*value).unwrap().as_str(), *value);
         }
         assert!(!Style::new("not-a-transition").unwrap().is_known());
+        assert_eq!(
+            Style::new("future-transition").unwrap().as_str(),
+            "future-transition"
+        );
     }
 
     #[test]

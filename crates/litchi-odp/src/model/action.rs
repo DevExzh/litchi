@@ -781,6 +781,12 @@ mod tests {
         for value in EffectDirection::supported_values() {
             assert_eq!(EffectDirection::new(*value).unwrap().as_str(), *value);
         }
+        let future_effect = Effect::new("future-effect").unwrap();
+        assert!(!future_effect.is_known());
+        assert_eq!(future_effect.as_str(), "future-effect");
+        let future_direction = EffectDirection::new("future-direction").unwrap();
+        assert!(!future_direction.is_known());
+        assert_eq!(future_direction.as_str(), "future-direction");
     }
 
     #[test]
