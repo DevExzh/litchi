@@ -7,6 +7,7 @@
 pub mod content;
 pub mod meta;
 pub mod part;
+pub mod reference;
 pub mod styles;
 
 #[cfg(test)]
@@ -15,4 +16,5 @@ mod tests;
 pub use content::Content;
 pub use meta::Meta;
 pub use part::XmlPart;
+pub use reference::{decode_reference, decode_reference_name, push_reference};
 pub use styles::Styles;
