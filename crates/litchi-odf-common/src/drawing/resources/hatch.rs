@@ -2,6 +2,7 @@
 
 use super::gradient::RgbColor;
 use crate::core::{ResolvedReader, XmlStreamLimits};
+use crate::value::Angle as OdfAngle;
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -137,8 +138,8 @@ impl fmt::Display for Length {
 ///
 /// ODF 1.2 deliberately leaves the angle datatype open. Keeping a validated
 /// newtype preserves degrees, grads, radians, and unitless producer values.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rotation(String);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rotation(OdfAngle);
 
 impl Rotation {
     ///
@@ -147,14 +148,16 @@ impl Rotation {
     /// Returns an error if the rotation is empty or contains XML-prohibited
     /// text.
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let rotation = value.into();
-        validate_text(&rotation, "hatch rotation", false)?;
-        Ok(Self(rotation))
+        let value = value.into();
+        value
+            .parse::<OdfAngle>()
+            .map(Self)
+            .map_err(|error| make_error(format!("invalid hatch rotation: {error}")))
     }
 
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_str(self) -> String {
+        self.0.to_string()
     }
 }
 
@@ -198,7 +201,7 @@ impl Definition {
             validate_text(value, "hatch display name", true)?;
         }
         if let Some(value) = &self.rotation {
-            validate_text(value.as_str(), "hatch rotation", false)?;
+            validate_text(&value.as_str(), "hatch rotation", false)?;
         }
         if let Some(value) = self.distance
             && !value.value().is_finite()
@@ -387,8 +390,7 @@ fn parse_hatch(reader: &ResolvedReader<'_>, element: &BytesStart<'_>) -> Result<
         .map(|value| value.parse())
         .transpose()?;
     let rotation = take(&mut values, "rotation")
-        .map(Rotation::new)
-        .transpose()?;
+        .and_then(|value| Rotation::new(value).ok());
     reject_attributes(&values)?;
     let value = Definition {
         name,
@@ -489,7 +491,7 @@ fn write_hatch(output: &mut String, hatch: &Definition, standalone: bool) {
         push_attribute(output, "draw:distance", &value.to_string());
     }
     if let Some(value) = &hatch.rotation {
-        push_attribute(output, "draw:rotation", value.as_str());
+        push_attribute(output, "draw:rotation", &value.as_str());
     }
     output.push_str("/>");
 }

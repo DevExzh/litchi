@@ -1,6 +1,7 @@
 //! Typed, inert ODF drawing gradient resources.
 
 use crate::core::{ResolvedReader, XmlStreamLimits};
+use crate::value::Angle as OdfAngle;
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -155,8 +156,8 @@ impl fmt::Display for RgbColor {
 }
 
 /// An inert lexical ODF angle, retained because ODF 1.2 deliberately leaves its grammar open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Angle(String);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Angle(OdfAngle);
 
 impl Angle {
     ///
@@ -164,14 +165,16 @@ impl Angle {
     ///
     /// Returns an error if the angle is empty or contains XML-prohibited text.
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let angle = value.into();
-        validate_text(&angle, "gradient angle", false)?;
-        Ok(Self(angle))
+        let value = value.into();
+        value
+            .parse::<OdfAngle>()
+            .map(Self)
+            .map_err(|error| make_error(format!("invalid gradient angle: {error}")))
     }
 
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_str(self) -> String {
+        self.0.to_string()
     }
 }
 
@@ -409,7 +412,7 @@ impl Legacy {
             validate_text(value, "gradient display name", true)?;
         }
         if let Some(value) = &self.angle {
-            validate_text(value.as_str(), "gradient angle", false)?;
+            validate_text(&value.as_str(), "gradient angle", false)?;
         }
         if self.extension_stops.len() > MAX_STOPS {
             return invalid(format!("gradient exceeds {MAX_STOPS} extension stops"));
@@ -785,8 +788,7 @@ fn parse_legacy_gradient(reader: &ResolvedReader<'_>, element: &BytesStart<'_>) 
         .map(|value| parse_intensity(&value, "draw:end-intensity"))
         .transpose()?;
     let angle = take(&mut values, NamespaceKind::Draw, "angle")
-        .map(Angle::new)
-        .transpose()?;
+        .and_then(|value| Angle::new(value).ok());
     let border = take(&mut values, NamespaceKind::Draw, "border")
         .map(|value| parse_percent(&value, "draw:border"))
         .transpose()?;
@@ -1100,7 +1102,7 @@ fn write_legacy(output: &mut String, value: &Legacy, standalone: bool) {
     push_optional_display(output, "draw:start-intensity", value.start_intensity);
     push_optional_display(output, "draw:end-intensity", value.end_intensity);
     if let Some(angle) = &value.angle {
-        push_attribute(output, "draw:angle", angle.as_str());
+        push_attribute(output, "draw:angle", &angle.as_str());
     }
     push_optional_display(output, "draw:border", value.border);
     if value.extension_stops.is_empty() {

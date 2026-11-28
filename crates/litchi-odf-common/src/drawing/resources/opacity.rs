@@ -1,6 +1,7 @@
 //! Typed ODF drawing opacity-gradient resources.
 
 use crate::core::{ResolvedReader, XmlStreamLimits};
+use crate::value::Angle as OdfAngle;
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -115,8 +116,8 @@ impl fmt::Display for GeometryPercent {
 }
 
 /// A validated lexical ODF angle, retained because ODF leaves its unit grammar open.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Angle(String);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Angle(OdfAngle);
 
 impl Angle {
     /// Creates a validated ODF angle lexical value.
@@ -126,14 +127,16 @@ impl Angle {
     /// Returns an error when the value is empty, oversized, or contains a prohibited control
     /// character.
     pub fn new(value: impl Into<String>) -> Result<Self> {
-        let angle = value.into();
-        validate_text(&angle, "draw:angle", false)?;
-        Ok(Self(angle))
+        let value = value.into();
+        value
+            .parse::<OdfAngle>()
+            .map(Self)
+            .map_err(|error| make_error(format!("invalid draw:angle: {error}")))
     }
 
     #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub fn as_str(self) -> String {
+        self.0.to_string()
     }
 }
 
@@ -224,7 +227,7 @@ impl Definition {
             Percent::new(value.0)?;
         }
         if let Some(angle) = &self.angle {
-            validate_text(angle.as_str(), "draw:angle", false)?;
+            validate_text(&angle.as_str(), "draw:angle", false)?;
         }
         if let Some(value) = self.border {
             GeometryPercent::new(value.0)?;
@@ -488,8 +491,7 @@ fn parse_opacity(
     let start = take_bounded_percent(&mut values, "start")?;
     let end = take_bounded_percent(&mut values, "end")?;
     let angle = take(&mut values, NamespaceKind::Draw, "angle")
-        .map(Angle::new)
-        .transpose()?;
+        .and_then(|value| Angle::new(value).ok());
     let border = take_geometry_percent(&mut values, "border")?;
     reject_attributes(&values, "draw:opacity")?;
     Ok(Definition {
@@ -733,7 +735,7 @@ fn write_opacity(output: &mut String, opacity: &Definition, standalone: bool) {
         write_attribute(output, "draw:end", &value.to_string());
     }
     if let Some(angle) = &opacity.angle {
-        write_attribute(output, "draw:angle", angle.as_str());
+        write_attribute(output, "draw:angle", &angle.as_str());
     }
     if let Some(value) = opacity.border {
         write_attribute(output, "draw:border", &value.to_string());
