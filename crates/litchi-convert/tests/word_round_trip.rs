@@ -342,3 +342,25 @@ fn doc_builder_preserves_formatted_note_runs() {
             .any(|run| run.text().unwrap() == "bold" && run.bold() == Some(true))
     );
 }
+
+#[test]
+fn doc_builder_preserves_formatted_comment_runs() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("body").unwrap();
+    let mut italic = litchi_doc::writer::CharacterFormatting::default();
+    italic.italic = Some(true);
+    builder.add_comment(
+        litchi_doc::writer::CommentEntry::new(1, "plain", "Author", "A").with_runs(vec![
+            ("italic".to_owned(), italic),
+            (" plain".to_owned(), Default::default()),
+        ]),
+    );
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let comment = &document.comments().unwrap()[0];
+    let runs = comment.paragraphs().unwrap()[0].runs().unwrap();
+    assert!(
+        runs.iter()
+            .any(|run| run.text().unwrap() == "italic" && run.italic() == Some(true))
+    );
+}

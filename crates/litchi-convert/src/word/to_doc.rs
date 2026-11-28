@@ -844,15 +844,23 @@ impl Writer<'_, '_, '_> {
     }
 
     fn comment(&mut self, index: usize, location: Location, at_end: bool) -> Result<()> {
-        let Some(comment) = self.model.comments.get(index) else {
+        let Some(comment) = self.model.comments.get(index).cloned() else {
             return Ok(());
         };
+        let paragraphs = self.cell_paragraphs(&comment.blocks, location)?;
+        let mut runs = Vec::new();
+        for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
+            let (paragraph_runs, _) =
+                self.story_runs(paragraph, Story::Comment, paragraph_index)?;
+            runs.extend(paragraph_runs);
+        }
         let mut entry = CommentEntry::new(
             self.cp,
             blocks_text(&comment.blocks),
             comment.author.clone(),
             comment.initials.clone(),
         );
+        entry = entry.with_runs(runs);
         entry.range = self
             .comment_ranges
             .get(&index)

@@ -3,12 +3,14 @@
 use crate::ExtendedMetadata;
 
 /// A comment to add to a DOC main story.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CommentEntry {
     /// Requested UTF-16 CP in the main document.
     pub ref_position: u32,
     /// Comment body text.
     pub text: String,
+    /// Formatted runs in the comment body. Empty means `text` is one run.
+    pub runs: Vec<(String, crate::writer::CharacterFormatting)>,
     /// Full comment author name.
     pub author: String,
     /// Author initials (at most nine UTF-16 code units).
@@ -37,11 +39,20 @@ impl CommentEntry {
         Self {
             ref_position,
             text: text.into(),
+            runs: Vec::new(),
             author: author.into(),
             initials: initials.into(),
             range: None,
             extended_metadata: None,
         }
+    }
+
+    /// Replace the plain body with typed formatted runs.
+    #[must_use]
+    pub fn with_runs(mut self, runs: Vec<(String, crate::writer::CharacterFormatting)>) -> Self {
+        self.text = runs.iter().map(|(text, _)| text.as_str()).collect();
+        self.runs = runs;
+        self
     }
 
     /// Attach this comment to a main-document range.
