@@ -46,14 +46,14 @@ fn parse_bool(value: &str, field: &str) -> Result<bool> {
 
 /// Valid ODF (possibly negative) physical length for `style:line-spacing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineSpacingLength(String);
+pub struct LineSpacingLength(Box<str>);
 impl LineSpacingLength {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if value.len() > MAX_VALUE || !physical_length(&value) {
             return Err(bad("style:line-spacing must be an ODF physical length"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -105,14 +105,14 @@ fn percent(value: &str) -> bool {
 
 /// Valid ODF non-negative `percent` lexical value for `fo:line-height`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LineHeightPercent(String);
+pub struct LineHeightPercent(Box<str>);
 impl LineHeightPercent {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if !percent(&value) {
             return Err(bad("fo:line-height percent must be an ODF percent"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

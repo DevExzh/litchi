@@ -97,14 +97,14 @@ fn percent(value: &str) -> bool {
 /// A horizontal paragraph margin (`fo:margin-left`/`fo:margin-right`): a signed
 /// length or a percent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Horizontal(String);
+pub struct Horizontal(Box<str>);
 impl Horizontal {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if value.len() > MAX_VALUE || !(length(&value, true) || percent(&value)) {
             return Err(bad("horizontal margin must be a length or a percent"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -114,7 +114,7 @@ impl Horizontal {
 /// A vertical paragraph margin (`fo:margin`, `fo:margin-top`,
 /// `fo:margin-bottom`): a non-negative length or a percent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Vertical(String);
+pub struct Vertical(Box<str>);
 impl Vertical {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -123,7 +123,7 @@ impl Vertical {
                 "vertical margin must be a non-negative length or a percent",
             ));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -132,14 +132,14 @@ impl Vertical {
 
 /// The `fo:text-indent` value: a signed length.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextIndent(String);
+pub struct TextIndent(Box<str>);
 impl TextIndent {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if value.len() > MAX_VALUE || !length(&value, true) {
             return Err(bad("fo:text-indent must be an ODF physical length"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

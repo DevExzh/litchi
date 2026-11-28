@@ -18,13 +18,13 @@ const MAX_AGGREGATE_BYTES: usize = 16 * 1_048_576;
 pub const MAX_STOPS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Position(String);
+pub struct Position(Box<str>);
 
 impl Position {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         validate_length(&value, false, "style:position")?;
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -98,7 +98,7 @@ impl LeaderStyle {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LeaderWidth(String);
+pub struct LeaderWidth(Box<str>);
 
 impl LeaderWidth {
     pub fn new(value: impl Into<String>) -> Result<Self> {
@@ -116,7 +116,7 @@ impl LeaderWidth {
         {
             return invalid(format!("invalid style:leader-width '{value}'"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

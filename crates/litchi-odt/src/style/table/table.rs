@@ -1,8 +1,8 @@
 //! Complete typed ODF `style:table-properties` support.
 
 use super::row::{
-    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource, Break,
-    KeepTogether, Opacity, Repeat,
+    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource, Break, KeepTogether,
+    Opacity, Repeat,
 };
 use crate::{FlatDocument, GenericPackage as Package};
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -71,7 +71,7 @@ fn physical(x: &str, signed: bool, positive: bool) -> bool {
 
 /// ODF percentage lexical value, including signed percentages where the RNG permits them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Percent(String);
+pub struct Percent(Box<str>);
 impl Percent {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
@@ -81,7 +81,7 @@ impl Percent {
         if x.len() > MAX_VALUE || !decimal(n, true) {
             return Err(bad("invalid table percentage"));
         }
-        Ok(Self(x))
+        Ok(Self(x.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -116,14 +116,14 @@ impl Measure {
 }
 /// Positive physical table width.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Width(String);
+pub struct Width(Box<str>);
 impl Width {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         if x.len() > MAX_VALUE || !physical(&x, false, true) {
             return Err(bad("style:width must be a positive physical length"));
         }
-        Ok(Self(x))
+        Ok(Self(x.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -182,12 +182,12 @@ impl PageNumber {
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shadow(String);
+pub struct Shadow(Box<str>);
 impl Shadow {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         safe(&x, "style:shadow", true)?;
-        Ok(Self(x))
+        Ok(Self(x.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

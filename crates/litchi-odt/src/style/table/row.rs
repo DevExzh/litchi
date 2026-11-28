@@ -43,7 +43,7 @@ fn safe(value: &str, field: &str, empty: bool) -> Result<()> {
 
 /// A positive or non-negative ODF physical length.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+pub struct Length(Box<str>);
 impl Length {
     pub fn positive(value: impl Into<String>) -> Result<Self> {
         Self::new(value.into(), false)
@@ -79,7 +79,7 @@ impl Length {
         if !zero && !nonzero {
             return Err(bad("style:row-height must be positive"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -132,7 +132,7 @@ impl KeepTogether {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackgroundColor(String);
+pub struct BackgroundColor(Box<str>);
 impl BackgroundColor {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -143,7 +143,7 @@ impl BackgroundColor {
         if !color {
             return Err(bad("fo:background-color must be transparent or #RRGGBB"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -179,7 +179,7 @@ pub use litchi_odf_common::value::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Opacity(String);
+pub struct Opacity(Box<str>);
 impl Opacity {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -198,7 +198,7 @@ impl Opacity {
         if number.contains(['e', 'E']) || number.split('.').count() > 2 {
             return Err(bad("invalid draw:opacity"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -573,7 +573,10 @@ fn image_attributes(
         .map(|x| Repeat::parse(&x))
         .transpose()?;
     let position = take(&mut attrs, Ns::Style, b"position")
-        .map(|x| x.parse::<BackgroundPosition>().map_err(|_| bad("invalid style:position")))
+        .map(|x| {
+            x.parse::<BackgroundPosition>()
+                .map_err(|_| bad("invalid style:position"))
+        })
         .transpose()?;
     let filter_name = take(&mut attrs, Ns::Style, b"filter-name");
     if let Some(x) = &filter_name {

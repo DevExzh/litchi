@@ -120,12 +120,12 @@ fn positive_length(value: &str) -> bool {
 
 /// An `fo:border*` border description.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Border(String);
+pub struct Border(Box<str>);
 impl Border {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         safe(&value, "paragraph border", false)?;
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -134,7 +134,7 @@ impl Border {
 
 /// One positive border line width component.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Width(String);
+pub struct Width(Box<str>);
 impl Width {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -143,7 +143,7 @@ impl Width {
                 "border line width must be a positive ODF physical length",
             ));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -181,7 +181,7 @@ impl Widths {
 
 /// The `style:background-transparency` value: a percent between 0 and 100.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackgroundTransparency(String);
+pub struct BackgroundTransparency(Box<str>);
 impl BackgroundTransparency {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
@@ -197,7 +197,7 @@ impl BackgroundTransparency {
         if !(0.0..=100.0).contains(&parsed) {
             return Err(bad("style:background-transparency is out of range"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

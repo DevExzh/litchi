@@ -62,14 +62,14 @@ impl Length {
 
 /// Valid ODF physical length lexical value for `style:distance`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Distance(String);
+pub struct Distance(Box<str>);
 impl Distance {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         if value.len() > MAX_VALUE || !physical_length(&value) {
             return Err(bad("style:distance must be an ODF physical length"));
         }
-        Ok(Self(value))
+        Ok(Self(value.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0

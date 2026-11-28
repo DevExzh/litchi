@@ -7,8 +7,7 @@
 //! rejected.
 
 use super::row::{
-    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource,
-    Opacity, Repeat,
+    BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundSource, Opacity, Repeat,
 };
 use super::table::{Shadow, WritingMode};
 use crate::{FlatDocument, GenericPackage as Package};
@@ -55,7 +54,7 @@ fn safe(x: &str, name: &str, empty: bool) -> Result<()> {
 
 /// A positive or non-negative ODF physical length used by cell paddings and border widths.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Length(String);
+pub struct Length(Box<str>);
 impl Length {
     pub fn positive(x: impl Into<String>) -> Result<Self> {
         Self::new(x.into(), false)
@@ -90,7 +89,7 @@ impl Length {
         if !zero && !number.bytes().any(|c| c.is_ascii_digit() && c != b'0') {
             return Err(bad("table-cell length must be positive"));
         }
-        Ok(Self(x))
+        Ok(Self(x.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -99,12 +98,12 @@ impl Length {
 
 /// An `fo:border*` or `style:diagonal-*` border description.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Border(String);
+pub struct Border(Box<str>);
 impl Border {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         safe(&x, "table-cell border", false)?;
-        Ok(Self(x))
+        Ok(Self(x.into()))
     }
     pub fn as_str(&self) -> &str {
         &self.0
@@ -211,12 +210,12 @@ impl Direction {
 
 /// `style:glyph-orientation-vertical`: `auto` or a zero angle in any unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GlyphOrientation(String);
+pub struct GlyphOrientation(Box<str>);
 impl GlyphOrientation {
     pub fn new(x: impl Into<String>) -> Result<Self> {
         let x = x.into();
         match x.as_str() {
-            "auto" | "0" | "0deg" | "0rad" | "0grad" => Ok(Self(x)),
+            "auto" | "0" | "0deg" | "0rad" | "0grad" => Ok(Self(x.into())),
             _ => Err(bad("invalid style:glyph-orientation-vertical")),
         }
     }
