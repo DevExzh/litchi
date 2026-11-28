@@ -222,6 +222,38 @@ fn equations_are_carried_from_docx_to_doc() {
 }
 
 #[test]
+fn equation_limits_are_forwarded_to_docx_reader() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-math-navigation")
+        .expect("equation fixture pair");
+    let limited = litchi_equation::Limits::new(1, 1, 1).expect("positive equation limits");
+    let converted = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new().equation_limits(limited),
+    )
+    .expect("equation fallback remains a valid DOC conversion");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Equations)
+            .next()
+            .is_some(),
+        "tight equation limits must produce an equation finding: {:?}",
+        converted.report
+    );
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new()
+            .equation_limits(limited)
+            .on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+}
+
+#[test]
 fn docx_to_doc_preserves_multiple_sections() {
     let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
         .into_iter()

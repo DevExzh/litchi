@@ -92,7 +92,8 @@ pub fn docx_to_doc(
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
     let (document, notices) =
-        litchi_docx::compose::read(source).map_err(|error| Error::read(FileFormat::Docx, error))?;
+        litchi_docx::compose::read_with_limits(source, &recorder.options().equation_limits)
+            .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, &mut recorder)?;
     bridge::count(&document, &mut recorder);
     let package = to_doc::write(&document, &mut recorder)?;
@@ -105,20 +106,26 @@ fn audit_compose_shape(
     package: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    let (target, notices) = litchi_docx::compose::read(package)
-        .map_err(|error| Error::read(FileFormat::Docx, error))?;
+    let (target, notices) =
+        litchi_docx::compose::read_with_limits(package, &recorder.options().equation_limits)
+            .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
         record_text_loss(
             story,
-            compose_story_text(source, story),
-            compose_story_text(&target, story),
+            compose_story_content(source, story),
+            compose_story_content(&target, story),
             recorder,
         )?;
     }
-    let source_header = compose_header_footer_text(source);
-    let target_header = compose_header_footer_text(&target);
-    record_text_loss(Story::Header, source_header, target_header, recorder)?;
+    for story in [Story::Header, Story::Footer] {
+        record_text_loss(
+            story,
+            compose_header_footer_content(source, story),
+            compose_header_footer_content(&target, story),
+            recorder,
+        )?;
+    }
     if target.sections.len() < source.sections.len() {
         recorder.degraded(
             Category::Sections,
@@ -152,7 +159,7 @@ fn audit_doc_shape(
 ) -> Result<()> {
     let document = package.document();
     for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
-        let source_len = compose_story_text(source, story);
+        let source_content = compose_story_content(source, story);
         let target_story = match story {
             Story::Main => litchi_doc::body_text::Story::Main,
             Story::Footnote => litchi_doc::body_text::Story::Footnote,
@@ -162,15 +169,23 @@ fn audit_doc_shape(
         };
         record_text_loss(
             story,
-            source_len,
-            doc_story_text(&document, target_story),
+            source_content,
+            doc_story_content(&document, target_story),
             recorder,
         )?;
     }
+    let mut source_header_footer = compose_header_footer_content(source, Story::Header);
+    source_header_footer.push_str(&compose_header_footer_content(source, Story::Footer));
     record_text_loss(
         Story::Header,
-        compose_header_footer_text(source),
-        doc_story_text(&document, litchi_doc::body_text::Story::Header),
+        source_header_footer,
+        doc_story_content(&document, litchi_doc::body_text::Story::Header),
+        recorder,
+    )?;
+    record_text_loss(
+        Story::TextBox,
+        compose_main_textbox_content(source),
+        doc_main_textbox_content(&document),
         recorder,
     )?;
     if document.sections().len() < source.sections.len() {
@@ -201,11 +216,11 @@ fn audit_doc_shape(
 
 fn record_text_loss(
     story: Story,
-    source: usize,
-    target: usize,
+    source: String,
+    target: String,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    if source > target && source - target > 2 {
+    if source != target {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -215,93 +230,203 @@ fn record_text_loss(
     Ok(())
 }
 
-fn compose_story_text(document: &model::Document, story: Story) -> usize {
+fn compose_story_content(document: &model::Document, story: Story) -> String {
     let blocks = match story {
         Story::Main => &document.body,
         Story::Footnote => {
             return document
                 .footnotes
                 .iter()
-                .map(|n| compose_blocks_text(&n.blocks))
-                .sum();
+                .fold(String::new(), |mut content, note| {
+                    content.push_str(&compose_blocks_content(&note.blocks, false));
+                    content
+                });
         },
         Story::Endnote => {
             return document
                 .endnotes
                 .iter()
-                .map(|n| compose_blocks_text(&n.blocks))
-                .sum();
+                .fold(String::new(), |mut content, note| {
+                    content.push_str(&compose_blocks_content(&note.blocks, false));
+                    content
+                });
         },
         Story::Comment => {
             return document
                 .comments
                 .iter()
-                .map(|n| compose_blocks_text(&n.blocks))
-                .sum();
+                .fold(String::new(), |mut content, comment| {
+                    content.push_str(&compose_blocks_content(&comment.blocks, false));
+                    content
+                });
         },
-        _ => return 0,
+        _ => return String::new(),
     };
-    compose_blocks_text(blocks)
+    compose_blocks_content(blocks, true)
 }
 
-fn compose_header_footer_text(document: &model::Document) -> usize {
+fn compose_header_footer_content(document: &model::Document, story: Story) -> String {
+    let mut content = String::new();
+    for section in &document.sections {
+        let set = match story {
+            Story::Header => &section.headers,
+            Story::Footer => &section.footers,
+            _ => continue,
+        };
+        for blocks in [&set.default, &set.first, &set.even].into_iter().flatten() {
+            content.push_str(&compose_blocks_content(blocks, false));
+        }
+    }
+    content
+}
+
+fn compose_blocks_content(blocks: &[model::Block], main_story: bool) -> String {
+    let mut content = String::new();
+    let mut in_field_code = Vec::new();
+    append_model_blocks(blocks, main_story, &mut in_field_code, &mut content);
+    content
+}
+
+fn append_model_blocks(
+    blocks: &[model::Block],
+    main_story: bool,
+    in_field_code: &mut Vec<bool>,
+    content: &mut String,
+) {
+    for block in blocks {
+        match block {
+            model::Block::Paragraph(paragraph) => {
+                for inline in &paragraph.inlines {
+                    match inline {
+                        model::Inline::FieldBegin(_) => in_field_code.push(true),
+                        model::Inline::FieldSeparator(_) => {
+                            if let Some(code) = in_field_code.last_mut() {
+                                *code = false;
+                            }
+                        },
+                        model::Inline::FieldEnd(_) => {
+                            in_field_code.pop();
+                        },
+                        model::Inline::Text { text, .. } => {
+                            if !in_field_code.iter().any(|code| *code) {
+                                content.push_str(text);
+                            }
+                        },
+                        model::Inline::Tab(_) if !in_field_code.iter().any(|code| *code) => {
+                            content.push('\t');
+                        },
+                        model::Inline::NoBreakHyphen(_)
+                            if !in_field_code.iter().any(|code| *code) =>
+                        {
+                            content.push('\u{2011}');
+                        },
+                        model::Inline::SoftHyphen(_) if !in_field_code.iter().any(|code| *code) => {
+                            content.push('\u{ad}');
+                        },
+                        model::Inline::TextBox { text, .. }
+                            if !in_field_code.iter().any(|code| *code) =>
+                        {
+                            if main_story {
+                                // Main-story text boxes are compared through their
+                                // dedicated textbox story below.
+                            } else {
+                                content.push_str(text);
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            model::Block::Table(table) => {
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        append_model_blocks(&cell.blocks, main_story, in_field_code, content);
+                    }
+                }
+            },
+        }
+    }
+}
+
+fn doc_story_content(
+    document: &litchi_doc::Document,
+    story: litchi_doc::body_text::Story,
+) -> String {
+    let mut content = String::new();
+    let mut in_field_code = Vec::new();
+    if let Ok(paragraphs) = document.story_paragraphs(story) {
+        for paragraph in paragraphs {
+            if let Ok(runs) = paragraph.runs() {
+                for run in runs {
+                    if run.properties().symbol.is_some() {
+                        continue;
+                    }
+                    if let Ok(text) = run.text() {
+                        append_doc_text(text, &mut in_field_code, &mut content);
+                    }
+                }
+            }
+        }
+    }
+    content
+}
+
+fn append_doc_text(text: &str, in_field_code: &mut Vec<bool>, content: &mut String) {
+    for character in text.chars() {
+        match character {
+            '\u{13}' => in_field_code.push(true),
+            '\u{14}' => {
+                if let Some(code) = in_field_code.last_mut() {
+                    *code = false;
+                }
+            },
+            '\u{15}' => {
+                in_field_code.pop();
+            },
+            '\u{1e}' if !in_field_code.iter().any(|code| *code) => content.push('\u{2011}'),
+            '\u{1f}' if !in_field_code.iter().any(|code| *code) => content.push('\u{ad}'),
+            '\u{9}' if !in_field_code.iter().any(|code| *code) => content.push('\t'),
+            character if character >= ' ' && !in_field_code.iter().any(|code| *code) => {
+                content.push(character);
+            },
+            _ => {},
+        }
+    }
+}
+
+fn compose_main_textbox_content(document: &model::Document) -> String {
+    let mut content = String::new();
+    append_model_textboxes(&document.body, &mut content);
+    content
+}
+
+fn append_model_textboxes(blocks: &[model::Block], content: &mut String) {
+    for block in blocks {
+        match block {
+            model::Block::Paragraph(paragraph) => {
+                for inline in &paragraph.inlines {
+                    if let model::Inline::TextBox { text, .. } = inline {
+                        content.push_str(text);
+                    }
+                }
+            },
+            model::Block::Table(table) => {
+                for row in &table.rows {
+                    for cell in &row.cells {
+                        append_model_textboxes(&cell.blocks, content);
+                    }
+                }
+            },
+        }
+    }
+}
+
+fn doc_main_textbox_content(document: &litchi_doc::Document) -> String {
     document
-        .sections
-        .iter()
-        .map(|section| {
-            [&section.headers, &section.footers]
-                .into_iter()
-                .map(|set| {
-                    [&set.default, &set.first, &set.even]
-                        .into_iter()
-                        .flatten()
-                        .map(|blocks| compose_blocks_text(blocks))
-                        .sum::<usize>()
-                })
-                .sum::<usize>()
-        })
-        .sum::<usize>()
-}
-
-fn compose_blocks_text(blocks: &[model::Block]) -> usize {
-    blocks
-        .iter()
-        .map(|block| match block {
-            model::Block::Paragraph(paragraph) => paragraph
-                .inlines
-                .iter()
-                .map(|inline| match inline {
-                    model::Inline::Text { text, .. }
-                    | model::Inline::FieldCode { code: text, .. } => text.encode_utf16().count(),
-                    model::Inline::Symbol { .. }
-                    | model::Inline::Tab(_)
-                    | model::Inline::Break { .. } => 1,
-                    model::Inline::Equation { .. } => 1,
-                    model::Inline::TextBox { text, .. } => text.encode_utf16().count(),
-                    _ => 0,
-                })
-                .sum::<usize>(),
-            model::Block::Table(table) => table
-                .rows
-                .iter()
-                .flat_map(|row| row.cells.iter())
-                .map(|cell| compose_blocks_text(&cell.blocks))
-                .sum::<usize>(),
-        })
-        .sum()
-}
-
-fn doc_story_text(document: &litchi_doc::Document, story: litchi_doc::body_text::Story) -> usize {
-    document
-        .story_paragraphs(story)
-        .map(|paragraphs| {
-            paragraphs
-                .iter()
-                .filter_map(|p| p.text().ok())
-                .map(|text| text.encode_utf16().count())
-                .sum::<usize>()
-        })
-        .unwrap_or(0)
+        .text_boxes()
+        .into_iter()
+        .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
+        .collect()
 }
 
 /// Re-encodes every picture a DOCX package cannot hold, or empties it so
@@ -419,5 +544,48 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn text_audit_reports_short_drops_and_substitutions() {
+        for (source, target) in [("A", ""), ("😀", ""), ("A", "B")] {
+            let options = Options::new();
+            let mut recorder = Recorder::new(&options);
+            record_text_loss(
+                Story::Main,
+                source.to_owned(),
+                target.to_owned(),
+                &mut recorder,
+            )
+            .unwrap();
+            let report = recorder.finish(()).report;
+            assert_eq!(report.findings_in(Category::Text).count(), 1);
+
+            let options = Options::new().on_loss(crate::OnLoss::Fail);
+            let mut recorder = Recorder::new(&options);
+            let error = record_text_loss(
+                Story::Main,
+                source.to_owned(),
+                target.to_owned(),
+                &mut recorder,
+            )
+            .expect_err("short authored text changes must be refused");
+            assert!(matches!(error, Error::LossRefused { .. }));
+        }
+    }
+
+    #[test]
+    fn text_audit_ignores_word_control_markers() {
+        let mut source = String::new();
+        let mut target = String::new();
+        let mut source_fields = Vec::new();
+        let mut target_fields = Vec::new();
+        append_doc_text(
+            "\u{2}\u{5}\u{8}\u{13} FIELD \u{14}value\u{15}\u{1e}\u{1f}",
+            &mut source_fields,
+            &mut source,
+        );
+        append_doc_text("value\u{1e}\u{1f}", &mut target_fields, &mut target);
+        assert_eq!(source, target);
     }
 }

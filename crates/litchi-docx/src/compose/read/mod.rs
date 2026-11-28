@@ -33,12 +33,24 @@ use crate::compose::vocab;
 /// Never fails for a readable package: unreadable parts and constructs the
 /// model cannot hold are listed as notices.
 pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
+    read_with_limits(package, &litchi_equation::Limits::DEFAULT)
+}
+
+/// Reads a DOCX package with explicit equation conversion bounds.
+pub fn read_with_limits(
+    package: &crate::Package,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<(Document, Vec<Notice>)> {
     let mut recorder = Recorder::default();
-    let document = read_document(package, &mut recorder)?;
+    let document = read_document(package, &mut recorder, equation_limits)?;
     Ok((document, recorder.notices))
 }
 
-fn read_document(package: &crate::Package, recorder: &mut Recorder) -> Result<Document> {
+fn read_document(
+    package: &crate::Package,
+    recorder: &mut Recorder,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<Document> {
     let opc = package.opc_package();
     let main = opc
         .main_document_part()
@@ -58,6 +70,7 @@ fn read_document(package: &crate::Package, recorder: &mut Recorder) -> Result<Do
         comments: HashMap::new(),
         paragraphs: HashMap::new(),
         reported: Vec::new(),
+        equation_limits: *equation_limits,
     };
     if let Some(metadata) = package.metadata() {
         reader.model.metadata = metadata.clone();
@@ -110,6 +123,7 @@ struct Reader<'p, 'r> {
     endnotes: HashMap<i64, usize>,
     comments: HashMap<i64, usize>,
     paragraphs: HashMap<StoryKind, usize>,
+    equation_limits: litchi_equation::Limits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
 }
@@ -793,9 +807,7 @@ impl Reader<'_, '_> {
         #[cfg(feature = "equation")]
         {
             let source = node.find("oMath").unwrap_or(node).xml_fragment();
-            if let Ok(latex) =
-                litchi_equation::omml_to_latex(&source, &litchi_equation::Limits::DEFAULT)
-            {
+            if let Ok(latex) = litchi_equation::omml_to_latex(&source, &self.equation_limits) {
                 inlines.push(Inline::Equation {
                     latex,
                     props: RunProps::default(),
