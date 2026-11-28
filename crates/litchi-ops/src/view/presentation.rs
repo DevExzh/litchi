@@ -259,6 +259,10 @@ impl<'a> PresentationView<'a> {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        #[cfg(feature = "odp")]
+        if let Inner::Odp(odp) = self.0 {
+            return odp.write_text_to(output, options);
+        }
         let mut writer = SequentialTextWriter::new(output, options);
         let slides = self
             .slides_iter()

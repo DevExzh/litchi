@@ -41,6 +41,13 @@ impl File {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        if let Self::Signed(signed) = self {
+            return signed.file().text_to(output, options);
+        }
+        if let Self::Locked(locked) = self {
+            let writer = SequentialTextWriter::new(output, options);
+            return Err(writer.document_error(locked.read_error()));
+        }
         #[cfg(document_view)]
         if self.family() == Some(Family::Document) {
             let document = match self.document() {
@@ -73,6 +80,13 @@ impl File {
                 },
             };
             return workbook.write_text_to(output, options);
+        }
+
+        if self.family() == Some(Family::Other) {
+            let mut writer = SequentialTextWriter::new(output, options);
+            let text = self.text().map_err(|error| writer.document_error(error))?;
+            writer.write_object(litchi_core::TextObjectKind::Paragraph, &text)?;
+            return Ok(writer.finish());
         }
 
         let writer = SequentialTextWriter::new(output, options);
