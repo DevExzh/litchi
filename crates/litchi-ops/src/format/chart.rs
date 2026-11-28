@@ -32,6 +32,8 @@ use litchi_drawingml::chart::plot_area::TypeGroup;
 use litchi_drawingml::chart::types::LegendPosition;
 use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle, ScatterStyle};
 use litchi_drawingml::chart::{Axis, Chart};
+use litchi_drawingml::color::{Argb, Rgb};
+use litchi_drawingml::line::PresetDash;
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
@@ -562,7 +564,7 @@ pub(crate) struct Numbered {
     legacy: Option<(Option<String>, Vec<f64>)>,
     name: Option<String>,
     values: Option<Vec<f64>>,
-    color: Option<String>,
+    color: Option<Argb>,
 }
 
 impl Numbered {
@@ -645,10 +647,12 @@ fn marker(text: &str) -> Result<MarkerStyle> {
     })
 }
 
-fn rgb(text: &str, property: &'static str) -> Result<String> {
+fn rgb(text: &str, property: &'static str) -> Result<Rgb> {
     let color = text.trim().trim_start_matches('#');
     if color.len() == 6 && color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Ok(color.to_ascii_uppercase())
+        color
+            .parse()
+            .map_err(|_| invalid("a chart color is not RRGGBB", property))
     } else {
         Err(invalid("a chart color is not RRGGBB", property))
     }
@@ -659,15 +663,17 @@ fn rgb(text: &str, property: &'static str) -> Result<String> {
     not(any(feature = "pptx", feature = "xlsx")),
     allow(dead_code, reason = "DOCX charts have no series or axis nodes yet")
 )]
-pub(crate) fn parse_color(text: &str, property: &'static str) -> Result<String> {
+pub(crate) fn parse_color(text: &str, property: &'static str) -> Result<Argb> {
     argb(text, property)
 }
 
 /// `RRGGBB`, or `AARRGGBB` with an alpha byte (OfficeCLI's ARGB colors).
-fn argb(text: &str, property: &'static str) -> Result<String> {
+fn argb(text: &str, property: &'static str) -> Result<Argb> {
     let color = text.trim().trim_start_matches('#');
     if matches!(color.len(), 6 | 8) && color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Ok(color.to_ascii_uppercase())
+        color
+            .parse()
+            .map_err(|_| invalid("a chart color is not RRGGBB or AARRGGBB", property))
     } else {
         Err(invalid("a chart color is not RRGGBB or AARRGGBB", property))
     }
@@ -704,7 +710,8 @@ fn gridline(text: &str, property: &'static str) -> Result<Option<Option<Line>>> 
                 "sysdot" => "sysDot",
                 _ => return Err(invalid("unknown gridline dash", property)),
             }
-            .to_owned(),
+            .parse::<PresetDash>()
+            .map_err(|_| invalid("unknown gridline dash", property))?,
         ),
         None => None,
     };
@@ -1306,7 +1313,7 @@ impl Summary {
                 name: Some(series.name.clone()),
                 values: series.values.clone(),
                 categories: spec.categories().to_vec(),
-                color: series.color.clone(),
+                color: series.color.map(|color| color.to_string()),
             })
             .collect();
         let axes = match spec.variant().kind {
@@ -1468,13 +1475,13 @@ fn gridline_text(line: Option<&Line>) -> String {
     match line {
         None => "true".to_owned(),
         Some(line) => {
-            let mut text = line.color.clone();
+            let mut text = line.color.to_string();
             if let Some(width) = line.width {
                 text.push(':');
                 text.push_str(&width.to_string());
                 if let Some(dash) = &line.dash {
                     text.push(':');
-                    text.push_str(dash);
+                    text.push_str(&dash.to_string());
                 }
             }
             text
@@ -1497,10 +1504,10 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
                     .iter()
-                    .map(|series| series.color.clone())
+                    .map(|series| series.color.map(|color| color.to_string()))
                     .collect::<Option<Vec<_>>>()?
             } else {
-                appearance.colors.clone()
+                appearance.colors.iter().map(ToString::to_string).collect()
             };
             if colors.is_empty() {
                 return None;
@@ -1594,9 +1601,9 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
                 None => format!("{x},{y}"),
             })
         },
-        FormatKey::IncreaseColor => text_value(appearance.increase_color.clone()?),
-        FormatKey::DecreaseColor => text_value(appearance.decrease_color.clone()?),
-        FormatKey::TotalColor => text_value(appearance.total_color.clone()?),
+        FormatKey::IncreaseColor => text_value(appearance.increase_color?.to_string()),
+        FormatKey::DecreaseColor => text_value(appearance.decrease_color?.to_string()),
+        FormatKey::TotalColor => text_value(appearance.total_color?.to_string()),
         FormatKey::BinCount => int(appearance.bins?.count?),
         FormatKey::BinSize => number(appearance.bins?.size?)?,
         FormatKey::IntervalClosed => text_value(if appearance.bins?.closed_left {
@@ -1693,7 +1700,7 @@ pub(crate) struct ChartEdit {
     pub(crate) categories: Option<Vec<String>>,
     pub(crate) series_names: Vec<(u32, Option<String>)>,
     pub(crate) series_values: Vec<(u32, Vec<f64>)>,
-    pub(crate) series_colors: Vec<(u32, Option<String>)>,
+    pub(crate) series_colors: Vec<(u32, Option<Argb>)>,
     pub(crate) axis_titles: Vec<(u32, Option<String>)>,
     /// `(axis id, minimum, maximum)`: the complete new range.
     pub(crate) axis_ranges: Vec<(u32, Option<f64>, Option<f64>)>,
@@ -1924,7 +1931,7 @@ impl ChartEdit {
                 .map_err(|error| native(error, "values"))?;
         }
         for (index, color) in &self.series_colors {
-            edit.set_series_color(*index, color.as_deref())
+            edit.set_series_color(*index, color.as_ref().copied())
                 .map_err(|error| native(error, "color"))?;
         }
         for (id, title) in self.axis_titles {
