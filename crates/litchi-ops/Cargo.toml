@@ -8,6 +8,40 @@ license.workspace      = true
 repository.workspace   = true
 rust-version.workspace = true
 
+[package.metadata.docs.rs]
+# Every public feature; `test-support` only serves the facade's own tests.
+features = [
+    "doc",
+    "docx",
+    "encryption",
+    "equation",
+    "eval",
+    "keynote",
+    "markdown",
+    "numbers",
+    "odb",
+    "odc",
+    "odf-formula",
+    "odg",
+    "odi",
+    "odm",
+    "odp",
+    "ods",
+    "odt",
+    "opc",
+    "oth",
+    "pages",
+    "ppt",
+    "pptx",
+    "rtf",
+    "sign",
+    "xls",
+    "xlsb",
+    "xlsx",
+    "yaml",
+]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 
