@@ -30,6 +30,24 @@ fn try_push<T>(items: &mut Vec<T>, value: T, resource: &'static str) -> Result<(
     Ok(())
 }
 
+fn reserve_slot(elements: &mut Vec<Option<OrderElement>>, slots: &mut Vec<usize>) -> Result<()> {
+    try_push(slots, elements.len(), "ODT ordered-element slot stack")?;
+    try_push(elements, None, "ODT ordered-element projection")
+}
+
+fn fill_slot(
+    elements: &mut [Option<OrderElement>],
+    slots: &mut Vec<usize>,
+    element: OrderElement,
+) -> Result<()> {
+    let slot = slots
+        .pop()
+        .and_then(|slot| elements.get_mut(slot))
+        .ok_or_else(|| Error::InvalidFormat("ODF element projection lost its slot".to_string()))?;
+    *slot = Some(element);
+    Ok(())
+}
+
 /// Represents a document element in its original position
 #[derive(Debug, Clone)]
 pub enum OrderElement {
@@ -64,6 +82,13 @@ impl Parser {
     /// This function reads through the XML content once and extracts all major
     /// document elements (paragraphs, headings, tables, lists) in the order they appear.
     ///
+    /// Footnotes and endnotes: inside a top-level paragraph or heading, the
+    /// note citation is left out of the paragraph text and the paragraphs of
+    /// the note body follow the carrying paragraph as elements of their own.
+    /// Inside a list item or table cell, where the element tree is kept for
+    /// saving edits, the note stays in place, so the item or cell text still
+    /// contains the citation and the note body.
+    ///
     /// # Arguments
     ///
     /// * `xml_content` - The XML content to parse (typically from content.xml)
@@ -90,7 +115,7 @@ impl Parser {
         let mut reader = NsReader::from_str(xml_content);
         reader.config_mut().expand_empty_elements = true;
         let mut buf = Vec::new();
-        let mut elements = Vec::new();
+        let mut elements: Vec<Option<OrderElement>> = Vec::new();
 
         // Stack to track nested elements
         let mut element_stack: Vec<(String, super::element::Element)> = Vec::new();
@@ -98,6 +123,20 @@ impl Parser {
         let mut table_depth = 0;
         let mut list_depth = 0;
         let mut document_depth = 0usize;
+        // Whether each open start tag pushed an entry onto `element_stack`, so
+        // that its end tag pops exactly that entry.
+        let mut pushed: Vec<bool> = Vec::new();
+        // Output slots reserved when a top-level element starts, so that a
+        // paragraph nested in another one (a note body or a text box) follows
+        // the paragraph that carries it.
+        let mut slots: Vec<usize> = Vec::new();
+        // Depth inside a note citation, whose number is not running text.
+        let mut citation_depth = 0usize;
+        // Whether each open start tag is a non-text child of a paragraph, such
+        // as a drawing shape or form control anchored in it. Indentation
+        // between such a child's own children is markup layout, not paragraph
+        // text.
+        let mut foreign: Vec<bool> = Vec::new();
 
         loop {
             let (namespace, event) =
@@ -114,11 +153,20 @@ impl Parser {
                             "ODF document nesting exceeds {MAX_DOCUMENT_DEPTH} levels"
                         )));
                     }
+                    if citation_depth > 0 {
+                        citation_depth += 1;
+                        try_push(&mut pushed, false, "ODT ordered-element push stack")?;
+                        try_push(&mut foreign, false, "ODT ordered-element shape stack")?;
+                        buf.clear();
+                        continue;
+                    }
                     let tag_name = canonical_element_name(
                         &namespace,
                         e.local_name().as_ref(),
                         e.name().as_ref(),
                     )?;
+                    let stack_len = element_stack.len();
+                    let mut opens_foreign = false;
 
                     match tag_name.as_str() {
                         "text:p" if table_depth == 0 && list_depth == 0 => {
@@ -132,6 +180,7 @@ impl Parser {
                                 (tag_name, element),
                                 "ODT ordered-element parser stack",
                             )?;
+                            reserve_slot(&mut elements, &mut slots)?;
                         },
                         "text:numbered-paragraph" if table_depth == 0 && list_depth == 0 => {
                             // Start a numbered paragraph outside of tables and lists
@@ -144,6 +193,7 @@ impl Parser {
                                 (tag_name, element),
                                 "ODT ordered-element parser stack",
                             )?;
+                            reserve_slot(&mut elements, &mut slots)?;
                         },
                         "text:h" if table_depth == 0 && list_depth == 0 => {
                             // Start a heading outside of tables and lists
@@ -156,6 +206,7 @@ impl Parser {
                                 (tag_name, element),
                                 "ODT ordered-element parser stack",
                             )?;
+                            reserve_slot(&mut elements, &mut slots)?;
                         },
                         "table:table" if table_depth == 0 => {
                             // Start a table
@@ -169,6 +220,7 @@ impl Parser {
                                 (tag_name, element),
                                 "ODT ordered-element parser stack",
                             )?;
+                            reserve_slot(&mut elements, &mut slots)?;
                         },
                         "table:table" => {
                             // Nested table
@@ -186,6 +238,7 @@ impl Parser {
                                 (tag_name, element),
                                 "ODT ordered-element parser stack",
                             )?;
+                            reserve_slot(&mut elements, &mut slots)?;
                         },
                         "text:list" => {
                             // Nested list
@@ -196,7 +249,13 @@ impl Parser {
                             Some("text:p" | "text:h" | "text:numbered-paragraph")
                         ) =>
                         {
-                            if let Some((_, element)) = element_stack.last_mut() {
+                            if tag_name == "text:note-citation" {
+                                // The citation number is an inline marker, not
+                                // part of the sentence; keep it out of the
+                                // paragraph text so it never joins a word.
+                                citation_depth = 1;
+                            } else if let Some((_, element)) = element_stack.last_mut() {
+                                opens_foreign = !tag_name.starts_with("text:");
                                 append_text_control(&reader, &tag_name, e, element)?;
                             }
                         },
@@ -214,17 +273,31 @@ impl Parser {
                         },
                         _ => {},
                     }
+                    try_push(
+                        &mut pushed,
+                        element_stack.len() > stack_len,
+                        "ODT ordered-element push stack",
+                    )?;
+                    try_push(
+                        &mut foreign,
+                        opens_foreign,
+                        "ODT ordered-element shape stack",
+                    )?;
                 },
-                Event::Text(ref t) => {
+                Event::Text(ref t) if citation_depth == 0 => {
                     // Add text content to the current element
                     if let Some((_, element)) = element_stack.last_mut() {
                         let text = t.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
                             Error::InvalidFormat(format!("invalid ODF element text: {error}"))
                         })?;
-                        element.try_append_text(&text, "ODT ordered-element text")?;
+                        let layout = foreign.last() == Some(&true)
+                            && text.bytes().all(|byte| byte.is_ascii_whitespace());
+                        if !layout {
+                            element.try_append_text(&text, "ODT ordered-element text")?;
+                        }
                     }
                 },
-                Event::CData(ref value) => {
+                Event::CData(ref value) if citation_depth == 0 => {
                     if let Some((_, element)) = element_stack.last_mut() {
                         let text = value
                             .xml_content(XmlVersion::Explicit1_0)
@@ -234,7 +307,7 @@ impl Parser {
                         element.try_append_text(&text, "ODT ordered-element CDATA")?;
                     }
                 },
-                Event::GeneralRef(ref reference) => {
+                Event::GeneralRef(ref reference) if citation_depth == 0 => {
                     if let Some((_, element)) = element_stack.last_mut() {
                         let text = decode_reference(reference)?;
                         element.try_append_text(&text, "ODT ordered-element reference")?;
@@ -244,6 +317,13 @@ impl Parser {
                     document_depth = document_depth.checked_sub(1).ok_or_else(|| {
                         Error::InvalidFormat("ODF document element stack underflow".to_string())
                     })?;
+                    let was_pushed = pushed.pop().unwrap_or(false);
+                    foreign.pop();
+                    if citation_depth > 0 {
+                        citation_depth -= 1;
+                        buf.clear();
+                        continue;
+                    }
                     let tag_name = canonical_element_name(
                         &namespace,
                         e.local_name().as_ref(),
@@ -264,11 +344,7 @@ impl Parser {
                                 ));
                             }
                             let para = Paragraph::from_element(element)?;
-                            try_push(
-                                &mut elements,
-                                OrderElement::Paragraph(para),
-                                "ODT ordered-element projection",
-                            )?;
+                            fill_slot(&mut elements, &mut slots, OrderElement::Paragraph(para))?;
                         },
                         "text:numbered-paragraph" if table_depth == 0 && list_depth == 0 => {
                             // Complete a top-level numbered paragraph
@@ -283,10 +359,10 @@ impl Parser {
                                 ));
                             }
                             let para = super::text::NumberedParagraph::from_element(element)?;
-                            try_push(
+                            fill_slot(
                                 &mut elements,
+                                &mut slots,
                                 OrderElement::NumberedParagraph(para),
-                                "ODT ordered-element projection",
                             )?;
                         },
                         "text:h" if table_depth == 0 && list_depth == 0 => {
@@ -302,11 +378,7 @@ impl Parser {
                                 ));
                             }
                             let heading = Heading::from_element(element)?;
-                            try_push(
-                                &mut elements,
-                                OrderElement::Heading(heading),
-                                "ODT ordered-element projection",
-                            )?;
+                            fill_slot(&mut elements, &mut slots, OrderElement::Heading(heading))?;
                         },
                         "table:table" if table_depth == 1 => {
                             // Complete a top-level table
@@ -322,11 +394,7 @@ impl Parser {
                                 ));
                             }
                             let table = Table::from_element(element)?;
-                            try_push(
-                                &mut elements,
-                                OrderElement::Table(table),
-                                "ODT ordered-element projection",
-                            )?;
+                            fill_slot(&mut elements, &mut slots, OrderElement::Table(table))?;
                         },
                         "table:table" => {
                             table_depth -= 1;
@@ -345,16 +413,12 @@ impl Parser {
                                 ));
                             }
                             let list = List::from_element(element)?;
-                            try_push(
-                                &mut elements,
-                                OrderElement::List(list),
-                                "ODT ordered-element projection",
-                            )?;
+                            fill_slot(&mut elements, &mut slots, OrderElement::List(list))?;
                         },
                         "text:list" => {
                             list_depth -= 1;
                         },
-                        _ if !element_stack.is_empty() => {
+                        _ if was_pushed && !element_stack.is_empty() => {
                             // Pop nested element and add to parent
                             if element_stack.len() > 1 {
                                 let (_, child_element) = element_stack.pop().ok_or_else(|| {
@@ -393,7 +457,16 @@ impl Parser {
                 "incomplete ODF document element structure".to_string(),
             ));
         }
-        Ok(elements)
+        let completed = elements.iter().filter(|element| element.is_some()).count();
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(completed)
+            .map_err(|source| Error::Allocation {
+                resource: "ODT ordered-element projection",
+                source,
+            })?;
+        output.extend(elements.into_iter().flatten());
+        Ok(output)
     }
 
     /// Parse only paragraphs and headings in order.
@@ -568,26 +641,10 @@ fn append_text_control(
 }
 
 pub(super) fn decode_reference(reference: &BytesRef<'_>) -> Result<String> {
-    if let Some(character) = reference.resolve_char_ref().map_err(|error| {
-        Error::InvalidFormat(format!("invalid ODF character reference: {error}"))
-    })? {
-        let mut encoded = [0_u8; 4];
-        return try_owned_string(
-            character.encode_utf8(&mut encoded),
-            "ODT character reference",
-        );
-    }
-    let name = reference
-        .decode()
-        .map_err(|error| Error::InvalidFormat(format!("invalid ODF entity: {error}")))?;
-    match name.as_ref() {
-        "amp" => try_owned_string("&", "ODT entity reference"),
-        "lt" => try_owned_string("<", "ODT entity reference"),
-        "gt" => try_owned_string(">", "ODT entity reference"),
-        "quot" => try_owned_string("\"", "ODT entity reference"),
-        "apos" => try_owned_string("'", "ODT entity reference"),
-        _ => Err(Error::InvalidFormat(format!(
-            "unsupported ODF entity '&{name};'"
-        ))),
-    }
+    let character = litchi_odf_common::core::xml::decode_reference(reference)?;
+    let mut encoded = [0_u8; 4];
+    try_owned_string(
+        character.encode_utf8(&mut encoded),
+        "ODT character reference",
+    )
 }

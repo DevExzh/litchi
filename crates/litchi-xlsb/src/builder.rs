@@ -6,8 +6,7 @@
 //! validated [`crate::Package`]. The drafts reached from it live in this
 //! module without a prefix; worksheet-chart drafts live under
 //! [`chart`]. An opened package never hydrates into this writer: it changes
-//! through [`crate::Package::edit`] and its scoped `edit_*` families
-//! (ADR 0034 §9).
+//! through [`crate::Package::edit`] and its scoped `edit_*` families.
 //!
 //! ```
 //! use litchi_core::sheet::WorkbookTrait as _;

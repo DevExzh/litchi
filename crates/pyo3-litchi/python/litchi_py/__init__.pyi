@@ -1510,7 +1510,7 @@ class File:
         ...
 
     def parts(self) -> List[_PartInfo]:
-        """The package parts in name order (design §12).
+        """The package parts in name order.
 
         Raises:
             UnsupportedError: (a ValueError) If the format has no package parts

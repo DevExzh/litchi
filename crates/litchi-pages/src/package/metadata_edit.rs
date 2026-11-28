@@ -1,4 +1,4 @@
-//! Exact-source transactions for the Pages document properties (ADR 0034 §7).
+//! Exact-source transactions for the Pages document properties.
 //!
 //! The title, author, keywords and description live in
 //! `Metadata/Properties.plist` under the `Title`, `Author`, `Keywords` and

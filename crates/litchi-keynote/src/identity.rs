@@ -6,7 +6,7 @@
 //! treated by Keynote and iCloud as revisions of one document, so fresh
 //! authoring never invents an identity on its own: [`crate::Builder`]
 //! requires an [`Identity`], and [`Identity::generate`] is the only place in
-//! this crate that consults randomness (ADR 0034 §9 "Determinism").
+//! this crate that consults randomness, so everything else stays deterministic.
 //!
 //! ```
 //! use litchi_keynote::Identity;

@@ -239,7 +239,7 @@ fn consuming_put_moves_changed_xml_and_refuses_signed_changes_until_unsigned() {
     put(&mut package, &name, graph).unwrap();
     assert!(package.is_signed());
 
-    // A changed graph refuses the signed package (ADR 0006) and leaves it
+    // A changed graph refuses the signed package and leaves it
     // untouched; it is published after the signature is removed explicitly.
     let updated = |package: &OpcPackage| {
         let mut graph = load(package, &name).unwrap().unwrap();

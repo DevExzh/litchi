@@ -1,103 +1,66 @@
-# Contribute
+# Contributing
 
-> 👉 **Important**:
-> this project has a [code of conduct][coc].
-> By interacting with this repository and community you agree to abide by its
-> terms.
+This project has a [code of conduct](CODE_OF_CONDUCT.md). By interacting with
+this repository and its community you agree to abide by its terms.
 
-This article explains how to contribute.
-Please read through the following guidelines.
+## Ways to contribute
 
-## Contributions
-
-There are several ways to contribute, not just by writing code.
-See [Support][] if you have questions.
-
-### Financial support
-
-You can help financially.
-See [Sponsor][] for more info.
-
-### Improve docs
-
-As a user you’re perfect to help improve the docs.
-Typo corrections, error fixes, better explanations, new examples, etcetera.
-
-### Improve issues
-
-Some issues lack information, aren’t reproducible, or are just incorrect.
-You can help by trying to make them easier to resolve.
-Existing issues might benefit from your unique experience or opinions.
-
-### Write code
-
-Code contributions are very welcome too.
-It’s probably a good idea to first post a question or open an issue to report a
-bug or suggest a new feature before creating a pull request.
-See [Project][] for more info.
+- **Documentation.** Corrections, clearer explanations and new examples are
+  welcome. User documentation lives under [`docs/`](../docs/README.md); see
+  the documentation rules below.
+- **Issues.** Help make existing issues reproducible, or share your
+  experience with them.
+- **Code.** For anything beyond a small fix, open an issue first so that the
+  approach can be discussed before you write the code.
 
 ## Submitting an issue
 
-* the issue tracker is for issues, discussions are for questions
-* search the issue tracker (including closed issues) before opening a new
-  issue
-* ensure you’re using the latest versions of packages and other tools
-* use a clear and descriptive title
-* include as much information as possible: steps to reproduce the issue,
-  error message, version, operating system, etcetera
-* the more time you put into an issue, the better help you can get
-* the best issue report is a failing test] proving it
+- Use the issue tracker for bugs and feature requests, and discussions for
+  questions.
+- Search the tracker, including closed issues, before opening a new one.
+- Check that you are using the latest version.
+- Use a clear title, and include the steps to reproduce, the error message,
+  the Litchi version and your operating system.
+- A failing test, or a small file that reproduces the problem, is the best
+  report. Only attach files you are allowed to share.
 
 ## Submitting a pull request
 
-* install the local guard once with `pre-commit install`
-* run `cargo fmt`, `cargo lint`, and `cargo test --workspace --all-features` locally
-  before opening a pull request
-* `cargo lint` is the repository's pinned production-library lint policy. It
-  checks every workspace library with `clippy::all` and denies warnings. Test
-  targets are compiled by the separate `cargo check --workspace --all-features
-  --lib --tests` gate; examples may require consumer-owned fixtures and setup
-* non-trivial changes are often best discussed in an issue first, to prevent
-  you from doing unnecessary work
-* for ambitious tasks, you should try to get your work in front of the
-  community for feedback as soon as possible
-* new features should be accompanied by tests and documentation
-* don’t include unrelated changes
-* write a convincing description of why your pull request should land:
-  it’s your job to be convincing
+- Install the local guard once with `pre-commit install`.
+- Before opening the pull request, run:
+  - `cargo fmt --all`
+  - `cargo lint` (the repository's lint alias: Clippy on every workspace
+    library, warnings denied)
+  - `cargo test --workspace --all-features`
+- Add tests and documentation for new behavior. Rust examples in the guide
+  under `docs/` are compiled by `cargo test --doc -p litchi --all-features`.
+- Keep unrelated changes out of the pull request, and explain in its
+  description why the change should land.
+- The repository rules in [`AGENTS.md`](../AGENTS.md) apply to every change:
+  no verification or evidence documents, no internal record numbers, no files
+  of 1 MiB or more outside `test-data/`, and fixtures copied into `test-data/`
+  with their provenance.
 
-## Project (for maintainers)
+## Documentation rules
 
-See [Project][project] in the readme for info on how the project is structured
-and how to run useful scripts.
+- `README.md` files stay short: what the project or crate is, its status,
+  how to install it, and links to the documentation. Usage, API examples and
+  implementation details belong in `docs/` or in the API documentation.
+- `FEATURE_MATRIX.md` files are checklists: a feature name and its status.
+- `python3 tools/check_docs_policy.py` checks these rules, relative links and
+  internal record numbers.
 
-### Release
+## Releasing (maintainers)
 
-* update the `version` field in `Cargo.toml`
-* search for the previous version in `readme.md`, replace with new one
-* `git commit --all --message 1.2.3 && git tag 1.2.3 && git push && git push --tags`
-* `cargo publish`
+1. Update `version` under `[workspace.package]` in the root `Cargo.toml`, and
+   in the manifests that set their own version (`crates/litchi`,
+   `crates/pyo3-litchi` and its `pyproject.toml`, `crates/soapberry-zip`,
+   `crates/xml-minifier`, `crates/xml-minifier-macros`).
+2. Move the `Unreleased` entries in `CHANGELOG.md` under the new version.
+3. Commit, tag the commit with the version, and push the tag.
+4. Publishing a GitHub release runs the crates.io publish workflow.
 
 ## Resources
 
-* [how to contribute to open source](https://opensource.guide/how-to-contribute/)
-* [making your first contribution](https://medium.com/@vadimdemedes/making-your-first-contribution-de6576ddb190)
-* [using pull requests](https://help.github.com/articles/about-pull-requests/)
-* [GitHub help](https://help.github.com)
-
-## License
-
-[CC-BY-4.0][license] © [Ryker Zhu][author]
-
-<!-- Definitions -->
-
-[license]: https://creativecommons.org/licenses/by/4.0/
-
-[author]: https://github.com/DevExzh
-
-
-[coc]: CODE_OF_CONDUCT.md
-
-[sponsor]: https://github.com/DevExzh/litchi/#sponsor
-
-[project]: https://github.com/DevExzh/litchi/#project
+- [How to contribute to open source](https://opensource.guide/how-to-contribute/)
+- [About pull requests](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-pull-requests)

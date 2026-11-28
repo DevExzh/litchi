@@ -1,6 +1,6 @@
 //! Basic functions formula evaluator example.
 //!
-//! This example exercises Phase 1 core functions implemented in the
+//! This example exercises the core functions implemented in the
 //! shared formula evaluator: aggregates, scalar math, logical, and
 //! simple text functions.
 //!

@@ -110,7 +110,7 @@ pub fn rewrite_table_merges(
 /// by this call takes a UUID derived from the table model's own `table_id`
 /// (see [`derive_merge_owner_uuid`]) instead of a caller-supplied value. Two
 /// identical rewrites of identical sources are therefore byte-identical, as
-/// ADR 0034 §9 requires of writers, and distinct tables still receive
+/// deterministic writers must be, and distinct tables still receive
 /// distinct owners.
 pub fn rewrite_table_merges_derived(
     source: &[u8],

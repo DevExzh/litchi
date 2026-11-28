@@ -1,4 +1,4 @@
-//! The facade's entry points into the unified operations API (ADR 0033).
+//! The facade's entry points into the unified operations API.
 //!
 //! `litchi-ops` owns [`File`](crate::File) and its single-pass openers, and
 //! it opens Apple Pages, Keynote and Numbers packages itself, as

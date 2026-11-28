@@ -618,7 +618,7 @@ def add_numbers_table_cell_comment_reply_scaffold(
         or "pub mod cell;\n",
         encoding="utf-8",
     )
-    # ADR 0034: the value is published by `cell::comment`.
+    # The value is published by `cell::comment`.
     comment = root / boundaries.NUMBERS_SOURCE_ROOT / "cell" / "comment.rs"
     comment.parent.mkdir(parents=True, exist_ok=True)
     if not comment.exists():
@@ -3464,7 +3464,7 @@ def add_numbers_formula_canonical_scaffold(root: Path) -> None:
     lib.write_text("pub mod formula;\n", encoding="utf-8")
 
 
-# ADR 0034 Pages transaction families: modules whose canonical re-export is
+# Pages transaction families: modules whose canonical re-export is
 # the whole file rather than an inline ``pub mod`` (see the Rust sources).
 PAGES_TRANSACTION_FILE_SCOPED_OWNERS = frozenset({"table_lock", "body_table_title"})
 
@@ -3492,7 +3492,7 @@ def _remove_inline_rust_module(source: str, name: str) -> str:
 
 
 def add_pages_transaction_family_scaffold(root: Path, owner: str) -> None:
-    """Install the ADR 0034 layout of one Pages transaction family.
+    """Install the layout of one Pages transaction family.
 
     ``package.rs`` declares ``pub(crate) mod <owner>;``, the owner defines the
     canonical short names, and only the family's public module re-exports them

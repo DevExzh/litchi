@@ -1587,8 +1587,8 @@ impl<'a> PackageRef<'a> {
 #[derive(Clone, Copy)]
 enum PartRef<'a> {
     /// An owned package part. Its payload is decoded on demand through
-    /// `OpcPackage::get_part`, which reports a lazy decode's typed refusal
-    /// (ADR 0030); iteration itself never reaches a payload.
+    /// `OpcPackage::get_part`, which reports a lazy decode's typed refusal;
+    /// iteration itself never reaches a payload.
     Owned {
         package: &'a OpcPackage,
         partname: &'a PackURI,

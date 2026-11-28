@@ -125,7 +125,7 @@ KEYNOTE_CHART_TITLE_LEGACY_CALL = re.compile(
 KEYNOTE_CHART_LEGEND_OWNER_SOURCE = (
     KEYNOTE_SOURCE_ROOT / "package" / "slide_chart_legend.rs"
 )
-# ADR 0034: focused Keynote families use the unprefixed
+# Focused Keynote families use the unprefixed
 # transaction vocabulary inside their own modules.  These generic names no
 # longer identify one family, so the facade-leak filters of the crate-root and
 # package seams ignore them and look for family-specific names instead.
@@ -136,7 +136,7 @@ KEYNOTE_CHART_LEGEND_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_CHART_LEGEND_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_LEGEND_FAMILY_MODULE = 'legend'
@@ -169,7 +169,7 @@ KEYNOTE_CHART_ARRANGEMENT_SEMANTIC_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_ARRANGEMENT_COMMON_SOURCE = Path(
     "crates/litchi-iwa-common/src/chart/arrangement.rs"
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_CHART_ARRANGEMENT_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_ARRANGEMENT_FAMILY_MODULE = 'arrangement'
@@ -447,7 +447,7 @@ KEYNOTE_CHART_CAPTION_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_CHART_CAPTION_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_CAPTION_FAMILY_MODULE = 'caption'
@@ -484,7 +484,7 @@ KEYNOTE_CHART_AXIS_TITLE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_CHART_AXIS_TITLE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_AXIS_TITLE_FAMILY_MODULE = 'axis_title'
@@ -712,7 +712,7 @@ KEYNOTE_CHART_AXIS_TITLE_FUZZ_CORPORA = (
 
 # Keynote movie-caption replacement is the next focused package owner.  Keep
 # this ratchet deliberately narrower than the chart-caption graph audit:
-# phase 1 owns the selector-first existing-caption transaction, while the
+# the focused owner is the selector-first existing-caption transaction, while the
 # compatibility host may retain its title/graph creation/removal methods.
 KEYNOTE_MOVIE_CAPTION_SELECTOR_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "movie.rs"
 KEYNOTE_MOVIE_CAPTION_OWNER_SOURCE = (
@@ -722,7 +722,7 @@ KEYNOTE_MOVIE_CAPTION_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_MOVIE_CAPTION_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "movie.rs"
 KEYNOTE_MOVIE_CAPTION_FAMILY_MODULE = 'caption'
@@ -920,7 +920,7 @@ KEYNOTE_MOVIE_TITLE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_MOVIE_TITLE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "movie.rs"
 KEYNOTE_MOVIE_TITLE_FAMILY_MODULE = 'title'
@@ -1142,7 +1142,7 @@ KEYNOTE_MOVIE_PLAYBACK_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_MOVIE_PLAYBACK_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "movie.rs"
 KEYNOTE_MOVIE_PLAYBACK_FAMILY_MODULE = 'playback'
@@ -1342,7 +1342,7 @@ KEYNOTE_MOVIE_GEOMETRY_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_MOVIE_GEOMETRY_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "movie.rs"
 KEYNOTE_MOVIE_GEOMETRY_FAMILY_MODULE = 'geometry'
@@ -1639,7 +1639,7 @@ KEYNOTE_AUDIO_POSITION_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_AUDIO_POSITION_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "audio.rs"
 KEYNOTE_AUDIO_POSITION_FAMILY_MODULE = 'position'
@@ -1805,7 +1805,7 @@ KEYNOTE_MEDIA_PROPERTIES_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_MEDIA_PROPERTIES_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "media" / "properties.rs"
 KEYNOTE_MEDIA_PROPERTIES_FAMILY_MODULE = None
@@ -1998,7 +1998,7 @@ KEYNOTE_SLIDE_MEDIA_DATA_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_MEDIA_DATA_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "media.rs"
 KEYNOTE_SLIDE_MEDIA_DATA_FAMILY_MODULE = 'data'
@@ -2339,7 +2339,7 @@ KEYNOTE_SLIDE_MEDIA_LIFECYCLE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "media.rs"
 KEYNOTE_SLIDE_MEDIA_LIFECYCLE_FAMILY_MODULE = 'lifecycle'
@@ -2467,7 +2467,7 @@ KEYNOTE_SLIDE_DRAWABLE_COMMENT_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_DRAWABLE_COMMENT_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "comment.rs"
 KEYNOTE_SLIDE_DRAWABLE_COMMENT_FAMILY_MODULE = 'transaction'
@@ -3059,7 +3059,7 @@ KEYNOTE_SLIDE_TABLE_TITLE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_TITLE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "title.rs"
 KEYNOTE_SLIDE_TABLE_TITLE_FAMILY_MODULE = 'transaction'
@@ -3159,7 +3159,7 @@ KEYNOTE_SLIDE_TABLE_SORT_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_SORT_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "sort.rs"
 KEYNOTE_SLIDE_TABLE_SORT_FAMILY_MODULE = 'transaction'
@@ -3341,7 +3341,7 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "physical_sort.rs"
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FAMILY_MODULE = 'transaction'
@@ -3802,7 +3802,7 @@ KEYNOTE_SLIDE_TABLE_LOCK_STATE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_LOCK_STATE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "lock.rs"
 KEYNOTE_SLIDE_TABLE_LOCK_STATE_FAMILY_MODULE = 'transaction'
@@ -3905,7 +3905,7 @@ KEYNOTE_SLIDE_TABLE_DIMENSION_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_DIMENSION_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "dimension.rs"
 KEYNOTE_SLIDE_TABLE_DIMENSION_FAMILY_MODULE = 'transaction'
@@ -4042,7 +4042,7 @@ KEYNOTE_SLIDE_TABLE_NAME_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_NAME_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "name.rs"
 KEYNOTE_SLIDE_TABLE_NAME_FAMILY_MODULE = 'transaction'
@@ -4255,7 +4255,7 @@ KEYNOTE_SLIDE_TABLE_HEADERS_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_HEADERS_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "headers.rs"
 KEYNOTE_SLIDE_TABLE_HEADERS_FAMILY_MODULE = 'transaction'
@@ -4544,7 +4544,7 @@ KEYNOTE_SLIDE_TABLE_APPEARANCE_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "slide" / "table" / "appearance.rs"
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FAMILY_MODULE = 'transaction'
@@ -6068,7 +6068,7 @@ def _keynote_family_view(
 ) -> str:
     """Return the Rust scope that publishes one focused Keynote family.
 
-    ADR 0034 moved every Keynote transaction family into a
+    Every Keynote transaction family lives in a
     focused public module (``chart::arrangement``,
     ``slide::table::sort::transaction``, ...).  ``path`` is either the private
     owner source (returned unchanged) or the semantic module file; for the
@@ -9254,7 +9254,7 @@ KEYNOTE_CHART_AXIS_VALUE_SETTINGS_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "package.rs",
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
-# ADR 0034: the family's public home is its focused semantic
+# The family's public home is its focused semantic
 # module, which re-exports the unprefixed transaction names.
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FAMILY_SOURCE = KEYNOTE_SOURCE_ROOT / "chart.rs"
 KEYNOTE_CHART_AXIS_VALUE_SETTINGS_FAMILY_MODULE = 'value_axis'
@@ -15188,7 +15188,7 @@ def audit_keynote_movie_geometry_facade_source_topology(
             "focused litchi-keynote movie-geometry semantic API is missing geometry module: "
             f"{KEYNOTE_MOVIE_GEOMETRY_SEMANTIC_SOURCE}"
         )
-    # ADR 0034: the transaction family moved from
+    # The transaction family moved from
     # `slide::media::geometry::transaction` to `slide::movie::geometry`.
     if not family.strip():
         violations.append(

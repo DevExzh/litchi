@@ -1,6 +1,6 @@
 # Rich Text Format feature matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Input, output, and transactions
 

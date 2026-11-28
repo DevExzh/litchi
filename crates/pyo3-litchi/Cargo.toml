@@ -2,6 +2,12 @@
 name = "litchi-py"
 version = "0.0.1"
 edition = "2024"
+description = "Python bindings for Litchi"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Distributed as a Python wheel through maturin, not through crates.io.
+publish = false
 
 [lib]
 name = "litchi_py"

@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Check, order and publish the workspace crates to crates.io.
+
+The publication order is derived from `cargo metadata`: a crate is published
+only after every workspace crate it depends on. Normal and build dependencies
+always count; a dev-dependency counts when it carries a version requirement,
+because Cargo keeps such dev-dependencies in the packaged manifest.
+
+Subcommands:
+
+  order     print the publishable crates in publication order
+  check     validate the manifests for publication; exit 1 on a blocker
+  publish   publish in order (`--dry-run` packages and verifies instead)
+
+`publish --dry-run` runs one `cargo publish --workspace --dry-run`, which
+resolves not-yet-published workspace crates through a local overlay registry,
+so it needs no network write access and no token. A real publish runs
+`cargo publish -p <crate>` per crate, in order, and refuses a crate whose
+version is already on crates.io unless `--skip-published` is given (to resume
+an interrupted release).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+SPARSE_INDEX = "https://index.crates.io"
+# crates.io answers HTTP 429 when the new-crate publication rate is exceeded.
+RATE_LIMIT_MARKERS = ("429", "Too Many Requests", "rate limit")
+
+
+@dataclass(frozen=True)
+class Dependency:
+    name: str
+    kind: str  # "normal", "build" or "dev"
+    req: str
+    path: str | None
+    source: str | None
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    version: str
+    manifest_path: str
+    publishable: bool
+    description: str | None
+    license: str | None
+    dependencies: tuple[Dependency, ...] = field(default_factory=tuple)
+
+
+@dataclass
+class Report:
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def load_metadata(root: Path = ROOT) -> Mapping[str, Any]:
+    output = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps"],
+        cwd=root,
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    result: Mapping[str, Any] = json.loads(output)
+    return result
+
+
+def parse_packages(metadata: Mapping[str, Any]) -> dict[str, Package]:
+    members = set(metadata["workspace_members"])
+    packages: dict[str, Package] = {}
+    for raw in metadata["packages"]:
+        if raw["id"] not in members:
+            continue
+        # `publish = false` is reported as an empty list; `None` means any
+        # registry.
+        publish = raw.get("publish")
+        publishable = publish is None or "crates-io" in publish
+        dependencies = tuple(
+            Dependency(
+                name=dep["name"],
+                kind=dep.get("kind") or "normal",
+                req=dep["req"],
+                path=dep.get("path"),
+                source=dep.get("source"),
+            )
+            for dep in raw["dependencies"]
+        )
+        packages[raw["name"]] = Package(
+            name=raw["name"],
+            version=raw["version"],
+            manifest_path=raw["manifest_path"],
+            publishable=publishable,
+            description=raw.get("description"),
+            license=raw.get("license") or raw.get("license_file"),
+            dependencies=dependencies,
+        )
+    return packages
+
+
+def _counts_for_order(dep: Dependency) -> bool:
+    return dep.kind != "dev" or dep.req != "*"
+
+
+def publication_order(
+    packages: Mapping[str, Package], exclude: Iterable[str] = ()
+) -> list[str]:
+    """Topologically sort the publishable crates; ties break by name."""
+    excluded = set(exclude)
+    selected = {
+        name for name, pkg in packages.items() if pkg.publishable and name not in excluded
+    }
+    edges: dict[str, set[str]] = {name: set() for name in selected}
+    for name in selected:
+        for dep in packages[name].dependencies:
+            if dep.name in selected and dep.name != name and _counts_for_order(dep):
+                edges[name].add(dep.name)
+    order: list[str] = []
+    done: set[str] = set()
+    while len(order) < len(selected):
+        ready = sorted(n for n in selected - done if edges[n] <= done)
+        if not ready:
+            cycle = sorted(selected - done)
+            raise ValueError("dependency cycle among: " + ", ".join(cycle))
+        order.extend(ready)
+        done.update(ready)
+    return order
+
+
+def patched_crates(root: Path = ROOT) -> dict[str, str]:
+    """Return `[patch.crates-io]` entries of the workspace manifest."""
+    with (root / "Cargo.toml").open("rb") as handle:
+        manifest = tomllib.load(handle)
+    patches = manifest.get("patch", {}).get("crates-io", {})
+    return {
+        name: str(spec.get("path") or spec.get("git") or spec)
+        for name, spec in patches.items()
+    }
+
+
+def check(
+    packages: Mapping[str, Package],
+    patches: Mapping[str, str],
+    exclude: Iterable[str] = (),
+) -> Report:
+    report = Report()
+    excluded = set(exclude)
+    for name in sorted(packages):
+        pkg = packages[name]
+        if not pkg.publishable or name in excluded:
+            continue
+        if not pkg.description:
+            report.errors.append(f"{name}: `description` is required by crates.io")
+        if not pkg.license:
+            report.errors.append(f"{name}: `license` or `license-file` is required")
+        for dep in pkg.dependencies:
+            if dep.kind == "dev" and dep.req == "*":
+                # Cargo drops unversioned path dev-dependencies when packaging.
+                continue
+            if dep.path is not None and dep.req == "*":
+                report.errors.append(
+                    f"{name}: path dependency `{dep.name}` has no version requirement"
+                )
+            target = packages.get(dep.name)
+            if target is not None and dep.path is not None and not target.publishable:
+                report.errors.append(
+                    f"{name}: depends on `{dep.name}`, which has `publish = false`"
+                )
+            if dep.source is not None and dep.source.startswith("git+"):
+                report.errors.append(
+                    f"{name}: `{dep.name}` comes from git; crates.io resolves it by "
+                    f"version ({dep.req}), so that version must exist on crates.io"
+                )
+            if dep.name in patches and dep.kind != "dev":
+                report.errors.append(
+                    f"{name}: `{dep.name}` is replaced by `[patch.crates-io]` "
+                    f"({patches[dep.name]}); the published crate builds against the "
+                    "unpatched crates.io release instead"
+                )
+    try:
+        publication_order(packages, excluded)
+    except ValueError as error:
+        report.errors.append(str(error))
+    return report
+
+
+def index_path(name: str) -> str:
+    lower = name.lower()
+    if len(lower) <= 2:
+        return f"{len(lower)}/{lower}"
+    if len(lower) == 3:
+        return f"3/{lower[0]}/{lower}"
+    return f"{lower[:2]}/{lower[2:4]}/{lower}"
+
+
+def published_versions(name: str) -> set[str]:
+    url = f"{SPARSE_INDEX}/{index_path(name)}"
+    request = urllib.request.Request(url, headers={"User-Agent": "workspace-publish-check"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return set()
+        raise
+    return {json.loads(line)["vers"] for line in body.splitlines() if line.strip()}
+
+
+def run_publish(
+    order: Sequence[str],
+    packages: Mapping[str, Package],
+    *,
+    skip_published: bool,
+    allow_dirty: bool,
+    retry_wait: int,
+    max_retries: int,
+    versions: Callable[[str], set[str]] = published_versions,
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    def default_runner(command: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+
+    run = runner or default_runner
+    for name in order:
+        version = packages[name].version
+        if version in versions(name):
+            if skip_published:
+                print(f"skip {name} {version}: already on crates.io", flush=True)
+                continue
+            print(
+                f"error: {name} {version} is already on crates.io; bump the version "
+                "or pass --skip-published to resume an interrupted release",
+                file=sys.stderr,
+            )
+            return 1
+        command = ["cargo", "publish", "-p", name]
+        if allow_dirty:
+            command.append("--allow-dirty")
+        for attempt in range(max_retries + 1):
+            print(f"publish {name} {version} (attempt {attempt + 1})", flush=True)
+            result = run(command)
+            print(result.stdout, end="", flush=True)
+            if result.returncode == 0:
+                break
+            if attempt < max_retries and any(m in result.stdout for m in RATE_LIMIT_MARKERS):
+                print(f"rate limited; waiting {retry_wait} s", flush=True)
+                sleep(retry_wait)
+                continue
+            print(f"error: publishing {name} failed", file=sys.stderr)
+            return 1
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--exclude", action="append", default=[], metavar="CRATE",
+        help="leave a crate out (repeatable)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("order")
+    sub.add_parser("check")
+    publish = sub.add_parser("publish")
+    publish.add_argument("--dry-run", action="store_true")
+    publish.add_argument(
+        "--no-verify", action="store_true",
+        help="with --dry-run: package without building each crate",
+    )
+    publish.add_argument("--allow-dirty", action="store_true")
+    publish.add_argument("--skip-published", action="store_true")
+    publish.add_argument("--retry-wait", type=int, default=600, metavar="SECONDS")
+    publish.add_argument("--max-retries", type=int, default=12)
+    args = parser.parse_args(argv)
+
+    packages = parse_packages(load_metadata())
+    if args.command == "order":
+        for name in publication_order(packages, args.exclude):
+            print(name)
+        return 0
+    if args.command == "check":
+        report = check(packages, patched_crates(), args.exclude)
+        for warning in report.warnings:
+            print(f"warning: {warning}")
+        for error in report.errors:
+            print(f"error: {error}")
+        if not report.errors:
+            print("all publishable crates pass the manifest checks")
+        return 1 if report.errors else 0
+
+    order = publication_order(packages, args.exclude)
+    if args.dry_run:
+        command = ["cargo", "publish", "--workspace", "--dry-run"]
+        unpublishable = sorted(n for n, p in packages.items() if not p.publishable)
+        for name in sorted(set(args.exclude) | set(unpublishable)):
+            command += ["--exclude", name]
+        if args.no_verify:
+            command.append("--no-verify")
+        if args.allow_dirty:
+            command.append("--allow-dirty")
+        print("publication order: " + " ".join(order), flush=True)
+        print("+ " + " ".join(command), flush=True)
+        return subprocess.run(command, cwd=ROOT).returncode
+    return run_publish(
+        order,
+        packages,
+        skip_published=args.skip_published,
+        allow_dirty=args.allow_dirty,
+        retry_wait=args.retry_wait,
+        max_retries=args.max_retries,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

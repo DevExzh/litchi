@@ -478,7 +478,7 @@ fn mark_signed(package: &mut OpcPackage) {
     assert!(package.is_signed());
 }
 
-/// A changed edit of a signed package is refused (ADR 0006).
+/// A changed edit of a signed package is refused.
 fn is_signature_refusal<T>(result: &Result<T>) -> bool {
     matches!(
         result,

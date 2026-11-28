@@ -1,6 +1,6 @@
 # WordprocessingML (DOCX) Feature Matrix
 
-Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable.
+✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
 ## Package graph and shared Office features
 
@@ -29,9 +29,9 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 | Mail-merge settings and recipient metadata | ✅ | ✅ | ✅ |
 | External relationships and linked content | 🟡 | ✅ | ✅ |
 
-## [MS-DOCX] part and extension
+## Word extension parts and elements
 
-| Feature family | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | commentsExtended, people, commentsIds, and commentsExtensible parts | ✅ | ✅ | ✅ |
 | Modern comment reactions and extension lists | ✅ | ✅ | ✅ |
@@ -54,9 +54,9 @@ Feature checklist. ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not a
 | Word 2023 dateUtc | 🟡 | ✅ | ✅ |
 | Extended note/list number formats from [MS-DOCX] 2.4 | 🟡 | ✅ | 🟡 |
 
-## Base WordprocessingML typed owners and operations
+## WordprocessingML content
 
-| Feature family | Status | Read | Write |
+| Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | Tracked revision metadata and property changes | 🟡 | ✅ | 🟡 |
 | Revision application and accept/reject | 🟡 | ✅ | 🟡 |

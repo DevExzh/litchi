@@ -1,0 +1,117 @@
+name: Scheduled fuzzing
+
+on:
+  schedule:
+    # Weekly, Monday 03:17 UTC.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Run time per fuzz target, in seconds'
+        required: false
+        default: '60'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  discover:
+    name: Discover fuzz packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.list.outputs.crates }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: List crates with a fuzz directory
+        id: list
+        run: |
+          crates=$(python3 -c 'import json, pathlib; print(json.dumps(sorted(p.parent.name for p in pathlib.Path("crates").glob("*/fuzz/Cargo.toml"))))')
+          echo "$crates"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: fuzz ${{ matrix.crate }}
+    needs: discover
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: ${{ fromJSON(needs.discover.outputs.crates) }}
+    defaults:
+      run:
+        working-directory: crates/${{ matrix.crate }}
+    env:
+      SECONDS_PER_TARGET: ${{ inputs.seconds || '60' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
+
+      - name: Set up the nightly toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-fuzz
+
+      # rustup would pick the pinned stable toolchain of the repository root;
+      # cargo-fuzz needs nightly, so every call selects it explicitly.
+      - name: List fuzz targets
+        id: targets
+        run: |
+          targets=$(cargo +nightly fuzz list | tr '\n' ' ')
+          echo "targets: $targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+      - name: Build every fuzz target
+        run: cargo +nightly fuzz build
+
+      - name: Run every fuzz target for ${{ env.SECONDS_PER_TARGET }} s
+        env:
+          TARGETS: ${{ steps.targets.outputs.targets }}
+        run: |
+          failed=()
+          for target in $TARGETS; do
+            # The tracked corpus seeds the run; new inputs stay on the runner.
+            corpus="fuzz/corpus/$target"
+            mkdir -p "$corpus"
+            echo "::group::$target"
+            if ! cargo +nightly fuzz run "$target" "$corpus" -- \
+                -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
+              failed+=("$target")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::fuzz targets found crashes: ${failed[*]}"
+            exit 1
+          fi
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.crate }}
+          path: crates/${{ matrix.crate }}/fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 30

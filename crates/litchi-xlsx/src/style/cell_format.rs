@@ -18,7 +18,7 @@
 //!
 //! The first [`Format`] requested from a workbook parses `styles.xml` once
 //! into an immutable format table. The table is retained by a bounded,
-//! single-entry, weighted clean-value cache owned by the workbook (ADR 0005):
+//! single-entry, weighted clean-value cache owned by the workbook:
 //! it is keyed by the identity of the styles payload, so a changed payload
 //! never reuses an old table; it is evicted when another payload generation
 //! is parsed, and a table whose weight exceeds the cache's ceiling is

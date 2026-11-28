@@ -101,9 +101,11 @@ fn inline_annotation_paragraphs_are_reached_and_do_not_swallow_the_host() {
 }
 
 #[test]
-fn note_bodies_and_ruby_text_stay_out_of_the_visible_flow() {
-    // Note bodies and ruby pronunciation runs have dedicated readers, so they
-    // must not leak into the paragraph flow even though they nest paragraphs.
+fn note_bodies_follow_their_paragraph_and_markers_stay_out_of_it() {
+    // A note body's paragraphs are blocks of their own that follow the
+    // paragraph carrying the note. The citation number and the ruby
+    // pronunciation run are inline markers, so they stay out of the running
+    // text and the citation never joins the word before it.
     let xml = content(concat!(
         "<text:p>cited",
         r#"<text:note text:note-class="footnote">"#,
@@ -115,8 +117,14 @@ fn note_bodies_and_ruby_text_stay_out_of_the_visible_flow() {
         "</text:p>",
     ));
 
-    assert_eq!(TextElements::extract_text(&xml).unwrap(), "cited1base");
-    assert_eq!(TextElements::parse_paragraphs(&xml).unwrap().len(), 1);
+    assert_eq!(
+        TextElements::extract_text(&xml).unwrap(),
+        "citedbase\nnote text"
+    );
+    let paragraphs = TextElements::parse_paragraphs(&xml).unwrap();
+    assert_eq!(paragraphs.len(), 2);
+    assert_eq!(paragraphs[0].text().unwrap(), "citedbase");
+    assert_eq!(paragraphs[1].text().unwrap(), "note text");
 }
 
 #[test]
