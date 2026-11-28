@@ -13,8 +13,14 @@ use litchi_convert::{FileFormat, Options, convert};
 /// expected, per fixture stem and direction, as substrings of the
 /// difference lines.
 fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static str] {
-    let _ = (stem, from, to);
-    &[]
+    match (stem, from, to) {
+        // LET has no BIFF8 form: Excel itself writes an error constant;
+        // the converter keeps the cached value and reports the formula.
+        ("excel-formula-owners", FileFormat::Xlsx, FileFormat::Xls) => &["Sheet2!F4: formula"],
+        // Structured table references need the table model (reported).
+        ("excel-values-formulas-chart", FileFormat::Xlsx, FileFormat::Xls) => &["Sheet2!B4: formula"],
+        _ => &[],
+    }
 }
 
 /// Dumps the differences of every native pair without failing; run with
@@ -82,3 +88,8 @@ fn xls_to_xlsx_matches_native_twins() {
 
 #[allow(dead_code, reason = "used as directions land")]
 fn unused(_: Book) {}
+
+#[test]
+fn xlsx_to_xls_matches_native_twins() {
+    check_direction(FileFormat::Xlsx, FileFormat::Xls);
+}

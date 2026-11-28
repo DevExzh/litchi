@@ -71,6 +71,9 @@ pub enum LeafError {
     #[cfg(feature = "slide")]
     #[error(transparent)]
     Pptx(#[from] litchi_pptx::Error),
+    /// An error assembling a compound file.
+    #[error(transparent)]
+    Cfb(#[from] litchi_cfb::OleError),
     /// An error assembling an OPC package.
     #[error(transparent)]
     Opc(#[from] litchi_opc::OpcError),

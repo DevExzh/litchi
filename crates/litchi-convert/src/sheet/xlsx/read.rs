@@ -91,6 +91,26 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         workbook.sheets.push(sheet);
     }
     read_names(&source, &mut workbook, recorder)?;
+    if let Ok(mut links) = package.edit_external_links()
+        && let Ok(entries) = links.entries()
+    {
+        let mut entries: Vec<_> = entries.to_vec();
+        entries.sort_by_key(|entry| entry.index);
+        for entry in entries {
+            let book = match &entry.link {
+                litchi_xlsx::external_links::Link::Workbook(book) => crate::sheet::model::ExternalBook {
+                    target: book.target.target.clone(),
+                    sheets: book.sheet_names.clone(),
+                    names: book.defined_names.iter().map(|name| name.name.clone()).collect(),
+                },
+                _ => {
+                    recorder.dropped(Category::ExternalLinks, Location::Document, Reason::NotYetSupported)?;
+                    crate::sheet::model::ExternalBook::default()
+                },
+            };
+            workbook.external_books.push(book);
+        }
+    }
     Ok(workbook)
 }
 

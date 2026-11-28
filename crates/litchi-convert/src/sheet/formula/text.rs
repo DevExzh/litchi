@@ -30,7 +30,7 @@ pub(crate) fn parse(text: &str) -> Result<Expr, ParseError> {
         position: 0,
         depth: 0,
     };
-    let expr = parser.expression(0)?;
+    let expr = parser.expression_with(0, true)?;
     parser.skip_spaces();
     if parser.position != parser.chars.len() {
         return Err(parser.error());
@@ -1081,6 +1081,7 @@ mod tests {
             "A1>=B1",
             "XFD1048576",
             "MyFunc(1,2)",
+            "Sheet1!$A:$A,Sheet1!$1:$1",
         ] {
             round_trip(text);
         }
