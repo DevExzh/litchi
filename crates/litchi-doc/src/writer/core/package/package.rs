@@ -966,8 +966,7 @@ impl Builder {
             self.section_right_to_left,
             self.section_text_flow,
             self.section_page_borders.as_ref(),
-        )
-        .map_err(|error| WriteError::InvalidData(error.clone()))?;
+        )?;
 
         let word_document_len = sepx_start + sepx_data.len();
         let mut word_document_stream = text_stream.into_stream();

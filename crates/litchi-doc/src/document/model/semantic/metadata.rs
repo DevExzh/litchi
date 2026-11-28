@@ -50,15 +50,13 @@ impl Document {
                     &self.0.source_limits,
                 )
                 .map(Some)
-                .map_err(|error| error.to_string()),
+                .map_err(|error| crate::package::DeferredError::parse(error.to_string())),
                 Ok(None) => Ok(None),
                 Err(error) => Err(error.clone()),
             }
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid annotation-bookmark metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 
