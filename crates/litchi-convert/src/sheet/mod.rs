@@ -134,6 +134,16 @@ fn finish_xls(
     Ok(recorder.finish(package))
 }
 
+/// Opens an XLS source, tolerating the defects Excel itself tolerates
+/// (the converter re-encodes every record it keeps).
+fn read_xls(input: &[u8]) -> Result<litchi_xls::Package> {
+    litchi_xls::Package::from_bytes_with_options(
+        input,
+        litchi_xls::OpenOptions::new().leniency(litchi_xls::Leniency::TolerateAllDefects),
+    )
+    .map_err(|error| Error::read(FileFormat::Xls, error))
+}
+
 /// Reads `input` as `source`, converts it and serializes it as `target`.
 pub(crate) fn convert_bytes(
     source: FileFormat,
@@ -143,8 +153,7 @@ pub(crate) fn convert_bytes(
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
         (FileFormat::Xls, FileFormat::Xlsx) => {
-            let package = litchi_xls::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package = read_xls(input)?;
             xls_to_xlsx(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
@@ -152,8 +161,7 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Xls, FileFormat::Xlsb) => {
-            let package = litchi_xls::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package = read_xls(input)?;
             xls_to_xlsb(&package, options)?.try_map(|output| {
                 output
                     .to_bytes()
