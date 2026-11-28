@@ -28,6 +28,12 @@ fn parses_all_line_spacing_attributes() {
         p.line_spacing,
         Some(LineSpacingLength::new("0.2cm").unwrap())
     );
+    assert!((p.line_spacing.as_ref().unwrap().value() - 0.2).abs() < f64::EPSILON);
+    assert_eq!(p.line_spacing.as_ref().unwrap().unit(), litchi_odf_common::value::LengthUnit::Centimeter);
+    assert!((match p.line_height.as_ref().unwrap() {
+        LineHeight::Percent(value) => value.value(),
+        _ => panic!("expected percentage line height"),
+    } - 115.0).abs() < f64::EPSILON);
     assert_eq!(
         p.line_height_at_least,
         Some(NonNegativeLength::new("0.5cm").unwrap())
