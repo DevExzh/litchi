@@ -34,6 +34,7 @@ from ._enums import (
     FileFormat,
     FormulaStatus,
     MissingPolicy,
+    OnLoss,
     PageNumbers,
     PartType,
     RawAction,
@@ -101,8 +102,12 @@ __all__ = [
     "create",
     "schema",
     "Commit",
+    "Converted",
+    "ConversionFinding",
+    "ConversionReport",
     "Patch",
     "Edit",
+    "Exported",
 ]
 
 
@@ -699,6 +704,32 @@ def schema(format: FileFormat) -> Schema:
     ...
 
 @final
+@final
+class ConversionFinding:
+    category: str
+    severity: str
+    location: str
+    reason: str
+
+@final
+class ConversionReport:
+    lossless: bool
+    has_dropped: bool
+    omitted_findings: int
+    findings: List[ConversionFinding]
+
+@final
+class Converted:
+    output: bytes
+    target: FileFormat
+    report: ConversionReport
+
+@final
+class Exported:
+    path: str
+    target: FileFormat
+    report: ConversionReport
+
 class File:
     """An open document, workbook or presentation: the unified API.
 
@@ -1638,6 +1669,30 @@ class File:
         ...
     def to_bytes(self) -> bytes:
         """The File's bytes, in its own format."""
+        ...
+    def convert_to(
+        self,
+        target: FileFormat,
+        *,
+        on_loss: OnLoss = OnLoss.Degrade,
+        max_input_bytes: Optional[int] = None,
+        max_output_bytes: Optional[int] = None,
+        max_findings: Optional[int] = None,
+        max_xml_attributes: Optional[int] = None,
+    ) -> Converted:
+        """Convert this snapshot to target bytes with a typed fidelity report."""
+        ...
+    def export(
+        self,
+        path: StrPath,
+        *,
+        on_loss: OnLoss = OnLoss.Degrade,
+        max_input_bytes: Optional[int] = None,
+        max_output_bytes: Optional[int] = None,
+        max_findings: Optional[int] = None,
+        max_xml_attributes: Optional[int] = None,
+    ) -> Exported:
+        """Convert and atomically publish this snapshot by destination extension."""
         ...
     def dump(self, *, strict: bool = False) -> List[BatchItem]:
         """The document as an OfficeCLI v2 batch that ``batch`` replays onto

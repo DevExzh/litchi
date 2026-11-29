@@ -119,6 +119,23 @@ macro_rules! py_enum {
 }
 
 py_enum! {
+    /// `litchi_py.OnLoss`: how conversion fidelity findings are handled.
+    pub(crate) enum OnLoss = "OnLoss" {
+        Degrade => "degrade",
+        Fail => "fail",
+    }
+}
+
+impl OnLoss {
+    pub(crate) const fn to_core(self) -> litchi_convert::OnLoss {
+        match self {
+            Self::Degrade => litchi_convert::OnLoss::Degrade,
+            Self::Fail => litchi_convert::OnLoss::Fail,
+        }
+    }
+}
+
+py_enum! {
     /// `litchi_py.FileFormat`.
     pub(crate) enum FileFormat = "FileFormat" {
         Doc => "doc",
@@ -463,6 +480,7 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         "BatchMode",
         values(BatchMode::ALL.iter().map(|v| v.value())),
     )?;
+    tables.set_item("OnLoss", values(["degrade", "fail"]))?;
     tables.set_item(
         "Comparison",
         values(Comparison::ALL.iter().map(|v| v.value())),

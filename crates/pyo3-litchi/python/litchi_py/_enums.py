@@ -25,6 +25,7 @@ __all__ = [
     "FileFormat",
     "FormulaStatus",
     "MissingPolicy",
+    "OnLoss",
     "PageNumbers",
     "PartType",
     "RawAction",
@@ -56,6 +57,18 @@ def _parse(cls: Type[_E], text: str, aliases: Dict[str, str]) -> _E:
         ErrorCode.InvalidArgument,
         f"use a {cls.__name__} member: {', '.join(cls.__members__)}",
     )
+
+
+class OnLoss(enum.Enum):
+    """How conversion fidelity findings are handled by ``File.export``."""
+
+    Degrade = "degrade"
+    Fail = "fail"
+
+    @classmethod
+    def parse(cls, name: str) -> OnLoss:
+        """Parse ``degrade`` or ``fail`` case-insensitively."""
+        return _parse(cls, name, {})
 
 
 class FileFormat(enum.Enum):
@@ -397,6 +410,7 @@ ENUMS: Tuple[Type[enum.Enum], ...] = (
     FileFormat,
     FormulaStatus,
     MissingPolicy,
+    OnLoss,
     PageNumbers,
     PartType,
     RawAction,

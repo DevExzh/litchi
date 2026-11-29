@@ -24,8 +24,10 @@ use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBytes, PyDict, PyList, PyModule, PyString};
 
+use crate::conversion::{self, Converted, Exported};
 use crate::enums::{
-    BatchMode, CsvEncoding, FileFormat, MissingPolicy, PageNumbers, PartType, RawAction, ViewMode,
+    BatchMode, CsvEncoding, FileFormat, MissingPolicy, OnLoss, PageNumbers, PartType, RawAction,
+    ViewMode,
 };
 use crate::errors::Failure;
 use crate::ints;
@@ -1091,6 +1093,67 @@ impl File {
         let file = self.handle()?;
         let bytes = py.detach(|| file.to_bytes().map_err(|error| Failure::read(&error)))?;
         Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// Convert this immutable snapshot to another supported Office format in memory.
+    ///
+    /// The returned ``Converted`` contains target bytes and a typed fidelity
+    /// report. ``on_loss=OnLoss.Fail`` refuses the first degraded or dropped
+    /// construct. Resource limits are applied while the target is serialized.
+    #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    fn convert_to(
+        &self,
+        py: Python<'_>,
+        target: FileFormat,
+        on_loss: OnLoss,
+        max_input_bytes: Option<u64>,
+        max_output_bytes: Option<u64>,
+        max_findings: Option<usize>,
+        max_xml_attributes: Option<usize>,
+    ) -> PyResult<Converted> {
+        let file = self.handle()?;
+        let options = conversion::options(
+            on_loss,
+            max_input_bytes,
+            max_output_bytes,
+            max_findings,
+            max_xml_attributes,
+        );
+        let converted = py.detach(|| {
+            file.convert_to_with(conversion::target(target), &options)
+                .map_err(|error| Failure::read(&error))
+        })?;
+        Ok(Converted::from_core(converted)?)
+    }
+
+    /// Convert and atomically export this immutable snapshot to ``path``.
+    ///
+    /// The destination extension selects the target format. The existing
+    /// destination is left untouched when conversion or publication fails.
+    #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    fn export(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        on_loss: OnLoss,
+        max_input_bytes: Option<u64>,
+        max_output_bytes: Option<u64>,
+        max_findings: Option<usize>,
+        max_xml_attributes: Option<usize>,
+    ) -> PyResult<Exported> {
+        let file = self.handle()?;
+        let options = conversion::options(
+            on_loss,
+            max_input_bytes,
+            max_output_bytes,
+            max_findings,
+            max_xml_attributes,
+        );
+        let exported = py.detach(|| {
+            file.export_with(&path, &options)
+                .map_err(|error| Failure::read(&error))
+        })?;
+        Ok(Exported::from_core(exported)?)
     }
 
     /// The document as an OfficeCLI v2 batch: a list of item dicts that
