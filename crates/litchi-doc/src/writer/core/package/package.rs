@@ -315,6 +315,7 @@ impl Builder {
                     &self.tables[table],
                     text_fc_start,
                     &mut text_stream,
+                    &mut data_stream,
                     &mut current_cp,
                     &mut pieces,
                     &mut chpx_entries,
@@ -464,6 +465,7 @@ impl Builder {
                 &self.tables[table],
                 text_fc_start,
                 &mut text_stream,
+                &mut data_stream,
                 &mut current_cp,
                 &mut pieces,
                 &mut chpx_entries,
@@ -477,6 +479,7 @@ impl Builder {
         self.append_tables_to_main_story(
             text_fc_start,
             &mut text_stream,
+            &mut data_stream,
             &mut current_cp,
             &mut pieces,
             &mut chpx_entries,

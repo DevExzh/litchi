@@ -1,3 +1,4 @@
+use crate::sprm_operations::SPRM_C_PIC_LOCATION;
 use crate::writer::core::{
     codec,
     model::{
@@ -12,6 +13,7 @@ impl Builder {
         &self,
         text_fc_start: u32,
         text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
         current_cp: &mut u32,
         pieces: &mut Vec<Piece>,
         chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
@@ -28,6 +30,7 @@ impl Builder {
                 table,
                 text_fc_start,
                 text_stream,
+                data_stream,
                 current_cp,
                 pieces,
                 chpx_entries,
@@ -46,6 +49,7 @@ impl Builder {
         table: &crate::writer::core::model::WritableTable,
         text_fc_start: u32,
         text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
         current_cp: &mut u32,
         pieces: &mut Vec<Piece>,
         chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
@@ -102,6 +106,7 @@ impl Builder {
                         1,
                         text_fc_start,
                         text_stream,
+                        data_stream,
                         current_cp,
                         pieces,
                         chpx_entries,
@@ -158,6 +163,7 @@ impl Builder {
         depth: i32,
         text_fc_start: u32,
         text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
         current_cp: &mut u32,
         pieces: &mut Vec<Piece>,
         chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
@@ -176,7 +182,7 @@ impl Builder {
         for (index, paragraph) in cell.paragraphs.iter().enumerate() {
             let last = index == last_paragraph;
             let terminator = if last && !has_nested { 0x0007 } else { 0x000D };
-            Self::append_table_paragraph_with_depth(
+            self.append_table_paragraph_with_depth(
                 paragraph,
                 terminator,
                 depth,
@@ -184,6 +190,7 @@ impl Builder {
                 false,
                 text_fc_start,
                 text_stream,
+                data_stream,
                 current_cp,
                 pieces,
                 chpx_entries,
@@ -199,6 +206,7 @@ impl Builder {
                 depth + 1,
                 text_fc_start,
                 text_stream,
+                data_stream,
                 current_cp,
                 pieces,
                 chpx_entries,
@@ -221,7 +229,7 @@ impl Builder {
                     ..crate::writer::core::model::ParagraphFormatting::default()
                 },
             };
-            Self::append_table_paragraph_with_depth(
+            self.append_table_paragraph_with_depth(
                 &paragraph,
                 0x0007,
                 depth,
@@ -229,6 +237,7 @@ impl Builder {
                 true,
                 text_fc_start,
                 text_stream,
+                data_stream,
                 current_cp,
                 pieces,
                 chpx_entries,
@@ -247,6 +256,7 @@ impl Builder {
         depth: i32,
         text_fc_start: u32,
         text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
         current_cp: &mut u32,
         pieces: &mut Vec<Piece>,
         chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
@@ -298,6 +308,7 @@ impl Builder {
                     depth,
                     text_fc_start,
                     text_stream,
+                    data_stream,
                     current_cp,
                     pieces,
                     chpx_entries,
@@ -340,6 +351,7 @@ impl Builder {
         reason = "the serializer threads shared bounded output tables through one write step"
     )]
     pub(in crate::writer::core::package) fn append_table_paragraph_with_depth(
+        &self,
         paragraph: &WritableParagraph,
         terminator: u16,
         depth: i32,
@@ -347,6 +359,7 @@ impl Builder {
         open_cell: bool,
         text_fc_start: u32,
         text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
         current_cp: &mut u32,
         pieces: &mut Vec<Piece>,
         chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
@@ -370,10 +383,35 @@ impl Builder {
                     WriteError::InvalidData("DOC text stream exceeds 32-bit FC space".to_string())
                 })?)
                 .ok_or_else(|| WriteError::InvalidData("DOC table run FC overflows".to_string()))?;
-            let run_cps = utf16_code_unit_len(&run.text)?;
-            if contains_field_character(&run.text) {
+            let run_text = if run.picture_index.is_some() {
+                "\u{0001}"
+            } else {
+                &run.text
+            };
+            let run_cps = utf16_code_unit_len(run_text)?;
+            let mut grpprl =
+                codec::build_revision_chpx_grpprl(&run.formatting, font_builder, revision_data)?;
+            if let Some(picture_index) = run.picture_index {
+                let entry = self.pictures.get(picture_index as usize).ok_or_else(|| {
+                    WriteError::InvalidData(format!(
+                        "DOC picture index {picture_index} is out of range"
+                    ))
+                })?;
+                let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                    WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
+                })?;
+                crate::writer::images::write_picture_block(
+                    &entry.picture,
+                    entry.shape_id,
+                    data_stream,
+                    litchi_odraw::image::Limits::default(),
+                )?;
+                grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
+                grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+            }
+            if contains_field_character(run_text) {
                 let mut offset = 0u32;
-                for ch in run.text.chars() {
+                for ch in run_text.chars() {
                     let cp = current_cp
                         .checked_add(paragraph_cps)
                         .and_then(|value| value.checked_add(offset))
@@ -389,7 +427,7 @@ impl Builder {
                         WriteError::InvalidData("DOC table run CP range overflows".to_string())
                     })?;
                 }
-            } else if let Some(last) = run.text.chars().next_back() {
+            } else if let Some(last) = run_text.chars().next_back() {
                 // Without a field character the walk above records nothing;
                 // its only other outcome is refusing a run whose CPs pass the
                 // 32-bit range, which the last character's CP decides.
@@ -403,17 +441,13 @@ impl Builder {
                         )
                     })?;
             }
-            text_stream.push_utf16le(&run.text, run_cps);
+            text_stream.push_utf16le(run_text, run_cps);
             let run_fc_end = run_fc_start
                 .checked_add(run_cps.checked_mul(2).ok_or_else(|| {
                     WriteError::InvalidData("DOC table run FC overflows".to_string())
                 })?)
                 .ok_or_else(|| WriteError::InvalidData("DOC table run FC overflows".to_string()))?;
-            chpx_entries.push((
-                run_fc_start,
-                run_fc_end,
-                codec::build_revision_chpx_grpprl(&run.formatting, font_builder, revision_data)?,
-            ));
+            chpx_entries.push((run_fc_start, run_fc_end, grpprl));
             last_chpx = Some(chpx_entries.len() - 1);
             paragraph_cps = paragraph_cps.checked_add(run_cps).ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph CP range overflows".to_string())

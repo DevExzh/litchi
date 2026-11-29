@@ -404,6 +404,23 @@ impl Builder {
         items: Vec<super::ParagraphItem>,
         para_fmt: ParagraphFormatting,
     ) -> Result<(), WriteError> {
+        let paragraph = self.writable_paragraph_from_items(items, para_fmt)?;
+        if paragraph.runs.is_empty() {
+            return self.add_paragraph_with_format(
+                "",
+                CharacterFormatting::default(),
+                paragraph.formatting,
+            );
+        }
+        self.paragraphs.push(paragraph);
+        Ok(())
+    }
+
+    fn writable_paragraph_from_items(
+        &mut self,
+        items: Vec<super::ParagraphItem>,
+        para_fmt: ParagraphFormatting,
+    ) -> Result<WritableParagraph, WriteError> {
         let mut runs = Vec::with_capacity(items.len());
         for item in items {
             let (text, formatting, picture) = match item {
@@ -445,14 +462,10 @@ impl Builder {
                 shape_index: None,
             });
         }
-        if runs.is_empty() {
-            return self.add_paragraph_with_format("", CharacterFormatting::default(), para_fmt);
-        }
-        self.paragraphs.push(WritableParagraph {
+        Ok(WritableParagraph {
             runs,
             formatting: para_fmt,
-        });
-        Ok(())
+        })
     }
 
     pub fn insert_picture(
@@ -1161,6 +1174,27 @@ impl Builder {
         Ok(())
     }
 
+    /// Replace a nested table cell with one paragraph composed of typed text
+    /// and picture items.
+    pub fn set_table_path_cell_paragraph_items(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        items: Vec<super::ParagraphItem>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let paragraph = self.writable_paragraph_from_items(items, formatting)?;
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs = vec![paragraph];
+        Ok(())
+    }
+
     pub fn append_table_path_cell_paragraph_runs(
         &mut self,
         path: &TablePath,
@@ -1177,6 +1211,27 @@ impl Builder {
             .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
         cell.paragraphs
             .push(writable_paragraph_from_runs(runs, formatting));
+        Ok(())
+    }
+
+    /// Append a paragraph composed of typed text and picture items to a
+    /// nested table cell.
+    pub fn append_table_path_cell_paragraph_items(
+        &mut self,
+        path: &TablePath,
+        row: usize,
+        col: usize,
+        items: Vec<super::ParagraphItem>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let paragraph = self.writable_paragraph_from_items(items, formatting)?;
+        let table = self.table_path_mut(path)?;
+        let cell = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(col))
+            .ok_or_else(|| WriteError::InvalidData("Nested table cell not found".to_string()))?;
+        cell.paragraphs.push(paragraph);
         Ok(())
     }
 
@@ -1418,6 +1473,21 @@ impl Builder {
         Ok(())
     }
 
+    /// Replace a table cell with one paragraph composed of typed text and
+    /// picture items.
+    pub fn set_table_cell_paragraph_items(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        items: Vec<super::ParagraphItem>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let paragraph = self.writable_paragraph_from_items(items, formatting)?;
+        self.table_cell_mut(table_idx, row, col)?.paragraphs = vec![paragraph];
+        Ok(())
+    }
+
     /// Append a paragraph composed of formatted runs to a table cell.
     pub fn append_table_cell_paragraph_runs(
         &mut self,
@@ -1428,6 +1498,23 @@ impl Builder {
         formatting: ParagraphFormatting,
     ) -> Result<(), WriteError> {
         let paragraph = writable_paragraph_from_runs(runs, formatting);
+        self.table_cell_mut(table_idx, row, col)?
+            .paragraphs
+            .push(paragraph);
+        Ok(())
+    }
+
+    /// Append a paragraph composed of typed text and picture items to a table
+    /// cell.
+    pub fn append_table_cell_paragraph_items(
+        &mut self,
+        table_idx: usize,
+        row: usize,
+        col: usize,
+        items: Vec<super::ParagraphItem>,
+        formatting: ParagraphFormatting,
+    ) -> Result<(), WriteError> {
+        let paragraph = self.writable_paragraph_from_items(items, formatting)?;
         self.table_cell_mut(table_idx, row, col)?
             .paragraphs
             .push(paragraph);

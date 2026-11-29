@@ -1299,22 +1299,36 @@ impl Writer<'_, '_, '_> {
                     if nested_seen {
                         self.loss_once(Category::Tables, location, Reason::Approximated)?;
                     }
-                    let (runs, formatting) = self.story_runs(paragraph, Story::Main, index)?;
-                    self.cp += runs.iter().map(|(text, _)| utf16_len(text)).sum::<u32>() + 1;
+                    if paragraph.inlines.iter().any(|inline| {
+                        matches!(inline, Inline::Picture(picture) if picture.floating.is_some())
+                    }) {
+                        self.recorder.degraded(
+                            Category::Images,
+                            Location::TableCell {
+                                table: index,
+                                row: row_index,
+                                column,
+                            },
+                            Reason::Approximated,
+                        )?;
+                    }
+                    let (items, formatting) =
+                        self.paragraph_items(paragraph, Story::Main, index, false)?;
+                    self.cp += paragraph_output_length(paragraph) + 1;
                     let result = if paragraph_number == 0 {
-                        self.builder.set_table_cell_paragraph_runs(
+                        self.builder.set_table_cell_paragraph_items(
                             table_index,
                             row_index,
                             column,
-                            runs,
+                            items,
                             formatting,
                         )
                     } else {
-                        self.builder.append_table_cell_paragraph_runs(
+                        self.builder.append_table_cell_paragraph_items(
                             table_index,
                             row_index,
                             column,
-                            runs,
+                            items,
                             formatting,
                         )
                     };
@@ -1479,9 +1493,13 @@ impl Writer<'_, '_, '_> {
                     .collect::<Vec<_>>();
                 let mut prepared_paragraphs = Vec::new();
                 for paragraph in paragraphs {
-                    let (runs, paragraph_formatting) =
-                        self.story_runs(paragraph, Story::Main, parent_row + row_index)?;
-                    prepared_paragraphs.push((runs, paragraph_formatting));
+                    let (items, paragraph_formatting) = self.paragraph_items(
+                        paragraph,
+                        Story::Main,
+                        parent_row + row_index,
+                        false,
+                    )?;
+                    prepared_paragraphs.push((items, paragraph_formatting));
                 }
                 prepared_cells.push((column, prepared_paragraphs, child_tables));
                 column += span;
@@ -1503,21 +1521,21 @@ impl Writer<'_, '_, '_> {
                 .set_table_path_row_formatting(&current, row_index, formatting)
                 .map_err(write_error)?;
             for (column, paragraphs, children) in cells {
-                for (number, (runs, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
+                for (number, (items, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
                     let result = if number == 0 {
-                        self.builder.set_table_path_cell_paragraph_runs(
+                        self.builder.set_table_path_cell_paragraph_items(
                             &current,
                             row_index,
                             column,
-                            runs,
+                            items,
                             paragraph_formatting,
                         )
                     } else {
-                        self.builder.append_table_path_cell_paragraph_runs(
+                        self.builder.append_table_path_cell_paragraph_items(
                             &current,
                             row_index,
                             column,
-                            runs,
+                            items,
                             paragraph_formatting,
                         )
                     };

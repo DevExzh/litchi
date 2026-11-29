@@ -510,3 +510,73 @@ fn docx_notes_and_headers_keep_story_positions_in_both_directions() {
         })
     );
 }
+
+#[test]
+fn header_picture_survives_docx_docx_round_trip() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(root.join("../../test-data/ooxml/docx/headerPic.docx")).unwrap();
+    let source = litchi_docx::Package::from_bytes(&bytes).unwrap();
+    let (model, _) = litchi_docx::compose::read(&source).unwrap();
+    let source_pictures = model
+        .sections
+        .iter()
+        .flat_map(|section| [&section.headers, &section.footers])
+        .flat_map(|set| [&set.default, &set.first, &set.even])
+        .flatten()
+        .flat_map(|blocks| blocks.iter())
+        .filter_map(|block| match block {
+            litchi_docx::compose::Block::Paragraph(paragraph) => Some(paragraph),
+            litchi_docx::compose::Block::Table(_) => None,
+        })
+        .flat_map(|paragraph| paragraph.inlines.iter())
+        .filter(|inline| matches!(inline, litchi_docx::compose::Inline::Picture(_)))
+        .count();
+    assert!(source_pictures > 0);
+
+    let doc = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&doc.output).unwrap();
+    let document = package.document();
+    let mut target_pictures = 0;
+    for story in document
+        .headers()
+        .unwrap()
+        .into_iter()
+        .chain(document.footers().unwrap())
+    {
+        for paragraph in story.paragraphs().unwrap() {
+            for run in paragraph.runs().unwrap() {
+                if let Some(image) = run.image() {
+                    assert!(
+                        !document
+                            .image_data(image)
+                            .unwrap()
+                            .data()
+                            .unwrap()
+                            .is_empty()
+                    );
+                    target_pictures += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(target_pictures, source_pictures);
+
+    let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+    let reopened = litchi_docx::Package::from_bytes(&back.output).unwrap();
+    let (back_model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    let back_pictures = back_model
+        .sections
+        .iter()
+        .flat_map(|section| [&section.headers, &section.footers])
+        .flat_map(|set| [&set.default, &set.first, &set.even])
+        .flatten()
+        .flat_map(|blocks| blocks.iter())
+        .filter_map(|block| match block {
+            litchi_docx::compose::Block::Paragraph(paragraph) => Some(paragraph),
+            litchi_docx::compose::Block::Table(_) => None,
+        })
+        .flat_map(|paragraph| paragraph.inlines.iter())
+        .filter(|inline| matches!(inline, litchi_docx::compose::Inline::Picture(_)))
+        .count();
+    assert_eq!(back_pictures, source_pictures);
+}
