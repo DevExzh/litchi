@@ -525,6 +525,27 @@ impl<'a, 'output, W: Write + ?Sized> SequentialTextWriter<'a, 'output, W> {
         Ok(())
     }
 
+    /// Finish the stream with the legacy terminal newline when an object was
+    /// emitted. The newline participates in the byte limit and sink progress.
+    pub fn write_terminal_newline<E>(&mut self) -> Result<(), TextOutputError<E>> {
+        if self.progress.objects_written == 0 {
+            return Ok(());
+        }
+        let required = self
+            .progress
+            .bytes_written
+            .checked_add(1)
+            .unwrap_or(u64::MAX);
+        if required > self.options.max_output_bytes {
+            return Err(self.limit_error(
+                TextOutputLimitKind::OutputBytes,
+                required,
+                self.options.max_output_bytes,
+            ));
+        }
+        self.write_bytes(b"\n")
+    }
+
     /// Finish the conversion and return exact progress.
     #[must_use]
     pub const fn finish(self) -> TextOutputReport {

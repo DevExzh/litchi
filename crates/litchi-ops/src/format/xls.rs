@@ -11,10 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_cfb::OleFile;
 use litchi_core::sheet::WorkbookTrait;
-use litchi_core::{
-    FileFormat, Metadata, SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions,
-    TextOutputReport,
-};
+use litchi_core::{FileFormat, Metadata, TextOutputError, TextOutputOptions, TextOutputReport};
 use litchi_xls::{Package, SourceBackedWorkbook};
 
 use super::LegacyOpen;
@@ -536,12 +533,9 @@ impl Xls {
                 .write_text_to(output, options)
                 .map_err(map_text_output_error);
         }
-        let text = workbook
-            .text_with_options(options)
-            .map_err(map_text_output_error)?;
-        let mut writer = SequentialTextWriter::new(output, options);
-        writer.write_object(TextObjectKind::Paragraph, &text)?;
-        Ok(writer.finish())
+        workbook
+            .write_text_to(output, options)
+            .map_err(map_text_output_error)
     }
 
     /// Read package metadata under the native source consistency fence.
