@@ -436,7 +436,7 @@ fn native_fixture_theme_is_typed_and_workbook_owned() {
     assert!(!parsed.name.is_empty());
     assert_eq!(
         parsed.colors.color(Slot::Accent1),
-        Some(&Color::Rgb("5B9BD5".to_owned()))
+        Some(&Color::rgb("5B9BD5").expect("valid RGB color"))
     );
     assert_eq!(parsed.fonts.major().latin, "Calibri Light");
     assert_eq!(parsed.fonts.minor().latin, "Calibri");
@@ -476,7 +476,7 @@ fn authored_typed_theme_survives_save_and_reopen() {
     assert_eq!(reopened_theme.theme().name, "Litchi Authored Theme");
     assert_eq!(
         reopened_theme.theme().colors.color(Slot::Accent1),
-        Some(&Color::Rgb("4472C4".to_owned()))
+        Some(&Color::rgb("4472C4").expect("valid RGB color"))
     );
 }
 
@@ -507,7 +507,7 @@ fn typed_change_retains_opaque_xml_and_inverse_is_exact() {
     );
     assert_eq!(
         typed_theme(&workbook).theme().colors.color(Slot::Accent1),
-        Some(&Color::Rgb("FF0000".to_owned()))
+        Some(&Color::rgb("FF0000").expect("valid RGB color"))
     );
 
     assert_eq!(

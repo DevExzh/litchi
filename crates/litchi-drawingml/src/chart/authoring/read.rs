@@ -76,15 +76,16 @@ impl Parsed {
 ///
 /// ```
 /// use litchi_drawingml::chart::authoring::{self, Kind, Series, Spec, Variant};
+/// use litchi_drawingml::color::Argb;
 ///
 /// let spec = Spec::new(Variant::new(Kind::Bar))
 ///     .with_title("Sales")
 ///     .with_categories(["Q1", "Q2"])
-///     .with_series(Series::new("East", vec![1.0, 2.0]).with_color("4472C4"));
+///     .with_series(Series::new("East", vec![1.0, 2.0]).with_color(Argb::parse("4472C4")?));
 /// let xml = spec.to_xml(None)?;
 /// let parsed = authoring::read(&xml, &litchi_drawingml::chart::Limits::DEFAULT)?;
 /// assert_eq!(parsed.spec.variant().kind, Kind::Bar);
-/// assert_eq!(parsed.spec.series()[0].color.as_deref(), Some("4472C4"));
+/// assert_eq!(parsed.spec.series()[0].color, Some(Argb::parse("4472C4")?));
 /// assert!(parsed.is_authored(&xml, &litchi_drawingml::chart::Limits::DEFAULT));
 /// # Ok::<(), litchi_drawingml::Error>(())
 /// ```

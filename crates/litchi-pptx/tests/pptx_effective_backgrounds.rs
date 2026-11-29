@@ -1,5 +1,5 @@
 use litchi_opc::{OpcPackage, PackURI};
-use litchi_pptx::SlideBackground;
+use litchi_pptx::{BackgroundColor, SlideBackground};
 
 const SOLID_BACKGROUND: &str = include_str!("../../../test-data/ooxml/pptx/backgrounds/solid.xml");
 
@@ -52,7 +52,7 @@ fn assert_solid(background: SlideBackground, expected_color: &str) {
     assert_eq!(
         background,
         SlideBackground::Solid {
-            color: expected_color.to_string(),
+            color: BackgroundColor::parse(expected_color).unwrap(),
         }
     );
 }
