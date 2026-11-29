@@ -36,22 +36,14 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 The tables and plots below are pinned local runs. The process was pinned to
 CPU 0, used generated inputs for the unified suite, and used
 `test-data/ooxml/docx/comment.docx` for the matched DOCX comparison. Times are
-Criterion medians or the probe's elapsed wall time, in milliseconds unless
+Criterion time estimates or the probe's elapsed wall time, in milliseconds unless
 shown otherwise. Results from different format families are directional because
 their packages and semantic models have different sizes.
 
-| Workload | Input | Median |
+| Workload | Input | Time |
 | --- | --- | ---: |
-| Keynote `batch_add` | 100 shapes, n=100, one native commit | 21.1 ms |
-| Keynote `batch_add` | 1,000 shapes, n=100, one native commit | 862 ms |
-| DOC `batch_set` | 20 paragraphs, n=100, one native commit | 2.85 ms |
-| ODG `batch_set` | 20 shapes, n=100, one native commit | 7.89 ms |
-| ODC `batch_set` | 20 series, n=100, one native commit | 0.75 ms |
-| ODB `batch_set` | 20 queries, n=100, one native commit | 2.65 ms |
-| DOC `batch_add` | 20 paragraphs, n=100, 20 native commits | 9.3 ms |
-| ODG `batch_add` | 20 shapes, n=100, 20 native commits | 29.6 ms |
-| ODC `batch_add` | 20 series, n=100, 20 native commits | 16.5 ms |
-| ODB `batch_add` | 20 queries, n=100, 20 native commits | 7.1 ms |
+| Keynote `batch_add` | n=100, 100 ops, one native commit | 21.1 ms |
+| Keynote `batch_add` | n=100, 1,000 ops, one native commit | 862 ms |
 | Facade DOCX open plus text | 2,344-byte fixture | 52.2 µs |
 | Leaf DOCX open plus text | 2,344-byte fixture | 71.2 µs |
 | Litchi XLSX open plus cells | 3,053-byte fixture | 131.2 µs |
@@ -61,24 +53,41 @@ The scaling sweep below used the same generated inputs, CPU pinning, and ten
 Criterion samples for every point. The operation count was 100 unless shown
 otherwise.
 
-| Workload | n=100 | n=1000 |
-| --- | ---: | ---: |
-| Keynote `batch_set` | 47.4 ms | 818.7 ms |
-| Keynote `batch_add` | 21.1 ms | 862 ms |
-| DOC `batch_set` | 17.5 ms | 1.09 s |
-| ODG `batch_set` | 35.9 ms | 348 ms |
-| ODC `batch_set` | 0.782 ms | 6.60 ms |
-| ODB `batch_set` | 12.4 ms | 109 ms |
-| DOC `batch_add` | 78.2 ms | skipped by the format's operation limit |
-| ODG `batch_add` | 203 ms | 1.35 s |
-| ODC `batch_add` | 112 ms | 705 ms |
-| ODB `batch_add` | 47.3 ms | 300 ms |
+| Workload | Initial n | Operations | Time |
+| --- | ---: | ---: | ---: |
+| Keynote `batch_set` | 100 | 100 | 47.4 ms |
+| Keynote `batch_set` | 100 | 1,000 | 75.7 ms |
+| Keynote `batch_set` | 1,000 | 100 | 818.7 ms |
+| Keynote `batch_add` | 100 | 100 | 21.1 ms |
+| Keynote `batch_add` | 100 | 1,000 | 862 ms |
+| Keynote `batch_add` | 1,000 | 100 | refused by the semantic limit |
+| DOC `batch_set` | 100 | 100 | 17.5 ms |
+| DOC `batch_set` | 1,000 | 100 | 1.09 s |
+| ODG `batch_set` | 100 | 100 | 35.9 ms |
+| ODG `batch_set` | 1,000 | 100 | 348 ms |
+| ODC `batch_set` | 100 | 100 | 0.782 ms |
+| ODC `batch_set` | 1,000 | 100 | 6.60 ms |
+| ODB `batch_set` | 100 | 100 | 12.4 ms |
+| ODB `batch_set` | 1,000 | 100 | 109 ms |
+| DOC `batch_add` | 100 | 100 | 78.2 ms |
+| DOC `batch_add` | 1,000 | 100 | refused by the semantic limit |
+| ODG `batch_add` | 100 | 100 | 203 ms |
+| ODG `batch_add` | 1,000 | 100 | 1.35 s |
+| ODC `batch_add` | 100 | 100 | 112 ms |
+| ODC `batch_add` | 1,000 | 100 | 705 ms |
+| ODB `batch_add` | 100 | 100 | 47.3 ms |
+| ODB `batch_add` | 1,000 | 100 | 300 ms |
 
 The Keynote batch-add implementation now counts staged drawable ordinals in an
 indexed counter and verifies the final slide inventory once per affected slide.
-On the pinned CPU-0 run, 100 operations fell from 63.7 ms to 21.1 ms and 1,000
-operations fell from 3.19 s to 862 ms. The n=1000 case was not run because the
-generated document exceeded its semantic limit.
+The two measured Keynote batch-add rows use the same initial document size
+(`n=100`) and differ in operation count. The initial `n=1000` batch-add case
+was refused by the semantic limit and has no timing.
+The paired Keynote comparison at `n=100` measured 63.7 ms before the change
+and 21.1 ms after it for 100 operations, then 3.19 s before and 862 ms after
+it for 1,000 operations. The Keynote `batch_set` rows use the same pinned
+Criterion run with 100 operations at `n=100` and `n=1000`, plus 1,000
+operations at `n=100`.
 
 DOC paragraph replacements use the same native edit and now apply deferred
 text changes in descending paragraph order. The paired run moved from 19.2 ms
@@ -92,8 +101,7 @@ The Keynote batch path stages consecutive drawable additions in one leaf
 transaction. Structural additions in DOC and the ODF object formats retain one
 leaf commit per item, so their totals are not used as a cross-family ranking.
 The ODF set-batch path interns repeated property families and keeps one native
-commit for each set batch. The post-change set-batch run is shown above. Its
-small differences from the earlier run are within normal local noise.
+commit for each set batch.
 
 ![Keynote batch-add timings](benchmarks/keynote-batch.svg)
 
