@@ -524,6 +524,8 @@ pub(crate) struct UserShapeData {
     pub shadow_opacity: Option<u32>,
     /// Shadow type
     pub shadow_type: Option<u32>,
+    /// Further simple `OfficeArt` properties as `(id, value)`.
+    pub extra_properties: Vec<(u16, u32)>,
 }
 
 impl Default for UserShapeData {
@@ -577,6 +579,7 @@ impl Default for UserShapeData {
             shadow_offset_y: None,
             shadow_opacity: None,
             shadow_type: None,
+            extra_properties: Vec::new(),
         }
     }
 }

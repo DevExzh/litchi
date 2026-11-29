@@ -355,6 +355,13 @@ pub mod raw;
 /// XLS file writing
 pub mod writer;
 
+/// Named cell styles read from the workbook globals.
+pub mod cell_style;
+/// BIFF8 formula tokens as a typed expression tree.
+pub mod formula_expr;
+/// Shared-formula templates read from worksheets.
+pub mod shared_formula;
+
 pub use access::{WriteAccess, WriteAccessEncoding};
 pub use alignment::{
     CellAlignment, HorizontalAlignment, ReadingOrder, TextRotation, VerticalAlignment,

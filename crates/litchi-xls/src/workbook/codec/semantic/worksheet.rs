@@ -1146,6 +1146,22 @@ impl<R: Read + Seek> Reader<R> {
             }
         }
         worksheet.set_array_formulas(array_formulas);
+        let mut shared: Vec<_> = shared_formulas
+            .iter()
+            .map(|(anchor, template)| {
+                crate::shared_formula::SharedFormula::new(
+                    (template.first_row, template.last_row),
+                    (
+                        u8::try_from(template.first_col).unwrap_or(u8::MAX),
+                        u8::try_from(template.last_col).unwrap_or(u8::MAX),
+                    ),
+                    *anchor,
+                    template.tokens(),
+                )
+            })
+            .collect();
+        shared.sort_unstable_by_key(crate::shared_formula::SharedFormula::anchor);
+        worksheet.set_shared_formulas(shared);
         for table in pivot_table_collector.finish()? {
             worksheet.add_pivot_table(table)?;
         }

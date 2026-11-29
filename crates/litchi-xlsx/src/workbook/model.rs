@@ -1466,6 +1466,18 @@ impl Worksheet {
         worksheet::page_setup(self)
     }
 
+    /// Read optional page settings while dropping the three producer values
+    /// that Excel and LibreOffice treat as absent. Strict [`Self::page_setup`]
+    /// and authored setters continue to reject those values.
+    pub fn page_setup_tolerant(
+        &self,
+    ) -> Result<(
+        Option<crate::page_setup::Setup>,
+        Vec<crate::page_setup::OptionalPageSetupDefect>,
+    )> {
+        crate::page_setup::parse_worksheet_page_setup_tolerant(worksheet::xml(self)?)
+    }
+
     /// Parse worksheet phonetic properties.
     pub fn phonetic_properties(
         &self,

@@ -1,0 +1,667 @@
+//! PPT <-> PPTX conversion against the native Office twins: oracle
+//! comparison, round trips, output validity and the fidelity report.
+
+#![cfg(feature = "slide")]
+
+mod common;
+
+use common::slide::{DeckSummary, ShapeClass, SlideSummary, summarize};
+use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, Severity, convert};
+
+/// Geometry tolerance: an eighth of an inch.
+const TOLERANCE: i64 = 914_400 / 8;
+
+/// A difference a converted presentation is allowed to have from its
+/// native twin, because the converter or the formats cannot do better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Allowed {
+    /// The text of a slide differs (field values, placeholder prompts).
+    SlideText(usize),
+    /// The shape classes of a slide differ (flattened groups, frames).
+    Shapes(usize),
+    /// The geometry of text frames on a slide is not compared.
+    Geometry(usize),
+    /// The comment count of a slide differs.
+    Comments(usize),
+    /// The notes of a slide differ.
+    Notes(usize),
+    /// The transition flag of a slide differs.
+    Transition(usize),
+}
+
+/// The differences allowed per fixture and direction.
+fn allowed(stem: &str, to: FileFormat) -> Vec<Allowed> {
+    use Allowed::{Comments, Shapes, SlideText, Transition};
+    // Shape classes differ throughout: PPT stores pictures, OLE and media
+    // frames, lines and table groups differently from PresentationML, and
+    // the PPT builder flattens groups and draws master decorations on each
+    // slide. The comparison keeps table counts and text-frame geometry.
+    let mut list: Vec<Allowed> = (0..16).map(Shapes).collect();
+    match (stem, to) {
+        // PowerPoint keeps date and footer text on the PPT master but on
+        // each PPTX slide; the PPT builder draws the PPTX master's text box
+        // on every slide.
+        ("powerpoint-master-motion", _) => list.extend((0..7).map(SlideText)),
+        // SmartArt text exists only in the PPTX drawing fallback, which the
+        // converter keeps as shapes.
+        ("powerpoint-visual-objects", FileFormat::Ppt) => list.push(SlideText(2)),
+        _ => {},
+    }
+    match (stem, to) {
+        // Office drops the modern comment when it saves PPT, and the PPT
+        // comment becomes a modern one when it saves PPTX; the converter
+        // keeps the comment in both directions.
+        ("powerpoint-master-motion", _) => list.push(Comments(4)),
+        ("powerpoint-navigation-review", _) => list.push(Comments(3)),
+        _ => {},
+    }
+    if to == FileFormat::Ppt {
+        // PowerPoint writes an empty slide-show info record with an effect
+        // for a hidden slide; the builder writes only the hidden flag.
+        match stem {
+            "powerpoint-master-motion" => list.push(Transition(3)),
+            "powerpoint-navigation-review" => list.push(Transition(2)),
+            _ => {},
+        }
+    }
+    list
+}
+
+/// Slide-number fields read as `*` from PPT text and as their value from
+/// PPTX text; both become `#`.
+fn fields(text: &str, slide: usize) -> String {
+    let number = (slide + 1).to_string();
+    text.split(' ')
+        .map(|token| {
+            if token == "*" || token == number {
+                "#"
+            } else {
+                token
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn compare(
+    converted: &DeckSummary,
+    twin: &DeckSummary,
+    allowed: &[Allowed],
+    context: &str,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if (converted.size.0 - twin.size.0).abs() > TOLERANCE
+        || (converted.size.1 - twin.size.1).abs() > TOLERANCE
+    {
+        problems.push(format!(
+            "{context}: slide size {:?} != {:?}",
+            converted.size, twin.size
+        ));
+    }
+    if converted.slides.len() != twin.slides.len() {
+        problems.push(format!(
+            "{context}: {} slides != {}",
+            converted.slides.len(),
+            twin.slides.len()
+        ));
+        return problems;
+    }
+    for (index, (left, right)) in converted.slides.iter().zip(&twin.slides).enumerate() {
+        compare_slide(index, left, right, allowed, context, &mut problems);
+    }
+    problems
+}
+
+#[test]
+fn authored_multiple_masters_keep_legacy_identity_links() {
+    let mut master_a_shape = litchi_pptx::authoring::Shape::new(
+        10,
+        litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
+    );
+    master_a_shape.xfrm = Some(litchi_pptx::authoring::Xfrm {
+        x: 100_000,
+        y: 100_000,
+        cx: 1_500_000,
+        cy: 300_000,
+        ..litchi_pptx::authoring::Xfrm::default()
+    });
+    master_a_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER A"));
+    let mut master_b_shape = master_a_shape.clone();
+    master_b_shape.id = 20;
+    master_b_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER B"));
+    let first = litchi_pptx::authoring::Slide {
+        master: 0,
+        ..litchi_pptx::authoring::Slide::default()
+    };
+    let second = litchi_pptx::authoring::Slide {
+        master: 1,
+        ..litchi_pptx::authoring::Slide::default()
+    };
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        masters: vec![
+            litchi_pptx::authoring::Master {
+                shapes: vec![master_a_shape],
+                ..litchi_pptx::authoring::Master::default()
+            },
+            litchi_pptx::authoring::Master {
+                shapes: vec![master_b_shape],
+                ..litchi_pptx::authoring::Master::default()
+            },
+        ],
+        slides: vec![first, second],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
+    let presentation = package.presentation().expect("PPT presentation");
+    let structure = presentation.document_structure().expect("PPT structure");
+    assert_eq!(structure.masters().len(), 2);
+    assert_eq!(structure.slides().len(), 2);
+    assert_eq!(
+        structure
+            .masters()
+            .iter()
+            .map(|master| master.master_id())
+            .collect::<Vec<_>>(),
+        vec![0x8000_0000, 0x8000_0001]
+    );
+    let round_trip =
+        convert(&converted.output, FileFormat::Pptx, &Options::new()).expect("PPTX round trip");
+    let round_trip_package =
+        litchi_pptx::Package::from_bytes(&round_trip.output).expect("open round-trip PPTX");
+    let round_trip_deck =
+        litchi_pptx::authoring::read(&round_trip_package).expect("read round-trip authoring deck");
+    assert!(!round_trip_deck.slides[0].shapes.iter().any(|shape| {
+        shape
+            .text
+            .as_ref()
+            .is_some_and(|text| text.text().contains("MASTER A"))
+    }));
+    assert!(!round_trip_deck.slides[1].shapes.iter().any(|shape| {
+        shape
+            .text
+            .as_ref()
+            .is_some_and(|text| text.text().contains("MASTER B"))
+    }));
+    assert_eq!(round_trip_deck.masters.len(), 2);
+}
+
+#[test]
+fn authored_audio_media_keeps_payload_through_legacy_ppt() {
+    let mut audio = litchi_pptx::authoring::Shape::new(
+        11,
+        litchi_pptx::authoring::ShapeKind::Opaque {
+            what: litchi_pptx::authoring::Opaque::Media,
+            fallback: None,
+            payload: Some(litchi_pptx::authoring::OpaquePayload {
+                content_type: "audio/wav".into(),
+                bytes: vec![
+                    b'R', b'I', b'F', b'F', 36, 0, 0, 0, b'W', b'A', b'V', b'E', b'f', b'm', b't',
+                    b' ', 16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0,
+                    b'd', b'a', b't', b'a', 0, 0, 0, 0,
+                ],
+                media_kind: Some(litchi_pptx::authoring::MediaKind::Audio),
+                target: Some("/ppt/media/input.wav".into()),
+            }),
+        },
+    );
+    audio.xfrm = Some(litchi_pptx::authoring::Xfrm {
+        x: 914_400,
+        y: 914_400,
+        cx: 1_828_800,
+        cy: 914_400,
+        ..litchi_pptx::authoring::Xfrm::default()
+    });
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        slides: vec![litchi_pptx::authoring::Slide::new(vec![audio])],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
+    let media = package
+        .presentation()
+        .expect("presentation")
+        .external_media()
+        .expect("media")
+        .expect("media collection");
+    assert!(media.objects.iter().any(|object| {
+        matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
+            if value.sound_id.is_some())
+    }));
+}
+
+fn compare_slide(
+    index: usize,
+    left: &SlideSummary,
+    right: &SlideSummary,
+    allowed: &[Allowed],
+    context: &str,
+    problems: &mut Vec<String>,
+) {
+    let ok = |what: Allowed| allowed.contains(&what);
+    if fields(&left.text, index) != fields(&right.text, index) && !ok(Allowed::SlideText(index)) {
+        problems.push(format!(
+            "{context} slide {index}: text {:?} != {:?}",
+            left.text, right.text
+        ));
+    }
+    if left.notes != right.notes && !ok(Allowed::Notes(index)) {
+        problems.push(format!(
+            "{context} slide {index}: notes {:?} != {:?}",
+            left.notes, right.notes
+        ));
+    }
+    if left.hidden != right.hidden {
+        problems.push(format!(
+            "{context} slide {index}: hidden {} != {}",
+            left.hidden, right.hidden
+        ));
+    }
+    if left.comments != right.comments && !ok(Allowed::Comments(index)) {
+        problems.push(format!(
+            "{context} slide {index}: {} comments != {}",
+            left.comments, right.comments
+        ));
+    }
+    if left.transition && right.transition && left.effect != right.effect {
+        problems.push(format!(
+            "{context} slide {index}: effect {:?} != {:?}",
+            left.effect, right.effect
+        ));
+    }
+    if left.transition != right.transition && !ok(Allowed::Transition(index)) {
+        problems.push(format!(
+            "{context} slide {index}: transition {} != {}",
+            left.transition, right.transition
+        ));
+    }
+    if !ok(Allowed::Shapes(index)) {
+        let mut a = left.shapes.clone();
+        let mut b = right.shapes.clone();
+        a.sort();
+        b.sort();
+        if a != b {
+            problems.push(format!("{context} slide {index}: shapes {a:?} != {b:?}"));
+        }
+    }
+    if left.count(ShapeClass::Table) != right.count(ShapeClass::Table) {
+        problems.push(format!(
+            "{context} slide {index}: tables {} != {}",
+            left.count(ShapeClass::Table),
+            right.count(ShapeClass::Table)
+        ));
+    }
+    if !ok(Allowed::Geometry(index)) {
+        geometry(index, left, right, context, problems);
+    }
+}
+
+/// Text frames present on both sides, matched by text, sit within the
+/// tolerance of each other.
+fn geometry(
+    index: usize,
+    left: &SlideSummary,
+    right: &SlideSummary,
+    context: &str,
+    problems: &mut Vec<String>,
+) {
+    for frame in &left.text_frames {
+        if let Some(other) = right.text_frames.iter().find(|other| other.0 == frame.0) {
+            let close = (frame.1 - other.1).abs() <= TOLERANCE
+                && (frame.2 - other.2).abs() <= TOLERANCE
+                && (frame.3 - other.3).abs() <= TOLERANCE
+                && (frame.4 - other.4).abs() <= TOLERANCE;
+            if !close {
+                problems.push(format!(
+                    "{context} slide {index}: frame {:?} at {:?} != {:?}",
+                    frame.0,
+                    (frame.1, frame.2, frame.3, frame.4),
+                    (other.1, other.2, other.3, other.4)
+                ));
+            }
+        }
+    }
+}
+
+fn convert_ok(bytes: &[u8], to: FileFormat, context: &str) -> litchi_convert::Converted<Vec<u8>> {
+    convert(bytes, to, &Options::new()).unwrap_or_else(|error| panic!("{context}: {error:?}"))
+}
+
+fn oracle(from: FileFormat, to: FileFormat) {
+    let pairs = common::pairs(from, to);
+    assert!(
+        pairs.len() >= 7,
+        "{from:?} -> {to:?}: {} pairs",
+        pairs.len()
+    );
+    let mut problems = Vec::new();
+    for pair in pairs {
+        let converted = convert_ok(&pair.source_bytes(), to, &pair.stem);
+        let left = summarize(&converted.output, to);
+        let right = summarize(&pair.twin_bytes(), to);
+        problems.extend(compare(&left, &right, &allowed(&pair.stem, to), &pair.stem));
+        // Text both formats hold survives in every slide.
+        let source = summarize(&pair.source_bytes(), from);
+        for (index, (converted_slide, source_slide)) in
+            left.slides.iter().zip(&source.slides).enumerate()
+        {
+            for word in source_slide
+                .text
+                .split(' ')
+                .filter(|word| word.len() > 3 && *word != "*")
+            {
+                if !converted_slide.text.contains(word) {
+                    problems.push(format!("{}: slide {index} lost {word:?}", pair.stem));
+                }
+            }
+            if converted_slide.notes != source_slide.notes {
+                problems.push(format!(
+                    "{}: slide {index} notes {:?} != {:?}",
+                    pair.stem, converted_slide.notes, source_slide.notes
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} problem(s):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn ppt_to_pptx_matches_the_native_twins() {
+    oracle(FileFormat::Ppt, FileFormat::Pptx);
+}
+
+#[test]
+fn pptx_to_ppt_matches_the_native_twins() {
+    oracle(FileFormat::Pptx, FileFormat::Ppt);
+}
+
+/// Fixtures whose round trip adds text: master decorations drawn on each
+/// slide, and SmartArt kept as its drawing.
+const ROUND_TRIP_ADDS_TEXT: [&str; 2] = ["powerpoint-master-motion", "powerpoint-visual-objects"];
+
+fn round_trip(from: FileFormat, to: FileFormat) {
+    let mut problems = Vec::new();
+    for pair in common::pairs(from, to) {
+        let source = pair.source_bytes();
+        let there = convert_ok(&source, to, &pair.stem);
+        let back = convert_ok(&there.output, from, &pair.stem);
+        let original = summarize(&source, from);
+        let returned = summarize(&back.output, from);
+        if original.slides.len() != returned.slides.len() {
+            problems.push(format!(
+                "{}: slide count {} != {}",
+                pair.stem,
+                returned.slides.len(),
+                original.slides.len()
+            ));
+            continue;
+        }
+        for (index, (a, b)) in returned.slides.iter().zip(&original.slides).enumerate() {
+            // Flattened master decorations and SmartArt drawings add text
+            // around the original.
+            let (a_text, b_text) = (fields(&a.text, index), fields(&b.text, index));
+            let superset =
+                ROUND_TRIP_ADDS_TEXT.contains(&pair.stem.as_str()) && a_text.contains(&b_text);
+            if a_text != b_text && !superset {
+                problems.push(format!(
+                    "{} slide {index}: text {:?} != {:?}",
+                    pair.stem, a.text, b.text
+                ));
+            }
+            if a.notes != b.notes {
+                problems.push(format!("{} slide {index}: notes", pair.stem));
+            }
+            if a.hidden != b.hidden || a.comments != b.comments {
+                problems.push(format!("{} slide {index}: hidden/comments", pair.stem));
+            }
+            if from == FileFormat::Ppt {
+                geometry(index, a, b, &pair.stem, &mut problems);
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} problem(s):\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn ppt_round_trips_through_pptx() {
+    round_trip(FileFormat::Ppt, FileFormat::Pptx);
+}
+
+#[test]
+fn pptx_round_trips_through_ppt() {
+    round_trip(FileFormat::Pptx, FileFormat::Ppt);
+}
+
+#[test]
+fn outputs_reopen_without_tolerated_defects() {
+    for pair in common::pairs(FileFormat::Ppt, FileFormat::Pptx) {
+        let pptx = convert_ok(&pair.source_bytes(), FileFormat::Pptx, &pair.stem).output;
+        let package = litchi_pptx::Package::from_bytes(&pptx).expect("PPTX reopens");
+        assert!(
+            package.tolerance_report().is_clean(),
+            "{}: {:?}",
+            pair.stem,
+            package.tolerance_report()
+        );
+        package
+            .validate_master_layout_graph()
+            .unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
+        let presentation = package.presentation().unwrap();
+        for slide in presentation.slides().unwrap() {
+            slide.shapes().unwrap();
+        }
+    }
+    for pair in common::pairs(FileFormat::Pptx, FileFormat::Ppt) {
+        let ppt = convert_ok(&pair.source_bytes(), FileFormat::Ppt, &pair.stem).output;
+        let package = litchi_ppt::Package::from_bytes(&ppt).expect("PPT reopens");
+        let presentation = package.presentation().unwrap();
+        let report = presentation.collect_tolerance_report().unwrap();
+        assert!(report.is_clean(), "{}: {report:?}", pair.stem);
+    }
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    common::read(&common::corpus_root().join("powerpoint").join(name))
+}
+
+#[test]
+fn lossy_inputs_report_findings_and_fail_refuses_them() {
+    // A chart has no PPT counterpart the converter writes.
+    let pptx = fixture("powerpoint-visual-objects.pptx");
+    let converted = convert_ok(&pptx, FileFormat::Ppt, "visual-objects");
+    let report = &converted.report;
+    assert!(
+        report
+            .findings_in(Category::Charts)
+            .any(|finding| finding.severity == Severity::Dropped),
+        "{report:?}"
+    );
+    assert!(
+        report.findings_in(Category::Diagrams).next().is_some(),
+        "{report:?}"
+    );
+    assert!(report.converted(Category::Shapes) > 0);
+    let refused = convert(
+        &pptx,
+        FileFormat::Ppt,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(
+        matches!(refused, Err(Error::LossRefused { .. })),
+        "{refused:?}"
+    );
+
+    // Media and OLE frames keep only their preview pictures.
+    let ppt = fixture("powerpoint-media-objects.ppt");
+    let converted = convert_ok(&ppt, FileFormat::Pptx, "media-objects");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Media)
+            .next()
+            .is_some()
+    );
+    assert!(
+        converted
+            .report
+            .findings_in(Category::EmbeddedObjects)
+            .next()
+            .is_some()
+    );
+    assert!(matches!(
+        convert(
+            &ppt,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+
+    // Modern comment threads become legacy comments.
+    let pptx = fixture("powerpoint-navigation-review.pptx");
+    let converted = convert_ok(&pptx, FileFormat::Ppt, "navigation-review");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Comments)
+            .next()
+            .is_some()
+    );
+    assert!(converted.report.converted(Category::SpeakerNotes) > 0);
+
+    // Animations are reported, not silently dropped.
+    let pptx = fixture("powerpoint-media-objects.pptx");
+    let converted = convert_ok(&pptx, FileFormat::Ppt, "media-objects");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Animations)
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
+fn macros_are_reported() {
+    let ppt = fixture("powerpoint-passive-macro.ppt");
+    let converted = convert_ok(&ppt, FileFormat::Pptx, "passive-macro");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Macros)
+            .any(|finding| finding.severity == Severity::Dropped),
+        "{:?}",
+        converted.report
+    );
+}
+
+#[test]
+fn authored_pptx_converts_losslessly_in_text() {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let presentation = builder.presentation().unwrap();
+    let slide = presentation.add_slide().unwrap();
+    slide.add_text_box("Hello from PPTX", 914_400, 914_400, 3_657_600, 914_400);
+    slide.add_rectangle(
+        914_400,
+        2_743_200,
+        1_828_800,
+        914_400,
+        Some("FF0000".to_owned()),
+    );
+    slide.set_notes("Speaker words");
+    let long_text = "Long text survives the legacy writer. ".repeat(40);
+    slide.add_text_box(&long_text, 0, 4_000_000, 8_000_000, 300_000);
+    presentation
+        .add_slide()
+        .unwrap()
+        .add_text_box("Second", 0, 0, 1_828_800, 457_200);
+    let mut bytes = Vec::new();
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    let ppt = convert_ok(&bytes, FileFormat::Ppt, "authored").output;
+    let summary = summarize(&ppt, FileFormat::Ppt);
+    assert_eq!(summary.slides.len(), 2);
+    assert!(summary.slides[0].text.contains("Hello from PPTX"));
+    assert!(
+        summary.slides[0]
+            .text
+            .contains("Long text survives the legacy writer.")
+    );
+    assert_eq!(summary.slides[0].notes, "Speaker words");
+    assert!(summary.slides[0].count(ShapeClass::Shape) >= 2);
+    let frame = &summary.slides[0].text_frames[0];
+    assert!(
+        (frame.1 - 914_400).abs() <= TOLERANCE && (frame.3 - 3_657_600).abs() <= TOLERANCE,
+        "{frame:?}"
+    );
+    let back = convert_ok(&ppt, FileFormat::Pptx, "authored back").output;
+    let summary = summarize(&back, FileFormat::Pptx);
+    assert_eq!(summary.slides[1].text, "Second");
+}
+
+#[test]
+fn picture_and_long_text_shapes_survive_pptx_to_ppt() {
+    let converted = convert_ok(
+        &fixture("powerpoint-visual-objects.pptx"),
+        FileFormat::Ppt,
+        "visual objects",
+    );
+    let summary = summarize(&converted.output, FileFormat::Ppt);
+    assert_eq!(summary.slides[1].count(ShapeClass::Picture), 1);
+    assert!(summary.slides[1].text.contains("EMBEDDED_PICTURE_002"));
+}
+
+#[test]
+fn garbage_and_truncated_inputs_fail_cleanly() {
+    let ppt = fixture("powerpoint-text-table.ppt");
+    for cut in [ppt.len() / 2, ppt.len() - 7] {
+        let _ = convert(&ppt[..cut], FileFormat::Pptx, &Options::new());
+    }
+    let pptx = fixture("powerpoint-text-table.pptx");
+    for cut in [pptx.len() / 2, pptx.len() - 7] {
+        let _ = convert(&pptx[..cut], FileFormat::Ppt, &Options::new());
+    }
+}
+
+#[test]
+fn text_hyperlinks_survive_pptx_to_ppt_and_back() {
+    fn links(bytes: &[u8]) -> usize {
+        let package = litchi_pptx::Package::from_bytes(bytes).unwrap();
+        let deck = litchi_pptx::authoring::read(&package).unwrap();
+        deck.slides
+            .iter()
+            .flat_map(|slide| &slide.shapes)
+            .filter_map(|shape| shape.text.as_ref())
+            .flat_map(|text| &text.paragraphs)
+            .flat_map(|paragraph| &paragraph.runs)
+            .filter(|run| run.props.link.is_some())
+            .count()
+    }
+    let pptx = fixture("powerpoint-navigation-review.pptx");
+    let original = links(&pptx);
+    assert!(original > 0);
+    let ppt = convert_ok(&pptx, FileFormat::Ppt, "navigation-review").output;
+    let back = convert_ok(&ppt, FileFormat::Pptx, "navigation-review back").output;
+    assert_eq!(links(&back), original);
+}

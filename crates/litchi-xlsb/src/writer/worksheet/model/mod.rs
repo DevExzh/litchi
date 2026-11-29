@@ -1,6 +1,7 @@
 //! Layered mutable XLSB worksheet model facade.
 
 mod semantic;
+mod tab_color;
 mod wire;
 
 pub use semantic::{SheetProtection, Worksheet};

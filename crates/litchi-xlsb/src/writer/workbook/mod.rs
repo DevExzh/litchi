@@ -6,6 +6,7 @@
 mod codec;
 mod model;
 mod package;
+mod view;
 
 #[cfg(test)]
 mod tests;

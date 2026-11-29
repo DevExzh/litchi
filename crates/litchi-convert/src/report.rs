@@ -448,6 +448,14 @@ pub enum Reason {
         /// The largest value the target accepts.
         maximum: u64,
     },
+    /// A producer supplied an invalid optional value that was ignored while
+    /// retaining the rest of the document.
+    ProducerOptionalValueIgnored {
+        /// The optional field whose value was ignored.
+        field: &'static str,
+        /// The producer value.
+        value: u32,
+    },
     /// A picture was re-encoded because the target cannot hold its encoding.
     Transcoded {
         /// The source encoding.

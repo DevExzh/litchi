@@ -1,11 +1,15 @@
-//! Format-neutral spreadsheet coordinates and selectors.
+//! Format-neutral spreadsheet coordinates, selectors and formula trees.
 //!
-//! Concrete workbook, worksheet, value, and formula types belong to XLS, XLSB,
-//! XLSX, ODS, or other format crates. This crate contains only vocabulary that
-//! can be shared without forcing one format to depend on another.
+//! Concrete workbook, worksheet, value and formula-encoding types belong to
+//! XLS, XLSB, XLSX, ODS, or other format crates. This crate contains only
+//! vocabulary that can be shared without forcing one format to depend on
+//! another, such as the formula expression tree format crates decode their
+//! token streams into.
 
 #![forbid(unsafe_code)]
 
+/// Format-neutral formula expression tree.
+pub mod formula;
 /// Format-neutral sparkline vocabulary.
 pub mod sparkline;
 /// Format-neutral worksheet view state.
