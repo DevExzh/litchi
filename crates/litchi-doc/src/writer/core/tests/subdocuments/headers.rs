@@ -95,10 +95,10 @@ fn header_tables_keep_neighbor_paragraphs_and_cells() {
         .iter()
         .map(|paragraph| paragraph.text().unwrap())
         .collect();
-    assert!(text.iter().any(|text| *text == "before"));
-    assert!(text.iter().any(|text| *text == "left"));
-    assert!(text.iter().any(|text| *text == "right"));
-    assert!(text.iter().any(|text| *text == "after"));
+    assert!(text.contains(&"before"));
+    assert!(text.contains(&"left"));
+    assert!(text.contains(&"right"));
+    assert!(text.contains(&"after"));
 }
 
 #[test]
