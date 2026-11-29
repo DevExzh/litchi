@@ -68,34 +68,70 @@ pub struct DocumentView<'a>(Inner<'a>);
 /// is decoded when `next` advances, so callers can stop before later stories
 /// are materialized.
 pub struct ParagraphIter<'a> {
-    view: DocumentView<'a>,
-    next: usize,
-    end: usize,
+    inner: ParagraphIterInner<'a>,
+}
+
+enum ParagraphIterInner<'a> {
+    #[cfg(feature = "doc")]
+    Doc {
+        owner: &'a Doc,
+        paragraphs: litchi_doc::Paragraphs<'a>,
+    },
+    Indexed {
+        view: DocumentView<'a>,
+        next: usize,
+        end: usize,
+    },
 }
 
 impl Iterator for ParagraphIter<'_> {
     type Item = Result<Paragraph>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.next >= self.end {
-            return None;
+        match &mut self.inner {
+            #[cfg(feature = "doc")]
+            ParagraphIterInner::Doc { owner, paragraphs } => {
+                if let Err(error) = owner.check_source() {
+                    return Some(Err(error));
+                }
+                match paragraphs.next() {
+                    Some(Ok(paragraph)) => {
+                        if let Err(error) = owner.check_source() {
+                            Some(Err(error))
+                        } else {
+                            Some(Ok(Paragraph::Doc(paragraph)))
+                        }
+                    },
+                    Some(Err(error)) => Some(Err(Error::from(error))),
+                    None => None,
+                }
+            },
+            ParagraphIterInner::Indexed { view, next, end } => {
+                if *next >= *end {
+                    return None;
+                }
+                let index = *next;
+                *next += 1;
+                Some(view.paragraph(index).and_then(|paragraph| {
+                    paragraph.ok_or_else(|| {
+                        Error::new(Code::PathNotFound, "paragraph index is no longer available")
+                    })
+                }))
+            },
         }
-        let index = self.next;
-        self.next += 1;
-        Some(self.view.paragraph(index).and_then(|paragraph| {
-            paragraph.ok_or_else(|| {
-                Error::new(Code::PathNotFound, "paragraph index is no longer available")
-            })
-        }))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.end.saturating_sub(self.next);
-        (remaining, Some(remaining))
+        match &self.inner {
+            #[cfg(feature = "doc")]
+            ParagraphIterInner::Doc { .. } => (0, None),
+            ParagraphIterInner::Indexed { next, end, .. } => {
+                let remaining = end.saturating_sub(*next);
+                (remaining, Some(remaining))
+            },
+        }
     }
 }
-
-impl ExactSizeIterator for ParagraphIter<'_> {}
 
 /// A lazy, fallible sequence of tables for document formats with indexed
 /// native table access.
@@ -535,12 +571,25 @@ impl<'a> DocumentView<'a> {
     ///
     /// The returned iterator yields one typed error at the paragraph that
     /// fails, while preserving already decoded paragraphs for the caller.
+    #[allow(irrefutable_let_patterns)]
     pub fn paragraphs_iter(&self) -> Result<ParagraphIter<'a>> {
+        #[cfg(feature = "doc")]
+        if let Inner::Doc(doc) = self.0 {
+            let paragraphs = doc.reader()?.paragraphs_iter();
+            return Ok(ParagraphIter {
+                inner: ParagraphIterInner::Doc {
+                    owner: doc,
+                    paragraphs,
+                },
+            });
+        }
         let end = self.paragraph_count()?;
         Ok(ParagraphIter {
-            view: *self,
-            next: 0,
-            end,
+            inner: ParagraphIterInner::Indexed {
+                view: *self,
+                next: 0,
+                end,
+            },
         })
     }
 

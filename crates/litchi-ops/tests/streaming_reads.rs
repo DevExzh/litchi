@@ -109,15 +109,47 @@ fn document_paragraphs_are_lazy_and_fallible() {
     let view = file.document().expect("document view");
     let expected = view.paragraph_count().expect("paragraph count");
     let mut paragraphs = view.paragraphs_iter().expect("paragraph iterator");
-    assert_eq!(paragraphs.len(), expected);
+    assert_eq!(paragraphs.size_hint().0, expected);
     let first = paragraphs
         .next()
         .expect("first item")
         .expect("first paragraph");
     assert!(!first.text().expect("paragraph text").is_empty());
-    assert_eq!(paragraphs.len(), expected.saturating_sub(1));
+    assert_eq!(paragraphs.size_hint().0, expected.saturating_sub(1));
     let tables = view.tables_iter().expect("table iterator");
     assert_eq!(tables.count(), view.tables().expect("tables").len());
+}
+
+#[cfg(feature = "doc")]
+#[test]
+fn doc_document_view_iterator_uses_forward_leaf_cursor() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/office-interop/litchi-changed/noheadfoot-litchi.doc")
+            .to_vec(),
+    )
+    .expect("open DOC");
+    let view = file.document().expect("document view");
+    let first = view
+        .paragraphs_iter()
+        .expect("paragraph iterator")
+        .next()
+        .expect("first paragraph")
+        .expect("decode first paragraph");
+    assert!(!first.text().expect("first text").is_empty());
+
+    let text = view
+        .paragraphs_iter()
+        .expect("paragraph iterator")
+        .map(|paragraph| {
+            paragraph
+                .expect("paragraph")
+                .text()
+                .expect("text")
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\r");
+    assert_eq!(text, file.text().expect("plain text").trim_end());
 }
 
 #[cfg(feature = "pptx")]
