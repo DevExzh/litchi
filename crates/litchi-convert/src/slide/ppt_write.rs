@@ -6,9 +6,6 @@
 //! slide itself, behind its own shapes, and inherited text formatting is
 //! already explicit in the model.
 
-use std::collections::HashMap;
-use std::io::Cursor;
-
 use litchi_core::{FileFormat, Position, RGBColor};
 use litchi_ppt::animation::{
     AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
@@ -26,6 +23,7 @@ use litchi_ppt::writer::{
     TextRun as PptTextRun,
 };
 use litchi_pptx::animations::{Direction as PptxDirection, Effect as PptxEffect, Trigger};
+use std::collections::HashMap;
 
 use super::model::Preset;
 use super::model::{
@@ -54,7 +52,6 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
-        master_pictures: HashMap::new(),
     };
     for _ in 1..deck.masters.len() {
         writer.builder.add_master().map_err(write_error)?;
@@ -74,27 +71,7 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
                     omitted_master_content = true;
                     continue;
                 };
-                let Some(kind) = (match source.kind {
-                    litchi_pptx::authoring::PictureFormat::Png => Some(PictureKind::Png),
-                    litchi_pptx::authoring::PictureFormat::Jpeg => Some(PictureKind::Jpeg),
-                    litchi_pptx::authoring::PictureFormat::Emf => Some(PictureKind::Emf),
-                    litchi_pptx::authoring::PictureFormat::Wmf => Some(PictureKind::Wmf),
-                    litchi_pptx::authoring::PictureFormat::Pict => Some(PictureKind::Pict),
-                    litchi_pptx::authoring::PictureFormat::Tiff => Some(PictureKind::Tiff),
-                    litchi_pptx::authoring::PictureFormat::Bmp => Some(PictureKind::Dib),
-                    _ => None,
-                }) else {
-                    writer.recorder.dropped(
-                        Category::Images,
-                        Location::Master {
-                            index: master_index,
-                        },
-                        Reason::NotRepresentable,
-                    )?;
-                    continue;
-                };
-                let Some(blip_id) = writer.master_picture(image.0, source, kind, master_index)?
-                else {
+                let Some(blip_id) = writer.master_picture(image.0, source, master_index)? else {
                     continue;
                 };
                 writer
@@ -259,7 +236,6 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
-    master_pictures: HashMap<usize, litchi_ppt::writer::PictureId>,
 }
 
 /// A transform from a group's child space to slide space.
@@ -617,108 +593,11 @@ impl Writer<'_, '_, '_> {
         let Some(source) = self.deck.images.get(image) else {
             return Ok(None);
         };
-        // An SVG never reaches here: the reader keeps the PNG fallback.
-        let prepared = crate::shared::image::prepare(
-            &source.bytes,
-            super::pptx::image_kind(source.kind),
-            FileFormat::Ppt,
-            location,
-            self.recorder,
-        )?;
-        let id = match prepared {
-            Some(mut picture) => {
-                if picture.kind == ImageKind::Png {
-                    if let Ok(decoded) = image::load_from_memory_with_format(
-                        picture.bytes.as_ref(),
-                        image::ImageFormat::Png,
-                    ) {
-                        let mut png = Cursor::new(Vec::new());
-                        if decoded.write_to(&mut png, image::ImageFormat::Png).is_ok() {
-                            picture.bytes = std::borrow::Cow::Owned(png.into_inner());
-                        }
-                    }
-                } else if picture.kind == ImageKind::Jpeg {
-                    if let Ok(decoded) = image::load_from_memory_with_format(
-                        picture.bytes.as_ref(),
-                        image::ImageFormat::Jpeg,
-                    ) {
-                        let mut png = Cursor::new(Vec::new());
-                        if decoded.write_to(&mut png, image::ImageFormat::Png).is_ok() {
-                            picture.bytes = std::borrow::Cow::Owned(png.into_inner());
-                            picture.kind = ImageKind::Png;
-                            self.recorder.degraded(
-                                Category::Images,
-                                location,
-                                Reason::Transcoded {
-                                    from: ImageKind::Jpeg,
-                                    to: ImageKind::Png,
-                                },
-                            )?;
-                        }
-                    }
-                }
-                let kind = match picture.kind {
-                    ImageKind::Png => Some(PictureKind::Png),
-                    ImageKind::Jpeg => Some(PictureKind::Jpeg),
-                    ImageKind::Emf => Some(PictureKind::Emf),
-                    ImageKind::Wmf => Some(PictureKind::Wmf),
-                    ImageKind::Pict => Some(PictureKind::Pict),
-                    ImageKind::Tiff => Some(PictureKind::Tiff),
-                    ImageKind::Bmp => Some(PictureKind::Dib),
-                    _ => None,
-                };
-                let bytes = picture.bytes.into_owned();
-                let added = match kind {
-                    Some(PictureKind::Dib) => {
-                        // A BLIP DIB has no bitmap file header.
-                        let body = bytes.get(14..).map(<[u8]>::to_vec).unwrap_or_default();
-                        self.builder.add_picture_data_as(body, PictureKind::Dib)
-                    },
-                    Some(kind) => self.builder.add_picture_data_as(bytes, kind),
-                    None => {
-                        self.recorder.dropped(
-                            Category::Images,
-                            location,
-                            Reason::ImageConversionFailed { from: picture.kind },
-                        )?;
-                        return Ok(None);
-                    },
-                };
-                match added {
-                    Ok(id) => Some(id),
-                    Err(_) => {
-                        self.recorder.dropped(
-                            Category::Images,
-                            location,
-                            Reason::ImageConversionFailed { from: picture.kind },
-                        )?;
-                        None
-                    },
-                }
-            },
-            None => None,
+        let Some((bytes, kind)) = self.prepare_picture(source, location)? else {
+            self.pictures.insert(image, None);
+            return Ok(None);
         };
-        self.pictures.insert(image, id);
-        Ok(id)
-    }
-
-    fn master_picture(
-        &mut self,
-        image: usize,
-        source: &litchi_pptx::authoring::Image,
-        kind: PictureKind,
-        master: usize,
-    ) -> Result<Option<litchi_ppt::writer::PictureId>> {
-        let cache_native = matches!(kind, PictureKind::Png | PictureKind::Jpeg);
-        if cache_native {
-            if let Some(known) = self.pictures.get(&image) {
-                return Ok(*known);
-            }
-        } else if let Some(known) = self.master_pictures.get(&image) {
-            return Ok(Some(*known));
-        }
-        let location = Location::Master { index: master };
-        let id = match self.builder.add_picture_data_as(source.bytes.clone(), kind) {
+        let id = match self.builder.add_picture_data_as(bytes, kind) {
             Ok(id) => Some(id),
             Err(_) => {
                 self.recorder.dropped(
@@ -731,13 +610,89 @@ impl Writer<'_, '_, '_> {
                 None
             },
         };
-        if let Some(id) = id {
-            if cache_native {
-                self.pictures.insert(image, Some(id));
-            } else {
-                self.master_pictures.insert(image, id);
+        self.pictures.insert(image, id);
+        Ok(id)
+    }
+
+    fn prepare_picture(
+        &mut self,
+        source: &litchi_pptx::authoring::Image,
+        location: Location,
+    ) -> Result<Option<(Vec<u8>, PictureKind)>> {
+        let source_kind = super::pptx::image_kind(source.kind);
+        let Some(picture) = crate::shared::image::prepare(
+            &source.bytes,
+            source_kind,
+            FileFormat::Ppt,
+            location,
+            self.recorder,
+        )?
+        else {
+            return Ok(None);
+        };
+        let kind = match picture.kind {
+            ImageKind::Png => PictureKind::Png,
+            ImageKind::Jpeg => PictureKind::Jpeg,
+            ImageKind::Emf => PictureKind::Emf,
+            ImageKind::Wmf => PictureKind::Wmf,
+            ImageKind::Pict => PictureKind::Pict,
+            ImageKind::Tiff => PictureKind::Tiff,
+            ImageKind::Bmp => PictureKind::Dib,
+            _ => {
+                self.recorder.dropped(
+                    Category::Images,
+                    location,
+                    Reason::ImageConversionFailed { from: picture.kind },
+                )?;
+                return Ok(None);
+            },
+        };
+        let bytes = if kind == PictureKind::Dib {
+            match bmp_to_dib(picture.bytes.as_ref()) {
+                Some(body) => body,
+                None => {
+                    self.recorder.dropped(
+                        Category::Images,
+                        location,
+                        Reason::ImageConversionFailed { from: picture.kind },
+                    )?;
+                    return Ok(None);
+                },
             }
+        } else {
+            picture.bytes.into_owned()
+        };
+        Ok(Some((bytes, kind)))
+    }
+
+    fn master_picture(
+        &mut self,
+        image: usize,
+        source: &litchi_pptx::authoring::Image,
+        master: usize,
+    ) -> Result<Option<litchi_ppt::writer::PictureId>> {
+        if let Some(known) = self.pictures.get(&image) {
+            return Ok(*known);
         }
+        let location = Location::Master { index: master };
+        let Some((bytes, kind)) = self.prepare_picture(source, location)? else {
+            self.pictures.insert(image, None);
+            return Ok(None);
+        };
+        let id = match self.builder.add_picture_data_as(bytes, kind) {
+            Ok(id) => Some(id),
+            Err(_) => {
+                self.recorder.dropped(
+                    Category::Images,
+                    location,
+                    Reason::ImageConversionFailed {
+                        from: super::pptx::image_kind(source.kind),
+                    },
+                )?;
+                None
+            },
+        };
+        self.pictures.insert(image, id);
         Ok(id)
     }
 
@@ -1647,6 +1602,26 @@ fn movie_kind(content_type: &str, target: &str) -> Option<litchi_ppt::external_m
 
 fn emu_to_points(value: i64) -> i32 {
     clamp32((value + 6350).div_euclid(12_700))
+}
+
+fn bmp_to_dib(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 18 || bytes.get(..2) != Some(b"BM") {
+        return None;
+    }
+    let declared_size = u32::from_le_bytes(bytes[2..6].try_into().ok()?) as usize;
+    if declared_size != 0 && declared_size > bytes.len() {
+        return None;
+    }
+    let pixel_offset = u32::from_le_bytes(bytes[10..14].try_into().ok()?) as usize;
+    let header_size = u32::from_le_bytes(bytes[14..18].try_into().ok()?) as usize;
+    if pixel_offset < 14
+        || pixel_offset > bytes.len()
+        || header_size < 12
+        || header_size > bytes.len().saturating_sub(14)
+    {
+        return None;
+    }
+    Some(bytes[14..].to_vec())
 }
 
 fn emu_to_master(value: i64) -> i16 {

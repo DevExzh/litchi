@@ -374,6 +374,114 @@ fn authored_master_decorations_keep_z_order_ids_and_payloads() {
     assert_eq!(round_trip_deck.images.len(), 2);
 }
 
+fn bmp_twenty_by_ten() -> Vec<u8> {
+    let row_bytes = 20 * 3;
+    let stride = (row_bytes + 3) & !3;
+    let image_size = stride * 10;
+    let file_size = 14 + 40 + image_size;
+    let mut bytes = Vec::with_capacity(file_size);
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&(file_size as u32).to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&(54u32).to_le_bytes());
+    bytes.extend_from_slice(&(40u32).to_le_bytes());
+    bytes.extend_from_slice(&(20i32).to_le_bytes());
+    bytes.extend_from_slice(&(10i32).to_le_bytes());
+    bytes.extend_from_slice(&(1u16).to_le_bytes());
+    bytes.extend_from_slice(&(24u16).to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&(image_size as u32).to_le_bytes());
+    bytes.extend_from_slice(&(2835i32).to_le_bytes());
+    bytes.extend_from_slice(&(2835i32).to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend(std::iter::repeat_n(0x55, image_size));
+    bytes
+}
+
+#[test]
+fn bmp_master_picture_uses_one_validated_dib_for_master_and_slide() {
+    use litchi_pptx::authoring::{Image, ImageRef, Master, Shape, ShapeKind, Slide, Xfrm};
+
+    let mut master_picture = Shape::new(
+        10,
+        ShapeKind::Picture {
+            image: ImageRef(0),
+            crop: litchi_pptx::authoring::Crop::default(),
+        },
+    );
+    master_picture.xfrm = Some(Xfrm {
+        x: 500_000,
+        y: 500_000,
+        cx: 1_828_800,
+        cy: 914_400,
+        ..Xfrm::default()
+    });
+    let mut slide_picture = master_picture.clone();
+    slide_picture.id = 20;
+    slide_picture.xfrm.as_mut().unwrap().x = 3_000_000;
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        masters: vec![Master {
+            shapes: vec![master_picture],
+            ..Master::default()
+        }],
+        slides: vec![Slide::new(vec![slide_picture])],
+        images: vec![Image {
+            bytes: bmp_twenty_by_ten(),
+            kind: litchi_pptx::authoring::PictureFormat::Bmp,
+        }],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    assert!(
+        !converted
+            .report
+            .findings_in(Category::Images)
+            .any(|finding| { finding.severity == Severity::Dropped })
+    );
+    let back =
+        convert(&converted.output, FileFormat::Pptx, &Options::new()).expect("PPTX round trip");
+    let package = litchi_pptx::Package::from_bytes(&back.output).expect("open PPTX");
+    let round_trip = litchi_pptx::authoring::read(&package).expect("read PPTX");
+    assert_eq!(round_trip.images.len(), 1);
+    assert_eq!(
+        round_trip.masters[0]
+            .shapes
+            .iter()
+            .filter(|shape| matches!(shape.kind, ShapeKind::Picture { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        round_trip.slides[0]
+            .shapes
+            .iter()
+            .filter(|shape| matches!(shape.kind, ShapeKind::Picture { .. }))
+            .count(),
+        1
+    );
+
+    let mut invalid = deck;
+    invalid.images[0].bytes = b"BM".to_vec();
+    let invalid_source = litchi_pptx::authoring::write(&invalid)
+        .expect("author invalid BMP PPTX")
+        .to_bytes()
+        .expect("invalid BMP PPTX bytes");
+    let invalid_converted =
+        convert(&invalid_source, FileFormat::Ppt, &Options::new()).expect("invalid BMP output");
+    assert!(
+        invalid_converted
+            .report
+            .findings_in(Category::Images)
+            .any(|finding| finding.severity == Severity::Dropped)
+    );
+}
+
 #[test]
 fn animations_follow_shapes_that_are_emitted() {
     use litchi_pptx::animations::{Effect, EffectInstance, Sequence};
