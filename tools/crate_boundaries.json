@@ -4,6 +4,7 @@
     "litchi": [
       "litchi-cfb",
       "litchi-core",
+      "litchi-convert",
       "litchi-crypto",
       "litchi-doc",
       "litchi-docx",
@@ -295,6 +296,7 @@
       "xml-minifier"
     ],
     "litchi-ops": [
+      "litchi-convert",
       "litchi-biff",
       "litchi-cfb",
       "litchi-core",
