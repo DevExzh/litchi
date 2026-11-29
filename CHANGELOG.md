@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   `litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`, including page margins,
   scale, orientation, fit-to-page counts and print flags; the types are also
   re-exported by `litchi::xlsb`.
+- Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
+  `Worksheet::set_column_span` or `set_column_span_with`, including supported
+  column default cell styles.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -93,6 +96,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Image conversion prefers SVG output and reports diagnostics.
 - Source-backed XLS text reads share scalar cell decoding with cell
   projections, avoiding duplicate cell and formula model construction.
+- XLSB authoring rejects column spans that refer to an unregistered cell style
+  before writing the package.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.
 - `fonts` no longer implies subsetting and system font discovery.
@@ -136,7 +141,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   refuses this degraded conversion.
 - DOC/DOCX conversion preserves per-section header and footer ownership,
   including inherited stories, header/footer tables and merged cells, and
-  inline or floating pictures in table cells. Native PNG/JPEG pictures remain
+  native inline or floating header/footer pictures. Body table-cell inline
+  picture placement and payloads are retained; floating body table-cell
+  anchors may be approximated and reported. Native PNG/JPEG pictures remain
   interoperable, and floating pictures use delayed OfficeArt BLIPs; WMF
   payload and geometry preservation can still depend on the consuming renderer.
 - Legacy PPT output preserves ordered master-owned pictures in the shared
@@ -144,6 +151,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   picture groups and emitted animation targets remain associated with their
   shapes, without copying master pictures onto each slide; unsupported
   constructs stay scoped to the conversion fidelity report.
+- XLSX → XLSB → XLS conversion preserves supported worksheet formatting,
+  column spans and print settings through the intermediate XLSB; unsupported
+  style subproperties and unmodeled print details remain fidelity findings.
 - DOC section page-setup edits preserve existing column geometry when the
   column count is unchanged. Real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).

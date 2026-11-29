@@ -57,15 +57,35 @@ vertical centering, gridlines, headings, and fit-to-page width and height.
 counts. Worksheet headers, footers and manual page breaks remain outside this
 typed surface.
 
+XLSB column metadata can be authored with
+`litchi_xlsb::builder::Worksheet::set_column_span` or
+`litchi_xlsb::builder::Worksheet::set_column_span_with` and
+`litchi_xlsb::builder::ColumnSpan`. The typed span carries supported width,
+hidden, best-fit, outline, collapsed and default cell-style metadata. Its
+`style_id` must identify a registered cell XF;
+`litchi_xlsb::builder::Builder::build` rejects an unknown reference before
+writing. Unsupported style subproperties are reported through the conversion
+fidelity report.
+
+The XLSX → XLSB → XLS route retains supported worksheet formatting, column
+spans and page/print settings through the intermediate XLSB. The route still
+reports details that the target cannot represent, such as unsupported style
+subproperties or unmodeled page-break and header/footer data, and the selected
+loss policy applies to those findings.
+
 ## Word stories and pictures
 
 DOC/DOCX conversion keeps each section's effective header and footer ownership,
 including stories inherited from an earlier section and stories explicitly set
-on a section. Header and footer tables retain merged cells, and pictures in
-those tables retain their story and cell placement. Inline and floating pictures
-are written through their native Word story paths. PNG and JPEG pictures are
-interoperable with common DOC consumers; WMF payloads and geometry may survive,
-but their external rendering remains consumer-dependent.
+on a section. Header and footer tables retain merged cells, and their inline or
+floating pictures retain their story and cell placement. Body table-cell inline
+pictures retain their cell placement and payloads; body table-cell floating
+pictures may be emitted as inline and reported as an approximated
+`litchi_convert::Category::Images` /
+`litchi_convert::Reason::Approximated` finding, so their anchor geometry and
+wrapping are not guaranteed. PNG and JPEG pictures are interoperable with
+common DOC consumers; WMF payloads and geometry may survive, but their
+external rendering remains consumer-dependent.
 
 ## PowerPoint master pictures
 
