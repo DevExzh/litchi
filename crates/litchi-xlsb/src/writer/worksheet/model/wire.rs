@@ -23,18 +23,24 @@ pub struct CellData {
     pub formula_flags: u16,
 }
 
-/// Column information for a single 0-based column.
+/// Column information for a contiguous 0-based column span.
 ///
 /// This writer-side structure drives `BrtColInfo` emission and mirrors the
 /// semantics of [MS-XLSB] 2.4.323 and SheetJS' `write_BrtColInfo` helper.
 #[derive(Debug, Clone)]
 pub(crate) struct ColumnInfo {
+    /// Last column covered by this entry, inclusive.
+    pub last_column: u32,
     /// Column width in character units. `None` uses the sheet default.
     pub width: Option<f64>,
     /// Whether the column is hidden.
     pub hidden: bool,
     /// Whether the column width was inferred via best-fit.
     pub best_fit: bool,
+    /// Outline level from 0 through 7.
+    pub outline_level: u8,
+    /// Whether the outline group is collapsed.
+    pub collapsed: bool,
 }
 
 /// Row information for a single 0-based row.

@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, HashSet};
 use super::wire::{CellData, ColumnInfo, RowInfo, formula_requires_context_free_authoring};
 use crate::page_setup::PageSetup;
 
+const MAX_COLUMN_INDEX: u32 = 16_383;
+
 /// Auto-filter configuration for a rectangular range.
 ///
 /// The indices are 0-based and inclusive.
@@ -129,6 +131,21 @@ pub struct Worksheet {
     /// Relationship IDs allocated for `tables` by the workbook writer, in
     /// table order. Populated during `Builder::build`.
     pub(crate) table_rel_ids: Vec<String>,
+}
+
+/// Formatting and outline metadata for an authored column span.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ColumnSpan {
+    /// Width in character units; `None` uses the sheet default.
+    pub width: Option<f64>,
+    /// Whether the span is hidden.
+    pub hidden: bool,
+    /// Whether the width was inferred via best-fit.
+    pub best_fit: bool,
+    /// Outline level from 0 through 7.
+    pub outline_level: u8,
+    /// Whether the outline group is collapsed.
+    pub collapsed: bool,
 }
 
 impl Worksheet {
@@ -557,32 +574,191 @@ impl Worksheet {
     /// sheet format properties (`BrtSheetFormatPr`) is used when no explicit
     /// width is set.
     pub fn set_column_width(&mut self, col: u32, width: f64) {
-        let entry = self.columns.entry(col).or_insert(ColumnInfo {
-            width: None,
-            hidden: false,
-            best_fit: false,
-        });
-        entry.width = Some(width);
+        if col > MAX_COLUMN_INDEX {
+            return;
+        }
+        let mut info = self.column_info_at(col);
+        info.width = Some(width);
+        info.last_column = col;
+        self.set_column_info_span(col, col, info);
+    }
+
+    /// Set width and hidden state for an inclusive 0-based column span.
+    ///
+    /// A span replaces any overlapping authored spans. The single-column
+    /// setters split a span first, so existing callers can override one
+    /// column without changing its neighbours. A span starting beyond the
+    /// XLSB grid is ignored; a last column beyond the grid is clipped.
+    pub fn set_column_span(
+        &mut self,
+        first_column: u32,
+        last_column: u32,
+        width: Option<f64>,
+        hidden: bool,
+    ) {
+        if first_column > last_column || first_column > MAX_COLUMN_INDEX {
+            return;
+        }
+        let last_column = last_column.min(MAX_COLUMN_INDEX);
+        self.set_column_info_span(
+            first_column,
+            last_column,
+            ColumnInfo {
+                last_column,
+                width,
+                hidden,
+                best_fit: false,
+                outline_level: 0,
+                collapsed: false,
+            },
+        );
+    }
+
+    /// Set all representable `BrtColInfo` metadata for an inclusive span.
+    ///
+    /// A span replaces overlapping authored spans and is clipped to the
+    /// XLSB column grid. Single-column setters split spans before applying an
+    /// override.
+    pub fn set_column_span_with(&mut self, first_column: u32, last_column: u32, span: ColumnSpan) {
+        if first_column > last_column || first_column > MAX_COLUMN_INDEX {
+            return;
+        }
+        let last_column = last_column.min(MAX_COLUMN_INDEX);
+        self.set_column_info_span(
+            first_column,
+            last_column,
+            ColumnInfo {
+                last_column,
+                width: span.width,
+                hidden: span.hidden,
+                best_fit: span.best_fit,
+                outline_level: span.outline_level.min(7),
+                collapsed: span.collapsed,
+            },
+        );
     }
 
     /// Set whether a zero-based column is hidden.
     pub fn set_column_hidden(&mut self, col: u32, hidden: bool) {
-        let entry = self.columns.entry(col).or_insert(ColumnInfo {
-            width: None,
-            hidden: false,
-            best_fit: false,
-        });
-        entry.hidden = hidden;
+        if col > MAX_COLUMN_INDEX {
+            return;
+        }
+        let mut info = self.column_info_at(col);
+        info.hidden = hidden;
+        info.last_column = col;
+        self.set_column_info_span(col, col, info);
     }
 
     /// Set whether a zero-based column width was automatically best-fit.
     pub fn set_column_best_fit(&mut self, col: u32, best_fit: bool) {
-        let entry = self.columns.entry(col).or_insert(ColumnInfo {
-            width: None,
-            hidden: false,
-            best_fit: false,
-        });
-        entry.best_fit = best_fit;
+        if col > MAX_COLUMN_INDEX {
+            return;
+        }
+        let mut info = self.column_info_at(col);
+        info.best_fit = best_fit;
+        info.last_column = col;
+        self.set_column_info_span(col, col, info);
+    }
+
+    fn column_info_at(&self, col: u32) -> ColumnInfo {
+        self.columns
+            .range(..=col)
+            .next_back()
+            .filter(|(_, info)| info.last_column >= col)
+            .map_or(
+                ColumnInfo {
+                    last_column: col,
+                    width: None,
+                    hidden: false,
+                    best_fit: false,
+                    outline_level: 0,
+                    collapsed: false,
+                },
+                |(_, info)| info.clone(),
+            )
+    }
+
+    fn set_column_info_span(&mut self, first_column: u32, last_column: u32, mut info: ColumnInfo) {
+        self.split_column_at(first_column);
+        if let Some(after) = last_column.checked_add(1) {
+            self.split_column_at(after);
+        }
+        let keys: Vec<u32> = self
+            .columns
+            .range(first_column..=last_column)
+            .map(|(&first, _)| first)
+            .collect();
+        for first in keys {
+            self.columns.remove(&first);
+        }
+        info.last_column = last_column;
+        self.columns.insert(first_column, info);
+        self.merge_touched_column(first_column);
+    }
+
+    fn split_column_at(&mut self, column: u32) {
+        let Some((&first, info)) = self.columns.range(..=column).next_back() else {
+            return;
+        };
+        if first == column || info.last_column < column {
+            return;
+        }
+        let mut left = info.clone();
+        left.last_column = column - 1;
+        let mut right = info.clone();
+        right.last_column = info.last_column;
+        self.columns.insert(first, left);
+        self.columns.insert(column, right);
+    }
+
+    fn merge_touched_column(&mut self, first_column: u32) {
+        let mut current_first = first_column;
+        if let Some((&previous_first, previous)) = self.columns.range(..first_column).next_back()
+            && self.columns.get(&first_column).is_some_and(|current| {
+                previous.last_column.checked_add(1) == Some(first_column)
+                    && previous.width == current.width
+                    && previous.hidden == current.hidden
+                    && previous.best_fit == current.best_fit
+                    && previous.outline_level == current.outline_level
+                    && previous.collapsed == current.collapsed
+            })
+        {
+            let current_last = self
+                .columns
+                .get(&first_column)
+                .map_or(first_column, |current| current.last_column);
+            if let Some(previous) = self.columns.get_mut(&previous_first) {
+                previous.last_column = current_last;
+            }
+            self.columns.remove(&first_column);
+            current_first = previous_first;
+        }
+        let Some(current) = self.columns.get(&current_first).cloned() else {
+            return;
+        };
+        let Some((&next_first, next)) = self
+            .columns
+            .range((
+                std::ops::Bound::Excluded(current_first),
+                std::ops::Bound::Unbounded,
+            ))
+            .next()
+        else {
+            return;
+        };
+        let next_last = next.last_column;
+        if current.last_column.checked_add(1) == Some(next_first)
+            && current.width == next.width
+            && current.hidden == next.hidden
+            && current.best_fit == next.best_fit
+            && current.outline_level == next.outline_level
+            && current.collapsed == next.collapsed
+        {
+            if let Some(current) = self.columns.get_mut(&current_first) {
+                current.last_column = next_last;
+            }
+            self.columns.remove(&next_first);
+        }
     }
 
     /// Set a custom row height (in points) for a 0-based row.

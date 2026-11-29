@@ -350,9 +350,12 @@ fn test_worksheet_write_with_data() {
 #[test]
 fn test_column_info_struct() {
     let info = ColumnInfo {
+        last_column: 2,
         width: Some(15.0),
         hidden: false,
         best_fit: true,
+        outline_level: 0,
+        collapsed: false,
     };
     assert_eq!(info.width, Some(15.0));
     assert!(!info.hidden);
@@ -365,9 +368,12 @@ fn writes_best_fit_in_the_specified_column_flag() {
     sheet.columns.insert(
         2,
         ColumnInfo {
+            last_column: 2,
             width: Some(15.0),
             hidden: false,
             best_fit: true,
+            outline_level: 0,
+            collapsed: false,
         },
     );
     let mut buffer = Vec::new();

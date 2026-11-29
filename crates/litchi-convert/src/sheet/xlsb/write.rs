@@ -5,7 +5,7 @@
 use litchi_core::sheet::CellValue;
 use litchi_core::{FileFormat, RGBColor};
 use litchi_xlsb::Package;
-use litchi_xlsb::builder::{Builder, Worksheet};
+use litchi_xlsb::builder::{Builder, ColumnSpan, Worksheet};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
 use litchi_xlsb::package::formula::text::BuilderContext;
 
@@ -321,15 +321,20 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             ));
         }
         for column in &sheet.columns {
-            for position in column.first..=column.last.min(16_383) {
-                if let Some(width) = column.width {
-                    target.set_column_width(position, width);
-                }
-                if column.hidden {
-                    target.set_column_hidden(position, true);
-                }
+            if column.first <= 16_383 && (column.width.is_some() || column.hidden) {
+                target.set_column_span_with(
+                    column.first,
+                    column.last.min(16_383),
+                    ColumnSpan {
+                        width: column.width,
+                        hidden: column.hidden,
+                        outline_level: column.outline,
+                        collapsed: column.collapsed,
+                        ..ColumnSpan::default()
+                    },
+                );
             }
-            if column.outline > 0 || column.xf.is_some() {
+            if column.xf.is_some() {
                 recorder.degraded(
                     Category::Dimensions,
                     Location::Column {

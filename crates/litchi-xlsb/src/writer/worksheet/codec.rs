@@ -743,7 +743,7 @@ impl Worksheet {
 
             // firstCol / lastCol (both 0-based inclusive).
             temp_writer.write_u32(*col)?;
-            temp_writer.write_u32(*col)?;
+            temp_writer.write_u32(info.last_column)?;
 
             // Width is stored as 256ths of a character, mirroring SheetJS
             // write_BrtColInfo and [MS-XLSB] 2.4.323.
@@ -765,6 +765,10 @@ impl Worksheet {
             }
             if info.best_fit {
                 flags |= 0x0004;
+            }
+            flags |= u16::from(info.outline_level.min(7)) << 8;
+            if info.collapsed {
+                flags |= 0x1000;
             }
             temp_writer.write_u16(flags)?;
 
