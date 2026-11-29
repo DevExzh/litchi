@@ -13,30 +13,44 @@ use litchi_core::detection::utils::ZIP_SIGNATURE;
 use litchi_opc::constants::content_type as ct;
 
 /// The OLE2 or OOXML Office format of `bytes`, if it is one.
+#[cfg(test)]
 pub(crate) fn detect(bytes: &[u8]) -> Option<FileFormat> {
+    match detect_kind(bytes) {
+        Some(Detection::Format(format)) => Some(format),
+        Some(Detection::Encrypted) | None => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Detection {
+    Format(FileFormat),
+    Encrypted,
+}
+
+pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
     if litchi_cfb::is_ole_file(bytes) {
         return detect_ole2(bytes);
     }
     if bytes.starts_with(ZIP_SIGNATURE) {
-        return detect_opc(bytes);
+        return detect_opc(bytes).map(Detection::Format);
     }
     None
 }
 
-fn detect_ole2(bytes: &[u8]) -> Option<FileFormat> {
+fn detect_ole2(bytes: &[u8]) -> Option<Detection> {
     let file =
         litchi_cfb::OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).ok()?;
     // An encrypted OOXML package is no legacy document, even beside the stub
     // `WordDocument` stream Word writes next to it.
     if file.exists(&["EncryptionInfo"]) && file.exists(&["EncryptedPackage"]) {
-        return None;
+        return Some(Detection::Encrypted);
     }
     if file.exists(&["WordDocument"]) {
-        Some(FileFormat::Doc)
+        Some(Detection::Format(FileFormat::Doc))
     } else if file.exists(&["PowerPoint Document"]) {
-        Some(FileFormat::Ppt)
+        Some(Detection::Format(FileFormat::Ppt))
     } else if file.exists(&["Workbook"]) || file.exists(&["Book"]) {
-        Some(FileFormat::Xls)
+        Some(Detection::Format(FileFormat::Xls))
     } else {
         None
     }
