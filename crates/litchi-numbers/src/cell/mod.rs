@@ -311,12 +311,12 @@ pub(crate) mod wire {
         }
     }
 
-    fn from_native(value: litchi_iwa_common::formula::FiniteF64) -> FiniteF64 {
+    fn from_native(value: FiniteF64) -> FiniteF64 {
         FiniteF64::new(value.get()).expect("wire parser guarantees finite scalar")
     }
 
-    fn to_native(value: FiniteF64) -> litchi_iwa_common::formula::FiniteF64 {
-        litchi_iwa_common::formula::FiniteF64::new(value.get())
+    fn to_native(value: FiniteF64) -> FiniteF64 {
+        FiniteF64::new(value.get())
             .expect("Numbers scalar invariant guarantees finite value")
     }
 }
