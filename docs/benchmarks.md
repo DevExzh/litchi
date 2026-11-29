@@ -44,14 +44,6 @@ their packages and semantic models have different sizes.
 | --- | --- | ---: |
 | Keynote `batch_add` | n=100, 100 ops, one native commit | 21.1 ms |
 | Keynote `batch_add` | n=100, 1,000 ops, one native commit | 862 ms |
-| DOC `batch_set` | n=100, 20 ops, one native commit | 2.85 ms |
-| ODG `batch_set` | n=100, 20 ops, one native commit | 7.89 ms |
-| ODC `batch_set` | n=100, 20 ops, one native commit | 0.75 ms |
-| ODB `batch_set` | n=100, 20 ops, one native commit | 2.65 ms |
-| DOC `batch_add` | n=100, 20 ops, 20 native commits | 9.3 ms |
-| ODG `batch_add` | n=100, 20 ops, 20 native commits | 29.6 ms |
-| ODC `batch_add` | n=100, 20 ops, 20 native commits | 16.5 ms |
-| ODB `batch_add` | n=100, 20 ops, 20 native commits | 7.1 ms |
 | Facade DOCX open plus text | 2,344-byte fixture | 52.2 µs |
 | Leaf DOCX open plus text | 2,344-byte fixture | 71.2 µs |
 | Litchi XLSX open plus cells | 3,053-byte fixture | 131.2 µs |
