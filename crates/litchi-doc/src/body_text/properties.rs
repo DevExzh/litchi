@@ -20,7 +20,7 @@ use crate::sprm_operations::{
     SPRM_C_CV, SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC,
     SPRM_C_ICO, SPRM_C_ISTD, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_P_CHG_TABS,
     SPRM_P_CHG_TABS_PAPX, SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90,
-    SPRM_S_C_COLUMNS, SPRM_S_F_EVENLY_SPACED,
+    SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_EVENLY_SPACED,
 };
 use crate::tracked_revision::BookmarkRange;
 
@@ -1018,14 +1018,32 @@ impl Edit {
         for value in values {
             encoded.push(value.sprm()?);
         }
-        let has_columns = encoded
+        let requested_columns = encoded
             .iter()
-            .any(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS);
+            .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
+            .and_then(|(_, operand)| {
+                (operand.len() == 2)
+                    .then(|| u16::from_le_bytes([operand[0], operand[1]]).saturating_add(1))
+            });
+        let existing_columns = section_column_count(before)?;
+        let columns_changed =
+            requested_columns.is_some_and(|requested| requested != existing_columns.unwrap_or(1));
         let mut opcodes = encoded
             .iter()
             .map(|(opcode, _)| *opcode)
             .collect::<Vec<_>>();
-        if has_columns {
+        if requested_columns.is_some() && !columns_changed {
+            // Keep the producer's original column records, including an
+            // implicit one-column default and unequal geometry. This makes a
+            // semantic no-op byte-identical and avoids changing layout merely
+            // because another section property is edited alongside it.
+            encoded.retain(|(opcode, _)| *opcode != SPRM_S_C_COLUMNS);
+            opcodes.retain(|opcode| *opcode != SPRM_S_C_COLUMNS);
+        } else if columns_changed {
+            // A count change selects the leaf's safe equal-width layout. Old
+            // indexed unequal-width records would otherwise describe stale
+            // columns after the new count is written.
+            opcodes.extend([SPRM_S_DXA_COL_WIDTH, SPRM_S_DXA_COL_SPACING]);
             opcodes.push(SPRM_S_F_EVENLY_SPACED);
             encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
         }
@@ -1061,6 +1079,18 @@ impl Edit {
         }));
         Ok(())
     }
+}
+
+/// The effective column count in one stored SEPX, where an omitted
+/// `sprmSCcolumns` means the one-column default.
+fn section_column_count(grpprl: &[u8]) -> Result<Option<u16>> {
+    let count = crate::sprm::parse_sprms(grpprl)
+        .map_err(|_error| invalid("malformed grpprl"))?
+        .into_iter()
+        .find(|sprm| sprm.opcode == SPRM_S_C_COLUMNS)
+        .and_then(|sprm| sprm.operand_word())
+        .map(|count_minus_one| count_minus_one.saturating_add(1));
+    Ok(count)
 }
 
 /// Whether two grpprls hold the same SPRMs, in any order.

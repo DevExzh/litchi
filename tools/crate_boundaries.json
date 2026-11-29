@@ -393,7 +393,8 @@
       "soapberry-zip"
     ],
     "litchi-py": [
-      "litchi"
+      "litchi",
+      "litchi-convert"
     ],
     "litchi-rtf": [
       "litchi-codepage",

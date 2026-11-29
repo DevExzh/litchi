@@ -193,6 +193,7 @@ FIXTURE_WORKSPACE_PACKAGES = frozenset(
         "xml-minifier-macros",
     }
 )
+FIXTURE_METADATA_ONLY_PACKAGES = frozenset({"litchi-bench"})
 FIXTURE_SAFE_FACADE_FEATURES = frozenset(
     {
         "automatic-fonts",
@@ -270,7 +271,7 @@ def metadata_fixture() -> dict[str, object]:
             "all": ["all-formats"],
         }
     )
-    names = sorted(FIXTURE_WORKSPACE_PACKAGES)
+    names = sorted(FIXTURE_WORKSPACE_PACKAGES | FIXTURE_METADATA_ONLY_PACKAGES)
     packages: list[dict[str, object]] = []
     workspace_members: list[str] = []
     for name in names:
@@ -284,6 +285,9 @@ def metadata_fixture() -> dict[str, object]:
         elif name == "xml-minifier-macros":
             target_kind = ["proc-macro"]
             crate_types = ["proc-macro"]
+        elif name == "litchi-bench":
+            target_kind = ["bench"]
+            crate_types = ["bin"]
         else:
             target_kind = ["lib"]
             crate_types = ["lib"]
@@ -480,6 +484,7 @@ class NonIworkGateTests(unittest.TestCase):
 
     def test_exact_package_partition_and_feature_closure(self) -> None:
         self.assertEqual(self.plan.packages.keys(), FIXTURE_WORKSPACE_PACKAGES)
+        self.assertNotIn("litchi-bench", self.plan.packages)
         self.assertEqual(len(self.plan.packages), 70)
         self.assertEqual(len(self.plan.iwork_packages), 18)
         self.assertEqual(self.plan.iwork_packages, FIXTURE_IWORK_PACKAGES)

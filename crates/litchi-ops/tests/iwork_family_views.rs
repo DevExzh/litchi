@@ -6,6 +6,7 @@
 #![cfg(any(feature = "pages", feature = "keynote", feature = "numbers"))]
 #![allow(clippy::expect_used, clippy::unwrap_used, reason = "test assertions")]
 
+#[cfg(any(feature = "pages", feature = "keynote"))]
 use std::borrow::Cow;
 
 use litchi_ops::File;
@@ -17,6 +18,7 @@ fn read(relative: &str) -> File {
     litchi_ops::open_bytes(std::fs::read(path).expect("read fixture")).expect("open")
 }
 
+#[cfg(feature = "pages")]
 fn text(file: &File, path: &str) -> Option<String> {
     file.get(path)
         .expect("path")
