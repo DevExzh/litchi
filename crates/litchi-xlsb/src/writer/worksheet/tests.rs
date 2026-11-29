@@ -356,6 +356,7 @@ fn test_column_info_struct() {
         best_fit: true,
         outline_level: 0,
         collapsed: false,
+        style_id: 0,
     };
     assert_eq!(info.width, Some(15.0));
     assert!(!info.hidden);
@@ -374,6 +375,7 @@ fn writes_best_fit_in_the_specified_column_flag() {
             best_fit: true,
             outline_level: 0,
             collapsed: false,
+            style_id: 0,
         },
     );
     let mut buffer = Vec::new();

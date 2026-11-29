@@ -751,8 +751,8 @@ impl Worksheet {
             let width_raw = (width_chars * 256.0).round() as u32;
             temp_writer.write_u32(width_raw)?;
 
-            // Style XF index (we currently do not support per-column styles).
-            temp_writer.write_u32(0)?;
+            // Style XF index.
+            temp_writer.write_u32(info.style_id)?;
 
             // Flags (2 bytes): 0x0001 = hidden, 0x0002 = custom width,
             // 0x0004 = best fit.

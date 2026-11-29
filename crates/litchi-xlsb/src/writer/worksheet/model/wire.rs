@@ -41,6 +41,8 @@ pub(crate) struct ColumnInfo {
     pub outline_level: u8,
     /// Whether the outline group is collapsed.
     pub collapsed: bool,
+    /// Cell XF index applied to the span.
+    pub style_id: u32,
 }
 
 /// Row information for a single 0-based row.

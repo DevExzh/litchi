@@ -8,6 +8,11 @@ use litchi_xlsb::Package;
 use litchi_xlsb::builder::{Builder, ColumnSpan, Worksheet};
 use litchi_xlsb::cell_values::{BorderLine, Format, Reference};
 use litchi_xlsb::package::formula::text::BuilderContext;
+use litchi_xlsb::package::styles::{
+    Border as XlsbBorder, BorderSide as XlsbBorderSide, BorderStyle as XlsbBorderStyle,
+};
+use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
+use litchi_xlsb::styles::{self, CellFormat};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -86,7 +91,7 @@ fn argb(workbook: &Workbook, color: &Color) -> Option<u32> {
 
 fn border_line(workbook: &Workbook, line: &Line) -> Option<BorderLine> {
     (line.style != LineStyle::None).then(|| BorderLine {
-        style: litchi_xlsb::styles::BorderStyle::from_u8(line.style.code()),
+        style: styles::BorderStyle::from_u8(line.style.code()),
         color: argb(workbook, &line.color),
     })
 }
@@ -140,10 +145,10 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
         lossy |= format.number_format.is_none();
     }
     let alignment = &xf.alignment;
-    format.horizontal = Some(litchi_xlsb::styles::HorizontalAlignment::from_u8(
+    format.horizontal = Some(styles::HorizontalAlignment::from_u8(
         alignment.horizontal.code(),
     ));
-    format.vertical = Some(litchi_xlsb::styles::VerticalAlignment::from_u8(
+    format.vertical = Some(styles::VerticalAlignment::from_u8(
         alignment.vertical.code(),
     ));
     format.wrap_text = Some(alignment.wrap);
@@ -151,6 +156,105 @@ fn format(workbook: &Workbook, xf: &Xf) -> (Format, bool) {
     format.indent = Some(alignment.indent);
     format.shrink_to_fit = Some(alignment.shrink);
     (format, lossy)
+}
+
+fn register_styles(
+    workbook: &Workbook,
+    builder: &mut Builder,
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<u32>> {
+    let mut indexes = Vec::with_capacity(workbook.styles.cell_xfs.len());
+    indexes.push(0);
+    for xf in workbook.styles.cell_xfs.iter().skip(1) {
+        let font = workbook
+            .styles
+            .fonts
+            .get(xf.font as usize)
+            .cloned()
+            .unwrap_or_default();
+        let font_id = builder.styles_mut().add_font(XlsbFont {
+            name: font.name,
+            size: f64::from(font.height) / 20.0,
+            color: argb(workbook, &font.color),
+            bold: font.bold,
+            italic: font.italic,
+            underline: !matches!(font.underline, Underline::None),
+            strike: font.strike,
+        }) as u32;
+        let fill_model = workbook
+            .styles
+            .fills
+            .get(xf.fill as usize)
+            .cloned()
+            .unwrap_or_default();
+        let pattern = Pattern::ALL
+            .iter()
+            .position(|held| *held == fill_model.pattern)
+            .unwrap_or(0) as u32;
+        let fill_id = builder.styles_mut().add_fill(XlsbFill {
+            pattern_type: pattern,
+            fg_color: argb(workbook, &fill_model.foreground),
+            bg_color: argb(workbook, &fill_model.background),
+        }) as u32;
+        let border_model = workbook
+            .styles
+            .borders
+            .get(xf.border as usize)
+            .copied()
+            .unwrap_or_default();
+        let side = |line: Line| {
+            (line.style != LineStyle::None).then(|| XlsbBorderSide {
+                style: XlsbBorderStyle::from_u8(line.style.code()),
+                color: argb(workbook, &line.color),
+            })
+        };
+        let border_id = builder.styles_mut().add_border(XlsbBorder {
+            top: side(border_model.top),
+            bottom: side(border_model.bottom),
+            left: side(border_model.left),
+            right: side(border_model.right),
+            diagonal: side(border_model.diagonal),
+            vertical: None,
+            horizontal: None,
+            diagonal_down: border_model.diagonal_down,
+            diagonal_up: border_model.diagonal_up,
+        }) as u32;
+        let alignment = &xf.alignment;
+        let cell = CellFormat {
+            font_id,
+            fill_id,
+            border_id,
+            num_fmt_id: if xf.number_format < 164 {
+                u32::from(xf.number_format)
+            } else {
+                recorder.degraded(
+                    Category::NumberFormats,
+                    Location::Document,
+                    Reason::NotYetSupported,
+                )?;
+                0
+            },
+            alignment: Some(styles::Alignment {
+                horizontal: styles::HorizontalAlignment::from_u8(alignment.horizontal.code()),
+                vertical: styles::VerticalAlignment::from_u8(alignment.vertical.code()),
+                rotation: alignment.rotation,
+                indent: alignment.indent,
+                text_direction: alignment.reading_order,
+                wrap_text: alignment.wrap,
+                shrink_to_fit: alignment.shrink,
+            }),
+        };
+        let (_, lossy) = format(workbook, xf);
+        if lossy || !xf.locked || xf.hidden || xf.quote_prefix {
+            recorder.degraded(
+                Category::CellStyles,
+                Location::Document,
+                Reason::Approximated,
+            )?;
+        }
+        indexes.push(builder.styles_mut().add_cell_xf(cell) as u32);
+    }
+    Ok(indexes)
 }
 
 fn cached(workbook: &Workbook, value: &Value) -> Option<Box<CellValue>> {
@@ -178,6 +282,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         .collect();
     let mut context = BuilderContext::new(names);
     let mut builder = Builder::new();
+    let style_indexes = register_styles(workbook, &mut builder, recorder)?;
     builder.set_date_system(workbook.date1904);
     // Names first: the builder's name table order is the compile context.
     let mut definitions = Vec::new();
@@ -330,6 +435,10 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                         hidden: column.hidden,
                         outline_level: column.outline,
                         collapsed: column.collapsed,
+                        style_id: column
+                            .xf
+                            .and_then(|xf| style_indexes.get(xf as usize).copied())
+                            .unwrap_or(0),
                         ..ColumnSpan::default()
                     },
                 );

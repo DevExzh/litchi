@@ -146,6 +146,8 @@ pub struct ColumnSpan {
     pub outline_level: u8,
     /// Whether the outline group is collapsed.
     pub collapsed: bool,
+    /// Cell XF index applied to the span.
+    pub style_id: u32,
 }
 
 impl Worksheet {
@@ -610,6 +612,7 @@ impl Worksheet {
                 best_fit: false,
                 outline_level: 0,
                 collapsed: false,
+                style_id: 0,
             },
         );
     }
@@ -634,6 +637,7 @@ impl Worksheet {
                 best_fit: span.best_fit,
                 outline_level: span.outline_level.min(7),
                 collapsed: span.collapsed,
+                style_id: span.style_id,
             },
         );
     }
@@ -673,6 +677,7 @@ impl Worksheet {
                     best_fit: false,
                     outline_level: 0,
                     collapsed: false,
+                    style_id: 0,
                 },
                 |(_, info)| info.clone(),
             )
@@ -721,6 +726,7 @@ impl Worksheet {
                     && previous.best_fit == current.best_fit
                     && previous.outline_level == current.outline_level
                     && previous.collapsed == current.collapsed
+                    && previous.style_id == current.style_id
             })
         {
             let current_last = self
@@ -753,6 +759,7 @@ impl Worksheet {
             && current.best_fit == next.best_fit
             && current.outline_level == next.outline_level
             && current.collapsed == next.collapsed
+            && current.style_id == next.style_id
         {
             if let Some(current) = self.columns.get_mut(&current_first) {
                 current.last_column = next_last;
