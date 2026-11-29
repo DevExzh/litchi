@@ -109,114 +109,32 @@ impl Cell {
             CellRecord::Formula { metadata, .. } => Some(metadata.clone()),
             _ => None,
         };
-        let (row, col, value, formula, formula_bytes) = match record {
-            CellRecord::Blank { row, col, .. } => (
-                u32::from(*row),
-                u32::from(*col),
-                CellValue::Empty,
-                None,
-                None,
-            ),
-            CellRecord::Number {
-                row, col, value, ..
-            } => (
-                u32::from(*row),
-                u32::from(*col),
-                CellValue::Float(*value),
-                None,
-                None,
-            ),
-            CellRecord::Label {
-                row, col, value, ..
-            } => (
-                u32::from(*row),
-                u32::from(*col),
-                CellValue::String(value.clone()),
-                None,
-                None,
-            ),
-            CellRecord::BoolErr {
-                row, col, value, ..
-            } => {
-                let cell_value = match value {
-                    BoolErrValue::Bool(b) => CellValue::Bool(*b),
-                    BoolErrValue::Error(e) => CellValue::Error(error_text(*e)),
-                };
-                (u32::from(*row), u32::from(*col), cell_value, None, None)
-            },
-            CellRecord::Rk {
-                row, col, value, ..
-            } => (
-                u32::from(*row),
-                u32::from(*col),
-                CellValue::Float(*value),
-                None,
-                None,
-            ),
-            CellRecord::LabelSst {
-                row,
-                col,
-                sst_index,
-                ..
-            } => {
-                let cell_value = if let Some(sst) = sst {
-                    if let Some(s) = sst.get(*sst_index as usize) {
-                        CellValue::String(s.clone())
-                    } else {
+        let row = u32::from(record.row());
+        let col = u32::from(record.col());
+        let formula = match record {
+            CellRecord::Formula { formula, .. } => render_formula(formula, formula_context),
+            _ => None,
+        };
+        let formula_bytes = match record {
+            CellRecord::Formula { formula, .. } => Some(formula.clone()),
+            _ => None,
+        };
+        let value = if let CellRecord::LabelSst { sst_index, .. } = record {
+            if let Some(sst) = sst {
+                sst.get(*sst_index as usize)
+                    .map(|value| CellValue::String(value.clone()))
+                    .unwrap_or_else(|| {
                         CellValue::Error(format!(
                             "Invalid SST index: {} (max: {})",
                             sst_index,
                             sst.len()
                         ))
-                    }
-                } else {
-                    CellValue::Error("SST not available".to_string())
-                };
-                (u32::from(*row), u32::from(*col), cell_value, None, None)
-            },
-            CellRecord::Formula {
-                row,
-                col,
-                value,
-                formula,
-                xf_index: _,
-                metadata: _,
-            } => {
-                let cell_value = match value {
-                    FormulaValue::Number(n) => CellValue::Float(*n),
-                    FormulaValue::StringPending => CellValue::Empty,
-                    FormulaValue::String(s) => CellValue::String(s.clone()),
-                    FormulaValue::Bool(b) => CellValue::Bool(*b),
-                    FormulaValue::Error(e) => CellValue::Error(error_text(*e)),
-                    // MS-XLS FormulaValue byte1=03 is a cached blank string,
-                    // not a missing value or an unresolved following STRING.
-                    FormulaValue::Empty => CellValue::String(String::new()),
-                };
-
-                let formula_text = render_formula(formula, formula_context);
-                (
-                    u32::from(*row),
-                    u32::from(*col),
-                    cell_value,
-                    formula_text,
-                    Some(formula.clone()),
-                )
-            },
-        };
-
-        let value = match value {
-            CellValue::Float(serial)
-                if serial.is_finite()
-                    && serial >= 0.0
-                    && formatting
-                        .and_then(|table| table.cell_format(xf_index))
-                        .is_some_and(|format| {
-                            table_is_date_time(formatting, format.number_format_id())
-                        }) =>
-            {
-                CellValue::DateTime(serial)
-            },
-            value => value,
+                    })
+            } else {
+                CellValue::Error("SST not available".to_owned())
+            }
+        } else {
+            value_from_record(record, formatting).expect("non-SST cell has a value")
         };
 
         Cell {
@@ -322,6 +240,47 @@ fn record_xf_index(record: &CellRecord) -> u16 {
 
 fn table_is_date_time(formatting: Option<&Formatting>, format_id: u16) -> bool {
     formatting.is_some_and(|table| table.is_date_time_format(format_id))
+}
+
+/// Decodes a record's scalar value without allocating the full semantic cell.
+/// LabelSst records are excluded because their shared-string payload is owned
+/// by the caller's resolver.
+pub(crate) fn value_from_record(
+    record: &CellRecord,
+    formatting: Option<&Formatting>,
+) -> Option<CellValue> {
+    let value = match record {
+        CellRecord::Blank { .. } => CellValue::Empty,
+        CellRecord::Number { value, .. } | CellRecord::Rk { value, .. } => CellValue::Float(*value),
+        CellRecord::Label { value, .. } => CellValue::String(value.clone()),
+        CellRecord::BoolErr { value, .. } => match value {
+            BoolErrValue::Bool(value) => CellValue::Bool(*value),
+            BoolErrValue::Error(value) => CellValue::Error(error_text(*value)),
+        },
+        CellRecord::LabelSst { .. } => return None,
+        CellRecord::Formula { value, .. } => match value {
+            FormulaValue::Number(value) => CellValue::Float(*value),
+            FormulaValue::StringPending => CellValue::Empty,
+            FormulaValue::String(value) => CellValue::String(value.clone()),
+            FormulaValue::Bool(value) => CellValue::Bool(*value),
+            FormulaValue::Error(value) => CellValue::Error(error_text(*value)),
+            FormulaValue::Empty => CellValue::String(String::new()),
+        },
+    };
+    Some(match value {
+        CellValue::Float(serial)
+            if serial.is_finite()
+                && serial >= 0.0
+                && formatting
+                    .and_then(|table| table.cell_format(record_xf_index(record)))
+                    .is_some_and(|format| {
+                        table_is_date_time(formatting, format.number_format_id())
+                    }) =>
+        {
+            CellValue::DateTime(serial)
+        },
+        value => value,
+    })
 }
 
 impl CellTrait for Cell {
