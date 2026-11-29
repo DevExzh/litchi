@@ -1,13 +1,21 @@
 //! Cross-format conversion on an opened [`File`].
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use litchi_core::atomic::{self, Overwrite};
 use litchi_core::FileFormat;
 
 use crate::{Code, Error, File, Result};
 
 pub use litchi_convert::{Limits, OnLoss, Options};
+
+struct Publish(atomic::Error);
+
+impl From<atomic::Error> for Publish {
+    fn from(error: atomic::Error) -> Self {
+        Self(error)
+    }
+}
 
 /// The result of converting an opened file in memory.
 #[derive(Debug)]
@@ -48,19 +56,6 @@ fn convert_error(error: litchi_convert::Error, target: FileFormat) -> Error {
     Error::new(code, error.to_string()).with_format(target)
 }
 
-fn extension(format: FileFormat) -> Option<&'static str> {
-    Some(match format {
-        FileFormat::Doc => "doc",
-        FileFormat::Docx => "docx",
-        FileFormat::Xls => "xls",
-        FileFormat::Xlsx => "xlsx",
-        FileFormat::Xlsb => "xlsb",
-        FileFormat::Ppt => "ppt",
-        FileFormat::Pptx => "pptx",
-        _ => return None,
-    })
-}
-
 fn target_for_path(path: &Path) -> Result<FileFormat> {
     let extension = path
         .extension()
@@ -79,31 +74,6 @@ fn target_for_path(path: &Path) -> Result<FileFormat> {
     })
 }
 
-fn snapshot_path(file: &File) -> Result<PathBuf> {
-    let format = file.format().ok_or_else(|| {
-        Error::new(
-            Code::UnsupportedFormat,
-            "the file has no convertible format",
-        )
-    })?;
-    let extension = extension(format).ok_or_else(|| {
-        Error::new(
-            Code::UnsupportedCapability,
-            "this format cannot be used as a conversion source",
-        )
-    })?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "litchi-convert-{}-{}.{}",
-        std::process::id(),
-        sequence,
-        extension
-    ));
-    let _ = file.save_as(&path)?;
-    Ok(path)
-}
-
 impl File {
     /// Convert this snapshot into another supported format in memory.
     #[must_use]
@@ -113,19 +83,14 @@ impl File {
 
     /// Convert this snapshot with explicit family-converter options.
     pub fn convert_to_with(&self, target: FileFormat, options: &Options) -> Result<Converted> {
-        let source = snapshot_path(self)?;
-        let result = (|| {
-            let input = std::fs::read(&source).map_err(Error::from)?;
-            litchi_convert::convert(&input, target, options)
-                .map_err(|error| convert_error(error, target))
-                .map(|converted| Converted {
-                    output: converted.output,
-                    report: converted.report,
-                    target,
-                })
-        })();
-        let _ = std::fs::remove_file(&source);
-        result
+        let input = self.to_bytes()?;
+        litchi_convert::convert(&input, target, options)
+            .map_err(|error| convert_error(error, target))
+            .map(|converted| Converted {
+                output: converted.output,
+                report: converted.report,
+                target,
+            })
     }
 
     /// Convert and publish this snapshot atomically to the destination path.
@@ -137,15 +102,26 @@ impl File {
     pub fn export_with(&self, path: impl AsRef<Path>, options: &Options) -> Result<Exported> {
         let destination = path.as_ref().to_path_buf();
         let target = target_for_path(&destination)?;
-        let source = snapshot_path(self)?;
-        let result = litchi_convert::convert_file(&source, &destination, options)
-            .map(|converted| Exported {
-                path: destination,
-                report: converted.report,
-                target,
-            })
-            .map_err(|error| convert_error(error, target));
-        let _ = std::fs::remove_file(&source);
-        result
+        let converted = self.convert_to_with(target, options)?;
+        let bytes = converted.output;
+        atomic::save::<(), Publish, _, _>(
+            &destination,
+            litchi_core::Durability::default(),
+            Overwrite::Replace,
+            |writer| {
+                use std::io::Write as _;
+                writer
+                    .write_all(&bytes)
+                    .and_then(|()| writer.flush())
+                    .map_err(|error| Publish(atomic::Error::Io(error)))
+            },
+            || Ok(()),
+        )
+        .map_err(|Publish(error)| Error::new(Code::IoError, error.to_string()).with_format(target))?;
+        Ok(Exported {
+            path: destination,
+            report: converted.report,
+            target,
+        })
     }
 }

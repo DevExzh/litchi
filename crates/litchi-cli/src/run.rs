@@ -124,7 +124,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             &serde_json::json!({
                 "path": exported.path.display().to_string(),
                 "target": format!("{:?}", exported.target),
-                "findings": exported.report.findings().count(),
+                "findings": exported.report.findings().len(),
             }),
         )?;
     } else {
@@ -133,7 +133,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             "converted {} -> {} ({} findings)",
             args.input.display(),
             exported.path.display(),
-            exported.report.findings().count(),
+            exported.report.findings().len(),
         )
         .map_err(|error| render::io(&error))?;
     }

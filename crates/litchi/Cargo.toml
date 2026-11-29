@@ -227,6 +227,7 @@ spreadsheets = ["xls", "xlsx", "xlsb", "ods", "numbers", "sheet"]
 office = ["legacy", "ooxml", "odf", "rtf", "iwork"]
 all-formats = ["office"]
 all = [
+    "conversion",
     "all-formats",
     "cfb",
     "ole",

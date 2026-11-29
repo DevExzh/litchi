@@ -520,6 +520,8 @@ mod user_guide {
     mod editing {}
     #[doc = include_str!("../../../docs/guide/saving.md")]
     mod saving {}
+    #[doc = include_str!("../../../docs/guide/converting.md")]
+    mod converting {}
     #[doc = include_str!("../../../docs/guide/raw-parts.md")]
     mod raw_parts {}
     #[doc = include_str!("../../../docs/guide/spreadsheets.md")]
