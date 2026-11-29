@@ -354,9 +354,12 @@ impl Worksheet {
     /// - flags1 (1 byte): fExtraAsc | fExtraDsc | reserved
     /// - flags2 (1 byte): outline/visibility flags
     /// - phonetic (1 byte): phonetic guide flags
-    /// - ccolspan (4 bytes): number of BrtColSpan elements
-    /// - rgBrtColspan (variable): array of BrtColSpan, each 8 bytes
+    /// - ccolspan (4 bytes): number of `BrtColSpan` elements
+    /// - rgBrtColspan (variable): array of `BrtColSpan`, each 8 bytes
     ///   (colFirst (u32) + colLast (u32))
+    ///
+    /// The row header and column-span records are the `BrtRowHdr` and
+    /// `BrtColSpan` structures from [MS-XLSB].
     pub(super) fn write_row_header<W: Write>(
         &self,
         writer: &mut Encoder<W>,

@@ -553,13 +553,13 @@ fn writes_shared_definition_immediately_after_anchor_and_exp_followers() {
 }
 
 #[test]
-fn row_headers_encode_sparse_column_spans_without_cross_row_scans() {
+fn row_headers_encode_sparse_spans_at_xlsb_boundaries() {
     let mut sheet = Worksheet::new("Sheet1");
     sheet.set_cell(0, 0, "first");
     sheet.set_cell(0, 1_023, "edge");
     sheet.set_cell(0, 1_024, "next");
     sheet.set_cell(3, 7, "later");
-    sheet.set_cell(65_535, 16_383, "last");
+    sheet.set_cell(1_048_575, 16_383, "last");
 
     let mut buffer = Vec::new();
     let mut writer = Encoder::new(&mut buffer, crate::raw::Limits::DEFAULT);
@@ -618,7 +618,7 @@ fn row_headers_encode_sparse_column_spans_without_cross_row_scans() {
 
     assert_eq!(
         u32::from_le_bytes(rows[2].payload()[0..4].try_into().unwrap()),
-        65_535
+        1_048_575
     );
     assert_eq!(
         u32::from_le_bytes(rows[2].payload()[13..17].try_into().unwrap()),
