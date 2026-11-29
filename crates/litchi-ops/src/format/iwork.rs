@@ -1312,10 +1312,15 @@ fn ensure_pages_table_query(file: &Iwork, selector: &crate::query::QueryArg<'_>)
                 })
         })
     {
-        if let Owner::Pages(package) = file.owner() {
-            package.body_tables().map(|_| ()).map_err(|error| {
-                leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
-            })?;
+        match file.owner() {
+            #[cfg(feature = "pages")]
+            Owner::Pages(package) => {
+                package.body_tables().map(|_| ()).map_err(|error| {
+                    leaf_error(LeafError::PagesTableCatalog(error), FileFormat::Pages)
+                })?;
+            },
+            #[cfg(any(feature = "keynote", feature = "numbers"))]
+            _ => {},
         }
     }
     #[cfg(not(feature = "pages"))]

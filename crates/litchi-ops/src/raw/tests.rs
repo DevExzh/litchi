@@ -2,8 +2,10 @@
 
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "odt"))]
 use super::Action;
+#[cfg(feature = "docx")]
+use super::PartSelector;
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
-use super::{NewPart, PartSelector, PartType};
+use super::{NewPart, PartType};
 use crate::Code;
 use litchi_core::FileFormat;
 
