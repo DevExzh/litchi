@@ -1003,6 +1003,7 @@ impl std::error::Error for Error {
 
 const LIMIT_SUGGESTION: &str =
     "raise the matching limit in the open options if the input is trusted";
+#[cfg(feature = "doc")]
 const DOC_PRC_DATA_SUGGESTION: &str =
     "reduce the authored paragraph formatting to fit the fixed DOC payload bound";
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
