@@ -330,6 +330,9 @@ with open("presentation.pptx", "rb") as f:
   detail fields.
 - **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
   `maximum`, producer `field`, source/target image kinds and detail.
+- `ReasonKind.CommentAuthorNormalized`: an XLSX note had no author. XLS output
+  retains its text and cell coordinates while using one neutral space for the
+  required BIFF author field. `OnLoss.Fail` refuses this degraded conversion.
 - Conversion limits include `max_input_bytes`, `max_output_bytes`,
   `max_findings`, and `max_xml_attributes`; the output limit bounds retained
   serialized bytes while decoded and intermediate model memory remains bounded

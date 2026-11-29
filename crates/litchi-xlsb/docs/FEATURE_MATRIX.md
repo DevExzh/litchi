@@ -42,7 +42,7 @@
 | Sparklines | ✅ | ✅ | ✅ |
 | AutoFilter, filter criteria, and sort state | 🟡 | ✅ | 🟡 |
 | Structured tables | ✅ | ✅ | ✅ |
-| Page setup and print metadata | 🟡 | 🟡 | 🟡 |
+| Worksheet page setup and print options | 🟡 | 🟡 | 🟡 |
 | Sheet protection | 🟡 | ✅ | 🟡 |
 | Scenarios and what-if analysis | 🟡 | ✅ | ✅ |
 | Cell watches and phonetic metadata | ✅ | ✅ | ✅ |

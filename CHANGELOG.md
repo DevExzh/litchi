@@ -14,6 +14,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   `File.export`, and `litchi convert` support DOC ↔ DOCX, all six pairwise
   XLS/XLSX/XLSB directions, and PPT ↔ PPTX under `conversion`, with typed
   fidelity reports and caller-selected loss and limit policies.
+- Typed XLSB worksheet page and print settings through
+  `litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`, including page margins,
+  scale, orientation, fit-to-page counts and print flags. The types are also
+  re-exported by `litchi::xlsb`.
+- Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
+  `Worksheet::set_column_span` or `set_column_span_with`, including supported
+  column default cell styles.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -48,6 +55,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
 - Equation conversion between OMML, MTEF, MathML and LaTeX (`equation`).
+- A bounded cross-format Office conversion fuzz target (`convert_office`) for
+  the supported Word, spreadsheet and presentation family routes.
 - Runnable benchmark workloads include matched facade/leaf and independent
   Calamine comparisons. See [benchmarks](docs/benchmarks.md).
 - Font embedding, subsetting and discovery (`fonts`, `font-subset`,
@@ -85,6 +94,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   producer spellings, while gradient and opacity angles and hatch rotations
   retain their original lexical forms for source-preserving edits.
 - Image conversion prefers SVG output and reports diagnostics.
+- Source-backed XLS text reads share scalar cell decoding with cell
+  projections, avoiding duplicate cell and formula model construction.
+- XLSB authoring rejects column spans that refer to an unregistered cell style
+  before writing the package.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.
 - `fonts` no longer implies subsetting and system font discovery.
@@ -122,6 +135,34 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
+- XLSX → XLS conversion retains anonymous comment text and cell coordinates.
+  BIFF requires a non-empty author, so it writes one neutral space and reports
+  `CommentAuthorNormalized` instead of dropping the note. `ConversionOnLoss::Fail`
+  refuses this degraded conversion.
+- DOC/DOCX conversion preserves per-section header and footer ownership,
+  including inherited stories, header/footer tables and merged cells, and
+  native inline or floating header/footer pictures. Body table-cell inline
+  picture placement is retained. Payload bytes remain unchanged when the target
+  accepts the source encoding. Floating body table-cell anchors may be
+  approximated and reported. Native PNG/JPEG pictures remain interoperable.
+  Floating DOC images now display in supported consumers. In supported native
+  paths, Litchi preserves WMF payload bytes and geometry. External renderers
+  may display those bytes differently.
+- DOC writing stores oversized paragraph and table-row formatting through an
+  indirect Data-stream property path when direct paragraph properties are too
+  large.
+- DOC → DOCX conversion forwards caller-selected
+  `ConversionLimits::max_xml_attributes` to XML publication. Exceeding that
+  ceiling returns `limit_exceeded` before publication.
+- Legacy PPT output preserves ordered master-owned pictures in the shared
+  native picture store, including validated BMP/DIB, PNG and JPEG data. Picture
+  children inside supported slide groups retain their group placement. Supported
+  animation targets on top-level emitted slide shapes are bound to those shapes.
+  Other master groups and unsupported animation forms stay scoped to the
+  conversion fidelity report.
+- XLSX → XLSB → XLS conversion preserves supported worksheet formatting,
+  column spans and print settings through the intermediate XLSB. Unsupported
+  style subproperties and unmodeled print details remain fidelity findings.
 - DOC section page-setup edits preserve existing column geometry when the
   column count is unchanged. Real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).
