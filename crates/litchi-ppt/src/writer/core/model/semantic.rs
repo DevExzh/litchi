@@ -486,8 +486,7 @@ impl Builder {
                 "master decoration bounds must have positive extent".into(),
             ));
         }
-        let raw = usize::try_from(blip_id.get())
-            .map_err(|_err| WriteError::InvalidData("master picture ID is too large".into()))?;
+        let raw = usize::from(blip_id.get());
         if raw == 0 || raw > self.blip_store.len() {
             return Err(WriteError::InvalidData(
                 "master picture ID does not refer to a registered BLIP".into(),
