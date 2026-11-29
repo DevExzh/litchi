@@ -1578,3 +1578,37 @@ fn text_view_range_selects_a_numbers_worksheet() {
     file.view_with(Mode::Annotated, &columns)
         .expect("Numbers column view");
 }
+
+#[test]
+fn structured_numbers_views_refuse_unprojected_selections() {
+    let file = read("chart-font-size-two-sheet.numbers");
+    let names = file
+        .workbook()
+        .expect("Numbers workbook view")
+        .worksheet_names()
+        .expect("Numbers worksheet names");
+    assert!(names.len() >= 2, "the fixture has multiple worksheets");
+    let range = Options::builder()
+        .range(
+            SheetRange::new(
+                names[1].clone(),
+                CellRange::parse("A1:A1").expect("cell range"),
+            )
+            .expect("sheet range"),
+        )
+        .build()
+        .unwrap();
+    let columns = Options::builder()
+        .columns([Column::from_letters("A").unwrap()])
+        .build()
+        .unwrap();
+
+    for mode in [Mode::Text, Mode::Annotated] {
+        for options in [&range, &columns] {
+            let error = file
+                .view_json_with(mode, options)
+                .expect_err("Numbers JSON cannot silently ignore a selection");
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{mode:?}");
+        }
+    }
+}
