@@ -727,9 +727,12 @@ fn native_doc_stw_user_signature_names_keep_padding_and_defer_invalid_metadata()
         let bad = seed_stw_user(&p, stw_user(true));
         assert_eq!(bad.document().text().unwrap(), p.document().text().unwrap());
         for _ in 0..2 {
-            assert!(
-                matches!(bad.document().vba_signatures(),Err(litchi_doc::Error::Corrupted(m)) if m=="invalid VBA signature metadata: Corrupted file: StwUser name 1 is not unique")
-            );
+            assert!(matches!(
+                bad.document().vba_signatures(),
+                Err(litchi_doc::Error::Deferred(ref error))
+                    if error.kind() == litchi_doc::DeferredErrorKind::Parse
+                        && error.message() == "Corrupted file: StwUser name 1 is not unique"
+            ));
         }
         assert_eq!(p.to_bytes().unwrap(), bytes);
         assert_eq!(native(file), bytes);
