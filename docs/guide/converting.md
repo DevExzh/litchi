@@ -33,3 +33,31 @@ resource-limit failures return typed errors before publication.
 
 The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
 `--fail-on-loss`.
+
+## Fidelity findings
+
+Conversion reports distinguish a retained value from a value that had to be
+normalized for the target format. For XLSX → XLS, a note with an empty author
+keeps its text and cell coordinates. BIFF requires a non-empty author, so the
+writer uses one neutral space and records a degraded finding with
+`litchi_convert::Reason::CommentAuthorNormalized`. Python exposes the same
+finding through `ConversionReason.kind == ReasonKind.CommentAuthorNormalized`.
+`ConversionOnLoss::Fail` (or Python's `OnLoss.Fail`) refuses this conversion;
+the default policy records the finding and continues.
+
+## XLSB worksheet print settings
+
+Rust XLSB authoring accepts typed settings with
+`litchi_xlsb::builder::Worksheet::set_page_setup`, using
+`litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`. The facade re-exports
+these as `litchi::xlsb::{PageSetup, Margins}`. The typed settings cover paper
+size, scale, portrait or landscape orientation, page margins, horizontal and
+vertical centering, gridlines, headings, and fit-to-page width and height.
+`fit_to_page` distinguishes disabled output from one-page or multi-page fit
+counts. Worksheet headers, footers and manual page breaks remain outside this
+typed surface.
+
+DOC floating pictures now use the delayed OfficeArt BLIP placement expected by
+native readers; inline pictures continue to use their existing embedded path.
+Other drawing constructs remain subject to the conversion report and its
+selected loss policy.

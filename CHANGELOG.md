@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   `File.export`, and `litchi convert` support DOC ↔ DOCX, all six pairwise
   XLS/XLSX/XLSB directions, and PPT ↔ PPTX under `conversion`, with typed
   fidelity reports and caller-selected loss and limit policies.
+- Typed XLSB worksheet page and print settings through
+  `litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`, including page margins,
+  scale, orientation, fit-to-page counts and print flags; the types are also
+  re-exported by `litchi::xlsb`.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -48,6 +52,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
 - Equation conversion between OMML, MTEF, MathML and LaTeX (`equation`).
+- A bounded cross-format Office conversion fuzz target (`convert_office`) for
+  the supported Word, spreadsheet and presentation family routes.
 - Runnable benchmark workloads include matched facade/leaf and independent
   Calamine comparisons. See [benchmarks](docs/benchmarks.md).
 - Font embedding, subsetting and discovery (`fonts`, `font-subset`,
@@ -85,6 +91,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   producer spellings, while gradient and opacity angles and hatch rotations
   retain their original lexical forms for source-preserving edits.
 - Image conversion prefers SVG output and reports diagnostics.
+- Source-backed XLS text reads share scalar cell decoding with cell
+  projections, avoiding duplicate cell and formula model construction.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.
 - `fonts` no longer implies subsetting and system font discovery.
@@ -122,6 +130,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
+- XLSX → XLS conversion retains anonymous comment text and cell coordinates;
+  BIFF requires a non-empty author, so it writes one neutral space and reports
+  `CommentAuthorNormalized` instead of dropping the note. `ConversionOnLoss::Fail`
+  refuses this degraded conversion.
+- Native DOC floating OfficeArt pictures use delayed BLIPs so supported DOC
+  readers can render them, while inline picture handling remains unchanged.
 - DOC section page-setup edits preserve existing column geometry when the
   column count is unchanged. Real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).
