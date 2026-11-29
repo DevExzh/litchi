@@ -2284,14 +2284,14 @@ mod tests {
         props.into_spec()
     }
 
-    fn named(spec: &Spec) -> Vec<(&str, &[f64], Option<&str>)> {
+    fn named(spec: &Spec) -> Vec<(&str, &[f64], Option<String>)> {
         spec.series()
             .iter()
             .map(|series| {
                 (
                     series.name.as_str(),
                     series.values.as_slice(),
-                    series.color.as_deref(),
+                    series.color.map(|color| color.to_string()),
                 )
             })
             .collect()
@@ -2316,8 +2316,8 @@ mod tests {
         assert_eq!(
             named(&spec),
             [
-                ("Web", &[50.0, 60.0][..], Some("4472C4")),
-                ("Mobile", &[30.0, 35.0][..], Some("80ED7D31")),
+                ("Web", &[50.0, 60.0][..], Some("4472C4".to_owned())),
+                ("Mobile", &[30.0, 35.0][..], Some("80ED7D31".to_owned())),
             ]
         );
         // Values without a name are `Series N`; numbers may skip.
@@ -2342,12 +2342,12 @@ mod tests {
             named(&spec),
             [
                 ("Sales", &[1.0, 2.0][..], None),
-                ("Cost", &[3.0, 4.0][..], Some("C00000"))
+                ("Cost", &[3.0, 4.0][..], Some("C00000".to_owned()))
             ]
         );
         // A color alone colors the Nth series of `data`.
         let spec = spec_of(&[("data", "A:1;B:2"), ("series2.color", "00FF00")]).unwrap();
-        assert_eq!(named(&spec)[1].2, Some("00FF00"));
+        assert_eq!(named(&spec)[1].2, Some("00FF00".to_owned()));
         assert_eq!(named(&spec)[0].2, None);
     }
 
