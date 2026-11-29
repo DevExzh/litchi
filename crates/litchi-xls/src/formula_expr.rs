@@ -1,12 +1,13 @@
 //! BIFF8 formula tokens (`Ptg`, [MS-XLS] 2.5.198) as a typed expression
-//! tree: [`decode`] turns a token stream into a
-//! [`litchi_sheet::formula::Expr`], and [`encode`] turns an expression back
+//! tree: [`crate::formula_expr::decode`] turns a token stream into a
+//! [`litchi_sheet::formula::Expr`], and [`crate::formula_expr::encode`] turns an expression back
 //! into tokens with the operand classes Excel expects, `tAttrIf`/`tAttrGoto`
 //! jumps for `IF` and `CHOOSE`, and `tAttrVolatile` for volatile functions.
 //!
 //! The workbook tables a formula refers through (EXTERNSHEET entries,
 //! NAME records, add-in and future-function names) are supplied by the
-//! caller through [`DecodeContext`] and [`EncodeContext`], so the codec works
+//! caller through [`crate::formula_expr::DecodeContext`] and
+//! [`crate::formula_expr::EncodeContext`], so the codec works
 //! for cell, shared, array, defined-name, validation and conditional-format
 //! formulas alike.
 

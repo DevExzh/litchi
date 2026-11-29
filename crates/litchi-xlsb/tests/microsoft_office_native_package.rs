@@ -189,7 +189,7 @@ fn save(p: &Package) -> Package {
 fn scripts(face: &Face, name: &str) -> String {
     face.scripts
         .iter()
-        .find(|s| s.code == name)
+        .find(|s| s.code.as_str() == name)
         .unwrap()
         .typeface
         .clone()

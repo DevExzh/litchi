@@ -115,7 +115,6 @@ fn series_colors_replace_insert_and_clear_fills() {
             .spec
             .series()[0]
             .color
-            .clone()
     };
     // Inserted into a series without shape properties, then replaced, then
     // cleared; the opaque extension of the fixture survives.

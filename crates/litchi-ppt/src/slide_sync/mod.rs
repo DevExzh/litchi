@@ -1,7 +1,7 @@
 //! Layered `PowerPoint` 12 slide-library synchronization owner.
 //!
 //! The owner keeps the binary record graph and the synchronization vocabulary
-//! separate. [`Snapshot`] captures one complete slide record, while
+//! separate. [`crate::slide_sync::Snapshot`] captures one complete slide record, while
 //! [`Edit`] (from [`crate::Package::edit_slide_sync`]) stages one optional
 //! `RoundTripSlideSyncInfo12` container of a slide and publishes it as a new
 //! package. Records outside that container are retained in

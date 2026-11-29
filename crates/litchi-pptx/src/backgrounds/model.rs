@@ -371,7 +371,7 @@ impl SlideBackground {
     /// # Examples
     ///
     /// ```rust
-    /// use litchi_pptx::SlideBackground;
+    /// use litchi_pptx::{BackgroundColor, SlideBackground};
     ///
     /// let bg = SlideBackground::solid(BackgroundColor::parse("4472C4").unwrap()); // Blue background
     /// ```

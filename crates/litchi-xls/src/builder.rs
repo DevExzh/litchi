@@ -3,7 +3,7 @@
 //! [`Builder::build`](crate::builder::Builder::build) returns an immutable [`crate::Package`]. The package owns
 //! memory, stream and atomic path publication.
 //!
-//! Drafts reached from authoring live here without a prefix: [`Chart`] is
+//! Drafts reached from authoring live here without a prefix: [`crate::builder::Chart`] is
 //! the BIFF8 chart draft that the `chart` family (`Package::edit_charts`) places and returns.
 //!
 //! ```

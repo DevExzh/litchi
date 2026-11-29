@@ -6,7 +6,7 @@
 //! [`crate::raw::encode`] explicitly.
 //!
 //! Drafts reached from the builder live here without a prefix:
-//! [`Chart`] is a standalone Graph chart draft that
+//! [`crate::builder::Chart`] is a standalone Graph chart draft that
 //! [`Builder::add_chart`] places on a
 //! slide.
 

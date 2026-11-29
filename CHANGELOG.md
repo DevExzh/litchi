@@ -80,6 +80,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - **Breaking:** OOXML and OLE authoring models use checked color, gradient,
   section, font, and format values; callers must use their typed constructors
   and enums instead of raw wire strings or color integers.
+- **Breaking:** OpenDocument authoring models use typed `Length`, `RGBColor`,
+  and closed-vocabulary values. ODP transition values retain bounded unknown
+  producer spellings, while gradient and opacity angles and hatch rotations
+  retain their original lexical forms for source-preserving edits.
 - Image conversion prefers SVG output and reports diagnostics.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.
@@ -126,6 +130,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODP speaker notes are exposed as slide notes instead of running text (#35).
 - XLS eager and source-backed text projections enforce cumulative work and
   output limits while preserving path and in-memory text termination behavior.
+- Office XML readers preserve predefined and numeric character references in
+  OPC text extraction, DOCX font and source-backed text readers, XLSX
+  query-table extension nodes, PPTX modern comments, and signature XML.
 
 ### Security
 
