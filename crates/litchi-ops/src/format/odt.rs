@@ -35,6 +35,41 @@ use litchi_odt::body::{Body, NodeId, Tree};
 
 use crate::{Error, OpenOptions, Result};
 
+fn map_text_output_error<E: Into<Error>>(
+    error: litchi_core::TextOutputError<E>,
+) -> litchi_core::TextOutputError<Error> {
+    use litchi_core::TextOutputError;
+    let progress = error.progress();
+    match error {
+        TextOutputError::Document { source, progress } => TextOutputError::Document {
+            source: source.into(),
+            progress,
+        },
+        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
+        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
+        TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        } => TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        },
+        _ => TextOutputError::Document {
+            source: Error::new(
+                crate::Code::CorruptFile,
+                "the text sink reported an unknown error",
+            ),
+            progress,
+        },
+    }
+}
+
 /// An opened ODT document. Cheap to clone (one `Arc` bump); `Send + Sync`.
 #[derive(Clone)]
 pub struct Odt(Arc<OdtState>);
@@ -125,6 +160,24 @@ pub(crate) fn core_error(error: litchi_core::Error) -> Error {
 }
 
 impl Odt {
+    /// Stream native ODT text through the leaf's bounded parser.
+    pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: litchi_core::TextOutputOptions<'_>,
+    ) -> std::result::Result<litchi_core::TextOutputReport, litchi_core::TextOutputError<Error>>
+    {
+        match self.owner() {
+            OdtOwner::Eager(document) => document
+                .write_text_to(output, options)
+                .map_err(map_text_output_error),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(document) => document
+                .write_text_to(output, options)
+                .map_err(map_text_output_error),
+        }
+    }
+
     /// Adopts the package detection prepared (`DetectedFormat::Odt`) without
     /// a second ZIP index. The ODF limits were applied when the package was
     /// prepared.

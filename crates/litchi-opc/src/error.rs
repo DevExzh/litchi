@@ -56,7 +56,7 @@ pub enum OpcError {
     PackageNotFound(String),
 
     #[error("Invalid pack URI: {0}")]
-    InvalidPackUri(String),
+    InvalidPackUri(#[from] crate::PackUriError),
 
     #[error("Part not found: {0}")]
     PartNotFound(String),

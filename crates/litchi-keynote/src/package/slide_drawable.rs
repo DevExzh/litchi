@@ -3723,6 +3723,17 @@ fn read_inventory(
     })
 }
 
+/// The observable fields checked after all staged additions are applied.
+/// Reading one complete slide inventory per commit preserves verification
+/// while avoiding a full inventory scan after every append.
+struct CreatedCheck {
+    slide: u64,
+    drawable: u64,
+    kind: Kind,
+    text: Option<String>,
+    geometry: Option<Geometry>,
+}
+
 fn commit_operations(
     source: &Package,
     source_bytes: Arc<[u8]>,
@@ -3734,6 +3745,7 @@ fn commit_operations(
     let mut workspace = Workspace::new(source).map_err(lift)?;
     let mut context = None;
     let mut created = Vec::new();
+    let mut created_checks = Vec::new();
     let mut tables = Vec::new();
     let mut notes: Vec<(u64, String)> = Vec::new();
     let mut touched: HashMap<u64, HashSet<u64>> = HashMap::new();
@@ -3801,23 +3813,21 @@ fn commit_operations(
                     *geometry,
                     text,
                 )?;
-                let staged = read_inventory(&workspace, *slide, limits)?;
-                let item = staged.item(drawable).ok_or(Error::Verification)?;
                 let expected_kind = if preset.is_some() {
                     Kind::Shape
                 } else {
                     Kind::TextBox
                 };
-                if item.kind != expected_kind
-                    || item.text.as_deref() != Some(&**text)
-                    || item.geometry
-                        != Some(Geometry {
-                            rotation: Some(geometry.rotation.unwrap_or(0.0)),
-                            ..*geometry
-                        })
-                {
-                    return Err(Error::Verification);
-                }
+                created_checks.push(CreatedCheck {
+                    slide: *slide,
+                    drawable,
+                    kind: expected_kind,
+                    text: Some(text.to_string()),
+                    geometry: Some(Geometry {
+                        rotation: Some(geometry.rotation.unwrap_or(0.0)),
+                        ..*geometry
+                    }),
+                });
                 created.push((*slide_position, *slide, drawable));
                 touched.entry(*slide).or_default().insert(drawable);
             },
@@ -4158,10 +4168,13 @@ fn commit_operations(
                 }
                 let context = context.as_ref().ok_or(Error::InvalidSource)?;
                 let drawable = author::add_line(&mut workspace, context, *slide, *segment)?;
-                let staged = read_inventory(&workspace, *slide, limits)?;
-                if staged.item(drawable).map(|item| item.kind) != Some(Kind::Line) {
-                    return Err(Error::Verification);
-                }
+                created_checks.push(CreatedCheck {
+                    slide: *slide,
+                    drawable,
+                    kind: Kind::Line,
+                    text: None,
+                    geometry: None,
+                });
                 created.push((*slide_position, *slide, drawable));
                 touched.entry(*slide).or_default().insert(drawable);
             },
@@ -4218,11 +4231,16 @@ fn commit_operations(
                     file_name,
                     *geometry,
                 )?;
-                let staged = read_inventory(&workspace, *slide, limits)?;
-                let item = staged.item(drawable).ok_or(Error::Verification)?;
-                if item.kind != Kind::Image {
-                    return Err(Error::Verification);
-                }
+                created_checks.push(CreatedCheck {
+                    slide: *slide,
+                    drawable,
+                    kind: Kind::Image,
+                    text: None,
+                    geometry: Some(Geometry {
+                        rotation: Some(geometry.rotation.unwrap_or(0.0)),
+                        ..*geometry
+                    }),
+                });
                 created.push((*slide_position, *slide, drawable));
                 touched.entry(*slide).or_default().insert(drawable);
             },
@@ -4232,6 +4250,17 @@ fn commit_operations(
     let mut expected = Vec::with_capacity(touched.len());
     for (slide, changed) in &touched {
         let staged = read_inventory(&workspace, *slide, limits)?;
+        for check in created_checks.iter().filter(|check| check.slide == *slide) {
+            let item = staged.item(check.drawable).ok_or(Error::Verification)?;
+            if item.kind != check.kind
+                || check.text.as_deref() != item.text.as_deref()
+                || check
+                    .geometry
+                    .is_some_and(|geometry| item.geometry != Some(geometry))
+            {
+                return Err(Error::Verification);
+            }
+        }
         // Every drawable no operation touched reads back unchanged.
         if let Some(before) = base.get(slide) {
             for item in &before.items {

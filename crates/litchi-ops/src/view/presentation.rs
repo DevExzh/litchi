@@ -6,14 +6,18 @@ mod slide;
 pub use slide::{PptSlide, PptxSlide, Slide};
 
 use litchi_core::FileFormat;
+use litchi_core::{
+    SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
+};
+use std::io::Write;
 
-use crate::Result;
 #[cfg(feature = "odp")]
 use crate::format::odp::Odp;
 #[cfg(feature = "ppt")]
 use crate::format::ppt::Ppt;
 #[cfg(feature = "pptx")]
 use crate::format::pptx::Pptx;
+use crate::{Code, Error, Result};
 
 /// The presentation view of a [`File`](crate::File): the slides of PPT, PPTX,
 /// ODP and Keynote presentations.
@@ -35,6 +39,36 @@ use crate::format::pptx::Pptx;
 /// ```
 #[derive(Clone, Copy)]
 pub struct PresentationView<'a>(Inner<'a>);
+
+/// A lazy, fallible sequence of presentation slides.
+pub struct SlideIter<'a> {
+    view: PresentationView<'a>,
+    next: usize,
+    end: usize,
+}
+
+impl Iterator for SlideIter<'_> {
+    type Item = Result<Slide>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.next >= self.end {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        Some(self.view.slide(index).and_then(|slide| {
+            slide
+                .ok_or_else(|| Error::new(Code::PathNotFound, "slide index is no longer available"))
+        }))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.end.saturating_sub(self.next);
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for SlideIter<'_> {}
 
 /// The handle a [`PresentationView`] reads, for the crate's adapters built
 /// on the view.
@@ -203,6 +237,51 @@ impl<'a> PresentationView<'a> {
                 .cloned()
                 .map(Slide::Keynote)),
         }
+    }
+
+    /// Lazily read every slide in presentation order.
+    ///
+    /// Each slide is decoded only when the iterator advances. A source-backed
+    /// presentation therefore permits callers to stop after an early slide
+    /// without materializing the remaining slide bodies.
+    pub fn slides_iter(&self) -> Result<SlideIter<'a>> {
+        let end = self.slide_count()?;
+        Ok(SlideIter {
+            view: *self,
+            next: 0,
+            end,
+        })
+    }
+
+    /// Stream slide text to a caller-owned sink with bounded output.
+    pub fn write_text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        #[cfg(feature = "pptx")]
+        #[allow(irrefutable_let_patterns)]
+        if let Inner::Pptx(pptx) = self.0 {
+            return pptx.write_text_to(output, options);
+        }
+        #[cfg(feature = "keynote")]
+        if let Inner::Keynote { package, .. } = self.0 {
+            let mut writer = SequentialTextWriter::new(output, options);
+            for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {
+                writer.write_object(TextObjectKind::Slide, &slide.plain_text())?;
+            }
+            return Ok(writer.finish());
+        }
+        let mut writer = SequentialTextWriter::new(output, options);
+        let slides = self
+            .slides_iter()
+            .map_err(|error| writer.document_error(error))?;
+        for slide in slides {
+            let slide = slide.map_err(|error| writer.document_error(error))?;
+            let text = slide.text().map_err(|error| writer.document_error(error))?;
+            writer.write_object(TextObjectKind::Slide, &text)?;
+        }
+        Ok(writer.finish())
     }
 
     /// Slide text for the Markdown adapter: `(slide number, text)` per slide.

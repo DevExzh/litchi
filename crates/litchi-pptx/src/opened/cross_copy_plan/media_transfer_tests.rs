@@ -377,7 +377,7 @@ fn a_modified_source_lends_the_members_it_publishes() -> Result<()> {
         |name| name.starts_with("ppt/media/"),
     );
     let destination_bytes = authored("destination", 2)?;
-    let photo_uri = PackURI::new(PHOTO).map_err(Error::Invalid)?;
+    let photo_uri = PackURI::new(PHOTO).map_err(Error::Uri)?;
     let changed = noisy(48 * 1024, 0x0742_3333);
     for replacement in [photo.clone(), changed] {
         let mut source = Package::from_reader(std::io::Cursor::new(source_bytes.clone()))?;
@@ -579,7 +579,7 @@ fn stale_and_foreign_sources_are_refused_and_a_reprovenanced_one_is_not() -> Res
     // lends the same members: the plan applies, retained or released, and so
     // does a plan made against it.
     let mut reprovenanced = Package::from_reader(std::io::Cursor::new(source_bytes))?;
-    let photo_uri = PackURI::new(PHOTO).map_err(Error::Invalid)?;
+    let photo_uri = PackURI::new(PHOTO).map_err(Error::Uri)?;
     let same = reprovenanced.opc.get_part(&photo_uri)?.blob().to_vec();
     std::sync::Arc::make_mut(&mut reprovenanced.opc)
         .get_part_mut(&photo_uri)?
@@ -674,7 +674,7 @@ fn output_bytes_of(source: &Package, plan: &crate::cross_slide_copy::Plan) -> Re
 fn only_relationship_free_non_xml_images_are_transferable_media() -> Result<()> {
     let part = |name: &str, content_type: &str| -> Result<litchi_opc::BlobPart> {
         Ok(litchi_opc::BlobPart::new(
-            PackURI::new(name).map_err(Error::Invalid)?,
+            PackURI::new(name).map_err(Error::Uri)?,
             content_type.to_owned(),
             b"payload".to_vec(),
         ))
@@ -893,7 +893,7 @@ fn a_member_with_bytes_after_its_final_block_keeps_the_recompressing_route() -> 
     let (source_bytes, destination_bytes) = media_fixture()?;
     let padded = pad_member_payload(&source_bytes, &FLAT[1..], 16);
     let source = Package::from_reader(std::io::Cursor::new(padded.clone()))?;
-    let flat_uri = PackURI::new(FLAT).map_err(Error::Invalid)?;
+    let flat_uri = PackURI::new(FLAT).map_err(Error::Uri)?;
     assert_eq!(
         source.opc.get_part(&flat_uri)?.blob(),
         flat_bytes().as_slice()
@@ -1435,7 +1435,7 @@ fn a_member_padded_with_empty_stored_blocks_is_recompressed() -> Result<()> {
     let empty_blocks = [0x00, 0x00, 0x00, 0xff, 0xff].repeat(200_000);
     let padded = splice_member_payload(&source_bytes, &FLAT[1..], true, &empty_blocks);
     let source = Package::from_reader(std::io::Cursor::new(padded.clone()))?;
-    let flat_uri = PackURI::new(FLAT).map_err(Error::Invalid)?;
+    let flat_uri = PackURI::new(FLAT).map_err(Error::Uri)?;
     assert_eq!(
         source.opc.get_part(&flat_uri)?.blob(),
         flat_bytes().as_slice()
@@ -1477,7 +1477,7 @@ fn outgrown(bytes: &[u8]) -> Result<Package> {
     )?;
     std::sync::Arc::make_mut(&mut package.opc).try_add_part(Box::new(
         litchi_opc::BlobPart::new(
-            PackURI::new("/custom/extra.bin").map_err(Error::Invalid)?,
+            PackURI::new("/custom/extra.bin").map_err(Error::Uri)?,
             "application/octet-stream".to_owned(),
             b"extra".to_vec(),
         ),

@@ -779,16 +779,11 @@ fn set_fill_in(
 
 /// Set or clear the fill color of a series: its area fill, or for a
 /// line, scatter, radar or stock series its line color.
-pub(crate) fn set_series_color(xml: &[u8], index: u32, color: Option<&str>) -> Result<Vec<u8>> {
-    if let Some(color) = color {
-        let valid =
-            matches!(color.len(), 6 | 8) && color.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if !valid {
-            return Err(Error::Invalid(
-                "a series color is RRGGBB or AARRGGBB".into(),
-            ));
-        }
-    }
+pub(crate) fn set_series_color(
+    xml: &[u8],
+    index: u32,
+    color: Option<crate::color::Argb>,
+) -> Result<Vec<u8>> {
     let mut source = xml.to_vec();
     let mut document = Document::parse(&source)?;
     if color.is_some() && document.namespace_prefix(NamespaceKind::Drawing).is_none() {
@@ -800,18 +795,15 @@ pub(crate) fn set_series_color(xml: &[u8], index: u32, color: Option<&str>) -> R
         .unwrap_or_else(|| b"a".to_vec());
     let a = |local: &str| qname(&drawing, local);
     let fill = color.map(|color| {
-        let color = color.to_ascii_uppercase();
-        let inner = if color.len() == 8 {
-            let alpha = u32::from_str_radix(&color[..2], 16).unwrap_or(255);
-            format!(
+        let inner = match color.alpha() {
+            Some(alpha) => format!(
                 r#"<{clr} val="{}"><{alpha_name} val="{}"/></{clr}>"#,
-                &color[2..],
-                alpha * 100_000 / 255,
+                color.rgb(),
+                u32::from(alpha) * 100_000 / 255,
                 clr = a("srgbClr"),
                 alpha_name = a("alpha"),
-            )
-        } else {
-            format!(r#"<{} val="{color}"/>"#, a("srgbClr"))
+            ),
+            None => format!(r#"<{} val="{}"/>"#, a("srgbClr"), color.rgb()),
         };
         format!("<{fill}>{inner}</{fill}>", fill = a("solidFill"))
     });

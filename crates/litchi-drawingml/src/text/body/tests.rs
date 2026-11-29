@@ -84,7 +84,10 @@ fn reads_paragraph_properties_spacing_tabs_and_bullets() {
     };
     assert_eq!(font.typeface, "Wingdings");
     assert_eq!((font.pitch_family, font.charset), (Some(2), Some(2)));
-    assert_eq!(font.panose.as_deref(), Some("05000000000000000000"));
+    assert_eq!(
+        font.panose.as_ref().map(super::Panose::as_str),
+        Some("05000000000000000000")
+    );
     assert_eq!(first.bullet, Some(Bullet::Character("\u{2022}".to_owned())));
     assert_eq!(
         first.tab_stops.as_deref(),

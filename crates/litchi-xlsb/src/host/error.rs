@@ -85,6 +85,8 @@ pub enum Error {
     InvalidFormat(&'static str),
     /// Invalid OPC part URI.
     InvalidUri(&'static str),
+    /// A part name or relationship target is not a valid OPC part URI.
+    PartName(litchi_opc::PackUriError),
     /// Invalid relationship metadata.
     InvalidRelationship(&'static str),
     /// Part content type did not match the XLSB graph contract.
@@ -382,6 +384,7 @@ impl fmt::Display for Error {
             },
             Error::InvalidFormat(msg) => write!(f, "Invalid format: {msg}"),
             Error::InvalidUri(uri) => write!(f, "Invalid URI: {uri}"),
+            Error::PartName(error) => write!(f, "Invalid URI: {error}"),
             Error::InvalidRelationship(msg) => write!(f, "Invalid relationship: {msg}"),
             Error::InvalidContentType { expected } => {
                 write!(f, "a part does not have the content type {expected}")
@@ -474,6 +477,7 @@ impl std::error::Error for Error {
             Error::Drawing(e) => Some(e),
             Error::Common(e) => Some(e),
             Error::Opc(e) => Some(e),
+            Error::PartName(e) => Some(e),
             Error::Execution(e) => Some(e),
             #[cfg(feature = "vba-inspection")]
             Error::Vba(e) => Some(e),
@@ -729,6 +733,12 @@ impl From<litchi_core::ExecutionError> for Error {
     }
 }
 
+impl From<litchi_opc::PackUriError> for Error {
+    fn from(error: litchi_opc::PackUriError) -> Self {
+        Self::PartName(error)
+    }
+}
+
 impl From<String> for Error {
     fn from(_err: String) -> Self {
         Error::Encoding("the text cannot be decoded")
@@ -812,6 +822,7 @@ impl From<Error> for litchi_core::sheet::Error {
             | Error::Encoding(_)
             | Error::InvalidFormat(_)
             | Error::InvalidUri(_)
+            | Error::PartName(_)
             | Error::InvalidRelationship(_)
             | Error::InvalidContentType { .. }
             | Error::Drawing(_)

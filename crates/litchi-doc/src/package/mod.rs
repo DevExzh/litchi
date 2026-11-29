@@ -18,8 +18,8 @@ pub use body::{History, JoinedEdits, ThreeWayPlan};
 pub use edit::{Commit, Diagnostics, Edit, EditOptions, LimitKind, Patch};
 pub(crate) use model::preflight_declared_streams;
 pub use model::{
-    EncryptionKind, Error, OpenOptions, Package, Password, Result, SourceLimitKind, SourceLimits,
-    SourceLimitsBuilder,
+    DeferredError, DeferredErrorKind, EncryptionKind, Error, OpenOptions, Package, Password,
+    Result, SourceLimitKind, SourceLimits, SourceLimitsBuilder,
 };
 
 /// Collects one common OLE object package through its streaming output API.

@@ -7,6 +7,6 @@ mod package;
 mod tests;
 
 pub use model::{
-    BodyParagraphs, Document, HeaderFooterSlot, StoryBlock, StoryBlockKind, StoryBlocks,
-    StoryIndexDiagnostics,
+    BodyParagraphs, Document, HeaderFooterSlot, Paragraphs, StoryBlock, StoryBlockKind,
+    StoryBlocks, StoryIndexDiagnostics,
 };

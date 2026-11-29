@@ -68,9 +68,7 @@ impl Package {
                 source,
             })?;
         for (part_name, story_replacements) in grouped {
-            let part = PackURI::new(part_name).map_err(|error| {
-                Error::InvalidUri(format!("story hyperlink part name: {error}"))
-            })?;
+            let part = PackURI::new(part_name).map_err(Error::InvalidUri)?;
             let story = inventory.get(&part).ok_or_else(|| {
                 Error::InvalidFormat(format!(
                     "story hyperlink selector targets unreachable part '{part_name}'"

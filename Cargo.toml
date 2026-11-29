@@ -79,6 +79,7 @@ bytes         = { version = "1.12.2", features = ["serde"] }
 caseless      = "0.2.2"
 cbc           = { version = "0.2.1", features = ["alloc"] }
 chrono        = { version = "0.4.45", features = ["serde"] }
+criterion     = "0.8.2"
 crc-fast      = { version = "1.10.0", features = ["optimize_crc32_auto"] }
 encoding_rs   = "0.8.44"
 fast-float2   = "0.2.4"

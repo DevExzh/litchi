@@ -36,8 +36,8 @@ pub use section::{
     ChapterSep, EndnotePos, Endnotes, FootnotePos, Footnotes, GridType, LineNumberRestart,
     NoteNumberRestart, PageNumberFormat, PageOrientation, SectionColumn, SectionColumns,
     SectionDocumentGrid, SectionHeaderFooterPart, SectionHeaderFooterReference,
-    SectionLineNumbering, SectionPageNumbering, SectionPaperSource, SectionProperties,
-    SectionTextDirection, SectionVerticalAlignment,
+    SectionHeaderFooterXml, SectionLineNumbering, SectionPageNumbering, SectionPaperSource,
+    SectionProperties, SectionTextDirection, SectionVerticalAlignment,
 };
 
 pub use image::ImageFormat;

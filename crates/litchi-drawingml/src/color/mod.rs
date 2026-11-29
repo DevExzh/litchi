@@ -22,6 +22,6 @@ mod tests;
 
 pub use codec::{Limits, MAX_DEPTH, MAX_NODES, MAX_TRANSFORMS, MAX_XML_BYTES, read, write};
 pub use model::{
-    Angle, Base, FixedPercentage, Hsl, Percentage, PositiveAngle, PositiveFixedPercentage,
+    Angle, Argb, Base, FixedPercentage, Hsl, Percentage, PositiveAngle, PositiveFixedPercentage,
     PositivePercentage, Preset, Rgb, ScRgb, Scheme, System, Transform, Transformed, Unknown, Value,
 };

@@ -37,6 +37,10 @@
       "litchi-xlsb",
       "litchi-xlsx"
     ],
+    "litchi-bench": [
+      "litchi",
+      "litchi-docx"
+    ],
     "litchi-biff": [],
     "litchi-cfb": [
       "litchi-core"
@@ -526,6 +530,7 @@
   "migration_hosts": [],
   "migration_debt": [],
   "runtime_neutral": [
+    "litchi-bench",
     "litchi-biff",
     "litchi-cli",
     "litchi-codepage",

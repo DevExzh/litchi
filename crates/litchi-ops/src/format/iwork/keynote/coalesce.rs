@@ -353,11 +353,7 @@ impl Run {
                     .child_nodes()
                     .filter(|child| child.item().type_name() == request.element)
                     .count();
-                let staged = self
-                    .pending
-                    .adds_on(slide)
-                    .filter(|add| add.element() == request.element)
-                    .count();
+                let staged = self.pending.add_count_on(slide, request.element);
                 self.admit(index)?;
                 self.pending.stage_add(request.add, index);
                 // A new drawable joins the end of its slide's drawables.

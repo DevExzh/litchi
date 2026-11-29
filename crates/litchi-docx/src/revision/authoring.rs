@@ -886,8 +886,7 @@ impl Package {
         if inventory.topology().as_bytes() != binding.topology.as_ref() {
             return Err(invalid("tracked revision package owner topology is stale"));
         }
-        let target = PackURI::new(binding.part.clone())
-            .map_err(|error| Error::InvalidUri(format!("tracked revision owner URI: {error}")))?;
+        let target = PackURI::new(binding.part.clone()).map_err(Error::InvalidUri)?;
         let story = inventory
             .get(&target)
             .ok_or_else(|| invalid("tracked revision patch source owner is stale"))?;

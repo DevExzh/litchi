@@ -269,7 +269,7 @@ impl SectionProperties {
                     ));
                 }
                 if let Some(part) = &reference.part
-                    && (part.key.is_empty() || part.xml.is_empty())
+                    && (part.key.is_empty() || part.xml.as_str().is_empty())
                 {
                     return Err(Error::InvalidFormat(
                         "section header/footer part key and XML must be non-empty".to_string(),
@@ -277,7 +277,7 @@ impl SectionProperties {
                 }
                 if let Some(part) = &reference.part {
                     validate_header_footer_xml(
-                        &part.xml,
+                        part.xml.as_str(),
                         std::ptr::eq(references, &raw const self.headers),
                     )?;
                 }
@@ -361,7 +361,7 @@ impl SectionProperties {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::{SectionHeaderFooterPart, SectionHeaderFooterReference};
+    use super::super::model::{SectionHeaderFooterReference, SectionHeaderFooterXml};
     use super::SectionProperties;
     use crate::header_footer::Kind;
 
@@ -384,17 +384,26 @@ mod tests {
 
     #[test]
     fn header_footer_xml_requires_one_closed_matching_root() {
-        let mut section = SectionProperties::default();
-        section.headers.push(SectionHeaderFooterReference {
-            kind: Kind::Primary,
-            relationship_id: None,
-            part: Some(SectionHeaderFooterPart {
-                key: "header".to_owned(),
-                xml: "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p></w:r></w:hdr>"
-                    .to_owned(),
-            }),
-        });
-        assert!(section.validate().is_err());
+        assert!(SectionHeaderFooterXml::from_wire(
+            "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p></w:r></w:hdr>",
+            crate::header_footer::Role::Header,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn validated_story_wrapper_keeps_role_and_wire_bytes() {
+        let xml = "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p/></w:hdr>";
+        let value = SectionHeaderFooterXml::header(xml).unwrap();
+        assert_eq!(value.role(), crate::header_footer::Role::Header);
+        assert_eq!(value.as_str(), xml);
+        assert_eq!(
+            value.story(Kind::Primary).unwrap().role(),
+            crate::header_footer::Role::Header
+        );
+        assert!(
+            SectionHeaderFooterXml::from_wire(xml, crate::header_footer::Role::Footer).is_err()
+        );
     }
 
     /// Outcome of `validate_header_footer_xml` for one input, as frozen text.

@@ -1224,7 +1224,7 @@ mod tests {
         assert!(family.is_none());
         assert_eq!(
             parsed.colors.color(Slot::Accent1),
-            Some(&Color::Rgb("FF0000".to_string()))
+            Some(&Color::Rgb("FF0000".parse().unwrap()))
         );
         let restored =
             rewrite_source_with_family(&edited, &parsed, &value, None, None, Limits::DEFAULT)

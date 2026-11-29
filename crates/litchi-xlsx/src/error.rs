@@ -130,6 +130,9 @@ pub enum Error {
     /// An XLSX structural invariant is invalid.
     #[error("invalid XLSX structure: {0}")]
     Invalid(String),
+    /// A part name or relationship target is not a valid OPC part URI.
+    #[error("invalid XLSX structure: {0}")]
+    Uri(#[from] litchi_opc::PackUriError),
     /// A bounded XLSX operation could not reserve its required memory.
     #[error("could not reserve memory for XLSX {resource}: {source}")]
     Allocation {

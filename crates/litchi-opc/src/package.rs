@@ -4014,7 +4014,10 @@ impl OpcPackage {
     pub fn next_partname(&self, template: &str) -> Result<PackURI> {
         // Find the position of %d in the template for efficient replacement
         let percent_d_pos = template.find("%d").ok_or_else(|| {
-            OpcError::InvalidPackUri("Template must contain %d placeholder".to_string())
+            OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::TemplateMissingPlaceholder,
+                template,
+            ))
         })?;
 
         let mut n = 1u32;
@@ -4031,7 +4034,10 @@ impl OpcPackage {
 
             // Create PackURI from bytes to avoid intermediate string allocation
             let candidate_str = std::str::from_utf8(&candidate_bytes).map_err(|_err| {
-                OpcError::InvalidPackUri("Invalid UTF-8 in partname".to_string())
+                OpcError::InvalidPackUri(crate::PackUriError::new(
+                    crate::PackUriErrorKind::InvalidUtf8,
+                    "",
+                ))
             })?;
 
             let candidate_uri = PackURI::new(candidate_str).map_err(OpcError::InvalidPackUri)?;
@@ -4042,9 +4048,10 @@ impl OpcPackage {
             n += 1;
             if n > 10000 {
                 // Safety limit to prevent infinite loops
-                return Err(OpcError::InvalidPackUri(
-                    "Too many parts, cannot find next partname".to_string(),
-                ));
+                return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+                    crate::PackUriErrorKind::NamesExhausted,
+                    template,
+                )));
             }
         }
     }

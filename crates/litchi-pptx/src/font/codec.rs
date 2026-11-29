@@ -871,7 +871,7 @@ pub(super) fn validate_value(value: &RawFonts, require_resources: bool) -> Resul
                 ));
             }
             if let Some(resource) = &face.resource {
-                PackURI::new(&resource.part_name).map_err(Error::Invalid)?;
+                PackURI::new(&resource.part_name).map_err(Error::Uri)?;
                 if !is_font_content_type(&resource.content_type) {
                     return Err(invalid(format!(
                         "invalid embedded-font content type '{}'",

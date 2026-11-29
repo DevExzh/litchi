@@ -48,8 +48,8 @@ pub(crate) fn invalid(value: impl Into<String>) -> Error {
     Error::Invalid(value.into())
 }
 
-pub(crate) fn uri_error(value: impl std::fmt::Display) -> Error {
-    Error::Common(CommonError::Uri(value.to_string()))
+pub(crate) fn uri_error(value: litchi_opc::PackUriError) -> Error {
+    Error::Common(CommonError::Uri(value))
 }
 
 pub(crate) fn content_type_mismatch(expected: &str, actual: &str) -> Error {

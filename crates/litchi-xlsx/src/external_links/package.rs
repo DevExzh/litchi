@@ -716,7 +716,7 @@ fn allocate_entries(package: &OpcPackage, links: &[Link]) -> Result<Vec<Entry>> 
             let candidate = format!("/xl/externalLinks/externalLink{part_number}.xml");
             part_number = part_number.saturating_add(1);
             if part_names.insert(candidate.clone()) {
-                break PackURI::new(candidate).map_err(invalid)?;
+                break PackURI::new(candidate).map_err(Error::Uri)?;
             }
         };
         let index =

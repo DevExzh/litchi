@@ -1615,11 +1615,10 @@ impl Xlsx {
                         let dash = parts
                             .next()
                             .map(|dash| {
-                                xlsx::drawing::edit::canonical(
-                                    xlsx::drawing::edit::DASHES,
-                                    dash.trim(),
-                                )
-                                .ok_or_else(|| invalid(name_key, "the line style is a preset dash"))
+                                xlsx::drawing::edit::PresetDash::from_token_ignore_case(dash.trim())
+                                    .ok_or_else(|| {
+                                        invalid(name_key, "the line style is a preset dash")
+                                    })
                             })
                             .transpose()?;
                         Line::Solid { color, width, dash }
@@ -1635,8 +1634,8 @@ impl Xlsx {
                 ShapeKey::Italic => spec.font.italic = Some(arg.flag()),
                 ShapeKey::Underline => {
                     spec.font.underline = match text().to_ascii_lowercase().as_str() {
-                        "single" | "true" | "sng" => Some("sng".to_owned()),
-                        "double" | "dbl" => Some("dbl".to_owned()),
+                        "single" | "true" | "sng" => Some(xlsx::drawing::edit::Underline::Single),
+                        "double" | "dbl" => Some(xlsx::drawing::edit::Underline::Double),
                         "none" | "false" | "" => None,
                         _ => return Err(invalid(name_key, "underline is single, double or none")),
                     };

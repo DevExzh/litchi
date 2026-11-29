@@ -116,5 +116,6 @@ fn next_uri(package: &OpcPackage) -> Result<PackURI> {
 }
 
 fn uri(value: &str, label: &str) -> Result<PackURI> {
-    PackURI::new(value).map_err(|error| Error::Uri(format!("{label}: {error}")))
+    let _ = label;
+    PackURI::new(value).map_err(Error::Uri)
 }

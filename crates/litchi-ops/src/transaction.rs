@@ -1140,6 +1140,10 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "keynote")]
+        if matches!(self.current, File::Keynote(_)) {
+            return self.add_keynote(_parent, _node);
+        }
         // Command batches share the same transaction budget as the public
         // route.  Flush a preceding coalesced step before deriving the
         // remainder so native add capture cannot temporarily exceed the
@@ -1292,6 +1296,35 @@ impl Edit {
             #[allow(unreachable_patterns)]
             _ => Err(pending()),
         })
+    }
+
+    /// Add a command item through a format's coalescing path when one exists.
+    ///
+    /// The ordinary command executor isolates every item so a failed command
+    /// can roll back independently. Keynote drawable additions are staged in
+    /// one native run, so atomic batches offer them here before that isolation
+    /// boundary. Formats without an add coalescer return `None` and retain
+    /// their existing command route.
+    pub(crate) fn coalesce_add<'p, 'n>(
+        &mut self,
+        parent: impl IntoPath<'p>,
+        node: impl IntoNode<'n>,
+    ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "keynote")]
+        if matches!(self.current, File::Keynote(_)) {
+            return self.add_keynote(parent, node).map(Some);
+        }
+        let _ = (parent, node);
+        Ok(None)
+    }
+
+    /// Whether this edit currently owns a format with an add coalescer.
+    pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "keynote")]
+        if matches!(self.current, File::Keynote(_)) {
+            return true;
+        }
+        false
     }
 
     /// Remove selected elements from the current candidate.

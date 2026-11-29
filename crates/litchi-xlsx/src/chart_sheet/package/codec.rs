@@ -658,7 +658,7 @@ pub(super) fn require_content_type(part: &dyn Part, expected: &str, label: &str)
     }
 }
 pub(super) fn new_uri(package: &OpcPackage, value: &str, prefix: &str) -> Result<PackURI> {
-    let uri = PackURI::new(value).map_err(invalid)?;
+    let uri = PackURI::new(value).map_err(Error::Uri)?;
     if !uri.as_str().starts_with(prefix) {
         return Err(invalid(format!("part '{uri}' is outside {prefix}")));
     }
