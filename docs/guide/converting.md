@@ -24,12 +24,89 @@ fn main() {}
 selects the target format and returns the fidelity report. `File::convert_to_with`
 and `File::export_with` accept
 `litchi::ConversionOptions`, including `ConversionOnLoss::Fail` and caller-selected input,
-output, reopen and equation limits.
+output, XML attribute, reopen and equation limits.
 
 The default policy records constructs the target cannot preserve exactly.
 Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
 
+For DOC → DOCX, use `litchi::ConversionOptions::limits` with
+`litchi::ConversionLimits::max_xml_attributes` to choose the XML publication
+ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
+exceeded, publication returns the typed `limit_exceeded` error.
+
 The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
 `--fail-on-loss`.
+
+## Fidelity findings
+
+Conversion reports distinguish a retained value from a value that had to be
+normalized for the target format. For XLSX → XLS, a note with an empty author
+keeps its text and cell coordinates. BIFF requires a non-empty author, so the
+writer uses one neutral space and records a degraded finding with
+`litchi_convert::Reason::CommentAuthorNormalized`. Python exposes the same
+finding through `ConversionReason.kind == ReasonKind.CommentAuthorNormalized`.
+`ConversionOnLoss::Fail` (or Python's `OnLoss.Fail`) refuses this conversion.
+The default policy records the finding and continues.
+
+## XLSB worksheet print settings
+
+Rust XLSB authoring accepts typed settings with
+`litchi_xlsb::builder::Worksheet::set_page_setup`, using
+`litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`. The facade re-exports
+these as `litchi::xlsb::{PageSetup, Margins}`. The typed settings cover paper
+size, scale, portrait or landscape orientation, page margins, horizontal and
+vertical centering, gridlines, headings, and fit-to-page width and height.
+`fit_to_page` distinguishes disabled output from one-page or multi-page fit
+counts. Worksheet headers, footers and manual page breaks remain outside this
+typed surface.
+
+XLSB column metadata can be authored with
+`litchi_xlsb::builder::Worksheet::set_column_span` or
+`litchi_xlsb::builder::Worksheet::set_column_span_with` and
+`litchi_xlsb::builder::ColumnSpan`. The typed span carries supported width,
+hidden, best-fit, outline, collapsed and default cell-style metadata. Its
+`style_id` must identify a registered cell XF.
+`litchi_xlsb::builder::Builder::build` rejects an unknown reference before
+writing. Unsupported style subproperties are reported through the conversion
+fidelity report.
+
+The XLSX → XLSB → XLS route retains supported worksheet formatting, column
+spans and page/print settings through the intermediate XLSB. The route still
+reports details that the target cannot represent, such as unsupported style
+subproperties or unmodeled page-break and header/footer data, and the selected
+loss policy applies to those findings.
+
+## Word stories and pictures
+
+DOC/DOCX conversion keeps each section's effective header and footer ownership,
+including stories inherited from an earlier section and stories explicitly set
+on a section. Header and footer tables retain merged cells, and their inline or
+floating pictures retain their story and cell placement. Body table-cell inline
+pictures retain their cell placement. Their payload bytes remain unchanged
+when the target accepts the source encoding. When the selected image policy
+transcodes a picture, its bytes can change even when placement is retained.
+Body table-cell floating pictures may be emitted as inline and reported as an
+approximated `litchi_convert::Category::Images` /
+`litchi_convert::Reason::Approximated` finding, so their anchor geometry and
+wrapping are not guaranteed. PNG and JPEG pictures are interoperable with
+common DOC consumers. Floating DOC images now display in supported consumers.
+In supported native cases, Litchi preserves WMF payload bytes and geometry.
+External renderers may display those bytes differently.
+
+Large native paragraph and table-row formatting can use DOC's indirect
+Data-stream property path when direct paragraph properties are too large. This
+keeps valid native formatting in the DOC output.
+This native DOC record ceiling is separate from the caller-selected DOCX XML
+attribute ceiling described above.
+
+## PowerPoint master pictures
+
+Legacy PPT output keeps ordered master-owned pictures in the shared native
+picture store instead of copying them into every slide. BMP/DIB, PNG and JPEG
+master pictures are validated and retain shared references. Picture children
+inside supported slide groups retain their group placement. Supported animation
+targets on top-level emitted slide shapes are bound to those shapes. Other
+master group content and unsupported animation forms continue to appear in the
+fidelity report and follow the selected loss policy.
