@@ -25,6 +25,8 @@ pub struct FootnoteEntry {
     pub text: String,
     /// Footnote number (1-based)
     pub number: u16,
+    /// Formatted runs in the note body. Empty means `text` is used as one run.
+    pub runs: Vec<(String, crate::writer::CharacterFormatting)>,
 }
 
 impl FootnoteEntry {
@@ -34,6 +36,26 @@ impl FootnoteEntry {
             ref_position,
             text: text.into(),
             number,
+            runs: Vec::new(),
+        }
+    }
+
+    /// Replace the plain body with typed formatted runs.
+    #[must_use]
+    pub fn with_runs(mut self, runs: Vec<(String, crate::writer::CharacterFormatting)>) -> Self {
+        self.text = runs.iter().map(|(text, _)| text.as_str()).collect();
+        self.runs = runs;
+        self
+    }
+
+    fn body_units(&self) -> usize {
+        if self.runs.is_empty() {
+            self.text.encode_utf16().count()
+        } else {
+            self.runs
+                .iter()
+                .map(|(text, _)| text.encode_utf16().count())
+                .sum()
         }
     }
 }
@@ -134,7 +156,7 @@ impl FootnotesWriter {
 
         // Each range contains its automatic reference, body, and terminating paragraph mark.
         for footnote in self.ordered_footnotes() {
-            current_cp = add_cp(current_cp, footnote.text.encode_utf16().count(), 2)?;
+            current_cp = add_cp(current_cp, footnote.body_units(), 2)?;
             plcf.extend_from_slice(&current_cp.to_le_bytes());
         }
 
@@ -182,7 +204,7 @@ impl FootnotesWriter {
     /// DOC's 32-bit character-position range.
     pub fn char_count(&self) -> Result<u32, WriteError> {
         let stories = self.footnotes.iter().try_fold(0u32, |total, footnote| {
-            add_cp(total, footnote.text.encode_utf16().count(), 2)
+            add_cp(total, footnote.body_units(), 2)
         })?;
         if self.footnotes.is_empty() {
             Ok(0)

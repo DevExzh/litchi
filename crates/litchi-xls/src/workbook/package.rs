@@ -60,6 +60,7 @@ impl<R: Read + Seek> Reader<R> {
             environment: crate::environment::WorkbookEnvironment::default(),
             book_ext: None,
             style_extensions: Vec::new(),
+            cell_styles: Vec::new(),
             theme: None,
             write_access: Ok(None),
             table_styles: None,

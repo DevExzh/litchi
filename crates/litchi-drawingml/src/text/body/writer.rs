@@ -110,7 +110,7 @@ fn write_inner<W: std::fmt::Write>(
     properties: &Properties,
     paragraphs: &[Paragraph],
 ) -> crate::Result<()> {
-    write_properties(xml, properties).map_err(render_error)?;
+    write_body_properties(xml, properties).map_err(render_error)?;
     xml.write_str("<a:lstStyle/>").map_err(render_error)?;
     for paragraph in paragraphs {
         xml.write_str("<a:p>").map_err(render_error)?;
@@ -143,7 +143,10 @@ fn write_inner<W: std::fmt::Write>(
     Ok(())
 }
 
-fn write_properties<W: std::fmt::Write>(xml: &mut W, properties: &Properties) -> std::fmt::Result {
+pub(super) fn write_body_properties<W: std::fmt::Write>(
+    xml: &mut W,
+    properties: &Properties,
+) -> std::fmt::Result {
     xml.write_str("<a:bodyPr")?;
     write!(
         xml,

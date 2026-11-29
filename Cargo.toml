@@ -94,6 +94,7 @@ itoa          = "1.0.19"
 litchi-biff         = { version = "0.0.1", path = "crates/litchi-biff" }
 litchi-cfb          = { version = "0.0.1", path = "crates/litchi-cfb" }
 litchi-codepage     = { version = "0.0.1", path = "crates/litchi-codepage" }
+litchi-convert      = { version = "0.0.1", path = "crates/litchi-convert" }
 litchi-core         = { version = "0.0.1", path = "crates/litchi-core" }
 litchi-crypto       = { version = "0.0.1", path = "crates/litchi-crypto" }
 litchi-doc          = { version = "0.0.1", path = "crates/litchi-doc" }
@@ -142,6 +143,7 @@ litchi-pptx         = { version = "0.0.1", path = "crates/litchi-pptx" }
 litchi-rtf          = { version = "0.0.1", path = "crates/litchi-rtf" }
 litchi-sheet        = { version = "0.0.1", path = "crates/litchi-sheet" }
 litchi-sheet-text   = { version = "0.0.1", path = "crates/litchi-sheet-text" }
+litchi-slide        = { version = "0.0.1", path = "crates/litchi-slide" }
 litchi-sign         = { version = "0.0.1", path = "crates/litchi-sign" }
 litchi-spreadsheet-drawing = { version = "0.0.1", path = "crates/litchi-spreadsheet-drawing" }
 litchi-vba          = { version = "0.0.1", path = "crates/litchi-vba" }

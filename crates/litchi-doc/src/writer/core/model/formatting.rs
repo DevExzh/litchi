@@ -57,6 +57,41 @@ pub struct CharacterFormatting {
     pub display_field_revision: Option<DisplayFieldRevision>,
     /// Formatting state retained before a tracked character-property change.
     pub preserved_properties_for_revision: Option<Box<CharacterFormatting>>,
+    /// Underline kind; overrides [`Self::underline`] when set.
+    pub underline_style: Option<crate::parts::chp::UnderlineStyle>,
+    /// Highlight colour.
+    pub highlight: Option<crate::parts::chp::HighlightColor>,
+    /// East Asian font name.
+    pub east_asian_font: Option<String>,
+    /// Font for characters outside the ASCII range (`hAnsi`).
+    pub other_font: Option<String>,
+    /// Complex-script font name.
+    pub complex_script_font: Option<String>,
+    /// Language identifiers (LCIDs) of Latin, East Asian and complex-script
+    /// text.
+    pub language: Option<u16>,
+    pub east_asian_language: Option<u16>,
+    pub complex_script_language: Option<u16>,
+    /// Character spacing in twips.
+    pub spacing: Option<i16>,
+    /// Minimum kerning size in half-points.
+    pub kerning: Option<u16>,
+    /// Horizontal scale in percent.
+    pub scale: Option<u16>,
+    pub outline: Option<bool>,
+    pub shadow: Option<bool>,
+    pub emboss: Option<bool>,
+    pub imprint: Option<bool>,
+    pub no_proof: Option<bool>,
+    /// Right-to-left run.
+    pub right_to_left: Option<bool>,
+    pub bold_complex_script: Option<bool>,
+    pub italic_complex_script: Option<bool>,
+    /// Complex-script size in half-points.
+    pub complex_script_size: Option<u16>,
+    /// The symbol-font character a special character draws
+    /// (`sprmCSymbol`): the font name and the character code.
+    pub symbol: Option<(String, u16)>,
     // Future enhancement: Additional properties (color, strikethrough, subscript, superscript, etc.)
 }
 

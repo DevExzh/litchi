@@ -10,7 +10,8 @@ pub mod source;
 mod tests;
 
 pub use codec::{
-    parse_worksheet_page_setup, parse_worksheet_page_setup_relationship_id,
+    OptionalPageSetupDefect, parse_worksheet_page_setup,
+    parse_worksheet_page_setup_relationship_id, parse_worksheet_page_setup_tolerant,
     replace_worksheet_page_setup, write_page_setup,
 };
 pub use model::*;

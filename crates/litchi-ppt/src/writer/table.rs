@@ -44,6 +44,35 @@ pub const DEFAULT_ROW_HEIGHT_PT: i32 = 40;
 /// Escher property headers well within format limits.
 pub const MAX_TABLE_DIMENSION: usize = 1000;
 
+/// A single cell border. Colors use the PPT RGBX byte order used by
+/// [`ShapeColor`](super::shape_style::ShapeColor), and widths are points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellBorder {
+    /// RGBX color value.
+    pub color: u32,
+    /// Border width in points.
+    pub width_pt: i32,
+}
+
+/// The four sides of a cell border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellBorderSide {
+    /// Top edge.
+    Top,
+    /// Right edge.
+    Right,
+    /// Bottom edge.
+    Bottom,
+    /// Left edge.
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct CellStyle {
+    fill_color: Option<u32>,
+    borders: [Option<CellBorder>; 4],
+}
+
 /// `TextHeaderAtom` text type used for table cells (4 = Other, same as
 /// regular shapes written by this crate).
 const CELL_TEXT_TYPE: u32 = 4;
@@ -74,6 +103,8 @@ pub struct Table {
     row_heights: Vec<i32>,
     /// Cell texts in row-major order (`rows * columns` entries).
     cells: Vec<String>,
+    /// Cell fills and borders in row-major order.
+    styles: Vec<CellStyle>,
 }
 
 impl Table {
@@ -100,6 +131,7 @@ impl Table {
             column_widths: vec![pt_to_emu_i32(DEFAULT_COLUMN_WIDTH_PT); columns],
             row_heights: vec![pt_to_emu_i32(DEFAULT_ROW_HEIGHT_PT); rows],
             cells: vec![String::new(); rows * columns],
+            styles: vec![CellStyle::default(); rows * columns],
         })
     }
 
@@ -144,6 +176,46 @@ impl Table {
         }
         self.cells[row * self.columns + column] = text.into();
         Ok(())
+    }
+
+    /// Set a solid RGB fill for one cell.
+    pub fn set_cell_fill_rgb(
+        &mut self,
+        row: usize,
+        column: usize,
+        color: u32,
+    ) -> Result<(), WriteError> {
+        let style = self.cell_style_mut(row, column)?;
+        style.fill_color = Some(color);
+        Ok(())
+    }
+
+    /// Set one cell border. PPT's table cell is one OfficeArt shape, so all
+    /// sides are retained in the model and emitted as the closest native
+    /// line style. Equal side styles therefore round-trip without findings.
+    pub fn set_cell_border(
+        &mut self,
+        row: usize,
+        column: usize,
+        side: CellBorderSide,
+        border: CellBorder,
+    ) -> Result<(), WriteError> {
+        if border.width_pt <= 0 {
+            return Err(invalid("cell border width must be positive"));
+        }
+        let style = self.cell_style_mut(row, column)?;
+        style.borders[side.index()] = Some(border);
+        Ok(())
+    }
+
+    fn cell_style_mut(&mut self, row: usize, column: usize) -> Result<&mut CellStyle, WriteError> {
+        if row >= self.rows || column >= self.columns {
+            return Err(invalid(format!(
+                "cell ({row}, {column}) is outside a {}x{} table",
+                self.rows, self.columns
+            )));
+        }
+        Ok(&mut self.styles[row * self.columns + column])
     }
 
     /// Width of a column in points, or `None` if out of range.
@@ -371,9 +443,16 @@ pub(crate) fn build_table_spgr_container(
         let mut cell_left = 0i32;
         for column in 0..table.columns {
             let cell_width = emu_to_master_i32(table.column_widths[column]);
-            let text = &table.cells[row * table.columns + column];
+            let cell_index = row * table.columns + column;
+            let text = &table.cells[cell_index];
             group.add_data(&build_cell_container(
-                cell_spid, text, cell_left, cell_top, cell_width, row_height,
+                cell_spid,
+                text,
+                cell_left,
+                cell_top,
+                cell_width,
+                row_height,
+                table.styles[cell_index],
             )?);
             cell_spid += 1;
             cell_left += cell_width;
@@ -429,6 +508,7 @@ fn build_cell_container(
     top: i32,
     width: i32,
     height: i32,
+    style: CellStyle,
 ) -> Result<Vec<u8>, Error> {
     let mut cell = EscherBuilder::new(header_version::CONTAINER, 0, record_type::SP_CONTAINER);
 
@@ -454,9 +534,47 @@ fn build_cell_container(
     );
     cell.add_data(&anchor.build()?);
 
+    let mut properties = Vec::new();
+    if let Some(color) = style.fill_color {
+        properties.push(EscherProperty::new(0x0180, 0));
+        properties.push(EscherProperty::new(0x0181, color));
+        properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
+    }
+    let border = style.borders.into_iter().flatten().next();
+    if let Some(border) = border {
+        properties.push(EscherProperty::new(0x01C0, border.color));
+        properties.push(EscherProperty::new(
+            0x01CB,
+            u32::try_from(i64::from(border.width_pt) * EMUS_PER_PT).unwrap_or(u32::MAX),
+        ));
+        properties.push(EscherProperty::new(0x01FF, 0x0018_0018));
+    }
+    if !properties.is_empty() {
+        let mut opt = EscherBuilder::new(
+            header_version::OPT,
+            properties.len() as u16,
+            record_type::OPT,
+        );
+        for property in &properties {
+            opt.add_data(property.as_bytes());
+        }
+        cell.add_data(&opt.build()?);
+    }
+
     cell.add_data(&build_client_textbox(text, CELL_TEXT_TYPE)?);
 
     cell.build()
+}
+
+impl CellBorderSide {
+    const fn index(self) -> usize {
+        match self {
+            Self::Left => 0,
+            Self::Top => 1,
+            Self::Right => 2,
+            Self::Bottom => 3,
+        }
+    }
 }
 
 #[cfg(test)]

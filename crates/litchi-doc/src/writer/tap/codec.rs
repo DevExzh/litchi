@@ -1017,3 +1017,15 @@ fn rgb_to_ico(color: Option<(u8, u8, u8)>) -> Result<u8, (u8, u8, u8)> {
         Some(color) => return Err(color),
     })
 }
+
+impl TableRow {
+    /// The size in bytes of the row's table-property SPRMs, which must fit
+    /// in the row-end paragraph's PAPX together with its other properties.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that writing the row would return.
+    pub fn encoded_len(&self) -> Result<usize, TapBuildError> {
+        generate_row_sprms(self).map(|sprms| sprms.len())
+    }
+}

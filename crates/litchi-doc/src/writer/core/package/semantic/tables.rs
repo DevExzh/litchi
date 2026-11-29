@@ -1,7 +1,7 @@
 use crate::writer::core::{
     codec,
     model::{
-        Builder, RevisionWriterData, TextStream, WritableParagraph, WriteError,
+        Builder, RevisionWriterData, TableCell, TextRun, TextStream, WritableParagraph, WriteError,
         contains_field_character, utf16_code_unit_len,
     },
 };
@@ -20,7 +20,41 @@ impl Builder {
         font_builder: &mut FontTableBuilder,
         revision_data: Option<&RevisionWriterData>,
     ) -> Result<(), WriteError> {
-        for table in &self.tables {
+        for (index, table) in self.tables.iter().enumerate() {
+            if self.flow_tables.iter().any(|(_, flow)| *flow == index) {
+                continue;
+            }
+            self.append_table_to_main_story(
+                table,
+                text_fc_start,
+                text_stream,
+                current_cp,
+                pieces,
+                chpx_entries,
+                papx_entries,
+                field_char_cps,
+                font_builder,
+                revision_data,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Appends one table, followed by the paragraph that ends it.
+    pub(in crate::writer::core::package) fn append_table_to_main_story(
+        &self,
+        table: &crate::writer::core::model::WritableTable,
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        {
             let mut encountered_body_row = false;
             let mut vertical_merges = table
                 .rows
@@ -63,32 +97,19 @@ impl Builder {
                     }
                 }
                 for cell in &row.cells {
-                    if cell.paragraphs.is_empty() {
-                        return Err(WriteError::InvalidData(
-                            "DOC table cells must contain at least one paragraph".to_string(),
-                        ));
-                    }
-                    let last_paragraph = cell.paragraphs.len() - 1;
-                    for (index, paragraph) in cell.paragraphs.iter().enumerate() {
-                        let terminator = if index == last_paragraph {
-                            0x0007
-                        } else {
-                            0x000D
-                        };
-                        Self::append_table_paragraph(
-                            paragraph,
-                            terminator,
-                            text_fc_start,
-                            text_stream,
-                            current_cp,
-                            pieces,
-                            chpx_entries,
-                            papx_entries,
-                            field_char_cps,
-                            font_builder,
-                            revision_data,
-                        )?;
-                    }
+                    self.append_table_cell(
+                        cell,
+                        1,
+                        text_fc_start,
+                        text_stream,
+                        current_cp,
+                        pieces,
+                        chpx_entries,
+                        papx_entries,
+                        field_char_cps,
+                        font_builder,
+                        revision_data,
+                    )?;
                 }
 
                 let fc_start = text_fc_start
@@ -108,7 +129,7 @@ impl Builder {
                 papx_entries.push((
                     fc_start,
                     fc_end,
-                    codec::build_table_row_papx_grpprl(&row.formatting)?,
+                    codec::build_table_row_papx_grpprl_depth(&row.formatting, 1, false)?,
                 ));
                 let cp_end = current_cp.checked_add(1).ok_or_else(|| {
                     WriteError::InvalidData("DOC table CP range overflows".to_string())
@@ -131,9 +152,199 @@ impl Builder {
         Ok(())
     }
 
-    pub(in crate::writer::core::package) fn append_table_paragraph(
+    fn append_table_cell(
+        &self,
+        cell: &TableCell,
+        depth: i32,
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        if cell.paragraphs.is_empty() {
+            return Err(WriteError::InvalidData(
+                "DOC table cells must contain at least one paragraph".to_string(),
+            ));
+        }
+        let has_nested = !cell.nested_tables.is_empty();
+        let last_paragraph = cell.paragraphs.len() - 1;
+        for (index, paragraph) in cell.paragraphs.iter().enumerate() {
+            let last = index == last_paragraph;
+            let terminator = if last && !has_nested { 0x0007 } else { 0x000D };
+            Self::append_table_paragraph_with_depth(
+                paragraph,
+                terminator,
+                depth,
+                depth > 1 && last && !has_nested,
+                false,
+                text_fc_start,
+                text_stream,
+                current_cp,
+                pieces,
+                chpx_entries,
+                papx_entries,
+                field_char_cps,
+                font_builder,
+                revision_data,
+            )?;
+        }
+        for nested in &cell.nested_tables {
+            self.append_nested_table(
+                nested,
+                depth + 1,
+                text_fc_start,
+                text_stream,
+                current_cp,
+                pieces,
+                chpx_entries,
+                papx_entries,
+                field_char_cps,
+                font_builder,
+                revision_data,
+            )?;
+        }
+        if has_nested {
+            let paragraph = WritableParagraph {
+                runs: vec![TextRun {
+                    text: String::new(),
+                    formatting: crate::writer::core::model::CharacterFormatting::default(),
+                    picture_index: None,
+                    shape_index: None,
+                }],
+                formatting: crate::writer::core::model::ParagraphFormatting {
+                    open_table_cell_mark: Some(true),
+                    ..crate::writer::core::model::ParagraphFormatting::default()
+                },
+            };
+            Self::append_table_paragraph_with_depth(
+                &paragraph,
+                0x0007,
+                depth,
+                false,
+                true,
+                text_fc_start,
+                text_stream,
+                current_cp,
+                pieces,
+                chpx_entries,
+                papx_entries,
+                field_char_cps,
+                font_builder,
+                revision_data,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn append_nested_table(
+        &self,
+        table: &crate::writer::core::model::WritableTable,
+        depth: i32,
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        let mut encountered_body_row = false;
+        let mut vertical_merges = table
+            .rows
+            .first()
+            .map(|row| vec![false; row.cells.len()])
+            .unwrap_or_default();
+        for row in &table.rows {
+            let column_count = row.cells.len();
+            if !(1..=63).contains(&column_count) {
+                return Err(WriteError::InvalidData(
+                    "DOC nested table rows must contain between 1 and 63 cells".to_string(),
+                ));
+            }
+            if row.formatting.cells.len() != column_count {
+                return Err(WriteError::InvalidData(
+                    "DOC nested table row formatting must define every cell".to_string(),
+                ));
+            }
+            if row.formatting.is_header && encountered_body_row {
+                return Err(WriteError::InvalidData(
+                    "DOC nested table header rows must form a contiguous prefix".to_string(),
+                ));
+            }
+            encountered_body_row |= !row.formatting.is_header;
+            for (index, formatting) in row.formatting.cells.iter().enumerate() {
+                match formatting.vertical_merge {
+                    crate::parts::tap::VerticalMergeStatus::None => vertical_merges[index] = false,
+                    crate::parts::tap::VerticalMergeStatus::First => vertical_merges[index] = true,
+                    crate::parts::tap::VerticalMergeStatus::Merged if !vertical_merges[index] => {
+                        return Err(WriteError::InvalidData(
+                            "DOC nested table cell continues an unopened vertical merge"
+                                .to_string(),
+                        ));
+                    },
+                    crate::parts::tap::VerticalMergeStatus::Merged => {},
+                }
+            }
+            for cell in &row.cells {
+                self.append_table_cell(
+                    cell,
+                    depth,
+                    text_fc_start,
+                    text_stream,
+                    current_cp,
+                    pieces,
+                    chpx_entries,
+                    papx_entries,
+                    field_char_cps,
+                    font_builder,
+                    revision_data,
+                )?;
+            }
+            let fc_start = text_fc_start
+                .checked_add(u32::try_from(text_stream.text_len()).map_err(|_| {
+                    WriteError::InvalidData(
+                        "DOC nested table stream exceeds 32-bit FC space".to_string(),
+                    )
+                })?)
+                .ok_or_else(|| {
+                    WriteError::InvalidData("DOC nested table row FC overflows".to_string())
+                })?;
+            text_stream.extend_from_slice(&0x0007u16.to_le_bytes());
+            let fc_end = fc_start.checked_add(2).ok_or_else(|| {
+                WriteError::InvalidData("DOC nested table row FC overflows".to_string())
+            })?;
+            chpx_entries.push((fc_start, fc_end, Vec::new()));
+            papx_entries.push((
+                fc_start,
+                fc_end,
+                codec::build_table_row_papx_grpprl_depth(&row.formatting, depth, true)?,
+            ));
+            let cp_end = current_cp.checked_add(1).ok_or_else(|| {
+                WriteError::InvalidData("DOC nested table CP range overflows".to_string())
+            })?;
+            pieces.push(Piece::new(*current_cp, cp_end, fc_start, true));
+            *current_cp = cp_end;
+        }
+        Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the serializer threads shared bounded output tables through one write step"
+    )]
+    pub(in crate::writer::core::package) fn append_table_paragraph_with_depth(
         paragraph: &WritableParagraph,
         terminator: u16,
+        depth: i32,
+        inner_cell: bool,
+        open_cell: bool,
         text_fc_start: u32,
         text_stream: &mut TextStream,
         current_cp: &mut u32,
@@ -222,7 +433,7 @@ impl Builder {
             chpx_entries.push((fc_start, fc_end, Vec::new()));
         }
         let mut papx = codec::build_revision_papx_grpprl(&paragraph.formatting, revision_data)?;
-        codec::append_table_depth_sprms(&mut papx);
+        codec::append_table_depth_sprms_with_flags(&mut papx, depth, inner_cell, false, open_cell);
         papx_entries.push((fc_start, fc_end, papx));
         let cp_end = current_cp
             .checked_add(paragraph_cps)

@@ -1,0 +1,261 @@
+//! Conversion policy and resource limits.
+
+use litchi_core::Budget;
+
+/// What a conversion does when the target cannot hold a construct exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OnLoss {
+    /// Degrade or drop the construct and record a
+    /// [`Finding`](crate::Finding) in the [`Report`](crate::Report).
+    #[default]
+    Degrade,
+    /// Stop with [`Error::LossRefused`](crate::Error::LossRefused) at the
+    /// first construct that would be degraded or dropped.
+    Fail,
+}
+
+/// What a conversion does with a picture whose encoding the target cannot
+/// hold, such as PICT in an OOXML package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ImagePolicy {
+    /// Re-encode EMF, WMF and PICT pictures as PNG through `litchi-imgconv`,
+    /// and record a degraded finding.
+    #[default]
+    TranscodeToPng,
+    /// Drop the picture and record a dropped finding.
+    Drop,
+}
+
+/// Resource ceilings of one conversion.
+///
+/// Every ceiling is finite. Exceeding the input or output ceiling stops the
+/// conversion with [`Error::LimitExceeded`](crate::Error::LimitExceeded).
+/// Each field has a consuming setter of the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Limits {
+    /// The largest source document accepted, in bytes.
+    pub max_input_bytes: u64,
+    /// The largest serialized converted document retained, in bytes.
+    ///
+    /// The family writer streams into this ceiling before the final artifact
+    /// buffer grows beyond it. The ceiling does not bound memory used by a
+    /// decoded source model or intermediate semantic structures.
+    pub max_output_bytes: u64,
+    /// How many findings the report records. Further findings are only
+    /// counted ([`Report::omitted_findings`](crate::Report::omitted_findings)).
+    pub max_findings: usize,
+    /// The aggregate XML attribute budget used while validating generated
+    /// OOXML parts.
+    pub max_xml_attributes: usize,
+}
+
+impl Limits {
+    /// Default ceiling on the source document size: 512 MiB.
+    pub const DEFAULT_MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+    /// Default ceiling on the converted document size: 1 GiB.
+    pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
+    /// Default ceiling on recorded findings.
+    pub const DEFAULT_MAX_FINDINGS: usize = 10_000;
+    /// Default aggregate XML attribute budget used by the OPC auditor.
+    pub const DEFAULT_MAX_XML_ATTRIBUTES: usize = 250_000;
+
+    /// The default ceilings.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            max_input_bytes: Self::DEFAULT_MAX_INPUT_BYTES,
+            max_output_bytes: Self::DEFAULT_MAX_OUTPUT_BYTES,
+            max_findings: Self::DEFAULT_MAX_FINDINGS,
+            max_xml_attributes: Self::DEFAULT_MAX_XML_ATTRIBUTES,
+        }
+    }
+
+    /// Sets [`Self::max_input_bytes`].
+    #[must_use]
+    pub const fn max_input_bytes(mut self, bytes: u64) -> Self {
+        self.max_input_bytes = bytes;
+        self
+    }
+
+    /// Sets [`Self::max_output_bytes`].
+    #[must_use]
+    pub const fn max_output_bytes(mut self, bytes: u64) -> Self {
+        self.max_output_bytes = bytes;
+        self
+    }
+
+    /// Sets [`Self::max_findings`].
+    #[must_use]
+    pub const fn max_findings(mut self, findings: usize) -> Self {
+        self.max_findings = findings;
+        self
+    }
+
+    /// Sets [`Self::max_xml_attributes`].
+    #[must_use]
+    pub const fn max_xml_attributes(mut self, attributes: usize) -> Self {
+        self.max_xml_attributes = attributes;
+        self
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Finite ceilings applied when a converter reopens its generated package.
+///
+/// The three dimensions are shared by OLE and OPC readers. Format crates
+/// retain their other parser ceilings at their standard defaults while these
+/// common byte ceilings are forwarded to the leaf open options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ReopenLimits {
+    /// Maximum complete source package size, in bytes.
+    pub max_input_bytes: u64,
+    /// Maximum declared size of one OLE stream or ZIP member, in bytes.
+    pub max_entry_bytes: u64,
+    /// Maximum aggregate declared stream or member size, in bytes.
+    pub max_aggregate_bytes: u64,
+}
+
+impl ReopenLimits {
+    /// Default complete package ceiling: 512 MiB.
+    pub const DEFAULT_MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+    /// Default per-entry ceiling: 512 MiB.
+    pub const DEFAULT_MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+    /// Default aggregate entry ceiling: 2 GiB.
+    pub const DEFAULT_MAX_AGGREGATE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+    /// The standard finite reopen ceilings.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            max_input_bytes: Self::DEFAULT_MAX_INPUT_BYTES,
+            max_entry_bytes: Self::DEFAULT_MAX_ENTRY_BYTES,
+            max_aggregate_bytes: Self::DEFAULT_MAX_AGGREGATE_BYTES,
+        }
+    }
+
+    /// Sets the complete package ceiling.
+    #[must_use]
+    pub const fn max_input_bytes(mut self, bytes: u64) -> Self {
+        self.max_input_bytes = bytes;
+        self
+    }
+
+    /// Sets the per-entry ceiling.
+    #[must_use]
+    pub const fn max_entry_bytes(mut self, bytes: u64) -> Self {
+        self.max_entry_bytes = bytes;
+        self
+    }
+
+    /// Sets the aggregate entry ceiling.
+    #[must_use]
+    pub const fn max_aggregate_bytes(mut self, bytes: u64) -> Self {
+        self.max_aggregate_bytes = bytes;
+        self
+    }
+}
+
+impl Default for ReopenLimits {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Options of a conversion.
+///
+/// Each field has a consuming setter of the same name.
+///
+/// ```
+/// use litchi_convert::{ImagePolicy, Limits, OnLoss, Options};
+///
+/// let options = Options::new()
+///     .on_loss(OnLoss::Fail)
+///     .images(ImagePolicy::Drop)
+///     .limits(Limits::new().max_input_bytes(64 * 1024 * 1024));
+/// assert_eq!(options.on_loss, OnLoss::Fail);
+/// ```
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct Options {
+    /// The loss policy.
+    pub on_loss: OnLoss,
+    /// The policy for pictures the target cannot hold.
+    pub images: ImagePolicy,
+    /// The conversion ceilings.
+    pub limits: Limits,
+    /// The ceilings used when a family converter reopens a generated package.
+    pub reopen_limits: ReopenLimits,
+    /// The ceilings for decoding and rendering one picture.
+    pub image_limits: litchi_imgconv::Limits,
+    /// The ceilings for translating one equation.
+    pub equation_limits: litchi_equation::Limits,
+    /// A shared budget the conversion charges its input and output bytes to,
+    /// in addition to [`Self::limits`].
+    pub budget: Option<Budget>,
+}
+
+impl Options {
+    /// The default options: degrade with findings, transcode pictures to PNG,
+    /// default limits, no shared budget.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`Self::on_loss`].
+    #[must_use]
+    pub fn on_loss(mut self, on_loss: OnLoss) -> Self {
+        self.on_loss = on_loss;
+        self
+    }
+
+    /// Sets [`Self::images`].
+    #[must_use]
+    pub fn images(mut self, images: ImagePolicy) -> Self {
+        self.images = images;
+        self
+    }
+
+    /// Sets [`Self::limits`].
+    #[must_use]
+    pub fn limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Sets [`Self::reopen_limits`].
+    #[must_use]
+    pub fn reopen_limits(mut self, limits: ReopenLimits) -> Self {
+        self.reopen_limits = limits;
+        self
+    }
+
+    /// Sets [`Self::image_limits`].
+    #[must_use]
+    pub fn image_limits(mut self, limits: litchi_imgconv::Limits) -> Self {
+        self.image_limits = limits;
+        self
+    }
+
+    /// Sets [`Self::equation_limits`].
+    #[must_use]
+    pub fn equation_limits(mut self, limits: litchi_equation::Limits) -> Self {
+        self.equation_limits = limits;
+        self
+    }
+
+    /// Sets [`Self::budget`].
+    #[must_use]
+    pub fn budget(mut self, budget: Budget) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+}

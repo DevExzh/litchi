@@ -14,6 +14,10 @@ pub(super) struct SharedFormulaTemplate {
 }
 
 impl SharedFormulaTemplate {
+    pub(super) fn tokens(&self) -> &[u8] {
+        &self.tokens
+    }
+
     pub(super) fn contains(&self, row: u16, col: u16) -> bool {
         (self.first_row..=self.last_row).contains(&row)
             && (self.first_col..=self.last_col).contains(&col)

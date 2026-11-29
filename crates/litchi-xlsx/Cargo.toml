@@ -57,6 +57,7 @@ sha2 = { workspace = true }
 smallvec = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
+xml-minifier = { workspace = true }
 
 [dev-dependencies]
 soapberry-zip = { workspace = true }

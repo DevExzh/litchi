@@ -1,0 +1,266 @@
+use super::*;
+
+fn text(text: &str) -> Inline {
+    Inline::Text {
+        text: text.to_owned(),
+        props: RunProps::default(),
+    }
+}
+
+fn paragraph(inlines: Vec<Inline>) -> Block {
+    Block::Paragraph(Paragraph {
+        inlines,
+        ..Paragraph::default()
+    })
+}
+
+fn sample() -> Document {
+    let mut document = Document::default();
+    document.styles.push(Style {
+        id: "Normal".to_owned(),
+        name: "Normal".to_owned(),
+        kind: StyleKind::Paragraph,
+        based_on: None,
+        next: None,
+        linked: None,
+        builtin: Some(BuiltinStyle::Normal),
+        is_default: true,
+        hidden: false,
+        semi_hidden: false,
+        unhide_when_used: false,
+        quick_format: true,
+        locked: false,
+        priority: None,
+        run: RunProps {
+            size: Some(22),
+            ..RunProps::default()
+        },
+        paragraph: ParaProps::default(),
+        table: None,
+    });
+    document.styles.push(Style {
+        id: "Heading1".to_owned(),
+        name: "heading 1".to_owned(),
+        based_on: Some(0),
+        builtin: Some(BuiltinStyle::Heading(1)),
+        is_default: false,
+        run: RunProps {
+            bold: Some(true),
+            ..RunProps::default()
+        },
+        ..document.styles[0].clone()
+    });
+    document.numbering.definitions.push(ListDefinition {
+        id: 0x1234_5678,
+        template: None,
+        kind: ListKind::Single,
+        levels: vec![ListLevel {
+            start: 3,
+            format: NumberFormat::DECIMAL,
+            text: vec![LevelText::Level(0), LevelText::Literal(".".to_owned())],
+            alignment: LevelAlignment::Left,
+            suffix: LevelSuffix::Tab,
+            restart_after: None,
+            legal: false,
+            style: None,
+            paragraph: ParaProps::default(),
+            run: RunProps::default(),
+        }],
+        name: None,
+    });
+    document.numbering.instances.push(ListInstance {
+        definition: 0,
+        start_overrides: vec![(0, 5)],
+    });
+    document.footnotes.push(Note {
+        blocks: vec![paragraph(vec![text("note")])],
+    });
+    document.comments.push(Comment {
+        author: "Ada".to_owned(),
+        initials: "A".to_owned(),
+        date: None,
+        blocks: vec![paragraph(vec![text("remark")])],
+    });
+    document.body.push(Block::Paragraph(Paragraph {
+        props: ParaProps {
+            style: Some(1),
+            ..ParaProps::default()
+        },
+        inlines: vec![
+            Inline::BookmarkStart {
+                id: 0,
+                name: "start".to_owned(),
+            },
+            Inline::CommentStart { index: 0 },
+            text("Title"),
+            Inline::CommentEnd { index: 0 },
+            Inline::CommentReference {
+                index: 0,
+                props: RunProps::default(),
+            },
+            Inline::BookmarkEnd { id: 0 },
+            Inline::NoteReference {
+                kind: NoteKind::Footnote,
+                index: 0,
+                props: RunProps::default(),
+            },
+        ],
+        ..Paragraph::default()
+    }));
+    document.body.push(Block::Paragraph(Paragraph {
+        props: ParaProps {
+            numbering: Some(NumberingRef {
+                instance: Some(0),
+                level: 0,
+            }),
+            ..ParaProps::default()
+        },
+        inlines: vec![
+            Inline::FieldBegin(RunProps::default()),
+            Inline::FieldCode {
+                code: " PAGE ".to_owned(),
+                props: RunProps::default(),
+            },
+            Inline::FieldSeparator(RunProps::default()),
+            text("1"),
+            Inline::FieldEnd(RunProps::default()),
+            Inline::Text {
+                text: "added".to_owned(),
+                props: RunProps {
+                    revision: Some(Revision {
+                        kind: RevisionKind::Inserted,
+                        author: "Ada".to_owned(),
+                        date: None,
+                    }),
+                    ..RunProps::default()
+                },
+            },
+        ],
+        ..Paragraph::default()
+    }));
+    let inner = Table {
+        props: TableProps::default(),
+        grid: vec![1000],
+        rows: vec![Row {
+            props: RowProps::default(),
+            cells: vec![Cell {
+                props: CellProps {
+                    grid_span: 1,
+                    ..CellProps::default()
+                },
+                blocks: vec![paragraph(vec![text("inner")])],
+            }],
+        }],
+    };
+    document.body.push(Block::Table(Table {
+        props: TableProps::default(),
+        grid: vec![2000, 2000],
+        rows: vec![Row {
+            props: RowProps {
+                header: true,
+                ..RowProps::default()
+            },
+            cells: vec![Cell {
+                props: CellProps {
+                    grid_span: 2,
+                    ..CellProps::default()
+                },
+                blocks: vec![Block::Table(inner), paragraph(vec![])],
+            }],
+        }],
+    }));
+    document.body.push(paragraph(vec![text("second section")]));
+    document.sections.push(Section {
+        end: 2,
+        props: SectionProps::default(),
+        headers: HeaderFooterSet {
+            default: Some(vec![paragraph(vec![text("head one")])]),
+            ..HeaderFooterSet::default()
+        },
+        footers: HeaderFooterSet::default(),
+    });
+    document.sections.push(Section {
+        end: 4,
+        props: SectionProps {
+            landscape: true,
+            page_width: 15_840,
+            page_height: 12_240,
+            ..SectionProps::default()
+        },
+        headers: HeaderFooterSet {
+            first: Some(vec![paragraph(vec![text("first page head")])]),
+            ..HeaderFooterSet::default()
+        },
+        footers: HeaderFooterSet::default(),
+    });
+    document
+}
+
+#[test]
+fn written_documents_read_back_unchanged() {
+    let document = sample();
+    let written = write(&document).unwrap();
+    assert!(written.notices.is_empty(), "{:?}", written.notices);
+    let bytes = written.package.to_bytes().unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let (read_back, notices) = read(&package).unwrap();
+    assert!(notices.is_empty(), "{notices:?}");
+    for (index, (left, right)) in read_back.body.iter().zip(&document.body).enumerate() {
+        assert_eq!(format!("{left:?}"), format!("{right:?}"), "block {index}");
+    }
+    assert_eq!(read_back.body.len(), document.body.len());
+    assert_eq!(read_back.sections, document.sections);
+    assert_eq!(read_back.footnotes, document.footnotes);
+    assert_eq!(read_back.comments, document.comments);
+    assert_eq!(read_back.numbering, document.numbering);
+    assert_eq!(read_back.styles[1].run.bold, Some(true));
+    assert_eq!(read_back.styles[1].based_on, Some(0));
+}
+
+#[test]
+fn oversized_parts_are_refused_before_reopening() {
+    let mut document = Document::default();
+    let inline = Inline::Text {
+        text: "x".to_owned(),
+        props: RunProps {
+            underline: Some(Underline::Single),
+            ..RunProps::default()
+        },
+    };
+    document.body.push(Block::Paragraph(Paragraph {
+        inlines: vec![inline; MAX_PART_ATTRIBUTES + 1],
+        ..Paragraph::default()
+    }));
+    assert!(matches!(
+        write(&document),
+        Err(crate::Error::ComposeLimit { .. })
+    ));
+}
+
+#[test]
+fn hyperlink_fields_become_hyperlink_elements() {
+    let mut document = Document::default();
+    document.body.push(paragraph(vec![
+        Inline::FieldBegin(RunProps::default()),
+        Inline::FieldCode {
+            code: "HYPERLINK \"https://example.com/\"".to_owned(),
+            props: RunProps::default(),
+        },
+        Inline::FieldSeparator(RunProps::default()),
+        text("link"),
+        Inline::FieldEnd(RunProps::default()),
+    ]));
+    let written = write(&document).unwrap();
+    let links = written.package.document().unwrap().hyperlinks().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].url(), Some("https://example.com/"));
+    assert!(
+        written
+            .package
+            .document()
+            .unwrap()
+            .fields()
+            .unwrap()
+            .is_empty()
+    );
+}

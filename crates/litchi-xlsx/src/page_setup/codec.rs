@@ -200,13 +200,43 @@ const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 128;
 /// Parse a worksheet's optional typed core `pageSetup` element.
 pub fn parse_worksheet_page_setup(xml: &[u8]) -> Result<Option<Setup>> {
-    Ok(parse_worksheet_page_setup_parts(xml, Projection::Settings)?.map(|parsed| parsed.setup))
+    Ok(
+        parse_worksheet_page_setup_parts(xml, Projection::Settings, ParseMode::Strict)?
+            .map(|parsed| parsed.setup),
+    )
+}
+
+/// A producer defect in an optional page-setting attribute that can be
+/// discarded while preserving the worksheet's cells and other settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionalPageSetupDefect {
+    /// `paperSize="0"` is reserved and is ignored.
+    PaperSizeZero,
+    /// `copies="0"` is outside the positive copy-count domain and is ignored.
+    CopiesZero,
+    /// `firstPageNumber="0"` is outside the signed page-number domain and is ignored.
+    FirstPageNumberZero,
+}
+
+/// Parse a worksheet page setup while dropping producer-invalid optional
+/// values. Strict parsing and authored setters continue to reject these
+/// values. The returned defects let a caller record the precise loss.
+pub fn parse_worksheet_page_setup_tolerant(
+    xml: &[u8],
+) -> Result<(Option<Setup>, Vec<OptionalPageSetupDefect>)> {
+    Ok(
+        parse_worksheet_page_setup_parts(xml, Projection::Settings, ParseMode::Tolerant)?
+            .map_or_else(
+                || (None, Vec::new()),
+                |parsed| (Some(parsed.setup), parsed.defects),
+            ),
+    )
 }
 
 /// Parse only the relationship edge owned by the printer-settings layer.
 pub fn parse_worksheet_page_setup_relationship_id(xml: &[u8]) -> Result<Option<RelId>> {
     Ok(
-        parse_worksheet_page_setup_parts(xml, Projection::Relationship)?
+        parse_worksheet_page_setup_parts(xml, Projection::Relationship, ParseMode::Strict)?
             .and_then(|parsed| parsed.printer_settings),
     )
 }
@@ -217,14 +247,22 @@ enum Projection {
     Relationship,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParseMode {
+    Strict,
+    Tolerant,
+}
+
 struct ParsedSetup {
     setup: Setup,
     printer_settings: Option<RelId>,
+    defects: Vec<OptionalPageSetupDefect>,
 }
 
 fn parse_worksheet_page_setup_parts(
     xml: &[u8],
     projection: Projection,
+    mode: ParseMode,
 ) -> Result<Option<ParsedSetup>> {
     if xml.len() > MAX_XML_BYTES {
         return Err(invalid("worksheet XML is too large"));
@@ -244,10 +282,14 @@ fn parse_worksheet_page_setup_parts(
     } else {
         validated.xml.as_ref()
     };
-    parse_selected(selected, projection)
+    parse_selected(selected, projection, mode)
 }
 
-fn parse_selected(xml: &[u8], projection: Projection) -> Result<Option<ParsedSetup>> {
+fn parse_selected(
+    xml: &[u8],
+    projection: Projection,
+    mode: ParseMode,
+) -> Result<Option<ParsedSetup>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
@@ -299,6 +341,7 @@ fn parse_selected(xml: &[u8], projection: Projection) -> Result<Option<ParsedSet
                                 resolver,
                                 relationship_namespace(expected)?,
                                 projection,
+                                mode,
                             )?,
                         ));
                     }
@@ -325,6 +368,7 @@ fn parse_selected(xml: &[u8], projection: Projection) -> Result<Option<ParsedSet
                             resolver,
                             relationship_namespace(expected)?,
                             projection,
+                            mode,
                         )?);
                     }
                 } else if open.is_some() {
@@ -391,9 +435,11 @@ fn parse_setup(
     resolver: &NamespaceResolver,
     relationship_namespace: &[u8],
     projection: Projection,
+    mode: ParseMode,
 ) -> Result<ParsedSetup> {
     let mut setup = Setup::default();
     let mut printer_settings = None;
+    let mut defects = Vec::new();
     let mut seen = [false; 18];
     for attribute in element.checked_attributes() {
         let attribute = attribute.map_err(xml_error)?;
@@ -445,10 +491,14 @@ fn parse_setup(
         }
         let slot = match local_name.as_ref() {
             b"paperSize" => {
-                setup.paper = Some(
-                    Paper::try_from(parse_u32(&value, "paperSize")?)
-                        .map_err(|error| invalid(error.to_string()))?,
-                );
+                let raw = parse_u32(&value, "paperSize")?;
+                match Paper::try_from(raw) {
+                    Ok(paper) => setup.paper = Some(paper),
+                    Err(_error) if mode == ParseMode::Tolerant && raw == 0 => {
+                        defects.push(OptionalPageSetupDefect::PaperSizeZero);
+                    },
+                    Err(error) => return Err(invalid(error.to_string())),
+                }
                 0
             },
             b"paperWidth" => {
@@ -467,10 +517,14 @@ fn parse_setup(
                 3
             },
             b"firstPageNumber" => {
-                setup.first_page = Some(
-                    FirstPage::from_wire(parse_u32(&value, "firstPageNumber")?)
-                        .map_err(|error| invalid(error.to_string()))?,
-                );
+                let raw = parse_u32(&value, "firstPageNumber")?;
+                match FirstPage::from_wire(raw) {
+                    Ok(first_page) => setup.first_page = Some(first_page),
+                    Err(_error) if mode == ParseMode::Tolerant && raw == 0 => {
+                        defects.push(OptionalPageSetupDefect::FirstPageNumberZero);
+                    },
+                    Err(error) => return Err(invalid(error.to_string())),
+                }
                 4
             },
             b"fitToWidth" => {
@@ -528,10 +582,14 @@ fn parse_setup(
                 16
             },
             b"copies" => {
-                setup.copies = Some(
-                    Copies::try_from(parse_u32(&value, "copies")?)
-                        .map_err(|error| invalid(error.to_string()))?,
-                );
+                let raw = parse_u32(&value, "copies")?;
+                match Copies::try_from(raw) {
+                    Ok(copies) => setup.copies = Some(copies),
+                    Err(_error) if mode == ParseMode::Tolerant && raw == 0 => {
+                        defects.push(OptionalPageSetupDefect::CopiesZero);
+                    },
+                    Err(error) => return Err(invalid(error.to_string())),
+                }
                 17
             },
             name => {
@@ -549,6 +607,7 @@ fn parse_setup(
     Ok(ParsedSetup {
         setup,
         printer_settings,
+        defects,
     })
 }
 

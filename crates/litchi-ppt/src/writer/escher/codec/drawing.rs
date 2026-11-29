@@ -6,30 +6,47 @@ use litchi_odraw::write::{Sp, record_type, shape_type};
 
 use super::super::{
     BG_SHAPE_PROPERTIES, DGG_DEFAULT_PROPERTIES, Error, EscherDgData, EscherDggHeader,
-    EscherSpgrData, FileIdCluster, SplitMenuColors, UserShapeData, header_version, ppt_prop_value,
+    EscherSpgrData, FileIdCluster, GroupChild, GroupShape, SplitMenuColors, UserShapeData,
+    header_version, ppt_prop_value,
 };
 use super::shapes::append_user_shape_container;
 use super::wire::EscherBuilder;
 use crate::writer::records::InPlaceRecord;
 
 /// Creates the file-level `DggContainer` without a BLIP store.
+#[cfg(test)]
 pub(crate) fn create_dgg_container(
     master_shapes: u32,
     slide_shape_counts: &[u32],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shapes, slide_shape_counts, None)
+    create_dgg_container_with_masters(1, master_shapes, slide_shape_counts)
+}
+
+pub(crate) fn create_dgg_container_with_masters(
+    master_count: usize,
+    master_shapes: u32,
+    slide_shape_counts: &[u32],
+) -> Result<Vec<u8>, Error> {
+    build_dgg_container(master_count, master_shapes, slide_shape_counts, None)
 }
 
 /// Creates the file-level `DggContainer` with an already-encoded BLIP store.
-pub(crate) fn create_dgg_container_with_blips(
+pub(crate) fn create_dgg_container_with_masters_and_blips(
+    master_count: usize,
     master_shapes: u32,
     slide_shape_counts: &[u32],
     bstore_blob: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shapes, slide_shape_counts, Some(bstore_blob))
+    build_dgg_container(
+        master_count,
+        master_shapes,
+        slide_shape_counts,
+        Some(bstore_blob),
+    )
 }
 
 fn build_dgg_container(
+    master_count: usize,
     master_shapes: u32,
     slide_shape_counts: &[u32],
     bstore_blob: Option<&[u8]>,
@@ -42,14 +59,22 @@ fn build_dgg_container(
             "slide count exceeds the Escher drawing-group limit",
         )
     })?;
-    let drawing_count = slide_count + 1;
+    let master_count = u32::try_from(master_count).map_err(|_err| {
+        Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "master count exceeds the Escher limit",
+        )
+    })?;
+    let drawing_count = slide_count + master_count;
     let total_slide_shapes: u32 = slide_shape_counts.iter().sum();
-    let csp_saved = master_shapes + total_slide_shapes;
+    let csp_saved = master_shapes.saturating_mul(master_count) + total_slide_shapes;
 
     let num_clusters = std::cmp::max(3, drawing_count);
     let cidcl = num_clusters + 1;
     let max_slide_shapes = slide_shape_counts.iter().max().copied().unwrap_or(2);
-    let spid_max = if drawing_count == 1 && master_shapes == ppt_prop_value::POI_MASTER_SHAPE_COUNT
+    let spid_max = if drawing_count == 1
+        && master_count == 1
+        && master_shapes == ppt_prop_value::POI_MASTER_SHAPE_COUNT
     {
         ppt_prop_value::POI_SPID_MAX
     } else {
@@ -68,10 +93,10 @@ fn build_dgg_container(
         .as_bytes(),
     );
     for dg_id in 1..=drawing_count {
-        let cspid_cur = if dg_id == 1 {
+        let cspid_cur = if dg_id <= master_count {
             master_shapes + 1
         } else {
-            let slide_idx = (dg_id - 2) as usize;
+            let slide_idx = (dg_id - master_count - 1) as usize;
             slide_shape_counts.get(slide_idx).copied().unwrap_or(2) + 1
         };
         dgg_data.extend_from_slice(FileIdCluster::new(dg_id, cspid_cur).as_bytes());
@@ -146,6 +171,19 @@ pub(crate) fn append_dg_container_with_charts(
     tables: &[crate::writer::table::PositionedTable],
     charts: &[crate::writer::chart::ChartFrame],
 ) -> Result<(), Error> {
+    append_dg_container_with_charts_and_groups(output, drawing_id, shapes, tables, charts, &[])
+}
+
+/// Appends a drawing container with flat shapes, tables, charts and nested
+/// OfficeArt groups.
+pub(crate) fn append_dg_container_with_charts_and_groups(
+    output: &mut Vec<u8>,
+    drawing_id: u32,
+    shapes: &[UserShapeData],
+    tables: &[crate::writer::table::PositionedTable],
+    charts: &[crate::writer::chart::ChartFrame],
+    groups: &[GroupShape],
+) -> Result<(), Error> {
     InPlaceRecord::write(
         output,
         header_version::CONTAINER,
@@ -159,6 +197,7 @@ pub(crate) fn append_dg_container_with_charts(
                 shapes,
                 tables,
                 charts,
+                groups,
             )
         },
     )
@@ -177,7 +216,7 @@ pub(crate) fn create_blank_dg_container(drawing_id: u32, spid_base: u32) -> Resu
         header_version::CONTAINER,
         0,
         record_type::DG_CONTAINER,
-        |output| append_dg_container_children(output, drawing_id, spid_base, &[], &[], &[]),
+        |output| append_dg_container_children(output, drawing_id, spid_base, &[], &[], &[], &[]),
     )?;
     Ok(output)
 }
@@ -192,12 +231,14 @@ fn append_dg_container_children(
     shapes: &[UserShapeData],
     tables: &[crate::writer::table::PositionedTable],
     charts: &[crate::writer::chart::ChartFrame],
+    groups: &[GroupShape],
 ) -> Result<(), Error> {
     let table_shape_count: u32 = tables.iter().map(|table| table.table.shape_count()).sum();
     let shape_count = u32::try_from(shapes.len()).unwrap_or(u32::MAX);
     let total_shapes = shape_count
         .saturating_add(table_shape_count)
         .saturating_add(u32::try_from(charts.len()).unwrap_or(u32::MAX))
+        .saturating_add(groups.iter().map(group_count).sum())
         .saturating_add(2);
 
     let mut dg = EscherBuilder::new(header_version::DG, drawing_id as u16, record_type::DG);
@@ -244,6 +285,13 @@ fn append_dg_container_children(
                     crate::writer::chart::build_chart_sp_container(frame, chart_spid)?;
                 output.extend_from_slice(&chart_container);
             }
+            let mut group_spid = table_group_spid + u32::try_from(charts.len()).unwrap_or(0);
+            for original in groups {
+                let mut group = original.clone();
+                assign_group_ids(&mut group, &mut group_spid);
+                output.extend_from_slice(&super::super::create_group_member_container(&group)?);
+                group_spid += group_count(&group);
+            }
             Ok::<_, Error>(())
         },
     )?;
@@ -266,4 +314,29 @@ fn append_dg_container_children(
     background_container.add_data(&opt.build()?);
     output.extend_from_slice(&background_container.build()?);
     Ok(())
+}
+
+fn group_count(group: &GroupShape) -> u32 {
+    1 + group
+        .children()
+        .iter()
+        .map(|child| match child {
+            GroupChild::Shape(_) => 1,
+            GroupChild::Group(nested) => group_count(nested),
+        })
+        .sum::<u32>()
+}
+
+fn assign_group_ids(group: &mut GroupShape, next: &mut u32) {
+    group.id = *next;
+    *next = next.saturating_add(1);
+    for child in &mut group.children {
+        match child {
+            GroupChild::Shape(shape) => {
+                shape.id = *next;
+                *next = next.saturating_add(1);
+            },
+            GroupChild::Group(nested) => assign_group_ids(nested, next),
+        }
+    }
 }

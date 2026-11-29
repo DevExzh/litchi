@@ -51,6 +51,26 @@
       "litchi-ops"
     ],
     "litchi-codepage": [],
+    "litchi-convert": [
+      "litchi-cfb",
+      "litchi-core",
+      "litchi-doc",
+      "litchi-docx",
+      "litchi-equation",
+      "litchi-eval",
+      "litchi-imgconv",
+      "litchi-ole-common",
+      "litchi-ooxml-common",
+      "litchi-opc",
+      "litchi-ppt",
+      "litchi-pptx",
+      "litchi-sheet",
+      "litchi-slide",
+      "litchi-xls",
+      "litchi-xlsb",
+      "litchi-xlsx",
+      "xml-minifier"
+    ],
     "litchi-core": [],
     "litchi-crypto": [
       "litchi-cfb",
@@ -363,6 +383,7 @@
       "litchi-fonts",
       "litchi-ooxml-common",
       "litchi-opc",
+      "litchi-slide",
       "soapberry-zip"
     ],
     "litchi-py": [
@@ -408,6 +429,7 @@
       "litchi-odraw",
       "litchi-ograph",
       "litchi-ole-common",
+      "litchi-sheet",
       "litchi-sign",
       "litchi-vba"
     ],
@@ -434,7 +456,8 @@
       "litchi-spreadsheet-drawing",
       "litchi-vba",
       "litchi-xldm",
-      "soapberry-zip"
+      "soapberry-zip",
+      "xml-minifier"
     ],
     "soapberry-zip": [],
     "xml-minifier": [
@@ -443,6 +466,10 @@
     "xml-minifier-macros": []
   },
   "dev_only_edges": [
+    {
+      "dependent": "litchi-convert",
+      "dependency": "litchi-eval"
+    },
     {
       "dependent": "litchi-docx",
       "dependency": "litchi-cfb"

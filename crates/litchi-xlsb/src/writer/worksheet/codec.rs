@@ -41,13 +41,27 @@ impl Worksheet {
 
         // brtcolorTab (8 bytes) - BrtColor structure
         // From spec example: xColorType=0x00 (auto), index=0x40
-        temp_writer.write_u8(0x00)?; // fValidRGB(0) + xColorType(0x00)
-        temp_writer.write_u8(0x40)?; // index
-        temp_writer.write_u16(0)?; // nTintAndShade
-        temp_writer.write_u8(0)?; // bRed
-        temp_writer.write_u8(0)?; // bGreen
-        temp_writer.write_u8(0)?; // bBlue
-        temp_writer.write_u8(0)?; // bAlpha
+        match self.tab_color {
+            Some([red, green, blue]) => {
+                // fValidRGB(1) + xColorType 2 (RGB).
+                temp_writer.write_u8(0x05)?;
+                temp_writer.write_u8(0xFF)?;
+                temp_writer.write_u16(0)?;
+                temp_writer.write_u8(red)?;
+                temp_writer.write_u8(green)?;
+                temp_writer.write_u8(blue)?;
+                temp_writer.write_u8(0xFF)?;
+            },
+            None => {
+                temp_writer.write_u8(0x00)?; // fValidRGB(0) + xColorType(0x00)
+                temp_writer.write_u8(0x40)?; // index
+                temp_writer.write_u16(0)?; // nTintAndShade
+                temp_writer.write_u8(0)?; // bRed
+                temp_writer.write_u8(0)?; // bGreen
+                temp_writer.write_u8(0)?; // bBlue
+                temp_writer.write_u8(0)?; // bAlpha
+            },
+        }
 
         // rwSync (4 bytes) - RwNullable: 0xFFFFFFFF = no synchronization
         temp_writer.write_u32(0xFFFFFFFF)?;

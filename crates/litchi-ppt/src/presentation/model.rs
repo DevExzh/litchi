@@ -1030,6 +1030,27 @@ impl Presentation {
             .map(Some)
     }
 
+    /// Whether the document declares a VBA project with macros (a
+    /// `VBAInfoAtom` whose `fHasMacros` is set, [MS-PPT] 2.4.11), without
+    /// reading or validating the project itself.
+    #[must_use]
+    pub fn has_vba_project(&self) -> bool {
+        fn contains(record: &Record) -> bool {
+            let declares = record.record_type == RecordType::VBAInfoAtom
+                && record
+                    .data
+                    .as_slice()
+                    .get(4..8)
+                    .is_some_and(|flag| flag != [0, 0, 0, 0]);
+            declares || record.children.iter().any(contains)
+        }
+        self.inner
+            .parser
+            .find_records_ref()
+            .iter()
+            .any(|record| contains(record))
+    }
+
     /// Return validated inert `VBAInfoAtom` metadata for the document.
     ///
     /// For richer outer-storage metadata without exposing VBA payload bytes,
