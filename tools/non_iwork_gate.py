@@ -11,6 +11,9 @@ binary on top of it) reads and writes iWork, so it is excluded from the bulk
 slice like the iWork packages themselves; the facade's safe feature closures
 still reach it, without its iWork features.
 
+The non-publishable ``litchi-bench`` workspace member is validated in the
+topology inventory but is omitted from both release lanes.
+
 The ``iwork`` lane (``--lane iwork``) gives the 18 iWork packages,
 ``litchi-ops`` and ``litchi-cli`` the same per-package guarantees, each with
 ``--all-features``.  It also runs the facade with all features in every mode,
@@ -78,6 +81,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 FACADE_PACKAGE = "litchi"
 PY_FACADE_PACKAGE = "litchi-py"
+NON_RELEASE_PACKAGE_NAMES = frozenset({"litchi-bench"})
 IWORK_LEAF_PACKAGES = frozenset(
     {
         "litchi-keynote",
@@ -203,6 +207,7 @@ EXPECTED_BULK_PACKAGE_NAMES = frozenset(
 EXPECTED_WORKSPACE_PACKAGE_NAMES = frozenset(
     {
         "litchi",
+        "litchi-bench",
         "litchi-biff",
         "litchi-cfb",
         "litchi-cli",
@@ -1390,6 +1395,14 @@ def derive_plan(metadata: Mapping[str, Any]) -> WorkspacePlan:
         EXPECTED_WORKSPACE_PACKAGE_NAMES,
         "workspace package inventory",
     )
+    non_release_packages = frozenset(packages) & NON_RELEASE_PACKAGE_NAMES
+    _require_exact_package_set(
+        non_release_packages,
+        NON_RELEASE_PACKAGE_NAMES,
+        "non-release package inventory",
+    )
+    for package_name in non_release_packages:
+        del packages[package_name]
     facade = packages[FACADE_PACKAGE]
     if facade.features.get("default") != ():
         raise GateError(
@@ -1732,9 +1745,12 @@ def _target_platform() -> str:
 
 
 def _workspace_exclusions(plan: WorkspacePlan) -> list[str]:
-    """Return Cargo's workspace selection and all 19 non-bulk exclusions."""
+    """Return Cargo's workspace selection and every non-release exclusion."""
 
-    exclusions = [FACADE_PACKAGE, *sorted(plan.excluded_packages)]
+    exclusions = [
+        FACADE_PACKAGE,
+        *sorted(plan.excluded_packages | NON_RELEASE_PACKAGE_NAMES),
+    ]
     return [item for name in exclusions for item in ("--exclude", name)]
 
 
