@@ -1,5 +1,6 @@
 //! Typed, inert ODF drawing fill-image resources.
 
+use super::write_attribute;
 use crate::core::{ResolvedReader, XmlStreamLimits};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -858,27 +859,6 @@ fn encoded_size(source: &Source) -> usize {
     source
         .inline_bytes()
         .map_or(0, |bytes| bytes.len().saturating_add(2) / 3 * 4)
-}
-
-fn write_attribute(output: &mut String, name: &str, value: &str) {
-    output.push(' ');
-    output.push_str(name);
-    output.push_str("=\"");
-    escape_xml(output, value);
-    output.push('"');
-}
-
-fn escape_xml(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            _ => output.push(character),
-        }
-    }
 }
 
 fn canonical_number(value: f64) -> String {

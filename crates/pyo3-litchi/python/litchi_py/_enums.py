@@ -257,6 +257,7 @@ class ReasonKind(enum.Enum):
     Rounded = "rounded"
     ExceedsTargetLimit = "exceeds_target_limit"
     ProducerOptionalValueIgnored = "producer_optional_value_ignored"
+    CommentAuthorNormalized = "comment_author_normalized"
     Transcoded = "transcoded"
     ImageConversionFailed = "image_conversion_failed"
     ImageDroppedByPolicy = "image_dropped_by_policy"

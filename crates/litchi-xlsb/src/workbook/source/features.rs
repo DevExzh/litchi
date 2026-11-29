@@ -26,7 +26,7 @@ impl SourceBackedWorksheet {
     }
 
     /// The `select`ed hyperlinks, auto-filter, classic validations and
-    /// conditional formats, and page breaks of this worksheet, read without
+    /// conditional formats, page setup, and page breaks of this worksheet, read without
     /// decoding its cells.
     ///
     /// # Errors

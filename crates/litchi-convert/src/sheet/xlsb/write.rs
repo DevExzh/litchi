@@ -441,7 +441,35 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
             recorder.converted(Category::AutoFilters, 1);
         }
         if sheet.page_setup != crate::sheet::model::PageSetup::default() {
-            recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
+            let setup = &sheet.page_setup;
+            target.set_page_setup(litchi_xlsb::PageSetup {
+                paper_size: setup.paper_size.map(u32::from),
+                scale: setup.scale.map(u32::from),
+                fit_width: setup.fit_width.map(u32::from),
+                fit_height: setup.fit_height.map(u32::from),
+                landscape: setup.landscape,
+                margins: setup.margins.map(|margins| litchi_xlsb::Margins {
+                    left: margins[0],
+                    right: margins[1],
+                    top: margins[2],
+                    bottom: margins[3],
+                    header: margins[4],
+                    footer: margins[5],
+                }),
+                center_horizontally: setup.center_horizontally,
+                center_vertically: setup.center_vertically,
+                print_gridlines: setup.print_gridlines,
+                print_headings: setup.print_headings,
+                fit_to_page: setup.fit_to_page,
+            });
+            recorder.converted(Category::PrintSettings, 1);
+            if setup.header.is_some()
+                || setup.footer.is_some()
+                || !setup.row_breaks.is_empty()
+                || !setup.column_breaks.is_empty()
+            {
+                recorder.degraded(Category::PrintSettings, location, Reason::NotYetSupported)?;
+            }
         }
         for comment in &sheet.comments {
             target.add_comment(litchi_xlsb::comments::Record::new(
