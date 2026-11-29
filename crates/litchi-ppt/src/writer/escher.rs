@@ -38,8 +38,9 @@ pub(crate) use model::{
 
 pub(crate) use codec::{
     EscherBuilder, append_dg_container_with_charts_and_groups, build_client_textbox,
-    create_blank_dg_container, create_dg_container_with_shapes, create_dgg_container_with_masters,
-    create_dgg_container_with_masters_and_blips, create_group_member_container,
+    create_blank_dg_container, create_dg_container_with_shapes,
+    create_dgg_container_with_master_shape_counts,
+    create_dgg_container_with_master_shape_counts_and_blips, create_group_member_container,
 };
 
 pub(crate) use semantic::{GroupChild, GroupShape};

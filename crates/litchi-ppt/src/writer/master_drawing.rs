@@ -86,15 +86,15 @@ pub mod placeholder_text {
 /// Placeholder anchor positions
 pub mod anchor {
     /// Title placeholder: left=173, top=288, right=5493, bottom=893
-    pub const TITLE: (u16, u16, u16, u16) = (0x00AD, 0x0120, 0x1575, 0x037D);
+    pub const TITLE: (i32, i32, i32, i32) = (0x00AD, 0x0120, 0x1575, 0x037D);
     /// Body placeholder: left=1008, top=288, right=5493, bottom=3859
-    pub const BODY: (u16, u16, u16, u16) = (0x03F0, 0x0120, 0x1575, 0x0F13);
+    pub const BODY: (i32, i32, i32, i32) = (0x03F0, 0x0120, 0x1575, 0x0F13);
     /// Date placeholder
-    pub const DATE: (u16, u16, u16, u16) = (0x00AD, 0x0F80, 0x0CAD, 0x1020);
+    pub const DATE: (i32, i32, i32, i32) = (0x00AD, 0x0F80, 0x0CAD, 0x1020);
     /// Footer placeholder
-    pub const FOOTER: (u16, u16, u16, u16) = (0x0E4D, 0x0F80, 0x1575, 0x1020);
+    pub const FOOTER: (i32, i32, i32, i32) = (0x0E4D, 0x0F80, 0x1575, 0x1020);
     /// Slide number placeholder
-    pub const SLIDE_NUMBER: (u16, u16, u16, u16) = (0x15F5, 0x0F80, 0x1775, 0x1020);
+    pub const SLIDE_NUMBER: (i32, i32, i32, i32) = (0x15F5, 0x0F80, 0x1775, 0x1020);
 }
 
 // =============================================================================
@@ -104,36 +104,77 @@ pub mod anchor {
 /// Builder for the master slide `PPDrawing` record
 pub struct MasterPPDrawingBuilder {
     data: Vec<u8>,
-    extra_text: Vec<MasterTextBox>,
+    extra_content: Vec<MasterContent>,
+    drawing_id: u32,
+}
+
+/// One visible decoration authored on a legacy master, retaining its z-order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MasterContent {
+    /// A visible text decoration.
+    Text(MasterTextBox),
+    /// A visible picture decoration.
+    Picture(MasterPicture),
 }
 
 /// A typed visible text decoration authored on one legacy master.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MasterTextBox {
     /// Left edge in PPT master units.
-    pub left: u16,
+    pub left: i32,
     /// Top edge in PPT master units.
-    pub top: u16,
+    pub top: i32,
     /// Right edge in PPT master units.
-    pub right: u16,
+    pub right: i32,
     /// Bottom edge in PPT master units.
-    pub bottom: u16,
+    pub bottom: i32,
     /// Visible text.
     pub text: String,
+}
+
+/// A typed image decoration authored on a legacy master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MasterPicture {
+    /// Left edge in PPT master units.
+    pub left: i32,
+    /// Top edge in PPT master units.
+    pub top: i32,
+    /// Right edge in PPT master units.
+    pub right: i32,
+    /// Bottom edge in PPT master units.
+    pub bottom: i32,
+    /// One-based BLIP identifier from the presentation picture store.
+    pub blip_id: u32,
 }
 
 impl MasterPPDrawingBuilder {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_drawing_id(drawing_counts::MASTER_DRAWING_ID)
+    }
+
+    /// Create a master drawing builder for one file-level drawing cluster.
+    #[must_use]
+    pub fn with_drawing_id(drawing_id: u32) -> Self {
         Self {
             data: Vec::with_capacity(1300),
-            extra_text: Vec::new(),
+            extra_content: Vec::new(),
+            drawing_id: drawing_id.max(1),
         }
     }
 
     /// Add a visible text decoration to this master.
     pub fn add_text_box(&mut self, value: MasterTextBox) {
-        self.extra_text.push(value);
+        self.extra_content.push(MasterContent::Text(value));
+    }
+
+    /// Add a picture decoration to this master.
+    pub fn add_picture(&mut self, value: MasterPicture) {
+        self.extra_content.push(MasterContent::Picture(value));
+    }
+
+    fn spid(&self, offset: u32) -> u32 {
+        self.drawing_id.saturating_mul(1024).saturating_add(offset)
     }
 
     /// Write an Escher header
@@ -184,17 +225,91 @@ impl MasterPPDrawingBuilder {
     }
 
     /// Build `ClientAnchor` record
-    fn build_client_anchor(&mut self, left: u16, top: u16, right: u16, bottom: u16) {
-        self.write_escher_header(0x00, 0, escher_rt::CLIENT_ANCHOR, 8);
-        self.data.extend_from_slice(&top.to_le_bytes());
-        self.data.extend_from_slice(&left.to_le_bytes());
-        self.data.extend_from_slice(&right.to_le_bytes());
-        self.data.extend_from_slice(&bottom.to_le_bytes());
+    fn build_client_anchor(&mut self, left: i32, top: i32, right: i32, bottom: i32) {
+        if let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (
+            i16::try_from(left),
+            i16::try_from(top),
+            i16::try_from(right),
+            i16::try_from(bottom),
+        ) {
+            self.write_escher_header(0x00, 0, escher_rt::CLIENT_ANCHOR, 8);
+            self.data.extend_from_slice(&top.to_le_bytes());
+            self.data.extend_from_slice(&left.to_le_bytes());
+            self.data.extend_from_slice(&right.to_le_bytes());
+            self.data.extend_from_slice(&bottom.to_le_bytes());
+        } else {
+            self.write_escher_header(0x00, 0, escher_rt::CLIENT_ANCHOR, 16);
+            self.data.extend_from_slice(&top.to_le_bytes());
+            self.data.extend_from_slice(&left.to_le_bytes());
+            self.data.extend_from_slice(&right.to_le_bytes());
+            self.data.extend_from_slice(&bottom.to_le_bytes());
+        }
     }
 
     /// Build `ClientData` record (empty wrapper)
     fn build_client_data(&mut self, content_len: u32) {
         self.write_escher_header(0x0F, 0, escher_rt::CLIENT_DATA, content_len);
+    }
+
+    fn build_client_textbox(&mut self, text: &str) {
+        let start = self.data.len();
+        self.write_escher_header(0x0F, 0, 0xF00D, 0);
+        self.write_ppt_header(crate::writer::records::record_type::TEXT_HEADER_ATOM, 4);
+        self.data.extend_from_slice(&4u32.to_le_bytes());
+        let text_units = if text.is_ascii() {
+            self.write_ppt_header(
+                crate::writer::records::record_type::TEXT_BYTES_ATOM,
+                text.len() as u32,
+            );
+            self.data.extend_from_slice(text.as_bytes());
+            text.len() as u32
+        } else {
+            let units = text.encode_utf16().count() as u32;
+            self.write_ppt_header(
+                crate::writer::records::record_type::TEXT_CHARS_ATOM,
+                units * 2,
+            );
+            for unit in text.encode_utf16() {
+                self.data.extend_from_slice(&unit.to_le_bytes());
+            }
+            units
+        };
+        let char_count = text_units.saturating_add(1);
+        self.write_ppt_header(
+            crate::writer::records::record_type::STYLE_TEXT_PROP_ATOM,
+            18,
+        );
+        self.data.extend_from_slice(&char_count.to_le_bytes());
+        self.data.extend_from_slice(&0u16.to_le_bytes());
+        self.data.extend_from_slice(&0u32.to_le_bytes());
+        self.data.extend_from_slice(&char_count.to_le_bytes());
+        self.data.extend_from_slice(&0u32.to_le_bytes());
+        let content_len = (self.data.len() - start - 8) as u32;
+        self.data[start + 4..start + 8].copy_from_slice(&content_len.to_le_bytes());
+    }
+
+    fn build_picture_container(&mut self, picture: MasterPicture, id: u32) {
+        let start = self.data.len();
+        self.write_escher_header(0x0F, 0, escher_rt::SP_CONTAINER, 0);
+        let content_start = self.data.len();
+        self.build_escher_sp(
+            75,
+            id,
+            (ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT).bits(),
+        );
+        self.build_escher_opt(
+            4,
+            &[
+                (0x007F, 0x0080_0080),
+                (0x4104, picture.blip_id),
+                (escher_prop::NO_FILL_HIT_TEST, 0x0012_0012),
+                (escher_prop::LINE_STYLE_BOOL, 0x0008_0000),
+            ],
+        );
+        self.build_client_anchor(picture.left, picture.top, picture.right, picture.bottom);
+        self.build_client_data(0);
+        let len = (self.data.len() - content_start) as u32;
+        self.data[start + 4..start + 8].copy_from_slice(&len.to_le_bytes());
     }
 
     /// Build `OEPlaceholderAtom`
@@ -251,7 +366,7 @@ impl MasterPPDrawingBuilder {
         self.build_escher_spgr();
         self.build_escher_sp(
             0,
-            drawing_counts::MASTER_BASE_SPID,
+            self.spid(0),
             (ShapeFlags::GROUP | ShapeFlags::PATRIARCH).bits(),
         );
 
@@ -272,7 +387,7 @@ impl MasterPPDrawingBuilder {
         // Background Sp record: rectangle shape type, BACKGROUND | HAVE_SPT flags
         self.build_escher_sp(
             1, // RECTANGLE shape type
-            drawing_counts::MASTER_BG_SPID,
+            self.spid(1),
             (ShapeFlags::BACKGROUND | ShapeFlags::HAVE_SPT).bits(),
         );
 
@@ -299,11 +414,12 @@ impl MasterPPDrawingBuilder {
     fn build_placeholder_container(
         &mut self,
         spid: u32,
-        anchor: (u16, u16, u16, u16),
+        anchor: (i32, i32, i32, i32),
         kind: PlaceholderKind,
         ph_position: u32,
         text: Option<&[u8]>,
         opt_props: &[(u16, u32)],
+        write_textbox: bool,
     ) -> usize {
         let start = self.data.len();
         // SpContainer header (will be patched)
@@ -347,6 +463,10 @@ impl MasterPPDrawingBuilder {
         let client_len_bytes = client_content_len.to_le_bytes();
         self.data[client_data_start + 4..client_data_start + 8].copy_from_slice(&client_len_bytes);
 
+        if write_textbox && let Some(t) = text {
+            self.build_client_textbox(&String::from_utf8_lossy(t));
+        }
+
         // Patch SpContainer length
         let content_len = (self.data.len() - content_start) as u32;
         let container_len_bytes = content_len.to_le_bytes();
@@ -357,6 +477,10 @@ impl MasterPPDrawingBuilder {
     /// Build the complete master `PPDrawing`
     #[must_use]
     pub fn build(mut self) -> Vec<u8> {
+        let content_count = u32::try_from(self.extra_content.len()).unwrap_or(u32::MAX);
+        let shape_count = drawing_counts::MASTER_SHAPE_COUNT.saturating_add(content_count);
+        let spid_cur = self.spid(shape_count);
+
         // PPDrawing record header (will be patched)
         self.write_escher_header(0x0F, 0, ppt_record_type::PPDRAWING, 0);
         let ppdrawing_start = self.data.len();
@@ -366,10 +490,7 @@ impl MasterPPDrawingBuilder {
         let dg_container_start = self.data.len();
 
         // EscherDg
-        self.build_escher_dg(
-            drawing_counts::MASTER_SHAPE_COUNT,
-            drawing_counts::MASTER_SPID_CUR,
-        );
+        self.build_escher_dg(shape_count, spid_cur);
 
         // SpgrContainer (will be patched)
         self.write_escher_header(0x0F, 0, escher_rt::SPGR_CONTAINER, 0);
@@ -393,12 +514,13 @@ impl MasterPPDrawingBuilder {
 
         // Title placeholder
         self.build_placeholder_container(
-            0x0402,
+            self.spid(2),
             anchor::TITLE,
             PlaceholderKind::MasterTitle,
             0,
             Some(placeholder_text::TITLE),
             &title_props,
+            false,
         );
 
         // Body placeholder properties (similar but different lock value)
@@ -415,12 +537,13 @@ impl MasterPPDrawingBuilder {
 
         // Body placeholder
         self.build_placeholder_container(
-            0x0403,
+            self.spid(3),
             anchor::BODY,
             PlaceholderKind::MasterBody,
             1,
             Some(placeholder_text::BODY),
             &body_props,
+            false,
         );
 
         // Date/Footer/SlideNumber placeholders (simpler, no text)
@@ -436,12 +559,13 @@ impl MasterPPDrawingBuilder {
         ];
 
         self.build_placeholder_container(
-            0x0404,
+            self.spid(4),
             anchor::DATE,
             PlaceholderKind::MasterDate,
             2,
             None,
             &simple_props,
+            false,
         );
 
         let custom_props = [
@@ -451,33 +575,43 @@ impl MasterPPDrawingBuilder {
             (escher_prop::LINE_COLOR, 0x0800_0001),
             (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
         ];
-        let extra_text = std::mem::take(&mut self.extra_text);
-        for (index, text) in extra_text.iter().enumerate() {
-            let id = 0x0410u32.saturating_add(index as u32);
-            self.build_placeholder_container(
-                id,
-                (text.left, text.top, text.right, text.bottom),
-                PlaceholderKind::MasterFooter,
-                index as u32,
-                Some(text.text.as_bytes()),
-                &custom_props,
-            );
+        let extra_content = std::mem::take(&mut self.extra_content);
+        for (index, content) in extra_content.iter().enumerate() {
+            let offset = 7u32.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
+            match content {
+                MasterContent::Text(text) => {
+                    self.build_placeholder_container(
+                        self.spid(offset),
+                        (text.left, text.top, text.right, text.bottom),
+                        PlaceholderKind::MasterFooter,
+                        index as u32,
+                        Some(text.text.as_bytes()),
+                        &custom_props,
+                        true,
+                    );
+                },
+                MasterContent::Picture(picture) => {
+                    self.build_picture_container(*picture, self.spid(offset));
+                },
+            }
         }
         self.build_placeholder_container(
-            0x0405,
+            self.spid(5),
             anchor::FOOTER,
             PlaceholderKind::MasterFooter,
             3,
             None,
             &simple_props,
+            false,
         );
         self.build_placeholder_container(
-            0x0406,
+            self.spid(6),
             anchor::SLIDE_NUMBER,
             PlaceholderKind::MasterSlideNumber,
             4,
             None,
             &simple_props,
+            false,
         );
 
         // Patch SpgrContainer length
@@ -524,6 +658,29 @@ pub fn build_master_ppdrawing_with_text(text: &[MasterTextBox]) -> Vec<u8> {
     builder.build()
 }
 
+/// Build a master drawing with typed visible text and picture decorations.
+#[must_use]
+pub fn build_master_ppdrawing_with_content(
+    text: &[MasterTextBox],
+    pictures: &[MasterPicture],
+) -> Vec<u8> {
+    let mut content = Vec::with_capacity(text.len().saturating_add(pictures.len()));
+    content.extend(text.iter().cloned().map(MasterContent::Text));
+    content.extend(pictures.iter().copied().map(MasterContent::Picture));
+    build_master_ppdrawing_with_ordered_content(drawing_counts::MASTER_DRAWING_ID, &content)
+}
+
+/// Build a master drawing with decorations in their authored z-order.
+#[must_use]
+pub fn build_master_ppdrawing_with_ordered_content(
+    drawing_id: u32,
+    content: &[MasterContent],
+) -> Vec<u8> {
+    let mut builder = MasterPPDrawingBuilder::with_drawing_id(drawing_id);
+    builder.extra_content.extend_from_slice(content);
+    builder.build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +721,59 @@ mod tests {
                 .any(|window| window == expected_bytes),
             "master background must contain the exact OfficeArt property table"
         );
+    }
+
+    #[test]
+    fn ordered_master_content_uses_distinct_ids_and_signed_anchors() {
+        let mut content = Vec::new();
+        for index in 0..20u32 {
+            if index % 3 == 1 {
+                content.push(MasterContent::Picture(MasterPicture {
+                    left: 100 + index as i32,
+                    top: 200,
+                    right: 600 + index as i32,
+                    bottom: 700,
+                    blip_id: index + 1,
+                }));
+            } else {
+                content.push(MasterContent::Text(MasterTextBox {
+                    left: if index == 0 {
+                        -60000
+                    } else {
+                        100 + index as i32
+                    },
+                    top: 200,
+                    right: 900 + index as i32,
+                    bottom: 500,
+                    text: format!("decoration {index}"),
+                }));
+            }
+        }
+        let built = build_master_ppdrawing_with_ordered_content(2, &content);
+        let mut ids = Vec::new();
+        for offset in built.windows(8).enumerate().filter_map(|(offset, bytes)| {
+            (u16::from_le_bytes(bytes[0..2].try_into().unwrap()) & 0x000F == 0x0002
+                && bytes[2..4] == [0x0A, 0xF0]
+                && bytes[4..8] == [0x08, 0x00, 0x00, 0x00])
+            .then_some(offset + 8)
+        }) {
+            ids.push(u32::from_le_bytes(
+                built[offset..offset + 4].try_into().unwrap(),
+            ));
+        }
+        let full_anchors = built
+            .windows(8)
+            .filter(|bytes| {
+                bytes[0..4] == [0x00, 0x00, 0x10, 0xF0] && bytes[4..8] == [0x10, 0x00, 0x00, 0x00]
+            })
+            .count();
+        assert_eq!(ids.len(), 7 + content.len());
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            ids.len()
+        );
+        assert!(ids.contains(&2048));
+        assert!(ids.contains(&(2048 + 26)));
+        assert!(full_anchors >= 1);
     }
 }
