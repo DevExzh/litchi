@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use litchi_core::atomic::{self, Overwrite};
 use litchi_core::FileFormat;
+use litchi_core::atomic::{self, Overwrite};
 
 use crate::{Code, Error, File, Result};
 
@@ -117,7 +117,9 @@ impl File {
             },
             || Ok(()),
         )
-        .map_err(|Publish(error)| Error::new(Code::IoError, error.to_string()).with_format(target))?;
+        .map_err(|Publish(error)| {
+            Error::new(Code::IoError, error.to_string()).with_format(target)
+        })?;
         Ok(Exported {
             path: destination,
             report: converted.report,
