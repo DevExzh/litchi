@@ -294,7 +294,6 @@ impl Writer<'_, '_, '_> {
                 .set_slide_master(index, slide.master)
                 .map_err(write_error)?;
             let location = Location::Slide { slide: index };
-            let mut output_shape_index = 0usize;
             // The background, then the layout and master decorations.
             let master = deck.masters.get(slide.master);
             let layout = master
@@ -318,7 +317,6 @@ impl Writer<'_, '_, '_> {
                 shape.line = Line::None;
                 shape.name = Some("Background".to_owned());
                 self.shape(number, &shape, Space::IDENTITY, location)?;
-                output_shape_index += 1;
                 self.recorder
                     .degraded(Category::Backgrounds, location, Reason::Approximated)?;
             }
@@ -327,15 +325,22 @@ impl Writer<'_, '_, '_> {
                     container: ShapeContainer::Slide(index),
                     index: shape_index,
                 };
+                let before = self
+                    .builder
+                    .slide_shape_count(number)
+                    .map_err(write_error)?;
                 self.shape(number, shape, Space::IDENTITY, location)?;
+                let after = self
+                    .builder
+                    .slide_shape_count(number)
+                    .map_err(write_error)?;
                 self.animation(
                     number,
-                    output_shape_index,
+                    (after == before.saturating_add(1)).then_some(before),
                     shape,
                     slide.timing.as_ref(),
                     location,
                 )?;
-                output_shape_index += 1;
             }
             if let Some(notes) = &slide.notes {
                 self.builder
@@ -414,7 +419,7 @@ impl Writer<'_, '_, '_> {
     fn animation(
         &mut self,
         slide: usize,
-        shape_index: usize,
+        shape_index: Option<usize>,
         shape: &Shape,
         timing: Option<&litchi_pptx::animations::Sequence>,
         location: Location,
@@ -427,6 +432,11 @@ impl Writer<'_, '_, '_> {
             .iter()
             .filter(|animation| animation.shape_id == shape.id)
         {
+            let Some(shape_index) = shape_index else {
+                self.recorder
+                    .dropped(Category::Animations, location, Reason::NotRepresentable)?;
+                continue;
+            };
             let (effect, direction) = match animation.effect {
                 PptxEffect::Fade => (LegacyAnimationEffect::Fade, 0),
                 PptxEffect::Wipe => {

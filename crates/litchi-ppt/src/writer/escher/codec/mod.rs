@@ -30,8 +30,8 @@ pub(crate) use drawing::create_dg_container_with_tables;
 pub(crate) use drawing::create_dgg_container;
 pub(crate) use drawing::{
     append_dg_container_with_charts_and_groups, create_blank_dg_container,
-    create_dg_container_with_shapes, create_dgg_container_with_masters,
-    create_dgg_container_with_masters_and_blips,
+    create_dg_container_with_shapes, create_dgg_container_with_master_shape_counts,
+    create_dgg_container_with_master_shape_counts_and_blips,
 };
 pub(crate) use group::create_group_member_container;
 #[cfg(test)]

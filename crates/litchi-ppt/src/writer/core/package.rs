@@ -3,7 +3,7 @@
 use super::super::escher::{
     ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
 };
-use super::super::master_drawing::build_master_ppdrawing_with_content;
+use super::super::master_drawing::build_master_ppdrawing_with_ordered_content;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
 use super::super::persist::{PersistPtrBuilder, UserEditAtom};
 use super::super::records::{
@@ -392,7 +392,14 @@ impl Builder {
 
         // 2.3) PPDrawingGroup wrapping Dgg Escher
         // Calculate per-slide shape counts (group + background + user shapes)
-        let master_shapes = 6u32;
+        let master_shape_counts: Vec<u32> = (0..master_count)
+            .map(|index| {
+                6u32.saturating_add(
+                    u32::try_from(self.master_content.get(index).map_or(0, Vec::len))
+                        .unwrap_or(u32::MAX),
+                )
+            })
+            .collect();
         let slide_shape_counts: Vec<u32> = self
             .slides
             .iter()
@@ -400,16 +407,14 @@ impl Builder {
             .collect();
         // Build DggContainer with BStore if pictures are present
         let dgg = if self.blip_store.is_empty() {
-            super::super::escher::create_dgg_container_with_masters(
-                master_count,
-                master_shapes,
+            super::super::escher::create_dgg_container_with_master_shape_counts(
+                &master_shape_counts,
                 &slide_shape_counts,
             )?
         } else {
             let bstore = self.blip_store.store().map_err(WriteError::Io)?;
-            super::super::escher::create_dgg_container_with_masters_and_blips(
-                master_count,
-                master_shapes,
+            super::super::escher::create_dgg_container_with_master_shape_counts_and_blips(
+                &master_shape_counts,
                 &slide_shape_counts,
                 &bstore,
             )?
@@ -540,12 +545,9 @@ impl Builder {
 
         // Then write MainMaster records and slides as top-level records.
         for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
-            let master_ppdrawing = build_master_ppdrawing_with_content(
-                self.master_text_boxes
-                    .get(master_index)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]),
-                self.master_pictures
+            let master_ppdrawing = build_master_ppdrawing_with_ordered_content(
+                u32::try_from(master_index + 1).unwrap_or(u32::MAX),
+                self.master_content
                     .get(master_index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]),
