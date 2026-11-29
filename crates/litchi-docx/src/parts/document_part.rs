@@ -17,7 +17,7 @@ use crate::alt::{Chunk, scan};
 use crate::error::Result;
 use crate::namespace::{
     NamespaceBindings, NamespaceCapture, is_wordprocessing_namespace, scan_word_element_ranges,
-    scan_word_element_ranges_with_context,
+    scan_word_element_ranges_with_context, scan_word_element_ranges_with_context_until,
 };
 use crate::paragraph::{Paragraph, extract_word_text};
 use crate::table::Table;
@@ -1122,6 +1122,34 @@ pub(crate) fn document_tables(xml: Arc<Vec<u8>>) -> Result<SmallVec<[Table; 8]>>
         Some(values) => Ok(SmallVec::from_vec(values)),
         None => Ok(inline),
     }
+}
+
+/// Extract one visible table view without building the complete table list.
+pub(crate) fn document_table_at(xml: Arc<Vec<u8>>, index: usize) -> Result<Option<Table>> {
+    use std::ops::ControlFlow;
+
+    let mut seen = 0usize;
+    let mut selected = None;
+    scan_word_element_ranges_with_context_until(
+        xml.as_slice(),
+        &[],
+        &[b"tbl".as_slice()],
+        |_| false,
+        |_, start, length, namespaces| {
+            if seen == index {
+                selected = Some(Table::from_arc_range_with_context(
+                    Arc::clone(&xml),
+                    start,
+                    length,
+                    namespaces,
+                ));
+                return Ok(ControlFlow::Break(()));
+            }
+            seen = seen.saturating_add(1);
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
+    Ok(selected)
 }
 
 /// Extract all visible blocks in direct body order from a normalized payload.

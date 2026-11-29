@@ -3,6 +3,10 @@
 
 use litchi_core::FileFormat;
 use litchi_core::sheet::WorkbookTrait;
+use litchi_core::{
+    SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
+};
+use std::io::Write;
 
 use super::sheet::{Worksheet, Worksheets};
 
@@ -163,6 +167,92 @@ impl<'a> WorkbookView<'a> {
             #[cfg(feature = "numbers")]
             Inner::Numbers { catalog, .. } => Ok(catalog.names().len()),
         }
+    }
+
+    /// Lazily read worksheets in workbook order.
+    ///
+    /// The worksheet catalog iterator is borrowed from the underlying leaf
+    /// handle. Worksheet payloads are decoded as each yielded worksheet is
+    /// visited, and a per-worksheet error does not discard prior results.
+    pub fn worksheets_iter(&'a self) -> Worksheets<'a> {
+        WorkbookTrait::worksheets(self)
+    }
+
+    /// Stream worksheet rows to a caller-owned sink with bounded output.
+    ///
+    /// Each non-empty worksheet row is one text object. Cells are joined with
+    /// tabs and worksheet boundaries use the paragraph separator policy.
+    #[allow(irrefutable_let_patterns)]
+    pub fn write_text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<crate::Error>> {
+        #[cfg(feature = "numbers")]
+        if let Inner::Numbers { package, .. } = self.0 {
+            let mut writer = SequentialTextWriter::new(output, options);
+            let mut failure = None;
+            package.workbook_ref().for_each_plain_text_line(|line| {
+                match writer.write_object(TextObjectKind::Paragraph, line) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        failure = Some(error);
+                        false
+                    },
+                }
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            return Ok(writer.finish());
+        }
+        #[cfg(feature = "xls")]
+        if let Inner::Xls(xls) = self.0 {
+            return xls.write_text_to(output, options);
+        }
+        let mut writer = SequentialTextWriter::new(output, options);
+        let mut cells_seen = 0_u64;
+        let worksheets = self.worksheets_iter();
+        for worksheet in worksheets {
+            let worksheet = worksheet.map_err(|error| writer.document_error(error))?;
+            for row in litchi_core::sheet::Worksheet::rows(&worksheet) {
+                let row = row.map_err(|error| writer.document_error(error))?;
+                let row_cells = u64::try_from(row.len()).unwrap_or(u64::MAX);
+                cells_seen = cells_seen.saturating_add(row_cells);
+                writer.check_cells::<crate::Error>(cells_seen, options.max_cells())?;
+                let mut text = String::new();
+                for (index, value) in row.iter().enumerate() {
+                    if index != 0 {
+                        text.push('\t');
+                    }
+                    append_cell_value(&mut text, value);
+                }
+                writer.write_object(TextObjectKind::Paragraph, &text)?;
+            }
+        }
+        Ok(writer.finish())
+    }
+}
+
+fn append_cell_value(text: &mut String, value: &litchi_core::sheet::CellValue) {
+    use litchi_core::sheet::CellValue;
+    match value {
+        CellValue::Empty => {},
+        CellValue::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
+        CellValue::Int(value) => text.push_str(&value.to_string()),
+        CellValue::Float(value) | CellValue::DateTime(value) => text.push_str(&value.to_string()),
+        CellValue::String(value) | CellValue::Error(value) => text.push_str(value),
+        CellValue::Formula {
+            formula,
+            cached_value,
+            ..
+        } => {
+            if let Some(cached_value) = cached_value.as_deref() {
+                append_cell_value(text, cached_value);
+            } else {
+                text.push_str(formula);
+            }
+        },
     }
 }
 

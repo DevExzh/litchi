@@ -37,7 +37,9 @@ pub(super) use crate::parts::list_templates::ListTemplateTable;
 pub(super) use crate::parts::mail_merge::DocumentMailMerge;
 pub(super) use crate::parts::numbering::{ListTables, ParagraphListBinding};
 pub(super) use crate::parts::ole_controls::RgxOcxInfo;
-pub(super) use crate::parts::paragraph_extractor::{ExtractedParagraph, ParagraphExtractor};
+pub(super) use crate::parts::paragraph_extractor::{
+    ExtractedParagraph, ParagraphCursor, ParagraphExtractor,
+};
 pub(super) use crate::parts::paragraph_groups::PgpArray;
 pub(super) use crate::parts::print_environment::{
     DocumentPrintEnvironment, PrintDriver, PrintEnvironment,

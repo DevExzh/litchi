@@ -65,10 +65,24 @@ impl<'a> TextOutputOptions<'a> {
         self.paragraph_separator
     }
 
+    /// Return a policy with a different paragraph separator.
+    #[must_use]
+    pub const fn with_paragraph_separator(mut self, separator: &'a str) -> Self {
+        self.paragraph_separator = separator;
+        self
+    }
+
     /// Separator between emitted slides.
     #[must_use]
     pub const fn slide_separator(self) -> &'a str {
         self.slide_separator
+    }
+
+    /// Return a policy with a different slide separator.
+    #[must_use]
+    pub const fn with_slide_separator(mut self, separator: &'a str) -> Self {
+        self.slide_separator = separator;
+        self
     }
 
     /// Maximum number of bytes that may be written.
@@ -499,6 +513,37 @@ impl<'a, 'output, W: Write + ?Sized> SequentialTextWriter<'a, 'output, W> {
             source,
             progress: self.progress,
         }
+    }
+
+    /// Check a caller-owned worksheet-cell work counter before traversing
+    /// another cell. Format adapters use this to keep a workbook-wide budget
+    /// when their native row iterators do not expose the XLS-specific sink.
+    pub fn check_cells<E>(&self, observed: u64, limit: u64) -> Result<(), TextOutputError<E>> {
+        if observed > limit {
+            return Err(self.limit_error(TextOutputLimitKind::Cells, observed, limit));
+        }
+        Ok(())
+    }
+
+    /// Finish the stream with the legacy terminal newline when an object was
+    /// emitted. The newline participates in the byte limit and sink progress.
+    pub fn write_terminal_newline<E>(&mut self) -> Result<(), TextOutputError<E>> {
+        if self.progress.objects_written == 0 {
+            return Ok(());
+        }
+        let required = self
+            .progress
+            .bytes_written
+            .checked_add(1)
+            .unwrap_or(u64::MAX);
+        if required > self.options.max_output_bytes {
+            return Err(self.limit_error(
+                TextOutputLimitKind::OutputBytes,
+                required,
+                self.options.max_output_bytes,
+            ));
+        }
+        self.write_bytes(b"\n")
     }
 
     /// Finish the conversion and return exact progress.

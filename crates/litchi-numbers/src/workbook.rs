@@ -639,6 +639,40 @@ impl Workbook {
         Ok(text)
     }
 
+    /// Visit the same ordered, non-empty lines used by [`Self::plain_text`].
+    ///
+    /// The callback receives one temporary line at a time, so callers can
+    /// stream the semantic projection without reserving the complete text.
+    pub fn for_each_plain_text_line<F>(&self, mut visit: F)
+    where
+        F: FnMut(&str) -> bool,
+    {
+        for sheet in self.state.sheets.iter() {
+            if !sheet.name().is_empty() {
+                if !visit(sheet.name()) {
+                    return;
+                }
+            }
+            for table in sheet.tables() {
+                if !table.name().is_empty() {
+                    if !visit(table.name()) {
+                        return;
+                    }
+                }
+                for cell in table.iter_cells() {
+                    if cell.value().is_empty() || value_text_len(cell.value()) == 0 {
+                        continue;
+                    }
+                    let mut line = String::new();
+                    append_value_text(cell.value(), &mut line);
+                    if !visit(&line) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     /// Return the exact UTF-8 length of [`Self::plain_text`].
     #[must_use]
     pub fn text_len(&self) -> usize {
@@ -757,50 +791,46 @@ impl fmt::Write for CountingWriter {
 
 fn append_plain_text(sheets: &[Sheet], output: &mut String) {
     let mut has_line = false;
+    let mut append = |line: &str| {
+        if has_line {
+            output.push('\n');
+        }
+        output.push_str(line);
+        has_line = true;
+    };
     for sheet in sheets {
         if !sheet.name().is_empty() {
-            append_plain_text_line(output, &mut has_line, sheet.name());
+            append(sheet.name());
         }
         for table in sheet.tables() {
             if !table.name().is_empty() {
-                append_plain_text_line(output, &mut has_line, table.name());
+                append(table.name());
             }
             for cell in table.iter_cells() {
-                if cell.value().is_empty() {
+                if cell.value().is_empty() || value_text_len(cell.value()) == 0 {
                     continue;
                 }
-                if value_text_len(cell.value()) == 0 {
-                    continue;
-                }
-                if has_line {
-                    output.push('\n');
-                }
-                match cell.value() {
-                    Value::Empty => {},
-                    Value::Text(value) | Value::Formula(value) => output.push_str(value),
-                    Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
-                        let _ = write!(output, "{}", value.get());
-                    },
-                    Value::Boolean(value) => {
-                        output.push_str(if *value { "true" } else { "false" });
-                    },
-                    Value::Error(value) => {
-                        output.push_str("ERROR: ");
-                        output.push_str(value);
-                    },
-                }
-                has_line = true;
+                let mut line = String::new();
+                append_value_text(cell.value(), &mut line);
+                append(&line);
             }
         }
     }
 }
 
-fn append_plain_text_line(output: &mut String, has_line: &mut bool, value: &str) {
-    if *has_line {
-        output.push('\n');
+fn append_value_text(value: &Value, output: &mut String) {
+    match value {
+        Value::Empty => {},
+        Value::Text(value) | Value::Formula(value) => output.push_str(value),
+        Value::Number(value) | Value::Date(value) | Value::Duration(value) => {
+            let _ = write!(output, "{}", value.get());
+        },
+        Value::Boolean(value) => output.push_str(if *value { "true" } else { "false" }),
+        Value::Error(value) => {
+            output.push_str("ERROR: ");
+            output.push_str(value);
+        },
     }
-    output.push_str(value);
-    *has_line = true;
 }
 
 fn validate_sheets(sheets: &[Sheet], limits: SemanticLimits) -> Result<()> {

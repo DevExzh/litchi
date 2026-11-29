@@ -1,6 +1,86 @@
 use super::prelude::*;
 
+/// Forward paragraph traversal over every DOC story in document order.
+pub struct Paragraphs<'a> {
+    document: &'a Document,
+    ranges: Vec<(u32, u32)>,
+    next_range: usize,
+    text: Arc<String>,
+    text_ranges: Arc<[usize]>,
+    pap_bin_table: Option<&'a crate::parts::pap_bin_table::PapBinTable>,
+    chp_bin_table: Option<&'a crate::parts::chp_bin_table::ChpBinTable>,
+    stylesheet: Option<&'a StyleSheet>,
+    cursor: Option<ParagraphCursor<'a>>,
+}
+
+impl<'a> Paragraphs<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self {
+            document,
+            ranges: document
+                .0
+                .fib
+                .get_all_subdoc_ranges()
+                .into_iter()
+                .map(|(_, start, end)| (start, end))
+                .collect(),
+            next_range: 0,
+            text: document.0.text_extractor.text_shared(),
+            text_ranges: document.0.text_extractor.cp_to_byte_shared(),
+            pap_bin_table: document.0.pap_bin_table.as_ref(),
+            chp_bin_table: document.0.chp_bin_table.as_ref(),
+            stylesheet: document.0.stylesheet.as_ref(),
+            cursor: None,
+        }
+    }
+}
+
+impl Iterator for Paragraphs<'_> {
+    type Item = Result<Paragraph>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.cursor.is_none() {
+                let (start, end) = *self.ranges.get(self.next_range)?;
+                self.next_range += 1;
+                let extractor = ParagraphExtractor::new_with_range_and_stylesheet_and_shared_ranges(
+                    Arc::clone(&self.text),
+                    Arc::clone(&self.text_ranges),
+                    self.pap_bin_table,
+                    self.chp_bin_table,
+                    (start, end),
+                    self.stylesheet,
+                );
+                match extractor {
+                    Ok(extractor) => self.cursor = Some(extractor.into_cursor()),
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            match self.cursor.as_mut().expect("cursor initialized").next() {
+                Ok(Some(paragraph)) => {
+                    let mut paragraphs = Vec::with_capacity(1);
+                    if let Err(error) = self
+                        .document
+                        .convert_to_paragraphs(vec![paragraph], &mut paragraphs)
+                    {
+                        return Some(Err(error));
+                    }
+                    return paragraphs.pop().map(Ok);
+                },
+                Ok(None) => self.cursor = None,
+                Err(error) => return Some(Err(error)),
+            }
+        }
+    }
+}
+
 impl Document {
+    /// Traverse every document story forward without rescanning prior
+    /// paragraph positions.
+    pub fn paragraphs_iter(&self) -> Paragraphs<'_> {
+        Paragraphs::new(self)
+    }
+
     /// Get one paragraph by its zero-based position without materializing the full collection.
     ///
     /// The position spans the subdocuments in the same order as [`Self::paragraphs`]. Missing

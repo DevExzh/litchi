@@ -1207,11 +1207,27 @@ impl Workbook {
         &self,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<String, TextOutputError<Error>> {
+        let mut bytes = Vec::new();
+        self.write_text_to(&mut bytes, options)?;
+        String::from_utf8(bytes).map_err(|_error| TextOutputError::Document {
+            source: Error::InvalidData("XLS text output was not UTF-8"),
+            progress: TextOutputReport::default(),
+        })
+    }
+
+    /// Stream ordinary worksheet text through the native reader.
+    pub fn write_text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
         match &self.package.state {
             PackageState::Source { workbook, .. } => workbook
-                .text_with_options(options)
+                .write_text_to(output, options)
                 .map_err(map_source_text_output_error),
-            PackageState::Eager { reader, .. } => eager_text(reader.as_ref(), options),
+            PackageState::Eager { reader, .. } => {
+                eager_write_text_to(reader.as_ref(), output, options)
+            },
         }
     }
 
@@ -1676,12 +1692,12 @@ fn check_eager_text_extent(
     Ok(())
 }
 
-fn eager_text(
+fn eager_write_text_to<W: Write + ?Sized>(
     reader: &RawReader,
+    output: &mut W,
     options: TextOutputOptions<'_>,
-) -> std::result::Result<String, TextOutputError<Error>> {
-    let mut bytes = Vec::new();
-    let mut writer = SequentialTextWriter::new(&mut bytes, options);
+) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+    let mut writer = SequentialTextWriter::new(output, options);
     let mut used_cells = 0_u64;
     for index in 0..litchi_core::sheet::WorkbookTrait::worksheet_count(reader) {
         let worksheet =
@@ -1713,34 +1729,8 @@ fn eager_text(
             writer.write_object(TextObjectKind::Paragraph, &value)?;
         }
     }
-    let progress = writer.finish();
-    if progress.objects_written() != 0 {
-        let required = progress.bytes_written().checked_add(1).unwrap_or(u64::MAX);
-        if required > options.max_output_bytes() {
-            return Err(TextOutputError::Limit {
-                limit: TextOutputLimit::new(
-                    TextOutputLimitKind::OutputBytes,
-                    required,
-                    options.max_output_bytes(),
-                ),
-                progress,
-            });
-        }
-        bytes
-            .try_reserve(1)
-            .map_err(|source| TextOutputError::Document {
-                source: Error::Allocation {
-                    resource: "XLS text output",
-                    source,
-                },
-                progress,
-            })?;
-        bytes.push(b'\n');
-    }
-    String::from_utf8(bytes).map_err(|_error| TextOutputError::Document {
-        source: Error::InvalidData("XLS text output was not UTF-8"),
-        progress,
-    })
+    writer.write_terminal_newline()?;
+    Ok(writer.finish())
 }
 
 fn append_cell_text(output: &mut String, cell: &CellValue) {
