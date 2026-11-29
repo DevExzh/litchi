@@ -186,6 +186,35 @@ fn a_legacy_text_renderer_applies_line_bounds() {
     assert_eq!(file.view_with(Mode::Text, &page).unwrap(), "World\n");
 }
 
+#[cfg(feature = "rtf")]
+#[test]
+fn a_sink_error_on_the_last_selected_line_is_not_swallowed() {
+    struct Rejecting {
+        output: String,
+    }
+
+    impl std::fmt::Write for Rejecting {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            if text.contains("World") {
+                return Err(std::fmt::Error);
+            }
+            self.output.push_str(text);
+            Ok(())
+        }
+    }
+
+    let file = litchi_ops::open_bytes(br"{\rtf1 Hello\par World}".to_vec()).unwrap();
+    let page = Options::builder().start(1).end(2).build().unwrap();
+    let mut sink = Rejecting {
+        output: String::new(),
+    };
+    let error = file
+        .view_to_with(Mode::Text, &page, &mut sink)
+        .expect_err("the final selected line must report a sink error");
+    assert_eq!(error.code(), Code::IoError);
+    assert!(sink.output.contains("Hello"), "{}", sink.output);
+}
+
 #[test]
 fn the_issues_view_renders_the_validation_report() {
     use litchi_ops::capabilities::Capabilities;

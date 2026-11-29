@@ -19,11 +19,11 @@ use litchi_core::sheet::{WorkbookTrait, Worksheet};
 /// document is never collected before the selected window is written.
 struct LineWindow<'a, W: fmt::Write + ?Sized> {
     output: &'a mut W,
-    pending: String,
     next_line: u32,
     first: u32,
     last: Option<u32>,
     stopped: bool,
+    sink_failed: bool,
 }
 
 impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
@@ -37,37 +37,58 @@ impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
         };
         Self {
             output,
-            pending: String::new(),
             next_line: 1,
             first,
             last,
             stopped: false,
+            sink_failed: false,
         }
     }
 
-    fn emit(&mut self, line: &str, newline: bool) -> fmt::Result {
-        let selected =
-            self.next_line >= self.first && self.last.is_none_or(|last| self.next_line <= last);
-        if selected {
-            self.output.write_str(line)?;
+    fn selected(&self) -> bool {
+        self.next_line >= self.first && self.last.is_none_or(|last| self.next_line <= last)
+    }
+
+    fn write_output(&mut self, text: &str) -> fmt::Result {
+        self.output.write_str(text).map_err(|error| {
+            self.sink_failed = true;
+            error
+        })
+    }
+
+    fn emit_line(&mut self, line: &str, newline: bool) -> fmt::Result {
+        if self.selected() {
+            if !line.is_empty() {
+                self.write_output(line)?;
+            }
             if newline {
-                self.output.write_char('\n')?;
+                self.write_output("\n")?;
             }
         }
-        self.next_line = self.next_line.saturating_add(1);
+        if newline {
+            self.next_line = self.next_line.saturating_add(1);
+            if self.last.is_some_and(|last| self.next_line > last) {
+                self.stopped = true;
+                return Err(fmt::Error);
+            }
+        }
         Ok(())
     }
 
-    fn finish(mut self) -> fmt::Result {
-        if !self.pending.is_empty() {
-            let line = std::mem::take(&mut self.pending);
-            self.emit(&line, false)?;
+    fn finish(&mut self) -> fmt::Result {
+        if self.sink_failed {
+            Err(fmt::Error)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 
     fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    fn sink_failed(&self) -> bool {
+        self.sink_failed
     }
 }
 
@@ -79,17 +100,16 @@ impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
         let mut start = 0;
         for (offset, byte) in text.bytes().enumerate() {
             if byte == b'\n' {
-                if self.last.is_some_and(|last| self.next_line > last) {
-                    self.stopped = true;
-                    return Err(fmt::Error);
+                if self.selected() {
+                    self.write_output(&text[start..offset])?;
                 }
-                self.pending.push_str(&text[start..offset]);
-                let line = std::mem::take(&mut self.pending);
-                self.emit(&line, true)?;
+                self.emit_line("", true)?;
                 start = offset + 1;
             }
         }
-        self.pending.push_str(&text[start..]);
+        if self.selected() {
+            self.write_output(&text[start..])?;
+        }
         Ok(())
     }
 }
@@ -559,9 +579,10 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view`]; `invalid_argument` for columns or a range on a
-    /// document or presentation, and `unsupported_capability` for bounded
-    /// options on a format whose renderer takes none (DOC, RTF, the ODT
-    /// family, the ODF object formats and iWork).
+    /// document or presentation, and `unsupported_capability` for a bound
+    /// that a format's renderer cannot apply. Legacy document and object
+    /// renderers apply line bounds through the streaming sink; workbook
+    /// renderers apply cell selections natively.
     pub fn view_with(&self, mode: Mode, options: &Options) -> Result<String> {
         let mut output = String::new();
         self.view_to_with(mode, options, &mut output)?;
@@ -582,6 +603,17 @@ impl File {
     /// As [`Self::view_with`].
     pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
         self.check_view_options(mode, options)?;
+        #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+        if matches!(self, Self::Numbers(_))
+            && (options.columns().is_some() || options.range().is_some())
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "Numbers structured views do not support worksheet column or range selection",
+            )
+            .with_format(FileFormat::Numbers)
+            .with_suggestion("use `view_with` for a bounded textual view"));
+        }
         if self.needs_generic_line_window(mode, options) {
             return Err(Error::new(
                 Code::UnsupportedCapability,
@@ -679,16 +711,24 @@ impl File {
         if self.needs_generic_line_window(mode, options) {
             let mut window = LineWindow::new(output, options);
             let result = self.view_to_with_inner(mode, options, &mut window);
+            if window.sink_failed() {
+                let error = Error::new(Code::IoError, "the view output sink refused to write");
+                return Err(match self.format() {
+                    Some(format) => error.with_format(format),
+                    None => error,
+                });
+            }
             if window.stopped() {
-                return Ok(());
+                match result {
+                    Ok(()) => return Ok(()),
+                    Err(error) if is_window_stop(&error) => return Ok(()),
+                    Err(error) => return Err(error),
+                }
             }
             result?;
-            window.finish().map_err(|_| {
-                Error::new(
-                    Code::IoError,
-                    "the view output sink refused to write",
-                )
-            })?;
+            window
+                .finish()
+                .map_err(|_| Error::new(Code::IoError, "the view output sink refused to write"))?;
             return Ok(());
         }
         self.view_to_with_inner(mode, options, output)
@@ -821,6 +861,10 @@ impl File {
     }
 }
 
+fn is_window_stop(error: &Error) -> bool {
+    error.code() == Code::IoError && error.message().contains("sink")
+}
+
 #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
 fn write_cell_value<W: fmt::Write + ?Sized>(
     output: &mut W,
@@ -851,10 +895,7 @@ fn write_cell_value<W: fmt::Write + ?Sized>(
 
 #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
 fn view_sink_error(format: Option<FileFormat>) -> Error {
-    let error = Error::new(
-        Code::IoError,
-        "the view output sink refused to write",
-    );
+    let error = Error::new(Code::IoError, "the view output sink refused to write");
     match format {
         Some(format) => error.with_format(format),
         None => error,
@@ -1239,14 +1280,84 @@ mod line_window_tests {
     use std::fmt::Write as _;
 
     #[test]
-    fn selects_requested_lines_and_flushes_a_final_partial_line() {
+    fn selects_split_lines_and_keeps_a_final_partial_line() {
         let options = Options::builder().start(2).max_lines(3).build().unwrap();
         let mut output = String::new();
         {
             let mut window = LineWindow::new(&mut output, &options);
-            write!(window, "one\ntwo\nthree\nfour").unwrap();
+            window.write_str("one\nt").unwrap();
+            window.write_str("wo\nthree\nf").unwrap();
+            window.write_str("our").unwrap();
             window.finish().unwrap();
         }
         assert_eq!(output, "two\nthree\nfour");
+    }
+
+    #[test]
+    fn discards_an_unselected_large_line_without_buffering_it() {
+        #[derive(Default)]
+        struct Recording {
+            output: String,
+            largest_write: usize,
+        }
+
+        impl std::fmt::Write for Recording {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.largest_write = self.largest_write.max(text.len());
+                self.output.push_str(text);
+                Ok(())
+            }
+        }
+
+        let options = Options::builder().start(2).end(2).build().unwrap();
+        let skipped = "x".repeat(1024 * 1024);
+        let input = format!("{skipped}\nselected\nignored\n");
+        let mut sink = Recording::default();
+        {
+            let mut window = LineWindow::new(&mut sink, &options);
+            window.write_str(&input).unwrap_err();
+            assert!(window.stopped());
+            assert!(!window.sink_failed());
+        }
+        assert_eq!(sink.output, "selected\n");
+        assert!(sink.largest_write < 32, "{}", sink.largest_write);
+    }
+
+    #[test]
+    fn a_failing_sink_is_not_mistaken_for_the_window_stop() {
+        struct Rejecting {
+            output: String,
+        }
+
+        impl std::fmt::Write for Rejecting {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                if text.contains("last") {
+                    return Err(std::fmt::Error);
+                }
+                self.output.push_str(text);
+                Ok(())
+            }
+        }
+
+        let options = Options::builder().start(1).end(2).build().unwrap();
+        let mut sink = Rejecting {
+            output: String::new(),
+        };
+        let mut window = LineWindow::new(&mut sink, &options);
+        window.write_str("first\n").unwrap();
+        assert!(window.write_str("last\n").is_err());
+        assert!(!window.stopped());
+        assert!(window.sink_failed());
+    }
+
+    #[test]
+    fn an_intentional_stop_is_distinct_from_a_sink_failure() {
+        let options = Options::builder().start(1).end(1).build().unwrap();
+        let mut output = String::new();
+        let mut window = LineWindow::new(&mut output, &options);
+        assert!(window.write_str("last\n").is_err());
+        assert!(window.stopped());
+        assert!(!window.sink_failed());
+        assert_eq!(output, "last\n");
     }
 }
