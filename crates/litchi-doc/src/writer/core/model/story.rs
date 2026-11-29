@@ -18,6 +18,8 @@ pub(in crate::writer::core) const HEADER_SLOT_ODD: usize = 7;
 pub(in crate::writer::core) const HEADER_SLOT_EVEN: usize = 6;
 /// `PlcfHdd` slot of the first page header.
 pub(in crate::writer::core) const HEADER_SLOT_FIRST: usize = 10;
+/// Number of global separator stories before the first section's stories.
+pub(in crate::writer::core) const HEADER_SLOT_BASE: usize = 6;
 
 /// Which header a floating text box or picture is anchored in.
 ///
@@ -48,15 +50,15 @@ pub enum SectionHeaderFooterKind {
 }
 
 impl SectionHeaderFooterKind {
-    /// The header-story slot used by this section-specific story.
-    pub(in crate::writer::core) const fn slot(self) -> usize {
+    /// The section-relative header-story slot used by this story.
+    pub(in crate::writer::core) const fn relative_slot(self) -> usize {
         match self {
-            Self::EvenHeader => HEADER_SLOT_EVEN,
-            Self::OddHeader => HEADER_SLOT_ODD,
-            Self::FirstHeader => HEADER_SLOT_FIRST,
-            Self::EvenFooter => HEADER_SLOT_EVEN + 2,
-            Self::OddFooter => HEADER_SLOT_ODD + 2,
-            Self::FirstFooter => HEADER_SLOT_FIRST + 1,
+            Self::EvenHeader => 0,
+            Self::OddHeader => 1,
+            Self::EvenFooter => 2,
+            Self::OddFooter => 3,
+            Self::FirstHeader => 4,
+            Self::FirstFooter => 5,
         }
     }
 }
@@ -184,6 +186,10 @@ pub struct HeaderFooterParagraph {
 
 /// A typed block in a DOC header or footer story.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "header stories are authored once and moved into the writer"
+)]
 pub enum HeaderFooterBlock {
     /// A paragraph in document order.
     Paragraph(HeaderFooterParagraph),
@@ -216,6 +222,10 @@ pub struct HeaderFooterTableCell {
 
 /// Materialized header/footer content used by the DOC serializer.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "header stories are serialized once and retained only during build"
+)]
 pub(in crate::writer::core) enum HeaderFooterBlockData {
     Paragraph(WritableParagraph),
     Table(WritableTable),

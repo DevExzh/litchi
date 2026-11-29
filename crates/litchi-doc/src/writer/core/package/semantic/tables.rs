@@ -87,6 +87,10 @@ impl Builder {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "header table serialization threads bounded output and story indexes"
+    )]
     pub(in crate::writer::core::package) fn append_table_to_header_story(
         &self,
         table: &crate::writer::core::model::WritableTable,
@@ -120,6 +124,10 @@ impl Builder {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "table serialization threads bounded output and story indexes"
+    )]
     fn append_table_with_source(
         &self,
         table: &crate::writer::core::model::WritableTable,

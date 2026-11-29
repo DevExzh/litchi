@@ -1,14 +1,14 @@
 use super::{
     AssociatedStringSlot, BookmarkEntry, Builder, CharacterFormatting, CommentEntry,
     DocumentAssociatedStrings, EncryptionProfile, FloatingAnchorKind, FootnoteEntry,
-    FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterBlock, HeaderFooterBlockData,
-    HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell, HeaderKind,
-    ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable, NumberingWriter,
-    ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable,
-    SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange,
-    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriteError, WriterEncryption,
-    WriterPicture, WriterShape, Zeroizing, validate_header_footer_blocks, validate_writer_password,
-    writable_paragraph_from_runs,
+    FormattingRevision, GlossaryMetadata, HEADER_SLOT_BASE, HeaderAnchor, HeaderFooterBlock,
+    HeaderFooterBlockData, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
+    HeaderKind, ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable,
+    NumberingWriter, ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables,
+    SavedByTable, SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry,
+    SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph, WritableTable,
+    WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
+    validate_header_footer_blocks, validate_writer_password, writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -704,8 +704,8 @@ impl Builder {
             ),
         ));
         let slot = section
-            .checked_mul(12)
-            .and_then(|base| base.checked_add(kind.slot()))
+            .checked_mul(6)
+            .and_then(|base| base.checked_add(HEADER_SLOT_BASE + kind.relative_slot()))
             .ok_or_else(|| {
                 WriteError::InvalidData("DOC header picture section slot overflows".to_string())
             })?;
@@ -1012,8 +1012,8 @@ impl Builder {
         blocks: Vec<HeaderFooterBlock>,
     ) -> Result<(), WriteError> {
         let slot = section
-            .checked_mul(12)
-            .and_then(|base| base.checked_add(kind.slot()))
+            .checked_mul(6)
+            .and_then(|base| base.checked_add(HEADER_SLOT_BASE + kind.relative_slot()))
             .ok_or_else(|| {
                 WriteError::InvalidData("DOC header/footer section slot overflows".to_string())
             })?;

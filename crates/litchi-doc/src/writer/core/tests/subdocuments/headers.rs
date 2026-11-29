@@ -157,6 +157,63 @@ fn header_table_mixed_picture_items_keep_inline_and_floating_wires() {
     );
 }
 
+#[test]
+fn section_header_slots_preserve_inheritance_and_explicit_reset() {
+    let mut writer = Builder::new();
+    writer.add_paragraph("one").unwrap();
+    writer.add_section_break_at_cp(4).unwrap();
+    writer.add_paragraph("two").unwrap();
+    writer.add_section_break_at_cp(8).unwrap();
+    writer.add_paragraph("three").unwrap();
+    writer
+        .set_section_header_footer_blocks(
+            0,
+            SectionHeaderFooterKind::OddHeader,
+            vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                "first",
+            ))],
+        )
+        .unwrap();
+    writer
+        .set_section_header_footer_blocks(
+            2,
+            SectionHeaderFooterKind::OddHeader,
+            vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                "third",
+            ))],
+        )
+        .unwrap();
+    let package = writer.build().unwrap();
+    let bytes = package.to_bytes().unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let document = package.document();
+    let kind = crate::parts::headers::HeaderFooterType::OddPageHeader;
+    let slots = document.header_footer_slots();
+    let odd: Vec<_> = slots.iter().filter(|slot| slot.kind() == kind).collect();
+    assert_eq!(odd.len(), 3);
+    assert_eq!(odd[0].source_section().unwrap().get(), 0);
+    assert_eq!(odd[1].source_section().unwrap().get(), 0);
+    assert_eq!(odd[2].source_section().unwrap().get(), 2);
+    assert_eq!(
+        document
+            .section_header_footer(litchi_core::Position::new(1), kind)
+            .unwrap()
+            .unwrap()
+            .text()
+            .trim_end_matches('\r'),
+        "first"
+    );
+    assert_eq!(
+        document
+            .section_header_footer(litchi_core::Position::new(2), kind)
+            .unwrap()
+            .unwrap()
+            .text()
+            .trim_end_matches('\r'),
+        "third"
+    );
+}
+
 #[cfg(test)]
 mod header_kind_tests {
     pub(super) use super::super::super::support::*;

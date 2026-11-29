@@ -45,57 +45,55 @@ impl Builder {
         }
         let story_text_start = text_stream.text_len();
 
-        // Build index->paragraph mapping for 12 slots per MS-DOC PlcfHdd / Apache POI:
-        //   Slots 0-5:  footnote/endnote separator/continuation stories
-        //   Slot 6:     even page header (section 0)
-        //   Slot 7:     odd page header (section 0) — "default" when no facing pages
-        //   Slot 8:     even page footer (section 0)
-        //   Slot 9:     odd page footer (section 0) — "default" when no facing pages
-        //   Slot 10:    first page header (section 0)
-        //   Slot 11:    first page footer (section 0)
-        // PlcfHdd has 14 CPs (12 slot starts + story end + ignored final CP).
-        // Verified against LibreOffice DOC writer output.
-        let section_count = self.section_header_footers.len().max(1);
-        let mut idx_blocks: Vec<Option<&[HeaderFooterBlockData]>> = vec![None; section_count * 12];
+        // Build index->block mapping for the six global separator stories
+        // followed by six stories for every main-document section. PlcfHdd
+        // has two terminal CPs after those story starts.
+        let section_count = self
+            .section_header_footers
+            .len()
+            .max(self.section_breaks.len().saturating_add(1))
+            .max(1);
+        let mut idx_blocks: Vec<Option<&[HeaderFooterBlockData]>> =
+            vec![None; 6 + section_count * 6];
         for section in 0..section_count {
-            let base = section * 12;
+            let base = 6 + section * 6;
             let selected = self.section_header_footers.get(section);
-            idx_blocks[base + 6] = selected
+            idx_blocks[base] = selected
                 .and_then(|value| value.even_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_even.as_deref())
                         .flatten()
                 });
-            idx_blocks[base + 7] = selected
+            idx_blocks[base + 1] = selected
                 .and_then(|value| value.odd_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_odd.as_deref())
                         .flatten()
                 });
-            idx_blocks[base + 10] = selected
+            idx_blocks[base + 4] = selected
                 .and_then(|value| value.first_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_first.as_deref())
                         .flatten()
                 });
-            idx_blocks[base + 8] = selected
+            idx_blocks[base + 2] = selected
                 .and_then(|value| value.even_footer.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.footer_even.as_deref())
                         .flatten()
                 });
-            idx_blocks[base + 9] = selected
+            idx_blocks[base + 3] = selected
                 .and_then(|value| value.odd_footer.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.footer_odd.as_deref())
                         .flatten()
                 });
-            idx_blocks[base + 11] = selected
+            idx_blocks[base + 5] = selected
                 .and_then(|value| value.first_footer.as_deref())
                 .or_else(|| {
                     (section == 0)

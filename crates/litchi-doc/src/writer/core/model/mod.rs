@@ -48,6 +48,7 @@ pub use story::{
 pub(crate) use codec::pack_dttm;
 pub(super) use codec::{TextStream, contains_field_character, utf16_code_unit_len, utf16_units};
 pub(super) use state::WriterEncryption;
+pub(super) use story::HEADER_SLOT_BASE;
 pub(super) use story::{
     BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderFooterBlockData,
     HeaderStoryData, MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter,
