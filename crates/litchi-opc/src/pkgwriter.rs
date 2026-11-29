@@ -1280,7 +1280,7 @@ impl PackageWriter {
     /// the sink has already accepted bytes, the error is wrapped in
     /// [`crate::OpcError::IncompleteOutput`] with the accepted byte count.
     pub fn write_to<W: Write>(writer: W, package: &OpcPackage) -> Result<()> {
-        Self::write_to_with_xml_limits(writer, package, xml_minifier::audit::Limits::default())
+        Self::write_to_with_xml_limits(writer, package, package.xml_audit_limits())
     }
 
     /// Write an OPC package while applying a caller-selected XML audit profile.
@@ -1354,7 +1354,7 @@ impl PackageWriter {
     /// Returns an error if the package cannot be serialized (for example an
     /// invalid content type or partname) or if the in-memory zip writer fails.
     pub fn to_bytes(package: &OpcPackage) -> Result<Vec<u8>> {
-        Self::to_bytes_with_xml_limits(package, xml_minifier::audit::Limits::default())
+        Self::to_bytes_with_xml_limits(package, package.xml_audit_limits())
     }
 
     /// Serialize an OPC package while applying a caller-selected XML audit

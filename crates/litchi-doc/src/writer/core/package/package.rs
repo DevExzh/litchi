@@ -1,7 +1,7 @@
 //! Final DOC stream assembly and OLE2 package writing.
 
 use crate::encryption::encrypt_document_streams_for_write;
-use crate::sprm_operations::SPRM_C_PIC_LOCATION;
+use crate::sprm_operations::{SPRM_C_PIC_LOCATION, SPRM_P_HUGE_PAPX};
 use crate::writer::fib::FibBuilder;
 use crate::writer::font_table::FontTableBuilder;
 use crate::writer::piece_table::{Piece, PieceTableBuilder};
@@ -1009,6 +1009,30 @@ impl Builder {
         let papx_first_page = (papx_start / 512) as u32;
         let mut papx_builder = crate::writer::fkp::PapxFkpBuilder::new();
         for (fc_s, fc_e, grpprl) in papx_entries {
+            let grpprl = if grpprl.len() > crate::writer::fkp::MAX_DIRECT_PAPX_GRPPRL {
+                let data_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                    WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
+                })?;
+                if grpprl.len() > crate::writer::fkp::MAX_PRC_DATA_GRPPRL {
+                    return Err(WriteError::PrcDataLimit {
+                        actual: grpprl.len(),
+                        maximum: crate::writer::fkp::MAX_PRC_DATA_GRPPRL,
+                    });
+                }
+                let data_length = u16::try_from(grpprl.len()).map_err(|_| {
+                    WriteError::InvalidData(
+                        "DOC huge paragraph properties exceed the 16-bit PrcData limit".to_string(),
+                    )
+                })?;
+                data_stream.extend_from_slice(&data_length.to_le_bytes());
+                data_stream.extend_from_slice(&grpprl);
+                let mut indirect = Vec::with_capacity(6);
+                indirect.extend_from_slice(&SPRM_P_HUGE_PAPX.to_le_bytes());
+                indirect.extend_from_slice(&data_offset.to_le_bytes());
+                indirect
+            } else {
+                grpprl
+            };
             papx_builder.add_entry(fc_s, fc_e, grpprl);
         }
         let papx_pages = papx_builder.generate_pages()?;
