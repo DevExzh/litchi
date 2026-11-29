@@ -7,10 +7,11 @@ use calamine::{Reader, Xlsx, open_workbook_from_rs};
 use criterion::{Criterion, criterion_group, criterion_main};
 
 const INPUT: &[u8] = include_bytes!("../../../test-data/ooxml/xlsx/autofilter.xlsx");
+const FIRST_SHEET_CELLS: &str = "/sheet[1]/cell";
 
 fn litchi_cells() -> Vec<String> {
     let file = litchi::open_bytes(INPUT).expect("XLSX opens");
-    file.query("cell")
+    file.query(FIRST_SHEET_CELLS)
         .expect("XLSX cell query")
         .map(|node| {
             node.expect("XLSX cell")
@@ -38,6 +39,8 @@ fn calamine_cells() -> Vec<String> {
 }
 
 fn matched_xlsx(c: &mut Criterion) {
+    // Validate the same first worksheet through both readers before timing.
+    // The comparison must not silently include different sheet counts.
     let expected = litchi_cells();
     assert_eq!(
         expected,
