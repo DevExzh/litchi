@@ -218,6 +218,32 @@ fn written_documents_read_back_unchanged() {
 }
 
 #[test]
+fn compose_options_keep_default_and_allow_lower_budgets() {
+    let document = Document::default();
+    assert!(write(&document).is_ok());
+    let options = Options::new().max_xml_attributes(0).unwrap();
+    assert!(matches!(
+        write_with_options(&document, options),
+        Err(crate::Error::ComposeLimit { maximum: 0, .. })
+    ));
+}
+
+#[test]
+fn compose_options_reject_an_immutable_ceiling_overrun() {
+    let error = Options::new()
+        .max_xml_attributes(xml_minifier::audit::Limits::ATTRIBUTE_CEILING + 1)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        crate::Error::ComposeOptionLimit {
+            actual,
+            maximum
+        } if actual == xml_minifier::audit::Limits::ATTRIBUTE_CEILING + 1
+            && maximum == xml_minifier::audit::Limits::ATTRIBUTE_CEILING
+    ));
+}
+
+#[test]
 fn oversized_parts_are_refused_before_reopening() {
     let mut document = Document::default();
     let inline = Inline::Text {

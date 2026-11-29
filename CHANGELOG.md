@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Typed DOCX compose options through `litchi_docx::compose::Options` and
+  `write_with_options`, including caller-selected XML attribute budgets.
 - Rust `File::convert_to` and `File::export`, Python `File.convert_to` and
   `File.export`, and `litchi convert` support DOC ↔ DOCX, all six pairwise
   XLS/XLSX/XLSB directions, and PPT ↔ PPTX under `conversion`, with typed
