@@ -1013,6 +1013,12 @@ impl Builder {
                 let data_offset = u32::try_from(data_stream.len()).map_err(|_| {
                     WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
                 })?;
+                if grpprl.len() > crate::writer::fkp::MAX_PRC_DATA_GRPPRL {
+                    return Err(WriteError::InvalidData(format!(
+                        "DOC huge paragraph properties exceed the {}-byte PrcData limit",
+                        crate::writer::fkp::MAX_PRC_DATA_GRPPRL
+                    )));
+                }
                 let data_length = u16::try_from(grpprl.len()).map_err(|_| {
                     WriteError::InvalidData(
                         "DOC huge paragraph properties exceed the 16-bit PrcData limit".to_string(),

@@ -275,6 +275,9 @@ const BX_SIZE: usize = 13;
 /// Largest direct PAPX grpprl that fits in an otherwise empty FKP page.
 pub const MAX_DIRECT_PAPX_GRPPRL: usize = 485;
 
+/// Maximum `PrcData.cbGrpprl` accepted by MS-DOC ([MS-DOC] 2.9.210).
+pub const MAX_PRC_DATA_GRPPRL: usize = 0x3FA2;
+
 impl PapxFkpBuilder {
     /// Create a new paragraph FKP builder
     #[must_use]
@@ -718,6 +721,40 @@ mod tests {
                 columns
             );
         }
+    }
+
+    #[test]
+    fn fresh_writer_bounds_huge_papx_prcdata() {
+        let write = |count: usize| {
+            let mut writer = crate::builder::Builder::new();
+            let tabs = (0..count)
+                .map(|index| crate::parts::pap::TabStop {
+                    position: i32::try_from(index).unwrap() * 3,
+                    alignment: crate::parts::pap::TabAlignment::Left,
+                    leader: crate::parts::pap::TabLeader::None,
+                })
+                .collect();
+            writer
+                .add_formatted_paragraph(
+                    "tabs",
+                    crate::writer::ParagraphFormatting {
+                        tab_stops_to_add: tabs,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let package = writer.build()?;
+            let mut output = std::io::Cursor::new(Vec::new());
+            package
+                .write_to(&mut output)
+                .map_err(crate::writer::WriteError::Package)?;
+            Ok::<Vec<u8>, crate::writer::WriteError>(output.into_inner())
+        };
+        let legal = write(5_000).unwrap();
+        let mut package = crate::raw::Reader::from_reader(std::io::Cursor::new(legal)).unwrap();
+        package.document().unwrap().text().unwrap();
+        let error = write(5_500).unwrap_err();
+        assert!(error.to_string().contains("PrcData limit"), "{error}");
     }
 
     #[test]
