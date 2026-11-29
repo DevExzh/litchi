@@ -38,7 +38,8 @@ fn main() -> litchi::Result<()> {
 ```
 
 Packaged OpenDocument files also expose their members through the raw read
-layer: `parts()` and `raw("/content")` (see [Raw package parts](raw-parts.md)).
+layer: `parts()` and the explicit wire helper `raw_wire("/content")` (see
+[Raw package parts](raw-parts.md)).
 
 The `litchi::odt`, `litchi::ods` and `litchi::odp` modules are the format
 crates for text, spreadsheet and presentation documents.

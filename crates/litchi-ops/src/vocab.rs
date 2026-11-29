@@ -68,7 +68,7 @@ macro_rules! element_kinds {
         /// An element type of the unified document model: the `type` of a
         /// node and the kind `add` creates.
         ///
-        /// Its wire spelling ([`ElementKind::as_str`], [`Display`](fmt::Display),
+        /// Its wire spelling ([`ElementKind::as_str`], [`std::fmt::Display`],
         /// serde) is the OfficeCLI `type` string. [`str::parse`] reads it ASCII
         /// case-insensitively.
         ///
@@ -195,7 +195,7 @@ pub mod tokens {
 }
 
 /// One typed key per property name. Dotted names nest as modules:
-/// `font.latin` is [`keys::font::LATIN`](font::LATIN).
+/// `font.latin` is [`keys::font::LATIN`].
 pub mod keys {
     include!("vocab/keys.rs");
 }

@@ -16,6 +16,8 @@ paths instead.
   transactions and patches, batches, template merge and refresh.
 - [Saving and creating files](saving.md): atomic saves, in-memory output and
   new files.
+- [Converting within Office families](converting.md): typed conversion,
+  fidelity reports and atomic export.
 - [Raw package parts](raw-parts.md): reading and editing package parts
   directly.
 

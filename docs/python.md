@@ -316,10 +316,20 @@ with open("presentation.pptx", "rb") as f:
   bytes and return a typed `Converted` record with a `ConversionReport`
 - **`File.export(path, ...)`**: Convert and atomically publish to the target
   extension. Use `OnLoss.Fail` to refuse degraded or dropped content
-- **`ConversionReport`**: Fidelity flags, findings, and a typed
-  `Category`-to-count mapping. Each finding has typed `LocationKind` and
-  `ReasonKind` records; range-limit, producer-value, and image-conversion
-  payloads remain accessible as fields.
+- **`OnLoss`**: `OnLoss.Degrade` records representability findings and
+  continues; `OnLoss.Fail` refuses the first degraded or dropped construct.
+- **`Converted`**: `output` (`bytes`), `target` (`FileFormat`) and `report`
+  (`ConversionReport`).
+- **`Exported`**: `path` (`str`), `target` (`FileFormat`) and `report`
+  (`ConversionReport`).
+- **`ConversionReport`**: `lossless`, `has_dropped`, `omitted_findings`,
+  `findings` and `converted` (a typed `Category`-to-count mapping).
+- **`ConversionFinding`**: `category`, `severity`, `location`, `reason` and
+  `detail`. `ConversionLocation` exposes `kind`, optional story/index/sheet,
+  table/row/column and range coordinates, shape-container metadata, slide and
+  detail fields.
+- **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
+  `maximum`, producer `field`, source/target image kinds and detail.
 - Conversion limits include `max_input_bytes`, `max_output_bytes`,
   `max_findings`, and `max_xml_attributes`; the output limit bounds retained
   serialized bytes while decoded and intermediate model memory remains bounded

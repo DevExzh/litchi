@@ -818,7 +818,7 @@ pub mod keynote {
     ///
     /// The namespace holds types only; it has no reader of its own. Open a
     /// Keynote file with [`crate::open`] (a `File::Keynote`), or with
-    /// [`crate::keynote::Presentation::open`] for format-specific work.
+    /// [`crate::keynote::semantic::Presentation::open`] for format-specific work.
     pub mod semantic {
         pub use litchi_keynote::presentation;
         pub use litchi_keynote::show::{Mode, Settings, Show, Size};

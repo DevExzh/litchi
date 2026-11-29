@@ -4,13 +4,13 @@ Every assertion here is a stable fact of a real fixture under test-data/
 (counts, exact short strings, sheet names, run formatting). They must stay
 green: the Python read API stays source-compatible while the
 bindings move onto ``litchi::File``. ``ReprSnapshotTests`` is the one snapshot
-class: its strings may change, but only deliberately and on the record.
+class: its strings may change, but only deliberately.
 
 Formats the bindings accept:
   Document     docx, doc, rtf, odt, pages
   Presentation pptx, ppt, odp, key
   Workbook     xlsx, xlsb, xls, ods, numbers
-``.ppt`` and ``.xls`` are accepted (bug B1, see test_known_drift.py).
+``.ppt`` and ``.xls`` are accepted because their format features are enabled.
 Opening from bytes is not offered by the bindings; only detection takes bytes
 (test_formats_and_values.py).
 """
@@ -74,15 +74,15 @@ class DocxReadTests(unittest.TestCase):
             )
 
     def test_text_holds_every_paragraph_in_order(self) -> None:
-        # The separator between paragraphs is pinned by bug B3 (test_known_drift)
-        # and test_text_is_one_line_per_paragraph.
+        # The separator between paragraphs is part of the public read behavior
+        # covered by test_text_is_one_line_per_paragraph.
         for relative in (self.HYPERLINK, self.TABLES):
             document = L.Document.open(fixture(relative))
             assert_in_order(self, document.text(), paragraph_texts(document))
 
     def test_text_is_one_line_per_paragraph(self) -> None:
-        # Bug B3: File::text() joins the paragraph texts with "\n", empty
-        # and table-cell paragraphs included.
+        # File::text() joins the paragraph texts with "\n", including empty
+        # and table-cell paragraphs.
         self.assertEqual(
             L.Document.open(fixture(self.HYPERLINK)).text(),
             "Following is a hyperlink.\nEricWhite.com",
@@ -359,7 +359,7 @@ class PptxReadTests(unittest.TestCase):
 
 
 class PptReadTests(unittest.TestCase):
-    """Legacy PowerPoint, accepted since the ``ppt`` feature is enabled (B1)."""
+    """Legacy PowerPoint, accepted because the ``ppt`` feature is enabled."""
 
     SHAPES = "ole/ppt/text_shapes.ppt"
     SAMPLE = "ole/ppt/SampleShow.ppt"
@@ -515,7 +515,7 @@ class XlsbReadTests(unittest.TestCase):
 
 
 class XlsReadTests(unittest.TestCase):
-    """Legacy Excel, accepted since the ``xls`` feature is enabled (B1)."""
+    """Legacy Excel, accepted because the ``xls`` feature is enabled."""
 
     SIMPLE = "ole/xls/Simple.xls"
     MULTI = "ole/xls/SimpleMultiCell.xls"
@@ -779,7 +779,7 @@ class HandleSemanticsTests(unittest.TestCase):
 class ReprSnapshotTests(unittest.TestCase):
     """``repr``/``str`` of handles (snapshot tier: may change only deliberately).
 
-    Previews are cut by character (bug B2, fixed); multibyte text is
+    Previews are cut by character; multibyte text is
     covered by test_multibyte_previews_are_cut_by_character.
     """
 
@@ -816,7 +816,7 @@ class ReprSnapshotTests(unittest.TestCase):
 
     def test_multibyte_previews_are_cut_by_character(self) -> None:
         # drawing.docx holds Russian text, where a cut at byte 50 or 30 used to
-        # fall inside a letter and panic (bug B2).
+        # fall inside a letter and panic.
         document = L.Document.open(fixture("ooxml/docx/drawing.docx"))
         paragraph = document.paragraphs()[3]
         run = document.paragraphs()[7].runs()[2]

@@ -80,11 +80,12 @@ fn main() -> litchi::Result<()> {
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,
-`presentation()` or `workbook()`. Every format has the view of its family:
-`document()` reads DOC, DOCX, RTF, ODT and Pages; `presentation()` reads PPT,
-PPTX, ODP and Keynote; `workbook()` reads XLS, XLSX, XLSB, ODS and Numbers. A
-view refuses a file of another family with the `unsupported_format` code, and
-`Error::detected` names the format it found.
+`presentation()` or `workbook()`. The document view reads DOC, DOCX, RTF, ODT
+and Pages; the presentation view reads PPT, PPTX, ODP and Keynote; the
+workbook view reads XLS, XLSX, XLSB, ODS and Numbers. Other OpenDocument
+objects use paths, queries and object views instead. A view refuses a file of
+another family with the `unsupported_format` code, and `Error::detected` names
+the format it found.
 
 ```rust
 fn main() -> litchi::Result<()> {
@@ -193,10 +194,10 @@ fn main() -> litchi::Result<()> {
 ```
 
 `view_with`, `view_json_with` and `view_to_with` take `view::Options` that
-bound a text or annotated view: a page of lines (`start`, `end`), a most
+bound a text or annotated view: a page of lines (`start`, `end`), at most
 number of lines (`max_lines`) and, for a workbook, some columns or one
-rectangle of one sheet. `Options::builder()` validates them. A bound a view
-cannot honour is refused instead of ignored: the outline and stats views take
+rectangle of one sheet. `Options::builder()` validates them. A bound that a
+view cannot honour is refused instead of ignored: the outline and stats views take
 none, a document refuses columns and ranges, and a range naming a missing
 sheet is `not_found`.
 

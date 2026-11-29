@@ -24,7 +24,7 @@ use crate::{Code, Error, Result};
 ///
 /// [`File::presentation`](crate::File::presentation) returns it. A
 /// source-backed PPTX reads only the slides it is asked for and reports a
-/// source changed after open as [`Code::IoError`](crate::Code::IoError).
+/// source changed after open as [`Code::IoError`].
 /// PPTX slide catalogs and slide sizes are format-specific; read them on the
 /// `Pptx` handle.
 ///
@@ -173,7 +173,7 @@ impl<'a> PresentationView<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`Code::IoError`](crate::Code::IoError) when a source-backed
+    /// Returns [`Code::IoError`] when a source-backed
     /// presentation changed after open, and the format's typed error when its
     /// slide list cannot be read.
     pub fn slide_count(&self) -> Result<usize> {
@@ -265,6 +265,10 @@ impl<'a> PresentationView<'a> {
             return pptx.write_text_to(output, options);
         }
         #[cfg(feature = "keynote")]
+        #[allow(
+            irrefutable_let_patterns,
+            reason = "the Keynote-only feature set has one presentation variant"
+        )]
         if let Inner::Keynote { package, .. } = self.0 {
             let mut writer = SequentialTextWriter::new(output, options);
             for slide in keynote_slides(package).map_err(|error| writer.document_error(error))? {

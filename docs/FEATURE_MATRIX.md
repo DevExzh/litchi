@@ -2,8 +2,6 @@
 
 ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-Every format below also reads and writes through the unified `litchi::File` API.
-
 | Crate | Format | Matrix |
 |-------|--------|--------|
 | `litchi-doc` | Word binary (`.doc`) | [Word binary](../crates/litchi-doc/docs/FEATURE_MATRIX.md) |

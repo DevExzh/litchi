@@ -24,8 +24,8 @@ bindings.
   `.odi`, `.odb`, `.odf`
 - **Apple iWork:** `.pages`, `.numbers`, `.key`
 
-Every format is read and written through the same API. The
-[feature matrices](docs/FEATURE_MATRIX.md) list what each format supports.
+Read and write coverage varies by format. See the
+[feature matrices](docs/FEATURE_MATRIX.md).
 
 ## Installation
 

@@ -12,7 +12,7 @@
 //! page geometry, half-points for font sizes, eighths of a point for border
 //! widths and EMUs for drawing extents.
 //!
-//! [`read`] and [`write`] never lose content silently: each construct they
+//! [`read()`] and [`write()`] never lose content silently: each construct they
 //! cannot carry is listed as a [`Notice`].
 //!
 //! ```

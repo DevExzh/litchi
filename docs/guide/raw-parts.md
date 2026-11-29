@@ -8,11 +8,13 @@ for OpenDocument `/content`, `/styles`, `/meta`, `/settings`, `/manifest`).
 | Method | Formats | Does |
 |---|---|---|
 | `parts()` | DOCX, XLSX, PPTX, XLSB, packaged OpenDocument | Lists the parts. |
-| `raw(part)` | DOCX, XLSX, PPTX, XLSB, packaged OpenDocument | Reads one part's bytes. |
-| `add_part(parent, part)` | DOCX, XLSX, PPTX, XLSB | Adds a part with its content type and relationship. |
+| `raw(selector)` | DOCX, XLSX, PPTX, XLSB, packaged OpenDocument | Reads one part's bytes through a typed `PartSelector`. |
+| `add_part(selector, part)` | DOCX, XLSX, PPTX, XLSB | Adds a part under a typed `PartSelector` with its content type and relationship. |
 | `raw_set(part, xpath, action, xml)` | DOCX, XLSX, PPTX, XLSB | Edits the XML of one part at every element an XPath matches. |
 | `validate()` | every format except iWork | Checks the package structure, read-only. |
 
+Rust callers use `PartSelector::parse` for a part name or alias. `raw_wire` is
+the explicit boundary for a caller that already has an external wire name.
 Raw reads see what a save would write, edits included. Raw writes return a
 new `File` like every other write. Every XML payload a write introduces must
 be well-formed, must not contain a DTD, and must stay within the package's

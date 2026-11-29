@@ -18,10 +18,12 @@ markup that an edit does not reach are carried over, not regenerated.
 | `swap(a, b)` | Swap two elements. |
 
 Properties are `(key, value)` pairs, most easily written with the `props!`
-macro. Keys use OfficeCLI's names (`"text"`, `"bold"`, `"font.size"`,
-`"value"`, `"formula"`, ...); `capabilities()` lists the properties each
-element accepts. A new element is a `NewNode`: an element type plus its
-properties.
+macro. Typed keys such as `litchi::keys::TEXT` and
+`litchi::keys::cell::VALUE` check the property domain at compile time;
+`capabilities()` lists the properties each element accepts. A new element is a
+`NewNode`: an element type plus its properties. Code that receives an
+OfficeCLI or other wire name uses `Key::wire`, `NewNode::wire` and
+`Props::from_wire` explicitly at that boundary.
 
 ```rust
 use litchi::{FileFormat, NewNode, Placement, props};

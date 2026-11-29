@@ -15,8 +15,9 @@ use std::io::Write;
 use litchi_core::sheet::{WorkbookTrait, Worksheet};
 
 /// A line window applied to renderers whose native view adapter predates the
-/// public bounded options API. It buffers only the current line, so a large
-/// document is never collected before the selected window is written.
+/// public bounded options API. It forwards selected chunks as they arrive and
+/// stops the renderer after the requested window, so a large document is not
+/// collected before the selected output is written.
 struct LineWindow<'a, W: fmt::Write + ?Sized> {
     output: &'a mut W,
     next_line: u32,
@@ -924,7 +925,8 @@ impl File {
         }
     }
 
-    /// Refuse bounded view options for a format whose renderer takes none.
+    /// Validate bounded view options and reject combinations the renderer
+    /// cannot honor.
     fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
         if mode == Mode::Issues {
             if options.columns().is_some() || options.range().is_some() {

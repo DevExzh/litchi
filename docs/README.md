@@ -18,6 +18,7 @@ The [guide](guide/README.md) is organized by task:
 - [Reading files](guide/reading.md)
 - [Editing and transactions](guide/editing.md)
 - [Saving and creating files](guide/saving.md)
+- [Converting within Office families](guide/converting.md)
 - [Raw package parts](guide/raw-parts.md)
 - [Spreadsheets](guide/spreadsheets.md)
 - [Presentations](guide/presentations.md)
