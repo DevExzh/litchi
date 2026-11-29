@@ -7,6 +7,30 @@ use std::io::{self, Write};
 #[cfg(any(feature = "doc", feature = "pages"))]
 struct RejectingSink;
 
+#[cfg(feature = "xls")]
+struct OneObjectSink {
+    writes: usize,
+}
+
+#[cfg(feature = "xls")]
+impl Write for OneObjectSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writes += 1;
+        if self.writes == 1 {
+            Ok(bytes.len())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "stop after the first XLS text object",
+            ))
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(any(feature = "doc", feature = "pages"))]
 impl Write for RejectingSink {
     fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
@@ -164,6 +188,26 @@ fn xls_text_sink_uses_native_cell_limits() {
     assert_eq!(
         String::from_utf8(output).expect("UTF-8 output").trim_end(),
         file.text().expect("plain text").trim_end()
+    );
+}
+
+#[cfg(feature = "xls")]
+#[test]
+fn eager_xls_text_sink_stops_after_first_object() {
+    let file = open_bytes(include_bytes!("../../../test-data/govdocs1/xls/216485.xls").to_vec())
+        .expect("open XLS");
+    let mut sink = OneObjectSink { writes: 0 };
+    let error = file
+        .text_to(
+            &mut sink,
+            litchi_core::TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000)
+                .with_max_cells(100_000),
+        )
+        .expect_err("the sink should stop eager XLS traversal");
+    assert!(matches!(error, litchi_core::TextOutputError::Sink { .. }));
+    assert!(
+        sink.writes >= 2,
+        "first object was not emitted before failure"
     );
 }
 
