@@ -266,10 +266,7 @@ pub(crate) fn write_limited<E>(
 ) -> Result<Vec<u8>> {
     let mut output = LimitedOutput::new(options.limits.max_output_bytes);
     match write(&mut output) {
-        Ok(()) => {
-            charge(LimitKind::OutputBytes, output.observed(), options)?;
-            Ok(output.into_bytes())
-        },
+        Ok(()) => Ok(output.into_bytes()),
         Err(_error) if output.observed() > options.limits.max_output_bytes => {
             Err(Error::LimitExceeded {
                 limit: LimitKind::OutputBytes,
@@ -412,6 +409,23 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[cfg(feature = "word")]
+    #[test]
+    fn shared_output_budget_is_charged_once_and_cumulatively() {
+        let source = litchi_doc::Package::new().unwrap().to_bytes().unwrap();
+        let baseline = convert(&source, FileFormat::Docx, &Options::new()).unwrap();
+        let output_len = u64::try_from(baseline.output.len()).unwrap();
+        let budget = litchi_core::Budget::root(
+            "conversion-test",
+            litchi_core::Limits::new(u64::MAX, u64::MAX, output_len, u64::MAX, u64::MAX, u64::MAX),
+        );
+        let options = Options::new().budget(budget.clone());
+        convert(&source, FileFormat::Docx, &options).unwrap();
+        assert_eq!(budget.used(Resource::OutputBytes), output_len);
+        let error = convert(&source, FileFormat::Docx, &options).unwrap_err();
+        assert!(matches!(error, Error::Budget(_)));
     }
 
     #[cfg(feature = "sheet")]
