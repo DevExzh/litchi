@@ -57,7 +57,21 @@ vertical centering, gridlines, headings, and fit-to-page width and height.
 counts. Worksheet headers, footers and manual page breaks remain outside this
 typed surface.
 
-DOC floating pictures now use the delayed OfficeArt BLIP placement expected by
-native readers; inline pictures continue to use their existing embedded path.
-Other drawing constructs remain subject to the conversion report and its
-selected loss policy.
+## Word stories and pictures
+
+DOC/DOCX conversion keeps each section's effective header and footer ownership,
+including stories inherited from an earlier section and stories explicitly set
+on a section. Header and footer tables retain merged cells, and pictures in
+those tables retain their story and cell placement. Inline and floating pictures
+are written through their native Word story paths. PNG and JPEG pictures are
+interoperable with common DOC consumers; WMF payloads and geometry may survive,
+but their external rendering remains consumer-dependent.
+
+## PowerPoint master pictures
+
+Legacy PPT output keeps ordered master-owned pictures in the shared native
+picture store instead of copying them into every slide. BMP/DIB, PNG and JPEG
+master pictures are validated and retain shared references; nested picture
+groups and animation targets remain attached to the emitted shapes. Unsupported
+presentation constructs continue to appear in the fidelity report and follow
+the selected loss policy.

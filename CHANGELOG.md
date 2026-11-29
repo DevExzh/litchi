@@ -134,8 +134,16 @@ The format is based on [Keep a Changelog], and this project adheres to
   BIFF requires a non-empty author, so it writes one neutral space and reports
   `CommentAuthorNormalized` instead of dropping the note. `ConversionOnLoss::Fail`
   refuses this degraded conversion.
-- Native DOC floating OfficeArt pictures use delayed BLIPs so supported DOC
-  readers can render them, while inline picture handling remains unchanged.
+- DOC/DOCX conversion preserves per-section header and footer ownership,
+  including inherited stories, header/footer tables and merged cells, and
+  inline or floating pictures in table cells. Native PNG/JPEG pictures remain
+  interoperable, and floating pictures use delayed OfficeArt BLIPs; WMF
+  payload and geometry preservation can still depend on the consuming renderer.
+- Legacy PPT output preserves ordered master-owned pictures in the shared
+  native picture store, including validated BMP/DIB, PNG and JPEG data. Nested
+  picture groups and emitted animation targets remain associated with their
+  shapes, without copying master pictures onto each slide; unsupported
+  constructs stay scoped to the conversion fidelity report.
 - DOC section page-setup edits preserve existing column geometry when the
   column count is unchanged. Real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).
