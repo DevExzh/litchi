@@ -157,6 +157,10 @@ impl Builder {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "table serialization threads bounded output streams and indexes"
+    )]
     fn append_table_cell(
         &self,
         cell: &TableCell,
@@ -250,6 +254,10 @@ impl Builder {
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "nested table serialization threads bounded output streams and indexes"
+    )]
     fn append_nested_table(
         &self,
         table: &crate::writer::core::model::WritableTable,
