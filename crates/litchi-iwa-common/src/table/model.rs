@@ -3,8 +3,7 @@
 //! This module is format-independent: coordinates, values, names, headers,
 //! and bounded views contain no native archive identifiers or producer state.
 
-use super::cell::value::Value;
-use crate::formula::FormulaCachedValue;
+use super::cell::value::{FormulaCachedValue, Value};
 use std::fmt;
 
 /// Compact grid coordinates used by the shared model API.
