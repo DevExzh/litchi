@@ -198,7 +198,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, crate::OpenOptions::default())
     }
 
@@ -209,7 +209,7 @@ impl Package {
     /// Returns [`crate::Error::UnsupportedOpenPolicy`] for cache or execution
     /// policies, which only positional-source owners honor, and an error if
     /// the input exceeds the source limits, cannot be read or is malformed.
-    pub fn open_with_options<P: AsRef<Path>>(path: P, options: crate::OpenOptions) -> Result<Self> {
+    pub fn open_with_options(path: impl AsRef<Path>, options: crate::OpenOptions) -> Result<Self> {
         options.check_owning()?;
         Self::from_opc_package_with_provenance_and_semantic_limits(
             OpcPackage::open(path, options.source_limits)?,
@@ -356,7 +356,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the output cannot be encoded or written.
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with_durability(path, litchi_core::Durability::Full)
     }
 
@@ -375,9 +375,9 @@ impl Package {
     /// Returns an error if the output cannot be encoded or written. Only
     /// `Durability::Full` can report that the destination was replaced but
     /// its directory could not be synchronized.
-    pub fn save_with_durability<P: AsRef<Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: litchi_core::Durability,
     ) -> Result<()> {
         #[cfg(feature = "encryption")]

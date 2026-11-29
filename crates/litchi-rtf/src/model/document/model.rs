@@ -887,7 +887,7 @@ impl<'a> Tree<'a> {
     /// # Errors
     /// Returns an error when the input is malformed beyond what the selected
     /// leniency repairs, or a configured limit is exceeded.
-    pub fn open<P: AsRef<Path>>(path: P, options: OpenOptions) -> crate::Result<Tree<'static>> {
+    pub fn open(path: impl AsRef<Path>, options: OpenOptions) -> crate::Result<Tree<'static>> {
         let bytes = read_file_with_limit(
             path.as_ref(),
             options.source_limits_value().max_input_bytes(),

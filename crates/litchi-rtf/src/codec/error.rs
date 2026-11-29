@@ -2,6 +2,8 @@
 
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
+use std::io;
+use std::sync::Arc;
 
 use super::limits::SourceLimitKind;
 
@@ -59,6 +61,10 @@ where
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Error {
+    /// An I/O failure encountered while authoring or publishing RTF.
+    Io(Arc<io::Error>),
+    /// A nested RTF error attributed to an authoring boundary.
+    Source(Box<Error>),
     /// Lexer error during tokenization
     LexerError(String),
     /// Parser error during document construction
@@ -118,6 +124,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Io(error) => write!(f, "RTF I/O error: {error}"),
+            Error::Source(error) => error.fmt(f),
             Error::LexerError(msg) => write!(f, "RTF Lexer Error: {msg}"),
             Error::ParserError(msg) => write!(f, "RTF Parser Error: {msg}"),
             Error::InvalidStructure(msg) => write!(f, "Invalid RTF structure: {msg}"),
@@ -164,7 +172,21 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(&**error),
+            Self::Source(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Io(Arc::new(error))
+    }
+}
 
 impl From<std::str::Utf8Error> for Error {
     fn from(err: std::str::Utf8Error) -> Self {

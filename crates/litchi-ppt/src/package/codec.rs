@@ -29,7 +29,7 @@ impl Reader<File> {
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, OpenOptions::default())
     }
 
@@ -42,7 +42,7 @@ impl Reader<File> {
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
-    pub fn open_with_options<P: AsRef<Path>>(path: P, options: OpenOptions<'_>) -> Result<Self> {
+    pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions<'_>) -> Result<Self> {
         let file = File::open(path)?;
         Reader::from_reader_with_options(file, options)
     }

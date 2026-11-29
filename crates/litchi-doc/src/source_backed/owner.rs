@@ -1029,7 +1029,7 @@ impl Package {
     /// # Errors
     ///
     /// As [`Self::write_to`], plus the atomic-rename errors.
-    pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> Result<PublishReport> {
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<PublishReport> {
         self.output_plan()?.save(path).map_err(Error::Overlay)
     }
 
@@ -1040,9 +1040,9 @@ impl Package {
     /// # Errors
     ///
     /// As [`Self::save`].
-    pub fn save_with_durability<P: AsRef<std::path::Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<std::path::Path>,
         durability: litchi_core::Durability,
     ) -> Result<PublishReport> {
         self.output_plan()?

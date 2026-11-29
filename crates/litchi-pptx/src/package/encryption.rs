@@ -23,7 +23,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
-    pub fn open_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
+    pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self> {
         Self::open_with_password_and_options(path, password, crate::OpenOptions::default())
     }
 
@@ -36,8 +36,8 @@ impl Package {
     ///
     /// Returns [`Error::UnsupportedOpenPolicy`] for cache or execution
     /// policies, and an error if the input cannot be read or is malformed.
-    pub fn open_with_password_and_options<P: AsRef<Path>>(
-        path: P,
+    pub fn open_with_password_and_options(
+        path: impl AsRef<Path>,
         password: &str,
         options: crate::OpenOptions,
     ) -> Result<Self> {
@@ -122,7 +122,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the output cannot be encoded or written.
-    pub fn save_plain<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save_plain(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_plain_with_durability(path, litchi_core::Durability::Full)
     }
 
@@ -133,9 +133,9 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the output cannot be encoded or written.
-    pub fn save_plain_with_durability<P: AsRef<Path>>(
+    pub fn save_plain_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: litchi_core::Durability,
     ) -> Result<()> {
         PackageWriter::write_with_durability(path, &self.opc, durability)?;
@@ -201,12 +201,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the output cannot be encoded or written.
-    pub fn save_encrypted<P: AsRef<Path>>(
-        &self,
-        path: P,
-        password: &str,
-        mode: Mode,
-    ) -> Result<()> {
+    pub fn save_encrypted(&self, path: impl AsRef<Path>, password: &str, mode: Mode) -> Result<()> {
         let bytes = self.encrypt_inner(password, mode)?;
         atomic_replace(path.as_ref(), &bytes)
     }
@@ -217,7 +212,7 @@ impl Package {
     ///
     /// Returns the encryption-policy error for a package without a retained
     /// mode, and an error if the output cannot be encoded or written.
-    pub fn save_reencrypted<P: AsRef<Path>>(&self, path: P, password: &str) -> Result<()> {
+    pub fn save_reencrypted(&self, path: impl AsRef<Path>, password: &str) -> Result<()> {
         let bytes = self.to_reencrypted(password)?;
         atomic_replace(path.as_ref(), &bytes)
     }
