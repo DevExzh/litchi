@@ -23,7 +23,7 @@ impl Builder {
         pieces: &mut Vec<Piece>,
         current_cp_total: &mut u32,
         font_builder: &mut FontTableBuilder,
-        header_pic_offsets: &[u32],
+        header_pic_offsets: &[Option<u32>],
     ) -> Result<Option<HeaderStoryData>, WriteError> {
         // Short-circuit if nothing set
         if self.header_even.is_none()
@@ -242,8 +242,11 @@ impl Builder {
                         let run_fc_start = checked_text_fc(text_fc_start, text_stream.text_len())?;
                         text_stream.push_utf16le(text, run_chars);
                         let run_fc_end = checked_text_fc(text_fc_start, text_stream.text_len())?;
-                        // Header picture anchors also carry sprmCPicLocation
-                        // pointing at the picture's Data-stream block.
+                        // Header pictures normally resolve through their
+                        // floating drawing shape. Keep an optional legacy
+                        // PICF location for callers that explicitly provide
+                        // one, but do not invent a duplicate Data-stream
+                        // image for native floating pictures.
                         let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder);
                         let picture_index = run.picture_index.or(match anchor_kind {
                             Some(FloatingAnchorKind::Picture(index)) => Some(index),
@@ -256,8 +259,10 @@ impl Builder {
                                         "DOC header picture index {pic_index} is out of range"
                                     ))
                                 })?;
-                            grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
-                            grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                            if let Some(pic_offset) = pic_offset {
+                                grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
+                                grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                            }
                         }
                         chpx_entries.push((run_fc_start, run_fc_end, grpprl));
                         last_chpx = Some(chpx_entries.len() - 1);

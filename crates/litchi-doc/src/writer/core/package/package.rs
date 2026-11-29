@@ -387,27 +387,32 @@ impl Builder {
                     &mut font_builder,
                     revision_data.as_ref(),
                 )?;
-                // Pictures: append the OfficeArtWordDrawing block to the
-                // Data stream and point sprmCPicLocation at it. Floating
-                // pictures and shapes also record their anchor CP for the
-                // PlcfSpa.
+                // Inline pictures use a Data-stream PICF and
+                // sprmCPicLocation. Floating pictures are resolved through
+                // their Spa/OfficeArt shape and keep their image in the
+                // WordDocument delay stream instead.
                 let grpprl = if let Some(picture_index) = run.picture_index {
                     let entry = self.pictures.get(picture_index as usize).ok_or_else(|| {
                         WriteError::InvalidData(format!(
                             "DOC picture index {picture_index} is out of range"
                         ))
                     })?;
-                    let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
-                        WriteError::InvalidData(
-                            "DOC Data stream exceeds 32-bit FC space".to_string(),
-                        )
-                    })?;
-                    crate::writer::images::write_picture_block(
-                        &entry.picture,
-                        entry.shape_id,
-                        &mut data_stream,
-                        litchi_odraw::image::Limits::default(),
-                    )?;
+                    let pic_offset = if entry.floating.is_none() {
+                        let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                            WriteError::InvalidData(
+                                "DOC Data stream exceeds 32-bit FC space".to_string(),
+                            )
+                        })?;
+                        crate::writer::images::write_picture_block(
+                            &entry.picture,
+                            entry.shape_id,
+                            &mut data_stream,
+                            litchi_odraw::image::Limits::default(),
+                        )?;
+                        Some(pic_offset)
+                    } else {
+                        None
+                    };
                     if entry.floating.is_some() {
                         floating_anchors.push((
                             current_cp + para_chars,
@@ -415,8 +420,10 @@ impl Builder {
                         ));
                     }
                     let mut grpprl = grpprl;
-                    grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
-                    grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                    if let Some(pic_offset) = pic_offset {
+                        grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
+                        grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                    }
                     grpprl
                 } else {
                     grpprl
@@ -570,21 +577,10 @@ impl Builder {
             &mut font_builder,
         )?;
 
-        // Header pictures: append their OfficeArtWordDrawing blocks to the
-        // Data stream so the header story can point sprmCPicLocation at them.
-        let mut header_pic_offsets: Vec<u32> = Vec::with_capacity(self.header_pictures.len());
-        for entry in &self.header_pictures {
-            let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
-                WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
-            })?;
-            crate::writer::images::write_picture_block(
-                &entry.picture,
-                entry.shape_id,
-                &mut data_stream,
-                litchi_odraw::image::Limits::default(),
-            )?;
-            header_pic_offsets.push(pic_offset);
-        }
+        // Header pictures are floating shapes. Their BLIPs are written to the
+        // WordDocument delay stream with the drawing group below, so no
+        // duplicate Data-stream PICF is needed.
+        let header_pic_offsets = vec![None; self.header_pictures.len()];
 
         let header_plcfhdd = self.build_header_story(
             text_fc_start,
@@ -1262,10 +1258,11 @@ impl Builder {
             }
 
             let total_shapes = (self.pictures.len() + self.shapes.len()) as u32;
-            let dgg_info = crate::writer::images::build_dgg_info(
+            let dgg_info = crate::writer::images::build_dgg_info_with_delay(
                 &floating_shapes,
                 &header_floating_shapes,
                 total_shapes,
+                &mut word_document_stream,
                 litchi_odraw::image::Limits::default(),
             )?;
             fib.set_dgg_info(table_offset, dgg_info.len() as u32);

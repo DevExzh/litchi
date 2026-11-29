@@ -124,7 +124,7 @@ impl PictureGraph {
                     return Ok(());
                 }
                 let nested =
-                    validate_floating_picture_identity(&self.dgg_info, shape_id, 0, &picture)?
+                    validate_floating_picture_identity(&self.dgg_info, shape_id, 0, &picture, &[])?
                         .ok_or_else(|| corrupted("re-homed Dgg does not match its picture/SPA"))?;
                 let expected = build_nested_picture_dgg_info(&picture, spa, &nested)?;
                 if expected != self.dgg_info {
@@ -376,6 +376,7 @@ fn validate_floating_picture_identity(
     shape_id: u32,
     anchor_index: usize,
     picture: &crate::writer::Picture,
+    word_document: &[u8],
 ) -> Result<Option<NestedPictureGroup>> {
     let drawing = main_drawing(dgg_info)?;
     let selected = drawing
@@ -404,7 +405,7 @@ fn validate_floating_picture_identity(
     }
     if selected.kind() == litchi_odraw::shape::Kind::Picture {
         validate_canonical_picture_shape(selected, anchor_index)?;
-        validate_picture_store(dgg_info, selected, picture)?;
+        validate_picture_store(dgg_info, selected, picture, word_document)?;
         return Ok(None);
     }
     if selected.kind() != litchi_odraw::shape::Kind::Group
@@ -462,7 +463,7 @@ fn validate_floating_picture_identity(
                 "selected image group has a non-picture or active terminal child",
             ));
         }
-        validate_picture_store(dgg_info, child, picture)?;
+        validate_picture_store(dgg_info, child, picture, word_document)?;
         let pib = picture_pib(child)?;
         let record = selected.container().record();
         let payload_offset = record
@@ -582,6 +583,7 @@ fn validate_picture_store(
     dgg_info: &[u8],
     selected: &litchi_odraw::shape::Shape<'_>,
     picture: &crate::writer::Picture,
+    word_document: &[u8],
 ) -> Result<()> {
     let pib = picture_pib(selected)?;
     let (_drawing_group, drawing_group_size) =
@@ -595,9 +597,9 @@ fn validate_picture_store(
         .ok_or_else(|| corrupted("floating picture drawing has no BStore"))?;
     let id = litchi_odraw::image::Id::new(pib)
         .map_err(|error| corrupted(format!("picture pib is outside the BStore range: {error}")))?;
-    let file = litchi_odraw::image::get(&store, id, None)
+    let file = litchi_odraw::image::get(&store, id, Some(word_document))
         .map_err(|error| corrupted(format!("picture BStore entry is invalid: {error}")))?
-        .ok_or_else(|| corrupted("picture pib does not resolve to an embedded BStore entry"))?;
+        .ok_or_else(|| corrupted("picture pib does not resolve to a BStore entry"))?;
     let native = file
         .data()
         .map_err(|error| corrupted(format!("picture BStore payload is invalid: {error}")))?;
@@ -2180,10 +2182,10 @@ impl RevisionEditor {
     }
 
     /// Extracts a canonical singleton picture graph rooted at one special
-    /// character. The selected PICF/Data block is proved independently. A
-    /// floating picture additionally proves its exact SPA, top-level shape,
-    /// `pib`, and native `BStore` entry while leaving unrelated drawing nodes
-    /// outside the transferred closure.
+    /// character. Inline pictures prove their selected PICF/Data block
+    /// independently; floating pictures resolve their BLIP through the exact
+    /// SPA, top-level shape, `pib`, and native `BStore` entry while leaving
+    /// unrelated drawing nodes outside the transferred closure.
     #[deny(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
@@ -2208,7 +2210,11 @@ impl RevisionEditor {
                 "embedded-object previews must use embedded-object transfer",
             ));
         }
-        let (picture, width, height, shape_id) = self.canonical_picture_at_cp(cp)?;
+        let (picture, width, height, shape_id) = if floating {
+            self.canonical_floating_picture_at_cp(cp)?
+        } else {
+            self.canonical_picture_at_cp(cp)?
+        };
         let (selected_spa, nested_group) = if floating {
             let (spa_offset, spa_length) = fib_pair(&self.word, 40)?;
             let (header_spa_offset, header_spa_length) = fib_pair(&self.word, 41)?;
@@ -2245,15 +2251,22 @@ impl RevisionEditor {
                         corrupted(format!("picture height exceeds i32: {error}"))
                     })?
             {
-                return Err(corrupted("floating picture SPA does not match its PICF"));
+                return Err(corrupted(
+                    "floating picture SPA does not match its dimensions",
+                ));
             }
             let (dgg_offset, dgg_length) = fib_pair(&self.word, crate::shape::FIB_INDEX_DGG_INFO)?;
             if dgg_length == 0 {
                 return Err(corrupted("floating picture has no DggInfo"));
             }
             let dgg_info = slice(&self.table, dgg_offset, dgg_length, "DggInfo")?;
-            let nested =
-                validate_floating_picture_identity(dgg_info, shape_id, anchor_index, &picture)?;
+            let nested = validate_floating_picture_identity(
+                dgg_info,
+                shape_id,
+                anchor_index,
+                &picture,
+                &self.word,
+            )?;
             (Some(anchor.spa), nested)
         } else {
             (None, None)
@@ -2310,6 +2323,119 @@ impl RevisionEditor {
             replaced_grpprl: None,
             data_offset: None,
         })
+    }
+
+    #[deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        clippy::expect_used,
+        clippy::let_underscore_must_use,
+        clippy::map_err_ignore,
+        clippy::unwrap_used,
+        reason = "floating picture extraction is a checked OfficeArt boundary"
+    )]
+    fn canonical_floating_picture_at_cp(
+        &self,
+        cp: u32,
+    ) -> Result<(crate::writer::Picture, u32, u32, u32)> {
+        let (spa_offset, spa_length) = fib_pair(&self.word, 40)?;
+        if spa_length == 0 {
+            return Err(corrupted("floating picture has no PlcfSpaMom"));
+        }
+        let spa_bytes = slice(&self.table, spa_offset, spa_length, "PlcfSpaMom")?;
+        let anchors = crate::parts::spa::parse_plcf_spa(spa_bytes)?;
+        let mut matches = anchors
+            .iter()
+            .enumerate()
+            .filter(|(_, anchor)| anchor.cp == cp);
+        let (anchor_index, anchor) = matches
+            .next()
+            .ok_or_else(|| corrupted("floating picture has no matching SPA anchor"))?;
+        if matches.next().is_some() {
+            return Err(corrupted("floating picture has ambiguous SPA ownership"));
+        }
+        let width = u32::try_from(anchor.spa.width())
+            .map_err(|error| corrupted(format!("picture width is invalid: {error}")))?;
+        let height = u32::try_from(anchor.spa.height())
+            .map_err(|error| corrupted(format!("picture height is invalid: {error}")))?;
+        if width == 0 || height == 0 {
+            return Err(corrupted("floating picture has empty SPA dimensions"));
+        }
+
+        let (dgg_offset, dgg_length) = fib_pair(&self.word, crate::shape::FIB_INDEX_DGG_INFO)?;
+        if dgg_length == 0 {
+            return Err(corrupted("floating picture has no DggInfo"));
+        }
+        let dgg_info = slice(&self.table, dgg_offset, dgg_length, "DggInfo")?;
+        let drawing = main_drawing(dgg_info)?;
+        let selected = drawing
+            .shapes
+            .iter()
+            .find(|shape| shape.id() == anchor.spa.shape_id)
+            .ok_or_else(|| corrupted("floating picture shape is absent from the main drawing"))?;
+        let picture_shape = if selected.kind() == litchi_odraw::shape::Kind::Picture {
+            validate_canonical_picture_shape(selected, anchor_index)?;
+            selected
+        } else if selected.kind() == litchi_odraw::shape::Kind::Group {
+            let mut member = selected;
+            loop {
+                let [child] = member.children() else {
+                    return Err(corrupted(
+                        "floating picture image group is not a closed single-child chain",
+                    ));
+                };
+                if child.kind() == litchi_odraw::shape::Kind::Group {
+                    member = child;
+                    continue;
+                }
+                if child.kind() != litchi_odraw::shape::Kind::Picture {
+                    return Err(corrupted(
+                        "floating picture image group has a non-picture terminal child",
+                    ));
+                }
+                break child;
+            }
+        } else {
+            return Err(corrupted(
+                "floating picture shape is not a picture or image group",
+            ));
+        };
+        let pib = picture_pib(picture_shape)?;
+        let (_drawing_group, drawing_group_size) =
+            litchi_odraw::Record::parse(dgg_info, 0, litchi_odraw::Limits::default())
+                .map_err(|error| corrupted(format!("drawing-group root is invalid: {error}")))?;
+        let drawing_group = dgg_info
+            .get(..drawing_group_size)
+            .ok_or_else(|| corrupted("drawing-group root extends past DggInfo"))?;
+        let store =
+            litchi_odraw::image::store(drawing_group, litchi_odraw::image::Limits::default())
+                .map_err(|error| corrupted(format!("drawing BStore is invalid: {error}")))?
+                .ok_or_else(|| corrupted("floating picture drawing has no BStore"))?;
+        let id = litchi_odraw::image::Id::new(pib)
+            .map_err(|error| corrupted(format!("picture pib is invalid: {error}")))?;
+        let file = litchi_odraw::image::get(&store, id, Some(self.word.as_slice()))
+            .map_err(|error| corrupted(format!("floating picture BLIP is invalid: {error}")))?
+            .ok_or_else(|| corrupted("floating picture pib has no BLIP"))?;
+        let kind = file.kind();
+        let native = file
+            .data()
+            .map_err(|error| corrupted(format!("floating picture payload is invalid: {error}")))?;
+        if native.is_empty() {
+            return Err(corrupted("floating picture payload is empty"));
+        }
+        let picture =
+            crate::writer::Picture::from_parts_as(native.to_vec(), kind, width, height)
+                .map_err(|error| corrupted(format!("floating picture is invalid: {error}")))?;
+        validate_floating_picture_identity(
+            dgg_info,
+            anchor.spa.shape_id,
+            anchor_index,
+            &picture,
+            &self.word,
+        )?;
+        Ok((picture, width, height, anchor.spa.shape_id))
     }
 
     #[deny(
@@ -4173,7 +4299,7 @@ mod picture_group_tests {
         };
         let dgg_info = build_nested_picture_dgg_info(&picture, spa, &group).unwrap();
         let normalized =
-            validate_floating_picture_identity(&dgg_info, shape_id, 0, &picture).unwrap();
+            validate_floating_picture_identity(&dgg_info, shape_id, 0, &picture, &[]).unwrap();
         assert!(normalized.is_some());
 
         let mut picture_block = Vec::new();
@@ -4219,7 +4345,8 @@ mod picture_group_tests {
 
         let donor_bytes = normalize_word2002_dop(donor_bytes.into_inner());
         let mut editor = RevisionEditor::open(donor_bytes, Limits::default()).unwrap();
-        let (picture, width, height, shape_id) = editor.canonical_picture_at_cp(0).unwrap();
+        let (picture, width, height, shape_id) =
+            editor.canonical_floating_picture_at_cp(0).unwrap();
         let (spa_offset, spa_length) = fib_pair(&editor.word, 40).unwrap();
         let anchors = crate::parts::spa::parse_plcf_spa(
             slice(&editor.table, spa_offset, spa_length, "PlcfSpaMom").unwrap(),
