@@ -316,6 +316,10 @@ with open("presentation.pptx", "rb") as f:
   bytes and return a typed `Converted` record with a `ConversionReport`
 - **`File.export(path, ...)`**: Convert and atomically publish to the target
   extension. Use `OnLoss.Fail` to refuse degraded or dropped content
+- **`ConversionReport`**: Fidelity flags, findings, and a typed
+  `Category`-to-count mapping. Each finding has typed `LocationKind` and
+  `ReasonKind` records; range-limit, producer-value, and image-conversion
+  payloads remain accessible as fields.
 - Conversion limits include `max_input_bytes`, `max_output_bytes`,
   `max_findings`, and `max_xml_attributes`; the output limit bounds retained
   serialized bytes while decoded and intermediate model memory remains bounded

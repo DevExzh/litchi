@@ -28,17 +28,25 @@ from typing import (
 
 from ._enums import (
     BatchMode,
+    Category,
     Comparison,
     CsvEncoding,
     ErrorCode,
     FileFormat,
     FormulaStatus,
+    ImageKind,
+    LocationKind,
     MissingPolicy,
     OnLoss,
     PageNumbers,
     PartType,
     RawAction,
     RefreshStatus,
+    ReasonKind,
+    Severity,
+    ShapeContainerKind,
+    Story,
+    TargetLimit,
     ValueOrigin,
     ViewMode,
 )
@@ -104,7 +112,10 @@ __all__ = [
     "Commit",
     "Converted",
     "ConversionFinding",
+    "ConversionLocation",
     "ConversionReport",
+    "ConversionReason",
+    "ConversionShapeContainer",
     "Patch",
     "Edit",
     "Exported",
@@ -704,12 +715,45 @@ def schema(format: FileFormat) -> Schema:
     ...
 
 @final
+class ConversionShapeContainer:
+    kind: ShapeContainerKind
+    index: Optional[int]
+    detail: Optional[str]
+
+@final
+class ConversionLocation:
+    kind: LocationKind
+    story: Optional[Story]
+    index: Optional[int]
+    sheet: Optional[int]
+    table: Optional[int]
+    row: Optional[int]
+    column: Optional[int]
+    first_row: Optional[int]
+    first_column: Optional[int]
+    last_row: Optional[int]
+    last_column: Optional[int]
+    container: Optional[ConversionShapeContainer]
+    slide: Optional[int]
+    detail: Optional[str]
+
+@final
+class ConversionReason:
+    kind: ReasonKind
+    limit: Optional[TargetLimit]
+    value: Optional[int]
+    maximum: Optional[int]
+    field: Optional[str]
+    source_image: Optional[ImageKind]
+    target_image: Optional[ImageKind]
+    detail: Optional[str]
+
 @final
 class ConversionFinding:
-    category: str
-    severity: str
-    location: str
-    reason: str
+    category: Category
+    severity: Severity
+    location: ConversionLocation
+    reason: ConversionReason
 
 @final
 class ConversionReport:
@@ -717,6 +761,7 @@ class ConversionReport:
     has_dropped: bool
     omitted_findings: int
     findings: List[ConversionFinding]
+    converted: Dict[Category, int]
 
 @final
 class Converted:
