@@ -1,6 +1,11 @@
 //! Cross-format conversion on an opened [`File`].
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use litchi_core::FileFormat;
 use litchi_core::atomic::{self, Overwrite};
@@ -14,6 +19,45 @@ struct Publish(atomic::Error);
 impl From<atomic::Error> for Publish {
     fn from(error: atomic::Error) -> Self {
         Self(error)
+    }
+}
+
+struct SnapshotSink {
+    bytes: Vec<u8>,
+    maximum: usize,
+    exceeded: Arc<AtomicBool>,
+}
+
+impl Write for SnapshotSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.maximum.saturating_sub(self.bytes.len()) {
+            self.exceeded.store(true, Ordering::Relaxed);
+            return Err(io::Error::other("conversion input limit exceeded"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
+    let maximum = usize::try_from(options.limits.max_input_bytes).unwrap_or(usize::MAX);
+    let exceeded = Arc::new(AtomicBool::new(false));
+    let mut sink = SnapshotSink {
+        bytes: Vec::new(),
+        maximum,
+        exceeded: Arc::clone(&exceeded),
+    };
+    match file.write_to(&mut sink) {
+        Ok(_) => Ok(sink.bytes),
+        Err(_error) if exceeded.load(Ordering::Relaxed) => Err(Error::new(
+            Code::LimitExceeded,
+            "conversion input limit exceeded while serializing the edited snapshot",
+        )),
+        Err(error) => Err(error),
     }
 }
 
@@ -69,9 +113,18 @@ impl File {
             return Err(locked.read_error());
         }
         if let Self::Signed(signed) = self {
-            return Err(Error::signed(signed.file().format().unwrap_or(target)));
+            return Err(signed
+                .file()
+                .format()
+                .map(Error::signed)
+                .unwrap_or_else(|| {
+                    Error::new(
+                        Code::DocumentProtected,
+                        "the signed document must be explicitly unsigned before conversion",
+                    )
+                }));
         }
-        let input = self.to_bytes()?;
+        let input = snapshot_bytes(self, options)?;
         litchi_convert::convert(&input, target, options)
             .map_err(Error::from_conversion)
             .map(|converted| Converted {
@@ -88,6 +141,21 @@ impl File {
 
     /// Convert and publish this snapshot with explicit family-converter options.
     pub fn export_with(&self, path: impl AsRef<Path>, options: &Options) -> Result<Exported> {
+        if let Self::Locked(locked) = self {
+            return Err(locked.read_error());
+        }
+        if let Self::Signed(signed) = self {
+            return Err(signed
+                .file()
+                .format()
+                .map(Error::signed)
+                .unwrap_or_else(|| {
+                    Error::new(
+                        Code::DocumentProtected,
+                        "the signed document must be explicitly unsigned before conversion",
+                    )
+                }));
+        }
         let destination = path.as_ref().to_path_buf();
         let target = target_for_path(&destination)?;
         let converted = self.convert_to_with(target, options)?;
