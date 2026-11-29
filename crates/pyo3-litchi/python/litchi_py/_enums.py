@@ -19,17 +19,25 @@ from typing import Dict, Tuple, Type, TypeVar
 
 __all__ = [
     "BatchMode",
+    "Category",
     "Comparison",
     "CsvEncoding",
     "ErrorCode",
     "FileFormat",
     "FormulaStatus",
+    "ImageKind",
+    "LocationKind",
     "MissingPolicy",
     "OnLoss",
     "PageNumbers",
     "PartType",
     "RawAction",
     "RefreshStatus",
+    "ReasonKind",
+    "Severity",
+    "ShapeContainerKind",
+    "Story",
+    "TargetLimit",
     "ValueOrigin",
     "ViewMode",
 ]
@@ -69,6 +77,200 @@ class OnLoss(enum.Enum):
     def parse(cls, name: str) -> OnLoss:
         """Parse ``degrade`` or ``fail`` case-insensitively."""
         return _parse(cls, name, {})
+
+
+class Category(enum.Enum):
+    """The content family affected by a conversion finding."""
+
+    Text = "text"
+    CharacterFormatting = "character_formatting"
+    ParagraphFormatting = "paragraph_formatting"
+    Styles = "styles"
+    Fonts = "fonts"
+    Themes = "themes"
+    Hyperlinks = "hyperlinks"
+    Images = "images"
+    Shapes = "shapes"
+    Charts = "charts"
+    Diagrams = "diagrams"
+    Equations = "equations"
+    EmbeddedObjects = "embedded_objects"
+    Controls = "controls"
+    Comments = "comments"
+    Metadata = "metadata"
+    Macros = "macros"
+    Protection = "protection"
+    Encryption = "encryption"
+    DigitalSignatures = "digital_signatures"
+    CustomXml = "custom_xml"
+    TrackedChanges = "tracked_changes"
+    Ink = "ink"
+    Other = "other"
+    Numbering = "numbering"
+    Tables = "tables"
+    Sections = "sections"
+    HeadersFooters = "headers_footers"
+    FootnotesEndnotes = "footnotes_endnotes"
+    Fields = "fields"
+    Bookmarks = "bookmarks"
+    ContentControls = "content_controls"
+    Settings = "settings"
+    Cells = "cells"
+    Formulas = "formulas"
+    NumberFormats = "number_formats"
+    CellStyles = "cell_styles"
+    Merges = "merges"
+    Dimensions = "dimensions"
+    DefinedNames = "defined_names"
+    ConditionalFormatting = "conditional_formatting"
+    DataValidation = "data_validation"
+    Pivots = "pivots"
+    AutoFilters = "auto_filters"
+    WorksheetTables = "worksheet_tables"
+    SheetViews = "sheet_views"
+    PrintSettings = "print_settings"
+    ExternalLinks = "external_links"
+    Sparklines = "sparklines"
+    Slicers = "slicers"
+    SheetKinds = "sheet_kinds"
+    Calculation = "calculation"
+    SlideSize = "slide_size"
+    MastersLayouts = "masters_layouts"
+    Placeholders = "placeholders"
+    SpeakerNotes = "speaker_notes"
+    Handouts = "handouts"
+    Backgrounds = "backgrounds"
+    Animations = "animations"
+    Transitions = "transitions"
+    Media = "media"
+    Actions = "actions"
+    SlideShows = "slide_shows"
+    Unknown = "unknown"
+
+
+class Severity(enum.Enum):
+    """How badly a conversion finding affected content."""
+
+    Degraded = "degraded"
+    Dropped = "dropped"
+
+
+class Story(enum.Enum):
+    """The word-processing story containing a conversion finding."""
+
+    Main = "main"
+    Header = "header"
+    Footer = "footer"
+    Footnote = "footnote"
+    Endnote = "endnote"
+    Comment = "comment"
+    TextBox = "text_box"
+    Unknown = "unknown"
+
+
+class ShapeContainerKind(enum.Enum):
+    """The kind of a shape's source container."""
+
+    Document = "document"
+    Sheet = "sheet"
+    Slide = "slide"
+    Master = "master"
+    Layout = "layout"
+    NotesPage = "notes_page"
+    Unknown = "unknown"
+
+
+class LocationKind(enum.Enum):
+    """The kind of a conversion finding's source location."""
+
+    Document = "document"
+    Paragraph = "paragraph"
+    Table = "table"
+    TableCell = "table_cell"
+    Section = "section"
+    Note = "note"
+    Sheet = "sheet"
+    Cell = "cell"
+    Range = "range"
+    Row = "row"
+    Column = "column"
+    DefinedName = "defined_name"
+    Slide = "slide"
+    Master = "master"
+    Layout = "layout"
+    NotesPage = "notes_page"
+    Shape = "shape"
+    Image = "image"
+    Unknown = "unknown"
+
+
+class ImageKind(enum.Enum):
+    """An image encoding named by a conversion finding."""
+
+    Png = "png"
+    Jpeg = "jpeg"
+    Gif = "gif"
+    Bmp = "bmp"
+    Tiff = "tiff"
+    Emf = "emf"
+    Wmf = "wmf"
+    Pict = "pict"
+    Svg = "svg"
+    Other = "other"
+    Unknown = "unknown"
+
+
+class TargetLimit(enum.Enum):
+    """A target-format ceiling named by a conversion finding."""
+
+    Rows = "rows"
+    Columns = "columns"
+    SheetNameLength = "sheet_name_length"
+    CellTextLength = "cell_text_length"
+    FormulaLength = "formula_length"
+    FormulaDepth = "formula_depth"
+    FunctionArguments = "function_arguments"
+    NumberFormats = "number_formats"
+    CellFormats = "cell_formats"
+    Fonts = "fonts"
+    PaletteColors = "palette_colors"
+    ConditionalFormats = "conditional_formats"
+    DataValidations = "data_validations"
+    NameLength = "name_length"
+    Slides = "slides"
+    RecordSize = "record_size"
+    TextLength = "text_length"
+    TableColumns = "table_columns"
+    TableDepth = "table_depth"
+    Sections = "sections"
+    NumericRange = "numeric_range"
+    Unknown = "unknown"
+
+
+class ReasonKind(enum.Enum):
+    """The reason a conversion finding was emitted."""
+
+    NotRepresentable = "not_representable"
+    NotYetSupported = "not_yet_supported"
+    Approximated = "approximated"
+    PaletteMapped = "palette_mapped"
+    Rounded = "rounded"
+    ExceedsTargetLimit = "exceeds_target_limit"
+    ProducerOptionalValueIgnored = "producer_optional_value_ignored"
+    Transcoded = "transcoded"
+    ImageConversionFailed = "image_conversion_failed"
+    ImageDroppedByPolicy = "image_dropped_by_policy"
+    EquationConversionFailed = "equation_conversion_failed"
+    FormulaNotTranslatable = "formula_not_translatable"
+    FunctionNotAvailable = "function_not_available"
+    ReferenceNotTranslatable = "reference_not_translatable"
+    CachedValueOnly = "cached_value_only"
+    FontSubstituted = "font_substituted"
+    UnreadableSource = "unreadable_source"
+    Invalidated = "invalidated"
+    ReplacedByPicture = "replaced_by_picture"
+    FlattenedToText = "flattened_to_text"
+    Unknown = "unknown"
 
 
 class FileFormat(enum.Enum):
@@ -404,17 +606,25 @@ class RefreshStatus(enum.Enum):
 #: vocabulary sync test compares each with the Rust table of the same name.
 ENUMS: Tuple[Type[enum.Enum], ...] = (
     BatchMode,
+    Category,
     Comparison,
     CsvEncoding,
     ErrorCode,
     FileFormat,
     FormulaStatus,
+    ImageKind,
+    LocationKind,
     MissingPolicy,
     OnLoss,
     PageNumbers,
     PartType,
     RawAction,
     RefreshStatus,
+    ReasonKind,
+    Severity,
+    ShapeContainerKind,
+    Story,
+    TargetLimit,
     ValueOrigin,
     ViewMode,
 )

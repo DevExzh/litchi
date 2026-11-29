@@ -126,6 +126,387 @@ py_enum! {
     }
 }
 
+py_enum! {
+    /// `litchi_py.Category`: the content family affected by a conversion finding.
+    pub(crate) enum Category = "Category" {
+        Text => "text",
+        CharacterFormatting => "character_formatting",
+        ParagraphFormatting => "paragraph_formatting",
+        Styles => "styles",
+        Fonts => "fonts",
+        Themes => "themes",
+        Hyperlinks => "hyperlinks",
+        Images => "images",
+        Shapes => "shapes",
+        Charts => "charts",
+        Diagrams => "diagrams",
+        Equations => "equations",
+        EmbeddedObjects => "embedded_objects",
+        Controls => "controls",
+        Comments => "comments",
+        Metadata => "metadata",
+        Macros => "macros",
+        Protection => "protection",
+        Encryption => "encryption",
+        DigitalSignatures => "digital_signatures",
+        CustomXml => "custom_xml",
+        TrackedChanges => "tracked_changes",
+        Ink => "ink",
+        Other => "other",
+        Numbering => "numbering",
+        Tables => "tables",
+        Sections => "sections",
+        HeadersFooters => "headers_footers",
+        FootnotesEndnotes => "footnotes_endnotes",
+        Fields => "fields",
+        Bookmarks => "bookmarks",
+        ContentControls => "content_controls",
+        Settings => "settings",
+        Cells => "cells",
+        Formulas => "formulas",
+        NumberFormats => "number_formats",
+        CellStyles => "cell_styles",
+        Merges => "merges",
+        Dimensions => "dimensions",
+        DefinedNames => "defined_names",
+        ConditionalFormatting => "conditional_formatting",
+        DataValidation => "data_validation",
+        Pivots => "pivots",
+        AutoFilters => "auto_filters",
+        WorksheetTables => "worksheet_tables",
+        SheetViews => "sheet_views",
+        PrintSettings => "print_settings",
+        ExternalLinks => "external_links",
+        Sparklines => "sparklines",
+        Slicers => "slicers",
+        SheetKinds => "sheet_kinds",
+        Calculation => "calculation",
+        SlideSize => "slide_size",
+        MastersLayouts => "masters_layouts",
+        Placeholders => "placeholders",
+        SpeakerNotes => "speaker_notes",
+        Handouts => "handouts",
+        Backgrounds => "backgrounds",
+        Animations => "animations",
+        Transitions => "transitions",
+        Media => "media",
+        Actions => "actions",
+        SlideShows => "slide_shows",
+        Unknown => "unknown",
+    }
+}
+
+impl Category {
+    /// Convert a core category, retaining an explicit value for future variants.
+    pub(crate) fn from_core(category: litchi_convert::Category) -> Self {
+        use litchi_convert::Category as Core;
+        match category {
+            Core::Text => Self::Text,
+            Core::CharacterFormatting => Self::CharacterFormatting,
+            Core::ParagraphFormatting => Self::ParagraphFormatting,
+            Core::Styles => Self::Styles,
+            Core::Fonts => Self::Fonts,
+            Core::Themes => Self::Themes,
+            Core::Hyperlinks => Self::Hyperlinks,
+            Core::Images => Self::Images,
+            Core::Shapes => Self::Shapes,
+            Core::Charts => Self::Charts,
+            Core::Diagrams => Self::Diagrams,
+            Core::Equations => Self::Equations,
+            Core::EmbeddedObjects => Self::EmbeddedObjects,
+            Core::Controls => Self::Controls,
+            Core::Comments => Self::Comments,
+            Core::Metadata => Self::Metadata,
+            Core::Macros => Self::Macros,
+            Core::Protection => Self::Protection,
+            Core::Encryption => Self::Encryption,
+            Core::DigitalSignatures => Self::DigitalSignatures,
+            Core::CustomXml => Self::CustomXml,
+            Core::TrackedChanges => Self::TrackedChanges,
+            Core::Ink => Self::Ink,
+            Core::Other => Self::Other,
+            Core::Numbering => Self::Numbering,
+            Core::Tables => Self::Tables,
+            Core::Sections => Self::Sections,
+            Core::HeadersFooters => Self::HeadersFooters,
+            Core::FootnotesEndnotes => Self::FootnotesEndnotes,
+            Core::Fields => Self::Fields,
+            Core::Bookmarks => Self::Bookmarks,
+            Core::ContentControls => Self::ContentControls,
+            Core::Settings => Self::Settings,
+            Core::Cells => Self::Cells,
+            Core::Formulas => Self::Formulas,
+            Core::NumberFormats => Self::NumberFormats,
+            Core::CellStyles => Self::CellStyles,
+            Core::Merges => Self::Merges,
+            Core::Dimensions => Self::Dimensions,
+            Core::DefinedNames => Self::DefinedNames,
+            Core::ConditionalFormatting => Self::ConditionalFormatting,
+            Core::DataValidation => Self::DataValidation,
+            Core::Pivots => Self::Pivots,
+            Core::AutoFilters => Self::AutoFilters,
+            Core::WorksheetTables => Self::WorksheetTables,
+            Core::SheetViews => Self::SheetViews,
+            Core::PrintSettings => Self::PrintSettings,
+            Core::ExternalLinks => Self::ExternalLinks,
+            Core::Sparklines => Self::Sparklines,
+            Core::Slicers => Self::Slicers,
+            Core::SheetKinds => Self::SheetKinds,
+            Core::Calculation => Self::Calculation,
+            Core::SlideSize => Self::SlideSize,
+            Core::MastersLayouts => Self::MastersLayouts,
+            Core::Placeholders => Self::Placeholders,
+            Core::SpeakerNotes => Self::SpeakerNotes,
+            Core::Handouts => Self::Handouts,
+            Core::Backgrounds => Self::Backgrounds,
+            Core::Animations => Self::Animations,
+            Core::Transitions => Self::Transitions,
+            Core::Media => Self::Media,
+            Core::Actions => Self::Actions,
+            Core::SlideShows => Self::SlideShows,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
+    /// `litchi_py.Severity`: how badly a conversion finding affected content.
+    pub(crate) enum Severity = "Severity" {
+        Degraded => "degraded",
+        Dropped => "dropped",
+    }
+}
+
+impl Severity {
+    /// Convert a core severity.
+    pub(crate) const fn from_core(severity: litchi_convert::Severity) -> Self {
+        match severity {
+            litchi_convert::Severity::Degraded => Self::Degraded,
+            litchi_convert::Severity::Dropped => Self::Dropped,
+        }
+    }
+}
+
+py_enum! {
+    /// `litchi_py.Story`: a word-processing story containing a finding.
+    pub(crate) enum Story = "Story" {
+        Main => "main",
+        Header => "header",
+        Footer => "footer",
+        Footnote => "footnote",
+        Endnote => "endnote",
+        Comment => "comment",
+        TextBox => "text_box",
+        Unknown => "unknown",
+    }
+}
+
+impl Story {
+    /// Convert a core story, retaining an explicit value for future variants.
+    pub(crate) const fn from_core(story: litchi_convert::Story) -> Self {
+        match story {
+            litchi_convert::Story::Main => Self::Main,
+            litchi_convert::Story::Header => Self::Header,
+            litchi_convert::Story::Footer => Self::Footer,
+            litchi_convert::Story::Footnote => Self::Footnote,
+            litchi_convert::Story::Endnote => Self::Endnote,
+            litchi_convert::Story::Comment => Self::Comment,
+            litchi_convert::Story::TextBox => Self::TextBox,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
+    /// `litchi_py.ShapeContainerKind`: the kind of a shape's source container.
+    pub(crate) enum ShapeContainerKind = "ShapeContainerKind" {
+        Document => "document",
+        Sheet => "sheet",
+        Slide => "slide",
+        Master => "master",
+        Layout => "layout",
+        NotesPage => "notes_page",
+        Unknown => "unknown",
+    }
+}
+
+py_enum! {
+    /// `litchi_py.LocationKind`: the kind of a source location.
+    pub(crate) enum LocationKind = "LocationKind" {
+        Document => "document",
+        Paragraph => "paragraph",
+        Table => "table",
+        TableCell => "table_cell",
+        Section => "section",
+        Note => "note",
+        Sheet => "sheet",
+        Cell => "cell",
+        Range => "range",
+        Row => "row",
+        Column => "column",
+        DefinedName => "defined_name",
+        Slide => "slide",
+        Master => "master",
+        Layout => "layout",
+        NotesPage => "notes_page",
+        Shape => "shape",
+        Image => "image",
+        Unknown => "unknown",
+    }
+}
+
+py_enum! {
+    /// `litchi_py.ImageKind`: an image encoding named by a finding.
+    pub(crate) enum ImageKind = "ImageKind" {
+        Png => "png",
+        Jpeg => "jpeg",
+        Gif => "gif",
+        Bmp => "bmp",
+        Tiff => "tiff",
+        Emf => "emf",
+        Wmf => "wmf",
+        Pict => "pict",
+        Svg => "svg",
+        Other => "other",
+        Unknown => "unknown",
+    }
+}
+
+impl ImageKind {
+    /// Convert a core image kind, retaining an explicit value for future variants.
+    pub(crate) const fn from_core(kind: litchi_convert::ImageKind) -> Self {
+        match kind {
+            litchi_convert::ImageKind::Png => Self::Png,
+            litchi_convert::ImageKind::Jpeg => Self::Jpeg,
+            litchi_convert::ImageKind::Gif => Self::Gif,
+            litchi_convert::ImageKind::Bmp => Self::Bmp,
+            litchi_convert::ImageKind::Tiff => Self::Tiff,
+            litchi_convert::ImageKind::Emf => Self::Emf,
+            litchi_convert::ImageKind::Wmf => Self::Wmf,
+            litchi_convert::ImageKind::Pict => Self::Pict,
+            litchi_convert::ImageKind::Svg => Self::Svg,
+            litchi_convert::ImageKind::Other => Self::Other,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
+    /// `litchi_py.TargetLimit`: a target-format ceiling named by a finding.
+    pub(crate) enum TargetLimit = "TargetLimit" {
+        Rows => "rows",
+        Columns => "columns",
+        SheetNameLength => "sheet_name_length",
+        CellTextLength => "cell_text_length",
+        FormulaLength => "formula_length",
+        FormulaDepth => "formula_depth",
+        FunctionArguments => "function_arguments",
+        NumberFormats => "number_formats",
+        CellFormats => "cell_formats",
+        Fonts => "fonts",
+        PaletteColors => "palette_colors",
+        ConditionalFormats => "conditional_formats",
+        DataValidations => "data_validations",
+        NameLength => "name_length",
+        Slides => "slides",
+        RecordSize => "record_size",
+        TextLength => "text_length",
+        TableColumns => "table_columns",
+        TableDepth => "table_depth",
+        Sections => "sections",
+        NumericRange => "numeric_range",
+        Unknown => "unknown",
+    }
+}
+
+impl TargetLimit {
+    /// Convert a core target limit, retaining an explicit value for future variants.
+    pub(crate) const fn from_core(limit: litchi_convert::TargetLimit) -> Self {
+        match limit {
+            litchi_convert::TargetLimit::Rows => Self::Rows,
+            litchi_convert::TargetLimit::Columns => Self::Columns,
+            litchi_convert::TargetLimit::SheetNameLength => Self::SheetNameLength,
+            litchi_convert::TargetLimit::CellTextLength => Self::CellTextLength,
+            litchi_convert::TargetLimit::FormulaLength => Self::FormulaLength,
+            litchi_convert::TargetLimit::FormulaDepth => Self::FormulaDepth,
+            litchi_convert::TargetLimit::FunctionArguments => Self::FunctionArguments,
+            litchi_convert::TargetLimit::NumberFormats => Self::NumberFormats,
+            litchi_convert::TargetLimit::CellFormats => Self::CellFormats,
+            litchi_convert::TargetLimit::Fonts => Self::Fonts,
+            litchi_convert::TargetLimit::PaletteColors => Self::PaletteColors,
+            litchi_convert::TargetLimit::ConditionalFormats => Self::ConditionalFormats,
+            litchi_convert::TargetLimit::DataValidations => Self::DataValidations,
+            litchi_convert::TargetLimit::NameLength => Self::NameLength,
+            litchi_convert::TargetLimit::Slides => Self::Slides,
+            litchi_convert::TargetLimit::RecordSize => Self::RecordSize,
+            litchi_convert::TargetLimit::TextLength => Self::TextLength,
+            litchi_convert::TargetLimit::TableColumns => Self::TableColumns,
+            litchi_convert::TargetLimit::TableDepth => Self::TableDepth,
+            litchi_convert::TargetLimit::Sections => Self::Sections,
+            litchi_convert::TargetLimit::NumericRange => Self::NumericRange,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
+    /// `litchi_py.ReasonKind`: the reason a conversion finding was emitted.
+    pub(crate) enum ReasonKind = "ReasonKind" {
+        NotRepresentable => "not_representable",
+        NotYetSupported => "not_yet_supported",
+        Approximated => "approximated",
+        PaletteMapped => "palette_mapped",
+        Rounded => "rounded",
+        ExceedsTargetLimit => "exceeds_target_limit",
+        ProducerOptionalValueIgnored => "producer_optional_value_ignored",
+        Transcoded => "transcoded",
+        ImageConversionFailed => "image_conversion_failed",
+        ImageDroppedByPolicy => "image_dropped_by_policy",
+        EquationConversionFailed => "equation_conversion_failed",
+        FormulaNotTranslatable => "formula_not_translatable",
+        FunctionNotAvailable => "function_not_available",
+        ReferenceNotTranslatable => "reference_not_translatable",
+        CachedValueOnly => "cached_value_only",
+        FontSubstituted => "font_substituted",
+        UnreadableSource => "unreadable_source",
+        Invalidated => "invalidated",
+        ReplacedByPicture => "replaced_by_picture",
+        FlattenedToText => "flattened_to_text",
+        Unknown => "unknown",
+    }
+}
+
+impl ReasonKind {
+    /// Convert a core reason, retaining an explicit value for future variants.
+    pub(crate) const fn from_core(reason: &litchi_convert::Reason) -> Self {
+        match reason {
+            litchi_convert::Reason::NotRepresentable => Self::NotRepresentable,
+            litchi_convert::Reason::NotYetSupported => Self::NotYetSupported,
+            litchi_convert::Reason::Approximated => Self::Approximated,
+            litchi_convert::Reason::PaletteMapped => Self::PaletteMapped,
+            litchi_convert::Reason::Rounded => Self::Rounded,
+            litchi_convert::Reason::ExceedsTargetLimit { .. } => Self::ExceedsTargetLimit,
+            litchi_convert::Reason::ProducerOptionalValueIgnored { .. } => {
+                Self::ProducerOptionalValueIgnored
+            }
+            litchi_convert::Reason::Transcoded { .. } => Self::Transcoded,
+            litchi_convert::Reason::ImageConversionFailed { .. } => Self::ImageConversionFailed,
+            litchi_convert::Reason::ImageDroppedByPolicy { .. } => Self::ImageDroppedByPolicy,
+            litchi_convert::Reason::EquationConversionFailed => Self::EquationConversionFailed,
+            litchi_convert::Reason::FormulaNotTranslatable => Self::FormulaNotTranslatable,
+            litchi_convert::Reason::FunctionNotAvailable => Self::FunctionNotAvailable,
+            litchi_convert::Reason::ReferenceNotTranslatable => Self::ReferenceNotTranslatable,
+            litchi_convert::Reason::CachedValueOnly => Self::CachedValueOnly,
+            litchi_convert::Reason::FontSubstituted => Self::FontSubstituted,
+            litchi_convert::Reason::UnreadableSource => Self::UnreadableSource,
+            litchi_convert::Reason::Invalidated => Self::Invalidated,
+            litchi_convert::Reason::ReplacedByPicture => Self::ReplacedByPicture,
+            litchi_convert::Reason::FlattenedToText => Self::FlattenedToText,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 impl OnLoss {
     pub(crate) const fn to_core(self) -> litchi_convert::OnLoss {
         match self {
@@ -481,6 +862,26 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         values(BatchMode::ALL.iter().map(|v| v.value())),
     )?;
     tables.set_item("OnLoss", values(["degrade", "fail"]))?;
+    tables.set_item("Category", values(Category::ALL.iter().map(|v| v.value())))?;
+    tables.set_item("Severity", values(Severity::ALL.iter().map(|v| v.value())))?;
+    tables.set_item("Story", values(Story::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "ShapeContainerKind",
+        values(ShapeContainerKind::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item(
+        "LocationKind",
+        values(LocationKind::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item("ImageKind", values(ImageKind::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "TargetLimit",
+        values(TargetLimit::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item(
+        "ReasonKind",
+        values(ReasonKind::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item(
         "Comparison",
         values(Comparison::ALL.iter().map(|v| v.value())),
