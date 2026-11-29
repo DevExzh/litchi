@@ -385,7 +385,15 @@ fn floating_picture_writes_valid_dgg_info() {
     .unwrap();
     let word_document = ole.open_stream(&["WordDocument"]).unwrap();
     let table_stream = ole.open_stream(&["1Table"]).unwrap();
+    let data_stream = ole.open_stream(&["Data"]).unwrap();
     let fib = FileInformationBlock::parse(&word_document).unwrap();
+
+    assert!(
+        !data_stream
+            .windows(jpeg_bytes.len())
+            .any(|window| window == jpeg_bytes.as_slice()),
+        "floating picture bytes must not be duplicated in Data"
+    );
 
     // fcDggInfo must point at a non-empty OfficeArtContent.
     let (dgg_offset, dgg_len) = fib.get_table_pointer(FIB_INDEX_DGG_INFO).unwrap();
@@ -419,12 +427,27 @@ fn floating_picture_writes_valid_dgg_info() {
                     Record::parse(record.data(), bse_offset, litchi_odraw::Limits::default())
                         .unwrap();
                 assert_eq!(bse.raw_kind(), RECORD_BSE);
-                assert!(
-                    bse.data()
-                        .windows(jpeg_bytes.len())
-                        .any(|window| window == jpeg_bytes.as_slice()),
-                    "embedded BLIP must contain the original JPEG bytes"
+                assert_eq!(bse.data().len(), 36);
+                let blip_size = u32::from_le_bytes(bse.data()[20..24].try_into().unwrap()) as usize;
+                let delay_offset =
+                    u32::from_le_bytes(bse.data()[28..32].try_into().unwrap()) as usize;
+                assert_eq!(
+                    u32::from_le_bytes(bse.data()[24..28].try_into().unwrap()),
+                    1
                 );
+                let (_blip_record, record_size) = Record::parse(
+                    &word_document,
+                    delay_offset,
+                    litchi_odraw::Limits::default(),
+                )
+                .unwrap();
+                assert_eq!(record_size, blip_size);
+                let blip = litchi_odraw::image::Blip::parse(
+                    &word_document[delay_offset..delay_offset + blip_size],
+                    litchi_odraw::image::Limits::default(),
+                )
+                .unwrap();
+                assert_eq!(blip.data(), jpeg_bytes.as_slice());
                 bse_count += 1;
                 bse_offset += bse_size;
             }
