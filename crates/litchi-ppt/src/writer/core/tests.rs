@@ -3,6 +3,10 @@
 use super::super::escher::FreeformGeometry;
 use super::codec::{convert_line_properties, convert_shape_to_escher, get_hyperlink_info};
 use super::*;
+use crate::header_footer::{
+    HeaderFooter, HeaderFooterOptions, HeaderFooterParent, HeaderFooterParentOrdinal,
+    HeaderFooterScope,
+};
 use crate::shapes::geometry::{GeometryRect, ShapePathType};
 use crate::writer::shape_style::{ArrowSize, ShapeColor};
 use std::io::Cursor;
@@ -277,6 +281,150 @@ fn connector_reads_back_as_a_connector() {
             Some(crate::shapes::ShapeType::Connector)
         ]
     );
+}
+
+#[test]
+fn native_group_children_round_trip_with_distinct_ids() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .begin_group(slide, 100, 100, 400, 300, 0, 0, 400, 300)
+        .unwrap();
+    writer.add_textbox(slide, 20, 30, 120, 50, "first").unwrap();
+    writer
+        .begin_group(slide, 150, 100, 200, 150, 0, 0, 200, 150)
+        .unwrap();
+    writer.add_textbox(slide, 10, 20, 80, 40, "nested").unwrap();
+    writer.end_group(slide).unwrap();
+    writer.end_group(slide).unwrap();
+
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let shapes = slides[0].shapes().unwrap();
+    assert_eq!(shapes.len(), 1);
+    let crate::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+        panic!("expected a native group");
+    };
+    assert_eq!(group.children().len(), 2);
+    assert_ne!(group.children()[0].id(), group.children()[1].id());
+    assert!(matches!(
+        group.children()[1],
+        crate::shapes::ShapeEnum::Group(_)
+    ));
+}
+
+#[test]
+fn independent_main_masters_are_persisted_and_reopened() {
+    let mut writer = Builder::new();
+    let second = writer.add_master().unwrap();
+    let first_slide = writer.add_slide().unwrap();
+    let second_slide = writer.add_slide().unwrap();
+    writer.set_slide_master(first_slide, 0).unwrap();
+    writer.set_slide_master(second_slide, second).unwrap();
+    writer
+        .set_master_header_footer(
+            second,
+            HeaderFooter {
+                scope: HeaderFooterScope::Local {
+                    parent: HeaderFooterParent::MainMaster,
+                    parent_ordinal: HeaderFooterParentOrdinal::new(second),
+                },
+                options: HeaderFooterOptions {
+                    show_footer: true,
+                    ..HeaderFooterOptions::default()
+                },
+                user_date: None,
+                header: None,
+                footer: Some("Second master".to_owned()),
+                placeholder_display: None,
+            },
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    assert_eq!(presentation.masters().unwrap().masters().count(), 2);
+    let structure = presentation.document_structure().unwrap();
+    let master_ids: Vec<_> = structure
+        .masters()
+        .iter()
+        .map(|master| master.master_id())
+        .collect();
+    assert_eq!(master_ids, vec![0x8000_0000, 0x8000_0001]);
+    let footers = presentation.header_footers().unwrap();
+    assert!(
+        footers
+            .entries()
+            .iter()
+            .any(|entry| entry.footer.as_deref() == Some("Second master"))
+    );
+}
+
+#[test]
+fn inert_ole_frame_and_payload_round_trip() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_ole_object(
+            slide,
+            50,
+            50,
+            160,
+            100,
+            b"opaque OLE payload".to_vec(),
+            crate::embedded::object::ObjectSubtype::Default,
+            "Package",
+            "application/octet-stream",
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let objects = package
+        .presentation()
+        .unwrap()
+        .ole_objects()
+        .unwrap()
+        .expect("OLE object list");
+    assert_eq!(objects.objects.len(), 1);
+}
+
+#[test]
+fn linked_media_frame_and_metadata_round_trip() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let object = crate::external_media::Object::LinkedAudio(crate::external_media::LinkedAudio {
+        kind: crate::external_media::LinkedAudioKind::Wav,
+        media: crate::external_media::Media {
+            id: 1,
+            loop_playback: false,
+            rewind_after_playing: false,
+            narration: false,
+            unused: [0, 0],
+        },
+        path: Some("C:\\media\\theme.wav".into()),
+    });
+    writer
+        .add_external_media(slide, 50, 50, 160, 100, object)
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let media = package
+        .presentation()
+        .unwrap()
+        .external_media()
+        .unwrap()
+        .expect("external media list");
+    assert_eq!(media.objects.len(), 1);
+    let crate::external_media::Object::LinkedAudio(audio) = &media.objects[0] else {
+        panic!("linked audio expected");
+    };
+    assert_eq!(audio.path.as_deref(), Some("C:\\media\\theme.wav"));
 }
 
 #[test]

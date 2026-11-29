@@ -37,9 +37,9 @@ pub(crate) use model::{
 };
 
 pub(crate) use codec::{
-    EscherBuilder, append_dg_container_with_charts, build_client_textbox,
-    create_blank_dg_container, create_dg_container_with_shapes, create_dgg_container,
-    create_dgg_container_with_blips,
+    EscherBuilder, append_dg_container_with_charts_and_groups, build_client_textbox,
+    create_blank_dg_container, create_dg_container_with_shapes, create_dgg_container_with_masters,
+    create_dgg_container_with_masters_and_blips, create_group_member_container,
 };
 
 pub(crate) use semantic::{GroupChild, GroupShape};
@@ -50,8 +50,8 @@ pub(crate) use codec::wire::Drawing as EscherDrawing;
 pub(crate) use codec::{
     build_client_data_with_hyperlink, build_client_data_with_placeholder,
     build_client_textbox_formatted, build_client_textbox_with_interactions, build_shape_properties,
-    create_dg_container_with_group, create_dg_container_with_tables, create_group_shape_container,
-    create_user_shape_container,
+    create_dg_container_with_group, create_dg_container_with_tables, create_dgg_container,
+    create_group_shape_container, create_user_shape_container,
 };
 
 /// Error type for PPT operations.
