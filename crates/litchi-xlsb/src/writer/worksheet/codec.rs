@@ -347,7 +347,7 @@ impl Worksheet {
 
     /// Write row header record with BrtColSpan elements
     ///
-    /// BrtRowHdr structure (2.4.761):
+    /// `BrtRowHdr` structure:
     /// - rw (4 bytes): Row index
     /// - ixfe (4 bytes): Style index
     /// - miyRw (2 bytes): Row height in twips (1/20 of a point)
@@ -357,9 +357,6 @@ impl Worksheet {
     /// - ccolspan (4 bytes): number of `BrtColSpan` elements
     /// - rgBrtColspan (variable): array of `BrtColSpan`, each 8 bytes
     ///   (colFirst (u32) + colLast (u32))
-    ///
-    /// The row header and column-span records are the `BrtRowHdr` and
-    /// `BrtColSpan` structures from [MS-XLSB].
     pub(super) fn write_row_header<W: Write>(
         &self,
         writer: &mut Encoder<W>,
