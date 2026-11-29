@@ -56,6 +56,47 @@ impl From<FiniteF64> for f64 {
     }
 }
 
+/// A typed display cache stored alongside a native formula reference.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FormulaCachedValue {
+    /// A finite numeric result.
+    Number(FiniteF64),
+    /// A textual result.
+    Text(String),
+    /// A Boolean result.
+    Boolean(bool),
+    /// An iWork date represented in Apple-epoch seconds.
+    Date(FiniteF64),
+    /// An iWork duration represented in seconds.
+    Duration(FiniteF64),
+}
+
+impl FormulaCachedValue {
+    /// Construct a finite numeric formula result.
+    pub fn number(value: f64) -> Result<Self, FiniteF64Error> {
+        FiniteF64::new(value).map(Self::Number)
+    }
+
+    /// Construct a finite iWork date formula result.
+    pub fn date(value: f64) -> Result<Self, FiniteF64Error> {
+        FiniteF64::new(value).map(Self::Date)
+    }
+
+    /// Construct a finite iWork duration formula result.
+    pub fn duration(value: f64) -> Result<Self, FiniteF64Error> {
+        FiniteF64::new(value).map(Self::Duration)
+    }
+
+    /// Convert the cache into a concrete format's cell value.
+    #[must_use]
+    pub fn into_value<T>(self) -> T
+    where
+        T: From<Self>,
+    {
+        T::from(self)
+    }
+}
+
 /// Seconds between the Unix epoch and Apple's 2001-01-01 UTC epoch.
 pub const APPLE_EPOCH_UNIX_OFFSET_SECONDS: f64 = 978_307_200.0;
 
