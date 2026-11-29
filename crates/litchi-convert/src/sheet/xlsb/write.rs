@@ -13,6 +13,7 @@ use litchi_xlsb::package::styles::{
 };
 use litchi_xlsb::package::styles_table::{Fill as XlsbFill, Font as XlsbFont};
 use litchi_xlsb::styles::{self, CellFormat};
+use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -163,16 +164,33 @@ fn register_styles(
     builder: &mut Builder,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u32>> {
-    let mut indexes = Vec::with_capacity(workbook.styles.cell_xfs.len());
-    indexes.push(0);
-    for xf in workbook.styles.cell_xfs.iter().skip(1) {
+    let mut references = BTreeMap::new();
+    for (sheet, value) in workbook.sheets.iter().enumerate() {
+        for column in &value.columns {
+            if let Some(xf) = column.xf {
+                references.entry(xf).or_insert(Location::Column {
+                    sheet,
+                    column: column.first,
+                });
+            }
+        }
+    }
+    let mut indexes = vec![0; workbook.styles.cell_xfs.len()];
+    for (xf_index, location) in references {
+        if xf_index == 0 {
+            continue;
+        }
+        let Some(xf) = workbook.styles.cell_xfs.get(xf_index as usize) else {
+            recorder.degraded(Category::CellStyles, location, Reason::UnreadableSource)?;
+            continue;
+        };
         let font = workbook
             .styles
             .fonts
             .get(xf.font as usize)
             .cloned()
             .unwrap_or_default();
-        let font_id = builder.styles_mut().add_font(XlsbFont {
+        let font_id = builder.styles_mut().intern_font(XlsbFont {
             name: font.name,
             size: f64::from(font.height) / 20.0,
             color: argb(workbook, &font.color),
@@ -191,7 +209,7 @@ fn register_styles(
             .iter()
             .position(|held| *held == fill_model.pattern)
             .unwrap_or(0) as u32;
-        let fill_id = builder.styles_mut().add_fill(XlsbFill {
+        let fill_id = builder.styles_mut().intern_fill(XlsbFill {
             pattern_type: pattern,
             fg_color: argb(workbook, &fill_model.foreground),
             bg_color: argb(workbook, &fill_model.background),
@@ -208,7 +226,7 @@ fn register_styles(
                 color: argb(workbook, &line.color),
             })
         };
-        let border_id = builder.styles_mut().add_border(XlsbBorder {
+        let border_id = builder.styles_mut().intern_border(XlsbBorder {
             top: side(border_model.top),
             bottom: side(border_model.bottom),
             left: side(border_model.left),
@@ -227,11 +245,7 @@ fn register_styles(
             num_fmt_id: if xf.number_format < 164 {
                 u32::from(xf.number_format)
             } else {
-                recorder.degraded(
-                    Category::NumberFormats,
-                    Location::Document,
-                    Reason::NotYetSupported,
-                )?;
+                recorder.degraded(Category::NumberFormats, location, Reason::NotYetSupported)?;
                 0
             },
             alignment: Some(styles::Alignment {
@@ -246,13 +260,9 @@ fn register_styles(
         };
         let (_, lossy) = format(workbook, xf);
         if lossy || !xf.locked || xf.hidden || xf.quote_prefix {
-            recorder.degraded(
-                Category::CellStyles,
-                Location::Document,
-                Reason::Approximated,
-            )?;
+            recorder.degraded(Category::CellStyles, location, Reason::Approximated)?;
         }
-        indexes.push(builder.styles_mut().add_cell_xf(cell) as u32);
+        indexes[xf_index as usize] = builder.styles_mut().add_cell_xf(cell) as u32;
     }
     Ok(indexes)
 }
@@ -442,16 +452,6 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                         ..ColumnSpan::default()
                     },
                 );
-            }
-            if column.xf.is_some() {
-                recorder.degraded(
-                    Category::Dimensions,
-                    Location::Column {
-                        sheet: sheet_index,
-                        column: column.first,
-                    },
-                    Reason::NotYetSupported,
-                )?;
             }
         }
         for (row, info) in &sheet.rows {

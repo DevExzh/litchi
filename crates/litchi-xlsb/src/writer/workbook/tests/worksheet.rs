@@ -93,6 +93,22 @@ fn column_spans_round_trip_without_singleton_expansion() {
 }
 
 #[test]
+fn invalid_column_style_reference_is_refused_before_publication() {
+    let mut workbook = Builder::new();
+    let mut sheet = Worksheet::new("Invalid");
+    sheet.set_column_span_with(
+        0,
+        2,
+        ColumnSpan {
+            style_id: 999,
+            ..ColumnSpan::default()
+        },
+    );
+    workbook.add_worksheet(sheet);
+    assert!(workbook.build().is_err());
+}
+
+#[test]
 fn authored_sparkline_groups_reach_the_public_worksheet_model() {
     use crate::sparkline::{
         Color as SparkColor, Colors, Formula, Group, Groups, Location, Sparkline,

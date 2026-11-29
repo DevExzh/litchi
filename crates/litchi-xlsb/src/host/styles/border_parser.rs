@@ -6,7 +6,7 @@
 use crate::package::error::{Error, Result};
 
 /// Border side information
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BorderSide {
     pub style: BorderStyle,
     pub color: Option<u32>,
@@ -56,7 +56,7 @@ impl BorderStyle {
 }
 
 /// Border container
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Border {
     pub top: Option<BorderSide>,
     pub bottom: Option<BorderSide>,

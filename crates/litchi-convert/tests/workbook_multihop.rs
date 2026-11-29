@@ -5,11 +5,11 @@
 mod common;
 
 use common::sheet::book;
-use litchi_convert::{Category, FileFormat, Options, Reason, TargetLimit, convert};
+use litchi_convert::{Category, FileFormat, OnLoss, Options, Reason, TargetLimit, convert};
 use litchi_core::sheet::{Cell as _, CellValue};
 
 fn wide_xlsx() -> Vec<u8> {
-    use litchi_xlsx::authoring::{self, Cell, ColumnInfo, RichText, Sheet, Value, Workbook};
+    use litchi_xlsx::authoring::{self, Cell, ColumnInfo, RichText, Sheet, Value, Workbook, Xf};
 
     let mut sheet = Sheet::new("Wide");
     sheet.columns.push(ColumnInfo {
@@ -28,11 +28,12 @@ fn wide_xlsx() -> Vec<u8> {
         value: Value::Text(0),
         formula: None,
     });
-    let workbook = Workbook {
+    let mut workbook = Workbook {
         sheets: vec![sheet],
         strings: vec![RichText::plain("kept")],
         ..Workbook::default()
     };
+    workbook.styles.cell_xfs.push(Xf::default());
     authoring::write(&workbook, &authoring::Options::default()).expect("write wide XLSX")
 }
 
@@ -72,6 +73,17 @@ fn note_count(book: &common::sheet::Book) -> usize {
 #[test]
 fn wide_column_span_survives_xlsx_xlsb_xls_and_direct_xls_routes() {
     let source = wide_xlsx();
+    let strict = convert(
+        &source,
+        FileFormat::Xlsb,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .expect("unused source XFs do not create a loss");
+    assert!(
+        strict.report.is_lossless(),
+        "{:?}",
+        strict.report.findings()
+    );
     let direct = convert(&source, FileFormat::Xls, &Options::new()).expect("XLSX -> XLS");
     assert_xls_reopens(&direct.output);
     assert_column_limit_finding(&direct);

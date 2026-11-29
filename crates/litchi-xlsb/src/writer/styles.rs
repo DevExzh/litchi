@@ -100,11 +100,36 @@ impl StylesWriter {
     ///
     /// The returned index includes the writer's built-in default XF at zero.
     pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
-        if let Some(index) = self.cell_xfs.iter().position(|held| *held == format) {
-            return index + 1;
-        }
         self.cell_xfs.push(format);
         self.cell_xfs.len()
+    }
+
+    pub(crate) fn cell_xf_count(&self) -> u32 {
+        u32::try_from(self.cell_xfs.len() + 1).unwrap_or(u32::MAX)
+    }
+
+    /// Add a font or reuse an equal existing font.
+    pub fn intern_font(&mut self, font: Font) -> usize {
+        if let Some(index) = self.fonts.iter().position(|held| *held == font) {
+            return index;
+        }
+        self.add_font(font)
+    }
+
+    /// Add a fill or reuse an equal existing fill.
+    pub fn intern_fill(&mut self, fill: Fill) -> usize {
+        if let Some(index) = self.fills.iter().position(|held| *held == fill) {
+            return index;
+        }
+        self.add_fill(fill)
+    }
+
+    /// Add a border or reuse an equal existing border.
+    pub fn intern_border(&mut self, border: Border) -> usize {
+        if let Some(index) = self.borders.iter().position(|held| *held == border) {
+            return index;
+        }
+        self.add_border(border)
     }
 
     /// Add a differential formatting style (DXF) with a solid fill color and
