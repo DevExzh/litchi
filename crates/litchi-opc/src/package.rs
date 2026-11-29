@@ -919,6 +919,9 @@ pub struct OpcPackage {
     /// Save preferences
     save_options: SaveOptions,
 
+    /// XML publication budgets selected by the caller for authored output.
+    xml_audit_limits: xml_minifier::audit::Limits,
+
     /// The main-document partname, with the relationship it was resolved
     /// from. [`OpcPackage::main_document_part`] reuses it only while the
     /// package's main-document relationship still has the same identifier,
@@ -960,6 +963,7 @@ impl Clone for OpcPackage {
             non_part_members: self.non_part_members.clone(),
             tolerance_report: self.tolerance_report.clone(),
             save_options: self.save_options.clone(),
+            xml_audit_limits: self.xml_audit_limits,
             main_partname: self.main_partname.clone(),
         }
     }
@@ -1033,8 +1037,22 @@ impl OpcPackage {
             non_part_members: Vec::new(),
             tolerance_report: ToleranceReport::default(),
             save_options: SaveOptions::default(),
+            xml_audit_limits: xml_minifier::audit::Limits::default(),
             main_partname: OnceLock::new(),
         }
+    }
+
+    /// Select the XML publication budgets used by later authored saves.
+    #[must_use]
+    pub fn with_xml_audit_limits(mut self, limits: xml_minifier::audit::Limits) -> Self {
+        self.xml_audit_limits = limits;
+        self
+    }
+
+    /// Return the XML publication budgets used by authored saves.
+    #[must_use]
+    pub fn xml_audit_limits(&self) -> xml_minifier::audit::Limits {
+        self.xml_audit_limits
     }
 
     /// Capture an opaque identity proof for this package handle.

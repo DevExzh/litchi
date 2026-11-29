@@ -75,8 +75,11 @@ pub fn doc_to_docx(
     prepare_images(&mut document, &mut recorder)?;
     // A part too large for the package's own reader is refused here, as
     // `litchi_docx::Error::ComposeLimit`, before any output exists.
-    let written = litchi_docx::compose::write(&document)
-        .map_err(|error| Error::write(FileFormat::Docx, error))?;
+    let written = litchi_docx::compose::write_with_limits(
+        &document,
+        recorder.options().limits.max_xml_attributes,
+    )
+    .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, &mut recorder)?;
     audit_compose_shape(&document, &written.package, &mut recorder)?;
     Ok(recorder.finish(written.package))

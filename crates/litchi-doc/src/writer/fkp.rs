@@ -272,6 +272,12 @@ pub struct PapxFkpBuilder {
 /// BX entry size in a PAPX FKP (1 byte offset + 12 bytes PHE = 13)
 const BX_SIZE: usize = 13;
 
+/// Largest direct PAPX grpprl that fits in an otherwise empty FKP page.
+pub const MAX_DIRECT_PAPX_GRPPRL: usize = 485;
+
+/// Maximum `PrcData.cbGrpprl` accepted by MS-DOC ([MS-DOC] 2.9.210).
+pub const MAX_PRC_DATA_GRPPRL: usize = 0x3FA2;
+
 impl PapxFkpBuilder {
     /// Create a new paragraph FKP builder
     #[must_use]
@@ -294,11 +300,10 @@ impl PapxFkpBuilder {
     ///
     /// # Errors
     ///
-    /// Paragraph properties that cannot fit in one page even alone (a
-    /// `grpprl` of 486 bytes or more, beside the 2-byte `istd`) are refused
-    /// with [`std::io::ErrorKind::InvalidInput`]. MS-DOC stores such
-    /// properties in the Data stream through `sprmPHugePapx`, which this
-    /// builder does not write.
+    /// Paragraph properties that cannot fit in one page even alone are
+    /// refused with [`std::io::ErrorKind::InvalidInput`]. Callers can store
+    /// those properties in the Data stream through `sprmPHugePapx` and pass
+    /// the short indirection grpprl to this builder.
     pub fn generate_pages(&self) -> Result<FkpPages, IoError> {
         if self.entries.is_empty() {
             return Ok(FkpPages {
@@ -693,12 +698,10 @@ mod tests {
     }
 
     /// A fresh table row stores its table properties in its row-end PAPX, which
-    /// grows by 22 bytes a column (`sprmTDefTable`); from 22 columns it cannot
-    /// fit one FKP page. The writer now refuses such a row with a typed error;
-    /// at the base it wrote an unreadable page (22 columns) or panicked in the
-    /// PAPX builder (23 to 63 columns).
+    /// grows by 22 bytes a column (`sprmTDefTable`). Large row properties use
+    /// `sprmPHugePapx` and a checked Data-stream `PrcData` reference.
     #[test]
-    fn fresh_writer_refuses_a_table_row_whose_properties_cannot_fit_a_page() {
+    fn fresh_writer_writes_large_table_row_properties() {
         let write = |columns: usize| {
             let mut writer = crate::builder::Builder::new();
             writer.add_table(1, columns).unwrap();
@@ -707,19 +710,55 @@ mod tests {
             package
                 .write_to(&mut output)
                 .map_err(crate::writer::WriteError::Package)?;
-            Ok(output.into_inner())
+            Ok::<Vec<u8>, crate::writer::WriteError>(output.into_inner())
         };
-        let bytes = write(21).unwrap();
-        let mut package = crate::raw::Reader::from_reader(std::io::Cursor::new(bytes)).unwrap();
-        package.document().unwrap().text().unwrap();
-        for columns in [22, 23, 40, 63] {
-            match write(columns) {
-                Err(crate::writer::WriteError::Io(error)) => {
-                    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{columns}");
-                },
-                other => panic!("{columns} columns: {:?}", other.map(|bytes| bytes.len())),
-            }
+        for columns in [21, 22, 23, 40, 63] {
+            let bytes = write(columns).unwrap();
+            let mut package = crate::raw::Reader::from_reader(std::io::Cursor::new(bytes)).unwrap();
+            let document = package.document().unwrap();
+            assert_eq!(
+                document.tables().unwrap()[0].column_count().unwrap(),
+                columns
+            );
         }
+    }
+
+    #[test]
+    fn fresh_writer_bounds_huge_papx_prcdata() {
+        let write = |count: usize| {
+            let mut writer = crate::builder::Builder::new();
+            let tabs = (0..count)
+                .map(|index| crate::parts::pap::TabStop {
+                    position: i32::try_from(index).unwrap() * 3,
+                    alignment: crate::parts::pap::TabAlignment::Left,
+                    leader: crate::parts::pap::TabLeader::None,
+                })
+                .collect();
+            writer
+                .add_formatted_paragraph(
+                    "tabs",
+                    crate::writer::ParagraphFormatting {
+                        tab_stops_to_add: tabs,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let package = writer.build()?;
+            let mut output = std::io::Cursor::new(Vec::new());
+            package
+                .write_to(&mut output)
+                .map_err(crate::writer::WriteError::Package)?;
+            Ok::<Vec<u8>, crate::writer::WriteError>(output.into_inner())
+        };
+        let legal = write(5_000).unwrap();
+        let mut package = crate::raw::Reader::from_reader(std::io::Cursor::new(legal)).unwrap();
+        package.document().unwrap().text().unwrap();
+        let error = write(5_500).unwrap_err();
+        assert!(matches!(
+            error,
+            crate::writer::WriteError::PrcDataLimit { actual, maximum }
+                if actual > maximum && maximum == MAX_PRC_DATA_GRPPRL
+        ));
     }
 
     #[test]

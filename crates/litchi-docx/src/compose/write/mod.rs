@@ -35,8 +35,21 @@ pub struct Written {
 /// [`crate::Error::ComposeLimit`] when a part would hold more than
 /// [`MAX_PART_ATTRIBUTES`] attributes, and the package graph's errors.
 pub fn write(model: &Document) -> Result<Written> {
+    write_with_limits(model, MAX_PART_ATTRIBUTES)
+}
+
+/// Builds a DOCX package with an explicit XML attribute ceiling per part.
+///
+/// The default [`write`] entry point keeps the standard package-reader
+/// ceiling. Conversion callers that have a larger, explicitly authorized
+/// XML budget can use this entry point without weakening the default.
+pub fn write_with_limits(model: &Document, max_part_attributes: usize) -> Result<Written> {
     let mut recorder = Recorder::default();
-    let package = write_package(model, &mut recorder)?;
+    let audit_limits = xml_minifier::audit::Limits::builder()
+        .attributes(max_part_attributes)
+        .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
+        .build();
+    let package = write_package(model, &mut recorder, audit_limits)?;
     Ok(Written {
         package,
         notices: recorder.notices,
@@ -52,7 +65,11 @@ impl std::fmt::Debug for Written {
     }
 }
 
-fn write_package(model: &Document, recorder: &mut Recorder) -> Result<crate::Package> {
+fn write_package(
+    model: &Document,
+    recorder: &mut Recorder,
+    audit_limits: xml_minifier::audit::Limits,
+) -> Result<crate::Package> {
     let mut writer = Writer {
         model,
         recorder: &mut *recorder,
@@ -63,8 +80,9 @@ fn write_package(model: &Document, recorder: &mut Recorder) -> Result<crate::Pac
         footers: 0,
     };
     writer.write_parts()?;
-    let package = writer.assemble()?;
-    let mut package = crate::Package::from_opc_package(package)?;
+    let package = writer.assemble(audit_limits.max_attributes())?;
+    let mut package =
+        crate::Package::from_opc_package(package.with_xml_audit_limits(audit_limits))?;
     #[cfg(feature = "vba-inspection")]
     if let Some(bytes) = &model.vba_project {
         let payload = litchi_vba::Payload::read(bytes.clone(), &litchi_vba::Limits::default())
@@ -253,17 +271,17 @@ impl Writer<'_, '_> {
         });
     }
 
-    fn assemble(&mut self) -> Result<OpcPackage> {
+    fn assemble(&mut self, max_part_attributes: usize) -> Result<OpcPackage> {
         let mut opc = OpcPackage::new();
         opc.relate_to("word/document.xml", rt::OFFICE_DOCUMENT);
         for part in std::mem::take(&mut self.parts) {
             if part.name.ends_with(".xml") {
                 let attributes = count_attributes(&part.blob);
-                if attributes > MAX_PART_ATTRIBUTES {
+                if attributes > max_part_attributes {
                     return Err(crate::Error::ComposeLimit {
                         part: part.name,
                         actual: attributes,
-                        maximum: MAX_PART_ATTRIBUTES,
+                        maximum: max_part_attributes,
                     });
                 }
             }
