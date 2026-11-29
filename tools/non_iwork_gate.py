@@ -1745,9 +1745,12 @@ def _target_platform() -> str:
 
 
 def _workspace_exclusions(plan: WorkspacePlan) -> list[str]:
-    """Return Cargo's workspace selection and all 19 non-bulk exclusions."""
+    """Return Cargo's workspace selection and every non-release exclusion."""
 
-    exclusions = [FACADE_PACKAGE, *sorted(plan.excluded_packages)]
+    exclusions = [
+        FACADE_PACKAGE,
+        *sorted(plan.excluded_packages | NON_RELEASE_PACKAGE_NAMES),
+    ]
     return [item for name in exclusions for item in ("--exclude", name)]
 
 
