@@ -1448,6 +1448,7 @@ impl Classify for litchi_docx::Error {
             | Self::ExternalHyperlinkRedactionLimit { .. }
             | Self::SectionInventoryLimit { .. }
             | Self::ComposeLimit { .. } => Class::of(Code::LimitExceeded),
+            Self::ComposeOptionLimit { .. } => Class::of(Code::InvalidArgument),
             // The shared OOXML families' typed budgets.
             Self::Common(litchi_ooxml_common::Error::Opc(error)) => error.classify(),
             Self::Common(error) if classify_common_semantic(error).is_some() => {
