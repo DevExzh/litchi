@@ -488,7 +488,7 @@ impl ReasonKind {
             litchi_convert::Reason::ExceedsTargetLimit { .. } => Self::ExceedsTargetLimit,
             litchi_convert::Reason::ProducerOptionalValueIgnored { .. } => {
                 Self::ProducerOptionalValueIgnored
-            }
+            },
             litchi_convert::Reason::Transcoded { .. } => Self::Transcoded,
             litchi_convert::Reason::ImageConversionFailed { .. } => Self::ImageConversionFailed,
             litchi_convert::Reason::ImageDroppedByPolicy { .. } => Self::ImageDroppedByPolicy,
@@ -873,7 +873,10 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
         "LocationKind",
         values(LocationKind::ALL.iter().map(|v| v.value())),
     )?;
-    tables.set_item("ImageKind", values(ImageKind::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "ImageKind",
+        values(ImageKind::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item(
         "TargetLimit",
         values(TargetLimit::ALL.iter().map(|v| v.value())),

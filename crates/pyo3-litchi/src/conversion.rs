@@ -138,17 +138,15 @@ impl ConversionLocation {
             Core::Paragraph { story, index } => Self {
                 story: Some(Story::from_core(story)),
                 index: Some(index),
+                detail: (Story::from_core(story) == Story::Unknown)
+                    .then(|| format!("story={story:?}")),
                 ..Self::empty(LocationKind::Paragraph)
             },
             Core::Table { index } => Self {
                 index: Some(index),
                 ..Self::empty(LocationKind::Table)
             },
-            Core::TableCell {
-                table,
-                row,
-                column,
-            } => Self {
+            Core::TableCell { table, row, column } => Self {
                 table: Some(table),
                 row: Some(row),
                 column: Some(column),
@@ -161,17 +159,15 @@ impl ConversionLocation {
             Core::Note { story, index } => Self {
                 story: Some(Story::from_core(story)),
                 index: Some(index),
+                detail: (Story::from_core(story) == Story::Unknown)
+                    .then(|| format!("story={story:?}")),
                 ..Self::empty(LocationKind::Note)
             },
             Core::Sheet { sheet } => Self {
                 sheet: Some(sheet),
                 ..Self::empty(LocationKind::Sheet)
             },
-            Core::Cell {
-                sheet,
-                row,
-                column,
-            } => Self {
+            Core::Cell { sheet, row, column } => Self {
                 sheet: Some(sheet),
                 row: Some(row as usize),
                 column: Some(column as usize),
@@ -283,22 +279,33 @@ impl ConversionReason {
                 result.limit = Some(TargetLimit::from_core(*limit));
                 result.value = Some(*value);
                 result.maximum = Some(*maximum);
-            }
+                if result.limit == Some(TargetLimit::Unknown) {
+                    result.detail = Some(format!("limit={limit:?}"));
+                }
+            },
             Core::ProducerOptionalValueIgnored { field, value } => {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
-            }
+            },
             Core::Transcoded { from, to } => {
                 result.source_image = Some(ImageKind::from_core(*from));
                 result.target_image = Some(ImageKind::from_core(*to));
-            }
+                if result.source_image == Some(ImageKind::Unknown)
+                    || result.target_image == Some(ImageKind::Unknown)
+                {
+                    result.detail = Some(format!("from={from:?}, to={to:?}"));
+                }
+            },
             Core::ImageConversionFailed { from } | Core::ImageDroppedByPolicy { from } => {
                 result.source_image = Some(ImageKind::from_core(*from));
-            }
+                if result.source_image == Some(ImageKind::Unknown) {
+                    result.detail = Some(format!("from={from:?}"));
+                }
+            },
             _ if kind == ReasonKind::Unknown => {
                 result.detail = Some(format!("{reason:?}"));
-            }
-            _ => {}
+            },
+            _ => {},
         }
         result
     }
@@ -316,15 +323,20 @@ pub struct ConversionFinding {
     location: ConversionLocation,
     /// The reason for the finding.
     reason: ConversionReason,
+    /// Debug detail retained only for a future core category variant.
+    detail: Option<String>,
 }
 
 impl ConversionFinding {
     pub(crate) fn from_core(finding: &litchi_convert::Finding) -> Self {
+        let category = Category::from_core(finding.category);
         Self {
-            category: Category::from_core(finding.category),
+            category,
             severity: Severity::from_core(finding.severity),
             location: ConversionLocation::from_core(finding.location),
             reason: ConversionReason::from_core(&finding.reason),
+            detail: (category == Category::Unknown)
+                .then(|| format!("category={:?}", finding.category)),
         }
     }
 }

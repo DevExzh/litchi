@@ -754,6 +754,7 @@ class ConversionFinding:
     severity: Severity
     location: ConversionLocation
     reason: ConversionReason
+    detail: Optional[str]
 
 @final
 class ConversionReport:
