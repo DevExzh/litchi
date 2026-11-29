@@ -1385,8 +1385,11 @@ class SaveTests(WriteAssertions):
                 file.save_as(path, xlsx_xml_attribute_limit=250_000),
                 0,
             )
-            with self.assertRaises(LitchiError):
-                file.save_as(path, xlsx_xml_attribute_limit=True)  # type: ignore[arg-type]
+            for value in (True, -1, 1 << 100):
+                with self.subTest(value=value), self.assertRaises(L.PropertyError) as caught:
+                    file.save_as(path, xlsx_xml_attribute_limit=value)  # type: ignore[arg-type]
+                self.assertIs(caught.exception.code, E.InvalidArgument)
+                self.assertIn("xlsx_xml_attribute_limit", caught.exception.message)
 
     def test_save_as_and_save_round_trip_every_format(self) -> None:
         builders: Dict[str, Callable[[], File]] = {

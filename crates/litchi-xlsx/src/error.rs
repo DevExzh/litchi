@@ -372,6 +372,8 @@ pub enum LimitKind {
     ExternalLinks(crate::external_links::LimitKind),
     /// Worksheet OLE-object XML and payload budgets.
     OleObjects(crate::ole_objects::LimitKind),
+    /// Aggregate XML attributes in one generated XML part.
+    XmlAttributes,
     /// Workbook connection XML and collection budgets.
     Connections(crate::connections::LimitKind),
     /// Rich-value refresh interval XML and collection budgets.
@@ -433,6 +435,7 @@ impl LimitKind {
             Self::DataModel(kind) => kind.as_str(),
             Self::ExternalLinks(kind) => kind.as_str(),
             Self::OleObjects(kind) => kind.as_str(),
+            Self::XmlAttributes => "aggregate XML attributes per XML part",
             Self::Connections(kind) => kind.as_str(),
             Self::RichValueRefresh(kind) => kind.as_str(),
             Self::RichValues(kind) => kind.as_str(),

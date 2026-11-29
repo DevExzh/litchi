@@ -247,10 +247,15 @@ impl File {
                 .xlsx_xml_attribute_limit
                 .is_some_and(|limit| limit > litchi_xlsx::XML_ATTRIBUTE_CEILING)
         {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "the XLSX XML attribute limit exceeds the supported ceiling",
-            ));
+            let requested = options
+                .xlsx_xml_attribute_limit
+                .expect("checked XLSX XML attribute limit");
+            return Err(litchi_xlsx::Error::InvalidLimit {
+                kind: litchi_xlsx::LimitKind::XmlAttributes,
+                value: u64::try_from(requested).unwrap_or(u64::MAX),
+                maximum: u64::try_from(litchi_xlsx::XML_ATTRIBUTE_CEILING).unwrap_or(u64::MAX),
+            }
+            .into());
         }
 
         #[cfg(not(any(

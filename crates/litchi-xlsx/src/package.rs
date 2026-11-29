@@ -618,7 +618,11 @@ impl Package {
     ) -> Result<()> {
         let limits = xml_minifier::audit::Limits::builder()
             .attributes(max_attributes)
-            .map_err(|error| XlsxError::Invalid(error.to_string()))?
+            .map_err(|error| XlsxError::InvalidLimit {
+                kind: crate::error::LimitKind::XmlAttributes,
+                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
+                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
+            })?
             .build();
         writer::write_to_with_xml_limits(self.opc(), sink, limits)
     }

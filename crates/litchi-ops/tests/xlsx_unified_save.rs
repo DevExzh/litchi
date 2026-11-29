@@ -5,6 +5,7 @@
 //! intact during no-op and cell-edit publication.
 #![cfg(feature = "xlsx")]
 
+use std::error::Error as _;
 use std::io::{self, Cursor, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -239,6 +240,39 @@ fn authored_xlsx_xml_attribute_limit_is_typed_and_reopens() {
             .as_deref(),
         Some("edited")
     );
+}
+
+#[test]
+fn authored_xlsx_save_limit_above_canonical_ceiling_keeps_typed_error() {
+    let edited = create(FileFormat::Xlsx)
+        .expect("create XLSX")
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .expect("edit XLSX");
+    let directory = tempfile::tempdir().expect("limit directory");
+    let destination = directory.path().join("invalid-limit.xlsx");
+    let error = edited
+        .save_with(
+            SaveTo::Path(&destination),
+            &SaveOptions::new().xlsx_xml_attribute_limit(litchi_xlsx::XML_ATTRIBUTE_CEILING + 1),
+        )
+        .expect_err("an authored XLSX limit above the immutable ceiling");
+    assert_eq!(error.code(), Code::InvalidArgument, "{error:?}");
+    let leaf = error
+        .source()
+        .and_then(|source| source.downcast_ref::<litchi_xlsx::Error>())
+        .expect("typed XLSX limit source");
+    assert!(matches!(
+        leaf,
+        litchi_xlsx::Error::InvalidLimit {
+            kind: litchi_xlsx::LimitKind::XmlAttributes,
+            value,
+            maximum,
+        } if *value == (litchi_xlsx::XML_ATTRIBUTE_CEILING + 1) as u64
+            && *maximum == litchi_xlsx::XML_ATTRIBUTE_CEILING as u64
+    ));
 }
 
 #[test]

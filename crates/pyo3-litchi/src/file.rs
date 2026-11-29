@@ -1051,6 +1051,7 @@ impl File {
         py: Python<'_>,
         path: Option<PathBuf>,
         overwrite: bool,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)]
         xlsx_xml_attribute_limit: Option<usize>,
     ) -> PyResult<u64> {
         let file = self.handle()?;
@@ -1091,6 +1092,7 @@ impl File {
         py: Python<'_>,
         path: PathBuf,
         overwrite: bool,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)]
         xlsx_xml_attribute_limit: Option<usize>,
     ) -> PyResult<u64> {
         self.save(py, Some(path), overwrite, xlsx_xml_attribute_limit)

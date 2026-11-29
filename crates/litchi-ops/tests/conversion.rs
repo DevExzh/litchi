@@ -167,6 +167,38 @@ fn edited_xlsx_snapshot_xml_limit_is_forwarded() {
 }
 
 #[test]
+fn authored_xlsx_xml_limit_rejects_above_canonical_ceiling_as_typed_error() {
+    let edited = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .unwrap();
+    let options = Options::new().limits(
+        litchi_ops::conversion::Limits::new()
+            .max_xml_attributes(litchi_xlsx::XML_ATTRIBUTE_CEILING + 1),
+    );
+    let error = edited
+        .convert_to_with(FileFormat::Xlsb, &options)
+        .expect_err("an authored XLSX limit above the immutable ceiling");
+    assert_eq!(error.code(), Code::InvalidArgument, "{error:?}");
+    let leaf = error
+        .source()
+        .and_then(|source| source.downcast_ref::<litchi_xlsx::Error>())
+        .expect("typed XLSX limit source");
+    assert!(matches!(
+        leaf,
+        litchi_xlsx::Error::InvalidLimit {
+            kind: litchi_xlsx::LimitKind::XmlAttributes,
+            value,
+            maximum,
+        } if *value == (litchi_xlsx::XML_ATTRIBUTE_CEILING + 1) as u64
+            && *maximum == litchi_xlsx::XML_ATTRIBUTE_CEILING as u64
+    ));
+}
+
+#[test]
 fn edited_snapshot_input_budget_is_single_and_cumulative() {
     let source = open_bytes(fixture("ooxml/docx/documentProperties.docx")).unwrap();
     let mut snapshot = Vec::new();
