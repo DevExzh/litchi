@@ -459,6 +459,7 @@ py_enum! {
         Rounded => "rounded",
         ExceedsTargetLimit => "exceeds_target_limit",
         ProducerOptionalValueIgnored => "producer_optional_value_ignored",
+        CommentAuthorNormalized => "comment_author_normalized",
         Transcoded => "transcoded",
         ImageConversionFailed => "image_conversion_failed",
         ImageDroppedByPolicy => "image_dropped_by_policy",
@@ -489,6 +490,7 @@ impl ReasonKind {
             litchi_convert::Reason::ProducerOptionalValueIgnored { .. } => {
                 Self::ProducerOptionalValueIgnored
             },
+            litchi_convert::Reason::CommentAuthorNormalized => Self::CommentAuthorNormalized,
             litchi_convert::Reason::Transcoded { .. } => Self::Transcoded,
             litchi_convert::Reason::ImageConversionFailed { .. } => Self::ImageConversionFailed,
             litchi_convert::Reason::ImageDroppedByPolicy { .. } => Self::ImageDroppedByPolicy,

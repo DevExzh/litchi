@@ -486,6 +486,8 @@ pub enum Reason {
     CachedValueOnly,
     /// A font was replaced by a fallback.
     FontSubstituted,
+    /// A blank comment author used the target's required neutral author token.
+    CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.
     UnreadableSource,
     /// The conversion invalidates the construct (for example a signature).
