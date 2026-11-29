@@ -57,7 +57,7 @@ conversion = [
     "xlsb",
     "dep:litchi-convert",
     "dep:litchi-ops",
-    "litchi-ops/conversion",
+    "litchi-ops?/conversion",
 ]
 
 # Format leaves
