@@ -179,13 +179,11 @@ fn a_pptx_text_view_pages_by_slide() {
 
 #[cfg(feature = "rtf")]
 #[test]
-fn a_renderer_without_options_refuses_bounded_ones() {
+fn a_legacy_text_renderer_applies_line_bounds() {
     let file = litchi_ops::open_bytes(br"{\rtf1 Hello\par World}".to_vec()).unwrap();
     assert!(file.view_with(Mode::Text, &Options::default()).is_ok());
     let page = Options::builder().start(2).build().unwrap();
-    let error = file.view_with(Mode::Text, &page).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(error.format(), Some(FileFormat::Rtf));
+    assert_eq!(file.view_with(Mode::Text, &page).unwrap(), "World\n");
 }
 
 #[test]

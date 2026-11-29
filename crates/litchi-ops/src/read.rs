@@ -1,11 +1,80 @@
 //! Static File dispatch to unified read adapters.
 
+use std::fmt;
+
 use crate::node::Node;
 use crate::path::IntoPath;
 use crate::query::{IntoQuery, Matches};
 use crate::view::{Mode, Options};
 use crate::{Error, Family, File, Result};
 use litchi_core::FileFormat;
+
+/// A line window applied to renderers whose native view adapter predates the
+/// public bounded options API. It buffers only the current line, so a large
+/// document is never collected before the selected window is written.
+struct LineWindow<'a, W: fmt::Write + ?Sized> {
+    output: &'a mut W,
+    pending: String,
+    next_line: u32,
+    first: u32,
+    last: Option<u32>,
+}
+
+impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
+    fn new(output: &'a mut W, options: &Options) -> Self {
+        let first = options.start().unwrap_or(1);
+        let last = match (options.end(), options.max_lines()) {
+            (Some(end), Some(max)) => Some(end.min(first.saturating_add(max - 1))),
+            (Some(end), None) => Some(end),
+            (None, Some(max)) => Some(first.saturating_add(max - 1)),
+            (None, None) => None,
+        };
+        Self {
+            output,
+            pending: String::new(),
+            next_line: 1,
+            first,
+            last,
+        }
+    }
+
+    fn emit(&mut self, line: &str, newline: bool) -> fmt::Result {
+        let selected =
+            self.next_line >= self.first && self.last.is_none_or(|last| self.next_line <= last);
+        if selected {
+            self.output.write_str(line)?;
+            if newline {
+                self.output.write_char('\n')?;
+            }
+        }
+        self.next_line = self.next_line.saturating_add(1);
+        Ok(())
+    }
+
+    fn finish(mut self) -> fmt::Result {
+        if !self.pending.is_empty() {
+            let line = std::mem::take(&mut self.pending);
+            self.emit(&line, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let mut start = 0;
+        for (offset, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                self.pending.push_str(&text[start..offset]);
+                let line = std::mem::take(&mut self.pending);
+                self.emit(&line, true)?;
+                start = offset + 1;
+            }
+        }
+        self.pending.push_str(&text[start..]);
+        Ok(())
+    }
+}
 
 #[cfg_attr(
     not(any(
@@ -402,6 +471,13 @@ impl File {
     /// As [`Self::view_with`].
     pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
         self.check_view_options(mode, options)?;
+        if self.needs_generic_line_window(mode, options) {
+            return Err(Error::new(
+                crate::Code::UnsupportedCapability,
+                "bounded JSON is unavailable for this renderer",
+            )
+            .with_suggestion("use `view_with` for a bounded textual view"));
+        }
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_json(self, options).map(crate::view::Json::issues);
         }
@@ -470,7 +546,7 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view`], with `io_error` when the sink rejects output.
-    pub fn view_to<W: std::fmt::Write>(&self, mode: Mode, output: &mut W) -> Result<()> {
+    pub fn view_to<W: fmt::Write>(&self, mode: Mode, output: &mut W) -> Result<()> {
         self.view_to_with(mode, &Options::default(), output)
     }
 
@@ -479,13 +555,36 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view_with`], with `io_error` when the sink rejects output.
-    pub fn view_to_with<W: std::fmt::Write>(
+    pub fn view_to_with<W: fmt::Write>(
         &self,
         mode: Mode,
         options: &Options,
         output: &mut W,
     ) -> Result<()> {
         self.check_view_options(mode, options)?;
+        if let Self::Signed(signed) = self {
+            return signed.file().view_to_with(mode, options, output);
+        }
+        if self.needs_generic_line_window(mode, options) {
+            let mut window = LineWindow::new(output, options);
+            self.view_to_with_inner(mode, options, &mut window)?;
+            window.finish().map_err(|_| {
+                Error::new(
+                    crate::Code::IoError,
+                    "the view output sink refused to write",
+                )
+            })?;
+            return Ok(());
+        }
+        self.view_to_with_inner(mode, options, output)
+    }
+
+    fn view_to_with_inner<W: fmt::Write>(
+        &self,
+        mode: Mode,
+        options: &Options,
+        output: &mut W,
+    ) -> Result<()> {
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_to(self, options, output);
         }
@@ -526,7 +625,7 @@ impl File {
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
                 crate::format::iwork::views::view_to(handle, mode, output)
             },
-            Self::Signed(signed) => signed.file().view_to_with(mode, options, output),
+            Self::Signed(signed) => signed.file().view_to_with_inner(mode, options, output),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
@@ -535,6 +634,28 @@ impl File {
 }
 
 impl File {
+    fn needs_generic_line_window(&self, mode: Mode, options: &Options) -> bool {
+        if options.start().is_none() && options.end().is_none() && options.max_lines().is_none() {
+            return false;
+        }
+        if !matches!(mode, Mode::Text | Mode::Annotated) {
+            return false;
+        }
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(_) => true,
+            #[cfg(feature = "rtf")]
+            Self::Rtf(_) => true,
+            #[cfg(feature = "odt")]
+            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => true,
+            #[cfg(odf_objects)]
+            Self::Odg(_) | Self::Odc(_) | Self::Odi(_) | Self::Odb(_) | Self::Odf(_) => true,
+            #[cfg(iwork_adapter)]
+            Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => true,
+            _ => false,
+        }
+    }
+
     /// Refuse bounded view options for a format whose renderer takes none.
     fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
         if mode == Mode::Issues {
@@ -559,23 +680,13 @@ impl File {
             )
             .with_suggestion("bound the text or annotated view instead"));
         }
-        let takes_options = match self {
-            #[cfg(feature = "doc")]
-            Self::Doc(_) => false,
-            #[cfg(feature = "rtf")]
-            Self::Rtf(_) => false,
-            #[cfg(feature = "odt")]
-            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => false,
-            #[cfg(odf_objects)]
-            Self::Odg(_) | Self::Odc(_) | Self::Odi(_) | Self::Odb(_) | Self::Odf(_) => false,
-            #[cfg(iwork_adapter)]
-            Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => false,
-            _ => true,
-        };
-        if let Some(format) = self.format()
-            && !takes_options
-        {
-            options.require_unbounded(format)?;
+        if options.columns().is_some() || options.range().is_some() {
+            if self.family() != Some(Family::Workbook) {
+                return Err(Error::new(
+                    crate::Code::InvalidArgument,
+                    "worksheet columns and ranges apply only to workbook views",
+                ));
+            }
         }
         #[cfg(workbook_view)]
         if let Some(range) = options.range()
@@ -874,3 +985,21 @@ macro_rules! with_spec {
 }
 
 pub(crate) use with_spec;
+
+#[cfg(test)]
+mod line_window_tests {
+    use super::{LineWindow, Options};
+    use std::fmt::Write as _;
+
+    #[test]
+    fn selects_requested_lines_and_flushes_a_final_partial_line() {
+        let options = Options::builder().start(2).max_lines(3).build().unwrap();
+        let mut output = String::new();
+        {
+            let mut window = LineWindow::new(&mut output, &options);
+            write!(window, "one\ntwo\nthree\nfour").unwrap();
+            window.finish().unwrap();
+        }
+        assert_eq!(output, "two\nthree\nfour");
+    }
+}

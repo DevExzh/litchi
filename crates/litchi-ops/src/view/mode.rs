@@ -145,9 +145,11 @@ impl Mode {
 /// - columns and ranges select worksheet cells, so a document or
 ///   presentation view refuses them with [`Code::InvalidArgument`];
 /// - a range naming a sheet the workbook lacks is [`Code::NotFound`];
-/// - a format whose text and annotated renderers take no options (DOC,
-///   RTF, the ODT family, the ODF object formats and iWork) refuses bounded
-///   options there with [`Code::UnsupportedCapability`].
+/// - bounded JSON is refused for renderers that only provide a textual
+///   projection; use [`File::view_with`] for those formats;
+/// - document and object-tree text renderers apply line bounds through their
+///   streaming sink, while workbook renderers additionally apply columns and
+///   ranges to cells.
 ///
 /// ```
 /// use litchi_ops::view::{Column, Options, SheetRange};
@@ -241,19 +243,6 @@ impl Options {
         self.columns
             .as_ref()
             .is_none_or(|columns| columns.binary_search(&Column(column)).is_ok())
-    }
-
-    /// Refuse bounded options for a renderer that takes none.
-    pub(crate) fn require_unbounded(&self, format: litchi_core::FileFormat) -> Result<()> {
-        if self.is_unbounded() {
-            return Ok(());
-        }
-        Err(Error::new(
-            Code::UnsupportedCapability,
-            "this format's views do not take view options",
-        )
-        .with_format(format)
-        .with_suggestion("render the view with `Options::default()`"))
     }
 
     /// Workbooks: the columns of OfficeCLI's `--cols A,C`, as letters.
