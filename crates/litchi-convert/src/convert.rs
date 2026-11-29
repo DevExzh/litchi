@@ -430,6 +430,22 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "sheet")]
+    #[test]
+    fn xlsx_authoring_stream_observes_the_serialized_output_ceiling() {
+        let source = litchi_xls::Package::new().unwrap().to_bytes().unwrap();
+        let options = Options::new().limits(crate::Limits::new().max_output_bytes(0));
+        let error = convert(&source, FileFormat::Xlsx, &options).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LimitExceeded {
+                limit: LimitKind::OutputBytes,
+                maximum: 0,
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn unknown_target_extension_is_refused() {
         let dir = tempfile::tempdir().unwrap();
