@@ -239,7 +239,7 @@ fn publish_data_model(
             )?)
         },
     };
-    let uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(invalid)?;
+    let uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(Error::Uri)?;
     match value {
         // Only `PartNotFound` proves the Data Model part absent; any other
         // refusal propagates rather than reading as absence.
@@ -543,7 +543,7 @@ fn validate_model_contents(
     let profile = inspect_xldm(data, &xldm_limits(package.read_limits()))?.profile();
     validate_inbound_relationships(
         package,
-        &PackURI::new(part_name).map_err(invalid)?,
+        &PackURI::new(part_name).map_err(Error::Uri)?,
         (profile == StorageProfile::Tabular150).then_some(workbook_name),
     )?;
     validate_connections(package, workbook_name, definition)
@@ -1405,7 +1405,7 @@ fn capture_source(
     _model: Option<&ModelView>,
 ) -> Result<SourceState> {
     let workbook = package.get_part(workbook_name)?;
-    let model_uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(invalid)?;
+    let model_uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(Error::Uri)?;
     // Only `PartNotFound` proves the model part absent; any other refusal
     // propagates rather than capturing a source without it.
     let model_part = match package.get_part(&model_uri) {
@@ -1462,7 +1462,7 @@ fn incoming_model_relationships(
     target: &PackURI,
 ) -> Result<Vec<RelationshipState>> {
     let mut values = Vec::new();
-    let package_source = PackURI::new("/").map_err(invalid)?;
+    let package_source = PackURI::new("/").map_err(Error::Uri)?;
     for relationship in package.rels().iter() {
         if relationship.is_external() {
             continue;
@@ -1516,7 +1516,7 @@ fn publish_snapshot(
         &snapshot.source.workbook_relationships,
         package.read_limits(),
     )?;
-    let model_uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(invalid)?;
+    let model_uri = PackURI::new(DATA_MODEL_PART_NAME).map_err(Error::Uri)?;
     match snapshot.source.model_part.as_ref() {
         Some(part) => publish_source_part(package, part)?,
         None => match package.get_part(&model_uri) {

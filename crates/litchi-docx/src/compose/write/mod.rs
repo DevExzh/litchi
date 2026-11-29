@@ -267,8 +267,7 @@ impl Writer<'_, '_> {
                     });
                 }
             }
-            let name = PackURI::new(&part.name)
-                .map_err(|error| crate::Error::InvalidUri(error.to_string()))?;
+            let name = PackURI::new(&part.name).map_err(crate::Error::InvalidUri)?;
             let mut blob_part = BlobPart::new(name, part.content_type, part.blob);
             for (id, reltype, target, external) in part.rels.entries {
                 blob_part

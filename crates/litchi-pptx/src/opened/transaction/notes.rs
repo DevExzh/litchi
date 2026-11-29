@@ -104,7 +104,7 @@ impl Edit {
         let bound = self.working.part_count().saturating_add(1);
         for index in 1..=bound {
             let name = PackURI::new(format!("/ppt/notesSlides/notesSlide{index}.xml"))
-                .map_err(Error::Invalid)?;
+                .map_err(Error::Uri)?;
             if self.working.validate_new_part_name(&name).is_ok() && !targeted(&name) {
                 return Ok(name);
             }

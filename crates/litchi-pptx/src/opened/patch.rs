@@ -815,7 +815,7 @@ impl Patch {
             let (right_other, right_root) = right_metadata.partition_root(limits)?;
             conflicts.push(PlannedConflict {
                 conflict: Conflict {
-                    name: PackURI::new("/").map_err(Error::Invalid)?,
+                    name: PackURI::new("/").map_err(Error::Uri)?,
                 },
                 candidates: ConflictCandidates::Root {
                     left: left.root.clone(),
@@ -1551,7 +1551,7 @@ fn applied_with_revision(
     if let Some((_before, after)) = &patch.root
         && !patch
             .metadata
-            .has_relationships(&PackURI::new("/").map_err(Error::Invalid)?)
+            .has_relationships(&PackURI::new("/").map_err(Error::Uri)?)
     {
         replace_relationships(candidate.rels_mut(), after)?;
     }
@@ -1608,7 +1608,7 @@ fn validate_before(package: &OpcPackage, patch: &Patch) -> Result<()> {
     if let Some((before, _after)) = &patch.root
         && !(if patch
             .metadata
-            .has_relationships(&PackURI::new("/").map_err(Error::Invalid)?)
+            .has_relationships(&PackURI::new("/").map_err(Error::Uri)?)
         {
             relationship_changes_match(package.rels(), before, _after, false)
         } else {
@@ -1631,7 +1631,7 @@ fn validate_after(package: &OpcPackage, patch: &Patch) -> Result<()> {
     if let Some((_before, after)) = &patch.root
         && !(if patch
             .metadata
-            .has_relationships(&PackURI::new("/").map_err(Error::Invalid)?)
+            .has_relationships(&PackURI::new("/").map_err(Error::Uri)?)
         {
             relationship_changes_match(package.rels(), _before, after, true)
         } else {
@@ -1694,7 +1694,7 @@ fn validate_topology_dependencies(package: &OpcPackage, patch: &Patch) -> Result
             added.insert(folded(delta.name.as_str())?);
         }
     }
-    let root = PackURI::new("/").map_err(Error::Invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     for (owner, graph) in std::iter::once((&root, package.rels())).chain(
         package
             .iter_parts()

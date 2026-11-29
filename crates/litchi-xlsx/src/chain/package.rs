@@ -388,7 +388,7 @@ fn next_part_name(package: &OpcPackage) -> Result<PackURI> {
         } else {
             format!("/xl/calcChain{suffix}.xml")
         };
-        let candidate = PackURI::new(&name).map_err(invalid)?;
+        let candidate = PackURI::new(&name).map_err(Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

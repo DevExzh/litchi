@@ -5,6 +5,7 @@ use crate::shape::designer::{
     DrawingProperties, Limits as DesignerLimits, PROPERTIES_EXTENSION_URI,
 };
 use crate::{Error, Result};
+use litchi_drawingml::color::Argb;
 
 #[cfg(feature = "automatic-fonts")]
 use litchi_fonts::{CollectGlyphs, GlyphMap, Request, Style};
@@ -269,12 +270,24 @@ impl Shape {
     }
 
     /// Set the text sRGB color.
-    pub fn color(&mut self, color: &str) -> &mut Self {
+    pub fn color(&mut self, color: Argb) -> &mut Self {
         if let ShapeType::TextBox { format, .. } = &mut self.shape_type {
-            format.color = Some(color.to_string());
+            format.color = Some(color);
             self.modified = true;
         }
         self
+    }
+
+    /// Parse and set the text sRGB color.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `color` is not six or eight hexadecimal digits.
+    pub fn try_color(&mut self, color: &str) -> Result<&mut Self> {
+        let color = color
+            .parse::<Argb>()
+            .map_err(|_| Error::Invalid("text color must be RRGGBB or AARRGGBB".into()))?;
+        Ok(self.color(color))
     }
 
     /// Return the shape as `PresentationML` owned by a slide part.
@@ -350,8 +363,15 @@ impl Shape {
                 }
                 if let Some(color) = &format.color {
                     xml.push_str("><a:solidFill><a:srgbClr val=\"");
-                    xml.push_str(&escape_xml(color));
-                    xml.push_str("\"/></a:solidFill><a:endParaRPr lang=\"en-US\"/></a:rPr><a:t>");
+                    xml.push_str(&color.rgb().to_string());
+                    if let Some(alpha) = color.alpha() {
+                        xml.push_str("\"><a:alpha val=\"");
+                        xml.push_str(&(u32::from(alpha) * 100_000 / 255).to_string());
+                        xml.push_str("\"/></a:srgbClr>");
+                    } else {
+                        xml.push_str("\"/>");
+                    }
+                    xml.push_str("</a:solidFill><a:endParaRPr lang=\"en-US\"/></a:rPr><a:t>");
                 } else {
                     xml.push_str("/><a:t>");
                 }

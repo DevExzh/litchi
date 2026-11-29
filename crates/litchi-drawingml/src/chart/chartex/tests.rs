@@ -51,9 +51,9 @@ fn every_family_round_trips_through_its_spec() {
 #[test]
 fn formatting_survives_the_round_trip() {
     let mut appearance = Appearance {
-        increase_color: Some("00AA00".into()),
-        decrease_color: Some("C00000".into()),
-        total_color: Some("804472C4".into()),
+        increase_color: Some("00AA00".parse().unwrap()),
+        decrease_color: Some("C00000".parse().unwrap()),
+        total_color: Some("804472C4".parse().unwrap()),
         labels: Some(Labels {
             value: true,
             position: Some(DataLabelPosition::OutsideEnd),
@@ -76,9 +76,18 @@ fn formatting_survives_the_round_trip() {
     let chart = read(&xml, &Limits::DEFAULT).unwrap();
     assert!(chart.is_authored(&xml, &Limits::DEFAULT));
     let got = chart.spec.appearance();
-    assert_eq!(got.increase_color.as_deref(), Some("00AA00"));
-    assert_eq!(got.decrease_color.as_deref(), Some("C00000"));
-    assert_eq!(got.total_color.as_deref(), Some("804472C4"));
+    assert_eq!(
+        got.increase_color.map(|color| color.to_string()).as_deref(),
+        Some("00AA00")
+    );
+    assert_eq!(
+        got.decrease_color.map(|color| color.to_string()).as_deref(),
+        Some("C00000")
+    );
+    assert_eq!(
+        got.total_color.map(|color| color.to_string()).as_deref(),
+        Some("804472C4")
+    );
     assert_eq!(got.subtotals, Some(vec![0, 3]));
     assert_eq!(got.axis_max, Some(40.0));
     assert_eq!(got.gap_width, Some(80));
@@ -103,7 +112,11 @@ fn formatting_survives_the_round_trip() {
     assert_eq!(chart.spec.appearance().bins.unwrap().count, Some(4));
 
     let spec = sample(Kind::Treemap).with_appearance(Appearance {
-        colors: vec!["FF0000".into(), "00FF00".into(), "0000FF".into()],
+        colors: vec![
+            "FF0000".parse().unwrap(),
+            "00FF00".parse().unwrap(),
+            "0000FF".parse().unwrap(),
+        ],
         parent_labels: Some(ParentLabels::Banner),
         ..Appearance::default()
     });

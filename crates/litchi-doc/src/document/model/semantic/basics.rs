@@ -1,11 +1,13 @@
 use super::prelude::*;
 
 fn parse_deferred_source<T>(
-    source: &std::result::Result<Option<Vec<u8>>, String>,
+    source: &DeferredResult<Option<Vec<u8>>>,
     parser: impl Fn(&[u8]) -> Result<T>,
-) -> std::result::Result<Option<T>, String> {
+) -> DeferredResult<Option<T>> {
     match source {
-        Ok(Some(bytes)) => parser(bytes).map(Some).map_err(|error| error.to_string()),
+        Ok(Some(bytes)) => parser(bytes)
+            .map(Some)
+            .map_err(|error| crate::package::DeferredError::parse(error.to_string())),
         Ok(None) => Ok(None),
         Err(error) => Err(error.clone()),
     }
@@ -245,9 +247,7 @@ impl Document {
             })
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid saved selection metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 
@@ -261,9 +261,7 @@ impl Document {
             parse_deferred_source(&self.0.paragraph_groups_source, PgpArray::parse_bytes)
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid paragraph-group metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 
@@ -277,9 +275,7 @@ impl Document {
             parse_deferred_source(&self.0.dofr_records_source, DofrArray::parse_bytes)
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid RgDofr metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 
@@ -304,9 +300,7 @@ impl Document {
             ))
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid print-environment metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 
@@ -324,9 +318,7 @@ impl Document {
             )
         }) {
             Ok(value) => Ok(value.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid VBA signature metadata: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 

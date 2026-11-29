@@ -791,8 +791,11 @@ impl Edit {
                 splice.replace(stretch, FALLBACK_FILL);
             }
             let place = (
-                horizontal(&prepared.omml, site.align.as_deref())?,
-                vertical(block.anchor.as_deref()),
+                horizontal(
+                    &prepared.omml,
+                    site.align.as_deref().and_then(|token| token.parse().ok()),
+                )?,
+                vertical(block.anchor.as_deref().and_then(|token| token.parse().ok())),
             );
             let png = fallback_picture(&picture, frame, block.insets, place)?;
             let part_name = free_part_name(&self.working, "/ppt/media/image", ".png")?;

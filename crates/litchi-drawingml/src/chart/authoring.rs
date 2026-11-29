@@ -53,6 +53,8 @@ use crate::chart::types::{
     AxisPosition, BarDirection, BarGrouping, DataLabelPosition, LegendPosition, MarkerStyle,
     RadarStyle, ScatterStyle,
 };
+use crate::color::{Argb, Rgb};
+use crate::line::PresetDash;
 use crate::{Error, Result};
 
 mod read;
@@ -262,7 +264,7 @@ pub struct Series {
     /// precedence over this series' entry of [`Appearance::colors`]. On a
     /// single-series pie or doughnut it colors the whole series, while
     /// [`Appearance::colors`] still colors its points.
-    pub color: Option<String>,
+    pub color: Option<Argb>,
 }
 
 impl Series {
@@ -280,15 +282,16 @@ impl Series {
     ///
     /// ```
     /// use litchi_drawingml::chart::authoring::{Kind, Series, Spec, Variant};
+    /// use litchi_drawingml::color::Rgb;
     ///
     /// let spec = Spec::new(Variant::new(Kind::Column))
-    ///     .with_series(Series::new("Web", vec![1.0, 2.0]).with_color("4472C4"));
+    ///     .with_series(Series::new("Web", vec![1.0, 2.0]).with_color(Rgb::new(0x44, 0x72, 0xC4)));
     /// let xml = String::from_utf8(spec.to_xml(None)?).expect("UTF-8");
     /// assert!(xml.contains(r#"<a:srgbClr val="4472C4"/>"#));
     /// # Ok::<(), litchi_drawingml::Error>(())
     /// ```
     #[must_use]
-    pub fn with_color(mut self, color: impl Into<String>) -> Self {
+    pub fn with_color(mut self, color: impl Into<Argb>) -> Self {
         self.color = Some(color.into());
         self
     }
@@ -350,16 +353,16 @@ pub struct Labels {
     pub position: Option<DataLabelPosition>,
 }
 
-/// A line's appearance: an `RRGGBB` color, a width in points and a
-/// preset dash (`solid`, `dot`, `dash`, ...).
+/// A line's appearance: an sRGB color, a width in points and a preset
+/// dash.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
-    /// The `RRGGBB` color.
-    pub color: String,
+    /// The sRGB color.
+    pub color: Rgb,
     /// The width in points.
     pub width: Option<f64>,
-    /// The preset dash name.
-    pub dash: Option<String>,
+    /// The preset dash.
+    pub dash: Option<PresetDash>,
 }
 
 /// Optional formatting of an authored chart. Every field left `None` (or
@@ -368,7 +371,7 @@ pub struct Line {
 pub struct Appearance {
     /// `RRGGBB` (or `AARRGGBB`, with an alpha byte) fill colors, one per
     /// series in order (one per point of a single-series pie or doughnut).
-    pub colors: Vec<String>,
+    pub colors: Vec<Argb>,
     /// Data labels on every series; `Some` with nothing shown hides them.
     pub labels: Option<Labels>,
     /// Whether every point takes its own color.
@@ -411,8 +414,8 @@ pub struct Appearance {
     pub marker: Option<MarkerStyle>,
     /// The marker size in points (2-72).
     pub marker_size: Option<u32>,
-    /// The marker's `RRGGBB` fill color.
-    pub marker_color: Option<String>,
+    /// The marker's sRGB fill color.
+    pub marker_color: Option<Rgb>,
     /// The width of line, scatter and radar series lines, in points.
     pub line_width: Option<f64>,
     /// The 3D view: X rotation (0-90), Y rotation (0-360) and perspective
@@ -423,11 +426,11 @@ pub struct Appearance {
     /// total, an empty list draws every point as a change.
     pub subtotals: Option<Vec<usize>>,
     /// The `RRGGBB` (or `AARRGGBB`) fill of a waterfall chart's increases.
-    pub increase_color: Option<String>,
+    pub increase_color: Option<Argb>,
     /// The `RRGGBB` (or `AARRGGBB`) fill of a waterfall chart's decreases.
-    pub decrease_color: Option<String>,
+    pub decrease_color: Option<Argb>,
     /// The `RRGGBB` (or `AARRGGBB`) fill of a waterfall chart's totals.
-    pub total_color: Option<String>,
+    pub total_color: Option<Argb>,
     /// How a histogram (or a Pareto chart without categories) bins its
     /// values; `None` lets the application choose.
     pub bins: Option<Bins>,
@@ -494,26 +497,15 @@ pub struct Spec {
 const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
-fn is_rgb(color: &str) -> bool {
-    color.len() == 6 && color.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn is_argb(color: &str) -> bool {
-    matches!(color.len(), 6 | 8) && color.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 /// An `a:srgbClr` for `RRGGBB` or `AARRGGBB` (the alpha byte as `a:alpha`).
-fn srgb(color: &str) -> String {
-    let color = color.to_ascii_uppercase();
-    if color.len() == 8 {
-        let alpha = u32::from_str_radix(&color[..2], 16).unwrap_or(255);
-        format!(
+pub(crate) fn srgb(color: &Argb) -> String {
+    match color.alpha() {
+        Some(alpha) => format!(
             r#"<a:srgbClr val="{}"><a:alpha val="{}"/></a:srgbClr>"#,
-            &color[2..],
-            alpha * 100_000 / 255
-        )
-    } else {
-        format!(r#"<a:srgbClr val="{color}"/>"#)
+            color.rgb(),
+            u32::from(alpha) * 100_000 / 255
+        ),
+        None => format!(r#"<a:srgbClr val="{}"/>"#, color.rgb()),
     }
 }
 
@@ -529,7 +521,7 @@ fn line_xml(line: &Line) -> String {
         .unwrap_or_default();
     format!(
         r#"<a:ln{width}><a:solidFill><a:srgbClr val="{}"/></a:solidFill>{dash}</a:ln>"#,
-        line.color.to_ascii_uppercase()
+        line.color
     )
 }
 
@@ -539,21 +531,6 @@ fn shape_properties(body: &str) -> Result<crate::chart::model::ShapeProperties> 
             .into_bytes(),
     )
 }
-
-/// The preset dash names `a:prstDash` admits.
-const DASHES: &[&str] = &[
-    "solid",
-    "dot",
-    "dash",
-    "lgDash",
-    "dashDot",
-    "lgDashDot",
-    "lgDashDotDot",
-    "sysDash",
-    "sysDot",
-    "sysDashDot",
-    "sysDashDotDot",
-];
 
 impl Spec {
     /// An empty chart of a variant, with a bottom legend and inline data.
@@ -901,12 +878,6 @@ impl Spec {
                     series.name
                 )));
             }
-            if series.color.as_deref().is_some_and(|color| !is_argb(color)) {
-                return Err(Error::Invalid(format!(
-                    "series '{}' has a color that is not RRGGBB or AARRGGBB",
-                    series.name
-                )));
-            }
             if series.values.len() > MAX_POINTS {
                 return Err(Error::limit(
                     crate::LimitKind::ChartPoints,
@@ -935,9 +906,7 @@ impl Spec {
     fn validate_appearance(&self) -> Result<()> {
         let appearance = &self.appearance;
         let invalid = |message: &str| Err(Error::Invalid(message.into()));
-        if appearance.colors.len() > MAX_POINTS
-            || appearance.colors.iter().any(|color| !is_argb(color))
-        {
+        if appearance.colors.len() > MAX_POINTS {
             return invalid("chart colors must be RRGGBB hex values");
         }
         for line in appearance
@@ -946,14 +915,9 @@ impl Spec {
             .chain(appearance.minor_gridlines.iter())
             .flatten()
         {
-            if !is_rgb(&line.color)
-                || line
-                    .width
-                    .is_some_and(|width| !(0.0..=1584.0).contains(&width))
-                || line
-                    .dash
-                    .as_deref()
-                    .is_some_and(|dash| !DASHES.contains(&dash))
+            if line
+                .width
+                .is_some_and(|width| !(0.0..=1584.0).contains(&width))
             {
                 return invalid(
                     "a gridline needs an RRGGBB color, a 0-1584 pt width and a preset dash",
@@ -998,10 +962,6 @@ impl Spec {
             .marker_size
             .is_some_and(|size| !(2..=72).contains(&size))
             || appearance
-                .marker_color
-                .as_deref()
-                .is_some_and(|color| !is_rgb(color))
-            || appearance
                 .line_width
                 .is_some_and(|width| !(0.0..=1584.0).contains(&width))
             || appearance.view_3d.is_some_and(|(x, y, perspective)| {
@@ -1009,17 +969,6 @@ impl Spec {
             })
         {
             return invalid("a marker, line width or 3D view value is outside its range");
-        }
-        if [
-            &appearance.increase_color,
-            &appearance.decrease_color,
-            &appearance.total_color,
-        ]
-        .into_iter()
-        .flatten()
-        .any(|color| !is_argb(color))
-        {
-            return invalid("chart colors must be RRGGBB hex values");
         }
         if let Some(bins) = appearance.bins {
             let finite = [bins.size, bins.overflow, bins.underflow]
@@ -1285,7 +1234,7 @@ impl Spec {
                         .color
                         .as_ref()
                         .or_else(|| appearance.colors.get(index))
-                        .map(|color| srgb(color));
+                        .map(srgb);
                     let width = appearance
                         .line_width
                         .map_or(28_575, |points| (points * 12_700.0).round() as i64);
@@ -1315,8 +1264,7 @@ impl Spec {
                             .as_ref()
                             .and_then(|color| {
                                 shape_properties(&format!(
-                                    r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
-                                    color.to_ascii_uppercase()
+                                    r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#
                                 ))
                                 .ok()
                             });

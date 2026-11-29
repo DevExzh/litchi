@@ -130,7 +130,7 @@ pub(crate) fn find_by_part_name(
     worksheet_part: &PackURI,
     part_name: &str,
 ) -> Result<Option<Part>> {
-    let target = PackURI::new(part_name).map_err(invalid)?;
+    let target = PackURI::new(part_name).map_err(crate::Error::Uri)?;
     Ok(load_worksheet_query_tables(package, worksheet_part)?
         .into_iter()
         .find(|p| PackURI::new(p.part_name()).is_ok_and(|name| name.is_equivalent_to(&target))))
@@ -156,7 +156,7 @@ fn replace_definition(
     conformance: Conformance,
 ) -> Result<()> {
     if let Some(owner) = existing.owner_part_name() {
-        let owner = PackURI::new(owner).map_err(invalid)?;
+        let owner = PackURI::new(owner).map_err(crate::Error::Uri)?;
         if package.get_part(&owner)?.content_type()
             == litchi_opc::constants::content_type::SML_TABLE
         {
@@ -176,7 +176,7 @@ fn replace_definition(
         }
     }
     let canonical = query_table.to_xml(conformance)?;
-    let part_name = PackURI::new(existing.part_name()).map_err(invalid)?;
+    let part_name = PackURI::new(existing.part_name()).map_err(crate::Error::Uri)?;
     let xml = super::codec::patch_name(
         package.get_part(&part_name)?.blob(),
         &query_table,
@@ -266,7 +266,7 @@ pub(crate) fn remove_worksheet_query_table(
     else {
         return Ok(false);
     };
-    let part_name = PackURI::new(existing.part_name()).map_err(invalid)?;
+    let part_name = PackURI::new(existing.part_name()).map_err(crate::Error::Uri)?;
     if !existing
         .owner_part_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(worksheet_part.as_str()))
@@ -356,7 +356,7 @@ pub(crate) fn reorder_worksheet_query_tables(
     let mut result = Vec::with_capacity(ordered.len());
     for (offset, item) in ordered.into_iter().enumerate() {
         let id = format!("rIdQueryTable{}", offset + 1);
-        let part_name = PackURI::new(item.part_name()).map_err(invalid)?;
+        let part_name = PackURI::new(item.part_name()).map_err(crate::Error::Uri)?;
         worksheet.rels_mut().add_relationship(
             relationship_type.clone(),
             part_name.relative_ref(worksheet_part.base_uri()),
@@ -384,7 +384,7 @@ fn relationships_already_ordered(
             return Ok(false);
         }
         let target = PackURI::new(item.part_name())
-            .map_err(invalid)?
+            .map_err(crate::Error::Uri)?
             .relative_ref(worksheet_part.base_uri());
         let Some(relationship) = worksheet.rels().get(&item.relationship_id) else {
             return Ok(false);
@@ -419,8 +419,8 @@ fn validate_query_table_connection(package: &OpcPackage, connection_id: u32) -> 
 
 fn next_query_table_part_name(package: &OpcPackage) -> Result<PackURI> {
     for suffix in 1..=65_537u32 {
-        let candidate =
-            PackURI::new(format!("/xl/queryTables/queryTable{suffix}.xml")).map_err(invalid)?;
+        let candidate = PackURI::new(format!("/xl/queryTables/queryTable{suffix}.xml"))
+            .map_err(crate::Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

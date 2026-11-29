@@ -308,7 +308,7 @@ fn next_volatile_dependencies_part_name(package: &OpcPackage) -> Result<PackURI>
         } else {
             format!("/xl/volatileDependencies{suffix}.xml")
         };
-        let candidate = PackURI::new(&name).map_err(invalid)?;
+        let candidate = PackURI::new(&name).map_err(crate::Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),

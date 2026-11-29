@@ -14,6 +14,7 @@
 use crate::error::{Error, Result};
 use crate::namespace::normalize_xml_integer;
 use crate::paragraph::extensions::Ids;
+use crate::properties::HexColor;
 use crate::revision::conflict::Metadata as ConflictMetadata;
 use crate::table::VMergeState;
 use litchi_core::xml::escape_xml;
@@ -31,6 +32,36 @@ use super::revision::{
 
 const MAX_PROPERTY_CONFLICT_MARKERS: usize = 1_024;
 
+fn parse_hex_color(value: &str) -> Result<HexColor> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok(HexColor::Auto);
+    }
+    if value.len() != 6 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::InvalidFormat(
+            "table colors must be auto or six hexadecimal digits".into(),
+        ));
+    }
+    let bytes = value.as_bytes();
+    let parse = |slice: &[u8]| {
+        let text = std::str::from_utf8(slice)
+            .map_err(|_| Error::InvalidFormat("table color contains invalid hexadecimal".into()))?;
+        u8::from_str_radix(text, 16)
+            .map_err(|_| Error::InvalidFormat("table color contains invalid hexadecimal".into()))
+    };
+    Ok(HexColor::Rgb([
+        parse(&bytes[..2])?,
+        parse(&bytes[2..4])?,
+        parse(&bytes[4..])?,
+    ]))
+}
+
+fn format_hex_color(color: HexColor) -> String {
+    match color {
+        HexColor::Auto => "auto".to_owned(),
+        HexColor::Rgb([red, green, blue]) => format!("{red:02X}{green:02X}{blue:02X}"),
+    }
+}
+
 /// Border definition for table or cell.
 #[derive(Debug, Clone)]
 pub struct TableBorder {
@@ -38,8 +69,8 @@ pub struct TableBorder {
     pub style: TableBorderStyle,
     /// Border width in eighths of a point (e.g., 8 = 1pt, 24 = 3pt)
     pub size: u32,
-    /// Border color in hex RGB format (e.g., "FF0000" for red)
-    pub color: String,
+    /// Border color, either `auto` or an explicit RGB value.
+    pub color: HexColor,
 }
 
 impl Default for TableBorder {
@@ -47,7 +78,7 @@ impl Default for TableBorder {
         Self {
             style: TableBorderStyle::Single,
             size: 4,
-            color: "000000".to_string(),
+            color: HexColor::Rgb([0, 0, 0]),
         }
     }
 }
@@ -73,8 +104,8 @@ pub(crate) struct TableProperties {
 /// Cell properties.
 #[derive(Debug, Default, Clone)]
 pub struct CellProperties {
-    /// Cell background color in hex RGB format
-    pub background_color: Option<String>,
+    /// Cell background color, either `auto` or an explicit RGB value.
+    pub background_color: Option<HexColor>,
     /// Cell borders (if different from table borders)
     pub borders: Option<TableBorders>,
     /// Cell width in DXA units (twentieth of a point)
@@ -324,7 +355,7 @@ impl Table {
             name,
             border.style.as_str(),
             border.size,
-            escape_xml(&border.color)
+            escape_xml(&format_hex_color(border.color))
         )
         .map_err(|e| Error::Xml(e.to_string()))
     }
@@ -825,8 +856,14 @@ impl Cell {
     }
 
     /// Set cell background color in hex RGB format (e.g., "FFFF00" for yellow).
-    pub fn set_background_color(&mut self, color: &str) {
-        self.properties.background_color = Some(color.to_string());
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `color` is neither `auto` nor six hexadecimal
+    /// digits.
+    pub fn set_background_color(&mut self, color: &str) -> Result<&mut Self> {
+        self.properties.background_color = Some(parse_hex_color(color)?);
+        Ok(self)
     }
 
     /// Set cell width in DXA units (twentieth of a point).
@@ -970,7 +1007,7 @@ impl Cell {
             write!(
                 xml,
                 "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-                escape_xml(color)
+                escape_xml(&format_hex_color(*color))
             )?;
         }
         Ok(())
@@ -1061,11 +1098,11 @@ mod revision_tests {
 
         let mut previous_cell = Cell::new();
         previous_cell.set_width_dxa(720);
-        previous_cell.set_background_color("00FF00");
+        previous_cell.set_background_color("00FF00").unwrap();
         previous_cell.set_vertical_merge(Some(VMergeState::Restart));
         let cell = table.cell(0, 0).unwrap();
         cell.set_width_dxa(1440);
-        cell.set_background_color("F0F0F0");
+        cell.set_background_color("F0F0F0").unwrap();
         cell.set_vertical_merge(Some(VMergeState::Continue));
         cell.set_revision(CellRevisionKind::Insert, metadata("5"))
             .unwrap();

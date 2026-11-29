@@ -374,7 +374,7 @@ pub(crate) fn store_with_limits(
     }
     package.get_part_mut(slide_name)?.set_blob(updated);
     for resource in parts.into_values() {
-        let uri = PackURI::new(&resource.part_name).map_err(Error::Invalid)?;
+        let uri = PackURI::new(&resource.part_name).map_err(Error::Uri)?;
         package.add_part(Box::new(BlobPart::new_shared(
             uri,
             resource.content_type,
@@ -632,7 +632,7 @@ fn resource_uri_with_limits(
     kind: Option<Kind>,
     limits: Limits,
 ) -> Result<PackURI> {
-    let uri = PackURI::new(&resource.part_name).map_err(Error::Invalid)?;
+    let uri = PackURI::new(&resource.part_name).map_err(Error::Uri)?;
     if !uri.as_str().starts_with("/ppt/media/") {
         return Err(invalid(format!("resource '{uri}' is outside /ppt/media")));
     }

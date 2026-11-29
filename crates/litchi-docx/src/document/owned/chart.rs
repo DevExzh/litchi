@@ -118,7 +118,9 @@ fn invalid() -> Error {
 
 fn drawing_error(error: litchi_drawingml::Error) -> Error {
     match error {
-        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Xml(_) => invalid(),
+        litchi_drawingml::Error::Invalid(_)
+        | litchi_drawingml::Error::Geometry(_)
+        | litchi_drawingml::Error::Xml(_) => invalid(),
         error => Error::Document(crate::Error::Drawing(error)),
     }
 }
@@ -210,9 +212,8 @@ impl Edit<Package> {
         .ok_or_else(invalid)?;
         // Targets from the chart part, which sits in `charts/`.
         let from_chart = |planned: &Planned| -> Result<String> {
-            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Invalid)?;
-            let chart_name =
-                PackURI::new(chart_part.name.clone()).map_err(crate::Error::Invalid)?;
+            let name = PackURI::new(planned.name.clone()).map_err(crate::Error::Uri)?;
+            let chart_name = PackURI::new(chart_part.name.clone()).map_err(crate::Error::Uri)?;
             Ok(name.relative_ref(chart_name.base_uri()))
         };
         let mut chart_relationships = vec![TransferRelationship {
@@ -281,7 +282,7 @@ impl Edit<Package> {
             },
         );
         for part in &parts {
-            PackURI::new(part.name.clone()).map_err(crate::Error::Invalid)?;
+            PackURI::new(part.name.clone()).map_err(crate::Error::Uri)?;
         }
         let relationship_id = self.next_relationship_id()?;
         let name = chart.name.clone().unwrap_or_else(|| format!("Chart {id}"));
@@ -495,10 +496,10 @@ impl Edit<Package> {
             return Err(invalid());
         }
         let chart = PackURI::from_rel_ref(&base, &target)
-            .map_err(crate::Error::Invalid)?
+            .map_err(crate::Error::Uri)?
             .as_str()
             .to_owned();
-        let chart_uri = PackURI::new(chart.clone()).map_err(crate::Error::Invalid)?;
+        let chart_uri = PackURI::new(chart.clone()).map_err(crate::Error::Uri)?;
         let is_package = |reltype: &str| reltype == rt::PACKAGE || reltype == STRICT_PACKAGE;
         let mut workbook = None;
         if let Ok(part) = self.package.opc_package().get_part(&chart_uri) {
@@ -524,7 +525,7 @@ impl Edit<Package> {
                         if !child.external && is_package(&child.relationship_type) {
                             workbook = Some(
                                 PackURI::from_rel_ref(chart_uri.base_uri(), &child.target)
-                                    .map_err(crate::Error::Invalid)?
+                                    .map_err(crate::Error::Uri)?
                                     .as_str()
                                     .to_owned(),
                             );
@@ -565,7 +566,7 @@ fn workbook_bytes(spec: &Spec) -> Result<Vec<u8>> {
     let members = spec.workbook_members().map_err(|_| invalid())?;
     let mut writer = litchi_opc::phys_pkg::PhysPkgWriter::new();
     for (name, bytes) in members {
-        let name = PackURI::new(name).map_err(crate::Error::Invalid)?;
+        let name = PackURI::new(name).map_err(crate::Error::Uri)?;
         writer.write(&name, &bytes).map_err(crate::Error::from)?;
     }
     Ok(writer.finish().map_err(crate::Error::from)?)

@@ -249,7 +249,7 @@ impl CustomGeometryBuilder {
         if !self.saw_path_list {
             return Err(invalid("custom geometry is missing its path list"));
         }
-        validate_parsed_custom_geometry(&self.geometry).map_err(invalid)?;
+        validate_parsed_custom_geometry(&self.geometry)?;
         Ok(self.geometry)
     }
 

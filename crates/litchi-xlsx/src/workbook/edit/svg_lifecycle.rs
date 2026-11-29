@@ -924,7 +924,7 @@ fn plan_final_relationship_topology(
         .try_reserve(owner_capacity)
         .map_err(|source| allocation("SVG lifecycle relationship owner index", source))?;
 
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let root_source = workbook.inner.package.source_relationships(&root, limits)?;
     push_relationship_owner(&mut owners, &mut owner_index, root, Some(root_source), true)?;
     for part in workbook.inner.package.iter_parts() {
@@ -2029,7 +2029,7 @@ fn safe_svg_cleanup_targets(
         }
         Ok(())
     };
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     visit_relationships(&root, workbook.inner.package.rels())?;
     for part in workbook.inner.package.iter_parts() {
         visit_relationships(part.partname(), part.rels())?;
@@ -2095,7 +2095,7 @@ pub(super) fn read_guards(
     if intents.is_empty() {
         return Ok(Box::new([]));
     }
-    let root = PackURI::new("/").map_err(invalid)?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let mut owners = Vec::new();
     owners
         .try_reserve(intents.len().saturating_add(1))
@@ -4999,7 +4999,7 @@ fn manifest_svg_inventory(bytes: &[u8]) -> Result<(bool, HashSet<String>)> {
                                 "SVG content-type Override has no PartName attribute",
                             ));
                         };
-                        let part_name = PackURI::new(part_name).map_err(invalid)?;
+                        let part_name = PackURI::new(part_name).map_err(Error::Uri)?;
                         overrides.insert(normalized_uri_key(&part_name));
                     }
                 }
