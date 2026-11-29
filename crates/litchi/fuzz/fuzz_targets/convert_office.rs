@@ -43,11 +43,10 @@ fuzz_target!(|data: &[u8]| {
     if data.is_empty() || data.len() as u64 > MAX_INPUT {
         return;
     }
-    let open_options = litchi::OpenOptions::new().max_input_bytes(MAX_INPUT);
-    let Ok(source) = litchi::open_bytes_with(data.to_vec(), &open_options) else {
-        return;
-    };
-    let Some(source_format) = source.format() else {
+    let detect_limits = litchi::common::detection::SourceLimits::new().max_input_bytes(MAX_INPUT);
+    let Some(source_format) =
+        litchi::common::detection::detect_file_format_from_bytes(data, &detect_limits)
+    else {
         return;
     };
     let targets = targets_for(source_format);
@@ -60,9 +59,10 @@ fuzz_target!(|data: &[u8]| {
             Ok(converted) => converted,
             Err(_typed_refusal) => continue,
         };
-        assert!(converted.output.len() as u64 <= MAX_OUTPUT);
+        let output_len = converted.output.len() as u64;
+        assert!(output_len <= MAX_OUTPUT);
         assert!(converted.report.findings().len() <= 256);
-        let reopened = litchi::open_bytes_with(converted.output.clone(), &readback_options)
+        let reopened = litchi::open_bytes_with(converted.output, &readback_options)
             .unwrap_or_else(|error| {
                 panic!("successful conversion {source_format:?}->{target:?} did not reopen: {error}")
             });
