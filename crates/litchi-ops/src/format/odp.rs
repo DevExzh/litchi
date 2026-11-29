@@ -4,9 +4,11 @@
 //! `litchi_odp::Package` with its parsed `Presentation` projection (byte
 //! and reader routes, and every edited snapshot), the filesystem-backed
 //! `litchi_odp::SourceBackedPresentation` (path route on `unix`/`windows`),
-//! or the read-only `litchi_odp::flat::Presentation` of a flat `.fodp`
-//! document. Unified reads walk the leaf's byte-range scene index of
-//! `content.xml` (`litchi_odp::scene`), built once per handle on first use;
+//! or the flat `litchi_odp::flat::Presentation` of a flat `.fodp`
+//! document. Flat edits project through the packaged presentation and
+//! republish the changed scene as flat XML. Unified reads walk the leaf's
+//! byte-range scene index of `content.xml` (`litchi_odp::scene`), built once
+//! per handle on first use;
 //! unified writes stage checked scene splices on one `Package::edit()`.
 
 pub(crate) mod children;
