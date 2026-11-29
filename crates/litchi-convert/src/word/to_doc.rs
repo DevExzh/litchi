@@ -1064,39 +1064,6 @@ impl Writer<'_, '_, '_> {
         Ok((runs, formatting))
     }
 
-    /// Header/footer runs plus pictures that the DOC leaf can retain in the
-    /// selected section story. Inline pictures use an explicit approximation
-    /// position because legacy header stories author pictures as anchors.
-    fn story_runs_with_pictures(
-        &mut self,
-        paragraph: &Paragraph,
-        story: Story,
-        index: usize,
-    ) -> Result<(
-        Vec<(String, CharacterFormatting)>,
-        ParagraphFormatting,
-        Vec<(DocPicture, Option<FloatingPosition>)>,
-    )> {
-        let location = Location::Paragraph { story, index };
-        let (items, formatting) = self.paragraph_items(paragraph, story, index, false)?;
-        let mut runs = Vec::new();
-        let mut pictures = Vec::new();
-        for item in items {
-            match item {
-                ParagraphItem::Text(text, formatting) => runs.push((text, formatting)),
-                ParagraphItem::Picture(picture, _) => pictures.push((picture, None)),
-                ParagraphItem::FloatingPicture(picture, position, _) => {
-                    pictures.push((picture, Some(position)))
-                },
-            }
-        }
-        if pictures.iter().any(|(_, position)| position.is_none()) {
-            self.recorder
-                .degraded(Category::Images, location, Reason::Approximated)?;
-        }
-        Ok((runs, formatting, pictures))
-    }
-
     fn table(&mut self, table: &Table, index: usize) -> Result<()> {
         let location = Location::Table { index };
         let columns: usize = table
@@ -1588,7 +1555,6 @@ impl Writer<'_, '_, '_> {
                 for (kind, blocks) in [(0u8, &set.default), (1, &set.first), (2, &set.even)] {
                     let Some(blocks) = blocks else { continue };
                     let mut paragraphs = Vec::new();
-                    let mut pictures = Vec::new();
                     for (index, paragraph) in self
                         .cell_paragraphs(
                             blocks,
@@ -1599,10 +1565,9 @@ impl Writer<'_, '_, '_> {
                         .into_iter()
                         .enumerate()
                     {
-                        let (runs, formatting, paragraph_pictures) =
-                            self.story_runs_with_pictures(paragraph, story_for(header), index)?;
-                        paragraphs.push(HeaderFooterParagraph::from_runs(runs, formatting));
-                        pictures.extend(paragraph_pictures);
+                        let (items, formatting) =
+                            self.paragraph_items(paragraph, story_for(header), index, false)?;
+                        paragraphs.push(HeaderFooterParagraph::from_items(items, formatting));
                     }
                     let kind = match (header, kind) {
                         (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
@@ -1613,18 +1578,8 @@ impl Writer<'_, '_, '_> {
                         (false, _) => litchi_doc::writer::SectionHeaderFooterKind::EvenFooter,
                     };
                     self.builder
-                        .set_section_header_footer(section_index, kind, paragraphs)
+                        .set_section_header_footer_items(section_index, kind, paragraphs)
                         .map_err(write_error)?;
-                    for (picture, position) in pictures {
-                        self.builder
-                            .insert_section_header_picture(
-                                section_index,
-                                kind,
-                                picture,
-                                position.unwrap_or_else(|| FloatingPosition::new(0, 0)),
-                            )
-                            .map_err(write_error)?;
-                    }
                     self.recorder.converted(Category::HeadersFooters, 1);
                 }
             }

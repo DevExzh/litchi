@@ -2,12 +2,12 @@ use super::{
     AssociatedStringSlot, BookmarkEntry, Builder, CharacterFormatting, CommentEntry,
     DocumentAssociatedStrings, EncryptionProfile, FloatingAnchorKind, FootnoteEntry,
     FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderKind,
-    ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable, NumberingWriter,
-    ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable,
-    SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange,
-    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriteError, WriterEncryption,
-    WriterPicture, WriterShape, Zeroizing, validate_header_footer_paragraphs,
-    validate_writer_password, writable_paragraph_from_runs,
+    HeaderPictureRun, ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable,
+    NumberingWriter, ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables,
+    SavedByTable, SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry,
+    SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph, WritableTable,
+    WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
+    validate_header_footer_paragraphs, validate_writer_password, writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -66,6 +66,7 @@ impl Builder {
             header_shapes: Vec::new(),
             header_pictures: Vec::new(),
             header_anchors: Vec::new(),
+            header_picture_runs: Vec::new(),
             next_shape_id: crate::writer::images::FIRST_PICTURE_SHAPE_ID,
             encryption: None,
             vba_project: None,
@@ -936,6 +937,93 @@ impl Builder {
             SectionHeaderFooterKind::EvenFooter => target.even_footer = Some(paragraphs),
             SectionHeaderFooterKind::FirstFooter => target.first_footer = Some(paragraphs),
         }
+        Ok(())
+    }
+
+    /// Set a section-specific header or footer from typed text and picture
+    /// items, preserving each picture's paragraph/run position.
+    pub fn set_section_header_footer_items(
+        &mut self,
+        section: usize,
+        kind: SectionHeaderFooterKind,
+        paragraphs: Vec<HeaderFooterParagraph>,
+    ) -> Result<(), WriteError> {
+        let slot = section
+            .checked_mul(12)
+            .and_then(|base| base.checked_add(kind.slot()))
+            .ok_or_else(|| {
+                WriteError::InvalidData("DOC header picture section slot overflows".to_string())
+            })?;
+        let mut materialized = Vec::with_capacity(paragraphs.len());
+        for (paragraph_index, paragraph) in paragraphs.into_iter().enumerate() {
+            let Some(items) = paragraph.items() else {
+                materialized.push(paragraph);
+                continue;
+            };
+            let mut runs = Vec::with_capacity(items.len());
+            for (run_index, item) in items.iter().enumerate() {
+                match item {
+                    super::ParagraphItem::Text(text, formatting) => {
+                        runs.push((text.clone(), formatting.clone()));
+                    },
+                    super::ParagraphItem::Picture(picture, formatting) => {
+                        let mut formatting = formatting.clone();
+                        formatting.special = Some(true);
+                        self.register_header_picture_run(
+                            slot,
+                            paragraph_index,
+                            run_index,
+                            picture.clone(),
+                            None,
+                        )?;
+                        runs.push(("\u{0001}".to_string(), formatting));
+                    },
+                    super::ParagraphItem::FloatingPicture(picture, position, formatting) => {
+                        let mut formatting = formatting.clone();
+                        formatting.special = Some(true);
+                        self.register_header_picture_run(
+                            slot,
+                            paragraph_index,
+                            run_index,
+                            picture.clone(),
+                            Some(*position),
+                        )?;
+                        runs.push(("\u{0008}".to_string(), formatting));
+                    },
+                }
+            }
+            materialized.push(HeaderFooterParagraph::from_runs(
+                runs,
+                paragraph.formatting().clone(),
+            ));
+        }
+        self.set_section_header_footer(section, kind, materialized)
+    }
+
+    fn register_header_picture_run(
+        &mut self,
+        slot: usize,
+        paragraph_index: usize,
+        run_index: usize,
+        picture: crate::writer::images::Picture,
+        floating: Option<crate::writer::images::FloatingPosition>,
+    ) -> Result<(), WriteError> {
+        let shape_id = self.allocate_header_shape_id()?;
+        let picture_index = u32::try_from(self.header_pictures.len()).map_err(|_| {
+            WriteError::InvalidData("DOC header picture count exceeds the 32-bit range".to_string())
+        })?;
+        self.header_pictures.push(WriterPicture {
+            picture,
+            shape_id,
+            floating,
+        });
+        self.header_picture_runs.push(HeaderPictureRun {
+            slot,
+            paragraph_index,
+            run_index,
+            picture_index,
+            floating: floating.is_some(),
+        });
         Ok(())
     }
 

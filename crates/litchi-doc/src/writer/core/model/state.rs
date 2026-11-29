@@ -1,8 +1,8 @@
 use super::{
     BookmarkEntry, CommentEntry, DocumentAssociatedStrings, FootnoteEntry, FormattingRevision,
-    GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, NumberingWriter, ProofingTables,
-    SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange, WritableParagraph,
-    WritableTable, WriterPicture, WriterShape,
+    GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderPictureRun, NumberingWriter,
+    ProofingTables, SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange,
+    WritableParagraph, WritableTable, WriterPicture, WriterShape,
 };
 use crate::encryption::EncryptionProfile;
 use zeroize::Zeroizing;
@@ -83,6 +83,8 @@ pub struct Builder {
     /// Anchor paragraphs appended to header paragraph lists, in insertion
     /// order (one per header floating item).
     pub(in crate::writer::core) header_anchors: Vec<HeaderAnchor>,
+    /// Pictures embedded directly in section header/footer paragraphs.
+    pub(in crate::writer::core) header_picture_runs: Vec<HeaderPictureRun>,
     /// Next shape id to allocate (shared by pictures and drawing shapes).
     pub(in crate::writer::core) next_shape_id: u32,
     /// Password-to-open settings. The password is wiped when replaced, cleared, or dropped.

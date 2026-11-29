@@ -215,6 +215,9 @@ impl Reader<'_, '_, '_> {
             let Some(slot) = self.document.header_footer_slot(position(section), kind) else {
                 continue;
             };
+            // Preserve link-to-previous semantics by materializing only this
+            // slot's own story. An omitted slot remains omitted in the target
+            // package, where the target format applies the inherited story.
             let Some(range) = slot.cp_range() else {
                 continue;
             };
@@ -412,7 +415,7 @@ impl Reader<'_, '_, '_> {
                 0x08 if special => {
                     flush(&mut pending, inlines, false);
                     if let Some(here) = cp {
-                        self.floating_objects(here, &props, location, inlines)?;
+                        self.floating_objects(here, context, &props, location, inlines)?;
                     }
                 },
                 0x02 if special => {
@@ -635,17 +638,27 @@ impl Reader<'_, '_, '_> {
     fn floating_objects(
         &mut self,
         cp: u32,
+        context: Context,
         props: &RunProps,
         location: Location,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
         let pictures = self.document.floating_images_at(cp).unwrap_or_default();
+        let anchor_cp = match context {
+            Context::HeaderFooter { .. } => self
+                .document
+                .fib()
+                .get_header_range()
+                .map(|(start, _)| cp.saturating_sub(start))
+                .unwrap_or(cp),
+            _ => cp,
+        };
         let anchors: Vec<litchi_doc::parts::spa::ShapeAnchor> = self
             .document
             .shape_positions()
             .iter()
             .chain(self.document.header_shape_positions())
-            .filter(|anchor| anchor.cp == cp)
+            .filter(|anchor| anchor.cp == anchor_cp)
             .cloned()
             .collect();
         if pictures.is_empty() {

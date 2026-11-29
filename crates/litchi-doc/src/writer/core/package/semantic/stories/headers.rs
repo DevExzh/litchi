@@ -138,7 +138,20 @@ impl Builder {
                     let mut paragraph_chars = 0u32;
                     let mut last_chpx = None;
 
-                    for (text, formatting) in &paragraph.runs {
+                    for (run_index, (text, formatting)) in paragraph.runs.iter().enumerate() {
+                        let picture_run = self.header_picture_runs.iter().find(|picture| {
+                            picture.slot == i
+                                && picture.paragraph_index == paragraph_index
+                                && picture.run_index == run_index
+                        });
+                        if let Some(picture) = picture_run
+                            && picture.floating
+                        {
+                            shape_anchor_cps.push((
+                                header_cp + story_chars + paragraph_chars,
+                                FloatingAnchorKind::Picture(picture.picture_index),
+                            ));
+                        }
                         let run_chars = utf16_code_unit_len(text)?;
                         let mut marker_cp = header_cp
                             .checked_add(story_chars)
@@ -181,7 +194,13 @@ impl Builder {
                         // Header picture anchors also carry sprmCPicLocation
                         // pointing at the picture's Data-stream block.
                         let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder);
-                        if let Some(FloatingAnchorKind::Picture(pic_index)) = anchor_kind {
+                        let picture_index = picture_run.map(|picture| picture.picture_index).or(
+                            match anchor_kind {
+                                Some(FloatingAnchorKind::Picture(index)) => Some(index),
+                                _ => None,
+                            },
+                        );
+                        if let Some(pic_index) = picture_index {
                             let pic_offset =
                                 header_pic_offsets.get(pic_index as usize).ok_or_else(|| {
                                     WriteError::InvalidData(format!(

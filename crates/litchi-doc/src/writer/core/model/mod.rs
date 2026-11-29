@@ -46,9 +46,9 @@ pub(crate) use codec::pack_dttm;
 pub(super) use codec::{TextStream, contains_field_character, utf16_code_unit_len, utf16_units};
 pub(super) use state::WriterEncryption;
 pub(super) use story::{
-    BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderStoryData,
-    MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter, TableCell, TableRow,
-    TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
+    BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderPictureRun,
+    HeaderStoryData, MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter,
+    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
     writable_paragraph_from_runs,
 };
 #[cfg(test)]

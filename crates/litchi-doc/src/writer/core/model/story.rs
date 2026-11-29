@@ -93,6 +93,20 @@ pub(in crate::writer::core) struct HeaderAnchor {
     pub(in crate::writer::core) kind: FloatingAnchorKind,
 }
 
+/// A picture run embedded at a precise CP in one header/footer story.
+pub(in crate::writer::core) struct HeaderPictureRun {
+    /// Header-story slot, including the section group offset.
+    pub(in crate::writer::core) slot: usize,
+    /// Paragraph index within the slot.
+    pub(in crate::writer::core) paragraph_index: usize,
+    /// Run index within the paragraph.
+    pub(in crate::writer::core) run_index: usize,
+    /// Index into [`Builder::header_pictures`](super::Builder::header_pictures).
+    pub(in crate::writer::core) picture_index: u32,
+    /// Whether the run is a floating anchor (`0x0008`) or inline (`0x0001`).
+    pub(in crate::writer::core) floating: bool,
+}
+
 pub(in crate::writer::core) struct CommentStoryData {
     pub(in crate::writer::core) owners: Vec<u8>,
     pub(in crate::writer::core) references: Vec<u8>,
@@ -178,6 +192,7 @@ pub(in crate::writer::core) fn writable_paragraph_from_runs(
 #[derive(Debug, Clone)]
 pub struct HeaderFooterParagraph {
     pub(in crate::writer::core) runs: Vec<(String, CharacterFormatting)>,
+    pub(in crate::writer::core) items: Option<Vec<ParagraphItem>>,
     pub(in crate::writer::core) formatting: ParagraphFormatting,
 }
 
@@ -186,6 +201,7 @@ impl HeaderFooterParagraph {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             runs: vec![(text.into(), CharacterFormatting::default())],
+            items: None,
             formatting: ParagraphFormatting::default(),
         }
     }
@@ -196,7 +212,21 @@ impl HeaderFooterParagraph {
         runs: Vec<(String, CharacterFormatting)>,
         formatting: ParagraphFormatting,
     ) -> Self {
-        Self { runs, formatting }
+        Self {
+            runs,
+            items: None,
+            formatting,
+        }
+    }
+
+    /// Construct a paragraph from typed text and picture items.
+    #[must_use]
+    pub fn from_items(items: Vec<ParagraphItem>, formatting: ParagraphFormatting) -> Self {
+        Self {
+            runs: Vec::new(),
+            items: Some(items),
+            formatting,
+        }
     }
 
     /// Construct a paragraph containing one inert Word field.
@@ -253,6 +283,10 @@ impl HeaderFooterParagraph {
     #[must_use]
     pub fn formatting(&self) -> &ParagraphFormatting {
         &self.formatting
+    }
+
+    pub(in crate::writer::core) fn items(&self) -> Option<&[ParagraphItem]> {
+        self.items.as_deref()
     }
 }
 
