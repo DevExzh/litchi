@@ -776,6 +776,7 @@ class Exported:
     target: FileFormat
     report: ConversionReport
 
+@final
 class File:
     """An open document, workbook or presentation: the unified API.
 
