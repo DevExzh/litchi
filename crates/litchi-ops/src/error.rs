@@ -916,6 +916,7 @@ impl Error {
         Self::from_class(class, error.to_string(), format, Source::Conversion(error))
     }
 
+    #[cfg(feature = "conversion")]
     pub(crate) fn from_publication(error: litchi_core::atomic::Error, format: FileFormat) -> Self {
         Self::from_class(
             Class::of(Code::IoError),
