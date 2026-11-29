@@ -1,0 +1,512 @@
+//! Round trips, output validity and loss reporting of word conversion.
+
+#![cfg(feature = "word")]
+
+mod common;
+
+use common::word::word_snapshot;
+use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, convert};
+
+/// Snapshot fields a round trip through the other format may change, per
+/// direction and fixture, with the reason.
+const ROUND_TRIP_DIFFERENCES: &[(&str, &str, &str)] = &[
+    (
+        "word-math-navigation",
+        "*",
+        "equations and the TOC content control do not survive DOC",
+    ),
+    (
+        "word-tables-layout",
+        "sections",
+        "the DOC writer produces one section",
+    ),
+    (
+        "word-tables-layout",
+        "footers",
+        "a positional tab, which the DOCX text reader skips, becomes a plain tab in DOC",
+    ),
+    (
+        "word-tables-layout",
+        "body",
+        "nested tables are flattened by the DOC writer",
+    ),
+    (
+        "word-vector-diagram",
+        "*",
+        "drawings and SmartArt are dropped with findings",
+    ),
+    (
+        "word-visual-objects",
+        "*",
+        "OLE objects, charts and text boxes are dropped with findings",
+    ),
+    (
+        "word-mailmerge-fields",
+        "fields",
+        "nested field shape differs between the formats",
+    ),
+    (
+        "word-tracked-moves",
+        "body",
+        "revisions are flattened to hidden deleted text in DOC",
+    ),
+    (
+        "word-review-controls",
+        "body",
+        "revisions are flattened to hidden deleted text in DOC",
+    ),
+    (
+        "word-layout-extensions",
+        "*",
+        "content controls are flattened in DOC",
+    ),
+];
+
+fn tolerated(stem: &str, field: &str) -> bool {
+    ROUND_TRIP_DIFFERENCES
+        .iter()
+        .any(|(fixture, name, _)| *fixture == stem && (*name == field || *name == "*"))
+}
+
+fn round_trip(from: FileFormat, via: FileFormat) {
+    let mut failures = Vec::new();
+    for pair in common::pairs(from, via) {
+        let source = pair.source_bytes();
+        let there = convert(&source, via, &Options::new())
+            .unwrap_or_else(|error| panic!("{} -> {via:?}: {error:?}", pair.stem));
+        let back = convert(&there.output, from, &Options::new())
+            .unwrap_or_else(|error| panic!("{} -> {from:?}: {error:?}", pair.stem));
+        let before = word_snapshot(&source, from);
+        let after = word_snapshot(&back.output, from);
+        for (field, left, right) in before.fields_differing(&after) {
+            if !tolerated(&pair.stem, field) {
+                failures.push(format!(
+                    "{} {field}:\n  before: {left}\n  after:  {right}",
+                    pair.stem
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn doc_round_trips_through_docx() {
+    round_trip(FileFormat::Doc, FileFormat::Docx);
+}
+
+#[test]
+fn docx_round_trips_through_doc() {
+    round_trip(FileFormat::Docx, FileFormat::Doc);
+}
+
+#[test]
+fn outputs_reopen_cleanly() {
+    for pair in common::pairs(FileFormat::Doc, FileFormat::Docx) {
+        let docx = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        let package = litchi_docx::Package::from_bytes(&docx.output).expect("DOCX reopens");
+        let source: std::sync::Arc<dyn litchi_core::ReadAt> =
+            std::sync::Arc::new(litchi_core::OwnedSource::from(docx.output.clone()));
+        let report = litchi_docx::validation::validate_read_at(
+            source,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        )
+        .expect("DOCX validation runs");
+        assert!(!report.has_errors(), "{}: {:?}", pair.stem, report.issues());
+        let document = package.document().expect("DOCX document");
+        assert!(document.tolerance_report().is_clean(), "{}", pair.stem);
+    }
+    for pair in common::pairs(FileFormat::Docx, FileFormat::Doc) {
+        let doc = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+        let package = litchi_doc::Package::from_bytes(&doc.output).expect("DOC reopens");
+        let document = package.document();
+        let tolerance = document.tolerance_report();
+        assert!(tolerance.is_clean(), "{}: {tolerance:?}", pair.stem);
+    }
+}
+
+#[test]
+fn lossy_inputs_report_findings_and_fail_policy_refuses() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-visual-objects")
+        .expect("visual objects fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let report = &converted.report;
+    assert!(
+        report.findings_in(Category::Charts).next().is_some(),
+        "{report:?}"
+    );
+    assert!(report.converted(Category::Images) > 0);
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+
+    let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
+        .into_iter()
+        .find(|pair| pair.stem == "word-visual-objects")
+        .expect("visual objects fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::EmbeddedObjects)
+            .next()
+            .is_some()
+    );
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Docx,
+        &Options::new().on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+}
+
+#[test]
+fn plain_text_converts_losslessly_both_ways() {
+    let pair = common::pairs(FileFormat::Doc, FileFormat::Docx)
+        .into_iter()
+        .find(|pair| pair.stem == "word-text-structure")
+        .expect("text structure fixture");
+    let converted = convert(&pair.source_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        converted.report.is_lossless(),
+        "{:?}",
+        converted.report.findings()
+    );
+}
+
+#[test]
+fn doc_macros_are_reported_for_docx() {
+    let path = common::corpus_root().join("word/word-recorded-macro.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    assert!(package.vba().unwrap().is_some(), "{:?}", converted.report);
+}
+
+#[test]
+fn equations_are_carried_from_docx_to_doc() {
+    let doc_pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-math-navigation")
+        .expect("equation fixture pair");
+    let doc = convert(&doc_pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    assert!(
+        doc.report.converted(Category::Equations) > 0,
+        "{:?}",
+        doc.report
+    );
+    let package = litchi_doc::Package::from_bytes(&doc.output).expect("DOC reopens");
+    let document = package.document();
+    assert!(
+        document
+            .body_blocks()
+            .expect("DOC blocks")
+            .elements()
+            .expect("DOC elements")
+            .into_iter()
+            .any(|element| match element {
+                litchi_doc::Element::Paragraph(paragraph) => paragraph
+                    .runs()
+                    .expect("DOC runs")
+                    .iter()
+                    .any(litchi_doc::Run::has_mtef_equation),
+                litchi_doc::Element::Table(_) => false,
+            })
+    );
+}
+
+#[test]
+fn equation_limits_are_forwarded_to_docx_reader() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-math-navigation")
+        .expect("equation fixture pair");
+    let limited = litchi_equation::Limits::new(1, 1, 1).expect("positive equation limits");
+    let converted = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new().equation_limits(limited),
+    )
+    .expect("equation fallback remains a valid DOC conversion");
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Equations)
+            .next()
+            .is_some(),
+        "tight equation limits must produce an equation finding: {:?}",
+        converted.report
+    );
+    let refused = convert(
+        &pair.source_bytes(),
+        FileFormat::Doc,
+        &Options::new()
+            .equation_limits(limited)
+            .on_loss(OnLoss::Fail),
+    );
+    assert!(matches!(refused, Err(Error::LossRefused { .. })));
+}
+
+#[test]
+fn docx_to_doc_preserves_multiple_sections() {
+    let pair = common::pairs(FileFormat::Docx, FileFormat::Doc)
+        .into_iter()
+        .find(|pair| pair.stem == "word-tables-layout")
+        .expect("multi-section fixture pair");
+    let converted = convert(&pair.source_bytes(), FileFormat::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&converted.output).expect("DOC reopens");
+    assert!(package.document().sections().len() >= 2);
+}
+
+#[test]
+fn doc_builder_preserves_section_specific_headers() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("one").unwrap();
+    builder.add_section_break_at_cp(4).unwrap();
+    builder.add_paragraph("two").unwrap();
+    builder
+        .set_section_header_footer(
+            0,
+            litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+            vec![litchi_doc::writer::HeaderFooterParagraph::plain("first")],
+        )
+        .unwrap();
+    builder
+        .set_section_header_footer(
+            1,
+            litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+            vec![litchi_doc::writer::HeaderFooterParagraph::plain("second")],
+        )
+        .unwrap();
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let headers = document
+        .header_footer_slots()
+        .into_iter()
+        .filter(|slot| {
+            slot.kind() == litchi_doc::HeaderFooterType::OddPageHeader && !slot.is_empty()
+        })
+        .filter_map(|slot| {
+            document
+                .section_header_footer(slot.section(), slot.kind())
+                .ok()
+                .flatten()
+                .map(|header| header.text().to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(headers, ["first\r\r", "second\r\r"]);
+}
+
+#[test]
+fn doc_builder_preserves_a_nested_table_in_a_cell() {
+    let mut builder = litchi_doc::Builder::new();
+    let outer = builder.add_table_in_flow(1, 1).unwrap();
+    builder.set_table_cell_text(outer, 0, 0, "outer").unwrap();
+    {
+        let mut nested = builder.add_nested_table_in_cell(outer, 0, 0, 2, 2).unwrap();
+        for row in 0..2 {
+            for col in 0..2 {
+                nested
+                    .set_cell_paragraph_runs(
+                        row,
+                        col,
+                        vec![(format!("inner-{row}-{col}"), Default::default())],
+                        Default::default(),
+                    )
+                    .unwrap();
+            }
+        }
+    }
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let paragraphs = document.paragraphs().unwrap();
+    let inner = paragraphs
+        .iter()
+        .filter(|paragraph| paragraph.properties().table_depth() == 2)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inner
+            .iter()
+            .map(|paragraph| paragraph.text().unwrap())
+            .collect::<Vec<_>>(),
+        ["inner-0-0", "inner-0-1", "", "inner-1-0", "inner-1-1", ""],
+    );
+    assert_eq!(
+        inner
+            .iter()
+            .filter(|paragraph| paragraph.properties().inner_table_row_end)
+            .count(),
+        2,
+    );
+}
+
+#[test]
+fn doc_builder_preserves_multiple_nested_table_levels() {
+    let mut builder = litchi_doc::Builder::new();
+    let outer = builder.add_table_in_flow(1, 1).unwrap();
+    let root = litchi_doc::writer::Builder::table_path(outer);
+    let level_one = builder
+        .add_nested_table_path_in_cell(&root, 0, 0, 1, 1)
+        .unwrap();
+    let level_two = builder
+        .add_nested_table_path_in_cell(&level_one, 0, 0, 1, 1)
+        .unwrap();
+    let level_three = builder
+        .add_nested_table_path_in_cell(&level_two, 0, 0, 1, 1)
+        .unwrap();
+    builder
+        .set_table_path_cell_paragraph_runs(
+            &level_three,
+            0,
+            0,
+            vec![("deep".to_owned(), Default::default())],
+            Default::default(),
+        )
+        .unwrap();
+    let document = builder.build().unwrap().document();
+    let deep = document
+        .paragraphs()
+        .unwrap()
+        .into_iter()
+        .find(|paragraph| paragraph.text().unwrap() == "deep")
+        .expect("deep nested paragraph");
+    assert_eq!(deep.properties().table_depth(), 4);
+}
+
+#[test]
+fn doc_builder_preserves_formatted_note_runs() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("body").unwrap();
+    let bold = litchi_doc::writer::CharacterFormatting {
+        bold: Some(true),
+        ..Default::default()
+    };
+    builder.add_footnote(
+        litchi_doc::writer::FootnoteEntry::new(1, "plain", 1).with_runs(vec![
+            ("bold".to_owned(), bold),
+            (" plain".to_owned(), Default::default()),
+        ]),
+    );
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let note = &document.footnotes().unwrap()[0];
+    assert_eq!(note.text(), "\u{2}bold plain\r");
+    let runs = note.paragraphs().unwrap()[0].runs().unwrap();
+    assert!(
+        runs.iter()
+            .any(|run| run.text().unwrap() == "bold" && run.bold() == Some(true))
+    );
+}
+
+#[test]
+fn doc_builder_preserves_formatted_comment_runs() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("body").unwrap();
+    let italic = litchi_doc::writer::CharacterFormatting {
+        italic: Some(true),
+        ..Default::default()
+    };
+    builder.add_comment(
+        litchi_doc::writer::CommentEntry::new(1, "plain", "Author", "A").with_runs(vec![
+            ("italic".to_owned(), italic),
+            (" plain".to_owned(), Default::default()),
+        ]),
+    );
+    let package = builder.build().unwrap();
+    let document = package.document();
+    let comment = &document.comments().unwrap()[0];
+    let runs = comment.paragraphs().unwrap()[0].runs().unwrap();
+    assert!(
+        runs.iter()
+            .any(|run| run.text().unwrap() == "italic" && run.italic() == Some(true))
+    );
+}
+
+#[test]
+fn doc_builder_preserves_editing_protection_mode() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("protected").unwrap();
+    builder
+        .set_protection(litchi_doc::ProtectionSettings {
+            form_fields: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let document = builder.build().unwrap().document();
+    let protection = document
+        .document_properties()
+        .unwrap()
+        .unwrap()
+        .base()
+        .protection();
+    assert!(protection.form_fields);
+    assert!(!protection.comments_or_read_only);
+    assert!(!protection.tracked_revisions);
+}
+
+#[test]
+fn docx_notes_and_headers_keep_story_positions_in_both_directions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["footnotes.docx", "endnotes.docx", "comment.docx"] {
+        let bytes = std::fs::read(root.join("../../test-data/ooxml/docx").join(name)).unwrap();
+        let source = litchi_docx::Package::from_bytes(&bytes).unwrap();
+        let (model, _) = litchi_docx::compose::read(&source).unwrap();
+        let source_notes = model.footnotes.len() + model.endnotes.len();
+        assert!(source_notes > 0 || !model.comments.is_empty(), "{name}");
+        let doc = convert(&bytes, FileFormat::Doc, &Options::new())
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let package = litchi_doc::Package::from_bytes(&doc.output).unwrap();
+        let document = package.document();
+        let notes = document.footnotes().unwrap();
+        let endnotes = document.endnotes().unwrap();
+        assert_eq!(notes.len() + endnotes.len(), source_notes, "{name}");
+        let mut positions = notes
+            .iter()
+            .chain(endnotes.iter())
+            .map(|note| note.reference_position)
+            .collect::<Vec<_>>();
+        positions.sort_unstable();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{name}");
+        let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+        let reopened = litchi_docx::Package::from_bytes(&back.output).unwrap();
+        let (back_model, _) = litchi_docx::compose::read(&reopened).unwrap();
+        assert_eq!(
+            back_model.footnotes.len() + back_model.endnotes.len(),
+            source_notes,
+            "{name}"
+        );
+    }
+
+    let bytes = std::fs::read(root.join("../../test-data/ooxml/docx/headerFooter.docx")).unwrap();
+    let doc = convert(&bytes, FileFormat::Doc, &Options::new()).unwrap();
+    let package = litchi_doc::Package::from_bytes(&doc.output).unwrap();
+    let document = package.document();
+    assert!(
+        document
+            .headers()
+            .unwrap()
+            .iter()
+            .any(|header| !header.text().is_empty())
+    );
+    assert!(
+        document
+            .footers()
+            .unwrap()
+            .iter()
+            .any(|footer| !footer.text().is_empty())
+    );
+    let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+    let reopened = litchi_docx::Package::from_bytes(&back.output).unwrap();
+    let (model, _) = litchi_docx::compose::read(&reopened).unwrap();
+    assert!(
+        model.sections.iter().any(|section| {
+            section.headers.default.is_some() || section.footers.default.is_some()
+        })
+    );
+}

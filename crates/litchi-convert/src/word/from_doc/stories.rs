@@ -1,0 +1,826 @@
+//! DOC stories (main text, notes, comments, headers and footers) as model
+//! blocks.
+
+use litchi_doc::body_text::Story as DocStory;
+use litchi_doc::parts::headers::HeaderFooterType;
+use litchi_doc::{Element, Paragraph as DocParagraph, Run as DocRun};
+
+use super::{Mark, NoteStory, Reader, position, read_error};
+use crate::error::Result;
+use crate::report::{Category, Location, Reason, Story};
+use crate::shared::image;
+use crate::word::model::ImageKind;
+use crate::word::model::{
+    Block, BreakKind, Floating, HeaderFooterSet, HorizontalFrom, ImageData, Inline, NoteKind,
+    Paragraph, Picture, RunProps, VerticalFrom, Wrap,
+};
+
+/// What the walk of one story is converting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Context {
+    Main,
+    Note(NoteKind),
+    Comment,
+    HeaderFooter { header: bool },
+}
+
+impl Context {
+    const fn story(self) -> Story {
+        match self {
+            Self::Main => Story::Main,
+            Self::Note(NoteKind::Footnote) => Story::Footnote,
+            Self::Note(NoteKind::Endnote) => Story::Endnote,
+            Self::Comment => Story::Comment,
+            Self::HeaderFooter { header: true } => Story::Header,
+            Self::HeaderFooter { header: false } => Story::Footer,
+        }
+    }
+}
+
+/// The field nesting state of a paragraph walk.
+#[derive(Debug, Default)]
+struct FieldState {
+    /// One entry per open field: whether its code part is still running.
+    open: Vec<bool>,
+}
+
+impl FieldState {
+    fn in_code(&self) -> bool {
+        self.open.iter().any(|in_code| *in_code)
+    }
+}
+
+impl Reader<'_, '_, '_> {
+    /// Every top-level block of `story`, optionally limited to a CP range.
+    pub(super) fn read_story(
+        &mut self,
+        story: DocStory,
+        range: Option<(u32, u32)>,
+    ) -> Result<Vec<Block>> {
+        let context = match story {
+            DocStory::Main => Context::Main,
+            DocStory::Footnote => Context::Note(NoteKind::Footnote),
+            DocStory::Endnote => Context::Note(NoteKind::Endnote),
+            DocStory::Comment => Context::Comment,
+            _ => Context::HeaderFooter { header: true },
+        };
+        self.read_story_as(story, range, context)
+    }
+
+    fn read_story_as(
+        &mut self,
+        story: DocStory,
+        range: Option<(u32, u32)>,
+        context: Context,
+    ) -> Result<Vec<Block>> {
+        let blocks = self.document.story_blocks(story).map_err(read_error)?;
+        let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
+        let mut out = Vec::new();
+        for block in blocks.iter() {
+            let cp = block.cp_range();
+            if let Some((start, end)) = range
+                && (cp.start() < start || cp.end() > end)
+            {
+                continue;
+            }
+            if block.kind() == litchi_doc::StoryBlockKind::Table {
+                if story_paragraphs.is_none() {
+                    story_paragraphs =
+                        Some(self.document.story_paragraphs(story).map_err(read_error)?);
+                }
+                let all = story_paragraphs.as_deref().unwrap_or_default();
+                let range = block.paragraph_range();
+                let Some(paragraphs) = all.get(range) else {
+                    continue;
+                };
+                let paragraphs = paragraphs.to_vec();
+                let table = self.table(&paragraphs, 1, context)?;
+                out.push(Block::Table(table));
+                continue;
+            }
+            let element = match blocks.element(position(block.position())) {
+                Ok(Some(element)) => element,
+                Ok(None) => continue,
+                Err(_) => {
+                    let location = self.next_location(context.story());
+                    self.recorder
+                        .dropped(Category::Text, location, Reason::UnreadableSource)?;
+                    continue;
+                },
+            };
+            match element {
+                Element::Paragraph(paragraph) => {
+                    let paragraph = self.paragraph(&paragraph, context)?;
+                    out.push(Block::Paragraph(paragraph));
+                },
+                Element::Table(_) => {},
+            }
+        }
+        Ok(out)
+    }
+
+    /// Splits a note or comment story into its notes: each starts at a
+    /// paragraph whose first character is the note's mark.
+    pub(super) fn read_note_story(&mut self, story: DocStory, kind: NoteStory) -> Result<()> {
+        let expected = match kind {
+            NoteStory::Footnote => self.model.footnotes.len(),
+            NoteStory::Endnote => self.model.endnotes.len(),
+            NoteStory::Comment => self.model.comments.len(),
+        };
+        if expected == 0 {
+            return Ok(());
+        }
+        let marker = if kind == NoteStory::Comment {
+            '\u{5}'
+        } else {
+            '\u{2}'
+        };
+        let context = match kind {
+            NoteStory::Footnote => Context::Note(NoteKind::Footnote),
+            NoteStory::Endnote => Context::Note(NoteKind::Endnote),
+            NoteStory::Comment => Context::Comment,
+        };
+        let starts: Vec<bool> = {
+            let blocks = self.document.story_blocks(story).map_err(read_error)?;
+            blocks
+                .iter()
+                .map(|block| {
+                    block.kind() == litchi_doc::StoryBlockKind::Paragraph
+                        && blocks
+                            .paragraph_text(position(block.ordinal()))
+                            .is_some_and(|text| text.starts_with(marker))
+                })
+                .collect()
+        };
+        let blocks = self.read_story_as(story, None, context)?;
+        let mut current: Option<usize> = None;
+        let mut next = 0usize;
+        for (block, starts_note) in blocks.into_iter().zip(starts) {
+            if starts_note && next < expected {
+                current = Some(next);
+                next += 1;
+            }
+            let Some(index) = current else { continue };
+            let target = match kind {
+                NoteStory::Footnote => &mut self.model.footnotes[index].blocks,
+                NoteStory::Endnote => &mut self.model.endnotes[index].blocks,
+                NoteStory::Comment => &mut self.model.comments[index].blocks,
+            };
+            target.push(block);
+        }
+        // The story's guard paragraph mark follows the last note.
+        let notes: Vec<&mut Vec<Block>> = match kind {
+            NoteStory::Footnote => self
+                .model
+                .footnotes
+                .iter_mut()
+                .map(|note| &mut note.blocks)
+                .collect(),
+            NoteStory::Endnote => self
+                .model
+                .endnotes
+                .iter_mut()
+                .map(|note| &mut note.blocks)
+                .collect(),
+            NoteStory::Comment => self
+                .model
+                .comments
+                .iter_mut()
+                .map(|comment| &mut comment.blocks)
+                .collect(),
+        };
+        for blocks in notes {
+            trim_trailing_empty(blocks);
+            if blocks.is_empty() {
+                blocks.push(Block::Paragraph(Paragraph::default()));
+            }
+        }
+        let category = if kind == NoteStory::Comment {
+            Category::Comments
+        } else {
+            Category::FootnotesEndnotes
+        };
+        self.recorder.converted(category, expected as u64);
+        Ok(())
+    }
+
+    /// The headers and footers section `section` states itself.
+    pub(super) fn read_headers_footers(
+        &mut self,
+        section: usize,
+    ) -> Result<(HeaderFooterSet, HeaderFooterSet)> {
+        let mut headers = HeaderFooterSet::default();
+        let mut footers = HeaderFooterSet::default();
+        for &kind in HeaderFooterType::all_types() {
+            let Some(slot) = self.document.header_footer_slot(position(section), kind) else {
+                continue;
+            };
+            let Some(range) = slot.cp_range() else {
+                continue;
+            };
+            let header = matches!(
+                kind,
+                HeaderFooterType::EvenPageHeader
+                    | HeaderFooterType::OddPageHeader
+                    | HeaderFooterType::FirstPageHeader
+            );
+            let mut blocks = self.read_story_as(
+                DocStory::Header,
+                Some((range.start(), range.end())),
+                Context::HeaderFooter { header },
+            )?;
+            trim_trailing_empty(&mut blocks);
+            if blocks.is_empty() {
+                blocks.push(Block::Paragraph(Paragraph::default()));
+            }
+            self.recorder.converted(Category::HeadersFooters, 1);
+            let set = if header { &mut headers } else { &mut footers };
+            match kind {
+                HeaderFooterType::OddPageHeader | HeaderFooterType::OddPageFooter => {
+                    set.default = Some(blocks);
+                },
+                HeaderFooterType::EvenPageHeader | HeaderFooterType::EvenPageFooter => {
+                    set.even = Some(blocks);
+                },
+                HeaderFooterType::FirstPageHeader | HeaderFooterType::FirstPageFooter => {
+                    set.first = Some(blocks);
+                },
+            }
+        }
+        Ok((headers, footers))
+    }
+
+    /// Converts one paragraph.
+    pub(super) fn paragraph(
+        &mut self,
+        paragraph: &DocParagraph,
+        context: Context,
+    ) -> Result<Paragraph> {
+        let location = self.next_location(context.story());
+        let pap = paragraph.properties();
+        let style_index = pap.style_index.unwrap_or(0);
+        let (base_para, base_pap) = self.para_base(style_index);
+        let mut props = super::props::para_props(pap).minus(&base_para);
+        props.style = self.styles.get(&style_index).copied();
+        let numbering = self.numbering_ref(pap);
+        if numbering != self.numbering_ref(&base_pap) {
+            props.numbering = numbering;
+        }
+        let runs = paragraph.runs().map_err(read_error)?;
+        let mut inlines = Vec::new();
+        let mut fields = FieldState::default();
+        let mut mark = RunProps::default();
+        for run in runs {
+            let base = self.run_base(style_index, run.properties().style_index);
+            let mut run_props = super::props::run_props(run.properties(), &*self).minus(&base);
+            run_props.style = run
+                .properties()
+                .style_index
+                .and_then(|index| self.styles.get(&index).copied());
+            run_props.revision = revision(&run);
+            mark.clone_from(&run_props);
+            self.run_inlines(
+                &run,
+                run_props,
+                context,
+                &mut fields,
+                location,
+                &mut inlines,
+            )?;
+        }
+        for inline in &inlines {
+            if let Inline::FieldCode { code, .. } = inline {
+                let keyword = code.split_whitespace().next().unwrap_or("");
+                if keyword.eq_ignore_ascii_case("EMBED") {
+                    self.recorder.degraded(
+                        Category::EmbeddedObjects,
+                        location,
+                        Reason::ReplacedByPicture,
+                    )?;
+                } else if keyword.eq_ignore_ascii_case("SHAPE") {
+                    self.recorder.degraded(
+                        Category::Shapes,
+                        location,
+                        Reason::ReplacedByPicture,
+                    )?;
+                }
+            }
+        }
+        merge_text(&mut inlines);
+        // Unbalanced fields would leave the target malformed.
+        for _ in fields.open.drain(..) {
+            inlines.push(Inline::FieldEnd(RunProps::default()));
+        }
+        if let Some(range) = paragraph.cp_range() {
+            self.flush_marks(range.end().saturating_sub(1), range.end(), &mut inlines);
+        }
+        self.recorder.converted(Category::ParagraphFormatting, 1);
+        Ok(Paragraph {
+            props,
+            mark,
+            inlines,
+        })
+    }
+
+    /// Emits every pending mark in `[from, to)`.
+    fn flush_marks(&mut self, from: u32, to: u32, inlines: &mut Vec<Inline>) {
+        let positions: Vec<u32> = self.marks.range(from..to).map(|(cp, _)| *cp).collect();
+        for cp in positions {
+            if let Some(marks) = self.marks.remove(&cp) {
+                for mark in marks {
+                    inlines.push(match mark {
+                        Mark::BookmarkStart { id, name } => Inline::BookmarkStart { id, name },
+                        Mark::BookmarkEnd { id } => Inline::BookmarkEnd { id },
+                        Mark::CommentStart { index } => Inline::CommentStart { index },
+                        Mark::CommentEnd { index } => Inline::CommentEnd { index },
+                    });
+                }
+            }
+        }
+    }
+
+    /// Splits one run into inline items.
+    fn run_inlines(
+        &mut self,
+        run: &DocRun,
+        props: RunProps,
+        context: Context,
+        fields: &mut FieldState,
+        location: Location,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let text = run.text().map_err(read_error)?;
+        let start_cp = run.cp_range().map(|range| range.start());
+        let mut cp = start_cp;
+        let mut pending = String::new();
+        let flush = |pending: &mut String, inlines: &mut Vec<Inline>, code: bool| {
+            if pending.is_empty() {
+                return;
+            }
+            let text = std::mem::take(pending);
+            inlines.push(if code {
+                Inline::FieldCode {
+                    code: text,
+                    props: props.clone(),
+                }
+            } else {
+                Inline::Text {
+                    text,
+                    props: props.clone(),
+                }
+            });
+        };
+        let special = run.properties().is_spec;
+        for character in text.chars() {
+            if let Some(here) = cp
+                && self.marks.range(here..=here).next().is_some()
+            {
+                flush(&mut pending, inlines, fields.in_code());
+                self.flush_marks(here, here + 1, inlines);
+            }
+            let code = u32::from(character);
+            match code {
+                0x13 => {
+                    flush(&mut pending, inlines, fields.in_code());
+                    fields.open.push(true);
+                    inlines.push(Inline::FieldBegin(props.clone()));
+                },
+                0x14 => {
+                    flush(&mut pending, inlines, fields.in_code());
+                    if let Some(in_code) = fields.open.last_mut() {
+                        *in_code = false;
+                        inlines.push(Inline::FieldSeparator(props.clone()));
+                    }
+                },
+                0x15 => {
+                    flush(&mut pending, inlines, fields.in_code());
+                    if fields.open.pop().is_some() {
+                        inlines.push(Inline::FieldEnd(props.clone()));
+                    }
+                },
+                _ if fields.in_code() => {
+                    if code >= 0x20 || code == 0x09 {
+                        pending.push(character);
+                    }
+                },
+                0x01 if special => {
+                    flush(&mut pending, inlines, false);
+                    if !self.inline_equation(run, &props, location, inlines)? {
+                        self.inline_picture(run, &props, location, inlines)?;
+                    }
+                },
+                0x08 if special => {
+                    flush(&mut pending, inlines, false);
+                    if let Some(here) = cp {
+                        self.floating_objects(here, &props, location, inlines)?;
+                    }
+                },
+                0x02 if special => {
+                    flush(&mut pending, inlines, false);
+                    match context {
+                        Context::Main => {
+                            let here = cp.unwrap_or(u32::MAX);
+                            if let Some(&index) = self.footnote_refs.get(&here) {
+                                inlines.push(Inline::NoteReference {
+                                    kind: NoteKind::Footnote,
+                                    index,
+                                    props: props.clone(),
+                                });
+                            } else if let Some(&index) = self.endnote_refs.get(&here) {
+                                inlines.push(Inline::NoteReference {
+                                    kind: NoteKind::Endnote,
+                                    index,
+                                    props: props.clone(),
+                                });
+                            }
+                        },
+                        Context::Note(kind) => inlines.push(Inline::NoteMark {
+                            kind,
+                            props: props.clone(),
+                        }),
+                        Context::Comment | Context::HeaderFooter { .. } => {},
+                    }
+                },
+                0x05 if special => {
+                    flush(&mut pending, inlines, false);
+                    if context == Context::Main
+                        && let Some(here) = cp
+                        && let Some(&index) = self.comment_refs.get(&here)
+                    {
+                        inlines.push(Inline::CommentReference {
+                            index,
+                            props: props.clone(),
+                        });
+                    }
+                },
+                0x09 => {
+                    flush(&mut pending, inlines, false);
+                    inlines.push(Inline::Tab(props.clone()));
+                },
+                _ if special && run.properties().symbol.is_some() => {
+                    flush(&mut pending, inlines, false);
+                    if let Some(symbol) = run.properties().symbol {
+                        let font = super::props::FontNames::font(&*self, symbol.font_index)
+                            .unwrap_or_else(|| "Symbol".to_owned());
+                        inlines.push(Inline::Symbol {
+                            font,
+                            character: symbol.character,
+                            props: props.clone(),
+                        });
+                    }
+                },
+                0x0C if cp.is_some_and(|here| self.section_marks.contains(&here)) => {},
+                0x0B | 0x0C | 0x0E => {
+                    flush(&mut pending, inlines, false);
+                    let kind = match code {
+                        0x0B => BreakKind::Line,
+                        0x0C => BreakKind::Page,
+                        _ => BreakKind::Column,
+                    };
+                    inlines.push(Inline::Break {
+                        kind,
+                        props: props.clone(),
+                    });
+                },
+                0x1E => {
+                    flush(&mut pending, inlines, false);
+                    inlines.push(Inline::NoBreakHyphen(props.clone()));
+                },
+                0x1F => {
+                    flush(&mut pending, inlines, false);
+                    inlines.push(Inline::SoftHyphen(props.clone()));
+                },
+                0x00..=0x1F => {},
+                _ => pending.push(character),
+            }
+            if let Some(here) = cp.as_mut() {
+                *here = here.saturating_add(character.len_utf16() as u32);
+            }
+        }
+        flush(&mut pending, inlines, fields.in_code());
+        self.recorder.converted(Category::CharacterFormatting, 1);
+        Ok(())
+    }
+
+    /// Converts an embedded MTEF equation to the model's LaTeX form.
+    fn inline_equation(
+        &mut self,
+        run: &DocRun,
+        props: &RunProps,
+        location: Location,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<bool> {
+        if !run.has_mtef_equation() {
+            return Ok(false);
+        }
+        let Some(storage_id) = run.properties().pic_offset else {
+            self.recorder
+                .dropped(Category::Equations, location, Reason::UnreadableSource)?;
+            return Ok(false);
+        };
+        let Some(native) = self.document.equation_native(storage_id) else {
+            self.recorder
+                .dropped(Category::Equations, location, Reason::UnreadableSource)?;
+            return Ok(false);
+        };
+        match litchi_equation::mtef_to_latex(native, &self.recorder.options().equation_limits) {
+            Ok(latex) => {
+                inlines.push(Inline::Equation {
+                    latex,
+                    props: props.clone(),
+                });
+                self.recorder.converted(Category::Equations, 1);
+                Ok(true)
+            },
+            Err(_) => {
+                self.recorder.dropped(
+                    Category::Equations,
+                    location,
+                    Reason::EquationConversionFailed,
+                )?;
+                Ok(false)
+            },
+        }
+    }
+
+    /// The model image index of a DOC picture, reading it once.
+    fn image_index(
+        &mut self,
+        picture: &litchi_doc::Image,
+        location: Location,
+    ) -> Result<Option<(usize, Option<(i64, i64)>)>> {
+        let key = picture
+            .drawing_shape_id()
+            .map_or((false, picture.pic_offset()), |id| (true, id));
+        let size = self.picture_size(picture);
+        if let Some(&index) = self.images.get(&key) {
+            return Ok(Some((index, size)));
+        }
+        let file = match self.document.image_data(picture) {
+            Ok(file) => file,
+            Err(_) => {
+                self.recorder
+                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
+                return Ok(None);
+            },
+        };
+        let Ok(data) = file.data() else {
+            self.recorder
+                .dropped(Category::Images, location, Reason::UnreadableSource)?;
+            return Ok(None);
+        };
+        let mut bytes = data.to_vec();
+        let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
+        if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
+            bytes = bitmap_file(&bytes);
+            kind = ImageKind::Bmp;
+        } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
+            kind = ImageKind::Pict;
+        }
+        let index = self.model.images.len();
+        self.model.images.push(ImageData { bytes, kind });
+        self.images.insert(key, index);
+        Ok(Some((index, size)))
+    }
+
+    /// The displayed size of an inline picture in EMUs, from its `PICF`.
+    fn picture_size(&self, picture: &litchi_doc::Image) -> Option<(i64, i64)> {
+        let data = self.document.data_stream()?;
+        let offset = usize::try_from(picture.pic_offset()).ok()?;
+        let fields = litchi_doc::image::PictureFields::try_parse(data, offset)?;
+        let scale = |goal: i16, factor: i16| {
+            let factor = if factor <= 0 { 1000 } else { i64::from(factor) };
+            i64::from(goal) * factor / 1000 * crate::shared::units::EMU_PER_TWIP
+        };
+        let width = scale(fields.dxa_goal, fields.mx);
+        let height = scale(fields.dya_goal, fields.my);
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
+    fn inline_picture(
+        &mut self,
+        run: &DocRun,
+        props: &RunProps,
+        location: Location,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let Some(picture) = run.image() else {
+            if run.is_ole_object() {
+                self.recorder.dropped(
+                    Category::EmbeddedObjects,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+            }
+            return Ok(());
+        };
+        let Some((image, size)) = self.image_index(picture, location)? else {
+            return Ok(());
+        };
+        let (width, height) = size
+            .or_else(|| intrinsic_size(&self.model.images[image]))
+            .unwrap_or((914_400, 914_400));
+        inlines.push(Inline::Picture(Picture {
+            image,
+            width,
+            height,
+            floating: None,
+            description: None,
+            props: props.clone(),
+        }));
+        Ok(())
+    }
+
+    /// The floating pictures anchored at `cp`; other drawings are reported.
+    fn floating_objects(
+        &mut self,
+        cp: u32,
+        props: &RunProps,
+        location: Location,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let pictures = self.document.floating_images_at(cp).unwrap_or_default();
+        let anchors: Vec<litchi_doc::parts::spa::ShapeAnchor> = self
+            .document
+            .shape_positions()
+            .iter()
+            .chain(self.document.header_shape_positions())
+            .filter(|anchor| anchor.cp == cp)
+            .cloned()
+            .collect();
+        if pictures.is_empty() {
+            if !anchors.is_empty() {
+                self.recorder
+                    .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
+            }
+            return Ok(());
+        }
+        for picture in pictures {
+            let Some((image, _)) = self.image_index(&picture, location)? else {
+                continue;
+            };
+            let anchor = picture.drawing_shape_id().and_then(|id| {
+                anchors
+                    .iter()
+                    .find(|anchor| anchor.spa.shape_id == id)
+                    .or(anchors.first())
+            });
+            let (width, height, floating) = match anchor {
+                Some(anchor) => {
+                    let spa = &anchor.spa;
+                    let emu = |twips: i32| i64::from(twips) * crate::shared::units::EMU_PER_TWIP;
+                    (
+                        emu(spa.right.saturating_sub(spa.left)).max(1),
+                        emu(spa.bottom.saturating_sub(spa.top)).max(1),
+                        Some(floating(spa)),
+                    )
+                },
+                None => {
+                    let (width, height) =
+                        intrinsic_size(&self.model.images[image]).unwrap_or((914_400, 914_400));
+                    (width, height, None)
+                },
+            };
+            inlines.push(Inline::Picture(Picture {
+                image,
+                width,
+                height,
+                floating,
+                description: None,
+                props: props.clone(),
+            }));
+        }
+        Ok(())
+    }
+}
+
+fn floating(spa: &litchi_doc::parts::spa::Spa) -> Floating {
+    use litchi_doc::parts::spa::{ShapeHorizontalOrigin, ShapeTextWrap, ShapeVerticalOrigin};
+    let emu = |twips: i32| i64::from(twips) * crate::shared::units::EMU_PER_TWIP;
+    Floating {
+        x: emu(spa.left),
+        y: emu(spa.top),
+        horizontal_from: match spa.horizontal_origin {
+            ShapeHorizontalOrigin::Margin => HorizontalFrom::Margin,
+            ShapeHorizontalOrigin::Page => HorizontalFrom::Page,
+            ShapeHorizontalOrigin::Column => HorizontalFrom::Column,
+        },
+        vertical_from: match spa.vertical_origin {
+            ShapeVerticalOrigin::Margin => VerticalFrom::Margin,
+            ShapeVerticalOrigin::Page => VerticalFrom::Page,
+            ShapeVerticalOrigin::Paragraph => VerticalFrom::Paragraph,
+        },
+        wrap: match spa.wrap {
+            ShapeTextWrap::Around | ShapeTextWrap::Square => Wrap::Square,
+            ShapeTextWrap::TopAndBottom => Wrap::TopAndBottom,
+            ShapeTextWrap::None => Wrap::None,
+            ShapeTextWrap::Tight => Wrap::Tight,
+            ShapeTextWrap::Through => Wrap::Through,
+        },
+        behind_text: spa.below_text,
+    }
+}
+
+/// The pixel size of a raster picture at 96 dpi, in EMUs.
+pub(crate) fn intrinsic_size(image: &ImageData) -> Option<(i64, i64)> {
+    let format = match image.kind {
+        ImageKind::Png => ::image::ImageFormat::Png,
+        ImageKind::Jpeg => ::image::ImageFormat::Jpeg,
+        ImageKind::Gif => ::image::ImageFormat::Gif,
+        ImageKind::Bmp => ::image::ImageFormat::Bmp,
+        ImageKind::Tiff => ::image::ImageFormat::Tiff,
+        _ => return None,
+    };
+    let reader = ::image::ImageReader::with_format(std::io::Cursor::new(&image.bytes), format);
+    let (width, height) = reader.into_dimensions().ok()?;
+    let emu = |pixels: u32| i64::from(pixels) * 9525;
+    Some((emu(width), emu(height)))
+}
+
+/// A device-independent bitmap with the `BITMAPFILEHEADER` it lacks.
+fn bitmap_file(dib: &[u8]) -> Vec<u8> {
+    let header_size = dib.get(..4).map_or(40, |bytes| {
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    });
+    let bit_count = dib
+        .get(14..16)
+        .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+    let colors_used = dib.get(32..36).map_or(0, |bytes| {
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    });
+    let palette = if bit_count <= 8 {
+        let entries = if colors_used == 0 {
+            1u32 << bit_count
+        } else {
+            colors_used
+        };
+        entries.saturating_mul(4)
+    } else {
+        0
+    };
+    let total = u32::try_from(dib.len() + 14).unwrap_or(u32::MAX);
+    let offset = 14u32.saturating_add(header_size).saturating_add(palette);
+    let mut bytes = Vec::with_capacity(dib.len() + 14);
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&total.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&offset.to_le_bytes());
+    bytes.extend_from_slice(dib);
+    bytes
+}
+
+/// Drops trailing empty paragraphs (a story's guard paragraph mark).
+fn trim_trailing_empty(blocks: &mut Vec<Block>) {
+    while let Some(Block::Paragraph(paragraph)) = blocks.last() {
+        if paragraph.inlines.is_empty() && blocks.len() > 1 {
+            blocks.pop();
+        } else {
+            break;
+        }
+    }
+}
+
+/// The tracked change of a DOC run.
+fn revision(run: &DocRun) -> Option<crate::word::model::Revision> {
+    use crate::word::model::{CommentDate, Revision, RevisionKind};
+    let (kind, mark) = match (run.deletion_revision(), run.insertion_revision()) {
+        (Some(mark), _) => (RevisionKind::Deleted, mark),
+        (None, Some(mark)) => (RevisionKind::Inserted, mark),
+        (None, None) => return None,
+    };
+    Some(Revision {
+        kind,
+        author: mark.author.clone(),
+        date: mark
+            .timestamp
+            .filter(|date| date.year > 0 && date.month > 0 && date.day > 0)
+            .map(|date| CommentDate {
+                year: date.year,
+                month: date.month,
+                day: date.day,
+                hour: date.hour,
+                minute: date.minute,
+            }),
+    })
+}
+
+/// Joins adjacent text items of one formatting.
+fn merge_text(inlines: &mut Vec<Inline>) {
+    let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
+    for inline in inlines.drain(..) {
+        if let (
+            Some(Inline::Text { text, props }),
+            Inline::Text {
+                text: next,
+                props: next_props,
+            },
+        ) = (merged.last_mut(), &inline)
+            && props == next_props
+        {
+            text.push_str(next);
+            continue;
+        }
+        merged.push(inline);
+    }
+    *inlines = merged;
+}

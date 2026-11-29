@@ -287,6 +287,18 @@ pub enum Error {
         maximum: usize,
     },
 
+    /// A composed part holds more XML attributes than the reader admits,
+    /// so the package could not be reopened.
+    #[error("composed DOCX part {part} holds {actual} XML attributes, more than {maximum}")]
+    ComposeLimit {
+        /// The part name.
+        part: String,
+        /// Observed attribute count.
+        actual: usize,
+        /// Maximum the reader admits.
+        maximum: usize,
+    },
+
     /// A numbering budget is exhausted.
     #[error("DOCX numbering {kind} limit exceeded: {actual} > {maximum}")]
     NumberingLimit {
