@@ -3,7 +3,7 @@
 use std::error::Error as _;
 use std::path::Path;
 
-use litchi_core::FileFormat;
+use litchi_core::{Budget, FileFormat, Limits as BudgetLimits, Resource};
 use litchi_ops::conversion::{OnLoss, Options};
 use litchi_ops::{Code, File, open_bytes};
 
@@ -98,4 +98,68 @@ fn fail_on_loss_preserves_existing_destination() {
     ));
     assert!(error.source().is_some());
     assert_eq!(std::fs::read(&output).unwrap(), b"existing");
+}
+
+#[test]
+fn nested_xls_reopen_limits_keep_the_limit_code() {
+    let source = open_bytes(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let options = Options::new()
+        .reopen_limits(litchi_ops::conversion::ReopenLimits::new().max_entry_bytes(100));
+    let error = source
+        .convert_to_with(FileFormat::Xlsx, &options)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+    assert!(error.source().is_some());
+}
+
+#[test]
+fn nested_xlsx_xml_limits_keep_the_limit_code() {
+    let source = open_bytes(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let options =
+        Options::new().limits(litchi_ops::conversion::Limits::new().max_xml_attributes(0));
+    let error = source
+        .convert_to_with(FileFormat::Xlsx, &options)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+    assert!(error.source().is_some());
+}
+
+#[test]
+fn edited_snapshot_input_budget_is_single_and_cumulative() {
+    let source = open_bytes(fixture("ooxml/docx/documentProperties.docx")).unwrap();
+    let mut snapshot = Vec::new();
+    source.write_to(&mut snapshot).unwrap();
+    let snapshot_len = u64::try_from(snapshot.len()).unwrap();
+    let budget = Budget::root(
+        "conversion",
+        BudgetLimits::new(
+            u64::MAX,
+            snapshot_len,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+        ),
+    );
+    let options = Options::new().budget(budget.clone());
+    let converted = source
+        .convert_to_with(FileFormat::Doc, &options)
+        .expect("exact input budget admits one snapshot");
+    assert_eq!(budget.used(Resource::InputBytes), snapshot_len);
+    assert_eq!(
+        budget.used(Resource::OutputBytes),
+        u64::try_from(converted.output.len()).unwrap()
+    );
+
+    let retry = source
+        .convert_to_with(FileFormat::Doc, &options)
+        .unwrap_err();
+    assert_eq!(retry.code(), Code::LimitExceeded, "{retry:?}");
+    assert_eq!(budget.used(Resource::InputBytes), snapshot_len);
 }

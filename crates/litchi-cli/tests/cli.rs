@@ -88,7 +88,9 @@ fn convert_publishes_a_reported_target() {
         ],
     );
     let json = run.json();
-    assert_eq!(json["target"], "Doc");
+    assert_eq!(json["target"], "doc");
+    assert!(json["findings_retained"].is_number());
+    assert!(json["findings_omitted"].is_number());
     assert_eq!(json["path"], output.display().to_string());
     assert!(output.is_file());
 }

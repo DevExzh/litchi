@@ -59,6 +59,9 @@
     "save": {
       "supported": true
     },
+    "export": {
+      "supported": true
+    },
     "create": {
       "supported": true
     },

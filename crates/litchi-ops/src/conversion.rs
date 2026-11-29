@@ -1,18 +1,15 @@
 //! Cross-format conversion on an opened [`File`].
 
+use litchi_core::{Budget, Resource, ResourceLimit};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 use litchi_core::FileFormat;
 use litchi_core::atomic::{self, Overwrite};
 
 use crate::{Code, Error, File, Result};
 
-pub use litchi_convert::{Limits, OnLoss, Options};
+pub use litchi_convert::{Limits, OnLoss, Options, ReopenLimits};
 
 struct Publish(atomic::Error);
 
@@ -25,14 +22,23 @@ impl From<atomic::Error> for Publish {
 struct SnapshotSink {
     bytes: Vec<u8>,
     maximum: usize,
-    exceeded: Arc<AtomicBool>,
+    exceeded: bool,
+    budget: Option<Budget>,
+    budget_error: Option<ResourceLimit>,
 }
 
 impl Write for SnapshotSink {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > self.maximum.saturating_sub(self.bytes.len()) {
-            self.exceeded.store(true, Ordering::Relaxed);
+            self.exceeded = true;
             return Err(io::Error::other("conversion input limit exceeded"));
+        }
+        let amount = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if let Some(budget) = &self.budget
+            && let Err(error) = budget.consume(Resource::InputBytes, amount)
+        {
+            self.budget_error = Some(error);
+            return Err(io::Error::other("conversion input budget exceeded"));
         }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -45,20 +51,34 @@ impl Write for SnapshotSink {
 
 fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
     let maximum = usize::try_from(options.limits.max_input_bytes).unwrap_or(usize::MAX);
-    let exceeded = Arc::new(AtomicBool::new(false));
     let mut sink = SnapshotSink {
         bytes: Vec::new(),
         maximum,
-        exceeded: Arc::clone(&exceeded),
+        exceeded: false,
+        budget: options.budget.clone(),
+        budget_error: None,
     };
     match file.write_to(&mut sink) {
         Ok(_) => Ok(sink.bytes),
-        Err(_error) if exceeded.load(Ordering::Relaxed) => Err(Error::new(
+        Err(_error) if sink.exceeded => Err(Error::new(
             Code::LimitExceeded,
             "conversion input limit exceeded while serializing the edited snapshot",
         )),
+        Err(_error) if sink.budget_error.is_some() => Err(Error::from_conversion(
+            litchi_convert::Error::Budget(sink.budget_error.take().expect("budget error")),
+        )),
         Err(error) => Err(error),
     }
+}
+
+fn charge_output(options: &Options, bytes: &[u8]) -> Result<()> {
+    let Some(budget) = &options.budget else {
+        return Ok(());
+    };
+    let amount = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    budget
+        .consume(Resource::OutputBytes, amount)
+        .map_err(|error| Error::from_conversion(litchi_convert::Error::Budget(error)))
 }
 
 /// The result of converting an opened file in memory.
@@ -125,13 +145,20 @@ impl File {
                 }));
         }
         let input = snapshot_bytes(self, options)?;
-        litchi_convert::convert(&input, target, options)
-            .map_err(Error::from_conversion)
-            .map(|converted| Converted {
-                output: converted.output,
-                report: converted.report,
-                target,
-            })
+        // The snapshot sink owns the shared input-byte charge.  The direct
+        // converter keeps its public accounting contract, so this operation
+        // omits only the shared budget while converting and charges the
+        // resulting output below.
+        let mut conversion_options = options.clone();
+        conversion_options.budget = None;
+        let converted = litchi_convert::convert(&input, target, &conversion_options)
+            .map_err(Error::from_conversion)?;
+        charge_output(options, &converted.output)?;
+        Ok(Converted {
+            output: converted.output,
+            report: converted.report,
+            target,
+        })
     }
 
     /// Convert and publish this snapshot atomically to the destination path.
@@ -185,6 +212,7 @@ impl File {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use litchi_core::Limits as BudgetLimits;
 
     #[test]
     fn unsupported_family_is_reported_before_publication() {
@@ -198,5 +226,42 @@ mod tests {
         let file = crate::create(FileFormat::Docx).unwrap();
         let error = file.export("converted.txt").unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument);
+    }
+
+    #[test]
+    fn snapshot_sink_charges_before_retaining_bytes() {
+        let budget = Budget::root(
+            "conversion snapshot",
+            BudgetLimits::new(u64::MAX, 4, u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+        );
+        let mut sink = SnapshotSink {
+            bytes: Vec::new(),
+            maximum: usize::MAX,
+            exceeded: false,
+            budget: Some(budget.clone()),
+            budget_error: None,
+        };
+        sink.write_all(b"1234").unwrap();
+        assert_eq!(sink.bytes, b"1234");
+        assert_eq!(budget.used(Resource::InputBytes), 4);
+        assert!(sink.write(b"5").is_err());
+        assert_eq!(sink.bytes, b"1234");
+        assert_eq!(budget.used(Resource::InputBytes), 4);
+
+        let zero = Budget::root(
+            "empty conversion snapshot",
+            BudgetLimits::new(u64::MAX, 0, u64::MAX, u64::MAX, u64::MAX, u64::MAX),
+        );
+        let mut sink = SnapshotSink {
+            bytes: Vec::new(),
+            maximum: usize::MAX,
+            exceeded: false,
+            budget: Some(zero.clone()),
+            budget_error: None,
+        };
+        sink.write_all(b"").unwrap();
+        assert!(sink.write(b"1").is_err());
+        assert!(sink.bytes.is_empty());
+        assert_eq!(zero.used(Resource::InputBytes), 0);
     }
 }

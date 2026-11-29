@@ -889,17 +889,8 @@ impl Error {
             litchi_convert::Error::Unsupported { to, .. } => {
                 (Class::of(Code::UnsupportedCapability), Some(*to))
             },
-            litchi_convert::Error::Read { format, source } => {
-                let code = if conversion_source_is_limit(source) {
-                    Code::LimitExceeded
-                } else {
-                    Code::CorruptFile
-                };
-                (Class::of(code), Some(*format))
-            },
-            litchi_convert::Error::Write { format, .. } => {
-                (Class::of(Code::InternalError), Some(*format))
-            },
+            litchi_convert::Error::Read { format, source }
+            | litchi_convert::Error::Write { format, source } => (source.classify(), Some(*format)),
             litchi_convert::Error::LossRefused { .. } => {
                 (Class::of(Code::UnsupportedCapability), None)
             },
@@ -928,23 +919,30 @@ impl Error {
 }
 
 #[cfg(feature = "conversion")]
-fn conversion_source_is_limit(source: &litchi_convert::LeafError) -> bool {
-    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(source);
-    while let Some(error) = current {
-        if let Some(error) = error.downcast_ref::<litchi_opc::OpcError>() {
-            if matches!(
-                error,
-                litchi_opc::OpcError::InvalidLimit { .. }
-                    | litchi_opc::OpcError::Limit { .. }
-                    | litchi_opc::OpcError::SourcePartSpliceLimit { .. }
-                    | litchi_opc::OpcError::InvalidSourcePartSpliceLimit { .. }
-            ) {
-                return true;
-            }
+impl Classify for litchi_convert::LeafError {
+    fn classify(&self) -> Class {
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(error) => error.classify(),
+            #[cfg(feature = "docx")]
+            Self::Docx(error) => error.classify(),
+            #[cfg(feature = "xls")]
+            Self::Xls(error) => error.classify(),
+            #[cfg(feature = "xls")]
+            Self::XlsReader(error) => error.classify(),
+            #[cfg(feature = "xlsx")]
+            Self::Xlsx(error) => error.classify(),
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(error) => error.classify(),
+            #[cfg(feature = "ppt")]
+            Self::Ppt(error) => error.classify(),
+            #[cfg(feature = "pptx")]
+            Self::Pptx(error) => error.classify(),
+            Self::Cfb(error) => error.classify(),
+            Self::Core(error) => error.classify(),
+            _ => Class::of(Code::InternalError),
         }
-        current = error.source();
     }
-    false
 }
 
 impl fmt::Debug for Error {
@@ -1125,11 +1123,28 @@ impl Classify for io::Error {
     fn classify(&self) -> Class {
         // Format-owned cooperative adapters carry cancellation and budget
         // refusals through `Read`/`Write` as an execution error.
-        if let Some(execution) = self
+        let mut current: Option<&(dyn std::error::Error + 'static)> = self
             .get_ref()
-            .and_then(|source| source.downcast_ref::<ExecutionError>())
-        {
-            return execution.classify();
+            .map(|source| -> &(dyn std::error::Error + 'static) { source });
+        while let Some(source) = current {
+            if let Some(execution) = source.downcast_ref::<ExecutionError>() {
+                return execution.classify();
+            }
+            #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+            if let Some(error) = source.downcast_ref::<litchi_opc::OpcError>() {
+                return error.classify();
+            }
+            #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+            if let Some(error) = source.downcast_ref::<litchi_cfb::OleError>() {
+                return error.classify();
+            }
+            if let Some(nested) = source.downcast_ref::<io::Error>() {
+                current = nested
+                    .get_ref()
+                    .map(|inner| -> &(dyn std::error::Error + 'static) { inner });
+            } else {
+                current = source.source();
+            }
         }
         match self.kind() {
             io::ErrorKind::NotFound => Class::of(Code::FileNotFound),

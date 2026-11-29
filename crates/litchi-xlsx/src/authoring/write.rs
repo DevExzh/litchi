@@ -231,7 +231,13 @@ pub fn write_to<W: Write>(
     ];
     let audit_limits = xml_minifier::audit::Limits::builder()
         .attributes(options.max_xml_attributes)
-        .map_err(|error| std::io::Error::other(error.to_string()))?
+        .map_err(|error| {
+            std::io::Error::other(litchi_opc::OpcError::InvalidLimit {
+                kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
+                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
+                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
+            })
+        })?
         .build();
     opc::build_to(output, parts, &package_rels, audit_limits).map_err(std::io::Error::other)
 }

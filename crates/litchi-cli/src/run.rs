@@ -13,6 +13,14 @@ use crate::cli::{self, Cli, Command};
 use crate::render::{self, ItemJson, Report, Summary};
 use crate::{exit, formats};
 
+#[derive(serde::Serialize)]
+struct ConvertJson {
+    path: String,
+    target: &'static str,
+    findings_retained: usize,
+    findings_omitted: u64,
+}
+
 /// Runs the parsed command line, writing its result to `out`, and returns
 /// the exit status of a run that did not fail outright.
 pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
@@ -118,23 +126,37 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         litchi_ops::conversion::OnLoss::Degrade
     });
     let exported = file.export_with(&args.output, &options)?;
+    let findings_retained = exported.report.findings().len();
+    let findings_omitted = exported.report.omitted_findings();
     if json {
         render::json(
             out,
-            &serde_json::json!({
-                "path": exported.path.display().to_string(),
-                "target": format!("{:?}", exported.target),
-                "findings": exported.report.findings().len(),
-            }),
+            &ConvertJson {
+                path: exported.path.display().to_string(),
+                target: formats::name(exported.target),
+                findings_retained,
+                findings_omitted,
+            },
         )?;
     } else {
-        writeln!(
-            out,
-            "converted {} -> {} ({} findings)",
-            args.input.display(),
-            exported.path.display(),
-            exported.report.findings().len(),
-        )
+        if findings_omitted == 0 {
+            writeln!(
+                out,
+                "converted {} -> {} ({} findings)",
+                args.input.display(),
+                exported.path.display(),
+                findings_retained,
+            )
+        } else {
+            writeln!(
+                out,
+                "converted {} -> {} ({} findings retained, {} omitted)",
+                args.input.display(),
+                exported.path.display(),
+                findings_retained,
+                findings_omitted,
+            )
+        }
         .map_err(|error| render::io(&error))?;
     }
     Ok(exit::OK)
