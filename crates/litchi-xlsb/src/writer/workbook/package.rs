@@ -58,6 +58,18 @@ impl Builder {
             crate::data_model::validate_model_for_write(model, self.connections.as_ref())?;
         }
         self.validate_formula_metadata()?;
+        let style_count = self.styles.cell_xf_count();
+        for worksheet in &self.worksheets {
+            if worksheet
+                .columns
+                .values()
+                .any(|info| info.style_id >= style_count)
+            {
+                return Err(Error::InvalidFormat(
+                    "a worksheet column refers to an unregistered cell XF",
+                ));
+            }
+        }
         let mut xml_maps_plan = crate::writer::xml_maps::stage(
             self.xml_maps.as_ref(),
             self.connections.as_ref(),

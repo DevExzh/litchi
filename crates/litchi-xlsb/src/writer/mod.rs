@@ -86,4 +86,4 @@ pub use shape::{ConnectionEndSpec, ConnectionShapeSpec, GroupSpec, ObjectSpec, S
 pub(crate) use shared_strings::SharedStringsWriter;
 pub use styles::{DxfStyle, StylesWriter};
 pub use workbook::Builder;
-pub use worksheet::{CellData, SheetProtection, Worksheet};
+pub use worksheet::{CellData, ColumnSpan, SheetProtection, Worksheet};

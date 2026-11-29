@@ -14,6 +14,7 @@ use crate::package::styles::{Border, BorderSide};
 use crate::package::styles_table::{Fill, Font};
 use crate::raw::Encoder;
 use crate::raw::kind;
+use crate::styles::CellFormat;
 use std::io::Write;
 
 /// Differential formatting style for conditional formatting rules.
@@ -35,6 +36,7 @@ pub struct StylesWriter {
     fills: Vec<Fill>,
     /// Custom borders (index 0 is the default border)
     borders: Vec<Border>,
+    cell_xfs: Vec<CellFormat>,
     /// Differential formatting styles referenced by conditional formatting rules
     dxfs: Vec<DxfStyle>,
 }
@@ -52,6 +54,7 @@ impl StylesWriter {
                 },
             ],
             borders: vec![Border::default()],
+            cell_xfs: Vec::new(),
             dxfs: Vec::new(),
         }
     }
@@ -91,6 +94,42 @@ impl StylesWriter {
     pub fn add_border(&mut self, border: Border) -> usize {
         self.borders.push(border);
         self.borders.len() - 1
+    }
+
+    /// Add a cell XF for use by a worksheet column or cell default.
+    ///
+    /// The returned index includes the writer's built-in default XF at zero.
+    pub fn add_cell_xf(&mut self, format: CellFormat) -> usize {
+        self.cell_xfs.push(format);
+        self.cell_xfs.len()
+    }
+
+    pub(crate) fn cell_xf_count(&self) -> u32 {
+        u32::try_from(self.cell_xfs.len() + 1).unwrap_or(u32::MAX)
+    }
+
+    /// Add a font or reuse an equal existing font.
+    pub fn intern_font(&mut self, font: Font) -> usize {
+        if let Some(index) = self.fonts.iter().position(|held| *held == font) {
+            return index;
+        }
+        self.add_font(font)
+    }
+
+    /// Add a fill or reuse an equal existing fill.
+    pub fn intern_fill(&mut self, fill: Fill) -> usize {
+        if let Some(index) = self.fills.iter().position(|held| *held == fill) {
+            return index;
+        }
+        self.add_fill(fill)
+    }
+
+    /// Add a border or reuse an equal existing border.
+    pub fn intern_border(&mut self, border: Border) -> usize {
+        if let Some(index) = self.borders.iter().position(|held| *held == border) {
+            return index;
+        }
+        self.add_border(border)
     }
 
     /// Add a differential formatting style (DXF) with a solid fill color and
@@ -262,11 +301,14 @@ impl StylesWriter {
     fn write_default_cell_xfs<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         let mut count_data = Vec::new();
         let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(1)?; // one default XF
+        temp_writer.write_u32(1 + self.cell_xfs.len() as u32)?;
         writer.write_record(kind::BEGIN_CELL_XFS, &count_data)?;
 
         // Parent index 0 for the normal cell XF.
         Self::write_xf_record(writer, 0)?;
+        for xf in &self.cell_xfs {
+            Self::write_cell_xf_record(writer, xf)?;
+        }
 
         writer.write_record(kind::END_CELL_XFS, &[])?;
         Ok(())
@@ -438,6 +480,28 @@ impl StylesWriter {
 
         writer.write_record(kind::XF, &xf_data)?;
         Ok(())
+    }
+
+    fn write_cell_xf_record<W: Write>(writer: &mut Encoder<W>, xf: &CellFormat) -> Result<()> {
+        let mut data = Vec::with_capacity(16);
+        let mut temp = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
+        temp.write_u16(0)?;
+        temp.write_u16(xf.num_fmt_id as u16)?;
+        temp.write_u16(xf.font_id as u16)?;
+        temp.write_u16(xf.fill_id as u16)?;
+        temp.write_u16(xf.border_id as u16)?;
+        let alignment = xf.alignment.as_ref().cloned().unwrap_or_default();
+        temp.write_u8(alignment.rotation)?;
+        temp.write_u8(alignment.indent)?;
+        let horizontal = alignment.horizontal as u8;
+        let vertical = (alignment.vertical as u8) << 3;
+        temp.write_u8(horizontal | vertical | if alignment.wrap_text { 0x40 } else { 0 })?;
+        temp.write_u8(
+            (alignment.text_direction & 0x03) << 2 | if alignment.shrink_to_fit { 0x01 } else { 0 },
+        )?;
+        temp.write_u8(0)?;
+        temp.write_u8(0)?;
+        Ok(writer.write_record(kind::XF, &data)?)
     }
 
     /// Helper to write a BrtFont payload for the simplified Font structure
