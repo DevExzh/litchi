@@ -17,7 +17,7 @@ use crate::compose::notice::{Notice, Place, Recorder};
 /// to reopen it.
 pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 
-/// A package built by [`write`], with what it could not hold.
+/// A package built by [`write()`], with what it could not hold.
 pub struct Written {
     /// The package.
     pub package: crate::Package,

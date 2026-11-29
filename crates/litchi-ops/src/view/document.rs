@@ -38,7 +38,7 @@ use crate::{Code, Error, Result};
 /// format's behavior: DOCX and ODT select single paragraphs
 /// through their owners, so a source-backed document reads only what it is
 /// asked for and reports a source changed after open as
-/// [`Code::IoError`](crate::Code::IoError); DOC and RTF project all
+/// [`Code::IoError`]; DOC and RTF project all
 /// paragraphs, as their readers do.
 ///
 /// A Pages document's paragraphs are the lines of its sections' body text,
@@ -409,7 +409,7 @@ impl<'a> DocumentView<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`Code::IoError`](crate::Code::IoError) when a source-backed
+    /// Returns [`Code::IoError`] when a source-backed
     /// document changed after open, and the format's typed error when its
     /// body cannot be parsed.
     pub fn paragraph_count(&self) -> Result<usize> {
@@ -913,7 +913,7 @@ impl<'a> DocumentView<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`Code::UnsupportedElement`](crate::Code::UnsupportedElement)
+    /// Returns [`Code::UnsupportedElement`]
     /// for an active unmodeled DOCX body block, and otherwise as
     /// [`Self::paragraph_count`].
     pub fn elements(&self) -> Result<Vec<DocumentElement>> {

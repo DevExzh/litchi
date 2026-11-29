@@ -5,7 +5,7 @@
 //! groups, fills, outlines, rich text, placeholders, pictures, tables),
 //! notes, comments, transitions and typed timing sequences, and the masters,
 //! layouts and themes
-//! they follow. [`write`] serializes a deck as a new package; [`read`]
+//! they follow. [`write()`] serializes a deck as a new package; [`read()`]
 //! reads any package into a deck, resolving placeholder inheritance, and
 //! lists what it approximated in [`Deck::issues`].
 //!
