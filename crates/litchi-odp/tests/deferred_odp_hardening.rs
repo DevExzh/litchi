@@ -31,6 +31,36 @@ fn assert_typed(bytes: Vec<u8>) {
     assert!(matches!(exercise(bytes), Some(Error::InvalidFormat(_))));
 }
 
+fn assert_unknown_transition(bytes: Vec<u8>, transition_type: &str, speed: &str) {
+    let flat = FlatPresentation::from_bytes(&bytes).expect("unknown producer values are readable");
+    let transition = flat.slides()[0]
+        .transition()
+        .expect("drawing-page transition is projected");
+    assert!(matches!(
+        transition.transition_type_value(),
+        Some(litchi_odp::model::transition::KnownOrUnknown::Unknown(value))
+            if value.as_ref() == transition_type
+    ));
+    assert!(matches!(
+        transition.speed_value(),
+        Some(litchi_odp::model::transition::KnownOrUnknown::Unknown(value))
+            if value.as_ref() == speed
+    ));
+    let reparsed =
+        FlatPresentation::from_bytes(&flat.to_bytes()).expect("unknown values round-trip");
+    let reparsed_transition = reparsed.slides()[0].transition().unwrap();
+    assert!(matches!(
+        reparsed_transition.transition_type_value(),
+        Some(litchi_odp::model::transition::KnownOrUnknown::Unknown(value))
+            if value.as_ref() == transition_type
+    ));
+    assert!(matches!(
+        reparsed_transition.speed_value(),
+        Some(litchi_odp::model::transition::KnownOrUnknown::Unknown(value))
+            if value.as_ref() == speed
+    ));
+}
+
 #[test]
 fn flat_odp_truncation_and_mutation_never_panic() {
     for end in 0..SEED.len() {
@@ -46,14 +76,22 @@ fn flat_odp_truncation_and_mutation_never_panic() {
 
 #[test]
 fn flat_odp_malformed_inputs_are_typed_errors() {
-    assert_typed(document(
-        r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:transition-type="not-a-type"/></style:style>"#,
-        r#"<draw:page draw:name="s" draw:style-name="dp1"/>"#,
-    ));
-    assert_typed(document(
-        r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:transition-speed="warp"/></style:style>"#,
-        r#"<draw:page draw:name="s" draw:style-name="dp1"/>"#,
-    ));
+    assert_unknown_transition(
+        document(
+            r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:transition-type="not-a-type" presentation:transition-speed="not-a-speed"/></style:style>"#,
+            r#"<draw:page draw:name="s" draw:style-name="dp1"/>"#,
+        ),
+        "not-a-type",
+        "not-a-speed",
+    );
+    assert_unknown_transition(
+        document(
+            r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:transition-type="still-not-a-type" presentation:transition-speed="warp"/></style:style>"#,
+            r#"<draw:page draw:name="s" draw:style-name="dp1"/>"#,
+        ),
+        "still-not-a-type",
+        "warp",
+    );
     assert_typed(document(
         r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:transition-type="manual"><presentation:sound/></style:drawing-page-properties></style:style>"#,
         r#"<draw:page draw:name="s" draw:style-name="dp1"/>"#,
