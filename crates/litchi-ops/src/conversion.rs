@@ -59,7 +59,6 @@ fn target_for_path(path: &Path) -> Result<FileFormat> {
 
 impl File {
     /// Convert this snapshot into another supported format in memory.
-    #[must_use]
     pub fn convert_to(&self, target: FileFormat) -> Result<Converted> {
         self.convert_to_with(target, &Options::new())
     }

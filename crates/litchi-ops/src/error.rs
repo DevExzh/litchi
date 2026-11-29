@@ -889,8 +889,13 @@ impl Error {
             litchi_convert::Error::Unsupported { to, .. } => {
                 (Class::of(Code::UnsupportedCapability), Some(*to))
             },
-            litchi_convert::Error::Read { format, .. } => {
-                (Class::of(Code::CorruptFile), Some(*format))
+            litchi_convert::Error::Read { format, source } => {
+                let code = if conversion_source_is_limit(source) {
+                    Code::LimitExceeded
+                } else {
+                    Code::CorruptFile
+                };
+                (Class::of(code), Some(*format))
             },
             litchi_convert::Error::Write { format, .. } => {
                 (Class::of(Code::InternalError), Some(*format))
@@ -919,6 +924,26 @@ impl Error {
             Source::Publication(error),
         )
     }
+}
+
+#[cfg(feature = "conversion")]
+fn conversion_source_is_limit(source: &litchi_convert::LeafError) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(source);
+    while let Some(error) = current {
+        if let Some(error) = error.downcast_ref::<litchi_opc::OpcError>() {
+            if matches!(
+                error,
+                litchi_opc::OpcError::InvalidLimit { .. }
+                    | litchi_opc::OpcError::Limit { .. }
+                    | litchi_opc::OpcError::SourcePartSpliceLimit { .. }
+                    | litchi_opc::OpcError::InvalidSourcePartSpliceLimit { .. }
+            ) {
+                return true;
+            }
+        }
+        current = error.source();
+    }
+    false
 }
 
 impl fmt::Debug for Error {

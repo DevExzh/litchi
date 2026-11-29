@@ -720,10 +720,14 @@ impl Capabilities {
         // Creation is a format-level operation for `Capabilities::of`, but
         // it is not an operation on an already signed document. Keep a
         // contextual report from advertising it as usable on that handle.
-        if (verb.is_edit() || verb == Verb::Create) && self.state == State::Signed {
+        if (verb.is_edit() || matches!(verb, Verb::Create | Verb::Export))
+            && self.state == State::Signed
+        {
             return SIGNED.support();
         }
-        if self.ordinary_output_protected && (verb.is_edit() || verb == Verb::Save) {
+        if self.ordinary_output_protected
+            && (verb.is_edit() || matches!(verb, Verb::Save | Verb::Export))
+        {
             if self.format == Some(FileFormat::Xls) {
                 return Refusal {
                     code: Code::DocumentProtected,
