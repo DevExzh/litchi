@@ -73,6 +73,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- XLSB export computes each row's column spans from the cells in that row,
+  speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
   `litchi` crate re-exports them as feature-gated modules.
 - **Breaking:** no formats are enabled by default; Markdown conversion needs
