@@ -30,6 +30,14 @@ pub(crate) fn write_to(package: &OpcPackage, writer: impl Write) -> Result<()> {
     Ok(PackageWriter::write_to(writer, package)?)
 }
 
+pub(crate) fn write_to_with_xml_limits(
+    package: &OpcPackage,
+    writer: impl Write,
+    limits: xml_minifier::audit::Limits,
+) -> Result<()> {
+    Ok(PackageWriter::write_to_with_xml_limits(writer, package, limits)?)
+}
+
 /// Atomically publish a validated XLSX package to a filesystem path at a
 /// caller-chosen durability level.
 pub(crate) fn save(
