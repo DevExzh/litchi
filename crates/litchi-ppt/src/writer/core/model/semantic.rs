@@ -3,10 +3,12 @@
 #[cfg(feature = "encryption")]
 use super::WriterEncryption;
 use super::{
-    Builder, HyperlinkCollection, Pictures, ShapeProperties, ShapeType, TextAlignment,
-    WritableShape, WritableSlide, WriteError, WriterModifyPassword,
+    Builder, HyperlinkCollection, Pictures, PositionedMedia, ShapeProperties, ShapeType,
+    TextAlignment, WritableGroup, WritableGroupChild, WritableShape, WritableSlide, WriteError,
+    WriterModifyPassword,
 };
 use crate::animation::AnimationInfo;
+use crate::embedded::object::ObjectSubtype;
 #[cfg(feature = "encryption")]
 use crate::encryption::{EncryptionEntropy, EncryptionProfile, validate_writer_password};
 use crate::font::{
@@ -19,13 +21,14 @@ use crate::header_footer::{
 use crate::modify_password::{ModifyPassword, validate_value as validate_modify_password};
 use crate::transition::TransitionInfo;
 use crate::writer::blip::{Id as PictureId, Kind as PictureKind};
-use crate::writer::chart::{Chart, PositionedChart};
+use crate::writer::chart::{Chart, PositionedChart, PositionedOle};
 use crate::writer::comments::SlideComment;
 use crate::writer::core::codec::sound_collection_error;
 use crate::writer::custom_shows::CustomShow;
-use crate::writer::escher::FreeformGeometry;
+use crate::writer::escher::{ChildAnchor, EscherSpgrData, FreeformGeometry};
 use crate::writer::hyperlink::Hyperlink;
 use crate::writer::notes::NotesPage;
+use crate::writer::shape_options::ShapeOptions;
 use crate::writer::shape_style::{ArrowStyle, FillStyle, LineStyleConfig, ShapeStyle};
 use crate::writer::slide_timing::SlideTiming;
 use crate::writer::smart_tags::{SmartTagDefinition, SmartTagIndex};
@@ -59,6 +62,9 @@ impl Builder {
     pub fn with_dimensions(width: i32, height: i32) -> Self {
         Self {
             slides: Vec::new(),
+            master_count: 1,
+            master_header_footers: vec![None],
+            master_text_boxes: vec![Vec::new()],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -80,6 +86,8 @@ impl Builder {
             encryption_entropy: None,
             modify_password: None,
             vba_project: None,
+            active_group_slide: None,
+            active_group_path: Vec::new(),
         }
     }
 
@@ -307,9 +315,13 @@ impl Builder {
     pub fn add_slide(&mut self) -> Result<usize, WriteError> {
         let index = self.slides.len();
         self.slides.push(WritableSlide {
+            master_index: 0,
             shapes: Vec::new(),
+            groups: Vec::new(),
             tables: Vec::new(),
             charts: Vec::new(),
+            ole_objects: Vec::new(),
+            media_objects: Vec::new(),
             notes: None,
             notes_page: None,
             comments: Vec::new(),
@@ -318,6 +330,80 @@ impl Builder {
             header_footer: None,
         });
         Ok(index)
+    }
+
+    /// Add an independent main-master draft and return its zero-based handle.
+    pub fn add_master(&mut self) -> Result<usize, WriteError> {
+        let index = self.master_count;
+        self.master_count = self
+            .master_count
+            .checked_add(1)
+            .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
+        self.master_header_footers.push(None);
+        self.master_text_boxes.push(Vec::new());
+        Ok(index)
+    }
+
+    /// Set the typed header/footer record carried by one main master.
+    pub fn set_master_header_footer(
+        &mut self,
+        master: usize,
+        value: HeaderFooter,
+    ) -> Result<(), WriteError> {
+        let slot = self
+            .master_header_footers
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        *slot = Some(value);
+        Ok(())
+    }
+
+    /// Add a visible text decoration to one main master. Coordinates are in
+    /// points and are encoded in the native master coordinate space.
+    pub fn add_master_text_box(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        text: impl Into<String>,
+    ) -> Result<(), WriteError> {
+        let boxes = self
+            .master_text_boxes
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        let left = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(x));
+        let top = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(y));
+        let right = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
+            x.saturating_add(width),
+        ));
+        let bottom = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
+            y.saturating_add(height),
+        ));
+        boxes.push(crate::writer::master_drawing::MasterTextBox {
+            left: left.max(0) as u16,
+            top: top.max(0) as u16,
+            right: right.max(0) as u16,
+            bottom: bottom.max(0) as u16,
+            text: text.into(),
+        });
+        Ok(())
+    }
+
+    /// Attach a slide to one of the typed main-master drafts.
+    pub fn set_slide_master(&mut self, slide: usize, master: usize) -> Result<(), WriteError> {
+        if master >= self.master_count {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.master_index = master;
+        Ok(())
     }
 
     /// Delete a slide
@@ -385,6 +471,42 @@ impl Builder {
 }
 
 impl Builder {
+    /// Add an inert legacy audio/video object and its visible frame.
+    ///
+    /// The media definition retains only validated record metadata and never
+    /// opens or follows an external path. Embedded WAV payloads reference the
+    /// sound collection registered with [`Self::add_embedded_sound`].
+    pub fn add_external_media(
+        &mut self,
+        slide: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        object: crate::external_media::Object,
+    ) -> Result<(), WriteError> {
+        if width <= 0 || height <= 0 {
+            return Err(WriteError::InvalidData(
+                "media frame dimensions must be positive".into(),
+            ));
+        }
+        object
+            .to_record_bytes()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.media_objects.push(PositionedMedia {
+            x: pt_to_emu_i32(x),
+            y: pt_to_emu_i32(y),
+            width: pt_to_emu_i32(width),
+            height: pt_to_emu_i32(height),
+            object,
+        });
+        Ok(())
+    }
+
     /// Set presentation-wide header/footer defaults for ordinary slides.
     ///
     /// # Errors
@@ -539,11 +661,6 @@ impl Builder {
         height: i32,
         text: &str,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type: ShapeType::TextBox,
@@ -556,10 +673,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a text box with rich formatting
@@ -585,11 +702,6 @@ impl Builder {
         height: i32,
         paragraphs: Vec<Paragraph>,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type: ShapeType::TextBox,
@@ -604,10 +716,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a rectangle shape to a slide
@@ -686,27 +798,25 @@ impl Builder {
         style: ShapeStyle,
     ) -> Result<(), WriteError> {
         geometry.validate()?;
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
-        slide_data.shapes.push(WritableShape {
-            properties: ShapeProperties {
-                shape_type: ShapeType::Freeform,
-                x: pt_to_emu_i32(x),
-                y: pt_to_emu_i32(y),
-                width: pt_to_emu_i32(width),
-                height: pt_to_emu_i32(height),
-                freeform_geometry: Some(geometry),
-                fill: Some(style.fill),
-                line: Some(style.line),
-                shadow: Some(style.shadow),
-                ..Default::default()
+        self.push_writable_shape(
+            slide,
+            WritableShape {
+                properties: ShapeProperties {
+                    shape_type: ShapeType::Freeform,
+                    x: pt_to_emu_i32(x),
+                    y: pt_to_emu_i32(y),
+                    width: pt_to_emu_i32(width),
+                    height: pt_to_emu_i32(height),
+                    freeform_geometry: Some(geometry),
+                    fill: Some(style.fill),
+                    line: Some(style.line),
+                    shadow: Some(style.shadow),
+                    ..Default::default()
+                },
+                animation_info: None,
+                options: ShapeOptions::default(),
             },
-            animation_info: None,
-        });
-        Ok(())
+        )
     }
 
     /// Add a line to a slide
@@ -728,11 +838,6 @@ impl Builder {
         x2: i32,
         y2: i32,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let x = x1.min(x2);
         let y = y1.min(y2);
         let width = (x2 - x1).abs();
@@ -752,10 +857,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a straight connector to a slide
@@ -777,11 +882,6 @@ impl Builder {
         x2: i32,
         y2: i32,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let x = x1.min(x2);
         let y = y1.min(y2);
         let width = (x2 - x1).abs();
@@ -801,10 +901,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add an arrow line to a slide
@@ -826,11 +926,6 @@ impl Builder {
         x2: i32,
         y2: i32,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let x = x1.min(x2);
         let y = y1.min(y2);
         let width = (x2 - x1).abs();
@@ -853,10 +948,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a generic shape to a slide
@@ -869,11 +964,6 @@ impl Builder {
         width: i32,
         height: i32,
     ) -> Result<(), WriteError> {
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type,
@@ -884,10 +974,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a styled shape to a slide
@@ -918,11 +1008,6 @@ impl Builder {
                 "freeform shapes require explicit geometry; use add_styled_freeform".to_string(),
             ));
         }
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type,
@@ -936,10 +1021,152 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
+        self.push_writable_shape(slide, shape)
+    }
+
+    /// Add a shape with EMU-precise properties and the settings
+    /// [`ShapeProperties`] cannot express: any `OfficeArt` shape type, a
+    /// placeholder role and the text-body layout.
+    ///
+    /// Unlike the point-based helpers, the position and size in
+    /// `properties` are used as given, in EMUs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the slide does not exist, a freeform shape has
+    /// no valid geometry, or a dimension is negative.
+    pub fn add_shape_with(
+        &mut self,
+        slide: usize,
+        properties: ShapeProperties,
+        options: ShapeOptions,
+    ) -> Result<(), WriteError> {
+        if properties.width < 0 || properties.height < 0 {
+            return Err(WriteError::InvalidData(
+                "shape dimensions must not be negative".to_string(),
+            ));
+        }
+        if let Some(geometry) = &properties.freeform_geometry {
+            geometry.validate()?;
+        } else if properties.shape_type == ShapeType::Freeform {
+            return Err(WriteError::InvalidData(
+                "freeform shapes require explicit geometry".to_string(),
+            ));
+        }
+        self.push_writable_shape(
+            slide,
+            WritableShape {
+                properties,
+                animation_info: None,
+                options,
+            },
+        )
+    }
+
+    /// Begin a native nested OfficeArt group. Shapes added until
+    /// [`Self::end_group`] become its direct children.
+    pub fn begin_group(
+        &mut self,
+        slide: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        child_x: i32,
+        child_y: i32,
+        child_width: i32,
+        child_height: i32,
+    ) -> Result<(), WriteError> {
+        if width < 0 || height < 0 || child_width <= 0 || child_height <= 0 {
+            return Err(WriteError::InvalidData(
+                "group dimensions must be non-negative and child bounds must be positive".into(),
+            ));
+        }
+        if self
+            .active_group_slide
+            .is_some_and(|active| active != slide)
+        {
+            return Err(WriteError::InvalidData(
+                "a group is already open on another slide".into(),
+            ));
+        }
+        self.slides
+            .get(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        let group = WritableGroup {
+            anchor: ChildAnchor {
+                left: x,
+                top: y,
+                right: x.saturating_add(width),
+                bottom: y.saturating_add(height),
+            },
+            coordinate_space: EscherSpgrData {
+                left: child_x,
+                top: child_y,
+                right: child_x.saturating_add(child_width),
+                bottom: child_y.saturating_add(child_height),
+            },
+            children: Vec::new(),
+        };
+        let index = if self.active_group_path.is_empty() {
+            let slide_data = &mut self.slides[slide];
+            slide_data.groups.push(group);
+            slide_data.groups.len() - 1
+        } else {
+            let path = self.active_group_path.clone();
+            let parent = group_mut(&mut self.slides[slide].groups, &path)?;
+            parent.children.push(WritableGroupChild::Group(group));
+            parent.children.len() - 1
+        };
+        self.active_group_slide = Some(slide);
+        self.active_group_path.push(index);
         Ok(())
+    }
+
+    /// Finish the innermost native OfficeArt group.
+    pub fn end_group(&mut self, slide: usize) -> Result<(), WriteError> {
+        if self.active_group_slide != Some(slide) || self.active_group_path.pop().is_none() {
+            return Err(WriteError::InvalidData(
+                "no group is open on this slide".into(),
+            ));
+        }
+        if self.active_group_path.is_empty() {
+            self.active_group_slide = None;
+        }
+        Ok(())
+    }
+
+    fn push_writable_shape(
+        &mut self,
+        slide: usize,
+        shape: WritableShape,
+    ) -> Result<(), WriteError> {
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        if self.active_group_slide == Some(slide) && !self.active_group_path.is_empty() {
+            let group = group_mut(&mut slide_data.groups, &self.active_group_path)?;
+            group
+                .children
+                .push(WritableGroupChild::Shape(Box::new(shape)));
+        } else {
+            slide_data.shapes.push(shape);
+        }
+        Ok(())
+    }
+
+    /// The click interaction a shape or text range carries for the
+    /// hyperlink `hyperlink_id` from [`Self::add_hyperlink`], for use in
+    /// [`ShapeProperties::interactions`] or a
+    /// [`TextInteraction`](crate::TextInteraction); `None` for an unknown
+    /// identifier.
+    #[must_use]
+    pub fn hyperlink_interaction(&self, hyperlink_id: u32) -> Option<crate::Interaction> {
+        super::super::codec::interaction_for_hyperlink(hyperlink_id, &self.hyperlinks)
     }
 
     /// Add a table to a slide
@@ -1047,6 +1274,41 @@ impl Builder {
 }
 
 impl Builder {
+    /// Add an inert embedded OLE object and its visible frame to a slide.
+    pub fn add_ole_object(
+        &mut self,
+        slide: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        payload: Vec<u8>,
+        subtype: ObjectSubtype,
+        prog_id: impl Into<String>,
+        clipboard_name: impl Into<String>,
+    ) -> Result<(), WriteError> {
+        if width <= 0 || height <= 0 {
+            return Err(WriteError::InvalidData(
+                "OLE frame dimensions must be positive".into(),
+            ));
+        }
+        let slide_data = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        slide_data.ole_objects.push(PositionedOle {
+            x: pt_to_emu_i32(x),
+            y: pt_to_emu_i32(y),
+            width: pt_to_emu_i32(width),
+            height: pt_to_emu_i32(height),
+            payload: payload.into(),
+            subtype,
+            prog_id: prog_id.into(),
+            clipboard_name: clipboard_name.into(),
+        });
+        Ok(())
+    }
+
     /// Add a picture to a slide
     ///
     /// # Arguments
@@ -1076,11 +1338,6 @@ impl Builder {
         // Add picture to BLIP store
         let blip_id = self.add_picture_data(image_data)?;
 
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type: ShapeType::Picture,
@@ -1093,10 +1350,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Add a picture with explicit type
@@ -1121,11 +1378,6 @@ impl Builder {
         }
         let blip_id = self.add_picture_data_as(image_data, kind)?;
 
-        let slide_data = self
-            .slides
-            .get_mut(slide)
-            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
-
         let shape = WritableShape {
             properties: ShapeProperties {
                 shape_type: ShapeType::Picture,
@@ -1138,10 +1390,10 @@ impl Builder {
                 ..Default::default()
             },
             animation_info: None,
+            options: ShapeOptions::default(),
         };
 
-        slide_data.shapes.push(shape);
-        Ok(())
+        self.push_writable_shape(slide, shape)
     }
 
     /// Register picture data in the BLIP store and return its 1-based index.
@@ -1874,4 +2126,28 @@ fn default_font_collections() -> FontCollections {
         international: None,
         embedding_flags: None,
     }
+}
+
+fn group_mut<'a>(
+    groups: &'a mut [WritableGroup],
+    path: &[usize],
+) -> Result<&'a mut WritableGroup, WriteError> {
+    let (&index, rest) = path
+        .split_first()
+        .ok_or_else(|| WriteError::InvalidData("group path is empty".into()))?;
+    let group = groups
+        .get_mut(index)
+        .ok_or_else(|| WriteError::InvalidData("group path is invalid".into()))?;
+    if rest.is_empty() {
+        return Ok(group);
+    }
+    let child_index = rest[0];
+    let nested = match group.children.get_mut(child_index) {
+        Some(WritableGroupChild::Group(nested)) => nested,
+        _ => return Err(WriteError::InvalidData("group path is invalid".into())),
+    };
+    if rest.len() == 1 {
+        return Ok(nested);
+    }
+    group_mut(std::slice::from_mut(nested), &rest[1..])
 }

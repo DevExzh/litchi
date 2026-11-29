@@ -820,3 +820,18 @@ fn dual_storage_presentation_reads_the_powerpoint_97_copy() {
         images
     );
 }
+
+#[test]
+fn has_vba_project_reports_a_declared_project() {
+    let mut builder = crate::Builder::new();
+    builder.add_slide().unwrap();
+    let package = builder.build().unwrap();
+    assert!(!package.presentation().unwrap().has_vba_project());
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/powerpoint/powerpoint-passive-macro.ppt"
+    ))
+    .unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    assert!(package.presentation().unwrap().has_vba_project());
+}

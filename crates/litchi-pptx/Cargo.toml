@@ -48,6 +48,7 @@ litchi-equation = { workspace = true, optional = true }
 litchi-fonts = { workspace = true, optional = true }
 litchi-ooxml-common = { workspace = true }
 litchi-opc = { workspace = true }
+litchi-slide = { workspace = true }
 memchr = { workspace = true }
 quick-xml = { workspace = true }
 rand = { workspace = true }

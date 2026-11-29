@@ -14,6 +14,10 @@ mod tests;
 
 pub use codec::{anchor, parse, parse_drawing, text_from_drawing, text_from_textbox};
 pub use litchi_odraw::image::LimitKind as ImageLimitKind;
+/// The typed `OfficeArt` property tables a [`Shape`] carries
+/// ([`Shape::props`]), for callers that read fill, line, geometry and text
+/// layout properties without depending on the drawing crate.
+pub use litchi_odraw::prop;
 pub use litchi_odraw::shape::{Bounds, Flags, Kind, Native, Shape};
 pub use litchi_odraw::{Container, Error, LimitKind, Limits, Record, RecordKind};
 pub(crate) use model::ShapeLimitsExt;

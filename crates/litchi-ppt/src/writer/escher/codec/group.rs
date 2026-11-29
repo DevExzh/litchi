@@ -34,6 +34,12 @@ pub(crate) fn create_group_shape_container(group: &GroupShape) -> Result<Vec<u8>
     build_group_container(group, GroupRole::Patriarch)
 }
 
+/// Encodes one group as a member of a slide's patriarch group.
+pub(crate) fn create_group_member_container(group: &GroupShape) -> Result<Vec<u8>, Error> {
+    validate_group_member(group)?;
+    build_group_container(group, GroupRole::RootMember)
+}
+
 /// Encodes a complete drawing whose root is the supplied group tree.
 pub(crate) fn create_dg_container_with_group(
     drawing_id: u32,
@@ -103,4 +109,54 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
         container.add_data(&anchor.build()?);
     }
     container.build()
+}
+
+fn validate_group_member(root: &GroupShape) -> Result<u32, Error> {
+    if root.anchor.is_none() {
+        return Err(invalid_input("a slide group must have a ClientAnchor"));
+    }
+    let mut ids = std::collections::HashSet::new();
+    visit_group_member(root, 0, &mut ids)
+}
+
+fn visit_group_member(
+    group: &GroupShape,
+    depth: usize,
+    ids: &mut std::collections::HashSet<u32>,
+) -> Result<u32, Error> {
+    if depth >= 64 {
+        return Err(invalid_input("OfficeArt group nesting exceeds 64 levels"));
+    }
+    if group.id == 0 || !ids.insert(group.id) {
+        return Err(invalid_input(
+            "OfficeArt group identifiers must be unique and non-zero",
+        ));
+    }
+    let mut count = 1;
+    for child in group.children() {
+        count += match child {
+            GroupChild::Shape(shape) => {
+                super::validation::validate_user_shape(&shape.data)?;
+                if shape.id == 0 || !ids.insert(shape.id) {
+                    return Err(invalid_input(
+                        "OfficeArt shape identifiers must be unique and non-zero",
+                    ));
+                }
+                1
+            },
+            GroupChild::Group(nested) => {
+                if nested.anchor.is_none() {
+                    return Err(invalid_input(
+                        "a nested OfficeArt group must have a ChildAnchor",
+                    ));
+                }
+                visit_group_member(nested, depth + 1, ids)?
+            },
+        };
+    }
+    Ok(count)
+}
+
+fn invalid_input(message: &'static str) -> Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
 }

@@ -4,12 +4,77 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+mod model;
+mod ppt_read;
+mod ppt_write;
+mod pptx;
+mod presets;
+
 use litchi_core::FileFormat;
 
 use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
-use crate::report::Converted;
+use crate::report::{Converted, Recorder};
+
+fn bounded_usize(value: u64) -> Result<usize> {
+    usize::try_from(value).map_err(|_| {
+        Error::read(
+            FileFormat::Ppt,
+            litchi_ppt::Error::InvalidFormat(
+                "reopen limit exceeds the platform addressable range".to_owned(),
+            ),
+        )
+    })
+}
+
+fn ppt_open_options(options: &Options) -> Result<litchi_ppt::OpenOptions<'static>> {
+    let limits = &options.reopen_limits;
+    let limits = litchi_ppt::SourceLimits::builder()
+        .max_input_bytes(bounded_usize(limits.max_input_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Ppt, error))?
+        .max_entry_bytes(bounded_usize(limits.max_entry_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Ppt, error))?
+        .max_aggregate_bytes(bounded_usize(limits.max_aggregate_bytes)?)
+        .map_err(|error| Error::read(FileFormat::Ppt, error))?
+        .build()
+        .map_err(|error| Error::read(FileFormat::Ppt, error))?;
+    Ok(litchi_ppt::OpenOptions::default().source_limits(limits))
+}
+
+fn pptx_open_options(options: &Options) -> Result<litchi_pptx::OpenOptions> {
+    let limits = &options.reopen_limits;
+    let limits = litchi_pptx::SourceLimits::builder()
+        .max_input_bytes(limits.max_input_bytes)
+        .map_err(|error| {
+            Error::read(
+                FileFormat::Pptx,
+                litchi_pptx::Error::Invalid(error.to_string()),
+            )
+        })?
+        .max_entry_bytes(limits.max_entry_bytes)
+        .map_err(|error| {
+            Error::read(
+                FileFormat::Pptx,
+                litchi_pptx::Error::Invalid(error.to_string()),
+            )
+        })?
+        .max_aggregate_bytes(limits.max_aggregate_bytes)
+        .map_err(|error| {
+            Error::read(
+                FileFormat::Pptx,
+                litchi_pptx::Error::Invalid(error.to_string()),
+            )
+        })?
+        .build()
+        .map_err(|error| {
+            Error::read(
+                FileFormat::Pptx,
+                litchi_pptx::Error::Invalid(error.to_string()),
+            )
+        })?;
+    Ok(litchi_pptx::OpenOptions::default().source_limits(limits))
+}
 
 /// Converts a PPT presentation into a PPTX package.
 ///
@@ -21,8 +86,10 @@ pub fn ppt_to_pptx(
     source: &litchi_ppt::Package,
     options: &Options,
 ) -> Result<Converted<litchi_pptx::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Ppt, FileFormat::Pptx))
+    let mut recorder = Recorder::new(options);
+    let deck = ppt_read::read(source, &mut recorder)?;
+    let output = pptx::write(deck, &mut recorder)?;
+    Ok(recorder.finish(output))
 }
 
 /// Converts a PPTX package into a PPT presentation.
@@ -35,8 +102,10 @@ pub fn pptx_to_ppt(
     source: &litchi_pptx::Package,
     options: &Options,
 ) -> Result<Converted<litchi_ppt::Package>> {
-    let _ = (source, options);
-    Err(Error::not_implemented(FileFormat::Pptx, FileFormat::Ppt))
+    let mut recorder = Recorder::new(options);
+    let deck = pptx::read(source, &mut recorder)?;
+    let output = ppt_write::write(&deck, &mut recorder)?;
+    Ok(recorder.finish(output))
 }
 
 /// Reads `input` as `source`, converts it and serializes it as `target`.
@@ -48,8 +117,9 @@ pub(crate) fn convert_bytes(
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
         (FileFormat::Ppt, FileFormat::Pptx) => {
-            let package = litchi_ppt::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_ppt::Package::from_bytes_with_options(input, ppt_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             ppt_to_pptx(&package, options)?.try_map(|output| {
                 write_limited(
                     options,
@@ -59,8 +129,9 @@ pub(crate) fn convert_bytes(
             })
         },
         (FileFormat::Pptx, FileFormat::Ppt) => {
-            let package = litchi_pptx::Package::from_bytes(input)
-                .map_err(|error| Error::read(source, error))?;
+            let package =
+                litchi_pptx::Package::from_bytes_with_options(input, pptx_open_options(options)?)
+                    .map_err(|error| Error::read(source, error))?;
             pptx_to_ppt(&package, options)?.try_map(|output| {
                 write_limited(
                     options,
@@ -81,31 +152,122 @@ pub(crate) fn convert_bytes(
 mod tests {
     use super::*;
 
-    fn assert_not_implemented<T>(result: Result<T>, from: FileFormat, to: FileFormat) {
+    #[test]
+    fn empty_presentations_convert_both_ways() {
+        let mut builder = litchi_ppt::Builder::new();
+        builder.add_slide().unwrap();
+        let ppt = builder.build().unwrap();
+        let pptx = ppt_to_pptx(&ppt, &Options::new()).unwrap().output;
+        assert_eq!(pptx.presentation().unwrap().slide_count().unwrap(), 1);
+        let back = pptx_to_ppt(&pptx, &Options::new()).unwrap().output;
+        assert_eq!(back.presentation().unwrap().slide_count(), 1);
+        let empty = litchi_pptx::Package::new().unwrap();
+        let ppt = pptx_to_ppt(&empty, &Options::new()).unwrap().output;
+        assert_eq!(ppt.presentation().unwrap().slide_count(), 0);
+    }
+
+    #[test]
+    fn reopen_limits_reach_both_slide_readers() {
+        let mut builder = litchi_ppt::Builder::new();
+        builder.add_slide().unwrap();
+        let ppt = builder.build().unwrap();
+        let ppt_bytes = ppt.to_bytes().unwrap();
+        let options = Options::new().reopen_limits(
+            crate::ReopenLimits::new()
+                .max_input_bytes(u64::MAX)
+                .max_entry_bytes(1),
+        );
+        let error = convert_bytes(FileFormat::Ppt, FileFormat::Pptx, &ppt_bytes, &options)
+            .expect_err("the selected PPT entry ceiling must be enforced");
         assert!(matches!(
-            result,
-            Err(Error::Unsupported { from: f, to: t, reason: Unsupported::NotImplemented })
-                if f == from && t == to
+            error,
+            Error::Read {
+                format: FileFormat::Ppt,
+                ..
+            }
+        ));
+
+        let pptx = litchi_pptx::Package::new().unwrap();
+        let pptx_bytes = pptx.to_bytes().unwrap();
+        let error = convert_bytes(FileFormat::Pptx, FileFormat::Ppt, &pptx_bytes, &options)
+            .expect_err("the selected PPTX entry ceiling must be enforced");
+        assert!(matches!(
+            error,
+            Error::Read {
+                format: FileFormat::Pptx,
+                ..
+            }
         ));
     }
 
     #[test]
-    fn ppt_to_pptx_is_not_implemented_yet() {
-        let source = litchi_ppt::Package::new().unwrap();
-        assert_not_implemented(
-            ppt_to_pptx(&source, &Options::new()),
-            FileFormat::Ppt,
-            FileFormat::Pptx,
+    fn fade_animation_round_trips_through_the_legacy_leaf_writer() {
+        let mut shape = litchi_pptx::authoring::Shape::new(
+            7,
+            litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
         );
-    }
-
-    #[test]
-    fn pptx_to_ppt_is_not_implemented_yet() {
-        let source = litchi_pptx::Package::new().unwrap();
-        assert_not_implemented(
-            pptx_to_ppt(&source, &Options::new()),
-            FileFormat::Pptx,
-            FileFormat::Ppt,
+        shape.xfrm = Some(litchi_pptx::authoring::Xfrm {
+            cx: 2_000_000,
+            cy: 800_000,
+            ..litchi_pptx::authoring::Xfrm::default()
+        });
+        shape.text = Some(litchi_pptx::authoring::TextBody::plain("Animated"));
+        shape.equation = Some(
+            "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>x</m:t></m:r></m:oMath>".to_owned(),
+        );
+        let mut timing = litchi_pptx::animations::Sequence::new();
+        timing.add(litchi_pptx::animations::EffectInstance::new(
+            7,
+            litchi_pptx::animations::Effect::Fade,
+        ));
+        let mut deck = litchi_pptx::authoring::Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            ..litchi_pptx::authoring::Deck::default()
+        };
+        let mut slide = litchi_pptx::authoring::Slide::new(vec![shape]);
+        slide.timing = Some(timing);
+        deck.slides.push(slide);
+        let source = litchi_pptx::authoring::write(&deck).unwrap();
+        let constrained = Options::new()
+            .on_loss(crate::OnLoss::Fail)
+            .equation_limits(litchi_equation::Limits::new(1, 1, 1).unwrap());
+        assert!(pptx_to_ppt(&source, &constrained).is_err());
+        let converted = pptx_to_ppt(&source, &Options::new()).unwrap();
+        let presentation = converted.output.presentation().unwrap();
+        let slide = presentation.slides().unwrap().remove(0);
+        let animations = slide.animations().unwrap();
+        assert_eq!(animations.len(), 1);
+        assert_eq!(
+            animations[0].animation.legacy_atom.as_ref().unwrap().effect,
+            litchi_ppt::animation::LegacyAnimationEffect::Fade
+        );
+        assert_eq!(presentation.equations().unwrap().len(), 1);
+        let round_trip = ppt_to_pptx(&converted.output, &Options::new()).unwrap();
+        assert_eq!(
+            round_trip
+                .output
+                .presentation()
+                .unwrap()
+                .slide(0)
+                .unwrap()
+                .unwrap()
+                .equations()
+                .unwrap()
+                .len(),
+            1
+        );
+        let typed = litchi_pptx::authoring::read(&round_trip.output).unwrap();
+        assert_eq!(typed.slides[0].timing.as_ref().unwrap().len(), 1);
+        assert_eq!(
+            typed.slides[0].timing.as_ref().unwrap().animations[0].effect,
+            litchi_pptx::animations::Effect::Fade
+        );
+        assert!(
+            typed.slides[0]
+                .shapes
+                .iter()
+                .any(|shape| shape.equation.is_some())
         );
     }
 }

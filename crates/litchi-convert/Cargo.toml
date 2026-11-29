@@ -26,7 +26,12 @@ sheet = [
     "dep:litchi-xlsx",
 ]
 # PPT <-> PPTX.
-slide = ["dep:litchi-ppt", "dep:litchi-pptx"]
+slide = [
+    "dep:litchi-ppt",
+    "litchi-ppt/equation",
+    "dep:litchi-pptx",
+    "dep:litchi-slide",
+]
 
 [dependencies]
 image           = { workspace = true }
@@ -44,13 +49,14 @@ litchi-sheet    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+litchi-slide    = { workspace = true, optional = true }
 litchi-ooxml-common = { workspace = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }
 
 [dev-dependencies]
-litchi-eval = { workspace = true }
 tempfile = { workspace = true }
+litchi-eval = { workspace = true }
 tokio = { workspace = true }
 
 [lints]
