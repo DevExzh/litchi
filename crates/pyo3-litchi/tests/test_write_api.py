@@ -1387,7 +1387,7 @@ class SaveTests(WriteAssertions):
             )
             for value in (True, -1, 1 << 100):
                 with self.subTest(value=value), self.assertRaises(L.PropertyError) as caught:
-                    file.save_as(path, xlsx_xml_attribute_limit=value)  # type: ignore[arg-type]
+                    file.save_as(path, xlsx_xml_attribute_limit=value)
                 self.assertIs(caught.exception.code, E.InvalidArgument)
                 self.assertIn("xlsx_xml_attribute_limit", caught.exception.message)
 

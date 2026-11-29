@@ -347,15 +347,15 @@ impl Worksheet {
 
     /// Write row header record with BrtColSpan elements
     ///
-    /// BrtRowHdr structure (2.4.761):
+    /// `BrtRowHdr` structure:
     /// - rw (4 bytes): Row index
     /// - ixfe (4 bytes): Style index
     /// - miyRw (2 bytes): Row height in twips (1/20 of a point)
     /// - flags1 (1 byte): fExtraAsc | fExtraDsc | reserved
     /// - flags2 (1 byte): outline/visibility flags
     /// - phonetic (1 byte): phonetic guide flags
-    /// - ccolspan (4 bytes): number of BrtColSpan elements
-    /// - rgBrtColspan (variable): array of BrtColSpan, each 8 bytes
+    /// - ccolspan (4 bytes): number of `BrtColSpan` elements
+    /// - rgBrtColspan (variable): array of `BrtColSpan`, each 8 bytes
     ///   (colFirst (u32) + colLast (u32))
     pub(super) fn write_row_header<W: Write>(
         &self,
@@ -402,44 +402,44 @@ impl Worksheet {
         // phonetic guide: 0 = no phonetic information
         temp_writer.write_u8(0)?;
 
-        // Collect all columns that have cells in this row (BTreeMap preserves sorted order)
-        let cells_in_row: Vec<u32> = cells
-            .keys()
-            .filter(|(r, _)| *r == row)
-            .map(|(_, c)| *c)
-            .collect();
+        // BTreeMap iteration is ordered by `(row, column)`. Count spans and
+        // replay the current row range, avoiding a scan over other rows and a
+        // temporary column vector.
+        let mut span_count = 0_u32;
+        let mut current_segment = None;
+        for &(_, col) in cells.range((row, 0)..=(row, u32::MAX)).map(|(key, _)| key) {
+            let segment = col / 1024;
+            if current_segment != Some(segment) {
+                span_count += 1;
+                current_segment = Some(segment);
+            }
+        }
 
-        if cells_in_row.is_empty() {
+        if span_count == 0 {
             // No cells in row - write 0 colspans
             temp_writer.write_u32(0)?;
         } else {
-            // Group columns by 1024-wide segments, as in [MS-XLSB] BrtColSpan and SheetJS
-            let mut spans: Vec<(u32, u32)> = Vec::new();
-            let mut current_segment = cells_in_row[0] / 1024;
-            let mut segment_first = cells_in_row[0];
-            let mut segment_last = cells_in_row[0];
-
-            for &col in &cells_in_row[1..] {
+            // Group columns by 1024-wide segments, as in [MS-XLSB] BrtColSpan.
+            temp_writer.write_u32(span_count)?;
+            let mut current_segment = None;
+            let mut segment_first = 0;
+            let mut segment_last = 0;
+            for &(_, col) in cells.range((row, 0)..=(row, u32::MAX)).map(|(key, _)| key) {
                 let segment = col / 1024;
-                if segment == current_segment {
+                if current_segment == Some(segment) {
                     segment_last = col;
                 } else {
-                    spans.push((segment_first, segment_last));
-                    current_segment = segment;
+                    if current_segment.is_some() {
+                        temp_writer.write_u32(segment_first)?;
+                        temp_writer.write_u32(segment_last)?;
+                    }
+                    current_segment = Some(segment);
                     segment_first = col;
                     segment_last = col;
                 }
             }
-            spans.push((segment_first, segment_last));
-
-            // Number of spans
-            temp_writer.write_u32(spans.len() as u32)?;
-
-            // Each span is a BrtColSpan: colFirst (u32) + colLast (u32)
-            for (first, last) in spans {
-                temp_writer.write_u32(first)?; // colFirst
-                temp_writer.write_u32(last)?; // colLast
-            }
+            temp_writer.write_u32(segment_first)?;
+            temp_writer.write_u32(segment_last)?;
         }
 
         writer.write_record(kind::ROW_HDR, &data)?;
