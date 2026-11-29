@@ -1216,6 +1216,10 @@ impl Workbook {
     }
 
     /// Stream ordinary worksheet text through the native reader.
+    ///
+    /// The package-level stream retains the legacy terminal newline emitted
+    /// by [`Self::text`]. The direct source-backed leaf stream remains
+    /// newline-free for callers that need one object per row.
     pub fn write_text_to<W: Write + ?Sized>(
         &self,
         output: &mut W,
@@ -1223,7 +1227,7 @@ impl Workbook {
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
         match &self.package.state {
             PackageState::Source { workbook, .. } => workbook
-                .write_text_to(output, options)
+                .write_text_to_with_terminal_newline(output, options)
                 .map_err(map_source_text_output_error),
             PackageState::Eager { reader, .. } => {
                 eager_write_text_to(reader.as_ref(), output, options)
