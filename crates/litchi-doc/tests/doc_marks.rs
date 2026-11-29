@@ -407,3 +407,33 @@ fn section_page_setup_is_set_and_equal_values_are_no_ops() {
         Refusal::InvalidProperty
     );
 }
+
+#[test]
+fn same_column_count_preserves_sepx_when_mixed_with_page_setup() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/document/Bug53453Section.doc");
+    let source = Package::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let width = source.document().sections()[1].page.width_twips;
+    let next_width = width.saturating_add(720);
+
+    let mut page_only = source.edit().unwrap();
+    page_only
+        .set_section_values(Position::new(1), &[SectionValue::PageWidth(next_width)])
+        .unwrap();
+    let page_only = page_only.commit().unwrap().into_package();
+
+    let mut mixed = source.edit().unwrap();
+    mixed
+        .set_section_values(
+            Position::new(1),
+            &[
+                SectionValue::PageWidth(next_width),
+                SectionValue::Columns(3),
+            ],
+        )
+        .unwrap();
+    let mixed = mixed.commit().unwrap().into_package();
+
+    assert_eq!(mixed.to_bytes().unwrap(), page_only.to_bytes().unwrap());
+    assert_eq!(mixed.document().sections()[1].columns.count(), 3);
+}
