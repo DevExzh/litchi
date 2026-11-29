@@ -1187,6 +1187,7 @@ dependencies = [
  "litchi-drawingml",
  "litchi-ooxml-common",
  "litchi-opc",
+ "litchi-slide",
  "memchr",
  "quick-xml",
  "rand",
@@ -1239,6 +1240,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "litchi-slide"
+version = "0.0.1"
+dependencies = [
+ "litchi-core",
+]
+
+[[package]]
 name = "litchi-spreadsheet-drawing"
 version = "0.0.1"
 dependencies = [
@@ -1282,6 +1290,7 @@ dependencies = [
  "litchi-odraw",
  "litchi-ograph",
  "litchi-ole-common",
+ "litchi-sheet",
  "litchi-sign",
  "litchi-vba",
  "rand",
@@ -1315,6 +1324,7 @@ dependencies = [
  "smallvec",
  "thiserror",
  "unicode-normalization",
+ "xml-minifier",
 ]
 
 [[package]]
