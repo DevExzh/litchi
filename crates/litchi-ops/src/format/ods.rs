@@ -8,8 +8,8 @@
 //! - the filesystem-backed [`litchi_ods::SourceBackedSpreadsheet`] on the
 //!   path route, which materializes its editable `Package` once, on the
 //!   first edit;
-//! - the flat single-XML [`litchi_ods::flat::Workbook`], read-only through
-//!   the unified layer.
+//! - the flat single-XML [`litchi_ods::flat::Workbook`], whose edits are
+//!   projected through a packaged workbook and republished as flat XML.
 //!
 //! Reads borrow the owner's typed worksheets; nothing is copied at open.
 //! Writes stage one leaf [`litchi_ods::document::Edit`] per unified call or

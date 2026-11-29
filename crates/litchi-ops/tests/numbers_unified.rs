@@ -6,8 +6,10 @@
 #![cfg(feature = "numbers")]
 
 use litchi_core::FileFormat;
+use litchi_core::selector::CellRange;
 use litchi_ops::error::Source;
 use litchi_ops::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
+use litchi_ops::view::{Column, Mode, Options, SheetRange};
 use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, Placement, Props, create, props};
 
 fn fixture(path: &str) -> std::path::PathBuf {
@@ -1554,4 +1556,59 @@ fn swap_refusals_are_typed() {
         .expect_err("second swap");
     assert_eq!(error.code(), Code::PathNotFound);
     assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn text_view_range_selects_a_numbers_worksheet() {
+    let file = read("chart-font-size-two-sheet.numbers");
+    let workbook = file.workbook().expect("Numbers workbook view");
+    let names = workbook.worksheet_names().expect("Numbers worksheet names");
+    assert!(names.len() >= 2, "the fixture has multiple worksheets");
+    let name = names[1].clone();
+    let range = SheetRange::new(name, CellRange::parse("A1:A1").expect("cell range")).unwrap();
+    let options = Options::builder().range(range).build().unwrap();
+    let selected = file
+        .view_with(Mode::Text, &options)
+        .expect("Numbers range view");
+    assert!(!selected.contains("unsupported"), "{selected}");
+    let columns = Options::builder()
+        .columns([Column::from_letters("A").unwrap()])
+        .build()
+        .unwrap();
+    file.view_with(Mode::Annotated, &columns)
+        .expect("Numbers column view");
+}
+
+#[test]
+fn structured_numbers_views_refuse_unprojected_selections() {
+    let file = read("chart-font-size-two-sheet.numbers");
+    let names = file
+        .workbook()
+        .expect("Numbers workbook view")
+        .worksheet_names()
+        .expect("Numbers worksheet names");
+    assert!(names.len() >= 2, "the fixture has multiple worksheets");
+    let range = Options::builder()
+        .range(
+            SheetRange::new(
+                names[1].clone(),
+                CellRange::parse("A1:A1").expect("cell range"),
+            )
+            .expect("sheet range"),
+        )
+        .build()
+        .unwrap();
+    let columns = Options::builder()
+        .columns([Column::from_letters("A").unwrap()])
+        .build()
+        .unwrap();
+
+    for mode in [Mode::Text, Mode::Annotated] {
+        for options in [&range, &columns] {
+            let error = file
+                .view_json_with(mode, options)
+                .expect_err("Numbers JSON cannot silently ignore a selection");
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{mode:?}");
+        }
+    }
 }

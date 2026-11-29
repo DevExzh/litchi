@@ -1,5 +1,7 @@
 //! Static File dispatch to unified read adapters.
 
+use std::fmt;
+
 use crate::node::Node;
 use crate::path::IntoPath;
 use crate::query::{IntoQuery, Matches};
@@ -8,6 +10,108 @@ use crate::{Code, Error, Family, File, Result};
 use litchi_core::FileFormat;
 use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
 use std::io::Write;
+
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+use litchi_core::sheet::{WorkbookTrait, Worksheet};
+
+/// A line window applied to renderers whose native view adapter predates the
+/// public bounded options API. It buffers only the current line, so a large
+/// document is never collected before the selected window is written.
+struct LineWindow<'a, W: fmt::Write + ?Sized> {
+    output: &'a mut W,
+    next_line: u32,
+    first: u32,
+    last: Option<u32>,
+    stopped: bool,
+    sink_failed: bool,
+}
+
+impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
+    fn new(output: &'a mut W, options: &Options) -> Self {
+        let first = options.start().unwrap_or(1);
+        let last = match (options.end(), options.max_lines()) {
+            (Some(end), Some(max)) => Some(end.min(first.saturating_add(max - 1))),
+            (Some(end), None) => Some(end),
+            (None, Some(max)) => Some(first.saturating_add(max - 1)),
+            (None, None) => None,
+        };
+        Self {
+            output,
+            next_line: 1,
+            first,
+            last,
+            stopped: false,
+            sink_failed: false,
+        }
+    }
+
+    fn selected(&self) -> bool {
+        self.next_line >= self.first && self.last.is_none_or(|last| self.next_line <= last)
+    }
+
+    fn write_output(&mut self, text: &str) -> fmt::Result {
+        self.output.write_str(text).inspect_err(|_| {
+            self.sink_failed = true;
+        })
+    }
+
+    fn emit_line(&mut self, line: &str, newline: bool) -> fmt::Result {
+        if self.selected() {
+            if !line.is_empty() {
+                self.write_output(line)?;
+            }
+            if newline {
+                self.write_output("\n")?;
+            }
+        }
+        if newline {
+            self.next_line = self.next_line.saturating_add(1);
+            if self.last.is_some_and(|last| self.next_line > last) {
+                self.stopped = true;
+                return Err(fmt::Error);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> fmt::Result {
+        if self.sink_failed {
+            Err(fmt::Error)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    fn sink_failed(&self) -> bool {
+        self.sink_failed
+    }
+}
+
+impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.stopped {
+            return Err(fmt::Error);
+        }
+        let mut start = 0;
+        for (offset, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                if self.selected() {
+                    self.write_output(&text[start..offset])?;
+                }
+                self.emit_line("", true)?;
+                start = offset + 1;
+            }
+        }
+        if self.selected() {
+            self.write_output(&text[start..])?;
+        }
+        Ok(())
+    }
+}
 
 #[cfg(document_view)]
 fn has_native_document_sink(format: Option<FileFormat>) -> bool {
@@ -474,9 +578,10 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view`]; `invalid_argument` for columns or a range on a
-    /// document or presentation, and `unsupported_capability` for bounded
-    /// options on a format whose renderer takes none (DOC, RTF, the ODT
-    /// family, the ODF object formats and iWork).
+    /// document or presentation, and `unsupported_capability` for a bound
+    /// that a format's renderer cannot apply. Legacy document and object
+    /// renderers apply line bounds through the streaming sink; workbook
+    /// renderers apply cell selections natively.
     pub fn view_with(&self, mode: Mode, options: &Options) -> Result<String> {
         let mut output = String::new();
         self.view_to_with(mode, options, &mut output)?;
@@ -497,6 +602,24 @@ impl File {
     /// As [`Self::view_with`].
     pub fn view_json_with(&self, mode: Mode, options: &Options) -> Result<crate::view::Json<'_>> {
         self.check_view_options(mode, options)?;
+        #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+        if matches!(self, Self::Numbers(_))
+            && (options.columns().is_some() || options.range().is_some())
+        {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "Numbers structured views do not support worksheet column or range selection",
+            )
+            .with_format(FileFormat::Numbers)
+            .with_suggestion("use `view_with` for a bounded textual view"));
+        }
+        if self.needs_generic_line_window(mode, options) {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "bounded JSON is unavailable for this renderer",
+            )
+            .with_suggestion("use `view_with` for a bounded textual view"));
+        }
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_json(self, options).map(crate::view::Json::issues);
         }
@@ -565,7 +688,7 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view`], with `io_error` when the sink rejects output.
-    pub fn view_to<W: std::fmt::Write>(&self, mode: Mode, output: &mut W) -> Result<()> {
+    pub fn view_to<W: fmt::Write>(&self, mode: Mode, output: &mut W) -> Result<()> {
         self.view_to_with(mode, &Options::default(), output)
     }
 
@@ -574,13 +697,55 @@ impl File {
     ///
     /// # Errors
     /// As [`Self::view_with`], with `io_error` when the sink rejects output.
-    pub fn view_to_with<W: std::fmt::Write>(
+    pub fn view_to_with<W: fmt::Write>(
         &self,
         mode: Mode,
         options: &Options,
         output: &mut W,
     ) -> Result<()> {
         self.check_view_options(mode, options)?;
+        if let Self::Signed(signed) = self {
+            return signed.file().view_to_with(mode, options, output);
+        }
+        if self.needs_generic_line_window(mode, options) {
+            let mut window = LineWindow::new(output, options);
+            let result = self.view_to_with_inner(mode, options, &mut window);
+            if window.sink_failed() {
+                let error = Error::new(Code::IoError, "the view output sink refused to write");
+                return Err(match self.format() {
+                    Some(format) => error.with_format(format),
+                    None => error,
+                });
+            }
+            if window.stopped() {
+                match result {
+                    Ok(()) => return Ok(()),
+                    Err(error) if is_window_stop(&error) => return Ok(()),
+                    Err(error) => return Err(error),
+                }
+            }
+            result?;
+            window
+                .finish()
+                .map_err(|_| Error::new(Code::IoError, "the view output sink refused to write"))?;
+            return Ok(());
+        }
+        self.view_to_with_inner(mode, options, output)
+    }
+
+    fn view_to_with_inner<W: fmt::Write>(
+        &self,
+        mode: Mode,
+        options: &Options,
+        output: &mut W,
+    ) -> Result<()> {
+        #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+        if matches!(self, Self::Numbers(_))
+            && matches!(mode, Mode::Text | Mode::Annotated)
+            && (options.range().is_some() || options.columns().is_some())
+        {
+            return self.write_numbers_selection(mode, options, output);
+        }
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_to(self, options, output);
         }
@@ -621,18 +786,153 @@ impl File {
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
                 crate::format::iwork::views::view_to(handle, mode, output)
             },
-            Self::Signed(signed) => signed.file().view_to_with(mode, options, output),
+            Self::Signed(signed) => signed.file().view_to_with_inner(mode, options, output),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
         }
     }
+
+    #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+    fn write_numbers_selection<W: fmt::Write + ?Sized>(
+        &self,
+        mode: Mode,
+        options: &Options,
+        output: &mut W,
+    ) -> Result<()> {
+        let workbook = self.workbook()?;
+        let selected_range = options.range();
+        let selected_sheet = selected_range.map(|range| range.sheet());
+        let selected_columns = options.columns();
+        for index in 0..workbook.worksheet_count()? {
+            let worksheet = workbook.worksheet_by_index(index)?;
+            if selected_sheet.is_some_and(|name| !worksheet.name().eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            let (first_column, first_row, last_column, last_row) = selected_range
+                .map(|range| {
+                    let (first_column, first_row) = range.first();
+                    let (last_column, last_row) = range.last();
+                    (first_column, first_row, last_column, last_row)
+                })
+                .unwrap_or((0, 0, u32::MAX, u32::MAX));
+            let last_row = last_row.min(worksheet.row_count().saturating_sub(1) as u32);
+            for row_index in first_row..=last_row {
+                if row_index as usize >= worksheet.row_count() {
+                    break;
+                }
+                let row = worksheet.row(row_index as usize)?;
+                let mut wrote_cell = false;
+                if mode == Mode::Annotated {
+                    output
+                        .write_str(worksheet.name())
+                        .map_err(|_| view_sink_error(self.format()))?;
+                    output
+                        .write_str("!")
+                        .map_err(|_| view_sink_error(self.format()))?;
+                }
+                for (column, value) in row.iter().enumerate() {
+                    let column = column as u32;
+                    if column < first_column || column > last_column {
+                        continue;
+                    }
+                    if selected_columns.is_some_and(|columns| {
+                        !columns.iter().any(|selected| selected.index() == column)
+                    }) {
+                        continue;
+                    }
+                    if wrote_cell {
+                        output
+                            .write_str("\t")
+                            .map_err(|_| view_sink_error(self.format()))?;
+                    }
+                    write_cell_value(output, value, self.format())?;
+                    wrote_cell = true;
+                }
+                if wrote_cell || mode == Mode::Annotated {
+                    output
+                        .write_str("\n")
+                        .map_err(|_| view_sink_error(self.format()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_window_stop(error: &Error) -> bool {
+    error.code() == Code::IoError && error.message().contains("sink")
+}
+
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+fn write_cell_value<W: fmt::Write + ?Sized>(
+    output: &mut W,
+    value: &litchi_core::sheet::CellValue,
+    format: Option<FileFormat>,
+) -> Result<()> {
+    let text = match value {
+        litchi_core::sheet::CellValue::Empty => "".to_owned(),
+        litchi_core::sheet::CellValue::Bool(value) => value.to_string(),
+        litchi_core::sheet::CellValue::Int(value) => value.to_string(),
+        litchi_core::sheet::CellValue::Float(value)
+        | litchi_core::sheet::CellValue::DateTime(value) => value.to_string(),
+        litchi_core::sheet::CellValue::String(value)
+        | litchi_core::sheet::CellValue::Error(value) => value.clone(),
+        litchi_core::sheet::CellValue::Formula {
+            formula,
+            cached_value,
+            ..
+        } => {
+            if let Some(cached_value) = cached_value.as_deref() {
+                return write_cell_value(output, cached_value, format);
+            }
+            formula.clone()
+        },
+    };
+    output.write_str(&text).map_err(|_| view_sink_error(format))
+}
+
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+fn view_sink_error(format: Option<FileFormat>) -> Error {
+    let error = Error::new(Code::IoError, "the view output sink refused to write");
+    match format {
+        Some(format) => error.with_format(format),
+        None => error,
+    }
 }
 
 impl File {
+    fn needs_generic_line_window(&self, mode: Mode, options: &Options) -> bool {
+        if options.start().is_none() && options.end().is_none() && options.max_lines().is_none() {
+            return false;
+        }
+        if !matches!(mode, Mode::Text | Mode::Annotated) {
+            return false;
+        }
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(_) => true,
+            #[cfg(feature = "rtf")]
+            Self::Rtf(_) => true,
+            #[cfg(feature = "odt")]
+            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => true,
+            #[cfg(odf_objects)]
+            Self::Odg(_) | Self::Odc(_) | Self::Odi(_) | Self::Odb(_) | Self::Odf(_) => true,
+            #[cfg(iwork_adapter)]
+            Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => true,
+            _ => false,
+        }
+    }
+
     /// Refuse bounded view options for a format whose renderer takes none.
     fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
         if mode == Mode::Issues {
+            if options.columns().is_some() || options.range().is_some() {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "worksheet columns and ranges do not apply to the issues view",
+                ));
+            }
             // The issues view pages findings for every validating format;
             // iWork has no validator.
             return match self.format() {
@@ -654,23 +954,26 @@ impl File {
             )
             .with_suggestion("bound the text or annotated view instead"));
         }
-        let takes_options = match self {
-            #[cfg(feature = "doc")]
-            Self::Doc(_) => false,
-            #[cfg(feature = "rtf")]
-            Self::Rtf(_) => false,
-            #[cfg(feature = "odt")]
-            Self::Odt(_) | Self::Oth(_) | Self::Odm(_) => false,
-            #[cfg(odf_objects)]
-            Self::Odg(_) | Self::Odc(_) | Self::Odi(_) | Self::Odb(_) | Self::Odf(_) => false,
-            #[cfg(iwork_adapter)]
-            Self::Pages(_) | Self::Keynote(_) | Self::Numbers(_) => false,
-            _ => true,
-        };
-        if let Some(format) = self.format()
-            && !takes_options
-        {
-            options.require_unbounded(format)?;
+        if options.columns().is_some() || options.range().is_some() {
+            if self.family() != Some(Family::Workbook) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "worksheet columns and ranges apply only to workbook views",
+                ));
+            }
+            if matches!(self.format(), Some(FileFormat::Pages | FileFormat::Keynote))
+                || (self.format() == Some(FileFormat::Numbers)
+                    && !matches!(mode, Mode::Text | Mode::Annotated))
+            {
+                let mut error = Error::new(
+                    Code::UnsupportedCapability,
+                    "worksheet columns and ranges are not supported for iWork views",
+                );
+                if let Some(format) = self.format() {
+                    error = error.with_format(format);
+                }
+                return Err(error);
+            }
         }
         #[cfg(workbook_view)]
         if let Some(range) = options.range()
@@ -969,3 +1272,91 @@ macro_rules! with_spec {
 }
 
 pub(crate) use with_spec;
+
+#[cfg(test)]
+mod line_window_tests {
+    use super::{LineWindow, Options};
+    use std::fmt::Write as _;
+
+    #[test]
+    fn selects_split_lines_and_keeps_a_final_partial_line() {
+        let options = Options::builder().start(2).max_lines(3).build().unwrap();
+        let mut output = String::new();
+        {
+            let mut window = LineWindow::new(&mut output, &options);
+            window.write_str("one\nt").unwrap();
+            window.write_str("wo\nthree\nf").unwrap();
+            window.write_str("our").unwrap();
+            window.finish().unwrap();
+        }
+        assert_eq!(output, "two\nthree\nfour");
+    }
+
+    #[test]
+    fn discards_an_unselected_large_line_without_buffering_it() {
+        #[derive(Default)]
+        struct Recording {
+            output: String,
+            largest_write: usize,
+        }
+
+        impl std::fmt::Write for Recording {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.largest_write = self.largest_write.max(text.len());
+                self.output.push_str(text);
+                Ok(())
+            }
+        }
+
+        let options = Options::builder().start(2).end(2).build().unwrap();
+        let skipped = "x".repeat(1024 * 1024);
+        let input = format!("{skipped}\nselected\nignored\n");
+        let mut sink = Recording::default();
+        {
+            let mut window = LineWindow::new(&mut sink, &options);
+            window.write_str(&input).unwrap_err();
+            assert!(window.stopped());
+            assert!(!window.sink_failed());
+        }
+        assert_eq!(sink.output, "selected\n");
+        assert!(sink.largest_write < 32, "{}", sink.largest_write);
+    }
+
+    #[test]
+    fn a_failing_sink_is_not_mistaken_for_the_window_stop() {
+        struct Rejecting {
+            output: String,
+        }
+
+        impl std::fmt::Write for Rejecting {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                if text.contains("last") {
+                    return Err(std::fmt::Error);
+                }
+                self.output.push_str(text);
+                Ok(())
+            }
+        }
+
+        let options = Options::builder().start(1).end(2).build().unwrap();
+        let mut sink = Rejecting {
+            output: String::new(),
+        };
+        let mut window = LineWindow::new(&mut sink, &options);
+        window.write_str("first\n").unwrap();
+        assert!(window.write_str("last\n").is_err());
+        assert!(!window.stopped());
+        assert!(window.sink_failed());
+    }
+
+    #[test]
+    fn an_intentional_stop_is_distinct_from_a_sink_failure() {
+        let options = Options::builder().start(1).end(1).build().unwrap();
+        let mut output = String::new();
+        let mut window = LineWindow::new(&mut output, &options);
+        assert!(window.write_str("last\n").is_err());
+        assert!(window.stopped());
+        assert!(!window.sink_failed());
+        assert_eq!(output, "last\n");
+    }
+}
