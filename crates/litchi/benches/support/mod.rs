@@ -88,8 +88,28 @@ const SLIDE_SHAPE: Grow = Grow::Shape {
 };
 
 /// Every format the enabled features cover, in a stable order.
+#[cfg(any(
+    feature = "docx",
+    feature = "doc",
+    feature = "rtf",
+    feature = "odt",
+    feature = "oth",
+    feature = "odm",
+    feature = "pages",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "xls",
+    feature = "ods",
+    feature = "numbers",
+    feature = "pptx",
+    feature = "ppt",
+    feature = "odp",
+    feature = "keynote",
+    feature = "odg",
+    feature = "odc",
+    feature = "odb"
+))]
 pub fn specs() -> Vec<Spec> {
-    let mut specs = Vec::new();
     let text = |name, format| Spec {
         name,
         format,
@@ -117,6 +137,7 @@ pub fn specs() -> Vec<Spec> {
         set_key: "value",
         selector: "cell",
     };
+    let mut specs = Vec::new();
     #[cfg(feature = "docx")]
     specs.push(text("docx", FileFormat::Docx));
     #[cfg(feature = "doc")]
@@ -198,6 +219,31 @@ pub fn specs() -> Vec<Spec> {
     });
     let _ = (&text, &slides, &cells);
     specs
+}
+
+#[cfg(not(any(
+    feature = "docx",
+    feature = "doc",
+    feature = "rtf",
+    feature = "odt",
+    feature = "oth",
+    feature = "odm",
+    feature = "pages",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "xls",
+    feature = "ods",
+    feature = "numbers",
+    feature = "pptx",
+    feature = "ppt",
+    feature = "odp",
+    feature = "keynote",
+    feature = "odg",
+    feature = "odc",
+    feature = "odb"
+)))]
+pub fn specs() -> Vec<Spec> {
+    Vec::new()
 }
 
 /// The spec named `name`, if its feature is enabled.
