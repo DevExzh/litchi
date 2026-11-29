@@ -102,7 +102,8 @@ keeps valid native formatting in the DOC output.
 
 Legacy PPT output keeps ordered master-owned pictures in the shared native
 picture store instead of copying them into every slide. BMP/DIB, PNG and JPEG
-master pictures are validated and retain shared references; nested picture
-groups and animation targets remain attached to the emitted shapes. Unsupported
-presentation constructs continue to appear in the fidelity report and follow
-the selected loss policy.
+master pictures are validated and retain shared references. Picture children
+inside supported slide groups retain their group placement. Supported animation
+targets on top-level emitted slide shapes are bound to those shapes. Other
+master group content and unsupported animation forms continue to appear in the
+fidelity report and follow the selected loss policy.

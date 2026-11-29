@@ -155,10 +155,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   `ConversionLimits::max_xml_attributes` to XML publication. Exceeding that
   ceiling returns `limit_exceeded` before publication.
 - Legacy PPT output preserves ordered master-owned pictures in the shared
-  native picture store, including validated BMP/DIB, PNG and JPEG data. Nested
-  picture groups and emitted animation targets remain associated with their
-  shapes, without copying master pictures onto each slide; unsupported
-  constructs stay scoped to the conversion fidelity report.
+  native picture store, including validated BMP/DIB, PNG and JPEG data. Picture
+  children inside supported slide groups retain their group placement. Supported
+  animation targets on top-level emitted slide shapes are bound to those shapes.
+  Other master groups and unsupported animation forms stay scoped to the
+  conversion fidelity report.
 - XLSX → XLSB → XLS conversion preserves supported worksheet formatting,
   column spans and print settings through the intermediate XLSB; unsupported
   style subproperties and unmodeled print details remain fidelity findings.
