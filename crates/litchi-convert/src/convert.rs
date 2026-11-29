@@ -214,12 +214,14 @@ fn charge(limit: LimitKind, observed: u64, options: &Options) -> Result<()> {
 /// serialized-output ceiling.  Leaf writers may still allocate their typed
 /// document model before publication.  This sink bounds the final artifact
 /// buffer and is deliberately separate from those model allocations.
+#[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
 pub(crate) struct LimitedOutput {
     bytes: Vec<u8>,
     maximum: u64,
     observed: u64,
 }
 
+#[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
 impl LimitedOutput {
     pub(crate) fn new(maximum: u64) -> Self {
         Self {
@@ -238,6 +240,7 @@ impl LimitedOutput {
     }
 }
 
+#[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
 impl io::Write for LimitedOutput {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let next = self
@@ -259,6 +262,7 @@ impl io::Write for LimitedOutput {
     }
 }
 
+#[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
 pub(crate) fn write_limited<E>(
     options: &Options,
     write: impl FnOnce(&mut LimitedOutput) -> std::result::Result<(), E>,
@@ -366,6 +370,7 @@ mod tests {
         ));
     }
 
+    #[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
     #[test]
     fn serialized_output_ceiling_stops_the_sink_before_retention() {
         use std::io::Write;

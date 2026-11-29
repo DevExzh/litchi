@@ -13,7 +13,7 @@ use crate::conditional_formatting::{
 use crate::named_ranges::{Definition, area3d_formula};
 use crate::package::data_validation::{RecordKind, Settings, Validation};
 use crate::raw::kind;
-use crate::writer::{ChartSheet, SheetProtection, Worksheet};
+use crate::writer::{ChartSheet, ColumnSpan, SheetProtection, Worksheet};
 use litchi_core::sheet::{CellValue, WorkbookTrait, Worksheet as _};
 use litchi_opc::PackURI;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
@@ -50,6 +50,62 @@ fn row_and_column_formatting_survive_package_roundtrip() {
     assert_eq!(row.height, Some(24.5));
     assert!(row.hidden);
     assert_eq!(row.column_spans, vec![(2, 2)]);
+}
+
+#[test]
+fn column_spans_round_trip_without_singleton_expansion() {
+    let mut workbook = Builder::new();
+    let mut sheet = Worksheet::new("Layout");
+    sheet.set_column_span_with(
+        0,
+        16_383,
+        ColumnSpan {
+            width: Some(3.125),
+            outline_level: 2,
+            collapsed: true,
+            ..ColumnSpan::default()
+        },
+    );
+    sheet.set_column_hidden(5, true);
+    sheet.set_column_width(6, 4.0);
+    workbook.add_worksheet(sheet);
+
+    let mut output = Cursor::new(Vec::new());
+    workbook.build().unwrap().write_to(&mut output).unwrap();
+    let reader = crate::Workbook::new(Cursor::new(output.into_inner())).unwrap();
+    let worksheet = reader.worksheet(0).unwrap();
+    let columns = worksheet.column_infos();
+
+    assert_eq!(columns.len(), 4);
+    assert_eq!((columns[0].first_column, columns[0].last_column), (0, 4));
+    assert_eq!(columns[0].outline_level, 2);
+    assert!(columns[0].collapsed);
+    assert_eq!((columns[1].first_column, columns[1].last_column), (5, 5));
+    assert!(columns[1].hidden);
+    assert_eq!((columns[2].first_column, columns[2].last_column), (6, 6));
+    assert_eq!(
+        (columns[3].first_column, columns[3].last_column),
+        (7, 16_383)
+    );
+    assert_eq!(columns[3].outline_level, 2);
+    assert!(columns[3].collapsed);
+    assert_eq!(columns[2].width, 4.0);
+}
+
+#[test]
+fn invalid_column_style_reference_is_refused_before_publication() {
+    let mut workbook = Builder::new();
+    let mut sheet = Worksheet::new("Invalid");
+    sheet.set_column_span_with(
+        0,
+        2,
+        ColumnSpan {
+            style_id: 999,
+            ..ColumnSpan::default()
+        },
+    );
+    workbook.add_worksheet(sheet);
+    assert!(workbook.build().is_err());
 }
 
 #[test]

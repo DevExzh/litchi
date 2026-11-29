@@ -4,7 +4,7 @@ mod semantic;
 mod tab_color;
 mod wire;
 
-pub use semantic::{SheetProtection, Worksheet};
+pub use semantic::{ColumnSpan, SheetProtection, Worksheet};
 pub use wire::CellData;
 
 #[allow(

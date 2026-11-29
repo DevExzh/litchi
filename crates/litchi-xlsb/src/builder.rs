@@ -26,9 +26,9 @@
 
 pub use crate::writer::{
     Anchor, AreaReference, Autofit, Body, Builder, CachedValue, CellData, CellLocation, CellMarker,
-    CellReference, ChartSheet, Columns, ConnectionEndSpec, ConnectionShapeSpec, Coordinate32,
-    DdeItem, DefinedName, Direction, DxfStyle, EditAs, Emu, EmuExtent, EmuOffset, ErrorValue,
-    Geometry, GroupSpec, GroupTransform, Image, ImageFormat, Insets, Kind, Link,
+    CellReference, ChartSheet, ColumnSpan, Columns, ConnectionEndSpec, ConnectionShapeSpec,
+    Coordinate32, DdeItem, DefinedName, Direction, DxfStyle, EditAs, Emu, EmuExtent, EmuOffset,
+    ErrorValue, Geometry, GroupSpec, GroupTransform, Image, ImageFormat, Insets, Kind, Link,
     MAX_XLSB_EXTERNAL_CACHE_COLUMNS, MAX_XLSB_EXTERNAL_CACHE_ROWS, MAX_XLSB_EXTERNAL_CACHED_VALUES,
     NameFormula, NameFormulaKind, ObjectSpec, OleItem, Paragraph, Part, Preset, Properties, Run,
     ShapeSpec, SheetProtection, SheetRange, StylesWriter, TextSize, Underline, ValueMatrix,
