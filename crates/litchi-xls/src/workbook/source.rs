@@ -1075,7 +1075,17 @@ impl SourceBackedWorkbook {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<SourceBackedError>> {
-        self.write_text_to_impl(output, options, None)
+        self.write_text_to_impl(output, options, None, false)
+    }
+
+    /// Streams ordinary worksheet rows and the package-compatible terminal
+    /// newline through a caller-owned sink.
+    pub(crate) fn write_text_to_with_terminal_newline<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<SourceBackedError>> {
+        self.write_text_to_impl(output, options, None, true)
     }
 
     /// Streams ordinary worksheet rows with cooperative cancellation.
@@ -1085,7 +1095,7 @@ impl SourceBackedWorkbook {
         options: TextOutputOptions<'_>,
         execution: &ExecutionContext,
     ) -> std::result::Result<TextOutputReport, TextOutputError<SourceBackedError>> {
-        self.write_text_to_impl(output, options, Some(execution))
+        self.write_text_to_impl(output, options, Some(execution), false)
     }
 
     fn text_impl(&self, execution: Option<&ExecutionContext>) -> Result<String> {
@@ -1130,7 +1140,7 @@ impl SourceBackedWorkbook {
         execution: Option<&ExecutionContext>,
     ) -> std::result::Result<String, TextOutputError<SourceBackedError>> {
         let mut collector = FallibleTextCollector::default();
-        let report = match self.write_text_to_impl(&mut collector, options, execution) {
+        let report = match self.write_text_to_impl(&mut collector, options, execution, false) {
             Ok(report) => report,
             Err(error) => {
                 if let TextOutputError::Sink { source, progress } = error {
@@ -1184,6 +1194,7 @@ impl SourceBackedWorkbook {
         output: &mut W,
         options: TextOutputOptions<'_>,
         execution: Option<&ExecutionContext>,
+        append_terminal_newline: bool,
     ) -> std::result::Result<TextOutputReport, TextOutputError<SourceBackedError>> {
         let failure = Arc::new(Mutex::new(None));
         let owner = match self.effective_inner() {
@@ -1245,6 +1256,9 @@ impl SourceBackedWorkbook {
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
                 write_text_sheet(&collected, &mut writer, execution)?;
+            }
+            if append_terminal_newline {
+                writer.write_terminal_newline()?;
             }
             Ok::<(), TextOutputError<SourceBackedError>>(())
         })();

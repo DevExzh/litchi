@@ -7,7 +7,9 @@
 #![cfg(feature = "xls")]
 
 use std::io::Cursor;
+use std::path::Path;
 
+use litchi_core::TextOutputOptions;
 use litchi_ops::node::{Node, SerializeError, ViewOptions};
 use litchi_ops::view::Mode;
 use litchi_ops::{Code, File, OpenOptions, SourceMode};
@@ -75,6 +77,65 @@ fn source_file(bytes: &[u8]) -> (tempfile::NamedTempFile, File) {
     std::fs::write(temporary.path(), bytes).expect("write temporary XLS");
     let file = litchi_ops::open(temporary.path()).expect("open source-backed XLS");
     (temporary, file)
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn xls_text_to_matches_text_for_path_bytes_and_saved_reopen() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel/excel-legacy-sheets.xls");
+    let bytes = std::fs::read(&fixture).expect("legacy XLS fixture");
+    let path_file = litchi_ops::open(&fixture).expect("open path XLS");
+    let bytes_file = litchi_ops::open_bytes(bytes).expect("open byte XLS");
+    let expected = bytes_file.text().expect("byte text");
+    assert_eq!(path_file.text().expect("path text"), expected);
+
+    let exact = u64::try_from(expected.len()).expect("text length fits u64");
+    for file in [&path_file, &bytes_file] {
+        let mut output = Vec::new();
+        let report = file
+            .text_to(&mut output, TextOutputOptions::default())
+            .expect("stream text");
+        assert_eq!(output, expected.as_bytes());
+        assert_eq!(report.bytes_written(), exact);
+
+        let mut zero = Vec::new();
+        let error = file
+            .text_to(&mut zero, TextOutputOptions::new("\n", "\n\n", 0, u64::MAX))
+            .expect_err("zero output budget");
+        assert!(matches!(
+            error,
+            litchi_core::TextOutputError::Limit { limit, .. }
+                if limit.kind() == litchi_core::TextOutputLimitKind::OutputBytes
+        ));
+        assert!(zero.is_empty());
+
+        let mut under = Vec::new();
+        let error = file
+            .text_to(
+                &mut under,
+                TextOutputOptions::new("\n", "\n\n", exact - 1, u64::MAX),
+            )
+            .expect_err("one byte below the terminal newline");
+        assert!(matches!(
+            error,
+            litchi_core::TextOutputError::Limit { limit, .. }
+                if limit.kind() == litchi_core::TextOutputLimitKind::OutputBytes
+                    && limit.observed() == exact
+        ));
+        assert_eq!(under.len(), expected.len() - 1);
+    }
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let saved = directory.path().join("saved.xls");
+    path_file.save_as(&saved).expect("save XLS");
+    let reopened = litchi_ops::open(&saved).expect("reopen saved XLS");
+    assert_eq!(reopened.text().expect("reopened text"), expected);
+    let mut output = Vec::new();
+    reopened
+        .text_to(&mut output, TextOutputOptions::default())
+        .expect("stream reopened text");
+    assert_eq!(output, expected.as_bytes());
 }
 
 fn child_paths(node: &Node<'_>) -> Vec<String> {
@@ -380,7 +441,7 @@ fn encrypted_xls_unlocks_into_the_same_read_projection() {
 fn complete_tab_catalog_preserves_chart_positions_and_hidden_states() {
     let fixture = |name: &str| {
         std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../test-data/poi/test-data/spreadsheet")
                 .join(name),
         )
@@ -459,7 +520,7 @@ fn formula_cached_errors_are_counted_and_annotated_on_both_owners() {
 #[test]
 fn defined_names_are_readable_on_both_owner_routes() {
     let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/ole/xls/SimpleWithPrintArea.xls"),
     )
     .expect("print-area fixture");

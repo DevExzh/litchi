@@ -527,13 +527,8 @@ impl Xls {
         output: &mut W,
         options: TextOutputOptions<'_>,
     ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
-        let workbook = self.owner().workbook();
-        if let Some(source) = workbook.source_backed_ref() {
-            return source
-                .write_text_to(output, options)
-                .map_err(map_text_output_error);
-        }
-        workbook
+        self.owner()
+            .workbook()
             .write_text_to(output, options)
             .map_err(map_text_output_error)
     }
