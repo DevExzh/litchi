@@ -1,5 +1,6 @@
 //! Typed, inert ODF drawing stroke-dash resources.
 
+use super::write_attribute;
 use crate::core::{ResolvedReader, XmlStreamLimits};
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
@@ -610,27 +611,6 @@ fn write_dash(output: &mut String, value: &Definition, standalone: bool) {
         write_attribute(output, "draw:distance", &distance.to_string());
     }
     output.push_str("/>");
-}
-
-fn write_attribute(output: &mut String, name: &str, value: &str) {
-    output.push(' ');
-    output.push_str(name);
-    output.push_str("=\"");
-    escape_xml(output, value);
-    output.push('"');
-}
-
-fn escape_xml(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            _ => output.push(character),
-        }
-    }
 }
 
 fn canonical_number(value: f64) -> String {
