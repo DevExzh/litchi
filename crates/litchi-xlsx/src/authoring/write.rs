@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::io::Write;
 
 use super::formula::{Expr, text};
 use super::model::{
@@ -69,6 +70,17 @@ impl Recorder {
 
 /// Writes `workbook` as XLSX package bytes.
 pub fn write(workbook: &Workbook, options: &Options) -> std::io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    write_to(workbook, options, &mut output)?;
+    Ok(output)
+}
+
+/// Streams `workbook` as an XLSX package.
+pub fn write_to<W: Write>(
+    workbook: &Workbook,
+    options: &Options,
+    output: &mut W,
+) -> std::io::Result<()> {
     let mut recorder = Recorder;
     let mut parts = Vec::new();
     let mut strings = SharedStrings::default();
@@ -221,7 +233,7 @@ pub fn write(workbook: &Workbook, options: &Options) -> std::io::Result<Vec<u8>>
         .attributes(options.max_xml_attributes)
         .map_err(|error| std::io::Error::other(error.to_string()))?
         .build();
-    opc::build(parts, &package_rels, audit_limits).map_err(std::io::Error::other)
+    opc::build_to(output, parts, &package_rels, audit_limits).map_err(std::io::Error::other)
 }
 
 /// The shared string table, deduplicated.

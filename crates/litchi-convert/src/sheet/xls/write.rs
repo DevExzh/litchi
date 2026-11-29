@@ -3,6 +3,7 @@
 use litchi_core::FileFormat;
 use litchi_xls::writer::book as leaf;
 
+use crate::convert::write_limited;
 use crate::error::{Error, LeafError, Result};
 use crate::report::{Category, Location, Reason, Recorder, TargetLimit};
 use crate::sheet::model;
@@ -16,10 +17,11 @@ pub(crate) fn write(workbook: &model::Workbook, recorder: &mut Recorder<'_>) -> 
     for finding in written.findings {
         map_finding(finding, recorder)?;
     }
-    written
-        .package
-        .to_bytes()
-        .map_err(|error| Error::write(FileFormat::Xls, LeafError::Xls(error)))
+    write_limited(
+        recorder.options(),
+        |sink| written.package.write_to(sink),
+        |error| Error::write(FileFormat::Xls, LeafError::Xls(error)),
+    )
 }
 
 fn map_write_error(error: leaf::WriteError) -> Error {

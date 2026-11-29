@@ -14,6 +14,7 @@ mod xlsx;
 
 use litchi_core::FileFormat;
 
+use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
@@ -210,17 +211,21 @@ pub(crate) fn convert_bytes(
         (FileFormat::Xls, FileFormat::Xlsx) => {
             let package = read_xls(input, options)?;
             xls_to_xlsx(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Xls, FileFormat::Xlsb) => {
             let package = read_xls(input, options)?;
             xls_to_xlsb(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Xlsx, FileFormat::Xls) => {
@@ -228,9 +233,11 @@ pub(crate) fn convert_bytes(
                 litchi_xlsx::Package::from_bytes_with_options(input, xlsx_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             xlsx_to_xls(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Xlsb, FileFormat::Xls) => {
@@ -238,9 +245,11 @@ pub(crate) fn convert_bytes(
                 litchi_xlsb::Package::from_bytes_with_options(input, xlsb_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             xlsb_to_xls(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Xlsx, FileFormat::Xlsb) => {
@@ -248,9 +257,11 @@ pub(crate) fn convert_bytes(
                 litchi_xlsx::Package::from_bytes_with_options(input, xlsx_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             xlsx_to_xlsb(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Xlsb, FileFormat::Xlsx) => {
@@ -258,9 +269,11 @@ pub(crate) fn convert_bytes(
                 litchi_xlsb::Package::from_bytes_with_options(input, xlsb_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             xlsb_to_xlsx(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         _ => Err(Error::Unsupported {
