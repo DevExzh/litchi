@@ -142,10 +142,18 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC/DOCX conversion preserves per-section header and footer ownership,
   including inherited stories, header/footer tables and merged cells, and
   native inline or floating header/footer pictures. Body table-cell inline
-  picture placement and payloads are retained; floating body table-cell
-  anchors may be approximated and reported. Native PNG/JPEG pictures remain
-  interoperable, and floating pictures use delayed OfficeArt BLIPs; WMF
-  payload and geometry preservation can still depend on the consuming renderer.
+  picture placement is retained. Payload bytes remain unchanged when the target
+  accepts the source encoding. Floating body table-cell anchors may be
+  approximated and reported. Native PNG/JPEG pictures remain interoperable.
+  Floating pictures use delayed OfficeArt BLIPs. In supported native paths,
+  Litchi preserves WMF payload bytes and geometry. External renderers may
+  display those bytes differently.
+- DOC writing stores oversized paragraph and table-row formatting through an
+  indirect Data-stream property path when direct paragraph properties are too
+  large.
+- DOC → DOCX conversion forwards caller-selected
+  `ConversionLimits::max_xml_attributes` to XML publication. Exceeding that
+  ceiling returns `limit_exceeded` before publication.
 - Legacy PPT output preserves ordered master-owned pictures in the shared
   native picture store, including validated BMP/DIB, PNG and JPEG data. Nested
   picture groups and emitted animation targets remain associated with their

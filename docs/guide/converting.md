@@ -24,12 +24,17 @@ fn main() {}
 selects the target format and returns the fidelity report. `File::convert_to_with`
 and `File::export_with` accept
 `litchi::ConversionOptions`, including `ConversionOnLoss::Fail` and caller-selected input,
-output, reopen and equation limits.
+output, XML attribute, reopen and equation limits.
 
 The default policy records constructs the target cannot preserve exactly.
 Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
+
+For DOC → DOCX, use `litchi::ConversionOptions::limits` with
+`litchi::ConversionLimits::max_xml_attributes` to choose the XML publication
+ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
+exceeded, publication returns the typed `limit_exceeded` error.
 
 The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
 `--fail-on-loss`.
@@ -79,13 +84,19 @@ DOC/DOCX conversion keeps each section's effective header and footer ownership,
 including stories inherited from an earlier section and stories explicitly set
 on a section. Header and footer tables retain merged cells, and their inline or
 floating pictures retain their story and cell placement. Body table-cell inline
-pictures retain their cell placement and payloads; body table-cell floating
-pictures may be emitted as inline and reported as an approximated
-`litchi_convert::Category::Images` /
+pictures retain their cell placement. Their payload bytes remain unchanged
+when the target accepts the source encoding. When the selected image policy
+transcodes a picture, its bytes can change even when placement is retained.
+Body table-cell floating pictures may be emitted as inline and reported as an
+approximated `litchi_convert::Category::Images` /
 `litchi_convert::Reason::Approximated` finding, so their anchor geometry and
 wrapping are not guaranteed. PNG and JPEG pictures are interoperable with
-common DOC consumers; WMF payloads and geometry may survive, but their
-external rendering remains consumer-dependent.
+common DOC consumers. In supported native cases, Litchi preserves WMF payload
+bytes and geometry. External renderers may display those bytes differently.
+
+Large native paragraph and table-row formatting can use DOC's indirect
+Data-stream property path when direct paragraph properties are too large. This
+keeps valid native formatting in the DOC output.
 
 ## PowerPoint master pictures
 
