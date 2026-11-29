@@ -1030,6 +1030,8 @@ impl File {
     ///         from
     ///     overwrite: Whether an existing file at the destination may be
     ///         replaced
+    ///     xlsx_xml_attribute_limit: Optional aggregate XML attribute ceiling
+    ///         for authored XLSX output
     ///
     /// Returns:
     ///     The number of bytes written
@@ -1043,14 +1045,25 @@ impl File {
     ///         locked, or saving would remove its encryption
     ///     UnsupportedError: (a ValueError) If the format cannot be saved, or
     ///         path names another format's extension
-    #[pyo3(signature = (path = None, *, overwrite = true))]
-    fn save(&self, py: Python<'_>, path: Option<PathBuf>, overwrite: bool) -> PyResult<u64> {
+    #[pyo3(signature = (path = None, *, overwrite = true, xlsx_xml_attribute_limit = None))]
+    fn save(
+        &self,
+        py: Python<'_>,
+        path: Option<PathBuf>,
+        overwrite: bool,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
+            usize,
+        >,
+    ) -> PyResult<u64> {
         let file = self.handle()?;
-        let options = SaveOptions::new().overwrite(if overwrite {
+        let mut options = SaveOptions::new().overwrite(if overwrite {
             Overwrite::Replace
         } else {
             Overwrite::Refuse
         });
+        if let Some(limit) = xlsx_xml_attribute_limit {
+            options = options.xlsx_xml_attribute_limit(limit);
+        }
         let saved = py.detach(|| {
             let to = match &path {
                 Some(path) => SaveTo::Path(path),
@@ -1068,15 +1081,25 @@ impl File {
     /// Args:
     ///     path: Where to save
     ///     overwrite: Whether an existing file at path may be replaced
+    ///     xlsx_xml_attribute_limit: Optional aggregate XML attribute ceiling
+    ///         for authored XLSX output
     ///
     /// Returns:
     ///     The number of bytes written
     ///
     /// Raises:
     ///     As ``save``
-    #[pyo3(signature = (path, *, overwrite = true))]
-    fn save_as(&self, py: Python<'_>, path: PathBuf, overwrite: bool) -> PyResult<u64> {
-        self.save(py, Some(path), overwrite)
+    #[pyo3(signature = (path, *, overwrite = true, xlsx_xml_attribute_limit = None))]
+    fn save_as(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        overwrite: bool,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
+            usize,
+        >,
+    ) -> PyResult<u64> {
+        self.save(py, Some(path), overwrite, xlsx_xml_attribute_limit)
     }
 
     /// The File's bytes, in its own format.

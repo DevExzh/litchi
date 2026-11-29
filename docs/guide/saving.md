@@ -56,6 +56,11 @@ with `file_required`; use `save_as` or `to_bytes` instead. A source-backed
 file that changed on disk after it was opened fails with `io_error` rather
 than mixing old and new content.
 
+For an edited XLSX snapshot that needs more than the default per-part XML
+attribute audit ceiling, use `SaveOptions::xlsx_xml_attribute_limit` with a trusted, ordinary
+workbook. The default is unchanged; the option only affects authored XLSX
+publication and is not used to bypass signed or encrypted publication rules.
+
 ## Creating
 
 `litchi::create(format)` starts a new, empty file in any of the 21 formats,

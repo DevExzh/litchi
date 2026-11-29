@@ -5,7 +5,7 @@ use std::path::Path;
 
 use litchi_core::{Budget, FileFormat, Limits as BudgetLimits, Resource};
 use litchi_ops::conversion::{OnLoss, Options};
-use litchi_ops::{Code, File, open_bytes};
+use litchi_ops::{Code, File, create, open_bytes};
 
 fn fixture(path: &str) -> Vec<u8> {
     std::fs::read(
@@ -128,6 +128,74 @@ fn nested_xlsx_xml_limits_keep_the_limit_code() {
         .unwrap_err();
     assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
     assert!(error.source().is_some());
+}
+
+#[test]
+fn edited_xlsx_snapshot_xml_limit_is_forwarded() {
+    let edited = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .unwrap();
+    let refused = edited
+        .convert_to_with(
+            FileFormat::Xlsb,
+            &Options::new().limits(litchi_ops::conversion::Limits::new().max_xml_attributes(0)),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::LimitExceeded, "{refused:?}");
+    let converted = edited
+        .convert_to_with(
+            FileFormat::Xlsb,
+            &Options::new()
+                .limits(litchi_ops::conversion::Limits::new().max_xml_attributes(250_000)),
+        )
+        .expect("raised authored XLSX limit");
+    let reopened = open_bytes(converted.output).unwrap();
+    assert_eq!(
+        reopened
+            .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+}
+
+#[test]
+fn authored_xlsx_xml_limit_rejects_above_canonical_ceiling_as_typed_error() {
+    let edited = create(FileFormat::Xlsx)
+        .unwrap()
+        .set(
+            "/Sheet1/A1",
+            litchi_ops::props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .unwrap();
+    let options = Options::new().limits(
+        litchi_ops::conversion::Limits::new()
+            .max_xml_attributes(litchi_xlsx::XML_ATTRIBUTE_CEILING + 1),
+    );
+    let error = edited
+        .convert_to_with(FileFormat::Xlsb, &options)
+        .expect_err("an authored XLSX limit above the immutable ceiling");
+    assert_eq!(error.code(), Code::InvalidArgument, "{error:?}");
+    let leaf = error
+        .source()
+        .and_then(|source| source.downcast_ref::<litchi_xlsx::Error>())
+        .expect("typed XLSX limit source");
+    assert!(matches!(
+        leaf,
+        litchi_xlsx::Error::InvalidLimit {
+            kind: litchi_xlsx::LimitKind::XmlAttributes,
+            value,
+            maximum,
+        } if *value == (litchi_xlsx::XML_ATTRIBUTE_CEILING + 1) as u64
+            && *maximum == litchi_xlsx::XML_ATTRIBUTE_CEILING as u64
+    ));
 }
 
 #[test]

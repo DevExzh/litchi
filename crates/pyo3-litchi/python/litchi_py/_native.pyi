@@ -1695,7 +1695,13 @@ class File:
         """Recalculate every formula and compare each result with its cached
         value. The file is unchanged."""
         ...
-    def save(self, path: Optional[StrPath] = None, *, overwrite: bool = True) -> int:
+    def save(
+        self,
+        path: Optional[StrPath] = None,
+        *,
+        overwrite: bool = True,
+        xlsx_xml_attribute_limit: Optional[int] = None,
+    ) -> int:
         """Save the File atomically, in its own format, to the path it was
         opened from or to ``path``; return the bytes written.
 
@@ -1710,7 +1716,13 @@ class File:
                 extension
         """
         ...
-    def save_as(self, path: StrPath, *, overwrite: bool = True) -> int:
+    def save_as(
+        self,
+        path: StrPath,
+        *,
+        overwrite: bool = True,
+        xlsx_xml_attribute_limit: Optional[int] = None,
+    ) -> int:
         """Save the File atomically to ``path``; the File keeps the path it
         was opened from."""
         ...

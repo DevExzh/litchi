@@ -80,6 +80,8 @@ pub struct SaveOptions {
     pub(crate) durability: Durability,
     /// Existing-destination policy.
     pub(crate) overwrite: Overwrite,
+    /// Optional aggregate XML attribute ceiling for authored XLSX output.
+    pub(crate) xlsx_xml_attribute_limit: Option<usize>,
     /// Password for re-encrypting a sensitive OOXML package.
     #[cfg(feature = "encryption")]
     pub(crate) reencrypt: Option<crate::Password>,
@@ -92,6 +94,7 @@ impl SaveOptions {
         Self {
             durability: Durability::Full,
             overwrite: Overwrite::Replace,
+            xlsx_xml_attribute_limit: None,
             #[cfg(feature = "encryption")]
             reencrypt: None,
         }
@@ -108,6 +111,13 @@ impl SaveOptions {
     #[must_use]
     pub const fn overwrite(mut self, overwrite: Overwrite) -> Self {
         self.overwrite = overwrite;
+        self
+    }
+
+    /// Set the aggregate XML attribute ceiling for authored XLSX output.
+    #[must_use]
+    pub const fn xlsx_xml_attribute_limit(mut self, attributes: usize) -> Self {
+        self.xlsx_xml_attribute_limit = Some(attributes);
         self
     }
 
@@ -229,6 +239,23 @@ impl File {
         // reaches the leaf's removal-authorized route.
         if let Self::Signed(signed) = self {
             return signed.file().save_with(to, options);
+        }
+
+        #[cfg(feature = "xlsx")]
+        if matches!(self, Self::Xlsx(_))
+            && options
+                .xlsx_xml_attribute_limit
+                .is_some_and(|limit| limit > litchi_xlsx::XML_ATTRIBUTE_CEILING)
+        {
+            let requested = options
+                .xlsx_xml_attribute_limit
+                .expect("checked XLSX XML attribute limit");
+            return Err(litchi_xlsx::Error::InvalidLimit {
+                kind: litchi_xlsx::LimitKind::XmlAttributes,
+                value: u64::try_from(requested).unwrap_or(u64::MAX),
+                maximum: u64::try_from(litchi_xlsx::XML_ATTRIBUTE_CEILING).unwrap_or(u64::MAX),
+            }
+            .into());
         }
 
         #[cfg(not(any(

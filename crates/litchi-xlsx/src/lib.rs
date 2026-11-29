@@ -140,6 +140,9 @@ pub use litchi_opc::{
     SourceCacheDiagnostics, SourceCacheLimitError, SourceCacheLimits, SourceLimitKind, SourceLimits,
 };
 
+/// Immutable hard ceiling for the aggregate XML attribute audit.
+pub const XML_ATTRIBUTE_CEILING: usize = xml_minifier::audit::Limits::ATTRIBUTE_CEILING;
+
 pub use active_x::{
     Binary, Control, ControlProperties, ControlSet, Controls, Descriptor, Font, LoadedControl,
     Marker, ObjectAnchor, Persistence, Picture, PreviewImage, Property, PropertyObject,

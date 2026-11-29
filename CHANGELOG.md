@@ -37,6 +37,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Immutable edits: `set`, `add`, `remove`, `move_to` and `swap`;
   transactions with exact inverse patches; atomic and best-effort batches.
 - Atomic saves: `save`, `save_as`, `save_with`, `to_bytes` and `write_to`.
+- Edited XLSX snapshots honor `ConversionLimits::max_xml_attributes` during
+  conversion and `SaveOptions::xlsx_xml_attribute_limit` during same-format
+  publication. Python `File.save` and `save_as` expose the corresponding
+  `xlsx_xml_attribute_limit` keyword.
 - Find and replace, template merge, field and formula-cache refresh, CSV/TSV
   import, raw part access with XPath edits, and package validation.
 - Typed errors with stable codes and suggestions; `OpenOptions` for limits,

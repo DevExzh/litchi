@@ -41,7 +41,7 @@ use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, SourceLimits, TargetMode};
 use crate::OpenOptions;
 use crate::Workbook;
 use crate::custom::Props;
-use crate::error::{Result, invalid};
+use crate::error::{Error as XlsxError, Result, invalid};
 use crate::workbook::{Commit, Edit, EditOptions, Patch};
 use crate::writer;
 
@@ -592,9 +592,39 @@ impl Package {
         self.write_plain_to(sink)
     }
 
+    /// Stream an ordinary XLSX package with a caller-selected XML attribute
+    /// ceiling.
+    pub fn write_to_with_xml_attribute_limit(
+        &self,
+        sink: impl Write,
+        max_attributes: usize,
+    ) -> Result<()> {
+        self.workbook
+            .ensure_ordinary_output("write_to_with_xml_attribute_limit")?;
+        self.write_plain_to_with_xml_attribute_limit(sink, max_attributes)
+    }
+
     /// Explicitly stream a plaintext OPC package to a sequential sink.
     pub fn write_plain_to(&self, sink: impl Write) -> Result<()> {
         writer::write_to(self.opc(), sink)
+    }
+
+    /// Explicitly stream a plaintext package with a caller-selected aggregate
+    /// XML attribute ceiling.
+    pub fn write_plain_to_with_xml_attribute_limit(
+        &self,
+        sink: impl Write,
+        max_attributes: usize,
+    ) -> Result<()> {
+        let limits = xml_minifier::audit::Limits::builder()
+            .attributes(max_attributes)
+            .map_err(|error| XlsxError::InvalidLimit {
+                kind: crate::error::LimitKind::XmlAttributes,
+                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
+                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
+            })?
+            .build();
+        writer::write_to_with_xml_limits(self.opc(), sink, limits)
     }
 
     /// Atomically save through a finalized sibling temporary artifact.

@@ -98,4 +98,5 @@ int_arguments! {
     max_output_bytes: u64,
     max_findings: usize,
     max_xml_attributes: usize,
+    xlsx_xml_attribute_limit: usize,
 }

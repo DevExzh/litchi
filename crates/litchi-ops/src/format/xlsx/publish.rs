@@ -59,6 +59,30 @@ impl Xlsx {
         })();
         self.0.owner.finish(|| result)
     }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn write_to_with_xml_attribute_limit<W: Write>(
+        &self,
+        mut sink: W,
+        max_attributes: usize,
+    ) -> Result<()> {
+        self.0.owner.ensure_current()?;
+        let result = (|| {
+            if self.signature() == Signature::RemovalAuthorized {
+                return self
+                    .unsigned_workbook()?
+                    .write_to_with_xml_attribute_limit(&mut sink, max_attributes)
+                    .map_err(Error::from);
+            }
+            match &self.0.owner {
+                XlsxOwner::Source(workbook) => workbook.write_to(&mut sink).map_err(Error::from),
+                XlsxOwner::Eager(workbook) => workbook
+                    .write_to_with_xml_attribute_limit(&mut sink, max_attributes)
+                    .map_err(Error::from),
+            }
+        })();
+        self.0.owner.finish(|| result)
+    }
 }
 
 /// Publish a retained source-backed package without materializing it.
@@ -109,6 +133,12 @@ fn publish_owned(
     {
         match (workbook.encryption(), options.reencrypt.as_ref()) {
             (Some(_), Some(password)) => {
+                if options.xlsx_xml_attribute_limit.is_some() {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "XML attribute limits are not supported for re-encrypted XLSX publication",
+                    ));
+                }
                 return publish_reencrypted(
                     workbook,
                     path,
@@ -127,7 +157,13 @@ fn publish_owned(
     let mut bytes = 0_u64;
     let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| {
         let mut counted = Counted::new(sink);
-        workbook.write_to(&mut counted).map_err(Error::from)?;
+        if let Some(attributes) = options.xlsx_xml_attribute_limit {
+            workbook
+                .write_plain_to_with_xml_attribute_limit(&mut counted, attributes)
+                .map_err(Error::from)?;
+        } else {
+            workbook.write_to(&mut counted).map_err(Error::from)?;
+        }
         bytes = counted.written;
         Ok(())
     };

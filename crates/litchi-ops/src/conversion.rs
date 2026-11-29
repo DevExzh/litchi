@@ -58,7 +58,14 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
         budget: options.budget.clone(),
         budget_error: None,
     };
-    match file.write_to(&mut sink) {
+    let result = match file {
+        #[cfg(feature = "xlsx")]
+        File::Xlsx(handle) => {
+            handle.write_to_with_xml_attribute_limit(&mut sink, options.limits.max_xml_attributes)
+        },
+        _ => file.write_to(&mut sink).map(|_| ()),
+    };
+    match result {
         Ok(_) => Ok(sink.bytes),
         Err(_error) if sink.exceeded => Err(Error::new(
             Code::LimitExceeded,
