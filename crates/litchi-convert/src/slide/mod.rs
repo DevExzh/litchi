@@ -224,6 +224,10 @@ mod tests {
         slide.timing = Some(timing);
         deck.slides.push(slide);
         let source = litchi_pptx::authoring::write(&deck).unwrap();
+        let constrained = Options::new()
+            .on_loss(crate::OnLoss::Fail)
+            .equation_limits(litchi_equation::Limits::new(1, 1, 1).unwrap());
+        assert!(pptx_to_ppt(&source, &constrained).is_err());
         let converted = pptx_to_ppt(&source, &Options::new()).unwrap();
         let presentation = converted.output.presentation().unwrap();
         let slide = presentation.slides().unwrap().remove(0);

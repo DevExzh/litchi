@@ -58,12 +58,18 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     for _ in 1..deck.masters.len() {
         writer.builder.add_master().map_err(write_error)?;
     }
+    let mut omitted_master_content = false;
     for (master_index, master) in deck.masters.iter().enumerate() {
         for shape in &master.shapes {
+            if shape.placeholder.is_some() {
+                continue;
+            }
             let Some(text) = shape.text.as_ref().map(TextBody::text) else {
+                omitted_master_content = true;
                 continue;
             };
             let Some(xfrm) = shape.xfrm else {
+                omitted_master_content = true;
                 continue;
             };
             writer
@@ -78,6 +84,21 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
                 )
                 .map_err(write_error)?;
         }
+        if master.layouts.iter().any(|layout| {
+            layout
+                .shapes
+                .iter()
+                .any(|shape| shape.placeholder.is_none())
+        }) {
+            omitted_master_content = true;
+        }
+    }
+    if omitted_master_content {
+        writer.recorder.dropped(
+            Category::MastersLayouts,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
     }
     writer.write()?;
     let Writer { mut builder, .. } = writer;
@@ -109,6 +130,7 @@ fn write_equations(
     deck: &Deck,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_ppt::Package> {
+    let equation_limits = recorder.options().equation_limits;
     let mut edit = package.edit_equations().map_err(|error| {
         Error::write(
             FileFormat::Ppt,
@@ -136,7 +158,7 @@ fn write_equations(
                 top,
                 12.0,
                 litchi_ppt::equation::Source::Omml(omml),
-                &litchi_equation::Limits::DEFAULT,
+                &equation_limits,
             ) {
                 Ok(_) => {
                     recorder.converted(Category::Equations, 1);
@@ -214,7 +236,6 @@ impl Space {
 impl Writer<'_, '_, '_> {
     fn write(&mut self) -> Result<()> {
         let deck = self.deck;
-        let mut flattened_masters = false;
         for (index, slide) in deck.slides.iter().enumerate() {
             let number = self.builder.add_slide().map_err(write_error)?;
             self.builder
@@ -248,21 +269,6 @@ impl Writer<'_, '_, '_> {
                 output_shape_index += 1;
                 self.recorder
                     .degraded(Category::Backgrounds, location, Reason::Approximated)?;
-            }
-            for decoration in master
-                .map(|master| master.shapes.as_slice())
-                .unwrap_or_default()
-                .iter()
-                .chain(
-                    layout
-                        .map(|layout| layout.shapes.as_slice())
-                        .unwrap_or_default(),
-                )
-                .filter(|shape| shape.placeholder.is_none())
-            {
-                self.shape(number, decoration, Space::IDENTITY, location)?;
-                output_shape_index += 1;
-                flattened_masters = true;
             }
             for (shape_index, shape) in slide.shapes.iter().enumerate() {
                 let location = Location::Shape {
@@ -327,21 +333,9 @@ impl Writer<'_, '_, '_> {
                     .map_err(write_error)?;
             }
         }
-        if flattened_masters {
-            self.recorder.degraded(
-                Category::MastersLayouts,
-                Location::Document,
-                Reason::Approximated,
-            )?;
-        }
         if deck.masters.iter().any(|master| !master.layouts.is_empty()) {
-            // PPT has no layout parts; slides keep their placeholders and
-            // resolved formatting, the builder's single master replaces them.
-            self.recorder.degraded(
-                Category::MastersLayouts,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
+            // PPT has no layout parts. Layout-only content is reported above
+            // while representable master text stays on its selected master.
             self.recorder
                 .degraded(Category::Themes, Location::Document, Reason::Approximated)?;
         }
@@ -808,9 +802,18 @@ impl Writer<'_, '_, '_> {
                         Some(litchi_pptx::authoring::MediaKind::Audio)
                             if let Some(target) = payload.target.clone() =>
                         {
+                            let Some(kind) = linked_audio_kind(&payload.content_type, &target)
+                            else {
+                                self.recorder.dropped(
+                                    Category::Media,
+                                    location,
+                                    Reason::NotRepresentable,
+                                )?;
+                                return Ok(());
+                            };
                             litchi_ppt::external_media::Object::LinkedAudio(
                                 litchi_ppt::external_media::LinkedAudio {
-                                    kind: litchi_ppt::external_media::LinkedAudioKind::Wav,
+                                    kind,
                                     media: litchi_ppt::external_media::Media {
                                         id: 1,
                                         loop_playback: false,
@@ -825,9 +828,17 @@ impl Writer<'_, '_, '_> {
                         Some(litchi_pptx::authoring::MediaKind::Video)
                             if let Some(target) = payload.target.clone() =>
                         {
+                            let Some(kind) = movie_kind(&payload.content_type, &target) else {
+                                self.recorder.dropped(
+                                    Category::Media,
+                                    location,
+                                    Reason::NotRepresentable,
+                                )?;
+                                return Ok(());
+                            };
                             litchi_ppt::external_media::Object::Movie(
                                 litchi_ppt::external_media::Movie {
-                                    kind: litchi_ppt::external_media::MovieKind::Avi,
+                                    kind,
                                     video: litchi_ppt::external_media::Video {
                                         media: litchi_ppt::external_media::Media {
                                             id: 1,
@@ -1487,6 +1498,45 @@ impl Writer<'_, '_, '_> {
 
 fn clamp32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
+}
+
+fn linked_audio_kind(
+    content_type: &str,
+    target: &str,
+) -> Option<litchi_ppt::external_media::LinkedAudioKind> {
+    let content_type = content_type.split(';').next()?.trim().to_ascii_lowercase();
+    let extension = std::path::Path::new(target)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase);
+    if content_type == "audio/midi"
+        || content_type == "audio/x-midi"
+        || matches!(extension.as_deref(), Some("mid" | "midi"))
+    {
+        Some(litchi_ppt::external_media::LinkedAudioKind::Midi)
+    } else if content_type == "audio/wav"
+        || content_type == "audio/x-wav"
+        || matches!(extension.as_deref(), Some("wav"))
+    {
+        Some(litchi_ppt::external_media::LinkedAudioKind::Wav)
+    } else {
+        None
+    }
+}
+
+fn movie_kind(content_type: &str, target: &str) -> Option<litchi_ppt::external_media::MovieKind> {
+    let content_type = content_type.split(';').next()?.trim().to_ascii_lowercase();
+    let extension = std::path::Path::new(target)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase);
+    if content_type == "video/mci" || matches!(extension.as_deref(), Some("mci")) {
+        Some(litchi_ppt::external_media::MovieKind::Mci)
+    } else if content_type == "video/avi" || matches!(extension.as_deref(), Some("avi")) {
+        Some(litchi_ppt::external_media::MovieKind::Avi)
+    } else {
+        None
+    }
 }
 
 fn emu_to_points(value: i64) -> i32 {

@@ -177,18 +177,19 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
         litchi_pptx::Package::from_bytes(&round_trip.output).expect("open round-trip PPTX");
     let round_trip_deck =
         litchi_pptx::authoring::read(&round_trip_package).expect("read round-trip authoring deck");
-    assert!(round_trip_deck.slides[0].shapes.iter().any(|shape| {
+    assert!(!round_trip_deck.slides[0].shapes.iter().any(|shape| {
         shape
             .text
             .as_ref()
             .is_some_and(|text| text.text().contains("MASTER A"))
     }));
-    assert!(round_trip_deck.slides[1].shapes.iter().any(|shape| {
+    assert!(!round_trip_deck.slides[1].shapes.iter().any(|shape| {
         shape
             .text
             .as_ref()
             .is_some_and(|text| text.text().contains("MASTER B"))
     }));
+    assert_eq!(round_trip_deck.masters.len(), 2);
 }
 
 #[test]

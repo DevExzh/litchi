@@ -1077,13 +1077,21 @@ impl Reader<'_, '_, '_> {
         let object = media.get(id)?;
         match object {
             litchi_ppt::external_media::Object::LinkedAudio(value) => Some(OpaquePayload {
-                content_type: "audio/wav".into(),
+                content_type: match value.kind {
+                    litchi_ppt::external_media::LinkedAudioKind::Midi => "audio/midi",
+                    litchi_ppt::external_media::LinkedAudioKind::Wav => "audio/wav",
+                }
+                .into(),
                 bytes: Vec::new(),
                 media_kind: Some(MediaKind::Audio),
                 target: value.path.clone(),
             }),
             litchi_ppt::external_media::Object::Movie(value) => Some(OpaquePayload {
-                content_type: "video/avi".into(),
+                content_type: match value.kind {
+                    litchi_ppt::external_media::MovieKind::Avi => "video/avi",
+                    litchi_ppt::external_media::MovieKind::Mci => "video/mci",
+                }
+                .into(),
                 bytes: Vec::new(),
                 media_kind: Some(MediaKind::Video),
                 target: value.video.path.clone(),
