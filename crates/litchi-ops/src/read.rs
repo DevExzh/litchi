@@ -50,9 +50,8 @@ impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
     }
 
     fn write_output(&mut self, text: &str) -> fmt::Result {
-        self.output.write_str(text).map_err(|error| {
+        self.output.write_str(text).inspect_err(|_| {
             self.sink_failed = true;
-            error
         })
     }
 
