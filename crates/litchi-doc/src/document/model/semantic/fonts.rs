@@ -26,8 +26,11 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// Returns [`PackageError::Corrupted`] when the table's FIB range does
-    /// not fit the table stream or the table itself is malformed.
+    /// Returns [`PackageError::Deferred`] with
+    /// [`DeferredErrorKind::Source`](crate::DeferredErrorKind::Source) when
+    /// the table's FIB range cannot be retained, or with
+    /// [`DeferredErrorKind::Parse`](crate::DeferredErrorKind::Parse) when the
+    /// retained table is malformed.
     pub fn font_table(&self) -> Result<Option<&FontTable>> {
         match self
             .0
