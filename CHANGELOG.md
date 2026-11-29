@@ -123,13 +123,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
 - DOC section page-setup edits preserve existing column geometry when the
-  column count is unchanged; real count changes still write valid layout data.
+  column count is unchanged. Real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).
 - ODF note citations and note bodies stay out of running text while surrounding
   text is preserved (#34).
 - ODP speaker notes are exposed as slide notes instead of running text (#35).
 - XLS eager and source-backed text projections enforce cumulative work and
   output limits while preserving path and in-memory text termination behavior.
+- Caller-imposed RTF builder source limits surface through unified errors as
+  `limit_exceeded` with the native cause retained.
+- Pages table queries report a corrupt table catalog consistently with the
+  table view, while unrelated readable charts remain queryable.
 - Office XML readers preserve predefined and numeric character references in
   OPC text extraction, DOCX font and source-backed text readers, XLSX
   query-table extension nodes, PPTX modern comments, and signature XML.
