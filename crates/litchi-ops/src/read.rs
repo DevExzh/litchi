@@ -11,7 +11,7 @@ use litchi_core::FileFormat;
 use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
 use std::io::Write;
 
-#[cfg(workbook_view)]
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
 use litchi_core::sheet::{WorkbookTrait, Worksheet};
 
 /// A line window applied to renderers whose native view adapter predates the
@@ -821,7 +821,7 @@ impl File {
     }
 }
 
-#[cfg(workbook_view)]
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
 fn write_cell_value<W: fmt::Write + ?Sized>(
     output: &mut W,
     value: &litchi_core::sheet::CellValue,
@@ -849,7 +849,7 @@ fn write_cell_value<W: fmt::Write + ?Sized>(
     output.write_str(&text).map_err(|_| view_sink_error(format))
 }
 
-#[cfg(workbook_view)]
+#[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
 fn view_sink_error(format: Option<FileFormat>) -> Error {
     let error = Error::new(
         Code::IoError,
