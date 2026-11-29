@@ -1051,8 +1051,9 @@ impl File {
         py: Python<'_>,
         path: Option<PathBuf>,
         overwrite: bool,
-        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)]
-        xlsx_xml_attribute_limit: Option<usize>,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
+            usize,
+        >,
     ) -> PyResult<u64> {
         let file = self.handle()?;
         let mut options = SaveOptions::new().overwrite(if overwrite {
@@ -1080,6 +1081,8 @@ impl File {
     /// Args:
     ///     path: Where to save
     ///     overwrite: Whether an existing file at path may be replaced
+    ///     xlsx_xml_attribute_limit: Optional aggregate XML attribute ceiling
+    ///         for authored XLSX output
     ///
     /// Returns:
     ///     The number of bytes written
@@ -1092,8 +1095,9 @@ impl File {
         py: Python<'_>,
         path: PathBuf,
         overwrite: bool,
-        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)]
-        xlsx_xml_attribute_limit: Option<usize>,
+        #[pyo3(from_py_with = ints::xlsx_xml_attribute_limit)] xlsx_xml_attribute_limit: Option<
+            usize,
+        >,
     ) -> PyResult<u64> {
         self.save(py, Some(path), overwrite, xlsx_xml_attribute_limit)
     }

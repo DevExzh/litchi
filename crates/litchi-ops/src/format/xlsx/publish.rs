@@ -60,10 +60,7 @@ impl Xlsx {
         self.0.owner.finish(|| result)
     }
 
-    #[allow(
-        dead_code,
-        reason = "the conversion snapshot path uses this authored XLSX writer"
-    )]
+    #[cfg(feature = "conversion")]
     pub(crate) fn write_to_with_xml_attribute_limit<W: Write>(
         &self,
         mut sink: W,
@@ -134,14 +131,14 @@ fn publish_owned(
 ) -> Result<u64> {
     #[cfg(feature = "encryption")]
     {
-        if options.xlsx_xml_attribute_limit.is_some() && workbook.encryption().is_some() {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "XML attribute limits are not supported for re-encrypted XLSX publication",
-            ));
-        }
         match (workbook.encryption(), options.reencrypt.as_ref()) {
             (Some(_), Some(password)) => {
+                if options.xlsx_xml_attribute_limit.is_some() {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "XML attribute limits are not supported for re-encrypted XLSX publication",
+                    ));
+                }
                 return publish_reencrypted(
                     workbook,
                     path,

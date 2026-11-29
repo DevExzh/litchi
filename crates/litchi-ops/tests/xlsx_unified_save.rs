@@ -626,6 +626,22 @@ fn encrypted_xlsx_save_requires_reencryption_and_round_trips() {
         std::fs::read(&default_destination).expect("read preserved destination"),
         b"default destination remains"
     );
+    let limited_destination = directory.path().join("limited.xlsx");
+    std::fs::write(&limited_destination, b"limited destination remains")
+        .expect("write limited destination");
+    assert_code(
+        unlocked
+            .save_with(
+                SaveTo::Path(&limited_destination),
+                &SaveOptions::new().xlsx_xml_attribute_limit(1_000_000),
+            )
+            .expect_err("a limit must not bypass encrypted-save protection"),
+        Code::DocumentProtected,
+    );
+    assert_eq!(
+        std::fs::read(&limited_destination).expect("read preserved limited destination"),
+        b"limited destination remains"
+    );
     assert_eq!(
         std::fs::read(&origin).expect("read encrypted origin"),
         encrypted
