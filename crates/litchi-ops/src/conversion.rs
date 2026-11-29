@@ -125,3 +125,22 @@ impl File {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_family_is_reported_before_publication() {
+        let file = crate::create(FileFormat::Docx).unwrap();
+        let error = file.convert_to(FileFormat::Xlsx).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+    }
+
+    #[test]
+    fn export_destination_extension_is_checked() {
+        let file = crate::create(FileFormat::Docx).unwrap();
+        let error = file.export("converted.txt").unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument);
+    }
+}
