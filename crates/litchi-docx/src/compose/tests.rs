@@ -237,8 +237,7 @@ fn compose_options_reject_an_immutable_ceiling_overrun() {
         error,
         crate::Error::ComposeOptionLimit {
             actual,
-            maximum,
-            option: "max_xml_attributes"
+            maximum
         } if actual == xml_minifier::audit::Limits::ATTRIBUTE_CEILING + 1
             && maximum == xml_minifier::audit::Limits::ATTRIBUTE_CEILING
     ));

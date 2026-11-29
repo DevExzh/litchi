@@ -79,7 +79,7 @@ pub fn doc_to_docx(
         .max_xml_attributes(recorder.options().limits.max_xml_attributes)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
     let written = litchi_docx::compose::write_with_options(&document, compose_options)
-    .map_err(|error| Error::write(FileFormat::Docx, error))?;
+        .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, &mut recorder)?;
     audit_compose_shape(&document, &written.package, &mut recorder)?;
     Ok(recorder.finish(written.package))

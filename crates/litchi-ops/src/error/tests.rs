@@ -520,6 +520,18 @@ fn docx_compose_limits_are_resource_limits() {
     );
 }
 
+#[cfg(feature = "docx")]
+#[test]
+fn docx_compose_option_limits_are_invalid_arguments() {
+    assert_code(
+        litchi_docx::Error::ComposeOptionLimit {
+            actual: 1_000_001,
+            maximum: 1_000_000,
+        },
+        Code::InvalidArgument,
+    );
+}
+
 #[cfg(feature = "doc")]
 #[test]
 fn doc_huge_papx_limits_are_resource_limits() {

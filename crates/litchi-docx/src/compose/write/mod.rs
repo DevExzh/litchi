@@ -21,7 +21,7 @@ pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     /// Maximum aggregate XML attributes allowed in one generated part.
-    pub max_xml_attributes: usize,
+    max_xml_attributes: usize,
 }
 
 impl Options {
@@ -40,13 +40,18 @@ impl Options {
     pub fn max_xml_attributes(mut self, maximum: usize) -> Result<Self> {
         if maximum > xml_minifier::audit::Limits::ATTRIBUTE_CEILING {
             return Err(crate::Error::ComposeOptionLimit {
-                option: "max_xml_attributes",
                 maximum: xml_minifier::audit::Limits::ATTRIBUTE_CEILING,
                 actual: maximum,
             });
         }
         self.max_xml_attributes = maximum;
         Ok(self)
+    }
+
+    /// Return the configured aggregate XML attribute budget.
+    #[must_use]
+    pub const fn xml_attribute_limit(&self) -> usize {
+        self.max_xml_attributes
     }
 }
 
@@ -85,7 +90,7 @@ pub fn write(model: &Document) -> Result<Written> {
 pub fn write_with_options(model: &Document, options: Options) -> Result<Written> {
     let mut recorder = Recorder::default();
     let audit_limits = xml_minifier::audit::Limits::builder()
-        .attributes(options.max_xml_attributes)
+        .attributes(options.xml_attribute_limit())
         .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
         .build();
     let package = write_package(model, &mut recorder, audit_limits)?;

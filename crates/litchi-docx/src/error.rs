@@ -300,10 +300,8 @@ pub enum Error {
     },
 
     /// A compose option exceeds the immutable XML audit ceiling.
-    #[error("DOCX compose option {option} exceeds {maximum}: {actual}")]
+    #[error("DOCX compose XML attribute option exceeds {maximum}: {actual}")]
     ComposeOptionLimit {
-        /// The option being configured.
-        option: &'static str,
         /// The immutable maximum.
         maximum: usize,
         /// The requested value.
