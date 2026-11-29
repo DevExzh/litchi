@@ -9,7 +9,7 @@
 //! bounded work.
 
 use super::query_cache::{CellSlot, IndexCandidate, QueryIndexCache, WorksheetCellIndex};
-use crate::cell::Cell;
+use crate::cell::{Cell, value_from_record};
 use crate::error::Error;
 use crate::leniency::{EncodingDefect, Leniency, ToleranceLog, ToleranceReport};
 use crate::number_format::{DateSystem, Formatting};
@@ -5525,17 +5525,14 @@ fn decode_source_cell(
     strings: &mut SharedStringResolver<'_>,
 ) -> Result<Option<(u16, u16, litchi_core::sheet::CellValue)>> {
     owner.check_cell_xf(formatting, cell_xf_index(record), record.row());
-    let cell = Cell::from_record_with_formula_context(record, None, None, Some(formatting));
-    let value = if let Some(string_index) = cell.shared_string_index() {
+    let value = if let CellRecord::LabelSst { sst_index, .. } = record {
         if owner.sst.segments.is_empty() {
-            litchi_core::sheet::CellValue::Error(format!(
-                "Invalid SST index: {string_index} (max: 0)"
-            ))
+            litchi_core::sheet::CellValue::Error(format!("Invalid SST index: {sst_index} (max: 0)"))
         } else {
-            resolve_shared_string(owner, string_index, execution, strings)?
+            resolve_shared_string(owner, *sst_index, execution, strings)?
         }
     } else {
-        cell.value().clone()
+        value_from_record(record, Some(formatting)).expect("non-SST cell has a scalar value")
     };
     Ok(Some((record.row(), record.col(), value)))
 }

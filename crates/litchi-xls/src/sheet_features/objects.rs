@@ -909,7 +909,7 @@ impl Edit {
         encode::note(row, column, false, 1, author).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
-                "the note author is longer than 54 characters",
+                "the note author must contain 1..=54 characters",
             )
         })?;
         let column_u8 = u8::try_from(column).unwrap_or(u8::MAX);
@@ -928,7 +928,7 @@ impl Edit {
         let note = encode::note(row, column, false, object_id, author).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
-                "the note author is longer than 54 characters",
+                "the note author must contain 1..=54 characters",
             )
         })?;
         let (_, layout) = self.sheet(sheet)?;
@@ -1010,7 +1010,7 @@ impl Edit {
         let note = encode::note(target.0, target.1, visible, object_id, author).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
-                "the note author is longer than 54 characters",
+                "the note author must contain 1..=54 characters",
             )
         })?;
         // The TXO family of the shape.

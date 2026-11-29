@@ -166,6 +166,13 @@ pub(crate) fn outline_properties(
     crate::outline_properties::parse_outline_properties(xml(sheet)?)
 }
 
+/// Parse direct worksheet sheet properties, including the fit-to-page flag.
+pub(crate) fn sheet_properties(
+    sheet: &Worksheet,
+) -> Result<Option<crate::sheet::properties::SheetProperties>> {
+    crate::sheet::properties::parse_sheet_properties(xml(sheet)?)
+}
+
 /// Parse worksheet page margins.
 pub(crate) fn page_margins(sheet: &Worksheet) -> Result<Option<crate::page_margins::Margins>> {
     crate::page_margins::parse_page_margins(xml(sheet)?)

@@ -19,6 +19,13 @@ use std::io::Write;
 use super::model::{CellData, Worksheet};
 
 impl Worksheet {
+    pub(super) fn write_page_setup<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        if let Some(setup) = &self.page_setup {
+            setup.write(writer)?;
+        }
+        Ok(())
+    }
+
     /// Write worksheet properties (BrtWsProp) - REQUIRED by Excel
     ///
     /// [MS-XLSB] 2.4.864 + spec example 3.7.21: 23 bytes total
@@ -36,7 +43,11 @@ impl Worksheet {
         // 0x04 = remaining bits
         // 0x02 = fCondFmtCalc(1) at bit 1
         temp_writer.write_u8(0xC9)?;
-        temp_writer.write_u8(0x04)?;
+        let fit_to_page = self
+            .page_setup
+            .as_ref()
+            .is_some_and(|setup| setup.fit_to_page);
+        temp_writer.write_u8(if fit_to_page { 0x05 } else { 0x04 })?;
         temp_writer.write_u8(0x02)?; // Third byte - fCondFmtCalc flag
 
         // brtcolorTab (8 bytes) - BrtColor structure

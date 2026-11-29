@@ -346,16 +346,7 @@ fn translate_sheet(
         outline_right: sheet.outline_right,
         view: map_view(&sheet.view),
         hyperlinks: sheet.hyperlinks.iter().map(map_hyperlink).collect(),
-        notes: sheet
-            .comments
-            .iter()
-            .map(|comment| leaf::Note {
-                row: comment.row,
-                column: comment.column,
-                author: comment.author.clone(),
-                text: comment.text.clone(),
-            })
-            .collect(),
+        notes: Vec::new(),
         page_setup: map_page_setup(&sheet.page_setup),
         protection: leaf::SheetProtection {
             protected: sheet.protection.protected,
@@ -371,6 +362,28 @@ fn translate_sheet(
             .map(|format| map_conditional(source, format))
             .collect(),
     };
+    for comment in &sheet.comments {
+        let author = if comment.author.is_empty() {
+            recorder.degraded(
+                Category::Comments,
+                Location::Cell {
+                    sheet: sheet_index,
+                    row: comment.row,
+                    column: comment.column,
+                },
+                Reason::CommentAuthorNormalized,
+            )?;
+            " ".to_owned()
+        } else {
+            comment.author.clone()
+        };
+        result.notes.push(leaf::Note {
+            row: comment.row,
+            column: comment.column,
+            author,
+            text: comment.text.clone(),
+        });
+    }
     for cell in &sheet.cells {
         result.cells.push(leaf::Cell {
             row: cell.row,

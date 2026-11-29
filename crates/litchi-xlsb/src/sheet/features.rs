@@ -6,6 +6,7 @@ use crate::hyperlinks::Hyperlink;
 use crate::package::data_validation::Validation;
 use crate::package::error::Result;
 use crate::page_breaks::PageBreaks;
+use crate::page_setup::PageSetup;
 use crate::part_edit::SheetLayout;
 use crate::sheet::AutoFilter;
 
@@ -14,7 +15,7 @@ bitflags::bitflags! {
     /// and page breaks are read from the record layout alone; validations
     /// and conditional formats also render their formulas.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct FeatureSet: u8 {
+    pub struct FeatureSet: u16 {
         /// [`Features::hyperlinks`].
         const HYPERLINKS = 1;
         /// [`Features::auto_filter`].
@@ -25,6 +26,8 @@ bitflags::bitflags! {
         const FORMATS = 1 << 3;
         /// [`Features::page_breaks`].
         const PAGE_BREAKS = 1 << 4;
+        /// Page margins, print options, and page setup.
+        const PAGE_SETUP = 1 << 5;
     }
 }
 
@@ -48,6 +51,8 @@ pub struct Features {
     pub formats: Vec<Formatting>,
     /// Manual page breaks.
     pub page_breaks: PageBreaks,
+    /// Typed page and print settings.
+    pub page_setup: Option<PageSetup>,
 }
 
 /// Read the `select`ed features of a worksheet stream at complete-catalog
@@ -98,5 +103,11 @@ pub(crate) fn read(
         } else {
             PageBreaks::default()
         },
+        page_setup: crate::page_setup::read_layout(
+            bytes,
+            &layout,
+            raw_limits,
+            select.contains(FeatureSet::PAGE_SETUP),
+        )?,
     })
 }
