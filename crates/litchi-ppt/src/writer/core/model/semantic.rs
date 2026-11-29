@@ -65,6 +65,7 @@ impl Builder {
             master_count: 1,
             master_header_footers: vec![None],
             master_text_boxes: vec![Vec::new()],
+            master_pictures: vec![Vec::new()],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -341,6 +342,7 @@ impl Builder {
             .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
         self.master_header_footers.push(None);
         self.master_text_boxes.push(Vec::new());
+        self.master_pictures.push(Vec::new());
         Ok(index)
     }
 
@@ -387,6 +389,35 @@ impl Builder {
             right: right.max(0) as u16,
             bottom: bottom.max(0) as u16,
             text: text.into(),
+        });
+        Ok(())
+    }
+
+    /// Add a native picture decoration to one main master.
+    pub fn add_master_picture(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        image_data: Vec<u8>,
+        kind: PictureKind,
+    ) -> Result<(), WriteError> {
+        let blip_id = self.add_picture_data_as(image_data, kind)?;
+        let pictures = self
+            .master_pictures
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        let to_master = |value: i32| {
+            litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(value)).max(0) as u16
+        };
+        pictures.push(crate::writer::master_drawing::MasterPicture {
+            left: to_master(x),
+            top: to_master(y),
+            right: to_master(x.saturating_add(width)),
+            bottom: to_master(y.saturating_add(height)),
+            blip_id: u32::from(blip_id),
         });
         Ok(())
     }

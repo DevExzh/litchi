@@ -84,6 +84,56 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
                 )
                 .map_err(write_error)?;
         }
+        for shape in &master.shapes {
+            let ShapeKind::Picture { image, crop } = &shape.kind else {
+                continue;
+            };
+            let Some(xfrm) = shape.xfrm else { continue };
+            let Some(source) = deck.images.get(image.0) else {
+                continue;
+            };
+            let Some(kind) = (match source.kind {
+                litchi_pptx::authoring::PictureFormat::Png => Some(PictureKind::Png),
+                litchi_pptx::authoring::PictureFormat::Jpeg => Some(PictureKind::Jpeg),
+                litchi_pptx::authoring::PictureFormat::Emf => Some(PictureKind::Emf),
+                litchi_pptx::authoring::PictureFormat::Wmf => Some(PictureKind::Wmf),
+                litchi_pptx::authoring::PictureFormat::Pict => Some(PictureKind::Pict),
+                litchi_pptx::authoring::PictureFormat::Tiff => Some(PictureKind::Tiff),
+                litchi_pptx::authoring::PictureFormat::Bmp => Some(PictureKind::Dib),
+                _ => None,
+            }) else {
+                writer.recorder.dropped(
+                    Category::Images,
+                    Location::Master {
+                        index: master_index,
+                    },
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            };
+            writer
+                .builder
+                .add_master_picture(
+                    master_index,
+                    emu_to_points(xfrm.x),
+                    emu_to_points(xfrm.y),
+                    emu_to_points(xfrm.cx).max(1),
+                    emu_to_points(xfrm.cy).max(1),
+                    source.bytes.clone(),
+                    kind,
+                )
+                .map_err(write_error)?;
+            writer.recorder.converted(Category::Images, 1);
+            if *crop != super::model::Crop::default() {
+                writer.recorder.degraded(
+                    Category::Images,
+                    Location::Master {
+                        index: master_index,
+                    },
+                    Reason::Approximated,
+                )?;
+            }
+        }
         if master.layouts.iter().any(|layout| {
             layout
                 .shapes

@@ -105,6 +105,7 @@ pub mod anchor {
 pub struct MasterPPDrawingBuilder {
     data: Vec<u8>,
     extra_text: Vec<MasterTextBox>,
+    extra_pictures: Vec<MasterPicture>,
 }
 
 /// A typed visible text decoration authored on one legacy master.
@@ -122,18 +123,39 @@ pub struct MasterTextBox {
     pub text: String,
 }
 
+/// A typed image decoration authored on a legacy master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MasterPicture {
+    /// Left edge in PPT master units.
+    pub left: u16,
+    /// Top edge in PPT master units.
+    pub top: u16,
+    /// Right edge in PPT master units.
+    pub right: u16,
+    /// Bottom edge in PPT master units.
+    pub bottom: u16,
+    /// One-based BLIP identifier from the presentation picture store.
+    pub blip_id: u32,
+}
+
 impl MasterPPDrawingBuilder {
     #[must_use]
     pub fn new() -> Self {
         Self {
             data: Vec::with_capacity(1300),
             extra_text: Vec::new(),
+            extra_pictures: Vec::new(),
         }
     }
 
     /// Add a visible text decoration to this master.
     pub fn add_text_box(&mut self, value: MasterTextBox) {
         self.extra_text.push(value);
+    }
+
+    /// Add a picture decoration to this master.
+    pub fn add_picture(&mut self, value: MasterPicture) {
+        self.extra_pictures.push(value);
     }
 
     /// Write an Escher header
@@ -195,6 +217,30 @@ impl MasterPPDrawingBuilder {
     /// Build `ClientData` record (empty wrapper)
     fn build_client_data(&mut self, content_len: u32) {
         self.write_escher_header(0x0F, 0, escher_rt::CLIENT_DATA, content_len);
+    }
+
+    fn build_picture_container(&mut self, picture: MasterPicture, id: u32) {
+        let start = self.data.len();
+        self.write_escher_header(0x0F, 0, escher_rt::SP_CONTAINER, 0);
+        let content_start = self.data.len();
+        self.build_escher_sp(
+            75,
+            id,
+            (ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT).bits(),
+        );
+        self.build_escher_opt(
+            4,
+            &[
+                (0x007F, 0x0080_0080),
+                (0x4104, picture.blip_id),
+                (escher_prop::NO_FILL_HIT_TEST, 0x0012_0012),
+                (escher_prop::LINE_STYLE_BOOL, 0x0008_0000),
+            ],
+        );
+        self.build_client_anchor(picture.left, picture.top, picture.right, picture.bottom);
+        self.build_client_data(0);
+        let len = (self.data.len() - content_start) as u32;
+        self.data[start + 4..start + 8].copy_from_slice(&len.to_le_bytes());
     }
 
     /// Build `OEPlaceholderAtom`
@@ -463,6 +509,10 @@ impl MasterPPDrawingBuilder {
                 &custom_props,
             );
         }
+        let extra_pictures = std::mem::take(&mut self.extra_pictures);
+        for (index, picture) in extra_pictures.into_iter().enumerate() {
+            self.build_picture_container(picture, 0x0420u32.saturating_add(index as u32));
+        }
         self.build_placeholder_container(
             0x0405,
             anchor::FOOTER,
@@ -520,6 +570,22 @@ pub fn build_master_ppdrawing_with_text(text: &[MasterTextBox]) -> Vec<u8> {
     let mut builder = MasterPPDrawingBuilder::new();
     for value in text {
         builder.add_text_box(value.clone());
+    }
+    builder.build()
+}
+
+/// Build a master drawing with typed visible text and picture decorations.
+#[must_use]
+pub fn build_master_ppdrawing_with_content(
+    text: &[MasterTextBox],
+    pictures: &[MasterPicture],
+) -> Vec<u8> {
+    let mut builder = MasterPPDrawingBuilder::new();
+    for value in text {
+        builder.add_text_box(value.clone());
+    }
+    for value in pictures {
+        builder.add_picture(*value);
     }
     builder.build()
 }

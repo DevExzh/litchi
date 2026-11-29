@@ -114,6 +114,12 @@ fn compare(
 
 #[test]
 fn authored_multiple_masters_keep_legacy_identity_links() {
+    let logo = vec![
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0x00, 0x0d, b'I', b'H', b'D', b'R',
+        0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, b'I', b'D',
+        b'A', b'T', 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x89, 0x99,
+        0x3d, 0x1d, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    ];
     let mut master_a_shape = litchi_pptx::authoring::Shape::new(
         10,
         litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
@@ -129,6 +135,23 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
     let mut master_b_shape = master_a_shape.clone();
     master_b_shape.id = 20;
     master_b_shape.text = Some(litchi_pptx::authoring::TextBody::plain("MASTER B"));
+    let mut master_a_picture = litchi_pptx::authoring::Shape::new(
+        12,
+        litchi_pptx::authoring::ShapeKind::Picture {
+            image: litchi_pptx::authoring::ImageRef(0),
+            crop: litchi_pptx::authoring::Crop::default(),
+        },
+    );
+    master_a_picture.xfrm = Some(litchi_pptx::authoring::Xfrm {
+        x: 2_000_000,
+        y: 100_000,
+        cx: 1_000_000,
+        cy: 1_000_000,
+        ..litchi_pptx::authoring::Xfrm::default()
+    });
+    let mut master_b_picture = master_a_picture.clone();
+    master_b_picture.id = 22;
+    master_b_picture.xfrm.as_mut().unwrap().x = 3_000_000;
     let first = litchi_pptx::authoring::Slide {
         master: 0,
         ..litchi_pptx::authoring::Slide::default()
@@ -142,15 +165,19 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
         height: 6_858_000,
         masters: vec![
             litchi_pptx::authoring::Master {
-                shapes: vec![master_a_shape],
+                shapes: vec![master_a_shape, master_a_picture],
                 ..litchi_pptx::authoring::Master::default()
             },
             litchi_pptx::authoring::Master {
-                shapes: vec![master_b_shape],
+                shapes: vec![master_b_shape, master_b_picture],
                 ..litchi_pptx::authoring::Master::default()
             },
         ],
         slides: vec![first, second],
+        images: vec![litchi_pptx::authoring::Image {
+            bytes: logo,
+            kind: litchi_pptx::authoring::PictureFormat::Png,
+        }],
         ..litchi_pptx::authoring::Deck::default()
     };
     let source = litchi_pptx::authoring::write(&deck)
@@ -190,6 +217,14 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
             .is_some_and(|text| text.text().contains("MASTER B"))
     }));
     assert_eq!(round_trip_deck.masters.len(), 2);
+    for master in &round_trip_deck.masters {
+        assert!(master.shapes.iter().any(|shape| {
+            matches!(
+                shape.kind,
+                litchi_pptx::authoring::ShapeKind::Picture { .. }
+            )
+        }));
+    }
 }
 
 #[test]
