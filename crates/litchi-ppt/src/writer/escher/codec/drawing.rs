@@ -19,35 +19,27 @@ pub(crate) fn create_dgg_container(
     master_shapes: u32,
     slide_shape_counts: &[u32],
 ) -> Result<Vec<u8>, Error> {
-    create_dgg_container_with_masters(1, master_shapes, slide_shape_counts)
+    create_dgg_container_with_master_shape_counts(&[master_shapes], slide_shape_counts)
 }
 
-pub(crate) fn create_dgg_container_with_masters(
-    master_count: usize,
-    master_shapes: u32,
+pub(crate) fn create_dgg_container_with_master_shape_counts(
+    master_shape_counts: &[u32],
     slide_shape_counts: &[u32],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_count, master_shapes, slide_shape_counts, None)
+    build_dgg_container(master_shape_counts, slide_shape_counts, None)
 }
 
 /// Creates the file-level `DggContainer` with an already-encoded BLIP store.
-pub(crate) fn create_dgg_container_with_masters_and_blips(
-    master_count: usize,
-    master_shapes: u32,
+pub(crate) fn create_dgg_container_with_master_shape_counts_and_blips(
+    master_shape_counts: &[u32],
     slide_shape_counts: &[u32],
     bstore_blob: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    build_dgg_container(
-        master_count,
-        master_shapes,
-        slide_shape_counts,
-        Some(bstore_blob),
-    )
+    build_dgg_container(master_shape_counts, slide_shape_counts, Some(bstore_blob))
 }
 
 fn build_dgg_container(
-    master_count: usize,
-    master_shapes: u32,
+    master_shape_counts: &[u32],
     slide_shape_counts: &[u32],
     bstore_blob: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
@@ -59,7 +51,7 @@ fn build_dgg_container(
             "slide count exceeds the Escher drawing-group limit",
         )
     })?;
-    let master_count = u32::try_from(master_count).map_err(|_err| {
+    let master_count = u32::try_from(master_shape_counts.len()).map_err(|_err| {
         Error::new(
             std::io::ErrorKind::InvalidInput,
             "master count exceeds the Escher limit",
@@ -67,18 +59,42 @@ fn build_dgg_container(
     })?;
     let drawing_count = slide_count + master_count;
     let total_slide_shapes: u32 = slide_shape_counts.iter().sum();
-    let csp_saved = master_shapes.saturating_mul(master_count) + total_slide_shapes;
+    let csp_saved = master_shape_counts
+        .iter()
+        .copied()
+        .sum::<u32>()
+        .saturating_add(total_slide_shapes);
 
     let num_clusters = std::cmp::max(3, drawing_count);
     let cidcl = num_clusters + 1;
-    let max_slide_shapes = slide_shape_counts.iter().max().copied().unwrap_or(2);
-    let spid_max = if drawing_count == 1
-        && master_count == 1
-        && master_shapes == ppt_prop_value::POI_MASTER_SHAPE_COUNT
-    {
+    let default_poi_shape_counts = master_count == 1
+        && master_shape_counts.first().copied() == Some(ppt_prop_value::POI_MASTER_SHAPE_COUNT);
+    let spid_max = if drawing_count == 1 && default_poi_shape_counts {
         ppt_prop_value::POI_SPID_MAX
     } else {
-        drawing_count * 1024 + max_slide_shapes
+        let master_max = master_shape_counts
+            .iter()
+            .enumerate()
+            .map(|(index, count)| {
+                u32::try_from(index + 1)
+                    .unwrap_or(u32::MAX)
+                    .saturating_mul(1024)
+                    .saturating_add(*count)
+            })
+            .max()
+            .unwrap_or(0);
+        let slide_max = slide_shape_counts
+            .iter()
+            .enumerate()
+            .map(|(index, count)| {
+                u32::try_from(master_shape_counts.len() + index + 1)
+                    .unwrap_or(u32::MAX)
+                    .saturating_mul(1024)
+                    .saturating_add(*count)
+            })
+            .max()
+            .unwrap_or(0);
+        master_max.max(slide_max)
     };
 
     let mut dgg = EscherBuilder::new(header_version::SIMPLE, 0, record_type::DGG);
@@ -94,7 +110,11 @@ fn build_dgg_container(
     );
     for dg_id in 1..=drawing_count {
         let cspid_cur = if dg_id <= master_count {
-            master_shapes + 1
+            master_shape_counts
+                .get((dg_id - 1) as usize)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1)
         } else {
             let slide_idx = (dg_id - master_count - 1) as usize;
             slide_shape_counts.get(slide_idx).copied().unwrap_or(2) + 1

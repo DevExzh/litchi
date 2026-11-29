@@ -39,6 +39,41 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+fn master_bounds(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<(i32, i32, i32, i32), WriteError> {
+    if width <= 0 || height <= 0 {
+        return Err(WriteError::InvalidData(
+            "master decoration dimensions must be positive".into(),
+        ));
+    }
+    let right = i64::from(x) + i64::from(width);
+    let bottom = i64::from(y) + i64::from(height);
+    let to_master = |value: i64| {
+        value
+            .checked_mul(8)
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or_else(|| {
+                WriteError::InvalidData(
+                    "master decoration coordinates exceed the PowerPoint range".into(),
+                )
+            })
+    };
+    let left = to_master(i64::from(x))?;
+    let top = to_master(i64::from(y))?;
+    let right = to_master(right)?;
+    let bottom = to_master(bottom)?;
+    if right <= left || bottom <= top {
+        return Err(WriteError::InvalidData(
+            "master decoration bounds must have positive extent".into(),
+        ));
+    }
+    Ok((left, top, right, bottom))
+}
+
 impl Builder {
     /// Create a new PPT writer with standard 4:3 slide dimensions
     #[must_use]
@@ -64,7 +99,7 @@ impl Builder {
             slides: Vec::new(),
             master_count: 1,
             master_header_footers: vec![None],
-            master_text_boxes: vec![Vec::new()],
+            master_content: vec![Vec::new()],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
             slide_width: width,
             slide_height: height,
@@ -332,6 +367,17 @@ impl Builder {
         Ok(index)
     }
 
+    /// Return the number of top-level OfficeArt shapes currently authored on a slide.
+    ///
+    /// Groups, tables, charts and media frames are separate native containers
+    /// and are intentionally not included in this count.
+    pub fn slide_shape_count(&self, slide: usize) -> Result<usize, WriteError> {
+        self.slides
+            .get(slide)
+            .map(|slide| slide.shapes.len())
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))
+    }
+
     /// Add an independent main-master draft and return its zero-based handle.
     pub fn add_master(&mut self) -> Result<usize, WriteError> {
         let index = self.master_count;
@@ -340,7 +386,7 @@ impl Builder {
             .checked_add(1)
             .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
         self.master_header_footers.push(None);
-        self.master_text_boxes.push(Vec::new());
+        self.master_content.push(Vec::new());
         Ok(index)
     }
 
@@ -369,25 +415,96 @@ impl Builder {
         height: i32,
         text: impl Into<String>,
     ) -> Result<(), WriteError> {
-        let boxes = self
-            .master_text_boxes
+        let content = self
+            .master_content
             .get_mut(master)
             .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
-        let left = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(x));
-        let top = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(y));
-        let right = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
-            x.saturating_add(width),
+        let (left, top, right, bottom) = master_bounds(x, y, width, height)?;
+        content.push(crate::writer::master_drawing::MasterContent::Text(
+            crate::writer::master_drawing::MasterTextBox {
+                left,
+                top,
+                right,
+                bottom,
+                text: text.into(),
+            },
         ));
-        let bottom = litchi_core::unit::emu_i32_to_ppt_master_i16_round(pt_to_emu_i32(
-            y.saturating_add(height),
+        Ok(())
+    }
+
+    /// Add a native picture decoration to one main master.
+    pub fn add_master_picture(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        image_data: Vec<u8>,
+        kind: PictureKind,
+    ) -> Result<(), WriteError> {
+        if master >= self.master_content.len() {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
+        let (left, top, right, bottom) = master_bounds(x, y, width, height)?;
+        let blip_id = self.add_picture_data_as(image_data, kind)?;
+        self.push_master_picture_id(master, left, top, right, bottom, blip_id)
+    }
+
+    /// Add a native picture decoration referring to an existing validated BLIP.
+    pub fn add_master_picture_id(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        blip_id: PictureId,
+    ) -> Result<(), WriteError> {
+        let (left, top, right, bottom) = master_bounds(x, y, width, height)?;
+        self.push_master_picture_id(master, left, top, right, bottom, blip_id)
+    }
+
+    fn push_master_picture_id(
+        &mut self,
+        master: usize,
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        blip_id: PictureId,
+    ) -> Result<(), WriteError> {
+        if master >= self.master_content.len() {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
+        if right <= left || bottom <= top {
+            return Err(WriteError::InvalidData(
+                "master decoration bounds must have positive extent".into(),
+            ));
+        }
+        let raw = usize::from(blip_id.get());
+        if raw == 0 || raw > self.blip_store.len() {
+            return Err(WriteError::InvalidData(
+                "master picture ID does not refer to a registered BLIP".into(),
+            ));
+        }
+        let content = self
+            .master_content
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        content.push(crate::writer::master_drawing::MasterContent::Picture(
+            crate::writer::master_drawing::MasterPicture {
+                left,
+                top,
+                right,
+                bottom,
+                blip_id: u32::from(blip_id),
+            },
         ));
-        boxes.push(crate::writer::master_drawing::MasterTextBox {
-            left: left.max(0) as u16,
-            top: top.max(0) as u16,
-            right: right.max(0) as u16,
-            bottom: bottom.max(0) as u16,
-            text: text.into(),
-        });
         Ok(())
     }
 
@@ -2135,19 +2252,34 @@ fn group_mut<'a>(
     let (&index, rest) = path
         .split_first()
         .ok_or_else(|| WriteError::InvalidData("group path is empty".into()))?;
-    let group = groups
-        .get_mut(index)
-        .ok_or_else(|| WriteError::InvalidData("group path is invalid".into()))?;
+    let group_count = groups.len();
+    let group = groups.get_mut(index).ok_or_else(|| {
+        WriteError::InvalidData(format!(
+            "group path root index {index} is outside {} groups",
+            group_count
+        ))
+    })?;
     if rest.is_empty() {
         return Ok(group);
     }
-    let child_index = rest[0];
+    group_mut_inner(group, rest)
+}
+
+fn group_mut_inner<'a>(
+    group: &'a mut WritableGroup,
+    path: &[usize],
+) -> Result<&'a mut WritableGroup, WriteError> {
+    let child_index = path[0];
     let nested = match group.children.get_mut(child_index) {
         Some(WritableGroupChild::Group(nested)) => nested,
-        _ => return Err(WriteError::InvalidData("group path is invalid".into())),
+        _ => {
+            return Err(WriteError::InvalidData(format!(
+                "group path child index {child_index} is not a nested group"
+            )));
+        },
     };
-    if rest.len() == 1 {
+    if path.len() == 1 {
         return Ok(nested);
     }
-    group_mut(std::slice::from_mut(nested), &rest[1..])
+    group_mut_inner(nested, &path[1..])
 }
