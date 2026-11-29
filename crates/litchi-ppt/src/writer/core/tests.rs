@@ -394,6 +394,24 @@ fn inert_ole_frame_and_payload_round_trip() {
 }
 
 #[test]
+fn invalid_master_picture_leaves_picture_store_unchanged() {
+    let mut writer = Builder::new();
+    let before = writer.picture_count();
+    assert!(
+        writer
+            .add_master_picture(7, 0, 0, 100, 100, vec![1, 2, 3], PictureKind::Png)
+            .is_err()
+    );
+    assert_eq!(writer.picture_count(), before);
+    assert!(
+        writer
+            .add_master_picture(0, 0, 0, 0, 100, vec![1, 2, 3], PictureKind::Png)
+            .is_err()
+    );
+    assert_eq!(writer.picture_count(), before);
+}
+
+#[test]
 fn linked_media_frame_and_metadata_round_trip() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

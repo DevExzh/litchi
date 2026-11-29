@@ -12,9 +12,9 @@ use std::io::Cursor;
 use super::super::{
     codec,
     model::{
-        Builder, CharacterFormatting, FloatingAnchorKind, MainReferenceKind, ParagraphFormatting,
-        TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError, WriterShape,
-        contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
+        Builder, CharacterFormatting, FloatingAnchorKind, HeaderFooterBlockData, MainReferenceKind,
+        ParagraphFormatting, TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError,
+        WriterShape, contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
     },
 };
 
@@ -178,6 +178,61 @@ impl Builder {
                     )
                 })
         }
+        fn paragraphs_bound_slice(
+            paragraphs: &[super::super::model::WritableParagraph],
+        ) -> (usize, usize) {
+            paragraphs_bound(paragraphs)
+        }
+        fn blocks_bound(
+            blocks: &[HeaderFooterBlockData],
+            paragraphs_bound: fn(&[super::super::model::WritableParagraph]) -> (usize, usize),
+        ) -> (usize, usize) {
+            blocks
+                .iter()
+                .fold((0usize, 0usize), |(units, items), block| {
+                    let (block_units, block_items) = match block {
+                        HeaderFooterBlockData::Paragraph(paragraph) => {
+                            paragraphs_bound(std::slice::from_ref(paragraph))
+                        },
+                        HeaderFooterBlockData::Table(table) => table.rows.iter().fold(
+                            (0usize, 1usize),
+                            |(table_units, table_items), row| {
+                                row.cells.iter().fold(
+                                    (table_units, table_items.saturating_add(1)),
+                                    |(row_units, row_items), cell| {
+                                        let (cell_units, cell_items) =
+                                            paragraphs_bound(&cell.paragraphs);
+                                        let (nested_units, nested_items) = cell
+                                            .nested_tables
+                                            .iter()
+                                            .map(|nested| {
+                                                blocks_bound(
+                                                    &[HeaderFooterBlockData::Table(nested.clone())],
+                                                    paragraphs_bound,
+                                                )
+                                            })
+                                            .fold((0usize, 0usize), |(u, i), (nu, ni)| {
+                                                (u.saturating_add(nu), i.saturating_add(ni))
+                                            });
+                                        (
+                                            row_units
+                                                .saturating_add(cell_units)
+                                                .saturating_add(nested_units),
+                                            row_items
+                                                .saturating_add(cell_items)
+                                                .saturating_add(nested_items),
+                                        )
+                                    },
+                                )
+                            },
+                        ),
+                    };
+                    (
+                        units.saturating_add(block_units),
+                        items.saturating_add(block_items),
+                    )
+                })
+        }
         let (mut units, mut items) = paragraphs_bound(&self.paragraphs);
         for row in self.tables.iter().flat_map(|table| &table.rows) {
             items = items.saturating_add(1);
@@ -203,7 +258,7 @@ impl Builder {
             units = units.saturating_add(utf16_units(text));
             items = items.saturating_add(1);
         }
-        for paragraphs in [
+        for blocks in [
             &self.header_even,
             &self.header_odd,
             &self.header_first,
@@ -214,15 +269,9 @@ impl Builder {
         .into_iter()
         .flatten()
         {
-            for paragraph in paragraphs {
-                let text = paragraph
-                    .runs
-                    .iter()
-                    .map(|(text, _)| utf16_units(text))
-                    .fold(0usize, usize::saturating_add);
-                units = units.saturating_add(text);
-                items = items.saturating_add(1).saturating_add(paragraph.runs.len());
-            }
+            let (block_units, block_items) = blocks_bound(blocks, paragraphs_bound_slice);
+            units = units.saturating_add(block_units);
+            items = items.saturating_add(block_items);
             items = items.saturating_add(1);
         }
         let text = units
@@ -315,6 +364,7 @@ impl Builder {
                     &self.tables[table],
                     text_fc_start,
                     &mut text_stream,
+                    &mut data_stream,
                     &mut current_cp,
                     &mut pieces,
                     &mut chpx_entries,
@@ -337,27 +387,32 @@ impl Builder {
                     &mut font_builder,
                     revision_data.as_ref(),
                 )?;
-                // Pictures: append the OfficeArtWordDrawing block to the
-                // Data stream and point sprmCPicLocation at it. Floating
-                // pictures and shapes also record their anchor CP for the
-                // PlcfSpa.
+                // Inline pictures use a Data-stream PICF and
+                // sprmCPicLocation. Floating pictures are resolved through
+                // their Spa/OfficeArt shape and keep their image in the
+                // WordDocument delay stream instead.
                 let grpprl = if let Some(picture_index) = run.picture_index {
                     let entry = self.pictures.get(picture_index as usize).ok_or_else(|| {
                         WriteError::InvalidData(format!(
                             "DOC picture index {picture_index} is out of range"
                         ))
                     })?;
-                    let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
-                        WriteError::InvalidData(
-                            "DOC Data stream exceeds 32-bit FC space".to_string(),
-                        )
-                    })?;
-                    crate::writer::images::write_picture_block(
-                        &entry.picture,
-                        entry.shape_id,
-                        &mut data_stream,
-                        litchi_odraw::image::Limits::default(),
-                    )?;
+                    let pic_offset = if entry.floating.is_none() {
+                        let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                            WriteError::InvalidData(
+                                "DOC Data stream exceeds 32-bit FC space".to_string(),
+                            )
+                        })?;
+                        crate::writer::images::write_picture_block(
+                            &entry.picture,
+                            entry.shape_id,
+                            &mut data_stream,
+                            litchi_odraw::image::Limits::default(),
+                        )?;
+                        Some(pic_offset)
+                    } else {
+                        None
+                    };
                     if entry.floating.is_some() {
                         floating_anchors.push((
                             current_cp + para_chars,
@@ -365,8 +420,10 @@ impl Builder {
                         ));
                     }
                     let mut grpprl = grpprl;
-                    grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
-                    grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                    if let Some(pic_offset) = pic_offset {
+                        grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
+                        grpprl.extend_from_slice(&pic_offset.to_le_bytes());
+                    }
                     grpprl
                 } else {
                     grpprl
@@ -464,6 +521,7 @@ impl Builder {
                 &self.tables[table],
                 text_fc_start,
                 &mut text_stream,
+                &mut data_stream,
                 &mut current_cp,
                 &mut pieces,
                 &mut chpx_entries,
@@ -477,6 +535,7 @@ impl Builder {
         self.append_tables_to_main_story(
             text_fc_start,
             &mut text_stream,
+            &mut data_stream,
             &mut current_cp,
             &mut pieces,
             &mut chpx_entries,
@@ -518,10 +577,15 @@ impl Builder {
             &mut font_builder,
         )?;
 
-        // Header pictures: append their OfficeArtWordDrawing blocks to the
-        // Data stream so the header story can point sprmCPicLocation at them.
-        let mut header_pic_offsets: Vec<u32> = Vec::with_capacity(self.header_pictures.len());
+        // Header pictures that are embedded in a paragraph or table cell use
+        // the same Data-stream PICF path as body inline pictures. Floating
+        // header pictures are resolved through their delayed OfficeArt BLIP.
+        let mut header_pic_offsets = Vec::with_capacity(self.header_pictures.len());
         for entry in &self.header_pictures {
+            if entry.floating.is_some() {
+                header_pic_offsets.push(None);
+                continue;
+            }
             let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
                 WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
             })?;
@@ -531,7 +595,7 @@ impl Builder {
                 &mut data_stream,
                 litchi_odraw::image::Limits::default(),
             )?;
-            header_pic_offsets.push(pic_offset);
+            header_pic_offsets.push(Some(pic_offset));
         }
 
         let header_plcfhdd = self.build_header_story(
@@ -1210,10 +1274,11 @@ impl Builder {
             }
 
             let total_shapes = (self.pictures.len() + self.shapes.len()) as u32;
-            let dgg_info = crate::writer::images::build_dgg_info(
+            let dgg_info = crate::writer::images::build_dgg_info_with_delay(
                 &floating_shapes,
                 &header_floating_shapes,
                 total_shapes,
+                &mut word_document_stream,
                 litchi_odraw::image::Limits::default(),
             )?;
             fib.set_dgg_info(table_offset, dgg_info.len() as u32);

@@ -33,6 +33,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "convert_office"
+path = "fuzz_targets/convert_office.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "parse_iwork"
 path = "fuzz_targets/parse_iwork.rs"
 test = false
@@ -442,6 +449,7 @@ bench = false
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi = { path = "..", default-features = false, features = ["office", "markdown"] }
+litchi-convert = { path = "../../litchi-convert", features = ["word", "sheet", "slide"] }
 litchi-iwa-archive = { path = "../../litchi-iwa-archive" }
 litchi-iwa-common = { path = "../../litchi-iwa-common" }
 litchi-iwa-core = { path = "../../litchi-iwa-core" }

@@ -71,9 +71,9 @@ pub(super) const SHAPE_CONTAINER_LEN: u32 = (RECORD_HEADER_LEN as u32 + SP_PAYLO
 pub(super) const RECORD_HEADER_LEN: usize = 8;
 /// Fixed `OfficeArtFBSE` payload length when no name is stored.
 pub(super) const BSE_HEADER_LEN: usize = 36;
-/// `OfficeArtFBSE` `foDelay` value when the BLIP is embedded in the BSE record
-/// (no delay-stream position).
-pub(super) const BSE_NO_DELAY_STREAM: u32 = u32::MAX;
+/// `OfficeArtFBSE` `foDelay` value used for an embedded BLIP in a Data-stream
+/// picture block. The floating drawing store uses real WordDocument offsets.
+pub(super) const BSE_NO_DELAY_STREAM: u32 = 0;
 
 /// Shape id assigned to the first inline picture. Word numbers inline shapes
 /// starting at 1025 in documents without an `OfficeArtDgContainer`.
@@ -243,7 +243,7 @@ fn write_bse_with_embedded_blip(
     out.extend_from_slice(digest(picture.data()).as_bytes()); // rgbUid
     out.extend_from_slice(&0u16.to_le_bytes()); // tag
     out.extend_from_slice(&blip_record_len.to_le_bytes()); // size
-    out.extend_from_slice(&1u32.to_le_bytes()); // cRef
+    out.extend_from_slice(&1u32.to_le_bytes()); // cRef: one owner uses this embedded BLIP
     out.extend_from_slice(&BSE_NO_DELAY_STREAM.to_le_bytes()); // foDelay: BLIP is embedded
     out.push(0); // usage
     out.push(0); // cbName
@@ -252,6 +252,59 @@ fn write_bse_with_embedded_blip(
 
     blip.write(out, limits)?;
     Ok(())
+}
+
+/// Append an `OfficeArtFBSE` whose BLIP is stored in the WordDocument delay
+/// stream. `delay_offset` is an absolute byte offset in that stream, as
+/// required by the DOC host binding of the OfficeArt FBSE `foDelay` field.
+fn write_bse_with_delay_blip(
+    out: &mut Vec<u8>,
+    picture: &Picture,
+    delay_offset: u32,
+) -> Result<(), WriteError> {
+    let blip_record_len = picture_blip(picture)?.wire_len()?;
+    let bse_payload_len = u32::try_from(BSE_HEADER_LEN)
+        .map_err(|_| WriteError::InvalidData("DOC FBSE length exceeds u32".to_string()))?;
+
+    write_record_header(
+        out,
+        2,
+        u16::from(picture.kind.raw()),
+        RECORD_BSE,
+        bse_payload_len,
+    );
+    out.push(picture.kind.raw()); // btWin32
+    out.push(picture.kind.raw()); // btMacOS
+    out.extend_from_slice(digest(picture.data()).as_bytes()); // rgbUid
+    out.extend_from_slice(&0u16.to_le_bytes()); // tag
+    out.extend_from_slice(&blip_record_len.to_le_bytes()); // size
+    out.extend_from_slice(&1u32.to_le_bytes()); // cRef
+    out.extend_from_slice(&delay_offset.to_le_bytes()); // foDelay
+    out.push(0); // usage
+    out.push(0); // cbName
+    out.push(0); // unused2
+    out.push(0); // unused3
+    Ok(())
+}
+
+/// Append one BLIP record to the DOC delay stream and return its absolute
+/// stream offset. The record is kept separate from the BSE so native Word
+/// readers can resolve the drawing store through `foDelay`.
+fn append_delay_blip(
+    word_document: &mut Vec<u8>,
+    picture: &Picture,
+    limits: ImageLimits,
+) -> Result<u32, WriteError> {
+    let offset = u32::try_from(word_document.len()).map_err(|_| {
+        WriteError::InvalidData("DOC WordDocument delay stream exceeds 32-bit FC space".to_string())
+    })?;
+    let start = word_document.len();
+    let result = picture_blip(picture)?.write(word_document, limits);
+    if result.is_err() {
+        word_document.truncate(start);
+    }
+    result.map_err(WriteError::from)?;
+    Ok(offset)
 }
 
 /// Append an `OfficeArtWordDrawing` block (PICF + shape container + BSE with an
@@ -446,7 +499,52 @@ pub(crate) fn build_dgg_info(
     allocated_main_shapes: u32,
     limits: ImageLimits,
 ) -> Result<Vec<u8>, WriteError> {
+    build_dgg_info_impl(
+        main_shapes,
+        header_shapes,
+        allocated_main_shapes,
+        None,
+        limits,
+    )
+}
+
+/// Build floating drawing data with BLIPs in the WordDocument delay stream.
+pub(crate) fn build_dgg_info_with_delay(
+    main_shapes: &[FloatingShapeInfo<'_>],
+    header_shapes: &[FloatingShapeInfo<'_>],
+    allocated_main_shapes: u32,
+    word_document: &mut Vec<u8>,
+    limits: ImageLimits,
+) -> Result<Vec<u8>, WriteError> {
+    build_dgg_info_impl(
+        main_shapes,
+        header_shapes,
+        allocated_main_shapes,
+        Some(word_document),
+        limits,
+    )
+}
+
+fn build_dgg_info_impl(
+    main_shapes: &[FloatingShapeInfo<'_>],
+    header_shapes: &[FloatingShapeInfo<'_>],
+    allocated_main_shapes: u32,
+    word_document: Option<&mut Vec<u8>>,
+    limits: ImageLimits,
+) -> Result<Vec<u8>, WriteError> {
     let mut out = Vec::new();
+
+    // DOC binds delayed BLIP offsets to the WordDocument stream. Keep one
+    // offset for every picture in drawing order; the BStore entries below
+    // reference the same order through their 1-based pib indices.
+    let mut delay_offsets = Vec::new();
+    if let Some(word_document) = word_document {
+        for shape in main_shapes.iter().chain(header_shapes.iter()) {
+            if let FloatingShapeContent::Picture(picture) = shape.content {
+                delay_offsets.push(append_delay_blip(word_document, picture, limits)?);
+            }
+        }
+    }
 
     // ── OfficeArtDggContainer ──
     let dgg_container_start = out.len();
@@ -510,9 +608,15 @@ pub(crate) fn build_dgg_info(
         RECORD_BSTORE_CONTAINER,
         0,
     );
+    let mut delay_index = 0usize;
     for shape in main_shapes.iter().chain(header_shapes.iter()) {
         if let FloatingShapeContent::Picture(picture) = shape.content {
-            write_bse_with_embedded_blip(&mut out, picture, limits)?;
+            if let Some(&delay_offset) = delay_offsets.get(delay_index) {
+                delay_index += 1;
+                write_bse_with_delay_blip(&mut out, picture, delay_offset)?;
+            } else {
+                write_bse_with_embedded_blip(&mut out, picture, limits)?;
+            }
         }
     }
     patch_record_len(&mut out, bstore_start);

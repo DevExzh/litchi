@@ -293,7 +293,8 @@ impl TextPropsBuilder {
         // Character properties (TextCFRun entries)
         // Write one entry per run. The last run in each paragraph gets +1 for CR/terminator.
         for para in &self.paragraphs {
-            let num_runs = para.runs.len();
+            let runs = para.runs.iter().filter(|run| !run.text.is_empty());
+            let num_runs = runs.clone().count();
 
             if num_runs == 0 {
                 // Cover the paragraph separator or the implicit final paragraph break.
@@ -302,7 +303,7 @@ impl TextPropsBuilder {
                 continue;
             }
 
-            for (run_idx, run) in para.runs.iter().enumerate() {
+            for (run_idx, run) in runs.enumerate() {
                 validation::validate_font_size(run.font_size)?;
                 validation::validate_run_color(run.color)?;
                 if let Some(position) = run.baseline_position {
