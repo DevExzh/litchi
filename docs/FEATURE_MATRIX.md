@@ -2,9 +2,6 @@
 
 ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-Every format below appears through the unified `litchi::File` API. The matrix
-records the read and write support available for each format and feature.
-
 | Crate | Format | Matrix |
 |-------|--------|--------|
 | `litchi-doc` | Word binary (`.doc`) | [Word binary](../crates/litchi-doc/docs/FEATURE_MATRIX.md) |
