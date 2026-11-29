@@ -40,17 +40,21 @@ pub use error::WriteError;
 pub use formatting::{CharacterFormatting, LineSpacing, ParagraphFormatting};
 pub use semantic::{NestedTable, TablePath};
 pub use state::Builder;
-pub use story::{HeaderFooterParagraph, HeaderKind, ParagraphItem, SectionHeaderFooterKind};
+pub use story::{
+    HeaderFooterBlock, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
+    HeaderFooterTableRow, HeaderKind, ParagraphItem, SectionHeaderFooterKind,
+};
 
 pub(crate) use codec::pack_dttm;
 pub(super) use codec::{TextStream, contains_field_character, utf16_code_unit_len, utf16_units};
 pub(super) use state::WriterEncryption;
+pub(super) use story::HEADER_SLOT_BASE;
 pub(super) use story::{
-    BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderStoryData,
-    MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter, TableCell, TableRow,
-    TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
+    BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderFooterBlockData,
+    HeaderStoryData, MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter,
+    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
     writable_paragraph_from_runs,
 };
 #[cfg(test)]
 pub(super) use story::{HEADER_SLOT_EVEN, HEADER_SLOT_FIRST, HEADER_SLOT_ODD};
-pub(super) use validation::{HeaderFieldState, checked_text_fc, validate_header_footer_paragraphs};
+pub(super) use validation::{HeaderFieldState, checked_text_fc, validate_header_footer_blocks};

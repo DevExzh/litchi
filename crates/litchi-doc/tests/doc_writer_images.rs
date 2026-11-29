@@ -5,7 +5,7 @@
 //! format, dimensions, and byte-identity of the embedded payloads.
 use litchi_doc::builder::Builder;
 use litchi_doc::image::PictureFields;
-use litchi_doc::writer::{FloatingPosition, Picture, PictureKind};
+use litchi_doc::writer::{FloatingPosition, ParagraphItem, Picture, PictureKind};
 use litchi_doc::{Run, ShapeHorizontalOrigin, ShapeTextWrap, ShapeVerticalOrigin, raw::Reader};
 use litchi_odraw::image::Kind as BlipKind;
 use std::io::{Cursor, Write};
@@ -93,6 +93,33 @@ fn picture_runs(document: &litchi_doc::Document) -> Vec<Run> {
         .flat_map(|paragraph| paragraph.runs().unwrap())
         .filter(|run| run.image().is_some())
         .collect()
+}
+
+#[test]
+fn table_cell_picture_round_trips_with_its_cell_text() {
+    let png = make_png(16, 8);
+    let mut writer = Builder::new();
+    writer.add_paragraph("before").unwrap();
+    let table = writer.add_table_in_flow(1, 1).unwrap();
+    writer
+        .set_table_cell_paragraph_items(
+            table,
+            0,
+            0,
+            vec![
+                ParagraphItem::Text("cell".to_owned(), Default::default()),
+                ParagraphItem::Picture(Picture::new(png.clone()).unwrap(), Default::default()),
+            ],
+            Default::default(),
+        )
+        .unwrap();
+    let document = writer.build().unwrap().document();
+    let table = &document.tables().unwrap()[0];
+    let cell = &table.rows().unwrap()[0].cells().unwrap()[0];
+    assert!(cell.text().unwrap().contains("cell"));
+    let runs = cell.paragraphs().unwrap()[0].runs().unwrap();
+    let image = runs[1].image().expect("table picture run");
+    assert_eq!(document.image_data(image).unwrap().data().unwrap(), png);
 }
 
 #[test]

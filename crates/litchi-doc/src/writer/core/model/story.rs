@@ -18,6 +18,8 @@ pub(in crate::writer::core) const HEADER_SLOT_ODD: usize = 7;
 pub(in crate::writer::core) const HEADER_SLOT_EVEN: usize = 6;
 /// `PlcfHdd` slot of the first page header.
 pub(in crate::writer::core) const HEADER_SLOT_FIRST: usize = 10;
+/// Number of global separator stories before the first section's stories.
+pub(in crate::writer::core) const HEADER_SLOT_BASE: usize = 6;
 
 /// Which header a floating text box or picture is anchored in.
 ///
@@ -47,15 +49,29 @@ pub enum SectionHeaderFooterKind {
     FirstFooter,
 }
 
+impl SectionHeaderFooterKind {
+    /// The section-relative header-story slot used by this story.
+    pub(in crate::writer::core) const fn relative_slot(self) -> usize {
+        match self {
+            Self::EvenHeader => 0,
+            Self::OddHeader => 1,
+            Self::EvenFooter => 2,
+            Self::OddFooter => 3,
+            Self::FirstHeader => 4,
+            Self::FirstFooter => 5,
+        }
+    }
+}
+
 /// Header/footer paragraphs selected for one main-story section.
 #[derive(Debug, Default)]
 pub(in crate::writer::core) struct SectionHeaderFooter {
-    pub odd_header: Option<Vec<HeaderFooterParagraph>>,
-    pub even_header: Option<Vec<HeaderFooterParagraph>>,
-    pub first_header: Option<Vec<HeaderFooterParagraph>>,
-    pub odd_footer: Option<Vec<HeaderFooterParagraph>>,
-    pub even_footer: Option<Vec<HeaderFooterParagraph>>,
-    pub first_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub odd_header: Option<Vec<HeaderFooterBlockData>>,
+    pub even_header: Option<Vec<HeaderFooterBlockData>>,
+    pub first_header: Option<Vec<HeaderFooterBlockData>>,
+    pub odd_footer: Option<Vec<HeaderFooterBlockData>>,
+    pub even_footer: Option<Vec<HeaderFooterBlockData>>,
+    pub first_footer: Option<Vec<HeaderFooterBlockData>>,
 }
 
 impl HeaderKind {
@@ -164,7 +180,55 @@ pub(in crate::writer::core) fn writable_paragraph_from_runs(
 #[derive(Debug, Clone)]
 pub struct HeaderFooterParagraph {
     pub(in crate::writer::core) runs: Vec<(String, CharacterFormatting)>,
+    pub(in crate::writer::core) items: Option<Vec<ParagraphItem>>,
     pub(in crate::writer::core) formatting: ParagraphFormatting,
+}
+
+/// A typed block in a DOC header or footer story.
+#[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "header stories are authored once and moved into the writer"
+)]
+pub enum HeaderFooterBlock {
+    /// A paragraph in document order.
+    Paragraph(HeaderFooterParagraph),
+    /// A table in document order.
+    Table(HeaderFooterTable),
+}
+
+/// A table authored in a DOC header or footer story.
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTable {
+    /// Rows in document order.
+    pub rows: Vec<HeaderFooterTableRow>,
+}
+
+/// One row in a [`HeaderFooterTable`].
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTableRow {
+    /// Cells in grid order. Horizontal merge continuation cells are included.
+    pub cells: Vec<HeaderFooterTableCell>,
+    /// Native DOC row and cell formatting.
+    pub formatting: crate::writer::tap::TableRow,
+}
+
+/// One cell in a [`HeaderFooterTableRow`].
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTableCell {
+    /// Paragraphs and nested tables in document order.
+    pub blocks: Vec<HeaderFooterBlock>,
+}
+
+/// Materialized header/footer content used by the DOC serializer.
+#[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "header stories are serialized once and retained only during build"
+)]
+pub(in crate::writer::core) enum HeaderFooterBlockData {
+    Paragraph(WritableParagraph),
+    Table(WritableTable),
 }
 
 impl HeaderFooterParagraph {
@@ -172,6 +236,7 @@ impl HeaderFooterParagraph {
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             runs: vec![(text.into(), CharacterFormatting::default())],
+            items: None,
             formatting: ParagraphFormatting::default(),
         }
     }
@@ -182,7 +247,21 @@ impl HeaderFooterParagraph {
         runs: Vec<(String, CharacterFormatting)>,
         formatting: ParagraphFormatting,
     ) -> Self {
-        Self { runs, formatting }
+        Self {
+            runs,
+            items: None,
+            formatting,
+        }
+    }
+
+    /// Construct a paragraph from typed text and picture items.
+    #[must_use]
+    pub fn from_items(items: Vec<ParagraphItem>, formatting: ParagraphFormatting) -> Self {
+        Self {
+            runs: Vec::new(),
+            items: Some(items),
+            formatting,
+        }
     }
 
     /// Construct a paragraph containing one inert Word field.
@@ -239,6 +318,10 @@ impl HeaderFooterParagraph {
     #[must_use]
     pub fn formatting(&self) -> &ParagraphFormatting {
         &self.formatting
+    }
+
+    pub(in crate::writer::core) fn items(&self) -> Option<&[ParagraphItem]> {
+        self.items.as_deref()
     }
 }
 

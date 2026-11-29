@@ -333,17 +333,12 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
 
     fn read_sections(&mut self) -> Result<()> {
         let sections = self.document.sections().to_vec();
-        if sections.is_empty() {
-            self.model.sections.push(Section {
-                end: self.model.body.len(),
-                props: SectionProps::default(),
-                headers: Default::default(),
-                footers: Default::default(),
-            });
-            return Ok(());
-        }
-        let ends = self.body_block_ends()?;
-        let count = sections.len();
+        let ends = if sections.is_empty() {
+            Vec::new()
+        } else {
+            self.body_block_ends()?
+        };
+        let count = sections.len().max(1);
         for (index, section) in sections.iter().enumerate() {
             let end = if index + 1 == count {
                 self.model.body.len()
@@ -352,10 +347,32 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                     .take_while(|end| **end <= section.end_cp)
                     .count()
             };
-            let (headers, footers) = self.read_headers_footers(index)?;
+            let header_section = if index + 1 == count {
+                self.document
+                    .header_footer_section_count()
+                    .saturating_sub(1)
+                    .max(index)
+            } else {
+                index
+            };
+            let (headers, footers) = self.read_headers_footers(header_section)?;
             self.model.sections.push(Section {
                 end,
                 props: section_props(section),
+                headers,
+                footers,
+            });
+            self.recorder.converted(Category::Sections, 1);
+        }
+        if sections.is_empty() {
+            let header_section = self
+                .document
+                .header_footer_section_count()
+                .saturating_sub(1);
+            let (headers, footers) = self.read_headers_footers(header_section)?;
+            self.model.sections.push(Section {
+                end: self.model.body.len(),
+                props: SectionProps::default(),
                 headers,
                 footers,
             });
