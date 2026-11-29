@@ -333,7 +333,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             })
             .collect();
         for column in worksheet.column_infos() {
-            sheet.columns.push(ColumnInfo {
+            let info = ColumnInfo {
                 first: column.first_column,
                 last: column.last_column,
                 width: Some(column.width),
@@ -341,7 +341,20 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 outline: column.outline_level,
                 collapsed: column.collapsed,
                 xf: (column.style_id != 0).then(|| column.style_id.min(xf_count - 1)),
-            });
+            };
+            match sheet.columns.last_mut() {
+                Some(last)
+                    if last.last + 1 == info.first
+                        && ColumnInfo {
+                            first: info.first,
+                            last: info.first,
+                            ..*last
+                        } == info =>
+                {
+                    last.last = info.last;
+                },
+                _ => sheet.columns.push(info),
+            }
         }
         for row in worksheet.row_infos() {
             let info = RowInfo {

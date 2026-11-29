@@ -1825,6 +1825,17 @@ impl<'a> Writer<'a> {
                 });
                 continue;
             }
+            if column.last > MAX_COLUMN {
+                self.findings.push(Finding::Shortened {
+                    limit: Limit::Columns,
+                    location: Location::Column {
+                        sheet: index,
+                        column: column.first,
+                    },
+                    value: u64::from(column.last) + 1,
+                    maximum: u64::from(MAX_COLUMN) + 1,
+                });
+            }
             let mut payload = Vec::new();
             payload.extend_from_slice(&u16_of(column.first as usize).to_le_bytes());
             payload.extend_from_slice(&u16_of(column.last.min(MAX_COLUMN) as usize).to_le_bytes());
