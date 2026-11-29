@@ -871,11 +871,8 @@ fn preserves_unknown_presentation_event_values() {
         matches!(action.speed_value(), Some(crate::model::transition::KnownOrUnknown::Unknown(value)) if value.as_ref() == "vendor-speed")
     );
     let mut output = String::new();
-    crate::model::action::write_event_listeners(
-        &mut output,
-        slides[0].shapes[0].event_listeners(),
-    )
-    .unwrap();
+    crate::model::action::write_event_listeners(&mut output, slides[0].shapes[0].event_listeners())
+        .unwrap();
     assert!(output.contains("presentation:action=\"vendor-action\""));
     assert!(output.contains("presentation:speed=\"vendor-speed\""));
 }
