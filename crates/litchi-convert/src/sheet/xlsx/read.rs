@@ -1054,6 +1054,10 @@ fn read_features(
         }
     }
     let setup = &mut sheet.page_setup;
+    setup.fit_to_page = worksheet
+        .sheet_properties()?
+        .and_then(|properties| properties.page_setup_properties().copied())
+        .is_some_and(|properties| properties.fit_to_page());
     if let Some(margins) = worksheet.page_margins()? {
         setup.margins = Some([
             margins.left().inches(),
