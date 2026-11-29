@@ -75,7 +75,7 @@ enum ParagraphIterInner<'a> {
     #[cfg(feature = "doc")]
     Doc {
         owner: &'a Doc,
-        paragraphs: litchi_doc::Paragraphs<'a>,
+        paragraphs: Box<litchi_doc::Paragraphs<'a>>,
     },
     Indexed {
         view: DocumentView<'a>,
@@ -579,7 +579,7 @@ impl<'a> DocumentView<'a> {
             return Ok(ParagraphIter {
                 inner: ParagraphIterInner::Doc {
                     owner: doc,
-                    paragraphs,
+                    paragraphs: Box::new(paragraphs),
                 },
             });
         }
