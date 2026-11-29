@@ -2274,9 +2274,10 @@ impl SourceTopologyPlan {
 
     fn validate_replacement_name(&self, partname: &PackURI) -> Result<()> {
         if partname.as_str() == PACKAGE_URI {
-            return Err(OpcError::InvalidPackUri(
-                "the package root is not a Part URI".to_string(),
-            ));
+            return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::PackageRoot,
+                "/",
+            )));
         }
         let operation_count = self
             .replacements
@@ -2488,9 +2489,10 @@ impl SourceTopologyPlan {
 
     fn validate_addition_name(&self, partname: &PackURI) -> Result<()> {
         if partname.as_str() == PACKAGE_URI {
-            return Err(OpcError::InvalidPackUri(
-                "the package root is not a Part URI".to_string(),
-            ));
+            return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::PackageRoot,
+                "/",
+            )));
         }
         let operation_count = self
             .replacements
@@ -2529,9 +2531,10 @@ impl SourceTopologyPlan {
     /// relationships member together with the physical Part member.
     pub fn try_remove_part(&mut self, partname: PackURI) -> Result<()> {
         if partname.as_str() == PACKAGE_URI {
-            return Err(OpcError::InvalidPackUri(
-                "the package root is not a Part URI".to_string(),
-            ));
+            return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::PackageRoot,
+                "/",
+            )));
         }
         let operation_count = self
             .replacements

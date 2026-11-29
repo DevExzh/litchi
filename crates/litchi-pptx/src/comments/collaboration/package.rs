@@ -43,7 +43,7 @@ pub(crate) fn load_presence_snapshot_with_limits(
     if !graph.authors.iter().any(|author| author.id == author_id) {
         return Ok(None);
     }
-    let uri = PackURI::new(&graph.author_part_name).map_err(invalid)?;
+    let uri = PackURI::new(&graph.author_part_name).map_err(Error::Uri)?;
     let part = package.get_part(&uri)?;
     AuthorPresenceSnapshot::from_part(graph.author_part_name, part.blob_arc(), author_id, limits)
         .map(Some)
@@ -103,7 +103,7 @@ pub(crate) fn load_threading_snapshot_with_limits(
     {
         return Ok(None);
     }
-    let uri = PackURI::new(&slide.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&slide.part_name).map_err(Error::Uri)?;
     let part = package.get_part(&uri)?;
     CommentThreadingSnapshot::from_part(
         slide.part_name.clone(),

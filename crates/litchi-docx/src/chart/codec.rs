@@ -478,9 +478,9 @@ pub(crate) fn validate_companion_xml_with_limits(
 
 fn drawing_error(error: litchi_drawingml::Error, context: &str) -> Error {
     match error {
-        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Xml(_) => {
-            invalid(format!("{context} is invalid"))
-        },
+        litchi_drawingml::Error::Invalid(_)
+        | litchi_drawingml::Error::Geometry(_)
+        | litchi_drawingml::Error::Xml(_) => invalid(format!("{context} is invalid")),
         error => Error::Drawing(error),
     }
 }
@@ -643,8 +643,7 @@ pub(crate) fn relationship_target(
     if relationship.is_external() {
         return Err(invalid("external relationship is rejected"));
     }
-    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref())
-        .map_err(Error::InvalidFormat)
+    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref()).map_err(Error::Uri)
 }
 
 pub(crate) fn validate_leaf_path(uri: &PackURI, prefix: &str, label: &str) -> Result<()> {

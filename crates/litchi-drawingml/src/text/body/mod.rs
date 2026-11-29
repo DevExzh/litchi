@@ -8,13 +8,14 @@
 mod model;
 pub mod raw;
 pub mod reader;
+pub mod rich;
 pub mod writer;
 
 #[cfg(test)]
 mod tests;
 
 pub use model::{
-    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Insets, Paragraph,
-    ParagraphProperties, Picture, Properties, Run, RunKind, RunProperties, Spacing, TabStop,
-    TextFill,
+    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Insets, Panose,
+    Paragraph, ParagraphProperties, Picture, Properties, Run, RunKind, RunProperties, Spacing,
+    TabStop, TextFill,
 };

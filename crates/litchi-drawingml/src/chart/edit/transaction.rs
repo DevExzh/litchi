@@ -253,19 +253,19 @@ impl Edit {
     ///     .with_series(Series::new("East", vec![1.0, 2.0]));
     /// let package = Package::from_xml(spec.to_xml(None)?)?;
     /// let mut edit = package.edit();
-    /// edit.set_series_color(0, Some("C00000"))?;
+    /// edit.set_series_color(0, Some(litchi_drawingml::color::Rgb::new(0xC0, 0, 0).into()))?;
     /// let xml = edit.commit()?.into_package().xml_bytes().to_vec();
     /// assert!(String::from_utf8_lossy(&xml).contains(r#"<a:srgbClr val="C00000"/>"#));
     /// # Ok::<(), litchi_drawingml::Error>(())
     /// ```
     /// # Errors
     ///
-    /// Returns an error for a missing series, an invalid color, a series
-    /// with more than one fill, or malformed XML.
+    /// Returns an error for a missing series, a series with more than one
+    /// fill, or malformed XML.
     pub fn set_series_color(
         &mut self,
         series_index: u32,
-        color: Option<&str>,
+        color: Option<crate::color::Argb>,
     ) -> Result<&mut Self> {
         let candidate = codec::set_series_color(&self.working_xml, series_index, color)?;
         self.apply(candidate)

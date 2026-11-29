@@ -121,11 +121,13 @@ fn series_colors_replace_insert_and_clear_fills() {
     // cleared; the opaque extension of the fixture survives.
     let snapshot = Package::from_xml(CHART).unwrap();
     let mut edit = snapshot.edit();
-    edit.set_series_color(0, Some("c00000")).unwrap();
+    edit.set_series_color(0, Some("c00000".parse().unwrap()))
+        .unwrap();
     let inserted = edit.commit().unwrap().into_package();
     assert!(String::from_utf8_lossy(inserted.xml_bytes()).contains("<x:payload keep=\"1\"/>"));
     let mut edit = inserted.edit();
-    edit.set_series_color(0, Some("8000FF00")).unwrap();
+    edit.set_series_color(0, Some("8000FF00".parse().unwrap()))
+        .unwrap();
     let replaced = edit.commit().unwrap().into_package();
     let text = String::from_utf8_lossy(replaced.xml_bytes()).into_owned();
     assert!(text.contains(r#"<a:srgbClr val="00FF00"><a:alpha val="50196"/></a:srgbClr>"#));
@@ -135,18 +137,30 @@ fn series_colors_replace_insert_and_clear_fills() {
     assert!(
         !String::from_utf8_lossy(edit.commit().unwrap().package().xml_bytes()).contains("srgbClr")
     );
-    assert!(snapshot.edit().set_series_color(0, Some("red")).is_err());
-    assert!(snapshot.edit().set_series_color(9, Some("FF0000")).is_err());
+    assert!("red".parse::<crate::color::Argb>().is_err());
+    assert!(
+        snapshot
+            .edit()
+            .set_series_color(9, Some("FF0000".parse().unwrap()))
+            .is_err()
+    );
 
     // A line series takes the color on its line.
     for kind in [Kind::Line, Kind::Column] {
-        let spec = Spec::new(Variant::new(kind))
-            .with_series(Series::new("S", vec![1.0, 2.0]).with_color("112233"));
+        let spec = Spec::new(Variant::new(kind)).with_series(
+            Series::new("S", vec![1.0, 2.0])
+                .with_color("112233".parse::<crate::color::Argb>().unwrap()),
+        );
         let snapshot = Package::from_xml(spec.to_xml(None).unwrap()).unwrap();
         let mut edit = snapshot.edit();
-        edit.set_series_color(0, Some("445566")).unwrap();
+        edit.set_series_color(0, Some("445566".parse().unwrap()))
+            .unwrap();
         let xml = edit.commit().unwrap().into_package().xml_bytes().to_vec();
-        assert_eq!(color(&xml).as_deref(), Some("445566"), "{kind:?}");
+        assert_eq!(
+            color(&xml).map(|color| color.to_string()).as_deref(),
+            Some("445566"),
+            "{kind:?}"
+        );
         // The edited part reads as the authored chart of the new color.
         let parsed = crate::chart::authoring::read(&xml, &crate::chart::Limits::DEFAULT).unwrap();
         assert!(

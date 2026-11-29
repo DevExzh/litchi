@@ -8,6 +8,7 @@
 //! implementation is layered into semantic models, validation, and codecs.
 
 mod model;
+pub use model::SectionHeaderFooterXml;
 pub use model::{
     Art, ChapterSep, Color, Display, EndnotePos, Endnotes, FootnotePos, Footnotes, GridType,
     LineNumberRestart, NoteNumberRestart, OffsetFrom, PageNumberFormat, PageOrientation,

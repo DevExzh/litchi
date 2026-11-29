@@ -7,11 +7,44 @@ use crate::header_footer::{
     HeaderFooter, HeaderFooterParent, HeaderFooterParentOrdinal, HeaderFooterScope,
 };
 use crate::modify_password::validate_value as validate_modify_password;
-use crate::writer::chart::ChartPlan;
+use crate::writer::chart::{ChartPlan, OlePlan};
 use crate::writer::persist::PersistPtrBuilder;
 use crate::writer::records::{RecordBuilder, record_type};
 
 impl Builder {
+    pub(in crate::writer::core) fn plan_media_objects(
+        &mut self,
+        chart_count: usize,
+        ole_plans: &[OlePlan],
+        sound_ids: &std::collections::HashMap<u32, u32>,
+    ) -> Result<Vec<MediaPlan>, WriteError> {
+        let mut next_id = self.hyperlinks.id_seed();
+        next_id = next_id.saturating_add(u32::try_from(chart_count).unwrap_or(u32::MAX));
+        if let Some(plan) = ole_plans.last() {
+            next_id = plan.ex_obj_id;
+        }
+        let mut plans = Vec::new();
+        for (slide_index, slide) in self.slides.iter_mut().enumerate() {
+            for (object_index, positioned) in slide.media_objects.iter_mut().enumerate() {
+                next_id = next_id.checked_add(1).ok_or_else(|| {
+                    WriteError::InvalidData("external-object ID space exhausted".into())
+                })?;
+                set_media_id(&mut positioned.object, next_id);
+                if let crate::external_media::Object::EmbeddedWav(value) = &mut positioned.object
+                    && let Some(sound_id) = value.sound_id
+                {
+                    value.sound_id = sound_ids.get(&sound_id).copied();
+                }
+                plans.push(MediaPlan {
+                    slide: slide_index,
+                    object: object_index,
+                    ex_obj_id: next_id,
+                });
+            }
+        }
+        Ok(plans)
+    }
+
     #[cfg(feature = "encryption")]
     pub(in crate::writer::core) fn encryption_password(&self) -> Option<&str> {
         self.encryption
@@ -66,6 +99,22 @@ impl Builder {
                     .map_err(WriteError::InvalidData)
             })
             .transpose()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(in crate::writer::core) struct MediaPlan {
+    pub slide: usize,
+    pub object: usize,
+    pub ex_obj_id: u32,
+}
+
+fn set_media_id(object: &mut crate::external_media::Object, id: u32) {
+    match object {
+        crate::external_media::Object::Movie(value) => value.video.media.id = id,
+        crate::external_media::Object::LinkedAudio(value) => value.media.id = id,
+        crate::external_media::Object::CdAudio(value) => value.media.id = id,
+        crate::external_media::Object::EmbeddedWav(value) => value.media.id = id,
     }
 }
 
@@ -148,6 +197,35 @@ impl Builder {
                 plans.push(ChartPlan {
                     slide: slide_index,
                     chart: chart_index,
+                    ex_obj_id: next_id,
+                    persist_id: persist_builder.allocate_id(),
+                });
+            }
+        }
+        Ok(plans)
+    }
+
+    pub(in crate::writer::core) fn plan_ole_objects(
+        &self,
+        persist_builder: &mut PersistPtrBuilder,
+        chart_count: usize,
+    ) -> Result<Vec<OlePlan>, WriteError> {
+        let total: usize = self
+            .slides
+            .iter()
+            .map(|slide| slide.ole_objects.len())
+            .sum();
+        let mut next_id = self.hyperlinks.id_seed();
+        next_id = next_id.saturating_add(u32::try_from(chart_count).unwrap_or(u32::MAX));
+        let mut plans = Vec::with_capacity(total);
+        for (slide_index, slide) in self.slides.iter().enumerate() {
+            for object in 0..slide.ole_objects.len() {
+                next_id = next_id.checked_add(1).ok_or_else(|| {
+                    WriteError::InvalidData("external-object ID space exhausted".into())
+                })?;
+                plans.push(OlePlan {
+                    slide: slide_index,
+                    object,
                     ex_obj_id: next_id,
                     persist_id: persist_builder.allocate_id(),
                 });

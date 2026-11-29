@@ -1088,7 +1088,7 @@ mod tests {
             Error::Invalid(_) => "invalid",
             Error::Limit { .. } => "limit",
             Error::Allocation { .. } => "allocation",
-            Error::Uri(_) => "uri",
+            Error::Uri(_) | Error::UriReference(_) => "uri",
             #[cfg(feature = "vba-inspection")]
             Error::Vba(_) => "vba",
             Error::SpreadsheetXmlMaps(_) => "spreadsheet-xml-maps",

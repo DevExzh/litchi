@@ -19,7 +19,6 @@ use crate::header_footer::Kind;
 use crate::section::Start;
 
 use super::borders;
-use super::validation;
 
 /// Page number format used by page, footnote, and endnote numbering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +97,69 @@ pub struct SectionHeaderFooterReference {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionHeaderFooterPart {
     pub key: String,
-    pub xml: String,
+    pub xml: SectionHeaderFooterXml,
+}
+
+/// Validated XML for one header or footer story.
+///
+/// The wrapper retains the exact source bytes and the story role. Use
+/// [`SectionHeaderFooterXml::header`] or [`SectionHeaderFooterXml::footer`]
+/// for semantic construction. [`SectionHeaderFooterXml::from_wire`] is the
+/// explicit boundary for already-authored XML and validates its root and
+/// structure while retaining producer extensions byte-for-byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionHeaderFooterXml {
+    xml: String,
+    role: crate::header_footer::Role,
+}
+
+impl SectionHeaderFooterXml {
+    /// Validate and retain a header or footer part supplied on the wire.
+    pub fn from_wire(xml: impl Into<String>, role: crate::header_footer::Role) -> Result<Self> {
+        let xml = xml.into();
+        let detected =
+            crate::header_footer::Story::from_xml_bytes(xml.as_bytes().to_vec(), Kind::Primary)?
+                .role();
+        if detected != role {
+            return Err(Error::InvalidFormat(
+                "header/footer XML root does not match its story role".into(),
+            ));
+        }
+        Ok(Self { xml, role })
+    }
+
+    /// Validate and retain a header story.
+    pub fn header(xml: impl Into<String>) -> Result<Self> {
+        Self::from_wire(xml, crate::header_footer::Role::Header)
+    }
+
+    /// Validate and retain a footer story.
+    pub fn footer(xml: impl Into<String>) -> Result<Self> {
+        Self::from_wire(xml, crate::header_footer::Role::Footer)
+    }
+
+    /// Return the retained wire XML.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.xml
+    }
+
+    /// Consume the wrapper and return the retained XML bytes.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.xml.into_bytes()
+    }
+
+    /// Return the story role.
+    #[must_use]
+    pub const fn role(&self) -> crate::header_footer::Role {
+        self.role
+    }
+
+    /// Construct a typed story view over the retained XML.
+    pub fn story(&self, kind: Kind) -> Result<crate::header_footer::Story> {
+        crate::header_footer::Story::from_xml_bytes(self.xml.as_bytes().to_vec(), kind)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -150,13 +211,13 @@ impl SectionHeaderFooterReference {
         }
     }
 
-    pub fn owned(kind: Kind, key: impl Into<String>, xml: impl Into<String>) -> Self {
+    pub fn owned(kind: Kind, key: impl Into<String>, xml: SectionHeaderFooterXml) -> Self {
         Self {
             kind,
             relationship_id: None,
             part: Some(SectionHeaderFooterPart {
                 key: key.into(),
-                xml: xml.into(),
+                xml,
             }),
         }
     }
@@ -1164,7 +1225,7 @@ impl SectionProperties {
         key: impl Into<String>,
         xml: impl Into<String>,
     ) -> Result<()> {
-        self.set_header_footer_part(true, kind, key.into(), xml.into())
+        self.set_header_footer_part(true, kind, key.into(), SectionHeaderFooterXml::header(xml)?)
     }
 
     /// Create or replace a section-owned footer part of the selected kind.
@@ -1178,7 +1239,12 @@ impl SectionProperties {
         key: impl Into<String>,
         xml: impl Into<String>,
     ) -> Result<()> {
-        self.set_header_footer_part(false, kind, key.into(), xml.into())
+        self.set_header_footer_part(
+            false,
+            kind,
+            key.into(),
+            SectionHeaderFooterXml::footer(xml)?,
+        )
     }
 
     /// Remove a header reference and any section-owned replacement of that kind.
@@ -1198,9 +1264,15 @@ impl SectionProperties {
         header: bool,
         kind: Kind,
         key: String,
-        xml: String,
+        xml: SectionHeaderFooterXml,
     ) -> Result<()> {
-        validation::validate_header_footer_xml(&xml, header)?;
+        if (header && xml.role() != crate::header_footer::Role::Header)
+            || (!header && xml.role() != crate::header_footer::Role::Footer)
+        {
+            return Err(Error::InvalidFormat(
+                "section header/footer XML role does not match its reference".into(),
+            ));
+        }
         if key.is_empty() {
             return Err(Error::InvalidFormat(
                 "section header/footer part key is empty".to_string(),

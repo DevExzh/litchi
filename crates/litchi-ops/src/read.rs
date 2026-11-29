@@ -6,8 +6,11 @@ use crate::node::Node;
 use crate::path::IntoPath;
 use crate::query::{IntoQuery, Matches};
 use crate::view::{Mode, Options};
-use crate::{Error, Family, File, Result};
+use crate::{Code, Error, Family, File, Result};
 use litchi_core::FileFormat;
+use litchi_core::{SequentialTextWriter, TextOutputError, TextOutputOptions, TextOutputReport};
+use std::io::Write;
+
 #[cfg(workbook_view)]
 use litchi_core::sheet::{WorkbookTrait, Worksheet};
 
@@ -91,6 +94,23 @@ impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
     }
 }
 
+#[cfg(document_view)]
+fn has_native_document_sink(format: Option<FileFormat>) -> bool {
+    match format {
+        #[cfg(feature = "doc")]
+        Some(FileFormat::Doc) => true,
+        #[cfg(feature = "docx")]
+        Some(FileFormat::Docx) => true,
+        #[cfg(feature = "odt")]
+        Some(FileFormat::Odt | FileFormat::Odm | FileFormat::Oth) => true,
+        #[cfg(feature = "rtf")]
+        Some(FileFormat::Rtf) => true,
+        #[cfg(feature = "pages")]
+        Some(FileFormat::Pages) => true,
+        _ => false,
+    }
+}
+
 #[cfg_attr(
     not(any(
         feature = "doc",
@@ -113,6 +133,82 @@ impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
     )
 )]
 impl File {
+    /// Stream plain text to a caller-owned sink under explicit output limits.
+    ///
+    /// Document paragraphs, presentation slides and worksheet rows are
+    /// visited lazily. The sink receives partial output together with a typed
+    /// error when decoding, limits or the sink itself fail.
+    pub fn text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        if let Self::Signed(signed) = self {
+            return signed.file().text_to(output, options);
+        }
+        if let Self::Locked(locked) = self {
+            let writer = SequentialTextWriter::new(output, options);
+            return Err(writer.document_error(locked.read_error()));
+        }
+        #[cfg(document_view)]
+        if self.family() == Some(Family::Document) {
+            debug_assert!(has_native_document_sink(self.format()));
+            let document = match self.document() {
+                Ok(document) => document,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return document.write_text_to(output, options);
+        }
+        #[cfg(presentation_view)]
+        if self.family() == Some(Family::Presentation) {
+            let presentation = match self.presentation() {
+                Ok(presentation) => presentation,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return presentation.write_text_to(output, options);
+        }
+        #[cfg(workbook_view)]
+        if self.family() == Some(Family::Workbook) {
+            let workbook = match self.workbook() {
+                Ok(workbook) => workbook,
+                Err(error) => {
+                    let writer = SequentialTextWriter::new(output, options);
+                    return Err(writer.document_error(error));
+                },
+            };
+            return workbook.write_text_to(output, options);
+        }
+
+        if self.family() == Some(Family::Other) {
+            #[cfg(odf_objects)]
+            if let Self::Odg(handle)
+            | Self::Odc(handle)
+            | Self::Odi(handle)
+            | Self::Odb(handle)
+            | Self::Odf(handle) = self
+            {
+                return handle.write_text_to(output, options);
+            }
+            let writer = SequentialTextWriter::new(output, options);
+            return Err(writer.document_error(Error::new(
+                Code::UnsupportedCapability,
+                "streaming text is unavailable for this file family",
+            )));
+        }
+
+        let writer = SequentialTextWriter::new(output, options);
+        Err(writer.document_error(Error::new(
+            Code::UnsupportedCapability,
+            "streaming text is unavailable for this file family",
+        )))
+    }
+
     /// Report available unified operations without reading document payloads.
     ///
     /// ```no_run
@@ -488,7 +584,7 @@ impl File {
         self.check_view_options(mode, options)?;
         if self.needs_generic_line_window(mode, options) {
             return Err(Error::new(
-                crate::Code::UnsupportedCapability,
+                Code::UnsupportedCapability,
                 "bounded JSON is unavailable for this renderer",
             )
             .with_suggestion("use `view_with` for a bounded textual view"));
@@ -589,7 +685,7 @@ impl File {
             result?;
             window.finish().map_err(|_| {
                 Error::new(
-                    crate::Code::IoError,
+                    Code::IoError,
                     "the view output sink refused to write",
                 )
             })?;
@@ -756,7 +852,7 @@ fn write_cell_value<W: fmt::Write + ?Sized>(
 #[cfg(workbook_view)]
 fn view_sink_error(format: Option<FileFormat>) -> Error {
     let error = Error::new(
-        crate::Code::IoError,
+        Code::IoError,
         "the view output sink refused to write",
     );
     match format {
@@ -793,7 +889,7 @@ impl File {
         if mode == Mode::Issues {
             if options.columns().is_some() || options.range().is_some() {
                 return Err(Error::new(
-                    crate::Code::InvalidArgument,
+                    Code::InvalidArgument,
                     "worksheet columns and ranges do not apply to the issues view",
                 ));
             }
@@ -802,7 +898,7 @@ impl File {
             return match self.format() {
                 Some(format @ (FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)) => {
                     Err(Error::new(
-                        crate::Code::UnsupportedCapability,
+                        Code::UnsupportedCapability,
                         "the `issues` view needs a structural validator this format does not have",
                     )
                     .with_format(format)
@@ -813,7 +909,7 @@ impl File {
         }
         if matches!(mode, Mode::Outline | Mode::Stats) && !options.is_unbounded() {
             return Err(Error::new(
-                crate::Code::InvalidArgument,
+                Code::InvalidArgument,
                 "the outline and stats views summarize the whole file and take no view options",
             )
             .with_suggestion("bound the text or annotated view instead"));
@@ -821,7 +917,7 @@ impl File {
         if options.columns().is_some() || options.range().is_some() {
             if self.family() != Some(Family::Workbook) {
                 return Err(Error::new(
-                    crate::Code::InvalidArgument,
+                    Code::InvalidArgument,
                     "worksheet columns and ranges apply only to workbook views",
                 ));
             }
@@ -830,7 +926,7 @@ impl File {
                     && !matches!(mode, Mode::Text | Mode::Annotated))
             {
                 let mut error = Error::new(
-                    crate::Code::UnsupportedCapability,
+                    Code::UnsupportedCapability,
                     "worksheet columns and ranges are not supported for iWork views",
                 );
                 if let Some(format) = self.format() {
@@ -849,7 +945,7 @@ impl File {
                 .any(|name| name.eq_ignore_ascii_case(range.sheet()))
             {
                 let error = Error::new(
-                    crate::Code::NotFound,
+                    Code::NotFound,
                     "the view range names a sheet the workbook does not have",
                 );
                 return Err(match self.format() {

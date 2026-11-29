@@ -50,7 +50,9 @@ fn invalid() -> Error {
 
 fn drawing_error(error: litchi_drawingml::Error) -> Error {
     match error {
-        litchi_drawingml::Error::Invalid(_) | litchi_drawingml::Error::Xml(_) => invalid(),
+        litchi_drawingml::Error::Invalid(_)
+        | litchi_drawingml::Error::Geometry(_)
+        | litchi_drawingml::Error::Xml(_) => invalid(),
         error => Error::Document(crate::Error::Drawing(error)),
     }
 }
@@ -285,7 +287,7 @@ impl Edit<Package> {
                     .find(|target| !used.contains(&format!("{base}{target}")))
                     .ok_or_else(invalid)?;
                 let name = format!("{base}{target}");
-                PackURI::new(name.clone()).map_err(crate::Error::Invalid)?;
+                PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
                 let id = self.next_relationship_id()?;
                 addition = Some(GraphChange {
                     relationships: Arc::new([TransferRelationship {
@@ -478,7 +480,7 @@ impl Edit<Package> {
             if kept.contains(name) || parts.iter().any(|part: &TransferPart| &part.name == name) {
                 continue;
             }
-            let uri = PackURI::new(name.clone()).map_err(crate::Error::Invalid)?;
+            let uri = PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
             let part = opc.get_part(&uri).map_err(crate::Error::from)?;
             parts.push(TransferPart {
                 name: name.clone(),
@@ -629,7 +631,7 @@ impl Edit<Package> {
         for (index, blob) in blobs.into_iter().enumerate() {
             let target = format!("diagrams/{}{number}.xml", stems[index]);
             let name = format!("{base}{target}");
-            PackURI::new(name.clone()).map_err(crate::Error::Invalid)?;
+            PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
             parts.push(TransferPart {
                 name,
                 content_type: content_types[index].to_owned(),

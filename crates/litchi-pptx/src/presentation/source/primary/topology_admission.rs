@@ -371,8 +371,7 @@ pub(super) fn parse_edges(
                         "restored slide has unsupported edge",
                     );
                 }
-                let part =
-                    PackURI::from_rel_ref(owner.base_uri(), &target).map_err(Error::Invalid)?;
+                let part = PackURI::from_rel_ref(owner.base_uri(), &target).map_err(Error::Uri)?;
                 edges.push((id, kind, Some(part), target));
             },
             Event::Eof => break,

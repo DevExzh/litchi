@@ -13,7 +13,7 @@
 //! with the source values). Anything else closes the run first and
 //! resolves against the published result.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use litchi_core::FileFormat;
 
@@ -51,8 +51,11 @@ fn family(key: &str) -> &str {
 pub(crate) struct Run {
     base: OdfTree,
     groups: Vec<(u32, Props<'static>)>,
-    /// The (node, property family) pairs the run writes.
-    targets: HashSet<(u32, String)>,
+    /// The (node, property-family id) pairs the run writes.
+    targets: HashSet<(u32, usize)>,
+    /// Interned property-family names. Repeated sets avoid allocating a new
+    /// owned key while still keeping the barrier check exact.
+    families: HashMap<String, usize>,
     first_index: Option<usize>,
     operations: usize,
 }
@@ -99,6 +102,7 @@ impl Run {
             base: base.clone(),
             groups: Vec::new(),
             targets: HashSet::new(),
+            families: HashMap::new(),
             first_index: None,
             operations: 0,
         }
@@ -124,8 +128,9 @@ impl Run {
     ) -> bool {
         !self.groups.is_empty()
             && (props.iter().any(|(key, _)| {
-                self.targets
-                    .contains(&(node, family(key.as_str()).to_owned()))
+                self.families
+                    .get(family(key.as_str()))
+                    .is_some_and(|id| self.targets.contains(&(node, *id)))
             }) || self.operations.saturating_add(props.len()) > limits.max_operations())
     }
 
@@ -134,7 +139,10 @@ impl Run {
         self.first_index.get_or_insert(index);
         self.operations = self.operations.saturating_add(props.len());
         for (key, _) in props.iter() {
-            self.targets.insert((node, family(key.as_str()).to_owned()));
+            let name = family(key.as_str());
+            let next = self.families.len();
+            let id = *self.families.entry(name.to_owned()).or_insert(next);
+            self.targets.insert((node, id));
         }
         self.groups.push((node, props.clone().into_owned()));
     }

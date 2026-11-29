@@ -23,6 +23,7 @@
 
 pub mod actions;
 pub mod animations;
+pub mod authoring;
 pub mod backgrounds;
 pub mod builder;
 pub mod change_tracking;
@@ -79,7 +80,10 @@ pub(crate) mod resources;
 
 pub use actions::{Jump, Kind, Setting, Target, Trigger};
 pub use animations::*;
-pub use backgrounds::{GradientStop, GradientType, PatternType, PictureStyle, SlideBackground};
+pub use backgrounds::{
+    BackgroundColor, BackgroundColorError, GradientStop, GradientType, PatternType, PictureStyle,
+    SlideBackground, UnknownColorToken,
+};
 pub use chart::{Chart, Info as ChartInfo, Series as ChartSeries, Type as ChartType};
 pub use comments::collaboration::{
     AuthorPresenceSnapshot, CommentThreadingSnapshot, ParentComment, PresenceInfo, ThreadingInfo,

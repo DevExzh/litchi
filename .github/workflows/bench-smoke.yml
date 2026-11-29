@@ -1,0 +1,49 @@
+name: Benchmark smoke
+
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/litchi/**"
+      - "crates/litchi-bench/**"
+      - "crates/litchi-ops/**"
+      - ".github/workflows/bench-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-smoke-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  smoke:
+    name: compile and run matched benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Run the matched DOCX smoke benchmark
+        run: >-
+          cargo bench -p litchi-bench --bench matched_docx --
+          --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1
+
+      - name: Run the matched XLSX smoke benchmark
+        run: >-
+          cargo bench -p litchi-bench --bench matched_xlsx --
+          --sample-size 10 --warm-up-time 0.1 --measurement-time 0.1

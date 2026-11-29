@@ -35,14 +35,12 @@ impl Document {
             .get_or_init(|| match &self.0.font_table_source {
                 Ok(Some(source)) => FontTable::parse(source)
                     .map(Some)
-                    .map_err(|error| error.to_string()),
+                    .map_err(|error| crate::package::DeferredError::parse(error.to_string())),
                 Ok(None) => Ok(None),
                 Err(error) => Err(error.clone()),
             }) {
             Ok(table) => Ok(table.as_ref()),
-            Err(error) => Err(PackageError::Corrupted(format!(
-                "invalid font table: {error}"
-            ))),
+            Err(error) => Err(PackageError::Deferred(error.clone())),
         }
     }
 

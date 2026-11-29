@@ -58,6 +58,12 @@ pub(crate) struct Run {
     last_target: Option<(Box<str>, Position)>,
     signed: bool,
     max_snapshot_bytes: usize,
+    /// Text replacements staged before a native non-text edit. Applying them
+    /// in descending paragraph order avoids moving later piece-table offsets
+    /// for every replacement while preserving each operation's authored
+    /// value and item index.
+    deferred_text: Vec<(Position, String, usize)>,
+    defer_text: bool,
 }
 
 impl Doc {
@@ -154,7 +160,21 @@ impl Run {
             last_target: None,
             signed: base.signature() == crate::format::signature::Signature::Signed,
             max_snapshot_bytes: remaining_snapshot,
+            deferred_text: Vec::new(),
+            defer_text: true,
         })
+    }
+
+    fn flush_deferred_text(&mut self) -> Result<()> {
+        if self.deferred_text.is_empty() {
+            return Ok(());
+        }
+        self.deferred_text
+            .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
+        for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
+            self.edit.replace_paragraph(position, &text)?;
+        }
+        Ok(())
     }
 
     /// Resolve another direct path against the immutable base. Paragraph
@@ -257,7 +277,12 @@ impl Run {
                         .with_format(FileFormat::Doc)
                     })?;
                 let changed = prior != text;
-                self.edit.replace_paragraph(plan.position, text)?;
+                if self.defer_text {
+                    self.deferred_text
+                        .push((plan.position, text.clone(), index));
+                } else {
+                    self.edit.replace_paragraph(plan.position, text)?;
+                }
                 changed
             },
             Change::Toggle {
@@ -265,6 +290,8 @@ impl Run {
                 enabled,
                 holds,
             } => {
+                self.flush_deferred_text()?;
+                self.defer_text = false;
                 // The latest staged value of this toggle, else the base's.
                 let holds = self
                     .items
@@ -339,6 +366,8 @@ impl Run {
     }
 
     pub(crate) fn commit(self) -> Result<WriteCommit> {
+        let mut this = self;
+        this.flush_deferred_text()?;
         let Self {
             base,
             edit,
@@ -346,7 +375,7 @@ impl Run {
             signed,
             max_snapshot_bytes,
             ..
-        } = self;
+        } = this;
         base.check_source_for_write()?;
         let operations = items.len();
         let before = base.clone();

@@ -42,6 +42,7 @@ litchi = { version = "0", features = ["docx", "xlsx", "pptx"] }
 - [Getting started](docs/getting-started.md)
 - [Cargo features and requirements](docs/features.md)
 - [Guide](docs/guide/README.md)
+- [Benchmark guide](docs/benchmarks.md)
 - [Command line](docs/cli.md)
 - [Python bindings](docs/python.md)
 - [API reference](https://docs.rs/litchi)

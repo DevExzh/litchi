@@ -192,7 +192,7 @@ pub(crate) fn next_part_uri(package: &OpcPackage) -> Result<PackURI> {
     let mut candidate = 1u32;
     loop {
         let uri = PackURI::new(format!("/xl/externalLinks/externalLink{candidate}.xml"))
-            .map_err(invalid)?;
+            .map_err(crate::Error::Uri)?;
         match package.get_part(&uri) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(uri),

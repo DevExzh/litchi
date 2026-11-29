@@ -96,7 +96,11 @@ pub enum Error {
 
     /// A package URI is invalid for the requested operation.
     #[error("invalid OOXML URI: {0}")]
-    Uri(String),
+    Uri(#[from] litchi_opc::PackUriError),
+
+    /// An external URI reference does not parse.
+    #[error("invalid external URI reference: {0}")]
+    UriReference(#[from] url::ParseError),
 
     /// A bounded inert MS-OVBA project payload failed to decode or validate.
     #[cfg(feature = "vba-inspection")]

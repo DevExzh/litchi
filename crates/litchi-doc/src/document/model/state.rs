@@ -46,6 +46,9 @@ use crate::parts::textbox_breaks::TextBoxBreakTables;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+pub(in crate::document) type DeferredResult<T> =
+    std::result::Result<T, crate::package::DeferredError>;
+
 /// A Word document (.doc).
 ///
 /// This is the main API for reading and manipulating legacy Word document
@@ -104,11 +107,9 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) comments_table: CommentsTable,
     /// Bounded raw source for deferred annotation-bookmark tag parsing, or its
     /// deferred range/allocation diagnostic.
-    pub(in crate::document) annotation_bookmarks_source:
-        std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) annotation_bookmarks_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict annotation-bookmark (`SttbfAtnBkmk`) metadata parse.
-    pub(in crate::document) annotation_bookmarks:
-        OnceLock<std::result::Result<Option<Tags>, String>>,
+    pub(in crate::document) annotation_bookmarks: OnceLock<DeferredResult<Option<Tags>>>,
     /// Deferred strict parsing of the versioned document-property record.
     pub(in crate::document) document_properties: Result<Option<DocumentProperties>>,
     /// Standard bookmark tables
@@ -175,43 +176,38 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) saved_by_table: Result<SavedByTable>,
     /// Bounded raw source for deferred saved-selection parsing, or its
     /// deferred range/allocation diagnostic.
-    pub(in crate::document) saved_selection_source: std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) saved_selection_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict saved-selection (`Selsf`) metadata parse.
-    pub(in crate::document) saved_selection: OnceLock<
-        std::result::Result<Option<crate::parts::saved_selection::SavedSelection>, String>,
-    >,
+    pub(in crate::document) saved_selection:
+        OnceLock<DeferredResult<Option<crate::parts::saved_selection::SavedSelection>>>,
     /// Bounded raw source for deferred paragraph-group parsing, or its
     /// deferred range/allocation diagnostic.
-    pub(in crate::document) paragraph_groups_source: std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) paragraph_groups_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict paragraph-group properties (`PGPArray`), including the
     /// first parse error so malformed optional metadata is not reparsed.
-    pub(in crate::document) paragraph_groups:
-        OnceLock<std::result::Result<Option<PgpArray>, String>>,
+    pub(in crate::document) paragraph_groups: OnceLock<DeferredResult<Option<PgpArray>>>,
     /// Bounded raw source for deferred frame-set/list parsing, or its deferred
     /// range/allocation diagnostic.
-    pub(in crate::document) dofr_records_source: std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) dofr_records_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict frame-set/list records (`RgDofr`), including the first
     /// parse error so malformed optional metadata is not reparsed.
-    pub(in crate::document) dofr_records: OnceLock<std::result::Result<Option<DofrArray>, String>>,
+    pub(in crate::document) dofr_records: OnceLock<DeferredResult<Option<DofrArray>>>,
     /// Bounded raw sources for deferred printer metadata parsing. Each
     /// selected FIB range is retained independently.
-    pub(in crate::document) print_driver_source: std::result::Result<Option<Vec<u8>>, String>,
-    pub(in crate::document) print_environment_portrait_source:
-        std::result::Result<Option<Vec<u8>>, String>,
-    pub(in crate::document) print_environment_landscape_source:
-        std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) print_driver_source: DeferredResult<Option<Vec<u8>>>,
+    pub(in crate::document) print_environment_portrait_source: DeferredResult<Option<Vec<u8>>>,
+    pub(in crate::document) print_environment_landscape_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred inert printer driver and environment metadata, including the
     /// first parse error so malformed optional metadata is not reparsed.
     pub(in crate::document) print_environment:
-        OnceLock<std::result::Result<Option<DocumentPrintEnvironment>, String>>,
+        OnceLock<DeferredResult<Option<DocumentPrintEnvironment>>>,
     /// Bounded raw source for deferred VBA signature parsing, or its deferred
     /// range/allocation diagnostic.
-    pub(in crate::document) vba_signatures_source: std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) vba_signatures_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict Word VBA signature-variable metadata parse, including
     /// the first parse error so malformed optional metadata is not reparsed.
-    pub(in crate::document) vba_signatures: OnceLock<
-        std::result::Result<Option<crate::parts::vba_signature::DocumentVbaSignatures>, String>,
-    >,
+    pub(in crate::document) vba_signatures:
+        OnceLock<DeferredResult<Option<crate::parts::vba_signature::DocumentVbaSignatures>>>,
     /// Deferred strict caption label and `AutoCaption` metadata parse
     pub(in crate::document) caption_tables: Result<CaptionTables>,
     /// Deferred strict repair-bookmark metadata parse
@@ -256,11 +252,11 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) equation_natives: HashMap<u32, Arc<[u8]>>,
     /// Bounded raw source for the deferred font-table (`SttbfFfn`) parse, or
     /// its deferred range/allocation diagnostic.
-    pub(in crate::document) font_table_source: std::result::Result<Option<Vec<u8>>, String>,
+    pub(in crate::document) font_table_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict font-table parse, including the first parse error so
     /// a malformed table is not reparsed.
     pub(in crate::document) font_table:
-        OnceLock<std::result::Result<Option<crate::parts::fonts::FontTable>, String>>,
+        OnceLock<DeferredResult<Option<crate::parts::fonts::FontTable>>>,
     /// Memoized per-story element indexes, a weighted clean-value cache; see
     /// [`Document::story_blocks`].
     pub(in crate::document) story_indexes: super::semantic::stories::StoryIndexCache,

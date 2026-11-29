@@ -1,7 +1,9 @@
 //! PPT OLE2 package and stream assembly.
 
-use super::super::escher::{UserShapeData, append_dg_container_with_charts, create_dgg_container};
-use super::super::master_drawing::build_master_ppdrawing;
+use super::super::escher::{
+    ChildAnchor, GroupShape, UserShapeData, append_dg_container_with_charts_and_groups,
+};
+use super::super::master_drawing::build_master_ppdrawing_with_text;
 use super::super::notes::{NotesContainerBuilder, NotesPage};
 use super::super::persist::{PersistPtrBuilder, UserEditAtom};
 use super::super::records::{
@@ -15,15 +17,48 @@ use super::codec::{
     append_child_to_built_container, build_writer_sound_collection,
     convert_shape_to_escher_with_sound_mapping,
 };
-use super::model::{Builder, WritableSlide, WriteError};
+use super::model::{Builder, WritableGroup, WritableGroupChild, WritableSlide, WriteError};
 #[cfg(feature = "encryption")]
 use crate::encryption::{encrypt_pictures_for_write, encrypt_powerpoint_document_for_write};
 use litchi_cfb::writer::OleWriter;
+use litchi_core::unit::emu_i32_to_ppt_master_i16_round;
 
 pub(in crate::writer::core) struct FontPublicationPlan {
     pub(in crate::writer::core) environment: Vec<u8>,
     pub(in crate::writer::core) powerpoint10_records: Vec<Vec<u8>>,
     pub(in crate::writer::core) save_with_fonts: bool,
+}
+
+fn group_shape(
+    group: &WritableGroup,
+    hyperlinks: &super::super::hyperlink::HyperlinkCollection,
+    sound_ids: &std::collections::HashMap<u32, u32>,
+) -> GroupShape {
+    let anchor = ChildAnchor {
+        left: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.left)),
+        top: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.top)),
+        right: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.right)),
+        bottom: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.bottom)),
+    };
+    let mut result = GroupShape::nested(0, anchor, group.coordinate_space);
+    for child in &group.children {
+        match child {
+            WritableGroupChild::Shape(shape) => {
+                let data = convert_shape_to_escher_with_sound_mapping(shape, hyperlinks, sound_ids);
+                let anchor = ChildAnchor {
+                    left: shape.properties.x,
+                    top: shape.properties.y,
+                    right: shape.properties.x.saturating_add(shape.properties.width),
+                    bottom: shape.properties.y.saturating_add(shape.properties.height),
+                };
+                result.push_shape(0, anchor, data);
+            },
+            WritableGroupChild::Group(nested) => {
+                result.push_group(group_shape(nested, hyperlinks, sound_ids));
+            },
+        }
+    }
+    result
 }
 
 impl Builder {
@@ -331,8 +366,10 @@ impl Builder {
 
         let doc_persist_id = persist_builder.allocate_id();
         persist_builder.set_offset(doc_persist_id, 0);
-        // Allocate persist ID for MainMaster
-        let master_persist_id = persist_builder.allocate_id();
+        let master_count = self.master_count.max(1);
+        let master_persist_ids: Vec<u32> = (0..master_count)
+            .map(|_| persist_builder.allocate_id())
+            .collect();
         let vba_persist_id = self
             .vba_project
             .as_ref()
@@ -363,10 +400,15 @@ impl Builder {
             .collect();
         // Build DggContainer with BStore if pictures are present
         let dgg = if self.blip_store.is_empty() {
-            create_dgg_container(master_shapes, &slide_shape_counts)?
+            super::super::escher::create_dgg_container_with_masters(
+                master_count,
+                master_shapes,
+                &slide_shape_counts,
+            )?
         } else {
             let bstore = self.blip_store.store().map_err(WriteError::Io)?;
-            super::super::escher::create_dgg_container_with_blips(
+            super::super::escher::create_dgg_container_with_masters_and_blips(
+                master_count,
                 master_shapes,
                 &slide_shape_counts,
                 &bstore,
@@ -376,7 +418,11 @@ impl Builder {
         doc_container.write_child(&pp_dgg);
 
         // 2.3.1) SlideListWithText for masters (instance=1)
-        let master_entries = vec![(master_persist_id, 0x8000_0000u32)];
+        let master_entries: Vec<_> = master_persist_ids
+            .iter()
+            .enumerate()
+            .map(|(index, persist_id)| (*persist_id, 0x8000_0000u32.saturating_add(index as u32)))
+            .collect();
         let slwt_master = create_slide_list_with_text_master(&master_entries)?;
         doc_container.write_child(&slwt_master);
 
@@ -432,16 +478,47 @@ impl Builder {
             doc_container.write_child(&slwt_notes);
         }
 
-        // ExObjList for hyperlinks and embedded chart objects (if any)
+        // SoundCollection IDs are resolved before external-media records are
+        // serialized because embedded WAV containers refer to this table.
+        let (sound_collection, sound_id_mapping) =
+            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
+
+        // ExObjList for hyperlinks, charts, OLE objects and media.
         let chart_plans = self.plan_charts(&mut persist_builder)?;
-        let ex_obj_list = super::super::chart::build_ex_obj_list(&self.hyperlinks, &chart_plans)?;
+        let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
+        let media_plans =
+            self.plan_media_objects(chart_plans.len(), &ole_plans, &sound_id_mapping)?;
+        let mut ole_records: Vec<Vec<u8>> = ole_plans
+            .iter()
+            .map(|plan| {
+                plan.embed_container_bytes(&self.slides[plan.slide].ole_objects[plan.object])
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        ole_records.extend(
+            media_plans
+                .iter()
+                .map(|plan| {
+                    self.slides[plan.slide].media_objects[plan.object]
+                        .object
+                        .to_record_bytes()
+                        .map_err(|error| WriteError::InvalidData(error.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        let ex_obj_list = super::super::chart::build_ex_obj_list_with_ole(
+            &self.hyperlinks,
+            &chart_plans,
+            &ole_records,
+            media_plans
+                .last()
+                .map(|plan| plan.ex_obj_id)
+                .or_else(|| ole_plans.last().map(|plan| plan.ex_obj_id)),
+        )?;
         if !ex_obj_list.is_empty() {
             doc_container.write_child(&ex_obj_list);
         }
 
         // SoundCollection for animation, shape, and text-action references.
-        let (sound_collection, sound_id_mapping) =
-            build_writer_sound_collection(&self.slides, &self.sound_resources)?;
         if !sound_collection.is_empty() {
             doc_container.write_child(&sound_collection);
         }
@@ -461,20 +538,44 @@ impl Builder {
         let doc_bytes = doc_container.build()?;
         ppt_stream.extend_from_slice(&doc_bytes);
 
-        // Then write MainMaster and slides as top-level records
-        // MainMaster using dynamically built PPDrawing (includes all placeholders)
-        let master_ppdrawing = build_master_ppdrawing();
-        let mut master_container = create_main_master_container(&master_ppdrawing)?;
-        if let Some(value) = &header_footers.main_master {
-            append_child_to_built_container(&mut master_container, value)?;
+        // Then write MainMaster records and slides as top-level records.
+        for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
+            let master_ppdrawing = build_master_ppdrawing_with_text(
+                self.master_text_boxes
+                    .get(master_index)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+            );
+            let mut master_container = create_main_master_container(&master_ppdrawing)?;
+            if master_index == 0 {
+                if let Some(value) = &header_footers.main_master {
+                    append_child_to_built_container(&mut master_container, value)?;
+                } else if let Some(value) =
+                    self.master_header_footers.first().and_then(Option::as_ref)
+                {
+                    let bytes = value
+                        .to_record_bytes()
+                        .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+                    append_child_to_built_container(&mut master_container, &bytes)?;
+                }
+            } else if let Some(value) = self
+                .master_header_footers
+                .get(master_index)
+                .and_then(Option::as_ref)
+            {
+                let bytes = value
+                    .to_record_bytes()
+                    .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+                append_child_to_built_container(&mut master_container, &bytes)?;
+            }
+            let master_offset = stream_offset(&ppt_stream)?;
+            persist_builder.set_offset(*persist_id, master_offset);
+            ppt_stream.extend_from_slice(&master_container);
         }
-        let master_offset = stream_offset(&ppt_stream)?;
-        persist_builder.set_offset(master_persist_id, master_offset);
-        ppt_stream.extend_from_slice(&master_container);
 
         // Slides
         for (i, slide) in self.slides.iter().enumerate() {
-            let drawing_id = wire_index(i + 2)?; // 1 reserved for master
+            let drawing_id = wire_index(master_count + i + 1)?;
             let slide_identifier = wire_index(256 + i)?;
 
             // Build the Slide container in place: its children are appended
@@ -486,7 +587,8 @@ impl Builder {
                 let mut atom_data = Vec::with_capacity(24);
                 atom_data.extend_from_slice(&(SlideLayoutType::Blank as u32).to_le_bytes());
                 atom_data.extend_from_slice(&[0u8; 8]); // rgPlaceholderTypes
-                atom_data.extend_from_slice(&0x8000_0000u32.to_le_bytes()); // masterIdRef
+                let master_id = 0x8000_0000u32.saturating_add(slide.master_index as u32);
+                atom_data.extend_from_slice(&master_id.to_le_bytes());
                 let notes_id_ref = if notes_persist_ids[i].is_some() {
                     slide_identifier
                 } else {
@@ -510,6 +612,11 @@ impl Builder {
                         )
                     })
                     .collect();
+                let escher_groups: Vec<GroupShape> = slide
+                    .groups
+                    .iter()
+                    .map(|group| group_shape(group, &self.hyperlinks, &sound_id_mapping))
+                    .collect();
                 // Chart frames referencing this slide's embedded chart objects
                 let chart_frames: Vec<super::super::chart::ChartFrame> = chart_plans
                     .iter()
@@ -525,13 +632,37 @@ impl Builder {
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                let mut ole_frames = Vec::new();
+                for plan in ole_plans.iter().filter(|plan| plan.slide == i) {
+                    let object = &slide.ole_objects[plan.object];
+                    ole_frames.push(super::super::chart::ChartFrame::new(
+                        object.x,
+                        object.y,
+                        object.width,
+                        object.height,
+                        plan.ex_obj_id,
+                    )?);
+                }
+                let mut object_frames = chart_frames;
+                object_frames.extend(ole_frames);
+                for plan in media_plans.iter().filter(|plan| plan.slide == i) {
+                    let object = &slide.media_objects[plan.object];
+                    object_frames.push(super::super::chart::ChartFrame::new(
+                        object.x,
+                        object.y,
+                        object.width,
+                        object.height,
+                        plan.ex_obj_id,
+                    )?);
+                }
                 InPlaceRecord::write(ppt_stream, 0x0F, 0, record_type::PP_DRAWING, |ppt_stream| {
-                    append_dg_container_with_charts(
+                    append_dg_container_with_charts_and_groups(
                         ppt_stream,
                         drawing_id,
                         &escher_shapes,
                         &slide.tables,
-                        &chart_frames,
+                        &object_frames,
+                        &escher_groups,
                     )
                 })?;
 
@@ -590,7 +721,7 @@ impl Builder {
                 } else {
                     continue;
                 };
-                let notes_drawing_id = wire_index(self.slides.len() + 2 + i)?;
+                let notes_drawing_id = wire_index(master_count + self.slides.len() + 1 + i)?;
                 let notes_builder = NotesContainerBuilder::new(notes_page, notes_drawing_id);
                 let notes_bytes = notes_builder.build().map_err(std::io::Error::other)?;
                 ppt_stream.extend_from_slice(&notes_bytes);
@@ -605,6 +736,16 @@ impl Builder {
             persist_builder.set_offset(plan.persist_id, offset);
             let storage = super::super::chart::chart_storage_record(
                 &self.slides[plan.slide].charts[plan.chart].workbook,
+            )?;
+            ppt_stream.extend_from_slice(&storage);
+        }
+        for plan in &ole_plans {
+            let offset = u32::try_from(ppt_stream.len()).map_err(|_err| {
+                WriteError::InvalidData("PPT document stream exceeds 4 GiB".to_string())
+            })?;
+            persist_builder.set_offset(plan.persist_id, offset);
+            let storage = super::super::chart::ole_storage_record(
+                &self.slides[plan.slide].ole_objects[plan.object],
             )?;
             ppt_stream.extend_from_slice(&storage);
         }

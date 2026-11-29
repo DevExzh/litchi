@@ -36,6 +36,10 @@
       "litchi-xlsb",
       "litchi-xlsx"
     ],
+    "litchi-bench": [
+      "litchi",
+      "litchi-docx"
+    ],
     "litchi-biff": [],
     "litchi-cfb": [
       "litchi-core"
@@ -59,6 +63,7 @@
       "litchi-ppt",
       "litchi-pptx",
       "litchi-sheet",
+      "litchi-slide",
       "litchi-xls",
       "litchi-xlsb",
       "litchi-xlsx",
@@ -376,6 +381,7 @@
       "litchi-fonts",
       "litchi-ooxml-common",
       "litchi-opc",
+      "litchi-slide",
       "soapberry-zip"
     ],
     "litchi-py": [
@@ -522,6 +528,7 @@
   "migration_hosts": [],
   "migration_debt": [],
   "runtime_neutral": [
+    "litchi-bench",
     "litchi-biff",
     "litchi-cli",
     "litchi-codepage",

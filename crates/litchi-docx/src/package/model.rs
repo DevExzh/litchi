@@ -562,8 +562,7 @@ fn ensure_word_font_settings(
                 }
                 relationship.target_partname()?
             },
-            None => PackURI::new("/word/settings.xml")
-                .map_err(|error| Error::InvalidUri(error.clone()))?,
+            None => PackURI::new("/word/settings.xml").map_err(Error::InvalidUri)?,
         };
         (document_uri, target, relationship.is_some())
     };

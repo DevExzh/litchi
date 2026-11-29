@@ -230,7 +230,7 @@ pub(super) fn create_sheets(
             } else {
                 format!("{base_uri}/worksheets/sheet{next_part}.xml")
             };
-            let candidate = PackURI::new(candidate_path).map_err(invalid)?;
+            let candidate = PackURI::new(candidate_path).map_err(Error::Uri)?;
             next_part = next_part
                 .checked_add(1)
                 .ok_or_else(|| invalid("worksheet part-name space is exhausted"))?;

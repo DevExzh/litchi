@@ -15,10 +15,11 @@ pub use run::Run;
 pub use table::{Cell, Row, Table};
 
 use litchi_core::FileFormat;
+use litchi_core::{
+    SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
+};
+use std::io::Write;
 
-#[cfg(any(feature = "docx", feature = "odt", feature = "pages"))]
-use crate::Error;
-use crate::Result;
 #[cfg(feature = "doc")]
 use crate::format::doc::Doc;
 #[cfg(feature = "docx")]
@@ -27,6 +28,7 @@ use crate::format::docx::{Docx, DocxOwner};
 use crate::format::odt::{Odt, OdtOwner};
 #[cfg(feature = "rtf")]
 use crate::format::rtf::Rtf;
+use crate::{Code, Error, Result};
 
 /// The word-processing view of a [`File`](crate::File): paragraphs, tables
 /// and the ordered elements of DOC, DOCX, RTF, ODT (with OTH and ODM) and
@@ -59,6 +61,137 @@ use crate::format::rtf::Rtf;
 /// ```
 #[derive(Clone, Copy)]
 pub struct DocumentView<'a>(Inner<'a>);
+
+/// A lazy, fallible sequence of document paragraphs.
+///
+/// The paragraph catalog is read when the iterator is created. Each paragraph
+/// is decoded when `next` advances, so callers can stop before later stories
+/// are materialized.
+pub struct ParagraphIter<'a> {
+    inner: ParagraphIterInner<'a>,
+}
+
+enum ParagraphIterInner<'a> {
+    #[cfg(feature = "doc")]
+    Doc {
+        owner: &'a Doc,
+        paragraphs: litchi_doc::Paragraphs<'a>,
+    },
+    Indexed {
+        view: DocumentView<'a>,
+        next: usize,
+        end: usize,
+    },
+}
+
+impl Iterator for ParagraphIter<'_> {
+    type Item = Result<Paragraph>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            #[cfg(feature = "doc")]
+            ParagraphIterInner::Doc { owner, paragraphs } => {
+                if let Err(error) = owner.check_source() {
+                    return Some(Err(error));
+                }
+                match paragraphs.next() {
+                    Some(Ok(paragraph)) => {
+                        if let Err(error) = owner.check_source() {
+                            Some(Err(error))
+                        } else {
+                            Some(Ok(Paragraph::Doc(paragraph)))
+                        }
+                    },
+                    Some(Err(error)) => Some(Err(Error::from(error))),
+                    None => None,
+                }
+            },
+            ParagraphIterInner::Indexed { view, next, end } => {
+                if *next >= *end {
+                    return None;
+                }
+                let index = *next;
+                *next += 1;
+                Some(view.paragraph(index).and_then(|paragraph| {
+                    paragraph.ok_or_else(|| {
+                        Error::new(Code::PathNotFound, "paragraph index is no longer available")
+                    })
+                }))
+            },
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.inner {
+            #[cfg(feature = "doc")]
+            ParagraphIterInner::Doc { .. } => (0, None),
+            ParagraphIterInner::Indexed { next, end, .. } => {
+                let remaining = end.saturating_sub(*next);
+                (remaining, Some(remaining))
+            },
+        }
+    }
+}
+
+/// A lazy, fallible sequence of tables for document formats with indexed
+/// native table access.
+pub struct TableIter<'a> {
+    inner: TableIterInner<'a>,
+    marker: std::marker::PhantomData<&'a ()>,
+}
+
+enum TableIterInner<'a> {
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    Indexed {
+        view: DocumentView<'a>,
+        next: usize,
+        end: usize,
+    },
+    #[allow(dead_code)]
+    Owned { tables: Vec<Table>, next: usize },
+    #[allow(dead_code)]
+    Marker(std::marker::PhantomData<&'a ()>),
+}
+
+impl Iterator for TableIter<'_> {
+    type Item = Result<Table>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            TableIterInner::Indexed { view, next, end } => {
+                if *next >= *end {
+                    return None;
+                }
+                let index = *next;
+                *next += 1;
+                Some(view.table(index).and_then(|table| {
+                    table.ok_or_else(|| {
+                        Error::new(Code::PathNotFound, "table index is no longer available")
+                    })
+                }))
+            },
+            TableIterInner::Owned { tables, next } => {
+                let table = tables.get(*next)?.clone();
+                *next += 1;
+                Some(Ok(table))
+            },
+            TableIterInner::Marker(_) => None,
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = match &self.inner {
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            TableIterInner::Indexed { next, end, .. } => end.saturating_sub(*next),
+            TableIterInner::Owned { tables, next } => tables.len().saturating_sub(*next),
+            TableIterInner::Marker(_) => 0,
+        };
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for TableIter<'_> {}
 
 /// The handle a [`DocumentView`] reads, for the crate's adapters built on
 /// the view.
@@ -186,7 +319,7 @@ fn docx_elements(raw: Vec<litchi_docx::Element>) -> Result<Vec<DocumentElement>>
             litchi_docx::Element::Unknown(block) => {
                 if !docx_unknown_is_section_properties(&block) {
                     return Err(Error::new(
-                        crate::Code::UnsupportedElement,
+                        Code::UnsupportedElement,
                         "the document view cannot represent an active unmodeled DOCX body block",
                     )
                     .with_format(FileFormat::Docx));
@@ -431,6 +564,191 @@ impl<'a> DocumentView<'a> {
                 .get(index)
                 .cloned()
                 .map(Paragraph::Pages)),
+        }
+    }
+
+    /// Lazily read every paragraph in document order.
+    ///
+    /// The returned iterator yields one typed error at the paragraph that
+    /// fails, while preserving already decoded paragraphs for the caller.
+    #[allow(irrefutable_let_patterns)]
+    pub fn paragraphs_iter(&self) -> Result<ParagraphIter<'a>> {
+        #[cfg(feature = "doc")]
+        if let Inner::Doc(doc) = self.0 {
+            let paragraphs = doc.reader()?.paragraphs_iter();
+            return Ok(ParagraphIter {
+                inner: ParagraphIterInner::Doc {
+                    owner: doc,
+                    paragraphs,
+                },
+            });
+        }
+        let end = self.paragraph_count()?;
+        Ok(ParagraphIter {
+            inner: ParagraphIterInner::Indexed {
+                view: *self,
+                next: 0,
+                end,
+            },
+        })
+    }
+
+    /// Stream paragraph text to a caller-owned sink with bounded output.
+    #[allow(unreachable_code)]
+    pub fn write_text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        match self.0 {
+            #[cfg(feature = "docx")]
+            Inner::Docx(docx) => return docx.write_text_to(output, options),
+            #[cfg(feature = "odt")]
+            Inner::Odt(odt) => return odt.write_text_to(output, options),
+            #[cfg(feature = "rtf")]
+            Inner::Rtf(rtf) => return rtf.write_text_to(output, options),
+            #[cfg(feature = "doc")]
+            Inner::Doc(doc) => {
+                // The legacy DOC text API uses carriage returns as paragraph
+                // marks. Keep that historical wire text while decoding one
+                // paragraph at a time through the leaf reader.
+                let mut writer =
+                    SequentialTextWriter::new(output, options.with_paragraph_separator("\r"));
+                let reader = doc.reader().map_err(|error| writer.document_error(error))?;
+                for paragraph in reader.paragraphs_iter() {
+                    let paragraph =
+                        paragraph.map_err(|error| writer.document_error(Error::from(error)))?;
+                    let text = paragraph
+                        .text()
+                        .map_err(|error| writer.document_error(Error::from(error)))?;
+                    writer.write_object(TextObjectKind::Paragraph, text)?;
+                }
+                doc.check_source()
+                    .map_err(|error| writer.document_error(error))?;
+                return Ok(writer.finish());
+            },
+            #[cfg(feature = "pages")]
+            Inner::Pages { package, .. } => {
+                let mut writer = SequentialTextWriter::new(output, options);
+                for section in package.sections() {
+                    writer.write_object(TextObjectKind::Paragraph, &section.plain_text())?;
+                }
+                return Ok(writer.finish());
+            },
+        }
+        #[allow(unreachable_code)]
+        let mut writer = SequentialTextWriter::new(output, options);
+        let paragraphs = self
+            .paragraphs_iter()
+            .map_err(|error| writer.document_error(error))?;
+        for paragraph in paragraphs {
+            let paragraph = paragraph.map_err(|error| writer.document_error(error))?;
+            let text = paragraph
+                .text()
+                .map_err(|error| writer.document_error(error))?;
+            writer.write_object(TextObjectKind::Paragraph, &text)?;
+        }
+        Ok(writer.finish())
+    }
+
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    fn table_count(&self) -> Result<usize> {
+        match self.0 {
+            #[cfg(feature = "docx")]
+            Inner::Docx(docx) => match docx.owner() {
+                DocxOwner::Eager(package) => Ok(package.document()?.table_count()?),
+                owner @ DocxOwner::Source(package) => owner.finish(
+                    package
+                        .document()
+                        .and_then(|document| document.table_count())
+                        .map_err(Error::from),
+                ),
+            },
+            #[cfg(feature = "doc")]
+            Inner::Doc(doc) => {
+                let result = doc.reader()?.table_count();
+                doc.check_source()?;
+                result.map_err(Error::from)
+            },
+            #[cfg(any(feature = "rtf", feature = "odt", feature = "pages"))]
+            _ => Err(Error::new(
+                Code::UnsupportedCapability,
+                "this document format does not expose indexed native table reads",
+            )),
+        }
+    }
+
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    fn table(&self, index: usize) -> Result<Option<Table>> {
+        match self.0 {
+            #[cfg(feature = "docx")]
+            Inner::Docx(docx) => match docx.owner() {
+                DocxOwner::Eager(package) => Ok(package
+                    .document()?
+                    .table(index)?
+                    .map(|table| Table::Docx(Box::new(table)))),
+                owner @ DocxOwner::Source(package) => owner.finish(
+                    package
+                        .document()
+                        .and_then(|document| document.table(index))
+                        .map(|table| table.map(|table| Table::Docx(Box::new(table))))
+                        .map_err(Error::from),
+                ),
+            },
+            #[cfg(feature = "doc")]
+            Inner::Doc(doc) => {
+                let result = doc
+                    .reader()?
+                    .body_table(litchi_core::Position::new(index))
+                    .map(|table| table.map(|table| Table::Doc(Box::new(table))));
+                doc.check_source()?;
+                result.map_err(Error::from)
+            },
+            #[cfg(any(feature = "rtf", feature = "odt", feature = "pages"))]
+            _ => Err(Error::new(
+                Code::UnsupportedCapability,
+                "this document format does not expose indexed native table reads",
+            )),
+        }
+    }
+
+    /// Lazily read tables in document order. Indexed DOC and DOCX readers
+    /// decode one table per item. ODT, RTF and Pages retain one detached table
+    /// catalog because those leaves do not expose an indexed table cursor.
+    pub fn tables_iter(&self) -> Result<TableIter<'a>> {
+        match self.0 {
+            #[cfg(feature = "doc")]
+            Inner::Doc(_) => {
+                let end = self.table_count()?;
+                Ok(TableIter {
+                    inner: TableIterInner::Indexed {
+                        view: *self,
+                        next: 0,
+                        end,
+                    },
+                    marker: std::marker::PhantomData,
+                })
+            },
+            #[cfg(feature = "docx")]
+            Inner::Docx(_) => {
+                let end = self.table_count()?;
+                Ok(TableIter {
+                    inner: TableIterInner::Indexed {
+                        view: *self,
+                        next: 0,
+                        end,
+                    },
+                    marker: std::marker::PhantomData,
+                })
+            },
+            #[cfg(any(feature = "rtf", feature = "odt", feature = "pages"))]
+            _ => Ok(TableIter {
+                inner: TableIterInner::Owned {
+                    tables: self.tables()?,
+                    next: 0,
+                },
+                marker: std::marker::PhantomData,
+            }),
         }
     }
 

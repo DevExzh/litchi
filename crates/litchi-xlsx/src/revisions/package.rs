@@ -153,8 +153,8 @@ fn store_workbook_revisions_inner(
     {
         return Err(invalid("workbook revision relationship id already exists"));
     }
-    let users_uri = PackURI::new(&value.users_part_name).map_err(invalid)?;
-    let headers_uri = PackURI::new(&value.headers_part_name).map_err(invalid)?;
+    let users_uri = PackURI::new(&value.users_part_name).map_err(crate::Error::Uri)?;
+    let headers_uri = PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?;
     let mut names = HashSet::from([users_uri.to_string(), headers_uri.to_string()]);
     if names.len() != 2 {
         return Err(invalid("revision part names must be unique"));
@@ -164,7 +164,7 @@ fn store_workbook_revisions_inner(
     let headers_xml = write_revision_headers(&value.headers, conformance, &limits)?;
     let mut pending = Vec::new();
     for log in &value.logs {
-        let uri = PackURI::new(&log.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&log.part_name).map_err(crate::Error::Uri)?;
         if !names.insert(uri.to_string()) {
             return Err(invalid("duplicate revision part name"));
         }
@@ -175,7 +175,7 @@ fn store_workbook_revisions_inner(
         ));
     }
     for name in &names {
-        let uri = PackURI::new(name).map_err(invalid)?;
+        let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
         package
             .validate_new_part_name(&uri)
             .map_err(|error| invalid(error.to_string()))?;
@@ -256,12 +256,12 @@ pub(crate) fn replace_workbook_revisions(
 fn remove_workbook_revisions_inner(package: &mut OpcPackage, value: &Revisions) -> Result<()> {
     validate_physical_value(value)?;
     let workbook = package.main_document_part()?.partname().clone();
-    let users_uri = PackURI::new(&value.users_part_name).map_err(invalid)?;
-    let headers_uri = PackURI::new(&value.headers_part_name).map_err(invalid)?;
+    let users_uri = PackURI::new(&value.users_part_name).map_err(crate::Error::Uri)?;
+    let headers_uri = PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?;
     let log_uris = value
         .logs
         .iter()
-        .map(|log| PackURI::new(&log.part_name).map_err(invalid))
+        .map(|log| PackURI::new(&log.part_name).map_err(crate::Error::Uri))
         .collect::<Result<Vec<_>>>()?;
 
     let mut names = vec![users_uri, headers_uri];
@@ -275,7 +275,8 @@ fn remove_workbook_revisions_inner(package: &mut OpcPackage, value: &Revisions) 
         }
     }
 
-    let headers = package.get_part(&PackURI::new(&value.headers_part_name).map_err(invalid)?)?;
+    let headers =
+        package.get_part(&PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?)?;
     let header_log_ids = headers
         .rels()
         .iter()
@@ -292,7 +293,7 @@ fn remove_workbook_revisions_inner(package: &mut OpcPackage, value: &Revisions) 
             .rels_mut()
             .remove(&value.headers_relationship_id);
     }
-    let headers_uri = PackURI::new(&value.headers_part_name).map_err(invalid)?;
+    let headers_uri = PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?;
     let headers_part = package.get_part_mut(&headers_uri)?;
     for relationship_id in header_log_ids {
         headers_part.rels_mut().remove(&relationship_id);
@@ -338,7 +339,7 @@ fn update_in_place(
     conformance: RevisionConformance,
 ) -> Result<()> {
     for name in [&current.users_part_name, &current.headers_part_name] {
-        let uri = PackURI::new(name).map_err(invalid)?;
+        let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
         if incoming_references(package, &uri)? != 1 {
             return Err(invalid(format!(
                 "revision part '{uri}' has unexpected incoming relationships"
@@ -384,12 +385,12 @@ fn update_in_place(
     let current_log_ids: HashSet<_> = current_logs.keys().copied().collect();
     for log in &value.logs {
         if !current_log_ids.contains(log.relationship_id.as_str()) {
-            let uri = PackURI::new(&log.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&log.part_name).map_err(crate::Error::Uri)?;
             package
                 .validate_new_part_name(&uri)
                 .map_err(|error| invalid(error.to_string()))?;
-            let headers_part =
-                package.get_part(&PackURI::new(&value.headers_part_name).map_err(invalid)?)?;
+            let headers_part = package
+                .get_part(&PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?)?;
             if headers_part.rels().get(&log.relationship_id).is_some() {
                 return Err(invalid("revision log relationship id already exists"));
             }
@@ -400,7 +401,7 @@ fn update_in_place(
         .iter()
         .filter(|log| !value_logs.contains_key(log.relationship_id.as_str()))
     {
-        let uri = PackURI::new(&old.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&old.part_name).map_err(crate::Error::Uri)?;
         if incoming_references(package, &uri)? != 1 {
             return Err(invalid(format!(
                 "revision log part '{uri}' has unexpected incoming relationships"
@@ -414,8 +415,8 @@ fn update_in_place(
         return validate_graph(package);
     }
     crate::signature_policy::ensure_unsigned(package)?;
-    let users_uri = PackURI::new(&value.users_part_name).map_err(invalid)?;
-    let headers_uri = PackURI::new(&value.headers_part_name).map_err(invalid)?;
+    let users_uri = PackURI::new(&value.users_part_name).map_err(crate::Error::Uri)?;
+    let headers_uri = PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?;
     if let Some(xml) = users_xml {
         package.get_part_mut(&users_uri)?.set_blob(xml);
     }
@@ -445,7 +446,7 @@ fn update_in_place(
     }
     for log in &value.logs {
         if let Some(xml) = log_xml.remove(&log.relationship_id) {
-            let uri = PackURI::new(&log.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&log.part_name).map_err(crate::Error::Uri)?;
             if current_log_ids.contains(log.relationship_id.as_str()) {
                 package.get_part_mut(&uri)?.set_blob(xml);
             } else {
@@ -467,7 +468,7 @@ fn update_in_place(
         .iter()
         .filter(|log| old_removed.contains(log.relationship_id.as_str()))
     {
-        let uri = PackURI::new(&old.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&old.part_name).map_err(crate::Error::Uri)?;
         package.remove_part(&uri);
     }
     if conformance_changed {
@@ -525,7 +526,7 @@ pub(crate) fn restore_snapshot_source(package: &mut OpcPackage, snapshot: &Snaps
         Some(is_revision_relationship),
     )?;
     for part in snapshot.source().parts() {
-        let uri = PackURI::new(part.part_name()).map_err(invalid)?;
+        let uri = PackURI::new(part.part_name()).map_err(crate::Error::Uri)?;
         let target = package.get_part_mut(&uri)?;
         if target.content_type() != part.content_type() {
             return Err(invalid("revision patch content type changed"));
@@ -591,7 +592,7 @@ fn validate_owner_references(package: &OpcPackage, value: &Revisions) -> Result<
     names.push(value.headers_part_name.as_str());
     names.extend(value.logs.iter().map(|log| log.part_name.as_str()));
     for name in names {
-        let uri = PackURI::new(name).map_err(invalid)?;
+        let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
         if incoming_references(package, &uri)? != 1 {
             return Err(invalid(format!(
                 "revision part '{uri}' has unexpected incoming relationships"
@@ -603,14 +604,14 @@ fn validate_owner_references(package: &OpcPackage, value: &Revisions) -> Result<
 
 fn validate_physical_value(value: &Revisions) -> Result<()> {
     validate_package(value)?;
-    let users = PackURI::new(&value.users_part_name).map_err(invalid)?;
-    let headers = PackURI::new(&value.headers_part_name).map_err(invalid)?;
+    let users = PackURI::new(&value.users_part_name).map_err(crate::Error::Uri)?;
+    let headers = PackURI::new(&value.headers_part_name).map_err(crate::Error::Uri)?;
     let mut names = HashSet::from([users.to_string(), headers.to_string()]);
     for (header, log) in value.headers.headers.iter().zip(&value.logs) {
         if header.relationship_id != log.relationship_id {
             return Err(invalid("revision header/log order does not match"));
         }
-        let uri = PackURI::new(&log.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&log.part_name).map_err(crate::Error::Uri)?;
         if !names.insert(uri.to_string()) {
             return Err(invalid("revision part names must be unique"));
         }

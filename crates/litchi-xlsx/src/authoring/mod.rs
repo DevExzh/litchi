@@ -11,4 +11,4 @@ mod opc;
 mod write;
 
 pub use model::*;
-pub use write::{Options, write};
+pub use write::{Options, write, write_to};

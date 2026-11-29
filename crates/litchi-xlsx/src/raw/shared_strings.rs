@@ -12,6 +12,7 @@ use crate::error::{Error, Result, allocation};
 use crate::raw::namespace::is_spreadsheetml_name;
 use crate::raw::strings::{RichTextDefect, RichTextState};
 use litchi_core::xml::escape_xml;
+use litchi_drawingml::color::Argb;
 use litchi_ooxml_common::xml::{decode_xml_reference, unqualified_attribute_value};
 
 const MAX_PREALLOCATED_STRINGS: usize = 4096;
@@ -39,7 +40,7 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
-    pub color: Option<String>,
+    pub color: Option<Argb>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -427,11 +428,10 @@ impl SharedStringParser {
         } else if is_spreadsheetml_name(namespace, element.name(), b"color") {
             mark_property(&mut run.seen_properties, 32, "color property")?;
             if let Some(rgb) = unqualified_attribute_value(element, b"rgb", decoder)? {
-                if !matches!(rgb.len(), 6 | 8) || !rgb.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(invalid(format!("invalid rich-text RGB color '{rgb}'")));
-                }
-                run.value.color = Some(rgb);
+                run.value.color = Some(
+                    Argb::parse(&rgb)
+                        .map_err(|_| invalid(format!("invalid rich-text RGB color '{rgb}'")))?,
+                );
             }
         }
         Ok(())
@@ -655,9 +655,9 @@ impl Table {
                             xml.push_str("<u/>");
                         }
                         if let Some(color) = &run.color {
-                            write!(xml, r#"<color rgb="{}"/>"#, escape_xml(color)).map_err(
-                                |_source| invalid("shared-string XML formatting failed"),
-                            )?;
+                            write!(xml, r#"<color rgb="{}"/>"#, color).map_err(|_source| {
+                                invalid("shared-string XML formatting failed")
+                            })?;
                         }
                         xml.push_str("</rPr>");
                     }
@@ -886,7 +886,10 @@ mod tests {
         assert!(!runs[0].bold);
         assert!(runs[0].italic);
         assert!(runs[0].underline);
-        assert_eq!(runs[0].color.as_deref(), Some("FF112233"));
+        assert_eq!(
+            runs[0].color.map(|value| value.to_string()).as_deref(),
+            Some("FF112233")
+        );
         assert_eq!(runs[1].text, "text>");
     }
 
@@ -959,7 +962,7 @@ mod tests {
             bold: true,
             italic: false,
             underline: false,
-            color: Some("FF112233".into()),
+            color: Some("FF112233".parse().unwrap()),
         }];
         assert_eq!(table.intern_rich(rich.clone()).unwrap(), 1);
         assert_eq!(table.intern_rich(rich).unwrap(), 1);
