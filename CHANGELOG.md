@@ -10,9 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Typed family conversion APIs and the `litchi convert` command for supported
-  OLE and OOXML pairs, with fidelity reports and caller-selected loss/limit
-  policies.
+- Cross-format family conversion through `File::convert_to`, `File::export`,
+  and `litchi convert` for supported OLE and OOXML pairs, with typed fidelity
+  reports and caller-selected loss and limit policies; enable `conversion`.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Reads on every format: `text`, `metadata`, family views, paths, selector
   queries, text/outline/annotated/stats views, `capabilities` and
   `tolerance_report`.
+- Bounded family text sinks through `File::text_to` and lazy paragraph, table,
+  slide and worksheet iterators.
 - Immutable edits: `set`, `add`, `remove`, `move_to` and `swap`;
   transactions with exact inverse patches; atomic and best-effort batches.
 - Atomic saves: `save`, `save_as`, `save_with`, `to_bytes` and `write_to`.
@@ -42,8 +44,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
 - Equation conversion between OMML, MTEF, MathML and LaTeX (`equation`).
-- Conversion between DOC and DOCX, XLS/XLSX/XLSB, and PPT/PPTX, including
-  loss findings and caller-selected reopen limits (`convert`).
+- Runnable benchmark workloads and matched facade/leaf comparisons are
+  documented in `docs/benchmarks.md`.
 - Font embedding, subsetting and discovery (`fonts`, `font-subset`,
   `font-discovery`, `automatic-fonts`).
 - Opening encrypted files (`encryption`) and verifying and creating
@@ -68,6 +70,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   each enum's `parse`), reports `LitchiError.code` as an `ErrorCode`, returns
   result classes instead of dicts for small records, and takes props as
   dicts only.
+- **Breaking:** unified editing uses typed element kinds and scoped property
+  keys; dynamic wire names must pass through `NewNode::wire`, `Key::wire` or
+  `Props::from_wire`.
 - **Breaking:** OOXML and OLE authoring models use checked color, gradient,
   section, font, and format values; callers must use their typed constructors
   and enums instead of raw wire strings or color integers.
