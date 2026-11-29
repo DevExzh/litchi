@@ -316,7 +316,6 @@ pub(crate) mod wire {
     }
 
     fn to_native(value: FiniteF64) -> FiniteF64 {
-        FiniteF64::new(value.get())
-            .expect("Numbers scalar invariant guarantees finite value")
+        FiniteF64::new(value.get()).expect("Numbers scalar invariant guarantees finite value")
     }
 }
