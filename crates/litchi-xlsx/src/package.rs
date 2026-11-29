@@ -769,9 +769,9 @@ fn owned_input(bytes: &[u8], options: &OpenOptions) -> Result<Vec<u8>> {
 
 pub(crate) fn build_minimal_package() -> Result<OpcPackage> {
     let mut package = OpcPackage::new();
-    let workbook_uri = PackURI::new("/xl/workbook.xml").map_err(invalid)?;
-    let worksheet_uri = PackURI::new("/xl/worksheets/sheet1.xml").map_err(invalid)?;
-    let styles_uri = PackURI::new("/xl/styles.xml").map_err(invalid)?;
+    let workbook_uri = PackURI::new("/xl/workbook.xml").map_err(crate::Error::Uri)?;
+    let worksheet_uri = PackURI::new("/xl/worksheets/sheet1.xml").map_err(crate::Error::Uri)?;
+    let styles_uri = PackURI::new("/xl/styles.xml").map_err(crate::Error::Uri)?;
 
     let mut workbook = BlobPart::new(
         workbook_uri,

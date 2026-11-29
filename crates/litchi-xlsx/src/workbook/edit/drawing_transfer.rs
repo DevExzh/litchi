@@ -1051,7 +1051,7 @@ fn allocate_uri(original: &PackURI, reserved: &mut BTreeSet<String>) -> Result<P
             format!("{stem}_copy{index}.{extension}")
         };
         if reserved.insert(candidate.clone()) {
-            return PackURI::new(&candidate).map_err(invalid);
+            return PackURI::new(&candidate).map_err(Error::Uri);
         }
     }
     Err(invalid(format!(

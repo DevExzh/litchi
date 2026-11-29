@@ -42,6 +42,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
 - Equation conversion between OMML, MTEF, MathML and LaTeX (`equation`).
+- Conversion between DOC and DOCX, XLS/XLSX/XLSB, and PPT/PPTX, including
+  loss findings and caller-selected reopen limits (`convert`).
 - Font embedding, subsetting and discovery (`fonts`, `font-subset`,
   `font-discovery`, `automatic-fonts`).
 - Opening encrypted files (`encryption`) and verifying and creating
@@ -66,6 +68,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   each enum's `parse`), reports `LitchiError.code` as an `ErrorCode`, returns
   result classes instead of dicts for small records, and takes props as
   dicts only.
+- **Breaking:** OOXML and OLE authoring models use checked color, gradient,
+  section, font, and format values; callers must use their typed constructors
+  and enums instead of raw wire strings or color integers.
 - Image conversion prefers SVG output and reports diagnostics.
 - Equation conversion moved to `litchi-equation`.
 - Formula web functions no longer make network requests themselves.

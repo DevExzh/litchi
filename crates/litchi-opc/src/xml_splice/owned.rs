@@ -155,18 +155,20 @@ impl OwnedXmlPart {
                 .checked_sub(1)
                 .and_then(|length| length.checked_add(b"/_rels/".len()))
                 .ok_or_else(|| {
-                    OpcError::InvalidPackUri(
-                        "derived relationship member name length overflows".to_owned(),
-                    )
+                    OpcError::InvalidPackUri(crate::PackUriError::new(
+                        crate::PackUriErrorKind::NameLengthOverflow,
+                        "derived relationship member name",
+                    ))
                 })?
         };
         let member_name_len = prefix_len
             .checked_add(owner.filename().len())
             .and_then(|length| length.checked_add(b".rels".len()))
             .ok_or_else(|| {
-                OpcError::InvalidPackUri(
-                    "derived relationship member name length overflows".to_owned(),
-                )
+                OpcError::InvalidPackUri(crate::PackUriError::new(
+                    crate::PackUriErrorKind::NameLengthOverflow,
+                    "derived relationship member name",
+                ))
             })?;
         limits.check(
             crate::SourceLimitKind::ArchiveMemberNameBytes,

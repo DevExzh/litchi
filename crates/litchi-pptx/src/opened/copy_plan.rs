@@ -1258,7 +1258,7 @@ pub(super) fn available_copy_name_avoiding(
             })?;
         write!(&mut value, "{stem}-copy{index}{extension}")
             .map_err(|error| invalid(format!("cannot format slide-copy part name: {error}")))?;
-        let candidate = PackURI::new(value).map_err(Error::Invalid)?;
+        let candidate = PackURI::new(value).map_err(Error::Uri)?;
         if package.validate_new_part_name(&candidate).is_ok() && !reserved.contains(&candidate) {
             return Ok(candidate);
         }

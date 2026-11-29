@@ -427,17 +427,17 @@ fn snapshot_from_index(
     let presentation_part = PartState::from_part(presentation);
     let mut parts = vec![presentation_part.clone()];
     parts.push(PartState::from_part(package.get_part(
-        &PackURI::new(graph.master().part()).map_err(Error::Invalid)?,
+        &PackURI::new(graph.master().part()).map_err(Error::Uri)?,
     )?));
     parts.push(PartState::from_part(package.get_part(
-        &PackURI::new(graph.master().theme().part()).map_err(Error::Invalid)?,
+        &PackURI::new(graph.master().theme().part()).map_err(Error::Uri)?,
     )?));
     for slide in graph.slides() {
         parts.push(PartState::from_part(
-            package.get_part(&PackURI::new(slide.owner()).map_err(Error::Invalid)?)?,
+            package.get_part(&PackURI::new(slide.owner()).map_err(Error::Uri)?)?,
         ));
         parts.push(PartState::from_part(
-            package.get_part(&PackURI::new(slide.part()).map_err(Error::Invalid)?)?,
+            package.get_part(&PackURI::new(slide.part()).map_err(Error::Uri)?)?,
         ));
     }
     Snapshot::from_parts(
@@ -1501,8 +1501,8 @@ pub(crate) fn put_changed_with_limits(
         data: theme_data,
         relationships: theme_relationships,
     } = theme;
-    let theme_uri = PackURI::new(theme_name).map_err(Error::Invalid)?;
-    let master_uri = PackURI::new(master_name).map_err(Error::Invalid)?;
+    let theme_uri = PackURI::new(theme_name).map_err(Error::Uri)?;
+    let master_uri = PackURI::new(master_name).map_err(Error::Uri)?;
 
     let mut theme_part = BlobPart::new(theme_uri.clone(), theme_content_type, theme_data);
     let mut master_part = BlobPart::new(master_uri.clone(), master_content_type, master_data);
@@ -1533,8 +1533,8 @@ pub(crate) fn put_changed_with_limits(
             backlink_relationship_id,
             notes_master_relationship_id,
         } = slide;
-        let notes_uri = PackURI::new(part_name).map_err(Error::Invalid)?;
-        let slide_uri = PackURI::new(&slide_part_name).map_err(Error::Invalid)?;
+        let notes_uri = PackURI::new(part_name).map_err(Error::Uri)?;
+        let slide_uri = PackURI::new(&slide_part_name).map_err(Error::Uri)?;
         let mut notes_part = BlobPart::new(notes_uri.clone(), content_type, data);
         let mut relationships = relationships;
         if relationships.is_empty() {
@@ -1583,7 +1583,7 @@ pub(crate) fn put_changed_with_limits(
         .try_reserve(slide_names.len())
         .map_err(|source| allocation("notes slide-owner staging", source))?;
     for slide_name in slide_names {
-        let uri = PackURI::new(&slide_name).map_err(Error::Invalid)?;
+        let uri = PackURI::new(&slide_name).map_err(Error::Uri)?;
         let mut part = package.get_part(&uri)?.clone_part();
         let ids: Vec<_> = part
             .rels()
@@ -1640,9 +1640,9 @@ pub(crate) fn validate_graph_with_limits(graph: &Graph, limits: Limits) -> Resul
     {
         return Err(invalid("notes master or theme has invalid content type"));
     }
-    let master_uri = PackURI::new(&graph.master.part_name).map_err(Error::Invalid)?;
+    let master_uri = PackURI::new(&graph.master.part_name).map_err(Error::Uri)?;
     validate_leaf_path(&master_uri, "/ppt/notesMasters/", "notes master")?;
-    let theme_uri = PackURI::new(&graph.master.theme.part_name).map_err(Error::Invalid)?;
+    let theme_uri = PackURI::new(&graph.master.theme.part_name).map_err(Error::Uri)?;
     validate_leaf_path(&theme_uri, "/ppt/theme/", "notes-master theme")?;
     validate_resource_xml_with_limits(
         &graph.master.data,
@@ -1681,9 +1681,9 @@ pub(crate) fn validate_graph_with_limits(graph: &Graph, limits: Limits) -> Resul
         if slide.content_type != ct::PML_NOTES_SLIDE {
             return Err(invalid("notes slide has invalid content type"));
         }
-        let source = PackURI::new(&slide.slide_part_name).map_err(Error::Invalid)?;
+        let source = PackURI::new(&slide.slide_part_name).map_err(Error::Uri)?;
         validate_leaf_path(&source, "/ppt/slides/", "slide")?;
-        let uri = PackURI::new(&slide.part_name).map_err(Error::Invalid)?;
+        let uri = PackURI::new(&slide.part_name).map_err(Error::Uri)?;
         validate_leaf_path(&uri, "/ppt/notesSlides/", "notes slide")?;
         if !sources.insert(slide.slide_part_name.as_str())
             || !parts.insert(slide.part_name.as_str())
@@ -1765,8 +1765,7 @@ fn relationship_target(
     if relationship.is_external() {
         return Err(invalid("external relationship is rejected"));
     }
-    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref())
-        .map_err(Error::Invalid)
+    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref()).map_err(Error::Uri)
 }
 
 fn relationship_links(relationships: &litchi_opc::Relationships) -> Vec<Link> {

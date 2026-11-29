@@ -82,6 +82,33 @@ impl Default for Properties {
     }
 }
 
+/// A validated `ST_Panose` value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Panose(String);
+
+impl Panose {
+    /// Construct a validated twenty-digit PANOSE value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the value is not ten bytes encoded as hexadecimal.
+    pub fn new(value: impl Into<String>) -> crate::Result<Self> {
+        let value = value.into();
+        if value.len() != 20 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(crate::Error::Invalid(
+                "invalid DrawingML font panose".to_owned(),
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    /// Return the original hexadecimal lexical value.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A font a run or bullet names (`a:latin`, `a:ea`, `a:cs`, `a:sym`,
 /// `a:buFont`; `a:CT_TextFont`).
 ///
@@ -92,7 +119,7 @@ pub struct Font {
     /// Typeface name or theme font reference (`typeface`).
     pub typeface: String,
     /// PANOSE classification as written (`panose`).
-    pub panose: Option<String>,
+    pub panose: Option<Panose>,
     /// Pitch and family (`pitchFamily`).
     pub pitch_family: Option<i8>,
     /// Character set (`charset`).

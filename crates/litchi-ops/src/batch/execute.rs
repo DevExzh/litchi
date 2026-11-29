@@ -363,6 +363,43 @@ impl File {
                 })?;
                 let item = item.into();
                 let verb = Verb::of(&item);
+                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
+                    let command = match admit(verb, &item) {
+                        Ok(command) => command,
+                        Err(error) => {
+                            let error = error.with_item(index);
+                            if mode == BatchMode::Atomic || fatal(&error) {
+                                return Err(error);
+                            }
+                            results.push(ItemResult::Failed(error));
+                            continue;
+                        },
+                    };
+                    let BatchOp::Add { parent, node } = command else {
+                        unreachable!("add admission returned a different command")
+                    };
+                    let staged = edit.coalesce_add(parent, node);
+                    match staged {
+                        Ok(Some(path)) => {
+                            results.push(ItemResult::Applied(Applied {
+                                path: Some(Box::new(path)),
+                                changed: true,
+                                warnings: Box::default(),
+                                found: 0,
+                            }));
+                            continue;
+                        },
+                        Ok(None) => {},
+                        Err(error) => {
+                            let error = error.with_item(index);
+                            if mode == BatchMode::Atomic || fatal(&error) {
+                                return Err(error);
+                            }
+                            results.push(ItemResult::Failed(error));
+                            continue;
+                        },
+                    }
+                }
                 // An atomic batch first offers a `set` or a `remove` to the
                 // pending native run; an item the run declines falls through
                 // to its own isolated dispatch.

@@ -481,7 +481,7 @@ impl<'a> Edit<'a> {
 }
 
 fn root_uri() -> Result<PackURI> {
-    PackURI::new("/").map_err(|error| Error::Uri(format!("package root URI: {error}")))
+    PackURI::new("/").map_err(Error::Uri)
 }
 
 fn part_names(state: &GraphState) -> Vec<PackURI> {
@@ -790,8 +790,7 @@ fn available_part_name(package: &OpcPackage, version: Version) -> Result<PackURI
         } else {
             format!("/customUI/customUI{suffix}.xml")
         };
-        let candidate = PackURI::new(&path)
-            .map_err(|error| Error::Uri(format!("Ribbon part URI '{path}': {error}")))?;
+        let candidate = PackURI::new(&path).map_err(Error::Uri)?;
         let folded = path.to_ascii_lowercase();
         if !part_name_conflicts(&existing, &folded) {
             package.validate_new_part_name(&candidate)?;

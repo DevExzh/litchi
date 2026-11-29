@@ -79,6 +79,22 @@ pub struct ParagraphExtractor<'a> {
     table_span: Mutex<Option<Arc<TableSpan<'a>>>>,
 }
 
+/// Forward paragraph decoder over one Word story range.
+///
+/// The cursor scans paragraph marks once and decodes each span only when it
+/// is requested. It keeps the decoded text and binary property tables shared,
+/// but never searches from the beginning for a later ordinal.
+pub(crate) struct ParagraphCursor<'a> {
+    extractor: ParagraphExtractor<'a>,
+    byte_offset: usize,
+    current_cp: u32,
+    doc_start_cp: u32,
+    doc_end_cp: u32,
+    paragraph_start: u32,
+    finished: bool,
+    emitted: bool,
+}
+
 /// A block of consecutive PAP runs at one table depth or deeper.
 struct TableSpan<'a> {
     depth: u32,
@@ -181,6 +197,13 @@ impl<'a> ParagraphExtractor<'a> {
             cell_marks: OnceLock::new(),
             table_span: Mutex::new(None),
         }
+    }
+
+    /// Turn this extractor into a forward decoder over its configured story
+    /// range. The extractor is moved into the cursor so each paragraph uses
+    /// the same parsed property tables and text boundary map.
+    pub(crate) fn into_cursor(self) -> ParagraphCursor<'a> {
+        ParagraphCursor::new(self)
     }
 
     /// Build mapping from character positions to text offsets.
@@ -784,6 +807,86 @@ fn keep_table_structure(direct: &ParagraphProperties, styled: &mut ParagraphProp
     styled.is_table_row_end = direct.is_table_row_end;
     styled.inner_table_cell = direct.inner_table_cell;
     styled.inner_table_row_end = direct.inner_table_row_end;
+}
+
+impl<'a> ParagraphCursor<'a> {
+    fn new(extractor: ParagraphExtractor<'a>) -> Self {
+        let (doc_start_cp, doc_end_cp) = extractor.bounds();
+        let cp_count = extractor.text_ranges.len().saturating_sub(1);
+        let first = usize::try_from(doc_start_cp)
+            .unwrap_or(usize::MAX)
+            .min(cp_count);
+        let first_byte = extractor.text_ranges[first];
+        let first_cp =
+            if first > 0 && first < cp_count && extractor.text_ranges[first - 1] == first_byte {
+                first - 1
+            } else {
+                first
+            };
+        Self {
+            extractor,
+            byte_offset: first_byte,
+            current_cp: first_cp as u32,
+            doc_start_cp,
+            doc_end_cp,
+            paragraph_start: doc_start_cp,
+            finished: false,
+            emitted: false,
+        }
+    }
+
+    /// Decode the next paragraph in this story range.
+    pub(crate) fn next(&mut self) -> Result<Option<ExtractedParagraph>> {
+        if self.finished {
+            return Ok(None);
+        }
+        while self.byte_offset < self.extractor.text.len() {
+            let character = self.extractor.text[self.byte_offset..]
+                .chars()
+                .next()
+                .ok_or_else(|| {
+                    crate::package::Error::Corrupted(
+                        "DOC text cursor lost its UTF-8 boundary".into(),
+                    )
+                })?;
+            self.byte_offset += character.len_utf8();
+            let next_cp = self.current_cp.saturating_add(character.len_utf16() as u32);
+            if next_cp <= self.doc_start_cp {
+                self.current_cp = next_cp;
+                continue;
+            }
+            if self.current_cp >= self.doc_end_cp {
+                break;
+            }
+            if matches!(character, '\r' | '\u{7}') && next_cp <= self.doc_end_cp {
+                self.current_cp = next_cp;
+                if self.paragraph_start < next_cp {
+                    let start = self.paragraph_start;
+                    self.paragraph_start = next_cp;
+                    self.emitted = true;
+                    return self.extractor.extract_span(start, next_cp).map(Some);
+                }
+                self.paragraph_start = next_cp;
+                continue;
+            }
+            self.current_cp = next_cp;
+        }
+
+        let paragraph_end = self.current_cp.min(self.doc_end_cp);
+        if self.paragraph_start < paragraph_end {
+            let start = self.paragraph_start;
+            self.paragraph_start = paragraph_end;
+            self.finished = true;
+            self.emitted = true;
+            return self.extractor.extract_span(start, paragraph_end).map(Some);
+        }
+        self.finished = true;
+        if !self.emitted && self.extractor.has_fallback_paragraph() {
+            self.emitted = true;
+            return self.extractor.extract_fallback().map(Some);
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

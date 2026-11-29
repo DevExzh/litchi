@@ -327,7 +327,7 @@ pub(super) fn validate_value(value: &OleObjects, require_targets: bool) -> Resul
 }
 
 pub(super) fn validate_resource(resource: &OleObjectResource, prefix: &str) -> Result<()> {
-    let uri = PackURI::new(&resource.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&resource.part_name).map_err(Error::Uri)?;
     if !uri.as_str().starts_with(prefix) {
         return Err(invalid(format!("resource '{uri}' is outside {prefix}")));
     }

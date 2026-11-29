@@ -11,8 +11,8 @@ use quick_xml::reader::{NsReader, Reader};
 use crate::{Error, LimitKind, Result};
 
 use super::model::{
-    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, Slot, System, Theme, validate_fonts,
-    validate_name, validate_palette, validate_xml_text,
+    Color, Face, FontSet, MAX_SCRIPT_COUNT, Override, Palette, ScriptCode, Slot, Theme,
+    validate_fonts, validate_name, validate_palette, validate_xml_text,
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
@@ -360,7 +360,7 @@ fn push_palette<T: XmlSink>(xml: &mut T, value: &Palette, declare_namespace: boo
         match color {
             Color::Rgb(value) => {
                 xml.push_str("<a:srgbClr val=\"");
-                xml.push_str(value);
+                xml.push_str(&value.to_hex());
                 xml.push_str("\"/>");
             },
             Color::System { kind, last } => {
@@ -368,7 +368,16 @@ fn push_palette<T: XmlSink>(xml: &mut T, value: &Palette, declare_namespace: boo
                 xml.push_str(kind.token());
                 if let Some(last) = last {
                     xml.push_str("\" lastClr=\"");
-                    xml.push_str(last);
+                    xml.push_str(&last.to_hex());
+                }
+                xml.push_str("\"/>");
+            },
+            Color::UnknownSystem { kind, last } => {
+                xml.push_str("<a:sysClr val=\"");
+                xml.push_str(kind.token());
+                if let Some(last) = last {
+                    xml.push_str("\" lastClr=\"");
+                    xml.push_str(&last.to_hex());
                 }
                 xml.push_str("\"/>");
             },
@@ -407,7 +416,7 @@ fn push_face<T: XmlSink>(xml: &mut T, name: &str, face: &Face) {
     xml.push_str("\"/>");
     for script in &face.scripts {
         xml.push_str("<a:font script=\"");
-        escape(xml, &script.code);
+        escape(xml, script.code.as_str());
         xml.push_str("\" typeface=\"");
         escape(xml, &script.typeface);
         xml.push_str("\"/>");
@@ -570,13 +579,20 @@ fn preflight_palette_with_depth(
         match color {
             Color::Rgb(value) => {
                 budget.element(depth + 2, 1)?;
-                budget.attribute(value)?;
+                budget.attribute(&value.to_hex())?;
             },
             Color::System { kind, last } => {
                 budget.element(depth + 2, usize::from(last.is_some()) + 1)?;
                 budget.attribute(kind.token())?;
                 if let Some(last) = last {
-                    budget.attribute(last)?;
+                    budget.attribute(&last.to_hex())?;
+                }
+            },
+            Color::UnknownSystem { kind, last } => {
+                budget.element(depth + 2, usize::from(last.is_some()) + 1)?;
+                budget.attribute(kind.token())?;
+                if let Some(last) = last {
+                    budget.attribute(&last.to_hex())?;
                 }
             },
         }
@@ -615,7 +631,7 @@ fn preflight_face(face: &Face, depth: usize, budget: &mut OutputBudget) -> Resul
     budget.attribute(&face.complex_script)?;
     for script in &face.scripts {
         budget.element(depth + 1, 2)?;
-        budget.attribute(&script.code)?;
+        budget.attribute(script.code.as_str())?;
         budget.attribute(&script.typeface)?;
     }
     Ok(())
@@ -1028,10 +1044,12 @@ fn open(
                     .ok_or_else(|| invalid("srgbClr lacks val"))?,
             )?,
             b"sysClr" => {
-                let kind = attr(element, b"val", decoder, limits)?
-                    .and_then(|value| System::from_token(&value))
-                    .ok_or_else(|| invalid("sysClr has an unknown system color"))?;
-                Color::system(kind, attr(element, b"lastClr", decoder, limits)?.as_deref())?
+                let value = attr(element, b"val", decoder, limits)?
+                    .ok_or_else(|| invalid("sysClr lacks val"))?;
+                Color::system_token(
+                    &value,
+                    attr(element, b"lastClr", decoder, limits)?.as_deref(),
+                )?
             },
             _ => return Ok(()),
         };
@@ -1080,7 +1098,9 @@ fn open(
                         attr(element, b"typeface", decoder, limits)?.unwrap_or_default();
                 },
                 b"font" => face.scripts.push(super::model::Script {
-                    code: attr(element, b"script", decoder, limits)?.unwrap_or_default(),
+                    code: ScriptCode::new(
+                        attr(element, b"script", decoder, limits)?.unwrap_or_default(),
+                    )?,
                     typeface: attr(element, b"typeface", decoder, limits)?
                         .ok_or_else(|| invalid("script face lacks typeface"))?,
                 }),
@@ -1465,14 +1485,13 @@ fn replacement_semantic_open(
                 validate_replacement_hex(&value)?;
             },
             b"sysClr" => {
-                let kind = attr(element, b"val", decoder, limits)?
-                    .and_then(|value| System::from_token(&value))
-                    .ok_or_else(|| invalid("replacement sysClr has an unknown val"))?;
+                let value = attr(element, b"val", decoder, limits)?
+                    .ok_or_else(|| invalid("replacement sysClr lacks val"))?;
                 let last = attr(element, b"lastClr", decoder, limits)?;
-                if let Some(last) = last {
-                    validate_replacement_hex(&last)?;
+                if let Some(ref last) = last {
+                    validate_replacement_hex(last)?;
                 }
-                let _ = kind;
+                let _ = Color::system_token(&value, last.as_deref())?;
             },
             _ => return Ok(()),
         }
@@ -1507,12 +1526,7 @@ fn replacement_semantic_open(
                 }
                 let code = attr(element, b"script", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks script"))?;
-                if code.is_empty()
-                    || code.chars().count() > 16
-                    || !code.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                {
-                    return Err(invalid("replacement script code is invalid"));
-                }
+                ScriptCode::new(code).map_err(|_| invalid("replacement script code is invalid"))?;
                 let typeface = attr(element, b"typeface", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks typeface"))?;
                 validate_name("replacement script typeface", &typeface)?;
@@ -3162,7 +3176,16 @@ mod tests {
                 "<a:sysClr val=\"futureColor\" lastClr=\"000000\"/>",
                 1,
             );
-        assert!(read(invalid.as_bytes()).is_err());
+        let parsed = read(invalid.as_bytes()).unwrap();
+        let Color::UnknownSystem { kind, last } = parsed.colors.color(Slot::Light1).unwrap() else {
+            panic!("unknown system colors must stay typed and opaque");
+        };
+        assert_eq!(kind.token(), "futureColor");
+        assert_eq!(last.map(|value| value.to_hex()).as_deref(), Some("000000"));
+        assert_eq!(
+            encode_part("Office", &parsed.colors, &fonts).unwrap(),
+            invalid.into_bytes()
+        );
     }
 
     #[test]
@@ -3436,7 +3459,7 @@ mod tests {
             Face::new("Aptos\r")
                 .east_asian("Noto\n")
                 .complex_script("Arabic\t"),
-            Face::new("Aptos").script("Latn", "Noto Sans"),
+            Face::new("Aptos").script("Latn", "Noto Sans").unwrap(),
         );
         let xml = encode_part("Theme\n", &colors, &fonts).unwrap();
         assert!(
@@ -3479,7 +3502,7 @@ mod tests {
                 &palette(),
                 &FontSet::new(
                     "Office",
-                    Face::new("Aptos").script("Latn", "Noto\u{1}"),
+                    Face::new("Aptos").script("Latn", "Noto\u{1}").unwrap(),
                     Face::new("Aptos")
                 )
             )

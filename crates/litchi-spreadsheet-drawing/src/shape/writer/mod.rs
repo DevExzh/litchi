@@ -196,7 +196,7 @@ impl ShapeSpec {
             return Err("shape text bytes limit exceeded".to_string());
         }
         if let Geometry::Custom(geometry) = &self.geometry {
-            validate_custom_geometry(geometry)?;
+            validate_custom_geometry(geometry).map_err(|error| error.to_string())?;
         }
         validate_anchor(&self.anchor)
     }
@@ -298,7 +298,7 @@ impl ConnectionShapeSpec {
             return Err("connection shape reference is too long".to_string());
         }
         if let Geometry::Custom(geometry) = &self.geometry {
-            validate_custom_geometry(geometry)?;
+            validate_custom_geometry(geometry).map_err(|error| error.to_string())?;
         }
         validate_anchor(&self.anchor)
     }

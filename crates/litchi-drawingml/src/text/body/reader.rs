@@ -58,7 +58,7 @@ use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use super::{
-    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Paragraph,
+    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Panose, Paragraph,
     Properties, Run, RunKind, RunProperties, Spacing, TabStop, TextFill,
 };
 use crate::color;
@@ -1687,12 +1687,8 @@ fn non_negative(value: TextPoint, _raw: &str, description: &str) -> Result<TextP
 }
 
 /// Check an `ST_Panose` value: ten bytes as twenty hexadecimal digits.
-fn parse_panose(value: &str) -> Result<String> {
-    if value.len() == 20 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        Ok(value.to_owned())
-    } else {
-        Err(invalid("invalid DrawingML font panose"))
-    }
+fn parse_panose(value: &str) -> Result<Panose> {
+    Panose::new(value).map_err(|_| invalid("invalid DrawingML font panose"))
 }
 
 fn is_drawingml(namespace: &ResolveResult<'_>) -> bool {

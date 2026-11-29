@@ -3,37 +3,64 @@ use crate::format::ImageFormat;
 
 #[test]
 fn test_solid_background() {
-    let bg = SlideBackground::solid("FF0000");
+    let bg = SlideBackground::solid(BackgroundColor::parse("FF0000").unwrap());
     assert!(matches!(bg, SlideBackground::Solid { .. }));
 }
 
 #[test]
 fn test_gradient_background() {
     let stops = vec![
-        GradientStop {
-            position: 0.0,
-            color: "FF0000".to_string(),
-        },
-        GradientStop {
-            position: 1.0,
-            color: "0000FF".to_string(),
-        },
+        GradientStop::new(0.0, BackgroundColor::parse("FF0000").unwrap()).unwrap(),
+        GradientStop::new(1.0, BackgroundColor::parse("0000FF").unwrap()).unwrap(),
     ];
-    let bg = SlideBackground::linear_gradient(90.0, stops);
+    let bg = SlideBackground::linear_gradient(90.0, stops).unwrap();
     assert!(matches!(bg, SlideBackground::Gradient { .. }));
 }
 
 #[test]
 fn test_solid_background_xml() {
-    let bg = SlideBackground::solid("FF0000");
+    let bg = SlideBackground::solid(BackgroundColor::parse("FF0000").unwrap());
     let xml = bg.to_xml(None).unwrap();
     assert!(xml.contains("FF0000"));
     assert!(xml.contains("<a:solidFill>"));
 
     assert_eq!(
         SlideBackground::from_xml(xml.as_bytes()).unwrap(),
-        Some(SlideBackground::solid("FF0000"))
+        Some(SlideBackground::solid(
+            BackgroundColor::parse("FF0000").unwrap()
+        ))
     );
+}
+
+#[test]
+fn background_colors_preserve_scheme_alpha_and_unknown_wire_tokens() {
+    let scheme = SlideBackground::solid(BackgroundColor::scheme("accent1").unwrap());
+    let scheme_xml = scheme.to_xml(None).unwrap();
+    assert!(scheme_xml.contains("<a:schemeClr val=\"accent1\"/>"));
+    assert_eq!(
+        SlideBackground::from_xml(scheme_xml.as_bytes()).unwrap(),
+        Some(scheme)
+    );
+
+    let alpha = SlideBackground::solid(BackgroundColor::Rgb("804472C4".parse().unwrap()));
+    let alpha_xml = alpha.to_xml(None).unwrap();
+    assert!(alpha_xml.contains("<a:srgbClr val=\"4472C4\"><a:alpha val=\"50196\"/></a:srgbClr>"));
+    assert!(!alpha_xml.contains("804472C4"));
+    assert_eq!(
+        SlideBackground::from_xml(alpha_xml.as_bytes()).unwrap(),
+        Some(alpha)
+    );
+
+    let unknown_xml = b"<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"futureColor\"/></a:solidFill></p:bgPr></p:bg>";
+    let unknown = SlideBackground::from_xml(unknown_xml).unwrap().unwrap();
+    assert!(
+        unknown
+            .to_xml(None)
+            .unwrap()
+            .contains("srgbClr val=\"futureColor\"")
+    );
+    assert!(BackgroundColor::srgb(&"x".repeat(257)).is_err());
+    assert!(BackgroundColor::scheme(&"x".repeat(257)).is_err());
 }
 
 #[test]
@@ -41,20 +68,12 @@ fn gradient_xml_round_trips_fixed_positions_and_angle() {
     let background = SlideBackground::linear_gradient(
         90.0,
         vec![
-            GradientStop {
-                position: 0.0,
-                color: "112233".to_string(),
-            },
-            GradientStop {
-                position: 0.375,
-                color: "AABBCC".to_string(),
-            },
-            GradientStop {
-                position: 1.0,
-                color: "FFEEDD".to_string(),
-            },
+            GradientStop::new(0.0, BackgroundColor::parse("112233").unwrap()).unwrap(),
+            GradientStop::new(0.375, BackgroundColor::parse("AABBCC").unwrap()).unwrap(),
+            GradientStop::new(1.0, BackgroundColor::parse("FFEEDD").unwrap()).unwrap(),
         ],
-    );
+    )
+    .unwrap();
     let xml = background.to_xml(None).unwrap();
 
     assert_eq!(
@@ -68,16 +87,11 @@ fn gradient_xml_round_trips_inclusive_position_and_angle_bounds() {
     let background = SlideBackground::linear_gradient(
         360.0,
         vec![
-            GradientStop {
-                position: 0.0,
-                color: "000000".to_string(),
-            },
-            GradientStop {
-                position: 1.0,
-                color: "FFFFFF".to_string(),
-            },
+            GradientStop::new(0.0, BackgroundColor::parse("000000").unwrap()).unwrap(),
+            GradientStop::new(1.0, BackgroundColor::parse("FFFFFF").unwrap()).unwrap(),
         ],
-    );
+    )
+    .unwrap();
 
     let xml = background.to_xml(None).unwrap();
     assert!(xml.contains("pos=\"0\""));
@@ -149,8 +163,11 @@ fn pattern_xml_tokens_and_colors_round_trip() {
     ];
 
     for (pattern, token) in patterns {
-        let background =
-            SlideBackground::pattern(pattern, "112233".to_string(), "AABBCC".to_string());
+        let background = SlideBackground::pattern(
+            pattern,
+            BackgroundColor::parse("112233").unwrap(),
+            BackgroundColor::parse("AABBCC").unwrap(),
+        );
         let xml = background.to_xml(None).unwrap();
         assert!(xml.contains(&format!("prst=\"{token}\"")));
         assert!(xml.contains("val=\"112233\""));
@@ -216,7 +233,9 @@ fn gradient(stop: &str, descriptor: &str) -> Option<SlideBackground> {
 }
 
 fn solid(color: &str) -> Option<SlideBackground> {
-    Some(SlideBackground::solid(color))
+    Some(SlideBackground::solid(
+        BackgroundColor::parse(color).unwrap(),
+    ))
 }
 
 fn pattern(prst: &str) -> Option<SlideBackground> {
@@ -228,8 +247,8 @@ fn pattern(prst: &str) -> Option<SlideBackground> {
 fn patterned(pattern_type: PatternType) -> Option<SlideBackground> {
     Some(SlideBackground::Pattern {
         pattern_type,
-        fg_color: "111111".to_string(),
-        bg_color: "222222".to_string(),
+        fg_color: BackgroundColor::parse("111111").unwrap(),
+        bg_color: BackgroundColor::parse("222222").unwrap(),
     })
 }
 
@@ -241,10 +260,9 @@ fn graded(
     Some(SlideBackground::Gradient {
         gradient_type,
         angle,
-        stops: vec![GradientStop {
-            position,
-            color: "112233".to_string(),
-        }],
+        stops: vec![
+            GradientStop::new(position, BackgroundColor::parse("112233").unwrap()).unwrap(),
+        ],
     })
 }
 

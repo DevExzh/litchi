@@ -4,6 +4,7 @@
 //! Based on Microsoft's "[MS-DOC]" specification Section 2.9.245 and
 //! Apache POI's SectionTable implementation.
 
+use super::core::WriteError;
 use crate::section::borders;
 use crate::section::borders::Borders;
 use crate::section::columns::{Layout, WireView};
@@ -46,7 +47,7 @@ pub(crate) fn generate_sepx_with_properties(
     right_to_left: bool,
     text_flow: crate::TextFlow,
     page_borders: Option<&Borders>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, WriteError> {
     let mut grpprl: Vec<u8> = Vec::with_capacity(8);
     if first_page_header {
         // sprmSFTitlePage (u16 opcode) + 1-byte operand (1)
@@ -59,13 +60,17 @@ pub(crate) fn generate_sepx_with_properties(
         grpprl.push(grpf_ihdt);
     }
     if let Some(columns) = columns {
-        columns.validate().map_err(|error| error.to_string())?;
+        columns
+            .validate()
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
         let count_minus_one = columns
             .count()
             .checked_sub(1)
             .and_then(|count| u16::try_from(count).ok())
             .ok_or_else(|| {
-                "validated section column count does not fit the SEPX field".to_string()
+                WriteError::InvalidData(
+                    "validated section column count does not fit the SEPX field".to_string(),
+                )
             })?;
         push_word(
             &mut grpprl,
@@ -131,7 +136,8 @@ pub(crate) fn generate_sepx_with_properties(
         push_bool(&mut grpprl, crate::sprm_operations::SPRM_S_F_BIDI, true);
     }
     if let Some(page_borders) = page_borders {
-        borders::encode_sepx(&mut grpprl, page_borders).map_err(|error| error.to_string())?;
+        borders::encode_sepx(&mut grpprl, page_borders)
+            .map_err(|error| WriteError::InvalidData(error.to_string()))?;
     }
     if text_flow != crate::TextFlow::HorizontalNonAsian {
         let value = match text_flow {
@@ -174,9 +180,12 @@ fn push_indexed_twips(
     opcode: u16,
     index: usize,
     value: u16,
-) -> Result<(), String> {
-    let index = u8::try_from(index)
-        .map_err(|_| "validated section column index does not fit the SEPX field".to_string())?;
+) -> Result<(), WriteError> {
+    let index = u8::try_from(index).map_err(|_| {
+        WriteError::InvalidData(
+            "validated section column index does not fit the SEPX field".to_string(),
+        )
+    })?;
     output.extend_from_slice(&opcode.to_le_bytes());
     output.push(index);
     output.extend_from_slice(&value.to_le_bytes());

@@ -55,15 +55,15 @@ use crate::raw::{Encoder, kind};
 family!("drawing");
 snapshot_options!("drawing");
 
+pub use litchi_drawingml::line::PresetDash;
+pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
-    Align, COLUMN_EMU, Change, DASHES, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
+    Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
     MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
     canonical,
 };
 
-/// A `0xRRGGBB` color.
-pub type Rgb = u32;
 /// A shape fill.
 pub type Fill = objects::Fill<Rgb>;
 /// A shape outline.
@@ -74,6 +74,51 @@ pub type Font = objects::Font<Rgb>;
 pub type Element = objects::Element<Rgb>;
 /// A preset shape to add.
 pub type ShapeSpec = objects::ShapeSpec<Rgb>;
+
+/// A checked `0xRRGGBB` drawing color with explicit SpreadsheetML wire
+/// conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Rgb(litchi_drawingml::color::Rgb);
+
+impl Rgb {
+    /// Construct a color from red, green, and blue channels.
+    #[must_use]
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self(litchi_drawingml::color::Rgb::new(red, green, blue))
+    }
+
+    /// Parse six hexadecimal digits.
+    pub fn parse(value: &str) -> Result<Self> {
+        litchi_drawingml::color::Rgb::parse(value)
+            .map(Self)
+            .map_err(|_error| PackageError::InvalidFormat("invalid DrawingML RGB color"))
+    }
+
+    /// Return red, green, and blue channels.
+    #[must_use]
+    pub const fn channels(self) -> [u8; 3] {
+        self.0.channels()
+    }
+
+    /// Return the six uppercase wire digits.
+    #[must_use]
+    pub fn hex(self) -> String {
+        let [red, green, blue] = self.channels();
+        format!("{red:02X}{green:02X}{blue:02X}")
+    }
+}
+
+impl objects::Color for Rgb {
+    const BLACK: Self = Self::new(0, 0, 0);
+
+    fn from_hex(value: &str) -> Option<Self> {
+        Self::parse(value).ok()
+    }
+
+    fn hex(self) -> String {
+        self.hex()
+    }
+}
 
 /// The elements of a worksheet part's drawing in an eager package.
 pub(crate) fn eager_elements(package: &OpcPackage, worksheet: &PackURI) -> Result<Vec<Element>> {
@@ -434,7 +479,7 @@ impl Edit {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, ElementKind, Fill, Font, Marker, PictureSpec, Placement, ShapeSpec};
+    use super::{Change, ElementKind, Fill, Font, Marker, PictureSpec, Placement, Rgb, ShapeSpec};
     use crate::Package;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\x0f\0\0\x01\x01\0\x05\x18\xd8\xa8\x00\0\0\0IEND\xaeB`\x82";
@@ -453,10 +498,10 @@ mod tests {
         let mut shape = ShapeSpec::new(placement(), "Shape 1");
         shape.geometry = "ellipse".into();
         shape.text = Some("one\ntwo & three".into());
-        shape.fill = Some(Fill::Solid(0x4472C4));
+        shape.fill = Some(Fill::Solid(Rgb::parse("4472C4").unwrap()));
         shape.font = Font {
             bold: Some(true),
-            color: Some(0xFFFFFF),
+            color: Some(Rgb::parse("FFFFFF").unwrap()),
             size: Some(14.0),
             ..Font::default()
         };
@@ -492,7 +537,7 @@ mod tests {
         assert!(shape.flip_h);
         assert_eq!(shape.font.bold, Some(true));
         assert_eq!(shape.font.size, Some(14.0));
-        assert_eq!(shape.font.color, Some(0xFFFFFF));
+        assert_eq!(shape.font.color, Some(Rgb::parse("FFFFFF").unwrap()));
         assert_eq!(shape.placement, Some(placement()));
         let picture = &elements[1];
         assert_eq!(picture.kind, ElementKind::Picture);

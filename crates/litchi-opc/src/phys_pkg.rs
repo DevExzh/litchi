@@ -1117,14 +1117,18 @@ impl GeneratedPartNamePlanBuilder {
 
         for (prefix, _) in patterns {
             if prefix.as_bytes().last() == Some(&b'%') {
-                return Err(OpcError::InvalidPackUri(
-                    "generated OPC indexed prefixes cannot end with '%'".to_owned(),
-                ));
+                return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+                    crate::PackUriErrorKind::GeneratedPrefixEndsWithPercent,
+                    "",
+                )));
             }
         }
 
         let last = first.checked_add(count - 1).ok_or_else(|| {
-            OpcError::InvalidPackUri("generated OPC name index range overflows u64".to_owned())
+            OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::GeneratedIndexOverflow,
+                "",
+            ))
         })?;
         for (prefix, suffix) in patterns {
             validate_generated_index_endpoint(prefix, suffix, first)?;
@@ -1140,8 +1144,9 @@ impl GeneratedPartNamePlanBuilder {
             })?;
         for &(prefix, suffix) in patterns {
             let member_prefix = prefix.strip_prefix('/').ok_or_else(|| {
-                OpcError::InvalidPackUri(format!(
-                    "generated OPC name prefix must begin with slash, got '{prefix}'"
+                OpcError::InvalidPackUri(crate::PackUriError::new(
+                    crate::PackUriErrorKind::GeneratedPrefixMissingSlash,
+                    prefix,
                 ))
             })?;
             translated.push((member_prefix, suffix));
@@ -1225,9 +1230,10 @@ fn validate_generated_literal(name: &str) -> Result<PackURI> {
     let owned = try_owned_string(name, "OPC generated part name")?;
     let partname = PackURI::new(owned).map_err(OpcError::InvalidPackUri)?;
     if partname.as_str() == "/" {
-        return Err(OpcError::InvalidPackUri(
-            "an OPC Part cannot use the package root URI".to_owned(),
-        ));
+        return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+            crate::PackUriErrorKind::PackageRoot,
+            "/",
+        )));
     }
     Ok(partname)
 }
@@ -1240,8 +1246,9 @@ fn validate_generated_index_endpoint(prefix: &str, suffix: &str, index: u64) -> 
 
 fn compose_generated_name(prefix: &str, index: u64, suffix: &str) -> Result<String> {
     if !prefix.starts_with('/') {
-        return Err(OpcError::InvalidPackUri(format!(
-            "generated OPC name prefix must begin with slash, got '{prefix}'"
+        return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+            crate::PackUriErrorKind::GeneratedPrefixMissingSlash,
+            prefix,
         )));
     }
     let digits = index.to_string();
@@ -1250,7 +1257,10 @@ fn compose_generated_name(prefix: &str, index: u64, suffix: &str) -> Result<Stri
         .checked_add(digits.len())
         .and_then(|length| length.checked_add(suffix.len()))
         .ok_or_else(|| {
-            OpcError::InvalidPackUri("generated OPC name length overflows usize".to_owned())
+            OpcError::InvalidPackUri(crate::PackUriError::new(
+                crate::PackUriErrorKind::NameLengthOverflow,
+                "generated name",
+            ))
         })?;
     let mut candidate = String::new();
     candidate
@@ -1853,18 +1863,20 @@ fn validate_part_name(
     prepared: &PreparedPartName,
 ) -> Result<()> {
     if candidate.as_str() == "/" {
-        return Err(OpcError::InvalidPackUri(
-            "an OPC Part cannot use the package root URI".to_string(),
-        ));
+        return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+            crate::PackUriErrorKind::PackageRoot,
+            "/",
+        )));
     }
     part_names.validate(candidate, prepared)
 }
 
 fn validate_generated_route_name(candidate: &PackURI) -> Result<()> {
     if candidate.as_str() == "/" {
-        return Err(OpcError::InvalidPackUri(
-            "an OPC Part cannot use the package root URI".to_owned(),
-        ));
+        return Err(OpcError::InvalidPackUri(crate::PackUriError::new(
+            crate::PackUriErrorKind::PackageRoot,
+            "/",
+        )));
     }
     Ok(())
 }

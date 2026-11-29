@@ -29,7 +29,7 @@ fn write_error(message: impl Into<String>) -> Error {
 }
 
 fn uri(name: &str) -> Result<PackURI> {
-    PackURI::new(name).map_err(write_error)
+    PackURI::new(name).map_err(Error::Uri)
 }
 
 /// One part being assembled, with its relationships.

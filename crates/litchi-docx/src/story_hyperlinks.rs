@@ -2409,7 +2409,7 @@ fn owned_uri(value: &PackURI, resource: &'static str) -> Result<String> {
 }
 
 fn clone_uri(value: &PackURI) -> Result<PackURI> {
-    PackURI::new(value.as_str()).map_err(|error| Error::InvalidUri(error.to_string()))
+    PackURI::new(value.as_str()).map_err(Error::InvalidUri)
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {

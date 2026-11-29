@@ -316,6 +316,58 @@ pub enum EncryptionKind {
     },
 }
 
+/// The category of a deferred optional-table failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeferredErrorKind {
+    /// The FIB-selected source range could not be retained.
+    Source,
+    /// The retained source failed its owning table parser.
+    Parse,
+}
+
+/// An owned failure retained by a deferred optional-table cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeferredError {
+    kind: DeferredErrorKind,
+    message: String,
+}
+
+impl DeferredError {
+    /// Capture a source-range or allocation failure.
+    pub fn source(message: impl Into<String>) -> Self {
+        Self {
+            kind: DeferredErrorKind::Source,
+            message: message.into(),
+        }
+    }
+
+    /// Capture an owning-table parse failure.
+    pub fn parse(message: impl Into<String>) -> Self {
+        Self {
+            kind: DeferredErrorKind::Parse,
+            message: message.into(),
+        }
+    }
+
+    /// Return the retained error category.
+    #[must_use]
+    pub const fn kind(&self) -> DeferredErrorKind {
+        self.kind
+    }
+
+    /// Return the retained source/parser message.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for DeferredError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.kind, self.message)
+    }
+}
+
 /// Error types for DOC file parsing.
 #[non_exhaustive]
 pub enum Error {
@@ -376,6 +428,8 @@ pub enum Error {
     UnsupportedEncryption(EncryptionKind),
     /// The clear encryption header is malformed.
     MalformedEncryptionHeader(String),
+    /// A deferred optional metadata table failed once and keeps that result.
+    Deferred(DeferredError),
     /// An equation could not be converted or rendered.
     #[cfg(feature = "equation")]
     Equation(litchi_equation::Error),
@@ -463,6 +517,10 @@ impl std::fmt::Debug for Error {
                 .debug_tuple("Error::MalformedEncryptionHeader")
                 .field(value)
                 .finish(),
+            Self::Deferred(value) => formatter
+                .debug_tuple("Error::Deferred")
+                .field(value)
+                .finish(),
             Self::UnsupportedVersion { nfib, name } => formatter
                 .debug_struct("Error::UnsupportedVersion")
                 .field("nfib", nfib)
@@ -540,6 +598,7 @@ impl std::fmt::Display for Error {
             Error::MalformedEncryptionHeader(s) => {
                 write!(f, "malformed DOC encryption header: {s}")
             },
+            Error::Deferred(error) => write!(f, "deferred DOC metadata error: {error}"),
             Error::UnsupportedVersion { nfib, name } => write!(
                 f,
                 "{name} documents (nFib {nfib:#06x}) predate the Word 97 binary format and are not supported"
@@ -572,6 +631,7 @@ impl std::error::Error for Error {
             | Self::InvalidPassword
             | Self::UnsupportedEncryption(_)
             | Self::MalformedEncryptionHeader(_)
+            | Self::Deferred(_)
             | Self::UnsupportedVersion { .. } => None,
         }
     }
@@ -888,6 +948,9 @@ impl From<Error> for litchi_core::Error {
                 litchi_core::Error::InvalidFormat(format!("unsupported DOC encryption: {kind:?}"))
             },
             Error::MalformedEncryptionHeader(s) => litchi_core::Error::CorruptedFile(s),
+            Error::Deferred(error) => {
+                litchi_core::Error::CorruptedFile(format!("deferred DOC metadata error: {error}"))
+            },
             Error::UnsupportedVersion { nfib, name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} documents (nFib {nfib:#06x}) are not supported"
             )),

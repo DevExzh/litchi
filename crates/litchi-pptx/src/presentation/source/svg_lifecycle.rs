@@ -316,9 +316,7 @@ impl<'a> SourceBackedSvgAttachmentEdit<'a> {
         }
         super::validate_svg_media_uri(&part_uri)?;
         if requested_part_uri.is_some() {
-            let relationship_uri = part_uri
-                .rels_uri()
-                .map_err(|error| Error::Uri(error.to_string()))?;
+            let relationship_uri = part_uri.rels_uri().map_err(Error::Uri)?;
             if self.source.physical_member_names.iter().any(|existing| {
                 existing.eq_ignore_ascii_case(part_uri.membername())
                     || existing.eq_ignore_ascii_case(relationship_uri.membername())
@@ -902,11 +900,9 @@ fn allocate_svg_identity(
         } else {
             format!("{index}")
         };
-        let candidate = PackURI::new(format!("/ppt/media/{stem}{suffix}.svg"))
-            .map_err(|error| Error::Uri(error.to_string()))?;
-        let relationship_uri = candidate
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let candidate =
+            PackURI::new(format!("/ppt/media/{stem}{suffix}.svg")).map_err(Error::Uri)?;
+        let relationship_uri = candidate.rels_uri().map_err(Error::Uri)?;
         let relationship_member = relationship_uri.membername();
         if !physical
             .iter()

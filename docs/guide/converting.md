@@ -24,11 +24,11 @@ fn main() {}
 `File::convert_to` returns converted bytes and a fidelity report. `File::export`
 publishes the same report atomically to a destination whose extension selects
 the target format. `File::convert_to_with` and `File::export_with` accept
-`litchi_convert::Options`, including `OnLoss::Fail` and caller-selected input,
+`litchi::ConversionOptions`, including `ConversionOnLoss::Fail` and caller-selected input,
 output, reopen and equation limits.
 
 The default policy records constructs the target cannot preserve exactly.
-Use `OnLoss::Fail` when a conversion must stop at the first degradation.
+Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
 

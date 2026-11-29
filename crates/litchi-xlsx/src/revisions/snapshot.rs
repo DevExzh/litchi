@@ -8,7 +8,7 @@ use super::model::{
     RevisionConformance, RevisionHeaders, RevisionLogPart, RevisionUsers, Revisions,
 };
 use super::package::load_workbook_revisions;
-use crate::error::{Result, invalid};
+use crate::error::Result;
 
 /// An immutable semantic and physical snapshot of workbook revision metadata.
 ///
@@ -127,7 +127,7 @@ impl SourceState {
             names.push(revisions.headers_part_name.as_str());
             names.extend(revisions.logs.iter().map(|log| log.part_name.as_str()));
             for name in names {
-                let uri = PackURI::new(name).map_err(invalid)?;
+                let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
                 let part = package.get_part(&uri)?;
                 parts.push(SourcePart::from_part(part));
             }

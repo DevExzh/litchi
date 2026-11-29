@@ -686,8 +686,7 @@ fn store_project_graph_in_place(
         }
     }
 
-    let project_name =
-        PackURI::new(host.project_part()).map_err(|error| Error::Uri(error.clone()))?;
+    let project_name = PackURI::new(host.project_part()).map_err(Error::Uri)?;
     let mut project = BlobPart::new(
         project_name,
         ct::OFC_VBA_PROJECT.to_string(),
@@ -695,8 +694,7 @@ fn store_project_graph_in_place(
     );
     if let Some(xml) = word_supplemental_xml {
         project.relate_to(WORD_SUPPLEMENTAL_TARGET, rt::WORD_VBA_DATA);
-        let supplemental_name =
-            PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(|error| Error::Uri(error.clone()))?;
+        let supplemental_name = PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(Error::Uri)?;
         package.try_add_part(Box::new(BlobPart::new(
             supplemental_name,
             ct::WML_VBA_DATA.to_string(),
@@ -1464,10 +1462,7 @@ fn authored_current_archive_metadata_bytes(package: &OpcPackage) -> Result<u64> 
             .checked_add(member_name_metadata(metadata.partname().membername())?)
             .ok_or(Error::Internal("VBA archive metadata overflows"))?;
         if !metadata.rels().is_empty() {
-            let relationship_name = metadata
-                .partname()
-                .rels_uri()
-                .map_err(|error| Error::Uri(error.clone()))?;
+            let relationship_name = metadata.partname().rels_uri().map_err(Error::Uri)?;
             total = total
                 .checked_add(member_name_metadata(relationship_name.membername())?)
                 .ok_or(Error::Internal("VBA archive metadata overflows"))?;
@@ -1504,10 +1499,7 @@ fn validate_recipient_metadata_limits(
             u64::try_from(metadata.partname().membername().len()).unwrap_or(u64::MAX),
             limits.max_archive_member_name_bytes(),
         )?;
-        let relationship_name = metadata
-            .partname()
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.clone()))?;
+        let relationship_name = metadata.partname().rels_uri().map_err(Error::Uri)?;
         check_vba_limit(
             LimitKind::ArchiveMemberNameBytes,
             u64::try_from(relationship_name.membername().len()).unwrap_or(u64::MAX),
@@ -1688,7 +1680,7 @@ fn relationship_totals(package: &OpcPackage, limits: SourceLimits) -> Result<Rel
         relationships: 0,
         members: 0,
     };
-    let root = PackURI::new("/").map_err(|error| Error::Uri(error.clone()))?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     add_relationship_totals(&mut totals, package, &root, package.rels(), limits)?;
     for metadata in package.iter_parts() {
         add_relationship_totals(
@@ -1953,10 +1945,7 @@ fn validate_archive_structural_limits(
             u64::try_from(part.name.membername().len()).unwrap_or(u64::MAX),
             limits.max_archive_member_name_bytes(),
         )?;
-        let relationship_name = part
-            .name
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.clone()))?;
+        let relationship_name = part.name.rels_uri().map_err(Error::Uri)?;
         check_vba_limit(
             LimitKind::ArchiveMemberNameBytes,
             u64::try_from(relationship_name.membername().len()).unwrap_or(u64::MAX),
@@ -2004,10 +1993,7 @@ fn source_or_generated_relationship_metadata(
     if !part.relationships_source.member_present() {
         return Ok(0);
     }
-    let relationship_name = part
-        .name
-        .rels_uri()
-        .map_err(|error| Error::Uri(error.clone()))?;
+    let relationship_name = part.name.rels_uri().map_err(Error::Uri)?;
     let generated = member_name_metadata(relationship_name.membername())?;
     if package.source_relationship_member_retained(&part.name, part.part.rels())? {
         Ok(metrics
@@ -2094,10 +2080,7 @@ fn authored_archive_metadata_bytes(
             .checked_add(member_name_metadata(metadata.partname().membername())?)
             .ok_or(Error::Internal("VBA archive metadata overflows"))?;
         if !metadata.rels().is_empty() {
-            let relationship_name = metadata
-                .partname()
-                .rels_uri()
-                .map_err(|error| Error::Uri(error.clone()))?;
+            let relationship_name = metadata.partname().rels_uri().map_err(Error::Uri)?;
             total = total
                 .checked_add(member_name_metadata(relationship_name.membername())?)
                 .ok_or(Error::Internal("VBA archive metadata overflows"))?;
@@ -2126,10 +2109,7 @@ fn selected_graph_metadata_authored(graph: &GraphSnapshot) -> Result<u64> {
             .checked_add(member_name_metadata(part.name.membername())?)
             .ok_or(Error::Internal("VBA archive metadata overflows"))?;
         if part.relationships_source.member_present() {
-            let relationship_name = part
-                .name
-                .rels_uri()
-                .map_err(|error| Error::Uri(error.clone()))?;
+            let relationship_name = part.name.rels_uri().map_err(Error::Uri)?;
             total = total
                 .checked_add(member_name_metadata(relationship_name.membername())?)
                 .ok_or(Error::Internal("VBA archive metadata overflows"))?;
@@ -2146,10 +2126,9 @@ fn content_types_after_graph_store(
     macro_content_type: &str,
     limits: SourceLimits,
 ) -> Result<OwnedContentTypes> {
-    let project_name =
-        PackURI::new(host.project_part()).map_err(|error| Error::Uri(error.clone()))?;
+    let project_name = PackURI::new(host.project_part()).map_err(Error::Uri)?;
     let supplemental_name = if host == Host::Word {
-        Some(PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(|error| Error::Uri(error.clone()))?)
+        Some(PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(Error::Uri)?)
     } else {
         None
     };
@@ -2676,15 +2655,13 @@ fn ensure_replacement_targets_available(
     host: Host,
     existing: Option<&ExistingGraph>,
 ) -> Result<()> {
-    let canonical_project =
-        PackURI::new(host.project_part()).map_err(|error| Error::Uri(error.clone()))?;
+    let canonical_project = PackURI::new(host.project_part()).map_err(Error::Uri)?;
     if existing.is_none_or(|graph| graph.project_part != canonical_project) {
         package.validate_new_part_name(&canonical_project)?;
         ensure_no_inbound_reference(package, &canonical_project)?;
     }
     if host == Host::Word {
-        let canonical_supplemental =
-            PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(|error| Error::Uri(error.clone()))?;
+        let canonical_supplemental = PackURI::new(WORD_SUPPLEMENTAL_PART).map_err(Error::Uri)?;
         if existing
             .and_then(|graph| graph.supplemental.as_ref())
             .map(|(part, _)| part)

@@ -41,6 +41,16 @@ fn typed_dxf_round_trips_representative_property_families() {
 }
 
 #[test]
+fn gradient_stops_keep_typed_unit_interval_bounds() {
+    assert!(XfGradientStop::try_new(-0.01, color()).is_err());
+    assert!(XfGradientStop::try_new(1.01, color()).is_err());
+    assert!(XfGradientStop::try_new(f64::NAN, color()).is_err());
+    assert!(XfGradientStop::try_new(f64::INFINITY, color()).is_err());
+    assert!(XfGradient::linear(f64::NAN).is_err());
+    assert!(XfGradient::rectangular(0.0, 1.0, -0.1, 0.5).is_err());
+}
+
+#[test]
 fn xfprop_color_uses_low_flag_bit_and_high_seven_type_bits() {
     // Apache POI producer forms: bit 7 is clear, while fValidRGBA in bit 0 is set.
     let rgb = [0x05, 0xFF, 0x00, 0x00, 0xFF, 0xC7, 0xCE, 0xFF];

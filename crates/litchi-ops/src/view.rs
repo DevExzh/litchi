@@ -27,9 +27,9 @@ pub mod sheet;
 mod workbook;
 
 #[cfg(document_view)]
-pub use document::DocumentView;
+pub use document::{DocumentView, ParagraphIter, TableIter};
 #[cfg(presentation_view)]
-pub use presentation::PresentationView;
+pub use presentation::{PresentationView, SlideIter};
 #[cfg(workbook_view)]
 pub use workbook::WorkbookView;
 

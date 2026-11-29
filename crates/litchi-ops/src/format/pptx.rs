@@ -37,6 +37,7 @@
 //! `tolerance_report`).
 
 use std::fmt;
+use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use litchi_core::Metadata;
@@ -401,6 +402,54 @@ pub(crate) enum Editable {
 }
 
 impl Pptx {
+    /// Stream the leaf's canonical slide text without materializing the
+    /// complete presentation string. The leaf owns the source-backed and
+    /// eager traversal differences, including its historical separators.
+    pub(crate) fn write_text_to<W: Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: litchi_core::TextOutputOptions<'_>,
+    ) -> std::result::Result<litchi_core::TextOutputReport, litchi_core::TextOutputError<Error>>
+    {
+        // The leaf's canonical `text()` projection is defined by each slide
+        // reader. Read one slide at a time and pass that exact value to the
+        // bounded sink, retaining the historical single-newline slide join.
+        let options = options
+            .with_slide_separator("\n\n")
+            .with_empty_objects(false);
+        let mut writer = litchi_core::SequentialTextWriter::new(output, options);
+        match &self.0.owner {
+            PptxOwner::Source(presentation) => {
+                for slide in presentation.slides() {
+                    let text = slide
+                        .text()
+                        .map_err(|source| writer.document_error(Error::from(source)))?;
+                    writer.write_object::<Error>(litchi_core::TextObjectKind::Slide, &text)?;
+                }
+            },
+            PptxOwner::Eager(package) => {
+                let count = self
+                    .eager_catalog(package)
+                    .map_err(|source| writer.document_error(source))?
+                    .len();
+                for position in 0..count {
+                    let slide = eager_slide(self, package, position)
+                        .map_err(|source| writer.document_error(source))?
+                        .ok_or_else(|| {
+                            writer.document_error(Error::from(pptx::Error::Invalid(
+                                "validated eager slide catalog lost its selected part".into(),
+                            )))
+                        })?;
+                    let text = slide
+                        .text()
+                        .map_err(|source| writer.document_error(Error::from(source)))?;
+                    writer.write_object::<Error>(litchi_core::TextObjectKind::Slide, &text)?;
+                }
+            },
+        }
+        Ok(writer.finish())
+    }
+
     pub(crate) fn origin(&self) -> Option<Arc<std::path::Path>> {
         self.0.origin()
     }
@@ -495,7 +544,7 @@ impl Pptx {
         .with_origin(self.origin())
     }
 
-    pub(crate) fn write_to(&self, writer: impl std::io::Write) -> Result<()> {
+    pub(crate) fn write_to(&self, writer: impl Write) -> Result<()> {
         self.finish(|| {
             if self.signature() == Signature::RemovalAuthorized {
                 return Ok(self.promote_unsigned()?.write_to(writer)?);

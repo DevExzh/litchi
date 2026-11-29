@@ -48,6 +48,7 @@ use crate::chart::limits::{
     decoded_attribute_value_bytes, decoded_text_value_bytes, lossy_utf8_value_bytes,
 };
 use crate::chart::types::{DataLabelPosition, LegendPosition};
+use crate::color::{Argb, Rgb};
 use crate::{Error, Result};
 
 /// The `ChartEx` namespace (`cx:`).
@@ -156,18 +157,11 @@ impl fmt::Display for Escaped<'_> {
 pub const MAX_XML_BYTES: usize = 16 * 1024 * 1024;
 
 /// An `a:solidFill` of `RRGGBB` or `AARRGGBB`.
-fn solid_fill(color: &str) -> String {
-    let color = color.to_ascii_uppercase();
-    if color.len() == 8 {
-        let alpha = u32::from_str_radix(&color[..2], 16).unwrap_or(255);
-        format!(
-            r#"<a:solidFill><a:srgbClr val="{}"><a:alpha val="{}"/></a:srgbClr></a:solidFill>"#,
-            &color[2..],
-            alpha * 100_000 / 255
-        )
-    } else {
-        format!(r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#)
-    }
+fn solid_fill(color: &Argb) -> String {
+    format!(
+        "<a:solidFill>{}</a:solidFill>",
+        super::authoring::srgb(color)
+    )
 }
 
 /// The `cx:series/@layoutId` of a family.
@@ -218,7 +212,7 @@ fn waterfall_class(totals: &[usize], point: usize, value: f64) -> usize {
 }
 
 /// The fill of each point of a single-series chart, by point.
-fn point_colors(spec: &Spec, series: &Series) -> Vec<Option<String>> {
+fn point_colors(spec: &Spec, series: &Series) -> Vec<Option<Argb>> {
     let appearance = spec.appearance();
     let per_point = spec.series().len() == 1 && appearance.colors.len() > 1;
     let totals = subtotals(spec);
@@ -232,11 +226,11 @@ fn point_colors(spec: &Spec, series: &Series) -> Vec<Option<String>> {
                     &appearance.total_color,
                 ][class];
                 if color.is_some() {
-                    return color.clone();
+                    return *color;
                 }
             }
             per_point
-                .then(|| appearance.colors.get(point).cloned())
+                .then(|| appearance.colors.get(point).copied())
                 .flatten()
         })
         .collect()
@@ -1133,19 +1127,24 @@ fn admit_text_bytes(current: usize, added: usize, maximum: usize) -> Result<()> 
     Ok(())
 }
 
-/// The `RRGGBB` or `AARRGGBB` of a `cx:spPr` solid fill.
-fn fill_color(node: &Node) -> Option<String> {
+/// The color of a `cx:spPr` solid fill, with its `a:alpha` as an alpha
+/// byte. A value that is not six hexadecimal digits reads as absent.
+fn fill_color(node: &Node) -> Option<Argb> {
     let color = node
         .child("spPr")?
         .drawing_child("solidFill")?
         .drawing_child("srgbClr")?;
-    let rgb = color.attribute("val")?.to_ascii_uppercase();
+    let rgb = Rgb::parse(color.attribute("val")?).ok()?;
     match color
         .drawing_child("alpha")
         .and_then(|alpha| alpha.attribute("val")?.parse::<u32>().ok())
     {
-        Some(alpha) => Some(format!("{:02X}{rgb}", (alpha * 255 + 50_000) / 100_000)),
-        None => Some(rgb),
+        Some(alpha) => Some(Argb::with_alpha(
+            rgb,
+            u8::try_from(alpha.saturating_mul(255).saturating_add(50_000) / 100_000)
+                .unwrap_or(u8::MAX),
+        )),
+        None => Some(Argb::opaque(rgb)),
     }
 }
 
@@ -1431,7 +1430,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
                 limits.max_points,
             ));
         }
-        let mut points: Vec<(usize, String)> = node
+        let mut points: Vec<(usize, Argb)> = node
             .all("dataPt")
             .filter_map(|point| Some((point.attribute("idx")?.parse().ok()?, fill_color(point)?)))
             .collect();
@@ -1586,7 +1585,7 @@ fn read_layout(
 /// Recover per-point fills: a waterfall's increase, decrease and total
 /// colors when each class has one color, else a color per point.
 fn read_point_colors(
-    points: &[(usize, String)],
+    points: &[(usize, Argb)],
     values: &[f64],
     kind: Kind,
     appearance: &mut Appearance,
@@ -1596,14 +1595,14 @@ fn read_point_colors(
     }
     if kind == Kind::Waterfall {
         let totals = appearance.subtotals.clone().unwrap_or_default();
-        let mut classes: [Option<Option<String>>; 3] = [None, None, None];
+        let mut classes: [Option<Option<Argb>>; 3] = [None, None, None];
         let mut consistent = true;
         for (point, value) in values.iter().enumerate() {
             let class = waterfall_class(&totals, point, *value);
             let color = points
                 .iter()
                 .find(|(index, _)| *index == point)
-                .map(|(_, color)| color.clone());
+                .map(|(_, color)| *color);
             match &classes[class] {
                 None => classes[class] = Some(color),
                 Some(seen) if *seen == color => {},
@@ -1624,7 +1623,7 @@ fn read_point_colors(
         if *index != expected {
             break;
         }
-        colors.push(color.clone());
+        colors.push(*color);
     }
     if colors.len() > 1 {
         appearance.colors = colors;

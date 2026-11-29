@@ -607,8 +607,7 @@ fn relationship_target(
     if relationship.is_external() {
         return Err(invalid("external relationship is rejected"));
     }
-    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref())
-        .map_err(Error::InvalidFormat)
+    PackURI::from_rel_ref(part.partname().base_uri(), relationship.target_ref()).map_err(Error::Uri)
 }
 
 fn validate_part_path(uri: &PackURI, label: &str) -> Result<()> {

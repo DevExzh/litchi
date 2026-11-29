@@ -80,7 +80,7 @@ pub use package::{
     RelationshipFragmentPlan, RelationshipFragments, RelationshipSourcePlan, RelationshipsEditPlan,
     RetainedArchiveMetrics, SaveOptions,
 };
-pub use packuri::PackURI;
+pub use packuri::{PackURI, PackUriError, PackUriErrorKind};
 pub use part::{BlobPart, Part, PartMetadata, XmlPart};
 pub use pkgreader::{PackageCatalog, probe_package_catalog_from_reader};
 pub use pkgwriter::PackageWriter;

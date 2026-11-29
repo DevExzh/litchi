@@ -3670,6 +3670,35 @@ fn source_text_honors_valid_dimensions_and_retained_text_limits() {
             ..
         })
     ));
+
+    let owner = SourceBackedWorkbook::from_read_at_with_options(
+        Arc::new(CountingSource::new(cfb_with_streams(&[(
+            "Workbook", &modified,
+        )]))),
+        SourceBackedOptions::new().limits(SourceBackedLimits::default().with_max_text_bytes(1)),
+    )
+    .unwrap();
+    let mut sink = Vec::new();
+    let error = owner
+        .write_text_to(
+            &mut sink,
+            TextOutputOptions::new("\n", "\n", 4 * 1024 * 1024, 100_000),
+        )
+        .expect_err("retained text bytes should reject before output");
+    assert!(matches!(
+        error,
+        TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text bytes",
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(
+        sink.is_empty(),
+        "retained payload limit must precede output"
+    );
 }
 
 #[test]

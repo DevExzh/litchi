@@ -51,8 +51,8 @@ use crate::parts::document_part::{
     DocumentIndexAdmission, ParagraphIndex, ParagraphIndexBuild, ParagraphIndexCache,
     ParagraphIndexMemo, ParagraphIndexRoute, body_block_ranges, document_blocks, document_elements,
     document_paragraph, document_paragraph_count, document_paragraph_from_index,
-    document_paragraphs, document_paragraphs_from_index, document_tables, is_xml_outer_whitespace,
-    visible_document_capabilities,
+    document_paragraphs, document_paragraphs_from_index, document_table_at, document_tables,
+    is_xml_outer_whitespace, visible_document_capabilities,
 };
 use crate::parts::memo::{RawPositions, VisiblePayload};
 use crate::redact;
@@ -1091,7 +1091,7 @@ impl Package {
     ///
     /// Returns an error when the source changed or the name is invalid.
     pub fn part_xml(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>> {
-        let uri = PackURI::new(name.to_owned()).map_err(Error::Invalid)?;
+        let uri = PackURI::new(name.to_owned()).map_err(Error::Uri)?;
         self.effective_part_xml(&uri)
     }
 
@@ -1234,7 +1234,7 @@ impl Package {
         relationship_id: &str,
     ) -> Result<Option<Arc<Vec<u8>>>> {
         let source = match source_part {
-            Some(name) => PackURI::new(name.to_owned()).map_err(Error::Invalid)?,
+            Some(name) => PackURI::new(name.to_owned()).map_err(Error::Uri)?,
             None => self.main_part_name()?,
         };
         let target = {
@@ -3797,6 +3797,15 @@ impl Document {
         document_tables(Arc::clone(xml))
     }
 
+    /// Return one visible table without constructing the complete table list.
+    pub fn table(&self, index: usize) -> Result<Option<crate::Table>> {
+        self.check_selective_operation("document table")?;
+        let DocumentPayload::Owned(xml) = &self.xml else {
+            unreachable!("managed document payload rejected above")
+        };
+        document_table_at(Arc::clone(xml), index)
+    }
+
     /// Return one visible paragraph without allocating all paragraph views.
     pub fn paragraph(&self, index: usize) -> Result<Option<Paragraph>> {
         self.check_selective_operation("document paragraph")?;
@@ -3811,6 +3820,17 @@ impl Document {
             ));
         }
         document_paragraph(Arc::clone(xml), index)
+    }
+
+    /// Count visible tables without constructing table views.
+    pub fn table_count(&self) -> Result<usize> {
+        self.check_selective_operation("document table count")?;
+        let mut count = 0usize;
+        scan_word_element_ranges(self.xml.as_bytes(), &[b"tbl".as_slice()], |_, _, _| {
+            count = count.saturating_add(1);
+            Ok(())
+        })?;
+        Ok(count)
     }
 
     /// Return all visible direct body blocks in source order, including inert
