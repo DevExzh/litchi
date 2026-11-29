@@ -3,8 +3,8 @@
   "packages": {
     "litchi": [
       "litchi-cfb",
-      "litchi-core",
       "litchi-convert",
+      "litchi-core",
       "litchi-crypto",
       "litchi-doc",
       "litchi-docx",
@@ -296,9 +296,9 @@
       "xml-minifier"
     ],
     "litchi-ops": [
-      "litchi-convert",
       "litchi-biff",
       "litchi-cfb",
+      "litchi-convert",
       "litchi-core",
       "litchi-crypto",
       "litchi-doc",

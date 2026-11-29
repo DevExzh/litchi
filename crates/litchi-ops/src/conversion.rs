@@ -39,23 +39,6 @@ pub struct Exported {
     pub target: FileFormat,
 }
 
-fn convert_error(error: litchi_convert::Error, target: FileFormat) -> Error {
-    let code = match &error {
-        litchi_convert::Error::UnknownSource => Code::UnsupportedFormat,
-        litchi_convert::Error::UnknownTarget { .. } => Code::InvalidArgument,
-        litchi_convert::Error::Unsupported { .. } => Code::UnsupportedCapability,
-        litchi_convert::Error::Read { .. } => Code::CorruptFile,
-        litchi_convert::Error::Write { .. } => Code::InternalError,
-        litchi_convert::Error::LossRefused { .. } => Code::UnsupportedCapability,
-        litchi_convert::Error::LimitExceeded { .. } | litchi_convert::Error::Budget(_) => {
-            Code::LimitExceeded
-        },
-        litchi_convert::Error::Io { .. } => Code::IoError,
-        _ => Code::InternalError,
-    };
-    Error::new(code, error.to_string()).with_format(target)
-}
-
 fn target_for_path(path: &Path) -> Result<FileFormat> {
     let extension = path
         .extension()
@@ -83,9 +66,15 @@ impl File {
 
     /// Convert this snapshot with explicit family-converter options.
     pub fn convert_to_with(&self, target: FileFormat, options: &Options) -> Result<Converted> {
+        if let Self::Locked(locked) = self {
+            return Err(locked.read_error());
+        }
+        if let Self::Signed(signed) = self {
+            return Err(Error::signed(signed.file().format().unwrap_or(target)));
+        }
         let input = self.to_bytes()?;
         litchi_convert::convert(&input, target, options)
-            .map_err(|error| convert_error(error, target))
+            .map_err(Error::from_conversion)
             .map(|converted| Converted {
                 output: converted.output,
                 report: converted.report,
@@ -117,9 +106,7 @@ impl File {
             },
             || Ok(()),
         )
-        .map_err(|Publish(error)| {
-            Error::new(Code::IoError, error.to_string()).with_format(target)
-        })?;
+        .map_err(|Publish(error)| Error::from_publication(error, target))?;
         Ok(Exported {
             path: destination,
             report: converted.report,
