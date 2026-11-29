@@ -903,20 +903,17 @@ impl Error {
             litchi_convert::Error::LossRefused { .. } => {
                 (Class::of(Code::UnsupportedCapability), None)
             },
-            litchi_convert::Error::LimitExceeded { .. }
-            | litchi_convert::Error::Budget(_) => (Class::of(Code::LimitExceeded), None),
-            litchi_convert::Error::PasswordRequired => {
-                (Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION), None)
+            litchi_convert::Error::LimitExceeded { .. } | litchi_convert::Error::Budget(_) => {
+                (Class::of(Code::LimitExceeded), None)
             },
+            litchi_convert::Error::PasswordRequired => (
+                Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
+                None,
+            ),
             litchi_convert::Error::Io { .. } => (Class::of(Code::IoError), None),
             _ => (Class::of(Code::InternalError), None),
         };
-        Self::from_class(
-            class,
-            error.to_string(),
-            format,
-            Source::Conversion(error),
-        )
+        Self::from_class(class, error.to_string(), format, Source::Conversion(error))
     }
 
     pub(crate) fn from_publication(error: litchi_core::atomic::Error, format: FileFormat) -> Self {
