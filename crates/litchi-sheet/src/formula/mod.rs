@@ -1,8 +1,9 @@
 //! A format-neutral formula expression tree.
 //!
 //! Format crates decode their stored formulas (SpreadsheetML text, BIFF8
-//! `Ptg` tokens, BIFF12 `rgce` tokens) into an [`Expr`] and encode an
-//! [`Expr`] back into their own token or text form, so a formula can move
+//! `Ptg` tokens, BIFF12 `rgce` tokens) into a [`crate::formula::Expr`] and
+//! encode that expression back into their own token or text form, so a formula
+//! can move
 //! between formats without passing through text. References hold resolved,
 //! zero-based coordinates; relative references of shared formulas are
 //! resolved against their cell before they enter the tree.
