@@ -464,12 +464,12 @@ impl Builder {
 
     /// Insert a floating picture anchored to its own paragraph.
     ///
-    /// The anchor is a single 0x0008 character with sprmCFSpec and
-    /// sprmCPicLocation applied ([MS-DOC] 1.3). The picture data is stored
-    /// like an inline picture's, and the anchor character position is
-    /// recorded in the Main Document's `PlcfSpa` together with an
-    /// `OfficeArtContent` drawing group (fcDggInfo) holding the picture-frame
-    /// shape, so readers can resolve the anchor to position and image.
+    /// The anchor is a single 0x0008 character with sprmCFSpec applied
+    /// ([MS-DOC] 1.3). The image is stored as a delayed OfficeArt BLIP in the
+    /// WordDocument stream and selected by the picture-frame shape's BSE. The
+    /// anchor character position is recorded in the Main Document's
+    /// `PlcfSpa` together with an `OfficeArtContent` drawing group
+    /// (fcDggInfo), so readers can resolve the anchor to position and image.
     pub fn insert_floating_picture(
         &mut self,
         picture: crate::writer::images::Picture,
@@ -616,10 +616,10 @@ impl Builder {
     /// Insert a floating picture anchored in the given header (the classic
     /// letterhead logo / watermark pattern).
     ///
-    /// Anchoring works like [`Self::insert_header_text_box`]: the picture is
-    /// written as a PICF block with an embedded BLIP in the Data stream
-    /// (bytes stored verbatim), referenced by sprmCPicLocation on the 0x0008
-    /// anchor character, positioned through the `PlcfSpaHdr`, and rendered as a
+    /// Anchoring works like the header text-box path: the image is
+    /// stored as a delayed OfficeArt BLIP in the WordDocument stream
+    /// selected by the picture-frame shape's BSE. The 0x0008 anchor character
+    /// is positioned through the `PlcfSpaHdr` and rendered as a
     /// picture-frame shape in the Header Document drawing.
     pub fn insert_header_picture(
         &mut self,

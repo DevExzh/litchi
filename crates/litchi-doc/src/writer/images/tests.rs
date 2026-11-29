@@ -457,6 +457,56 @@ fn dgg_info_bse_blips_parse_with_crate_reader() {
 }
 
 #[test]
+fn delayed_dgg_info_points_bses_into_word_document() {
+    use litchi_odraw::Record;
+    use litchi_odraw::image::Blip;
+
+    let png = Picture::new(png_bytes()).unwrap();
+    let jpeg = Picture::new(jpeg_bytes()).unwrap();
+    let positions = sample_positions();
+    let shapes = floating_shapes(&png, &jpeg, &positions);
+    let mut word_document = vec![0xA5; 12];
+
+    let dgg = build_dgg_info_with_delay(
+        &shapes,
+        &[],
+        2,
+        &mut word_document,
+        litchi_odraw::image::Limits::default(),
+    )
+    .unwrap();
+    let records = collect_records(&dgg, 0, dgg.len());
+    let bses: Vec<_> = records
+        .iter()
+        .filter(|record| record.3 == RECORD_BSE)
+        .collect();
+    assert_eq!(bses.len(), 2);
+
+    let expected = [png.data(), jpeg.data()];
+    for (bse, expected_data) in bses.iter().zip(expected) {
+        let payload = &dgg[bse.0 + RECORD_HEADER_LEN..];
+        assert_eq!(bse.4, BSE_HEADER_LEN as u32);
+        assert_eq!(u32::from_le_bytes(payload[24..28].try_into().unwrap()), 1);
+        let delay_offset = u32::from_le_bytes(payload[28..32].try_into().unwrap()) as usize;
+        let blip_len = u32::from_le_bytes(payload[20..24].try_into().unwrap()) as usize;
+        assert!(delay_offset >= 12);
+        let (_blip_record, record_len) = Record::parse(
+            &word_document,
+            delay_offset,
+            litchi_odraw::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(record_len, blip_len);
+        let blip = Blip::parse(
+            &word_document[delay_offset..delay_offset + blip_len],
+            litchi_odraw::image::Limits::default(),
+        )
+        .unwrap();
+        assert_eq!(blip.data(), expected_data);
+    }
+}
+
+#[test]
 fn spid_max_rounds_up_to_next_cluster() {
     assert_eq!(spid_max(FIRST_PICTURE_SHAPE_ID), 2 * SHAPE_IDS_PER_CLUSTER);
     assert_eq!(
