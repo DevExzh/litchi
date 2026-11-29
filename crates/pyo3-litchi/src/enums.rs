@@ -992,4 +992,17 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn comment_author_normalization_has_a_typed_python_reason() {
+        let reason = litchi_convert::Reason::CommentAuthorNormalized;
+        assert_eq!(
+            ReasonKind::from_core(&reason),
+            ReasonKind::CommentAuthorNormalized
+        );
+        assert_eq!(
+            ReasonKind::CommentAuthorNormalized.value(),
+            "comment_author_normalized"
+        );
+    }
 }
