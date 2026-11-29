@@ -1014,10 +1014,10 @@ impl Builder {
                     WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
                 })?;
                 if grpprl.len() > crate::writer::fkp::MAX_PRC_DATA_GRPPRL {
-                    return Err(WriteError::InvalidData(format!(
-                        "DOC huge paragraph properties exceed the {}-byte PrcData limit",
-                        crate::writer::fkp::MAX_PRC_DATA_GRPPRL
-                    )));
+                    return Err(WriteError::PrcDataLimit {
+                        actual: grpprl.len(),
+                        maximum: crate::writer::fkp::MAX_PRC_DATA_GRPPRL,
+                    });
                 }
                 let data_length = u16::try_from(grpprl.len()).map_err(|_| {
                     WriteError::InvalidData(

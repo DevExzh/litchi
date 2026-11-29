@@ -7,6 +7,13 @@ pub enum WriteError {
     Io(std::io::Error),
     /// Invalid data
     InvalidData(String),
+    /// Paragraph properties exceed the fixed MS-DOC `PrcData` payload bound.
+    PrcDataLimit {
+        /// The authored property payload size.
+        actual: usize,
+        /// The maximum size representable by `cbGrpprl`.
+        maximum: usize,
+    },
     /// OLE error
     Ole(OleError),
     /// MS-OVBA project authoring error
@@ -54,6 +61,10 @@ impl std::fmt::Display for WriteError {
         match self {
             WriteError::Io(e) => write!(f, "I/O error: {e}"),
             WriteError::InvalidData(s) => write!(f, "Invalid data: {s}"),
+            WriteError::PrcDataLimit { actual, maximum } => write!(
+                f,
+                "DOC paragraph properties exceed the fixed PrcData limit: {actual} > {maximum}"
+            ),
             WriteError::Ole(e) => write!(f, "OLE error: {e}"),
             WriteError::Vba(e) => write!(f, "VBA project error: {e}"),
             WriteError::Package(e) => write!(f, "DOC package error: {e}"),
@@ -72,6 +83,7 @@ impl std::error::Error for WriteError {
             Self::Vba(error) => Some(error),
             Self::Package(error) => Some(error),
             Self::InvalidData(_) => None,
+            Self::PrcDataLimit { .. } => None,
             Self::Metadata(error) => Some(error),
             Self::EncryptedMetadata => None,
         }

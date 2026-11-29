@@ -520,6 +520,18 @@ fn docx_compose_limits_are_resource_limits() {
     );
 }
 
+#[cfg(feature = "doc")]
+#[test]
+fn doc_huge_papx_limits_are_resource_limits() {
+    assert_code(
+        litchi_doc::writer::WriteError::PrcDataLimit {
+            actual: 16_291,
+            maximum: 16_290,
+        },
+        Code::LimitExceeded,
+    );
+}
+
 // Row: no format recognized -> `unsupported_format`, `detected: None`.
 #[test]
 fn row_unrecognized_input_is_unsupported_format_without_detection() {

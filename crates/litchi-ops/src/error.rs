@@ -1003,6 +1003,8 @@ impl std::error::Error for Error {
 
 const LIMIT_SUGGESTION: &str =
     "raise the matching limit in the open options if the input is trusted";
+const DOC_PRC_DATA_SUGGESTION: &str =
+    "reduce the authored paragraph formatting to fit the fixed DOC payload bound";
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt", feature = "xlsb"))]
 const PASSWORD_SUGGESTION: &str = "unlock the document with its password";
 #[cfg(feature = "encryption")]
@@ -1955,6 +1957,9 @@ impl Classify for litchi_doc::writer::WriteError {
         match self {
             WriteError::Io(error) => error.classify(),
             WriteError::InvalidData(_) => Class::of(Code::CorruptFile),
+            WriteError::PrcDataLimit { .. } => {
+                Class::suggest(Code::LimitExceeded, DOC_PRC_DATA_SUGGESTION)
+            },
             WriteError::Ole(error) => error.classify(),
             // The VBA leaf is intentionally retained as a typed cause. The
             // facade cannot name its private crate dependency, so unsupported

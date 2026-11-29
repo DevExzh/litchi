@@ -754,7 +754,11 @@ mod tests {
         let mut package = crate::raw::Reader::from_reader(std::io::Cursor::new(legal)).unwrap();
         package.document().unwrap().text().unwrap();
         let error = write(5_500).unwrap_err();
-        assert!(error.to_string().contains("PrcData limit"), "{error}");
+        assert!(matches!(
+            error,
+            crate::writer::WriteError::PrcDataLimit { actual, maximum }
+                if actual > maximum && maximum == MAX_PRC_DATA_GRPPRL
+        ));
     }
 
     #[test]
