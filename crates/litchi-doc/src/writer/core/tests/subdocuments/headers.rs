@@ -101,6 +101,62 @@ fn header_tables_keep_neighbor_paragraphs_and_cells() {
     assert!(text.iter().any(|text| *text == "after"));
 }
 
+#[test]
+fn header_table_mixed_picture_items_keep_inline_and_floating_wires() {
+    let picture_bytes =
+        include_bytes!("../../../../../../../test-data/officecli/examples/word/pictures-logo.png");
+    let picture = crate::writer::images::Picture::new(picture_bytes.to_vec()).unwrap();
+    let row = HeaderFooterTableRow {
+        formatting: crate::writer::TableRow {
+            cells: vec![crate::writer::TableCell {
+                width: 2880,
+                ..crate::writer::TableCell::default()
+            }],
+            ..crate::writer::TableRow::default()
+        },
+        cells: vec![HeaderFooterTableCell {
+            blocks: vec![HeaderFooterBlock::Paragraph(
+                HeaderFooterParagraph::from_items(
+                    vec![
+                        ParagraphItem::Picture(picture.clone(), CharacterFormatting::default()),
+                        ParagraphItem::FloatingPicture(
+                            picture,
+                            crate::writer::images::FloatingPosition::new(120, 240),
+                            CharacterFormatting::default(),
+                        ),
+                    ],
+                    ParagraphFormatting::default(),
+                ),
+            )],
+        }],
+    };
+    let mut writer = Builder::new();
+    writer
+        .set_section_header_footer_blocks(
+            0,
+            SectionHeaderFooterKind::OddHeader,
+            vec![HeaderFooterBlock::Table(HeaderFooterTable {
+                rows: vec![row],
+            })],
+        )
+        .unwrap();
+    let package = writer.build().unwrap();
+    let bytes = package.to_bytes().unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let document = package.document();
+    assert_eq!(document.header_shape_positions().len(), 1);
+    assert_eq!(document.header_shape_positions()[0].spa.left, 120);
+    assert_eq!(document.header_shape_positions()[0].spa.top, 240);
+    let header = document
+        .story_paragraphs(crate::body_text::Story::Header)
+        .unwrap();
+    assert!(
+        header
+            .iter()
+            .any(|paragraph| paragraph.text().unwrap().is_empty())
+    );
+}
+
 #[cfg(test)]
 mod header_kind_tests {
     pub(super) use super::super::super::support::*;
