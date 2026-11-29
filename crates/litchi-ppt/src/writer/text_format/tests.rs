@@ -72,9 +72,15 @@ fn empty_runs_do_not_create_zero_length_character_styles() {
         TextRun::new("B"),
     ]));
     let style = builder.build_style_text_prop().unwrap();
-    let (_, characters) = crate::text_prop::parse_style_text_prop_atom_strict(&style, 2)
-        .expect("style coverage");
-    assert_eq!(characters.iter().map(|run| run.characters_covered).sum::<u32>(), 3);
+    let (_, characters) =
+        crate::text_prop::parse_style_text_prop_atom_strict(&style, 2).expect("style coverage");
+    assert_eq!(
+        characters
+            .iter()
+            .map(|run| run.characters_covered)
+            .sum::<u32>(),
+        3
+    );
 }
 
 #[test]
