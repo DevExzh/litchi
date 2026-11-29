@@ -13,8 +13,8 @@ use crate::Result;
 use crate::compose::model::{Document, ImageKind};
 use crate::compose::notice::{Notice, Place, Recorder};
 
-/// The most XML attributes one part may hold for the package's own reader
-/// to reopen it.
+/// The default XML-attribute budget used by the package reader when reopening
+/// one composed part.
 pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 
 /// Typed options for composing a DOCX package.
