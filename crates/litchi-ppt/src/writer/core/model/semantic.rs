@@ -2176,19 +2176,34 @@ fn group_mut<'a>(
     let (&index, rest) = path
         .split_first()
         .ok_or_else(|| WriteError::InvalidData("group path is empty".into()))?;
-    let group = groups
-        .get_mut(index)
-        .ok_or_else(|| WriteError::InvalidData("group path is invalid".into()))?;
+    let group_count = groups.len();
+    let group = groups.get_mut(index).ok_or_else(|| {
+        WriteError::InvalidData(format!(
+            "group path root index {index} is outside {} groups",
+            group_count
+        ))
+    })?;
     if rest.is_empty() {
         return Ok(group);
     }
-    let child_index = rest[0];
+    group_mut_inner(group, rest)
+}
+
+fn group_mut_inner<'a>(
+    group: &'a mut WritableGroup,
+    path: &[usize],
+) -> Result<&'a mut WritableGroup, WriteError> {
+    let child_index = path[0];
     let nested = match group.children.get_mut(child_index) {
         Some(WritableGroupChild::Group(nested)) => nested,
-        _ => return Err(WriteError::InvalidData("group path is invalid".into())),
+        _ => {
+            return Err(WriteError::InvalidData(format!(
+                "group path child index {child_index} is not a nested group"
+            )));
+        },
     };
-    if rest.len() == 1 {
+    if path.len() == 1 {
         return Ok(nested);
     }
-    group_mut(std::slice::from_mut(nested), &rest[1..])
+    group_mut_inner(nested, &path[1..])
 }

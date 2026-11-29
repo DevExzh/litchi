@@ -231,6 +231,13 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
             )
         }));
     }
+    let master_images: Vec<_> = round_trip_deck
+        .images
+        .iter()
+        .filter(|image| image.bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        .collect();
+    assert_eq!(master_images.len(), 2);
+    assert_eq!(master_images[0].bytes, master_images[1].bytes);
 }
 
 #[test]
