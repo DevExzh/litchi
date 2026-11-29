@@ -138,8 +138,8 @@ impl fmt::Display for Length {
 ///
 /// ODF 1.2 deliberately leaves the angle datatype open. Keeping a validated
 /// newtype preserves degrees, grads, radians, and unitless producer values.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rotation(OdfAngle);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rotation(OdfAngle, Box<str>);
 
 impl Rotation {
     ///
@@ -149,15 +149,25 @@ impl Rotation {
     /// text.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        value
+        let parsed = value
             .parse::<OdfAngle>()
-            .map(Self)
-            .map_err(|error| make_error(format!("invalid hatch rotation: {error}")))
+            .map_err(|error| make_error(format!("invalid hatch rotation: {error}")))?;
+        Ok(Self(parsed, value.into_boxed_str()))
     }
 
     #[must_use]
-    pub fn as_str(self) -> String {
-        self.0.to_string()
+    pub fn as_str(&self) -> String {
+        self.1.to_string()
+    }
+
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.0.value()
+    }
+
+    #[must_use]
+    pub fn unit(&self) -> Option<crate::value::AngleUnit> {
+        self.0.unit()
     }
 }
 

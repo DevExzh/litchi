@@ -116,8 +116,8 @@ impl fmt::Display for GeometryPercent {
 }
 
 /// A validated lexical ODF angle, retained because ODF leaves its unit grammar open.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Angle(OdfAngle);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Angle(OdfAngle, Box<str>);
 
 impl Angle {
     /// Creates a validated ODF angle lexical value.
@@ -128,15 +128,25 @@ impl Angle {
     /// character.
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        value
+        let parsed = value
             .parse::<OdfAngle>()
-            .map(Self)
-            .map_err(|error| make_error(format!("invalid draw:angle: {error}")))
+            .map_err(|error| make_error(format!("invalid draw:angle: {error}")))?;
+        Ok(Self(parsed, value.into_boxed_str()))
     }
 
     #[must_use]
-    pub fn as_str(self) -> String {
-        self.0.to_string()
+    pub fn as_str(&self) -> String {
+        self.1.to_string()
+    }
+
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        self.0.value()
+    }
+
+    #[must_use]
+    pub fn unit(&self) -> Option<crate::value::AngleUnit> {
+        self.0.unit()
     }
 }
 
