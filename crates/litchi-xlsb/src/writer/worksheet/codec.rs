@@ -19,6 +19,13 @@ use std::io::Write;
 use super::model::{CellData, Worksheet};
 
 impl Worksheet {
+    pub(super) fn write_page_setup<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        if let Some(setup) = &self.page_setup {
+            setup.write(writer)?;
+        }
+        Ok(())
+    }
+
     /// Write worksheet properties (BrtWsProp) - REQUIRED by Excel
     ///
     /// [MS-XLSB] 2.4.864 + spec example 3.7.21: 23 bytes total

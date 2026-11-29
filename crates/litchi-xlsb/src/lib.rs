@@ -82,6 +82,7 @@ pub mod opc;
 mod open_options;
 pub mod package;
 pub mod page_breaks;
+pub mod page_setup;
 pub(crate) mod part_edit;
 mod pivot_chart;
 pub mod pivot_view;
@@ -125,6 +126,7 @@ pub use leniency::{
 
 pub use package::scenarios;
 pub use package::{Cell, FormulaOpacityReason, FormulaResolutionStatus, Package};
+pub use page_setup::{Margins, PageSetup};
 pub use sheet::Worksheet;
 pub use workbook::{
     SourceBackedExternalLink, SourceBackedIndexedWorksheet, SourceBackedWorkbook,
