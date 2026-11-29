@@ -557,6 +557,7 @@ dependencies = [
  "litchi-drawingml",
  "litchi-ooxml-common",
  "litchi-opc",
+ "litchi-slide",
  "memchr",
  "quick-xml",
  "rand",
@@ -572,6 +573,13 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "litchi-pptx",
+]
+
+[[package]]
+name = "litchi-slide"
+version = "0.0.1"
+dependencies = [
+ "litchi-core",
 ]
 
 [[package]]

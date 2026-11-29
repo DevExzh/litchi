@@ -16,9 +16,9 @@ use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
 use litchi::keynote::{
-    Axis, ChartSelector, OpenOptions, Package, ReadError, SemanticLimits, SlideSelector,
-    SourceLimits, chart::axis_title::Error as ChartAxisTitleError,
+    ChartSelector, OpenOptions, Package, ReadError, SemanticLimits, SlideSelector, SourceLimits,
     chart::axis_title::LimitKind as ChartAxisTitleLimitKind,
+    chart::{Axis, axis_title::Error as ChartAxisTitleError},
 };
 use litchi_iwa_archive::{Limits as ArchiveLimits, package::Catalog};
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
