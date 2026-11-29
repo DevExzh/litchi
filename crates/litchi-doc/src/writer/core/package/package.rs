@@ -12,9 +12,9 @@ use std::io::Cursor;
 use super::super::{
     codec,
     model::{
-        Builder, CharacterFormatting, FloatingAnchorKind, MainReferenceKind, ParagraphFormatting,
-        TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError, WriterShape,
-        contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
+        Builder, CharacterFormatting, FloatingAnchorKind, HeaderFooterBlockData, MainReferenceKind,
+        ParagraphFormatting, TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError,
+        WriterShape, contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
     },
 };
 
@@ -178,6 +178,61 @@ impl Builder {
                     )
                 })
         }
+        fn paragraphs_bound_slice(
+            paragraphs: &[super::super::model::WritableParagraph],
+        ) -> (usize, usize) {
+            paragraphs_bound(paragraphs)
+        }
+        fn blocks_bound(
+            blocks: &[HeaderFooterBlockData],
+            paragraphs_bound: fn(&[super::super::model::WritableParagraph]) -> (usize, usize),
+        ) -> (usize, usize) {
+            blocks
+                .iter()
+                .fold((0usize, 0usize), |(units, items), block| {
+                    let (block_units, block_items) = match block {
+                        HeaderFooterBlockData::Paragraph(paragraph) => {
+                            paragraphs_bound(std::slice::from_ref(paragraph))
+                        },
+                        HeaderFooterBlockData::Table(table) => table.rows.iter().fold(
+                            (0usize, 1usize),
+                            |(table_units, table_items), row| {
+                                row.cells.iter().fold(
+                                    (table_units, table_items.saturating_add(1)),
+                                    |(row_units, row_items), cell| {
+                                        let (cell_units, cell_items) =
+                                            paragraphs_bound(&cell.paragraphs);
+                                        let (nested_units, nested_items) = cell
+                                            .nested_tables
+                                            .iter()
+                                            .map(|nested| {
+                                                blocks_bound(
+                                                    &[HeaderFooterBlockData::Table(nested.clone())],
+                                                    paragraphs_bound,
+                                                )
+                                            })
+                                            .fold((0usize, 0usize), |(u, i), (nu, ni)| {
+                                                (u.saturating_add(nu), i.saturating_add(ni))
+                                            });
+                                        (
+                                            row_units
+                                                .saturating_add(cell_units)
+                                                .saturating_add(nested_units),
+                                            row_items
+                                                .saturating_add(cell_items)
+                                                .saturating_add(nested_items),
+                                        )
+                                    },
+                                )
+                            },
+                        ),
+                    };
+                    (
+                        units.saturating_add(block_units),
+                        items.saturating_add(block_items),
+                    )
+                })
+        }
         let (mut units, mut items) = paragraphs_bound(&self.paragraphs);
         for row in self.tables.iter().flat_map(|table| &table.rows) {
             items = items.saturating_add(1);
@@ -203,7 +258,7 @@ impl Builder {
             units = units.saturating_add(utf16_units(text));
             items = items.saturating_add(1);
         }
-        for paragraphs in [
+        for blocks in [
             &self.header_even,
             &self.header_odd,
             &self.header_first,
@@ -214,15 +269,9 @@ impl Builder {
         .into_iter()
         .flatten()
         {
-            for paragraph in paragraphs {
-                let text = paragraph
-                    .runs
-                    .iter()
-                    .map(|(text, _)| utf16_units(text))
-                    .fold(0usize, usize::saturating_add);
-                units = units.saturating_add(text);
-                items = items.saturating_add(1).saturating_add(paragraph.runs.len());
-            }
+            let (block_units, block_items) = blocks_bound(blocks, paragraphs_bound_slice);
+            units = units.saturating_add(block_units);
+            items = items.saturating_add(block_items);
             items = items.saturating_add(1);
         }
         let text = units

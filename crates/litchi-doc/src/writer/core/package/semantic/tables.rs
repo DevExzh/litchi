@@ -3,11 +3,18 @@ use crate::writer::core::{
     codec,
     model::{
         Builder, RevisionWriterData, TableCell, TextRun, TextStream, WritableParagraph, WriteError,
-        contains_field_character, utf16_code_unit_len,
+        WriterPicture, contains_field_character, utf16_code_unit_len,
     },
 };
 use crate::writer::font_table::FontTableBuilder;
 use crate::writer::piece_table::Piece;
+
+#[derive(Clone, Copy)]
+enum PictureSource<'a> {
+    Main(&'a [WriterPicture]),
+    Header(&'a [u32]),
+}
+
 impl Builder {
     pub(in crate::writer::core::package) fn append_tables_to_main_story(
         &self,
@@ -26,8 +33,9 @@ impl Builder {
             if self.flow_tables.iter().any(|(_, flow)| *flow == index) {
                 continue;
             }
-            self.append_table_to_main_story(
+            self.append_table_with_source(
                 table,
+                PictureSource::Main(&self.pictures),
                 text_fc_start,
                 text_stream,
                 data_stream,
@@ -47,6 +55,68 @@ impl Builder {
     pub(in crate::writer::core::package) fn append_table_to_main_story(
         &self,
         table: &crate::writer::core::model::WritableTable,
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        self.append_table_with_source(
+            table,
+            PictureSource::Main(&self.pictures),
+            text_fc_start,
+            text_stream,
+            data_stream,
+            current_cp,
+            pieces,
+            chpx_entries,
+            papx_entries,
+            field_char_cps,
+            font_builder,
+            revision_data,
+        )
+    }
+
+    pub(in crate::writer::core::package) fn append_table_to_header_story(
+        &self,
+        table: &crate::writer::core::model::WritableTable,
+        header_pic_offsets: &[u32],
+        text_fc_start: u32,
+        text_stream: &mut TextStream,
+        data_stream: &mut Vec<u8>,
+        current_cp: &mut u32,
+        pieces: &mut Vec<Piece>,
+        chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+        field_char_cps: &mut Vec<(u32, u16)>,
+        font_builder: &mut FontTableBuilder,
+        revision_data: Option<&RevisionWriterData>,
+    ) -> Result<(), WriteError> {
+        self.append_table_with_source(
+            table,
+            PictureSource::Header(header_pic_offsets),
+            text_fc_start,
+            text_stream,
+            data_stream,
+            current_cp,
+            pieces,
+            chpx_entries,
+            papx_entries,
+            field_char_cps,
+            font_builder,
+            revision_data,
+        )
+    }
+
+    fn append_table_with_source(
+        &self,
+        table: &crate::writer::core::model::WritableTable,
+        pictures: PictureSource<'_>,
         text_fc_start: u32,
         text_stream: &mut TextStream,
         data_stream: &mut Vec<u8>,
@@ -104,6 +174,7 @@ impl Builder {
                     self.append_table_cell(
                         cell,
                         1,
+                        pictures,
                         text_fc_start,
                         text_stream,
                         data_stream,
@@ -165,6 +236,7 @@ impl Builder {
         &self,
         cell: &TableCell,
         depth: i32,
+        pictures: PictureSource<'_>,
         text_fc_start: u32,
         text_stream: &mut TextStream,
         data_stream: &mut Vec<u8>,
@@ -190,6 +262,7 @@ impl Builder {
                 paragraph,
                 terminator,
                 depth,
+                pictures,
                 depth > 1 && last && !has_nested,
                 false,
                 text_fc_start,
@@ -208,6 +281,7 @@ impl Builder {
             self.append_nested_table(
                 nested,
                 depth + 1,
+                pictures,
                 text_fc_start,
                 text_stream,
                 data_stream,
@@ -237,6 +311,7 @@ impl Builder {
                 &paragraph,
                 0x0007,
                 depth,
+                pictures,
                 false,
                 true,
                 text_fc_start,
@@ -262,6 +337,7 @@ impl Builder {
         &self,
         table: &crate::writer::core::model::WritableTable,
         depth: i32,
+        pictures: PictureSource<'_>,
         text_fc_start: u32,
         text_stream: &mut TextStream,
         data_stream: &mut Vec<u8>,
@@ -314,6 +390,7 @@ impl Builder {
                 self.append_table_cell(
                     cell,
                     depth,
+                    pictures,
                     text_fc_start,
                     text_stream,
                     data_stream,
@@ -358,11 +435,12 @@ impl Builder {
         clippy::too_many_arguments,
         reason = "the serializer threads shared bounded output tables through one write step"
     )]
-    pub(in crate::writer::core::package) fn append_table_paragraph_with_depth(
+    fn append_table_paragraph_with_depth(
         &self,
         paragraph: &WritableParagraph,
         terminator: u16,
         depth: i32,
+        pictures: PictureSource<'_>,
         inner_cell: bool,
         open_cell: bool,
         text_fc_start: u32,
@@ -400,20 +478,35 @@ impl Builder {
             let mut grpprl =
                 codec::build_revision_chpx_grpprl(&run.formatting, font_builder, revision_data)?;
             if let Some(picture_index) = run.picture_index {
-                let entry = self.pictures.get(picture_index as usize).ok_or_else(|| {
-                    WriteError::InvalidData(format!(
-                        "DOC picture index {picture_index} is out of range"
-                    ))
-                })?;
-                let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
-                    WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
-                })?;
-                crate::writer::images::write_picture_block(
-                    &entry.picture,
-                    entry.shape_id,
-                    data_stream,
-                    litchi_odraw::image::Limits::default(),
-                )?;
+                let pic_offset = match pictures {
+                    PictureSource::Main(entries) => {
+                        let entry = entries.get(picture_index as usize).ok_or_else(|| {
+                            WriteError::InvalidData(format!(
+                                "DOC picture index {picture_index} is out of range"
+                            ))
+                        })?;
+                        let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                            WriteError::InvalidData(
+                                "DOC Data stream exceeds 32-bit FC space".to_string(),
+                            )
+                        })?;
+                        crate::writer::images::write_picture_block(
+                            &entry.picture,
+                            entry.shape_id,
+                            data_stream,
+                            litchi_odraw::image::Limits::default(),
+                        )?;
+                        pic_offset
+                    },
+                    PictureSource::Header(offsets) => offsets
+                        .get(picture_index as usize)
+                        .copied()
+                        .ok_or_else(|| {
+                            WriteError::InvalidData(format!(
+                                "DOC header picture index {picture_index} is out of range"
+                            ))
+                        })?,
+                };
                 grpprl.extend_from_slice(&SPRM_C_PIC_LOCATION.to_le_bytes());
                 grpprl.extend_from_slice(&pic_offset.to_le_bytes());
             }

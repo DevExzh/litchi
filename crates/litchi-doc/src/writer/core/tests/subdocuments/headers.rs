@@ -9,30 +9,96 @@ fn test_headers_and_footers() {
     writer.set_odd_footer("Odd Footer");
     writer.set_even_footer("Even Footer");
     writer.set_first_footer("First Footer");
+    fn first_run(blocks: &[HeaderFooterBlockData]) -> &str {
+        match &blocks[0] {
+            HeaderFooterBlockData::Paragraph(paragraph) => &paragraph.runs[0].text,
+            HeaderFooterBlockData::Table(_) => panic!("expected paragraph"),
+        }
+    }
+    assert_eq!(first_run(writer.header_odd.as_ref().unwrap()), "Odd Header");
     assert_eq!(
-        writer.header_odd.as_ref().unwrap()[0].runs[0].0,
-        "Odd Header"
-    );
-    assert_eq!(
-        writer.header_even.as_ref().unwrap()[0].runs[0].0,
+        first_run(writer.header_even.as_ref().unwrap()),
         "Even Header"
     );
     assert_eq!(
-        writer.header_first.as_ref().unwrap()[0].runs[0].0,
+        first_run(writer.header_first.as_ref().unwrap()),
         "First Header"
     );
+    assert_eq!(first_run(writer.footer_odd.as_ref().unwrap()), "Odd Footer");
     assert_eq!(
-        writer.footer_odd.as_ref().unwrap()[0].runs[0].0,
-        "Odd Footer"
-    );
-    assert_eq!(
-        writer.footer_even.as_ref().unwrap()[0].runs[0].0,
+        first_run(writer.footer_even.as_ref().unwrap()),
         "Even Footer"
     );
     assert_eq!(
-        writer.footer_first.as_ref().unwrap()[0].runs[0].0,
+        first_run(writer.footer_first.as_ref().unwrap()),
         "First Footer"
     );
+}
+
+#[test]
+fn header_tables_keep_neighbor_paragraphs_and_cells() {
+    let mut writer = Builder::new();
+    let row = HeaderFooterTableRow {
+        formatting: crate::writer::TableRow {
+            cells: vec![
+                crate::writer::TableCell {
+                    width: 1800,
+                    ..crate::writer::TableCell::default()
+                },
+                crate::writer::TableCell {
+                    width: 1800,
+                    ..crate::writer::TableCell::default()
+                },
+            ],
+            ..crate::writer::TableRow::default()
+        },
+        cells: vec![
+            HeaderFooterTableCell {
+                blocks: vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                    "left",
+                ))],
+            },
+            HeaderFooterTableCell {
+                blocks: vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                    "right",
+                ))],
+            },
+        ],
+    };
+    writer
+        .set_section_header_footer_blocks(
+            0,
+            SectionHeaderFooterKind::OddHeader,
+            vec![
+                HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain("before")),
+                HeaderFooterBlock::Table(HeaderFooterTable { rows: vec![row] }),
+                HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain("after")),
+            ],
+        )
+        .unwrap();
+    let package = writer.build().unwrap();
+    let bytes = package.to_bytes().unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let document = package.document();
+    let blocks = document
+        .story_blocks(crate::body_text::Story::Header)
+        .unwrap();
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block.kind() == crate::StoryBlockKind::Table)
+    );
+    let paragraphs = document
+        .story_paragraphs(crate::body_text::Story::Header)
+        .unwrap();
+    let text: Vec<_> = paragraphs
+        .iter()
+        .map(|paragraph| paragraph.text().unwrap())
+        .collect();
+    assert!(text.iter().any(|text| *text == "before"));
+    assert!(text.iter().any(|text| *text == "left"));
+    assert!(text.iter().any(|text| *text == "right"));
+    assert!(text.iter().any(|text| *text == "after"));
 }
 
 #[cfg(test)]

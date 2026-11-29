@@ -2,7 +2,7 @@ use crate::sprm_operations::SPRM_C_PIC_LOCATION;
 use crate::writer::core::{
     codec,
     model::{
-        Builder, FloatingAnchorKind, HeaderFieldState, HeaderFooterParagraph, HeaderStoryData,
+        Builder, FloatingAnchorKind, HeaderFieldState, HeaderFooterBlockData, HeaderStoryData,
         ParagraphFormatting, TextStream, WriteError, checked_text_fc, contains_field_character,
         utf16_code_unit_len,
     },
@@ -56,47 +56,46 @@ impl Builder {
         // PlcfHdd has 14 CPs (12 slot starts + story end + ignored final CP).
         // Verified against LibreOffice DOC writer output.
         let section_count = self.section_header_footers.len().max(1);
-        let mut idx_paragraphs: Vec<Option<&[HeaderFooterParagraph]>> =
-            vec![None; section_count * 12];
+        let mut idx_blocks: Vec<Option<&[HeaderFooterBlockData]>> = vec![None; section_count * 12];
         for section in 0..section_count {
             let base = section * 12;
             let selected = self.section_header_footers.get(section);
-            idx_paragraphs[base + 6] = selected
+            idx_blocks[base + 6] = selected
                 .and_then(|value| value.even_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_even.as_deref())
                         .flatten()
                 });
-            idx_paragraphs[base + 7] = selected
+            idx_blocks[base + 7] = selected
                 .and_then(|value| value.odd_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_odd.as_deref())
                         .flatten()
                 });
-            idx_paragraphs[base + 10] = selected
+            idx_blocks[base + 10] = selected
                 .and_then(|value| value.first_header.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.header_first.as_deref())
                         .flatten()
                 });
-            idx_paragraphs[base + 8] = selected
+            idx_blocks[base + 8] = selected
                 .and_then(|value| value.even_footer.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.footer_even.as_deref())
                         .flatten()
                 });
-            idx_paragraphs[base + 9] = selected
+            idx_blocks[base + 9] = selected
                 .and_then(|value| value.odd_footer.as_deref())
                 .or_else(|| {
                     (section == 0)
                         .then_some(self.footer_odd.as_deref())
                         .flatten()
                 });
-            idx_paragraphs[base + 11] = selected
+            idx_blocks[base + 11] = selected
                 .and_then(|value| value.first_footer.as_deref())
                 .or_else(|| {
                     (section == 0)
@@ -109,18 +108,70 @@ impl Builder {
         // Empty slots consume no CPs. Non-empty header/footer stories contain a content paragraph
         // mark and a separate guard paragraph mark.
         let mut header_cp: u32 = 0;
-        let mut cp_starts = Vec::with_capacity(idx_paragraphs.len());
+        let mut cp_starts = Vec::with_capacity(idx_blocks.len());
         let mut field_char_cps = Vec::new();
         let mut shape_anchor_cps: Vec<(u32, FloatingAnchorKind)> = Vec::new();
 
-        for (i, paragraphs) in idx_paragraphs.iter().enumerate() {
+        for (i, blocks) in idx_blocks.iter().enumerate() {
             cp_starts.push(header_cp);
-            if let Some(paragraphs) = *paragraphs {
+            if let Some(blocks) = *blocks {
                 let mut field_state = HeaderFieldState::default();
                 let fc_story_start = checked_text_fc(text_fc_start, text_stream.text_len())?;
                 let mut story_chars = 0u32;
 
-                for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
+                let mut paragraph_index = 0usize;
+                for block in blocks {
+                    let HeaderFooterBlockData::Paragraph(paragraph) = block else {
+                        let HeaderFooterBlockData::Table(table) = block else {
+                            unreachable!()
+                        };
+                        let mut table_cp =
+                            current_cp_total.checked_add(story_chars).ok_or_else(|| {
+                                WriteError::InvalidData(
+                                    "DOC header/footer total CP range overflows".to_string(),
+                                )
+                            })?;
+                        let before = table_cp;
+                        let mut ignored_pieces = Vec::new();
+                        let mut table_field_char_cps = Vec::new();
+                        self.append_table_to_header_story(
+                            table,
+                            header_pic_offsets,
+                            text_fc_start,
+                            text_stream,
+                            &mut Vec::new(),
+                            &mut table_cp,
+                            &mut ignored_pieces,
+                            chpx_entries,
+                            papx_entries,
+                            &mut table_field_char_cps,
+                            font_builder,
+                            None,
+                        )?;
+                        let delta = table_cp.saturating_sub(before);
+                        let story_base = *current_cp_total;
+                        field_char_cps.extend(table_field_char_cps.into_iter().map(
+                            |(field_cp, character)| {
+                                (
+                                    header_cp.saturating_add(field_cp.saturating_sub(story_base)),
+                                    character,
+                                )
+                            },
+                        ));
+                        story_chars = story_chars.checked_add(delta).ok_or_else(|| {
+                            WriteError::InvalidData(
+                                "DOC header/footer story CP range overflows".to_string(),
+                            )
+                        })?;
+                        paragraph_index = paragraph_index
+                            .checked_add(header_table_paragraph_count(table))
+                            .ok_or_else(|| {
+                                WriteError::InvalidData(
+                                    "DOC header/footer paragraph count overflows".to_string(),
+                                )
+                            })?;
+                        continue;
+                    };
                     // Paragraphs appended by insert_header_text_box /
                     // insert_header_picture hold 0x0008 anchors; record their
                     // story CPs and the anchored item kind.
@@ -138,18 +189,18 @@ impl Builder {
                     let mut paragraph_chars = 0u32;
                     let mut last_chpx = None;
 
-                    for (run_index, (text, formatting)) in paragraph.runs.iter().enumerate() {
-                        let picture_run = self.header_picture_runs.iter().find(|picture| {
-                            picture.slot == i
-                                && picture.paragraph_index == paragraph_index
-                                && picture.run_index == run_index
-                        });
-                        if let Some(picture) = picture_run
-                            && picture.floating
+                    for run in &paragraph.runs {
+                        let text = &run.text;
+                        let formatting = &run.formatting;
+                        if let Some(picture_index) = run.picture_index
+                            && self
+                                .header_pictures
+                                .get(picture_index as usize)
+                                .is_some_and(|picture| picture.floating.is_some())
                         {
                             shape_anchor_cps.push((
                                 header_cp + story_chars + paragraph_chars,
-                                FloatingAnchorKind::Picture(picture.picture_index),
+                                FloatingAnchorKind::Picture(picture_index),
                             ));
                         }
                         let run_chars = utf16_code_unit_len(text)?;
@@ -194,12 +245,10 @@ impl Builder {
                         // Header picture anchors also carry sprmCPicLocation
                         // pointing at the picture's Data-stream block.
                         let mut grpprl = codec::build_chpx_grpprl(formatting, font_builder);
-                        let picture_index = picture_run.map(|picture| picture.picture_index).or(
-                            match anchor_kind {
-                                Some(FloatingAnchorKind::Picture(index)) => Some(index),
-                                _ => None,
-                            },
-                        );
+                        let picture_index = run.picture_index.or(match anchor_kind {
+                            Some(FloatingAnchorKind::Picture(index)) => Some(index),
+                            _ => None,
+                        });
                         if let Some(pic_index) = picture_index {
                             let pic_offset =
                                 header_pic_offsets.get(pic_index as usize).ok_or_else(|| {
@@ -240,6 +289,11 @@ impl Builder {
                                 "DOC header/footer story CP range overflows".to_string(),
                             )
                         })?;
+                    paragraph_index = paragraph_index.checked_add(1).ok_or_else(|| {
+                        WriteError::InvalidData(
+                            "DOC header/footer paragraph count overflows".to_string(),
+                        )
+                    })?;
                 }
 
                 // Guard paragraph mark required between stories.
@@ -323,4 +377,21 @@ impl Builder {
             shape_anchor_cps,
         }))
     }
+}
+
+fn header_table_paragraph_count(table: &crate::writer::core::model::WritableTable) -> usize {
+    table
+        .rows
+        .iter()
+        .flat_map(|row| row.cells.iter())
+        .map(|cell| {
+            cell.paragraphs.len()
+                + cell
+                    .nested_tables
+                    .iter()
+                    .map(header_table_paragraph_count)
+                    .sum::<usize>()
+        })
+        .sum::<usize>()
+        .saturating_add(1)
 }

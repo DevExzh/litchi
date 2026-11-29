@@ -1,8 +1,8 @@
 use super::{
     BookmarkEntry, CommentEntry, DocumentAssociatedStrings, FootnoteEntry, FormattingRevision,
-    GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderPictureRun, NumberingWriter,
-    ProofingTables, SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange,
-    WritableParagraph, WritableTable, WriterPicture, WriterShape,
+    GlossaryMetadata, HeaderAnchor, HeaderFooterBlockData, NumberingWriter, ProofingTables,
+    SavedByTable, SectionHeaderFooter, SmartTagEntry, SmartTagRecognizerRange, WritableParagraph,
+    WritableTable, WriterPicture, WriterShape,
 };
 use crate::encryption::EncryptionProfile;
 use zeroize::Zeroizing;
@@ -23,12 +23,12 @@ pub struct Builder {
     /// 0..5: footnote/endnote separators (unused here)
     /// 6: even header, 7: odd header, 10: first header
     /// 8: even footer, 9: odd footer, 11: first footer
-    pub(in crate::writer::core) header_even: Option<Vec<HeaderFooterParagraph>>,
-    pub(in crate::writer::core) header_odd: Option<Vec<HeaderFooterParagraph>>,
-    pub(in crate::writer::core) header_first: Option<Vec<HeaderFooterParagraph>>,
-    pub(in crate::writer::core) footer_even: Option<Vec<HeaderFooterParagraph>>,
-    pub(in crate::writer::core) footer_odd: Option<Vec<HeaderFooterParagraph>>,
-    pub(in crate::writer::core) footer_first: Option<Vec<HeaderFooterParagraph>>,
+    pub(in crate::writer::core) header_even: Option<Vec<HeaderFooterBlockData>>,
+    pub(in crate::writer::core) header_odd: Option<Vec<HeaderFooterBlockData>>,
+    pub(in crate::writer::core) header_first: Option<Vec<HeaderFooterBlockData>>,
+    pub(in crate::writer::core) footer_even: Option<Vec<HeaderFooterBlockData>>,
+    pub(in crate::writer::core) footer_odd: Option<Vec<HeaderFooterBlockData>>,
+    pub(in crate::writer::core) footer_first: Option<Vec<HeaderFooterBlockData>>,
     /// Section-specific header/footer stories.
     pub(in crate::writer::core) section_header_footers: Vec<SectionHeaderFooter>,
     /// Footnote entries
@@ -83,8 +83,6 @@ pub struct Builder {
     /// Anchor paragraphs appended to header paragraph lists, in insertion
     /// order (one per header floating item).
     pub(in crate::writer::core) header_anchors: Vec<HeaderAnchor>,
-    /// Pictures embedded directly in section header/footer paragraphs.
-    pub(in crate::writer::core) header_picture_runs: Vec<HeaderPictureRun>,
     /// Next shape id to allocate (shared by pictures and drawing shapes).
     pub(in crate::writer::core) next_shape_id: u32,
     /// Password-to-open settings. The password is wiped when replaced, cleared, or dropped.

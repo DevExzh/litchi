@@ -1,13 +1,14 @@
 use super::{
     AssociatedStringSlot, BookmarkEntry, Builder, CharacterFormatting, CommentEntry,
     DocumentAssociatedStrings, EncryptionProfile, FloatingAnchorKind, FootnoteEntry,
-    FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterParagraph, HeaderKind,
-    HeaderPictureRun, ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable,
-    NumberingWriter, ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables,
-    SavedByTable, SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry,
-    SmartTagRecognizerRange, TableCell, TableRow, TextRun, WritableParagraph, WritableTable,
-    WriteError, WriterEncryption, WriterPicture, WriterShape, Zeroizing,
-    validate_header_footer_paragraphs, validate_writer_password, writable_paragraph_from_runs,
+    FormattingRevision, GlossaryMetadata, HeaderAnchor, HeaderFooterBlock, HeaderFooterBlockData,
+    HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell, HeaderKind,
+    ListFormatOverride, ListNamesTable, ListStructure, ListTemplateTable, NumberingWriter,
+    ParagraphFormatting, ProofingFeature, ProofingStateTable, ProofingTables, SavedByTable,
+    SectionHeaderFooter, SectionHeaderFooterKind, SmartTagEntry, SmartTagRecognizerRange,
+    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriteError, WriterEncryption,
+    WriterPicture, WriterShape, Zeroizing, validate_header_footer_blocks, validate_writer_password,
+    writable_paragraph_from_runs,
 };
 
 /// Append one textbox story (main or header) to the text stream.
@@ -66,7 +67,6 @@ impl Builder {
             header_shapes: Vec::new(),
             header_pictures: Vec::new(),
             header_anchors: Vec::new(),
-            header_picture_runs: Vec::new(),
             next_shape_id: crate::writer::images::FIRST_PICTURE_SHAPE_ID,
             encryption: None,
             vba_project: None,
@@ -681,7 +681,7 @@ impl Builder {
                 .resize_with(section + 1, SectionHeaderFooter::default);
         }
         let selected = &mut self.section_header_footers[section];
-        let paragraphs = match kind {
+        let blocks = match kind {
             SectionHeaderFooterKind::OddHeader => &mut selected.odd_header,
             SectionHeaderFooterKind::EvenHeader => &mut selected.even_header,
             SectionHeaderFooterKind::FirstHeader => &mut selected.first_header,
@@ -689,17 +689,19 @@ impl Builder {
             SectionHeaderFooterKind::EvenFooter => &mut selected.even_footer,
             SectionHeaderFooterKind::FirstFooter => &mut selected.first_footer,
         };
-        let paragraphs = paragraphs.get_or_insert_with(Vec::new);
-        let paragraph_index = paragraphs.len();
-        paragraphs.push(HeaderFooterParagraph::from_runs(
-            vec![(
-                "\u{0008}".to_string(),
-                CharacterFormatting {
-                    special: Some(true),
-                    ..CharacterFormatting::default()
-                },
-            )],
-            ParagraphFormatting::default(),
+        let blocks = blocks.get_or_insert_with(Vec::new);
+        let paragraph_index = Self::header_data_paragraph_count(blocks);
+        blocks.push(HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(
+                    "\u{0008}".to_string(),
+                    CharacterFormatting {
+                        special: Some(true),
+                        ..CharacterFormatting::default()
+                    },
+                )],
+                ParagraphFormatting::default(),
+            ),
         ));
         let slot = section
             .checked_mul(12)
@@ -732,22 +734,24 @@ impl Builder {
         kind: HeaderKind,
         anchor_kind: FloatingAnchorKind,
     ) -> Result<(), WriteError> {
-        let paragraphs = match kind {
+        let blocks = match kind {
             HeaderKind::Odd => &mut self.header_odd,
             HeaderKind::Even => &mut self.header_even,
             HeaderKind::FirstPage => &mut self.header_first,
         };
-        let paragraphs = paragraphs.get_or_insert_with(Vec::new);
-        let paragraph_index = paragraphs.len();
-        paragraphs.push(HeaderFooterParagraph::from_runs(
-            vec![(
-                "\u{0008}".to_string(),
-                CharacterFormatting {
-                    special: Some(true),
-                    ..CharacterFormatting::default()
-                },
-            )],
-            ParagraphFormatting::default(),
+        let blocks = blocks.get_or_insert_with(Vec::new);
+        let paragraph_index = Self::header_data_paragraph_count(blocks);
+        blocks.push(HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(
+                    "\u{0008}".to_string(),
+                    CharacterFormatting {
+                        special: Some(true),
+                        ..CharacterFormatting::default()
+                    },
+                )],
+                ParagraphFormatting::default(),
+            ),
         ));
         self.header_anchors.push(HeaderAnchor {
             slot: kind.slot(),
@@ -833,27 +837,57 @@ impl Builder {
 
     /// Set the odd-page header text (`HeaderStories` index 7)
     pub fn set_odd_header(&mut self, text: &str) {
-        self.header_odd = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.header_odd = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
     /// Set the even-page header text (`HeaderStories` index 6)
     pub fn set_even_header(&mut self, text: &str) {
-        self.header_even = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.header_even = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
     /// Set the first-page header text (`HeaderStories` index 10)
     pub fn set_first_header(&mut self, text: &str) {
-        self.header_first = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.header_first = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
     /// Set the odd-page footer text (`HeaderStories` index 9)
     pub fn set_odd_footer(&mut self, text: &str) {
-        self.footer_odd = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.footer_odd = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
     /// Set the even-page footer text (`HeaderStories` index 8)
     pub fn set_even_footer(&mut self, text: &str) {
-        self.footer_even = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.footer_even = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
     /// Set the first-page footer text (`HeaderStories` index 11)
     pub fn set_first_footer(&mut self, text: &str) {
-        self.footer_first = Some(vec![HeaderFooterParagraph::plain(text)]);
+        self.footer_first = Some(vec![HeaderFooterBlockData::Paragraph(
+            writable_paragraph_from_runs(
+                vec![(text.to_owned(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ),
+        )]);
     }
 
     /// Set formatted odd-page header paragraphs (`HeaderStories` index 7).
@@ -861,8 +895,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.header_odd = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            7,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.header_odd = Some(blocks);
         Ok(())
     }
 
@@ -871,8 +911,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.header_even = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            6,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.header_even = Some(blocks);
         Ok(())
     }
 
@@ -881,8 +927,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.header_first = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            10,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.header_first = Some(blocks);
         Ok(())
     }
 
@@ -891,8 +943,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.footer_odd = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            9,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.footer_odd = Some(blocks);
         Ok(())
     }
 
@@ -901,8 +959,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.footer_even = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            8,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.footer_even = Some(blocks);
         Ok(())
     }
 
@@ -911,8 +975,14 @@ impl Builder {
         &mut self,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
-        self.footer_first = Some(paragraphs);
+        let blocks = self.materialize_header_blocks(
+            11,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )?;
+        self.footer_first = Some(blocks);
         Ok(())
     }
 
@@ -923,19 +993,43 @@ impl Builder {
         kind: SectionHeaderFooterKind,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        validate_header_footer_paragraphs(&paragraphs)?;
+        self.set_section_header_footer_blocks(
+            section,
+            kind,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )
+    }
+
+    /// Set a section-specific header or footer from typed paragraphs and
+    /// tables, preserving their document order.
+    pub fn set_section_header_footer_blocks(
+        &mut self,
+        section: usize,
+        kind: SectionHeaderFooterKind,
+        blocks: Vec<HeaderFooterBlock>,
+    ) -> Result<(), WriteError> {
+        let slot = section
+            .checked_mul(12)
+            .and_then(|base| base.checked_add(kind.slot()))
+            .ok_or_else(|| {
+                WriteError::InvalidData("DOC header/footer section slot overflows".to_string())
+            })?;
+        let blocks = self.materialize_header_blocks(slot, blocks)?;
         if self.section_header_footers.len() <= section {
             self.section_header_footers
                 .resize_with(section + 1, SectionHeaderFooter::default);
         }
         let target = &mut self.section_header_footers[section];
         match kind {
-            SectionHeaderFooterKind::OddHeader => target.odd_header = Some(paragraphs),
-            SectionHeaderFooterKind::EvenHeader => target.even_header = Some(paragraphs),
-            SectionHeaderFooterKind::FirstHeader => target.first_header = Some(paragraphs),
-            SectionHeaderFooterKind::OddFooter => target.odd_footer = Some(paragraphs),
-            SectionHeaderFooterKind::EvenFooter => target.even_footer = Some(paragraphs),
-            SectionHeaderFooterKind::FirstFooter => target.first_footer = Some(paragraphs),
+            SectionHeaderFooterKind::OddHeader => target.odd_header = Some(blocks),
+            SectionHeaderFooterKind::EvenHeader => target.even_header = Some(blocks),
+            SectionHeaderFooterKind::FirstHeader => target.first_header = Some(blocks),
+            SectionHeaderFooterKind::OddFooter => target.odd_footer = Some(blocks),
+            SectionHeaderFooterKind::EvenFooter => target.even_footer = Some(blocks),
+            SectionHeaderFooterKind::FirstFooter => target.first_footer = Some(blocks),
         }
         Ok(())
     }
@@ -948,83 +1042,202 @@ impl Builder {
         kind: SectionHeaderFooterKind,
         paragraphs: Vec<HeaderFooterParagraph>,
     ) -> Result<(), WriteError> {
-        let slot = section
-            .checked_mul(12)
-            .and_then(|base| base.checked_add(kind.slot()))
-            .ok_or_else(|| {
-                WriteError::InvalidData("DOC header picture section slot overflows".to_string())
-            })?;
-        let mut materialized = Vec::with_capacity(paragraphs.len());
-        for (paragraph_index, paragraph) in paragraphs.into_iter().enumerate() {
-            let Some(items) = paragraph.items() else {
-                materialized.push(paragraph);
-                continue;
-            };
-            let mut runs = Vec::with_capacity(items.len());
-            for (run_index, item) in items.iter().enumerate() {
-                match item {
-                    super::ParagraphItem::Text(text, formatting) => {
-                        runs.push((text.clone(), formatting.clone()));
-                    },
-                    super::ParagraphItem::Picture(picture, formatting) => {
-                        let mut formatting = formatting.clone();
-                        formatting.special = Some(true);
-                        self.register_header_picture_run(
-                            slot,
-                            paragraph_index,
-                            run_index,
-                            picture.clone(),
-                            None,
-                        )?;
-                        runs.push(("\u{0001}".to_string(), formatting));
-                    },
-                    super::ParagraphItem::FloatingPicture(picture, position, formatting) => {
-                        let mut formatting = formatting.clone();
-                        formatting.special = Some(true);
-                        self.register_header_picture_run(
-                            slot,
-                            paragraph_index,
-                            run_index,
-                            picture.clone(),
-                            Some(*position),
-                        )?;
-                        runs.push(("\u{0008}".to_string(), formatting));
-                    },
-                }
-            }
-            materialized.push(HeaderFooterParagraph::from_runs(
-                runs,
-                paragraph.formatting().clone(),
-            ));
-        }
-        self.set_section_header_footer(section, kind, materialized)
+        self.set_section_header_footer_blocks(
+            section,
+            kind,
+            paragraphs
+                .into_iter()
+                .map(HeaderFooterBlock::Paragraph)
+                .collect(),
+        )
     }
 
-    fn register_header_picture_run(
+    fn materialize_header_blocks(
         &mut self,
         slot: usize,
+        blocks: Vec<HeaderFooterBlock>,
+    ) -> Result<Vec<HeaderFooterBlockData>, WriteError> {
+        validate_header_footer_blocks(&blocks)?;
+        let mut paragraph_index = 0usize;
+        blocks
+            .into_iter()
+            .map(|block| self.materialize_header_block(slot, block, &mut paragraph_index))
+            .collect()
+    }
+
+    fn materialize_header_block(
+        &mut self,
+        slot: usize,
+        block: HeaderFooterBlock,
+        paragraph_index: &mut usize,
+    ) -> Result<HeaderFooterBlockData, WriteError> {
+        match block {
+            HeaderFooterBlock::Paragraph(paragraph) => {
+                let paragraph =
+                    self.materialize_header_paragraph(slot, paragraph, *paragraph_index)?;
+                *paragraph_index = paragraph_index.saturating_add(1);
+                Ok(HeaderFooterBlockData::Paragraph(paragraph))
+            },
+            HeaderFooterBlock::Table(table) => Ok(HeaderFooterBlockData::Table(
+                self.materialize_header_table(slot, table, paragraph_index)?,
+            )),
+        }
+    }
+
+    fn materialize_header_table(
+        &mut self,
+        slot: usize,
+        table: HeaderFooterTable,
+        paragraph_index: &mut usize,
+    ) -> Result<WritableTable, WriteError> {
+        let rows = table
+            .rows
+            .into_iter()
+            .map(|row| {
+                let cells = row
+                    .cells
+                    .into_iter()
+                    .map(|cell| self.materialize_header_cell(slot, cell, paragraph_index))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(TableRow {
+                    cells,
+                    formatting: row.formatting,
+                })
+            })
+            .collect::<Result<Vec<_>, WriteError>>()?;
+        Ok(WritableTable { rows })
+    }
+
+    fn materialize_header_cell(
+        &mut self,
+        slot: usize,
+        cell: HeaderFooterTableCell,
+        paragraph_index: &mut usize,
+    ) -> Result<TableCell, WriteError> {
+        let mut paragraphs = Vec::new();
+        let mut nested_tables = Vec::new();
+        for block in cell.blocks {
+            match block {
+                HeaderFooterBlock::Paragraph(paragraph) => {
+                    paragraphs.push(self.materialize_header_paragraph(
+                        slot,
+                        paragraph,
+                        *paragraph_index,
+                    )?);
+                    *paragraph_index = paragraph_index.saturating_add(1);
+                },
+                HeaderFooterBlock::Table(table) => {
+                    nested_tables.push(self.materialize_header_table(
+                        slot,
+                        table,
+                        paragraph_index,
+                    )?);
+                },
+            }
+        }
+        if paragraphs.is_empty() {
+            paragraphs.push(writable_paragraph_from_runs(
+                vec![(String::new(), CharacterFormatting::default())],
+                ParagraphFormatting::default(),
+            ));
+            *paragraph_index = paragraph_index.saturating_add(1);
+        }
+        Ok(TableCell {
+            paragraphs,
+            nested_tables,
+        })
+    }
+
+    fn materialize_header_paragraph(
+        &mut self,
+        slot: usize,
+        paragraph: HeaderFooterParagraph,
         paragraph_index: usize,
-        run_index: usize,
-        picture: crate::writer::images::Picture,
-        floating: Option<crate::writer::images::FloatingPosition>,
-    ) -> Result<(), WriteError> {
-        let shape_id = self.allocate_header_shape_id()?;
-        let picture_index = u32::try_from(self.header_pictures.len()).map_err(|_| {
-            WriteError::InvalidData("DOC header picture count exceeds the 32-bit range".to_string())
-        })?;
-        self.header_pictures.push(WriterPicture {
-            picture,
-            shape_id,
-            floating,
-        });
-        self.header_picture_runs.push(HeaderPictureRun {
-            slot,
-            paragraph_index,
-            run_index,
-            picture_index,
-            floating: floating.is_some(),
-        });
-        Ok(())
+    ) -> Result<WritableParagraph, WriteError> {
+        let Some(items) = paragraph.items() else {
+            return Ok(writable_paragraph_from_runs(
+                paragraph.runs,
+                paragraph.formatting,
+            ));
+        };
+        let mut runs = Vec::with_capacity(items.len());
+        for (run_index, item) in items.iter().enumerate() {
+            match item {
+                super::ParagraphItem::Text(text, formatting) => {
+                    runs.push(TextRun {
+                        text: text.clone(),
+                        formatting: formatting.clone(),
+                        picture_index: None,
+                        shape_index: None,
+                    });
+                },
+                super::ParagraphItem::Picture(picture, formatting)
+                | super::ParagraphItem::FloatingPicture(picture, _, formatting) => {
+                    let floating = match item {
+                        super::ParagraphItem::FloatingPicture(_, position, _) => Some(*position),
+                        super::ParagraphItem::Picture(_, _) => None,
+                        super::ParagraphItem::Text(_, _) => unreachable!(),
+                    };
+                    let shape_id = self.allocate_header_shape_id()?;
+                    let picture_index =
+                        u32::try_from(self.header_pictures.len()).map_err(|_| {
+                            WriteError::InvalidData(
+                                "DOC header picture count exceeds the 32-bit range".to_string(),
+                            )
+                        })?;
+                    self.header_pictures.push(WriterPicture {
+                        picture: picture.clone(),
+                        shape_id,
+                        floating,
+                    });
+                    let mut formatting = formatting.clone();
+                    formatting.special = Some(true);
+                    let text = if floating.is_some() {
+                        "\u{0008}"
+                    } else {
+                        "\u{0001}"
+                    };
+                    runs.push(TextRun {
+                        text: text.to_string(),
+                        formatting,
+                        picture_index: Some(picture_index),
+                        shape_index: None,
+                    });
+                    let _ = (slot, paragraph_index, run_index);
+                },
+            }
+        }
+        Ok(WritableParagraph {
+            runs,
+            formatting: paragraph.formatting,
+        })
+    }
+
+    fn header_data_paragraph_count(blocks: &[HeaderFooterBlockData]) -> usize {
+        blocks
+            .iter()
+            .map(|block| match block {
+                HeaderFooterBlockData::Paragraph(_) => 1,
+                HeaderFooterBlockData::Table(table) => table
+                    .rows
+                    .iter()
+                    .flat_map(|row| row.cells.iter())
+                    .map(|cell| {
+                        cell.paragraphs.len()
+                            + cell
+                                .nested_tables
+                                .iter()
+                                .map(|nested| {
+                                    Self::header_data_paragraph_count(&[
+                                        HeaderFooterBlockData::Table(nested.clone()),
+                                    ])
+                                })
+                                .sum::<usize>()
+                    })
+                    .sum::<usize>()
+                    .saturating_add(1),
+            })
+            .sum()
     }
 
     /// Add a footnote to the document.

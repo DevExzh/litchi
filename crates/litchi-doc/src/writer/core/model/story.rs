@@ -64,12 +64,12 @@ impl SectionHeaderFooterKind {
 /// Header/footer paragraphs selected for one main-story section.
 #[derive(Debug, Default)]
 pub(in crate::writer::core) struct SectionHeaderFooter {
-    pub odd_header: Option<Vec<HeaderFooterParagraph>>,
-    pub even_header: Option<Vec<HeaderFooterParagraph>>,
-    pub first_header: Option<Vec<HeaderFooterParagraph>>,
-    pub odd_footer: Option<Vec<HeaderFooterParagraph>>,
-    pub even_footer: Option<Vec<HeaderFooterParagraph>>,
-    pub first_footer: Option<Vec<HeaderFooterParagraph>>,
+    pub odd_header: Option<Vec<HeaderFooterBlockData>>,
+    pub even_header: Option<Vec<HeaderFooterBlockData>>,
+    pub first_header: Option<Vec<HeaderFooterBlockData>>,
+    pub odd_footer: Option<Vec<HeaderFooterBlockData>>,
+    pub even_footer: Option<Vec<HeaderFooterBlockData>>,
+    pub first_footer: Option<Vec<HeaderFooterBlockData>>,
 }
 
 impl HeaderKind {
@@ -91,20 +91,6 @@ pub(in crate::writer::core) struct HeaderAnchor {
     pub(in crate::writer::core) paragraph_index: usize,
     /// Which floating item the anchor belongs to.
     pub(in crate::writer::core) kind: FloatingAnchorKind,
-}
-
-/// A picture run embedded at a precise CP in one header/footer story.
-pub(in crate::writer::core) struct HeaderPictureRun {
-    /// Header-story slot, including the section group offset.
-    pub(in crate::writer::core) slot: usize,
-    /// Paragraph index within the slot.
-    pub(in crate::writer::core) paragraph_index: usize,
-    /// Run index within the paragraph.
-    pub(in crate::writer::core) run_index: usize,
-    /// Index into [`Builder::header_pictures`](super::Builder::header_pictures).
-    pub(in crate::writer::core) picture_index: u32,
-    /// Whether the run is a floating anchor (`0x0008`) or inline (`0x0001`).
-    pub(in crate::writer::core) floating: bool,
 }
 
 pub(in crate::writer::core) struct CommentStoryData {
@@ -194,6 +180,45 @@ pub struct HeaderFooterParagraph {
     pub(in crate::writer::core) runs: Vec<(String, CharacterFormatting)>,
     pub(in crate::writer::core) items: Option<Vec<ParagraphItem>>,
     pub(in crate::writer::core) formatting: ParagraphFormatting,
+}
+
+/// A typed block in a DOC header or footer story.
+#[derive(Debug, Clone)]
+pub enum HeaderFooterBlock {
+    /// A paragraph in document order.
+    Paragraph(HeaderFooterParagraph),
+    /// A table in document order.
+    Table(HeaderFooterTable),
+}
+
+/// A table authored in a DOC header or footer story.
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTable {
+    /// Rows in document order.
+    pub rows: Vec<HeaderFooterTableRow>,
+}
+
+/// One row in a [`HeaderFooterTable`].
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTableRow {
+    /// Cells in grid order. Horizontal merge continuation cells are included.
+    pub cells: Vec<HeaderFooterTableCell>,
+    /// Native DOC row and cell formatting.
+    pub formatting: crate::writer::tap::TableRow,
+}
+
+/// One cell in a [`HeaderFooterTableRow`].
+#[derive(Debug, Clone, Default)]
+pub struct HeaderFooterTableCell {
+    /// Paragraphs and nested tables in document order.
+    pub blocks: Vec<HeaderFooterBlock>,
+}
+
+/// Materialized header/footer content used by the DOC serializer.
+#[derive(Debug, Clone)]
+pub(in crate::writer::core) enum HeaderFooterBlockData {
+    Paragraph(WritableParagraph),
+    Table(WritableTable),
 }
 
 impl HeaderFooterParagraph {

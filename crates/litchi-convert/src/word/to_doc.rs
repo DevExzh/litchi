@@ -22,7 +22,8 @@ use litchi_doc::parts::tap::{
 };
 use litchi_doc::writer::{
     BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
-    HeaderFooterParagraph, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ListFormatOverride,
+    HeaderFooterBlock, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
+    HeaderFooterTableRow, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ListFormatOverride,
     ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem,
     Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
@@ -1547,6 +1548,208 @@ impl Writer<'_, '_, '_> {
         Ok(out)
     }
 
+    fn header_blocks(
+        &mut self,
+        blocks: &[Block],
+        story: Story,
+        location: Location,
+    ) -> Result<Vec<HeaderFooterBlock>> {
+        let mut out = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            match block {
+                Block::Paragraph(paragraph) => {
+                    let (items, formatting) =
+                        self.paragraph_items(paragraph, story, index, false)?;
+                    out.push(HeaderFooterBlock::Paragraph(
+                        HeaderFooterParagraph::from_items(items, formatting),
+                    ));
+                },
+                Block::Table(table) => {
+                    out.push(HeaderFooterBlock::Table(
+                        self.header_table(table, story, location)?,
+                    ));
+                },
+            }
+        }
+        Ok(out)
+    }
+
+    fn header_table(
+        &mut self,
+        table: &Table,
+        story: Story,
+        location: Location,
+    ) -> Result<HeaderFooterTable> {
+        let columns: usize = table
+            .rows
+            .iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(1)
+            .clamp(1, 63);
+        if table.rows.is_empty() {
+            self.loss_once(Category::Tables, location, Reason::NotRepresentable)?;
+            return Ok(HeaderFooterTable::default());
+        }
+        let widths: Vec<u16> = (0..columns)
+            .map(|column| {
+                table
+                    .grid
+                    .get(column)
+                    .and_then(|width| u16::try_from(*width).ok())
+                    .filter(|width| *width > 0)
+                    .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
+            })
+            .collect();
+        let mut header_prefix = true;
+        let mut merging = vec![false; columns];
+        let mut rows = Vec::with_capacity(table.rows.len());
+        for (row_index, row) in table.rows.iter().enumerate() {
+            let mut formatting = litchi_doc::writer::TableRow::default();
+            header_prefix &= row.props.header;
+            formatting.is_header = header_prefix;
+            formatting.allow_break = !row.props.cant_split;
+            formatting.height = match row.props.height {
+                Some(crate::word::model::RowHeight::AtLeast(value)) => {
+                    i16::try_from(value).unwrap_or(i16::MAX)
+                },
+                Some(crate::word::model::RowHeight::Exact(value)) => {
+                    -i16::try_from(value).unwrap_or(i16::MAX)
+                },
+                None => 0,
+            };
+            let mut cells = Vec::new();
+            let mut column = 0usize;
+            for cell in &row.cells {
+                let span = usize::from(cell.props.grid_span.max(1));
+                for part in 0..span {
+                    if column >= columns {
+                        break;
+                    }
+                    let mut doc_cell = litchi_doc::writer::TableCell {
+                        width: widths[column],
+                        merged: part > 0,
+                        ..Default::default()
+                    };
+                    doc_cell.vertical_merge = match cell.props.vertical_merge {
+                        Some(VerticalMerge::Restart) => {
+                            merging[column] = true;
+                            VerticalMergeStatus::First
+                        },
+                        Some(VerticalMerge::Continue) if merging[column] => {
+                            VerticalMergeStatus::Merged
+                        },
+                        Some(VerticalMerge::Continue) => {
+                            merging[column] = true;
+                            VerticalMergeStatus::First
+                        },
+                        None => {
+                            merging[column] = false;
+                            VerticalMergeStatus::None
+                        },
+                    };
+                    let blocks = if part == 0 {
+                        self.header_blocks(&cell.blocks, story, location)?
+                    } else {
+                        vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                            "",
+                        ))]
+                    };
+                    if part == 0 {
+                        doc_cell.vertical_alignment = match cell.props.vertical_align {
+                            Some(crate::word::model::CellVerticalAlign::Center) => {
+                                VerticalAlignment::Center
+                            },
+                            Some(crate::word::model::CellVerticalAlign::Bottom) => {
+                                VerticalAlignment::Bottom
+                            },
+                            _ => VerticalAlignment::Top,
+                        };
+                        let borders = &cell.props.borders;
+                        let fallback = &table.props.borders;
+                        doc_cell.borders = CellBorders {
+                            top: borders.top.or(fallback.top).map(tap_border),
+                            left: borders.left.or(fallback.left).map(tap_border),
+                            bottom: borders.bottom.or(fallback.bottom).map(tap_border),
+                            right: borders.right.or(fallback.right).map(tap_border),
+                            diagonal_down: None,
+                            diagonal_up: None,
+                        };
+                        doc_cell.shading = cell.props.shading.map(cell_shading);
+                        doc_cell.no_wrap = cell.props.no_wrap;
+                        doc_cell.fit_text = cell.props.fit_text;
+                        doc_cell.padding_top = cell
+                            .props
+                            .margins
+                            .top
+                            .and_then(|value| u16::try_from(value).ok());
+                        doc_cell.padding_left = cell
+                            .props
+                            .margins
+                            .left
+                            .and_then(|value| u16::try_from(value).ok());
+                        doc_cell.padding_bottom = cell
+                            .props
+                            .margins
+                            .bottom
+                            .and_then(|value| u16::try_from(value).ok());
+                        doc_cell.padding_right = cell
+                            .props
+                            .margins
+                            .right
+                            .and_then(|value| u16::try_from(value).ok());
+                    }
+                    formatting.cells.push(doc_cell);
+                    cells.push(HeaderFooterTableCell { blocks });
+                    column += 1;
+                }
+            }
+            while formatting.cells.len() < columns {
+                merging[formatting.cells.len()] = false;
+                formatting.cells.push(litchi_doc::writer::TableCell {
+                    width: widths[formatting.cells.len()],
+                    ..Default::default()
+                });
+                cells.push(HeaderFooterTableCell {
+                    blocks: vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
+                        "",
+                    ))],
+                });
+            }
+            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+                for cell in &mut formatting.cells {
+                    cell.borders = CellBorders::default();
+                }
+                self.loss_once(
+                    Category::Tables,
+                    location,
+                    Reason::ExceedsTargetLimit {
+                        limit: crate::report::TargetLimit::RecordSize,
+                        value: columns as u64,
+                        maximum: MAX_ROW_PROPERTY_BYTES as u64,
+                    },
+                )?;
+            }
+            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
+                for cell in &mut formatting.cells {
+                    cell.shading = None;
+                    cell.padding_top = None;
+                    cell.padding_left = None;
+                    cell.padding_bottom = None;
+                    cell.padding_right = None;
+                }
+            }
+            rows.push(HeaderFooterTableRow { cells, formatting });
+            let _ = row_index;
+        }
+        Ok(HeaderFooterTable { rows })
+    }
+
     fn headers_footers(&mut self) -> Result<()> {
         let model = self.model;
         let story_for = |header: bool| if header { Story::Header } else { Story::Footer };
@@ -1554,21 +1757,10 @@ impl Writer<'_, '_, '_> {
             for (header, set) in [(true, &section.headers), (false, &section.footers)] {
                 for (kind, blocks) in [(0u8, &set.default), (1, &set.first), (2, &set.even)] {
                     let Some(blocks) = blocks else { continue };
-                    let mut paragraphs = Vec::new();
-                    for (index, paragraph) in self
-                        .cell_paragraphs(
-                            blocks,
-                            Location::Section {
-                                index: section_index,
-                            },
-                        )?
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let (items, formatting) =
-                            self.paragraph_items(paragraph, story_for(header), index, false)?;
-                        paragraphs.push(HeaderFooterParagraph::from_items(items, formatting));
-                    }
+                    let location = Location::Section {
+                        index: section_index,
+                    };
+                    let blocks = self.header_blocks(blocks, story_for(header), location)?;
                     let kind = match (header, kind) {
                         (true, 0) => litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
                         (true, 1) => litchi_doc::writer::SectionHeaderFooterKind::FirstHeader,
@@ -1578,7 +1770,7 @@ impl Writer<'_, '_, '_> {
                         (false, _) => litchi_doc::writer::SectionHeaderFooterKind::EvenFooter,
                     };
                     self.builder
-                        .set_section_header_footer_items(section_index, kind, paragraphs)
+                        .set_section_header_footer_blocks(section_index, kind, blocks)
                         .map_err(write_error)?;
                     self.recorder.converted(Category::HeadersFooters, 1);
                 }
