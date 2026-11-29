@@ -553,6 +553,88 @@ fn writes_shared_definition_immediately_after_anchor_and_exp_followers() {
 }
 
 #[test]
+fn row_headers_encode_sparse_column_spans_without_cross_row_scans() {
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_cell(0, 0, "first");
+    sheet.set_cell(0, 1_023, "edge");
+    sheet.set_cell(0, 1_024, "next");
+    sheet.set_cell(3, 7, "later");
+    sheet.set_cell(65_535, 16_383, "last");
+
+    let mut buffer = Vec::new();
+    let mut writer = Encoder::new(&mut buffer, crate::raw::Limits::DEFAULT);
+    let mut shared_strings = crate::writer::SharedStringsWriter::new();
+    sheet.write_cells(&mut writer, &mut shared_strings).unwrap();
+    let records = Records::new(&buffer, crate::raw::Limits::DEFAULT)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let rows = records
+        .iter()
+        .filter(|record| record.kind() == kind::ROW_HDR)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3);
+
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[0..4].try_into().unwrap()),
+        0
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[13..17].try_into().unwrap()),
+        2
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[17..21].try_into().unwrap()),
+        0
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[21..25].try_into().unwrap()),
+        1_023
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[25..29].try_into().unwrap()),
+        1_024
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[0].payload()[29..33].try_into().unwrap()),
+        1_024
+    );
+
+    assert_eq!(
+        u32::from_le_bytes(rows[1].payload()[0..4].try_into().unwrap()),
+        3
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[1].payload()[13..17].try_into().unwrap()),
+        1
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[1].payload()[17..21].try_into().unwrap()),
+        7
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[1].payload()[21..25].try_into().unwrap()),
+        7
+    );
+
+    assert_eq!(
+        u32::from_le_bytes(rows[2].payload()[0..4].try_into().unwrap()),
+        65_535
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[2].payload()[13..17].try_into().unwrap()),
+        1
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[2].payload()[17..21].try_into().unwrap()),
+        16_383
+    );
+    assert_eq!(
+        u32::from_le_bytes(rows[2].payload()[21..25].try_into().unwrap()),
+        16_383
+    );
+}
+
+#[test]
 fn writes_unsupported_group_definition_losslessly() {
     use crate::package::records::Stream;
     use std::io::Cursor;
