@@ -88,27 +88,6 @@ const SLIDE_SHAPE: Grow = Grow::Shape {
 };
 
 /// Every format the enabled features cover, in a stable order.
-#[cfg(any(
-    feature = "docx",
-    feature = "doc",
-    feature = "rtf",
-    feature = "odt",
-    feature = "oth",
-    feature = "odm",
-    feature = "pages",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "xls",
-    feature = "ods",
-    feature = "numbers",
-    feature = "pptx",
-    feature = "ppt",
-    feature = "odp",
-    feature = "keynote",
-    feature = "odg",
-    feature = "odc",
-    feature = "odb"
-))]
 pub fn specs() -> Vec<Spec> {
     let text = |name, format| Spec {
         name,
@@ -137,113 +116,89 @@ pub fn specs() -> Vec<Spec> {
         set_key: "value",
         selector: "cell",
     };
-    let mut specs = Vec::new();
-    #[cfg(feature = "docx")]
-    specs.push(text("docx", FileFormat::Docx));
-    #[cfg(feature = "doc")]
-    specs.push(text("doc", FileFormat::Doc));
-    #[cfg(feature = "rtf")]
-    specs.push(text("rtf", FileFormat::Rtf));
-    #[cfg(feature = "odt")]
-    specs.push(text("odt", FileFormat::Odt));
-    #[cfg(feature = "oth")]
-    specs.push(text("oth", FileFormat::Oth));
-    #[cfg(feature = "odm")]
-    specs.push(text("odm", FileFormat::Odm));
-    #[cfg(feature = "pages")]
-    specs.push(text("pages", FileFormat::Pages));
-    #[cfg(feature = "xlsx")]
-    specs.push(cells("xlsx", FileFormat::Xlsx));
-    #[cfg(feature = "xlsb")]
-    specs.push(cells("xlsb", FileFormat::Xlsb));
-    #[cfg(feature = "xls")]
-    specs.push(cells("xls", FileFormat::Xls));
-    #[cfg(feature = "ods")]
-    specs.push(cells("ods", FileFormat::Ods));
-    #[cfg(feature = "numbers")]
-    specs.push(cells("numbers", FileFormat::Numbers));
-    #[cfg(feature = "pptx")]
-    specs.push(slides("pptx", FileFormat::Pptx));
-    #[cfg(feature = "ppt")]
-    specs.push(slides("ppt", FileFormat::Ppt));
-    #[cfg(feature = "odp")]
-    specs.push(slides("odp", FileFormat::Odp));
-    #[cfg(feature = "keynote")]
-    specs.push(slides("keynote", FileFormat::Keynote));
-    #[cfg(feature = "odg")]
-    specs.push(Spec {
-        name: "odg",
-        format: FileFormat::Odg,
-        prelude: Some(("/", "page")),
-        grow: Grow::Shape {
-            parent: "/page[1]",
-            kind: "shape",
-            props: &[
-                ("x", "1cm"),
-                ("y", "1cm"),
-                ("width", "4cm"),
-                ("height", "1cm"),
-            ],
+    let specs: &[Spec] = &[
+        #[cfg(feature = "docx")]
+        text("docx", FileFormat::Docx),
+        #[cfg(feature = "doc")]
+        text("doc", FileFormat::Doc),
+        #[cfg(feature = "rtf")]
+        text("rtf", FileFormat::Rtf),
+        #[cfg(feature = "odt")]
+        text("odt", FileFormat::Odt),
+        #[cfg(feature = "oth")]
+        text("oth", FileFormat::Oth),
+        #[cfg(feature = "odm")]
+        text("odm", FileFormat::Odm),
+        #[cfg(feature = "pages")]
+        text("pages", FileFormat::Pages),
+        #[cfg(feature = "xlsx")]
+        cells("xlsx", FileFormat::Xlsx),
+        #[cfg(feature = "xlsb")]
+        cells("xlsb", FileFormat::Xlsb),
+        #[cfg(feature = "xls")]
+        cells("xls", FileFormat::Xls),
+        #[cfg(feature = "ods")]
+        cells("ods", FileFormat::Ods),
+        #[cfg(feature = "numbers")]
+        cells("numbers", FileFormat::Numbers),
+        #[cfg(feature = "pptx")]
+        slides("pptx", FileFormat::Pptx),
+        #[cfg(feature = "ppt")]
+        slides("ppt", FileFormat::Ppt),
+        #[cfg(feature = "odp")]
+        slides("odp", FileFormat::Odp),
+        #[cfg(feature = "keynote")]
+        slides("keynote", FileFormat::Keynote),
+        #[cfg(feature = "odg")]
+        Spec {
+            name: "odg",
+            format: FileFormat::Odg,
+            prelude: Some(("/", "page")),
+            grow: Grow::Shape {
+                parent: "/page[1]",
+                kind: "shape",
+                props: &[
+                    ("x", "1cm"),
+                    ("y", "1cm"),
+                    ("width", "4cm"),
+                    ("height", "1cm"),
+                ],
+            },
+            set_path: page_shape,
+            set_key: "text",
+            selector: "shape",
         },
-        set_path: page_shape,
-        set_key: "text",
-        selector: "shape",
-    });
-    #[cfg(feature = "odc")]
-    specs.push(Spec {
-        name: "odc",
-        format: FileFormat::Odc,
-        prelude: None,
-        grow: Grow::Named {
-            parent: "/",
-            kind: "series",
-            keys: [("values", "local-table.B2:B"), ("label", "local-table.A")],
+        #[cfg(feature = "odc")]
+        Spec {
+            name: "odc",
+            format: FileFormat::Odc,
+            prelude: None,
+            grow: Grow::Named {
+                parent: "/",
+                kind: "series",
+                keys: [("values", "local-table.B2:B"), ("label", "local-table.A")],
+            },
+            set_path: series,
+            set_key: "label",
+            selector: "series",
         },
-        set_path: series,
-        set_key: "label",
-        selector: "series",
-    });
-    #[cfg(feature = "odb")]
-    specs.push(Spec {
-        name: "odb",
-        format: FileFormat::Odb,
-        prelude: None,
-        grow: Grow::Named {
-            parent: "/",
-            kind: "query",
-            keys: [("name", "q"), ("command", "SELECT ")],
+        #[cfg(feature = "odb")]
+        Spec {
+            name: "odb",
+            format: FileFormat::Odb,
+            prelude: None,
+            grow: Grow::Named {
+                parent: "/",
+                kind: "query",
+                keys: [("name", "q"), ("command", "SELECT ")],
+            },
+            set_path: query,
+            set_key: "command",
+            selector: "query",
         },
-        set_path: query,
-        set_key: "command",
-        selector: "query",
-    });
+    ];
     let _ = (&text, &slides, &cells);
-    specs
-}
-
-#[cfg(not(any(
-    feature = "docx",
-    feature = "doc",
-    feature = "rtf",
-    feature = "odt",
-    feature = "oth",
-    feature = "odm",
-    feature = "pages",
-    feature = "xlsx",
-    feature = "xlsb",
-    feature = "xls",
-    feature = "ods",
-    feature = "numbers",
-    feature = "pptx",
-    feature = "ppt",
-    feature = "odp",
-    feature = "keynote",
-    feature = "odg",
-    feature = "odc",
-    feature = "odb"
-)))]
-pub fn specs() -> Vec<Spec> {
-    Vec::new()
+    specs.to_vec()
 }
 
 /// The spec named `name`, if its feature is enabled.
