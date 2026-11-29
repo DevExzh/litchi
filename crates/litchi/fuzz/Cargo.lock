@@ -1019,7 +1019,12 @@ dependencies = [
  "litchi-keynote",
  "litchi-markdown",
  "litchi-numbers",
+ "litchi-odb",
+ "litchi-odc",
  "litchi-odf-common",
+ "litchi-odg",
+ "litchi-odi",
+ "litchi-odm",
  "litchi-odp",
  "litchi-ods",
  "litchi-odt",
@@ -1027,6 +1032,7 @@ dependencies = [
  "litchi-ooxml-common",
  "litchi-opc",
  "litchi-ops",
+ "litchi-oth",
  "litchi-pages",
  "litchi-ppt",
  "litchi-pptx",
@@ -1682,6 +1688,7 @@ dependencies = [
  "litchi-drawingml",
  "litchi-ooxml-common",
  "litchi-opc",
+ "litchi-slide",
  "memchr",
  "quick-xml 0.41.0",
  "rand",
@@ -1743,6 +1750,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "litchi-slide"
+version = "0.0.1"
+dependencies = [
+ "litchi-core",
+]
+
+[[package]]
 name = "litchi-spreadsheet-drawing"
 version = "0.0.1"
 dependencies = [
@@ -1786,6 +1800,7 @@ dependencies = [
  "litchi-odraw",
  "litchi-ograph",
  "litchi-ole-common",
+ "litchi-sheet",
  "litchi-sign",
  "litchi-vba",
  "rand",
@@ -1838,6 +1853,7 @@ dependencies = [
  "smallvec",
  "thiserror",
  "unicode-normalization",
+ "xml-minifier",
 ]
 
 [[package]]

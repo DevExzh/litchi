@@ -599,6 +599,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "litchi-sheet"
+version = "0.0.1"
+dependencies = [
+ "litchi-core",
+ "thiserror",
+]
+
+[[package]]
 name = "litchi-sign"
 version = "0.0.1"
 dependencies = [
@@ -640,6 +648,7 @@ dependencies = [
  "litchi-odraw",
  "litchi-ograph",
  "litchi-ole-common",
+ "litchi-sheet",
  "litchi-sign",
  "litchi-vba",
  "rand",

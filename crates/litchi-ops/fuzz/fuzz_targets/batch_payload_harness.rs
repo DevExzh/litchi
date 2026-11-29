@@ -17,7 +17,7 @@
 use litchi_ops::batch::{self, SourceLimits};
 use litchi_ops::path::PathArg;
 use litchi_ops::query::Query;
-use litchi_ops::{BatchItem, Code, PropValue};
+use litchi_ops::{BatchItem, Code, Key, PropValue};
 
 /// Input bound: the default limits are 512 MiB and 100,000 items, far past
 /// what a fuzzing iteration should decode.
@@ -59,7 +59,7 @@ pub fn exercise(data: &[u8]) -> Option<usize> {
 
 fn check_item(item: &BatchItem<'_>) {
     item.validate().expect("decoded items carry a command");
-    assert!(!item.command.trim().is_empty());
+    assert!(!item.command.as_str().trim().is_empty());
     assert!(
         item.clone().into_owned() == *item,
         "into_owned changed an item"
@@ -97,7 +97,7 @@ fn check_item(item: &BatchItem<'_>) {
         assert_eq!(props.iter().count(), props.len());
         for (key, value) in props.iter() {
             assert!(
-                props.get(key.as_str()).is_some(),
+                props.get(Key::wire(key.as_str())).is_some(),
                 "a decoded key is not found"
             );
             if let PropValue::Number(number) = value {
