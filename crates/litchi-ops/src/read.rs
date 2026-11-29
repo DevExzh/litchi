@@ -8,6 +8,8 @@ use crate::query::{IntoQuery, Matches};
 use crate::view::{Mode, Options};
 use crate::{Error, Family, File, Result};
 use litchi_core::FileFormat;
+#[cfg(workbook_view)]
+use litchi_core::sheet::{WorkbookTrait, Worksheet};
 
 /// A line window applied to renderers whose native view adapter predates the
 /// public bounded options API. It buffers only the current line, so a large
@@ -602,6 +604,13 @@ impl File {
         options: &Options,
         output: &mut W,
     ) -> Result<()> {
+        #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+        if matches!(self, Self::Numbers(_))
+            && matches!(mode, Mode::Text | Mode::Annotated)
+            && (options.range().is_some() || options.columns().is_some())
+        {
+            return self.write_numbers_selection(mode, options, output);
+        }
         if mode == Mode::Issues && crate::view::issues::renders(self) {
             return crate::view::issues::view_to(self, options, output);
         }
@@ -647,6 +656,112 @@ impl File {
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),
         }
+    }
+
+    #[cfg(all(iwork_adapter, feature = "numbers", workbook_view))]
+    fn write_numbers_selection<W: fmt::Write + ?Sized>(
+        &self,
+        mode: Mode,
+        options: &Options,
+        output: &mut W,
+    ) -> Result<()> {
+        let workbook = self.workbook()?;
+        let selected_range = options.range();
+        let selected_sheet = selected_range.map(|range| range.sheet());
+        let selected_columns = options.columns();
+        for index in 0..workbook.worksheet_count()? {
+            let worksheet = workbook.worksheet_by_index(index)?;
+            if selected_sheet.is_some_and(|name| !worksheet.name().eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            let (first_column, first_row, last_column, last_row) = selected_range
+                .map(|range| {
+                    let (first_column, first_row) = range.first();
+                    let (last_column, last_row) = range.last();
+                    (first_column, first_row, last_column, last_row)
+                })
+                .unwrap_or((0, 0, u32::MAX, u32::MAX));
+            let last_row = last_row.min(worksheet.row_count().saturating_sub(1) as u32);
+            for row_index in first_row..=last_row {
+                if row_index as usize >= worksheet.row_count() {
+                    break;
+                }
+                let row = worksheet.row(row_index as usize)?;
+                let mut wrote_cell = false;
+                if mode == Mode::Annotated {
+                    output
+                        .write_str(worksheet.name())
+                        .map_err(|_| view_sink_error(self.format()))?;
+                    output
+                        .write_str("!")
+                        .map_err(|_| view_sink_error(self.format()))?;
+                }
+                for (column, value) in row.iter().enumerate() {
+                    let column = column as u32;
+                    if column < first_column || column > last_column {
+                        continue;
+                    }
+                    if selected_columns.is_some_and(|columns| {
+                        !columns.iter().any(|selected| selected.index() == column)
+                    }) {
+                        continue;
+                    }
+                    if wrote_cell {
+                        output
+                            .write_str("\t")
+                            .map_err(|_| view_sink_error(self.format()))?;
+                    }
+                    write_cell_value(output, value, self.format())?;
+                    wrote_cell = true;
+                }
+                if wrote_cell || mode == Mode::Annotated {
+                    output
+                        .write_str("\n")
+                        .map_err(|_| view_sink_error(self.format()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(workbook_view)]
+fn write_cell_value<W: fmt::Write + ?Sized>(
+    output: &mut W,
+    value: &litchi_core::sheet::CellValue,
+    format: Option<FileFormat>,
+) -> Result<()> {
+    let text = match value {
+        litchi_core::sheet::CellValue::Empty => "".to_owned(),
+        litchi_core::sheet::CellValue::Bool(value) => value.to_string(),
+        litchi_core::sheet::CellValue::Int(value) => value.to_string(),
+        litchi_core::sheet::CellValue::Float(value)
+        | litchi_core::sheet::CellValue::DateTime(value) => value.to_string(),
+        litchi_core::sheet::CellValue::String(value)
+        | litchi_core::sheet::CellValue::Error(value) => value.clone(),
+        litchi_core::sheet::CellValue::Formula {
+            formula,
+            cached_value,
+            ..
+        } => {
+            if let Some(cached_value) = cached_value.as_deref() {
+                return write_cell_value(output, cached_value, format);
+            }
+            formula.clone()
+        },
+    };
+    output.write_str(&text).map_err(|_| view_sink_error(format))
+}
+
+#[cfg(workbook_view)]
+fn view_sink_error(format: Option<FileFormat>) -> Error {
+    let error = Error::new(
+        crate::Code::IoError,
+        "the view output sink refused to write",
+    );
+    match format {
+        Some(format) => error.with_format(format),
+        None => error,
     }
 }
 
@@ -710,10 +825,10 @@ impl File {
                     "worksheet columns and ranges apply only to workbook views",
                 ));
             }
-            if matches!(
-                self.format(),
-                Some(FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)
-            ) {
+            if matches!(self.format(), Some(FileFormat::Pages | FileFormat::Keynote))
+                || (self.format() == Some(FileFormat::Numbers)
+                    && !matches!(mode, Mode::Text | Mode::Annotated))
+            {
                 let mut error = Error::new(
                     crate::Code::UnsupportedCapability,
                     "worksheet columns and ranges are not supported for iWork views",
