@@ -37,7 +37,11 @@ pub enum ImagePolicy {
 pub struct Limits {
     /// The largest source document accepted, in bytes.
     pub max_input_bytes: u64,
-    /// The largest converted document produced, in bytes.
+    /// The largest serialized converted document retained, in bytes.
+    ///
+    /// The family writer streams into this ceiling before the final artifact
+    /// buffer grows beyond it. The ceiling does not bound memory used by a
+    /// decoded source model or intermediate semantic structures.
     pub max_output_bytes: u64,
     /// How many findings the report records. Further findings are only
     /// counted ([`Report::omitted_findings`](crate::Report::omitted_findings)).

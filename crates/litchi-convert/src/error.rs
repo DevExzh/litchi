@@ -83,6 +83,9 @@ pub enum LeafError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// The source is a password-protected OOXML package wrapped in OLE2.
+    #[error("the source is encrypted and requires a password or decryption support")]
+    PasswordRequired,
     /// The source format could not be recognized as an OLE2 or OOXML
     /// Office document.
     #[error("the source is not a recognized OLE2 or OOXML Office document")]

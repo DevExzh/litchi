@@ -15,6 +15,7 @@ mod model {
 
 use litchi_core::FileFormat;
 
+use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Category, Converted, Location, Reason, Recorder, Story};
@@ -566,9 +567,11 @@ pub(crate) fn convert_bytes(
                 litchi_doc::Package::from_bytes_with_options(input, doc_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             doc_to_docx(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Docx, FileFormat::Doc) => {
@@ -576,9 +579,11 @@ pub(crate) fn convert_bytes(
                 litchi_docx::Package::from_bytes_with_options(input, docx_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
             docx_to_doc(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         _ => Err(Error::Unsupported {
