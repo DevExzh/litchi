@@ -963,9 +963,7 @@ impl BatchEdit<'_> {
         }
         if let Some(part_uri) = requested_part_uri {
             validate_svg_part_uri(part_uri)?;
-            part_uri
-                .rels_uri()
-                .map_err(|error| Error::Uri(error.to_string()))?;
+            part_uri.rels_uri().map_err(Error::Uri)?;
         }
         let relationship_id = self.allocate_relationship_id(requested_relationship_id)?;
         validate_relationship_id(&relationship_id)?;
@@ -976,9 +974,7 @@ impl BatchEdit<'_> {
         }
         let part_uri = self.allocate_part_uri(requested_part_uri)?;
         validate_svg_part_uri(&part_uri)?;
-        let rels_uri = part_uri
-            .rels_uri()
-            .map_err(|error| Error::Uri(error.to_string()))?;
+        let rels_uri = part_uri.rels_uri().map_err(Error::Uri)?;
         if self.physical_name_in_use(part_uri.membername())
             || self.physical_name_in_use(rels_uri.membername())
         {
@@ -1963,7 +1959,7 @@ fn validate_effective_graph(candidate: &EffectiveTopology<'_>, before: &Snapshot
         .first()
         .map(|state| state.relationship_fingerprint.as_ref())
         .unwrap_or(&[]);
-    let package_owner = PackURI::new("/").map_err(|error| Error::Uri(error.to_string()))?;
+    let package_owner = PackURI::new("/").map_err(Error::Uri)?;
     validate_effective_relationship_targets(
         candidate,
         &package_owner,
@@ -2026,7 +2022,7 @@ fn validate_effective_relationship_targets(
 fn effective_relationship_fingerprints(
     candidate: &EffectiveTopology<'_>,
 ) -> Result<Vec<RelationshipFingerprint>> {
-    let root = PackURI::new("/").map_err(|error| Error::Uri(error.to_string()))?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     let mut result = Vec::new();
     result
         .try_reserve(candidate.package_relationships().len())
@@ -2666,7 +2662,7 @@ fn closure_inventory(
     Arc<[ContentTypeFingerprint]>,
 )> {
     let mut relationships = Vec::new();
-    let root = PackURI::new("/").map_err(|error| Error::Uri(error.to_string()))?;
+    let root = PackURI::new("/").map_err(Error::Uri)?;
     relationships
         .try_reserve(package.physical_package()?.rels().len())
         .map_err(|source| Error::Allocation {
@@ -3607,7 +3603,7 @@ fn validate_svg_part_uri(uri: &PackURI) -> Result<()> {
     if !uri.as_str().starts_with("/word/media/")
         || !uri.as_str().to_ascii_lowercase().ends_with(".svg")
     {
-        return Err(Error::Uri(format!(
+        return Err(Error::Invalid(format!(
             "SVG media URI '{}' is outside /word/media or lacks .svg",
             uri.as_str()
         )));

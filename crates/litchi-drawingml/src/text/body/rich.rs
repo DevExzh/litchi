@@ -402,7 +402,7 @@ fn write_font(out: &mut String, element: &str, font: &Font) {
     out.push('"');
     if let Some(panose) = &font.panose {
         out.push_str(" panose=\"");
-        escape(out, panose);
+        escape(out, panose.as_str());
         out.push('"');
     }
     if let Some(pitch) = font.pitch_family {

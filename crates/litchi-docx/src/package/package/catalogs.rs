@@ -69,7 +69,7 @@ impl Package {
     ///
     /// Returns an error for an invalid part name.
     pub fn part_xml(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>> {
-        let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Invalid)?;
+        let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
         Ok(self.opc.get_part(&uri).ok().map(|part| part.blob_arc()))
     }
 

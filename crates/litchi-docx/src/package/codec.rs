@@ -66,8 +66,7 @@ impl Package {
         let mut opc = OpcPackage::new();
 
         // Create document.xml part
-        let doc_partname = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document partname: {e}")))?;
+        let doc_partname = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
         let doc_part = BlobPart::new(
             doc_partname.clone(),
             ct::WML_DOCUMENT_MAIN.to_string(),
@@ -79,8 +78,7 @@ impl Package {
         opc.add_part(Box::new(doc_part));
 
         // Create styles.xml part with dynamic style generation
-        let styles_partname = PackURI::new("/word/styles.xml")
-            .map_err(|e| Error::InvalidUri(format!("styles partname: {e}")))?;
+        let styles_partname = PackURI::new("/word/styles.xml").map_err(Error::InvalidUri)?;
 
         // Generate default styles dynamically
         use crate::writer::style::{Style as DraftStyle, generate_styles_xml};
@@ -121,8 +119,7 @@ impl Package {
         opc.add_part(Box::new(styles_part));
 
         // Create settings.xml part
-        let settings_partname = PackURI::new("/word/settings.xml")
-            .map_err(|e| Error::InvalidUri(format!("settings partname: {e}")))?;
+        let settings_partname = PackURI::new("/word/settings.xml").map_err(Error::InvalidUri)?;
         let settings_part = BlobPart::new(
             settings_partname,
             ct::WML_SETTINGS.to_string(),
@@ -134,8 +131,7 @@ impl Package {
         opc.add_part(Box::new(settings_part));
 
         // Create fontTable.xml part
-        let font_table_partname = PackURI::new("/word/fontTable.xml")
-            .map_err(|e| Error::InvalidUri(format!("fontTable partname: {e}")))?;
+        let font_table_partname = PackURI::new("/word/fontTable.xml").map_err(Error::InvalidUri)?;
         let font_table_part = BlobPart::new(
             font_table_partname,
             ct::WML_FONT_TABLE.to_string(),
@@ -147,8 +143,8 @@ impl Package {
         opc.add_part(Box::new(font_table_part));
 
         // Create webSettings.xml part
-        let web_settings_partname = PackURI::new("/word/webSettings.xml")
-            .map_err(|e| Error::InvalidUri(format!("webSettings partname: {e}")))?;
+        let web_settings_partname =
+            PackURI::new("/word/webSettings.xml").map_err(Error::InvalidUri)?;
         let web_settings_xml = docx_web::raw::write(
             &docx_web::Settings::default(),
             docx_web::Conformance::Transitional,
@@ -165,8 +161,7 @@ impl Package {
         opc.add_part(Box::new(web_settings_part));
 
         // Create core.xml part (core properties)
-        let core_props_partname = PackURI::new("/docProps/core.xml")
-            .map_err(|e| Error::InvalidUri(format!("core.xml partname: {e}")))?;
+        let core_props_partname = PackURI::new("/docProps/core.xml").map_err(Error::InvalidUri)?;
         let core_props_part = BlobPart::new(
             core_props_partname,
             ct::OPC_CORE_PROPERTIES.to_string(),
@@ -177,8 +172,7 @@ impl Package {
         opc.add_part(Box::new(core_props_part));
 
         // Create app.xml part (extended properties)
-        let app_props_partname = PackURI::new("/docProps/app.xml")
-            .map_err(|e| Error::InvalidUri(format!("app.xml partname: {e}")))?;
+        let app_props_partname = PackURI::new("/docProps/app.xml").map_err(Error::InvalidUri)?;
         let app_props_part = BlobPart::new(
             app_props_partname,
             ct::OFC_EXTENDED_PROPERTIES.to_string(),
@@ -189,8 +183,7 @@ impl Package {
         opc.add_part(Box::new(app_props_part));
 
         // Create theme1.xml part
-        let theme_partname = PackURI::new("/word/theme/theme1.xml")
-            .map_err(|e| Error::InvalidUri(format!("theme partname: {e}")))?;
+        let theme_partname = PackURI::new("/word/theme/theme1.xml").map_err(Error::InvalidUri)?;
         let theme_part = BlobPart::new(
             theme_partname,
             ct::OFC_THEME.to_string(),
@@ -203,8 +196,7 @@ impl Package {
         opc.add_part(Box::new(theme_part));
 
         // Create numbering.xml part
-        let numbering_partname = PackURI::new("/word/numbering.xml")
-            .map_err(|e| Error::InvalidUri(format!("numbering partname: {e}")))?;
+        let numbering_partname = PackURI::new("/word/numbering.xml").map_err(Error::InvalidUri)?;
         let numbering_part = BlobPart::new(
             numbering_partname,
             ct::WML_NUMBERING.to_string(),
@@ -272,7 +264,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, OpenOptions::default())
     }
 
@@ -281,7 +273,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn open_with_options<P: AsRef<Path>>(path: P, options: OpenOptions) -> Result<Self> {
+    pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
         options.check_owning()?;
         Ok(
             Self::from_opc_package(OpcPackage::open(path, options.source_limits)?)?
@@ -295,7 +287,7 @@ impl Package {
     ///
     /// Returns an error on I/O, failed decryption, exceeded limits or invalid DOCX.
     #[cfg(feature = "encryption")]
-    pub fn open_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
+    pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self> {
         Self::open_with_password_and_options(path, password, OpenOptions::default())
     }
 
@@ -306,8 +298,8 @@ impl Package {
     ///
     /// Returns an error on I/O, failed decryption, exceeded limits or invalid DOCX.
     #[cfg(feature = "encryption")]
-    pub fn open_with_password_and_options<P: AsRef<Path>>(
-        path: P,
+    pub fn open_with_password_and_options(
+        path: impl AsRef<Path>,
         password: &str,
         options: OpenOptions,
     ) -> Result<Self> {
@@ -526,7 +518,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with_durability(path, Durability::Full)
     }
 
@@ -546,9 +538,9 @@ impl Package {
     /// As [`Self::save`], except that only [`Durability::Full`] can report
     /// that the destination was replaced but its directory could not be
     /// synchronized ([`litchi_opc::OpcError::Committed`]).
-    pub fn save_with_durability<P: AsRef<Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: Durability,
     ) -> Result<()> {
         self.ensure_plain_output("save")?;
@@ -560,7 +552,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_plain<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save_plain(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_plain_with_durability(path, Durability::Full)
     }
 
@@ -570,9 +562,9 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_plain_with_durability<P: AsRef<Path>>(
+    pub fn save_plain_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: Durability,
     ) -> Result<()> {
         self.save_plain_impl(path, durability)
@@ -680,12 +672,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_encrypted<P: AsRef<Path>>(
-        &self,
-        path: P,
-        password: &str,
-        mode: Mode,
-    ) -> Result<()> {
+    pub fn save_encrypted(&self, path: impl AsRef<Path>, password: &str, mode: Mode) -> Result<()> {
         let output = self.to_encrypted(password, mode)?;
         litchi_opc::atomic::replace(path.as_ref(), |temporary| {
             temporary.write_all(&output)?;
@@ -700,7 +687,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_reencrypted<P: AsRef<Path>>(&self, path: P, password: &str) -> Result<()> {
+    pub fn save_reencrypted(&self, path: impl AsRef<Path>, password: &str) -> Result<()> {
         let mode = self.preserved_mode("save_reencrypted")?;
         self.save_encrypted(path, password, mode)
     }
@@ -788,8 +775,7 @@ impl Package {
                 "footerSection"
             };
             let filename = format!("{stem}{}.xml", index + 1);
-            let uri = PackURI::new(format!("/word/{filename}"))
-                .map_err(|error| Error::InvalidUri(error.clone()))?;
+            let uri = PackURI::new(format!("/word/{filename}")).map_err(Error::InvalidUri)?;
             match self.opc.get_part(&uri) {
                 Ok(_) => {
                     return Err(Error::InvalidFormat(format!(
@@ -806,8 +792,7 @@ impl Package {
         let mut rel_mapper = RelationshipMapper::new();
 
         // Create the document part first (we'll update it later)
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         if !explicit_section_relationships.is_empty() {
             let existing_document = self.opc.get_part(&doc_uri).map_err(|_source_error| {
@@ -926,8 +911,7 @@ impl Package {
             let image_num = i + 1;
             let ext = image_format.extension();
             let image_partname = format!("/word/media/image{image_num}.{ext}");
-            let image_uri = PackURI::new(&image_partname)
-                .map_err(|e| Error::InvalidUri(format!("image URI: {e}")))?;
+            let image_uri = PackURI::new(&image_partname).map_err(Error::InvalidUri)?;
 
             // Create and add image part
             let image_part = BlobPart::new(
@@ -948,8 +932,7 @@ impl Package {
         for (i, object) in ole_objects.iter().enumerate() {
             let object_num = i + 1;
             let object_partname = format!("/word/embeddings/oleObject{object_num}.bin");
-            let object_uri = PackURI::new(&object_partname)
-                .map_err(|e| Error::InvalidUri(format!("OLE object URI: {e}")))?;
+            let object_uri = PackURI::new(&object_partname).map_err(Error::InvalidUri)?;
             self.opc.add_part(Box::new(BlobPart::new(
                 object_uri,
                 ct::OFC_OLE_OBJECT.to_string(),
@@ -963,8 +946,7 @@ impl Package {
                     "/word/media/oleObjectPreview{object_num}.{}",
                     preview_format.extension()
                 );
-                let preview_uri = PackURI::new(&preview_partname)
-                    .map_err(|e| Error::InvalidUri(format!("OLE preview URI: {e}")))?;
+                let preview_uri = PackURI::new(&preview_partname).map_err(Error::InvalidUri)?;
                 self.opc.add_part(Box::new(BlobPart::new(
                     preview_uri,
                     preview_format.mime_type().to_string(),
@@ -994,8 +976,7 @@ impl Package {
                 );
                 let mut taken = false;
                 for name in [&names.0, &names.1, &names.2, &names.3] {
-                    let uri =
-                        PackURI::new(name).map_err(|error| Error::InvalidUri(error.clone()))?;
+                    let uri = PackURI::new(name).map_err(Error::InvalidUri)?;
                     match self.opc.get_part(&uri) {
                         Ok(_) => {
                             taken = true;
@@ -1020,8 +1001,7 @@ impl Package {
                 ),
                 (&colors_name, ct::DML_DIAGRAM_COLORS, parts.colors_xml),
             ] {
-                let uri = PackURI::new(partname)
-                    .map_err(|e| Error::InvalidUri(format!("diagram URI: {e}")))?;
+                let uri = PackURI::new(partname).map_err(Error::InvalidUri)?;
                 self.opc.add_part(Box::new(BlobPart::new(
                     uri,
                     content_type.to_string(),
@@ -1044,8 +1024,7 @@ impl Package {
             && !mutable_doc.has_watermark()
             && let Some(header_xml) = mutable_doc.generate_header_xml()?
         {
-            let header_uri = PackURI::new("/word/header1.xml")
-                .map_err(|e| Error::InvalidUri(format!("header URI: {e}")))?;
+            let header_uri = PackURI::new("/word/header1.xml").map_err(Error::InvalidUri)?;
             let header_part = BlobPart::new(
                 header_uri,
                 ct::WML_HEADER.to_string(),
@@ -1058,8 +1037,7 @@ impl Package {
         }
 
         if has_footer && let Some(footer_xml) = mutable_doc.generate_footer_xml()? {
-            let footer_uri = PackURI::new("/word/footer1.xml")
-                .map_err(|e| Error::InvalidUri(format!("footer URI: {e}")))?;
+            let footer_uri = PackURI::new("/word/footer1.xml").map_err(Error::InvalidUri)?;
             let footer_part = BlobPart::new(
                 footer_uri,
                 ct::WML_FOOTER.to_string(),
@@ -1073,8 +1051,7 @@ impl Package {
 
         // Add footnotes parts and relationships BEFORE document XML generation
         if let Some(footnotes_xml) = generated_footnotes_xml {
-            let footnotes_uri = PackURI::new("/word/footnotes.xml")
-                .map_err(|e| Error::InvalidUri(format!("footnotes URI: {e}")))?;
+            let footnotes_uri = PackURI::new("/word/footnotes.xml").map_err(Error::InvalidUri)?;
             let footnotes_part = BlobPart::new(
                 footnotes_uri,
                 ct::WML_FOOTNOTES.to_string(),
@@ -1087,8 +1064,7 @@ impl Package {
 
         // Add endnotes parts and relationships BEFORE document XML generation
         if let Some(endnotes_xml) = generated_endnotes_xml {
-            let endnotes_uri = PackURI::new("/word/endnotes.xml")
-                .map_err(|e| Error::InvalidUri(format!("endnotes URI: {e}")))?;
+            let endnotes_uri = PackURI::new("/word/endnotes.xml").map_err(Error::InvalidUri)?;
             let endnotes_part = BlobPart::new(
                 endnotes_uri,
                 ct::WML_ENDNOTES.to_string(),
@@ -1117,8 +1093,7 @@ impl Package {
                         "/word/media/watermarkImage1.{}",
                         image_watermark.format().extension()
                     );
-                    let media_uri = PackURI::new(&media_name)
-                        .map_err(|e| Error::InvalidUri(format!("watermark image URI: {e}")))?;
+                    let media_uri = PackURI::new(&media_name).map_err(Error::InvalidUri)?;
                     self.opc.add_part(Box::new(BlobPart::new(
                         media_uri,
                         image_watermark.format().mime_type().to_string(),
@@ -1142,8 +1117,7 @@ impl Package {
                     watermark_xml.push_str(&wm.to_header_xml((idx + 1) as u32)?);
                 }
 
-                let header_uri = PackURI::new(*header_uri_path)
-                    .map_err(|e| Error::InvalidUri(format!("header URI: {e}")))?;
+                let header_uri = PackURI::new(*header_uri_path).map_err(Error::InvalidUri)?;
                 let mut header_part =
                     BlobPart::new(header_uri, ct::WML_HEADER.to_string(), Vec::new());
 
@@ -1247,8 +1221,7 @@ impl Package {
 
         // Patch only explicitly changed protection, preserving every other setting.
         if mutable_doc.protection_is_dirty() {
-            let settings_uri = PackURI::new("/word/settings.xml")
-                .map_err(|error| Error::InvalidUri(format!("settings URI: {error}")))?;
+            let settings_uri = PackURI::new("/word/settings.xml").map_err(Error::InvalidUri)?;
             let existing_settings = match self.opc.get_part(&settings_uri) {
                 Ok(part) => Some(part.blob().to_vec()),
                 Err(OpcError::PartNotFound(_)) => None,

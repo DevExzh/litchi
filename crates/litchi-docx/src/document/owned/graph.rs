@@ -123,7 +123,7 @@ impl Edit<Package> {
                 index += 1;
             }
         };
-        PackURI::new(name.clone()).map_err(crate::Error::Invalid)?;
+        PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
         let id = self.next_relationship_id()?;
         self.inner_mut()?.stage_graph_change(
             Arc::new(GraphChange {
@@ -183,7 +183,7 @@ impl Edit<Package> {
     /// Returns a package-graph error for an unreadable part.
     pub fn part_payload(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>> {
         let mut current = None;
-        let uri = PackURI::new(name.to_owned()).map_err(crate::Error::Invalid)?;
+        let uri = PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
         if let Ok(part) = self.package.opc_package().get_part(&uri) {
             current = Some(part.blob_arc());
         }

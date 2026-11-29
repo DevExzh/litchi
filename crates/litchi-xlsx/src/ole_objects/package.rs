@@ -268,7 +268,7 @@ pub(crate) fn store_ole_objects(
     }
     package.get_part_mut(worksheet_name)?.set_blob(updated);
     for resource in parts.into_values() {
-        let uri = PackURI::new(&resource.part_name).map_err(invalid)?;
+        let uri = PackURI::new(&resource.part_name).map_err(crate::Error::Uri)?;
         package.add_part(Box::new(BlobPart::new(
             uri,
             resource.content_type,
@@ -321,7 +321,7 @@ fn require_worksheet(part: &dyn Part) -> Result<()> {
 }
 fn resource_uri(resource: &OleObjectResource, prefix: &str) -> Result<PackURI> {
     validate_resource(resource, prefix)?;
-    PackURI::new(&resource.part_name).map_err(invalid)
+    PackURI::new(&resource.part_name).map_err(crate::Error::Uri)
 }
 fn add_part_plan(
     package: &OpcPackage,

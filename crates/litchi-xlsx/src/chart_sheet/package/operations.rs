@@ -973,7 +973,7 @@ pub(super) fn store_chartsheet_inner(
         .printer_settings
         .as_ref()
         .map(|settings| -> Result<PackURI> {
-            let uri = PackURI::new(&settings.resource.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&settings.resource.part_name).map_err(crate::Error::Uri)?;
             validate_printer_settings_uri(&uri)?;
             package.validate_new_part_name(&uri)?;
             Ok(uri)
@@ -1270,7 +1270,7 @@ pub(super) fn store_chartsheet_inner(
         let (target, external) = match &relationship.target {
             ExtensionRelationshipTarget::Internal { part_name } => (
                 PackURI::new(part_name)
-                    .map_err(invalid)?
+                    .map_err(crate::Error::Uri)?
                     .relative_ref(chartsheet_uri.base_uri()),
                 false,
             ),
@@ -1446,7 +1446,7 @@ pub(super) fn validate_package_value(value: &Package, conformance: Conformance) 
     if value.drawing.content_type != DRAWING_CT || value.drawing.data.len() > MAX_DRAWING_BYTES {
         return Err(invalid("invalid or oversized chartsheet drawing resource"));
     }
-    let drawing_uri = PackURI::new(&value.drawing.part_name).map_err(invalid)?;
+    let drawing_uri = PackURI::new(&value.drawing.part_name).map_err(crate::Error::Uri)?;
     if !drawing_uri.as_str().starts_with("/xl/drawings/") {
         return Err(invalid("drawing resource is outside /xl/drawings"));
     }
@@ -1518,7 +1518,7 @@ pub(super) fn validate_package_value(value: &Package, conformance: Conformance) 
                     "chartsheet drawing and picture relationship IDs collide",
                 ));
             }
-            let uri = PackURI::new(&picture.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&picture.part_name).map_err(crate::Error::Uri)?;
             if !uri.as_str().starts_with("/xl/media/") {
                 return Err(invalid("background image resource is outside /xl/media"));
             }
@@ -1557,7 +1557,7 @@ pub(super) fn validate_package_value(value: &Package, conformance: Conformance) 
                 ));
             }
             validate_settings_bytes(&settings.resource.data)?;
-            let uri = PackURI::new(&settings.resource.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&settings.resource.part_name).map_err(crate::Error::Uri)?;
             validate_printer_settings_uri(&uri)?;
             add_resource(
                 &mut total,
@@ -1590,7 +1590,7 @@ pub(super) fn validate_chart_resource_value<'a>(
     resources: &mut BTreeMap<String, &'a Vec<u8>>,
 ) -> Result<()> {
     validate_id(&chart.relationship_id)?;
-    let uri = PackURI::new(&chart.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&chart.part_name).map_err(crate::Error::Uri)?;
     if !uri.as_str().starts_with("/xl/charts/") || !uri.as_str().ends_with(".xml") {
         return Err(invalid(
             "chart resource is outside /xl/charts or lacks .xml suffix",
@@ -1665,7 +1665,7 @@ pub(super) fn validate_chart_resource_value<'a>(
                     if companion.content_type != content_type {
                         return Err(invalid("chart companion has invalid content type"));
                     }
-                    let uri = PackURI::new(&companion.part_name).map_err(invalid)?;
+                    let uri = PackURI::new(&companion.part_name).map_err(crate::Error::Uri)?;
                     if !uri.as_str().starts_with("/xl/charts/") || !uri.as_str().ends_with(".xml") {
                         return Err(invalid(
                             "chart companion is outside /xl/charts or lacks .xml suffix",
@@ -1694,7 +1694,7 @@ pub(super) fn validate_chart_resource_value<'a>(
                 if user_shapes.content_type != CHART_USER_SHAPES_CT {
                     return Err(invalid("chartUserShapes has invalid content type"));
                 }
-                let uri = PackURI::new(&user_shapes.part_name).map_err(invalid)?;
+                let uri = PackURI::new(&user_shapes.part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with("/xl/drawings/") || !uri.as_str().ends_with(".xml") {
                     return Err(invalid(
                         "chartUserShapes is outside /xl/drawings or lacks .xml suffix",
@@ -1730,7 +1730,7 @@ pub(super) fn validate_chart_resource_value<'a>(
                             "chartUserShapes image metadata is duplicate or unreferenced",
                         ));
                     }
-                    let image_uri = PackURI::new(&image.part_name).map_err(invalid)?;
+                    let image_uri = PackURI::new(&image.part_name).map_err(crate::Error::Uri)?;
                     if !image_uri.as_str().starts_with("/xl/media/")
                         || !image.content_type.validates_part_name(image_uri.as_str())
                     {
@@ -1809,7 +1809,7 @@ fn validate_classic_chart_relationship_values<'a>(
                 validate_chart_theme_override_value(theme, conformance, total, resources)?;
             },
             ChartOutboundResource::EmbeddedPackage(embedded) => {
-                let uri = PackURI::new(&embedded.part_name).map_err(invalid)?;
+                let uri = PackURI::new(&embedded.part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with("/xl/embeddings/")
                     || !embedded.content_type.validates_part_name(uri.as_str())
                 {
@@ -1847,7 +1847,7 @@ fn validate_classic_chart_relationship_values<'a>(
                 if opaque.relationship_type.is_empty() || !opaque.relationship_type.contains(':') {
                     return Err(invalid("invalid classic chart relationship type"));
                 }
-                let uri = PackURI::new(&opaque.part_name).map_err(invalid)?;
+                let uri = PackURI::new(&opaque.part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with("/xl/") {
                     return Err(invalid("classic chart dependency is outside /xl"));
                 }
@@ -1902,7 +1902,7 @@ fn validate_chart_user_shapes_value<'a>(
     if user_shapes.content_type != CHART_USER_SHAPES_CT {
         return Err(invalid("chartUserShapes has invalid content type"));
     }
-    let uri = PackURI::new(&user_shapes.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&user_shapes.part_name).map_err(crate::Error::Uri)?;
     if !uri.as_str().starts_with("/xl/drawings/") || !uri.as_str().ends_with(".xml") {
         return Err(invalid(
             "chartUserShapes is outside /xl/drawings or lacks .xml suffix",
@@ -1958,7 +1958,7 @@ fn validate_chart_theme_override_value<'a>(
     if theme.content_type != THEME_OVERRIDE_CT {
         return Err(invalid("themeOverride has invalid content type"));
     }
-    let uri = PackURI::new(&theme.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&theme.part_name).map_err(crate::Error::Uri)?;
     if !uri.as_str().starts_with("/xl/theme/") || !uri.as_str().ends_with(".xml") {
         return Err(invalid(
             "themeOverride is outside /xl/theme or lacks .xml suffix",
@@ -2063,7 +2063,7 @@ pub(super) fn validate_chart_outbound_resources<'a>(
                 if theme.content_type != THEME_OVERRIDE_CT {
                     return Err(invalid("themeOverride has invalid content type"));
                 }
-                let uri = PackURI::new(&theme.part_name).map_err(invalid)?;
+                let uri = PackURI::new(&theme.part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with("/xl/theme/") || !uri.as_str().ends_with(".xml") {
                     return Err(invalid(
                         "themeOverride is outside /xl/theme or lacks .xml suffix",
@@ -2115,7 +2115,7 @@ pub(super) fn validate_chart_outbound_resources<'a>(
                         "chartEx has multiple embedded package relationships",
                     ));
                 }
-                let uri = PackURI::new(&embedded.part_name).map_err(invalid)?;
+                let uri = PackURI::new(&embedded.part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with("/xl/embeddings/")
                     || !embedded.content_type.validates_part_name(uri.as_str())
                 {
@@ -2159,7 +2159,7 @@ pub(super) fn validate_chart_image_value<'a>(
     max_bytes: usize,
     label: &str,
 ) -> Result<()> {
-    let uri = PackURI::new(&image.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&image.part_name).map_err(crate::Error::Uri)?;
     if !uri.as_str().starts_with("/xl/media/")
         || !image.content_type.validates_part_name(uri.as_str())
     {
@@ -2192,7 +2192,7 @@ pub(super) fn validate_vml_pair<'a>(
                     "{label} relationship and resource metadata differ"
                 )));
             }
-            let uri = PackURI::new(&resource.part_name).map_err(invalid)?;
+            let uri = PackURI::new(&resource.part_name).map_err(crate::Error::Uri)?;
             if !uri.as_str().starts_with("/xl/drawings/")
                 || !uri.as_str().ends_with(".vml")
                 || resource.content_type != VML_DRAWING_CT
@@ -2300,7 +2300,7 @@ pub(super) fn validate_entry(entry: &Entry) -> Result<()> {
         return Err(invalid("chartsheet sheetId must be positive"));
     }
     validate_id(&entry.workbook_relationship_id)?;
-    let uri = PackURI::new(&entry.part_name).map_err(invalid)?;
+    let uri = PackURI::new(&entry.part_name).map_err(crate::Error::Uri)?;
     if !uri.as_str().starts_with("/xl/chartsheets/") {
         return Err(invalid("chartsheet part is outside /xl/chartsheets"));
     }
@@ -2480,7 +2480,7 @@ pub(super) fn validate_extension_relationships(
         match &relationship.target {
             ExtensionRelationshipTarget::Internal { part_name } => {
                 validate_extension_relationship_string(part_name, "target")?;
-                let uri = PackURI::new(part_name).map_err(invalid)?;
+                let uri = PackURI::new(part_name).map_err(crate::Error::Uri)?;
                 if !uri.as_str().starts_with('/') {
                     return Err(invalid(
                         "internal extension relationship target must be an absolute part name",

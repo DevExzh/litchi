@@ -97,6 +97,114 @@ impl fmt::Display for Rgb {
     }
 }
 
+impl std::str::FromStr for Rgb {
+    type Err = crate::Error;
+
+    fn from_str(value: &str) -> crate::Result<Self> {
+        Self::parse(value)
+    }
+}
+
+impl From<litchi_core::RGBColor> for Rgb {
+    #[inline]
+    fn from(value: litchi_core::RGBColor) -> Self {
+        Self::new(value.r, value.g, value.b)
+    }
+}
+
+impl From<Rgb> for litchi_core::RGBColor {
+    #[inline]
+    fn from(value: Rgb) -> Self {
+        Self::new(value.red(), value.green(), value.blue())
+    }
+}
+
+/// An sRGB color with an optional alpha byte: the `RRGGBB` or `AARRGGBB`
+/// lexical forms authoring APIs accept.
+///
+/// An absent alpha writes a plain `a:srgbClr`; a present one, even `FF`,
+/// adds an `a:alpha` child, so both spellings round-trip unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct Argb {
+    rgb: Rgb,
+    alpha: Option<u8>,
+}
+
+impl Argb {
+    /// An opaque color without an explicit alpha.
+    #[inline]
+    pub const fn opaque(rgb: Rgb) -> Self {
+        Self { rgb, alpha: None }
+    }
+
+    /// A color with an explicit alpha byte (`0` transparent, `255` opaque).
+    #[inline]
+    pub const fn with_alpha(rgb: Rgb, alpha: u8) -> Self {
+        Self {
+            rgb,
+            alpha: Some(alpha),
+        }
+    }
+
+    /// Return the sRGB channels.
+    #[inline]
+    pub const fn rgb(self) -> Rgb {
+        self.rgb
+    }
+
+    /// Return the explicit alpha byte, if any.
+    #[inline]
+    #[must_use]
+    pub const fn alpha(self) -> Option<u8> {
+        self.alpha
+    }
+
+    /// Parse `RRGGBB` or `AARRGGBB` hexadecimal.
+    /// # Errors
+    ///
+    /// Returns an error when the value is not six or eight hexadecimal digits.
+    pub fn parse(value: &str) -> crate::Result<Self> {
+        match value.len() {
+            6 => Rgb::parse(value).map(Self::opaque),
+            8 if value.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+                let bytes = value.as_bytes();
+                Ok(Self::with_alpha(
+                    Rgb::parse(&value[2..])?,
+                    hex_pair(bytes[0], bytes[1]),
+                ))
+            },
+            _ => Err(crate::Error::Invalid(
+                "DrawingML colors must be RRGGBB or AARRGGBB hexadecimal".into(),
+            )),
+        }
+    }
+}
+
+impl From<Rgb> for Argb {
+    #[inline]
+    fn from(value: Rgb) -> Self {
+        Self::opaque(value)
+    }
+}
+
+impl std::str::FromStr for Argb {
+    type Err = crate::Error;
+
+    fn from_str(value: &str) -> crate::Result<Self> {
+        Self::parse(value)
+    }
+}
+
+impl fmt::Display for Argb {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(alpha) = self.alpha {
+            write!(formatter, "{alpha:02X}")?;
+        }
+        fmt::Display::fmt(&self.rgb, formatter)
+    }
+}
+
 macro_rules! percentage_value {
     (
         $(#[$meta:meta])*

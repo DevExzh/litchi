@@ -2,7 +2,8 @@
 
 ✅ Supported · 🟡 Partial · ❌ Unsupported · N/A Not applicable
 
-Every format below also reads and writes through the unified `litchi::File` API.
+Every format below appears through the unified `litchi::File` API. The matrix
+records the read and write support available for each format and feature.
 
 | Crate | Format | Matrix |
 |-------|--------|--------|

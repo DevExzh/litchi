@@ -26,7 +26,10 @@ use litchi_core::{FileFormat, Position};
 use litchi_xlsb as xlsb;
 use xlsb::conditional_formatting::Formatting;
 use xlsb::conditional_formatting::edit::{DifferentialStyle, Underline};
-use xlsb::drawing::edit::{Align, Element, ElementKind, Fill, Line, Placement, VerticalAlign};
+use xlsb::drawing::edit::{
+    Align, Element, ElementKind, Fill, Line, Placement, Underline as DrawingUnderline,
+    VerticalAlign,
+};
 
 use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
@@ -866,13 +869,13 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
         ShapeKey::Fill => match element.fill? {
             Fill::None => Some(Value::Token("none")),
             Fill::Scheme(name) => Some(Value::Token(name)),
-            Fill::Solid(color) => Some(owned(format!("#{:06X}", color & 0x00FF_FFFF))),
+            Fill::Solid(color) => Some(owned(format!("#{}", color.hex()))),
             _ => None,
         },
         ShapeKey::Line => match element.line? {
             Line::None => Some(Value::Token("none")),
             Line::Solid { color, width, .. } => {
-                let mut value = format!("#{:06X}", color & 0x00FF_FFFF);
+                let mut value = format!("#{}", color.hex());
                 if let Some(width) = width {
                     let points = width as f64 / 12_700.0;
                     value.push_str(&format!(":{}", crate::value::DotNetDouble(points)));
@@ -885,14 +888,17 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
         ShapeKey::Size => element.font.size.map(points),
         ShapeKey::Bold => element.font.bold.map(Value::Bool),
         ShapeKey::Italic => element.font.italic.map(Value::Bool),
-        ShapeKey::Underline => element.font.underline.as_deref().map(|value| {
+        ShapeKey::Underline => element.font.underline.map(|value| {
             Value::Token(match value {
-                "dbl" => "double",
-                "sng" => "single",
+                DrawingUnderline::None => "none",
+                DrawingUnderline::Double => "double",
                 _ => "single",
             })
         }),
-        ShapeKey::Color => element.font.color.map(rgb),
+        ShapeKey::Color => element.font.color.map(|value| {
+            let [red, green, blue] = value.channels();
+            Value::Color(Color::rgb(red, green, blue))
+        }),
         ShapeKey::Align => element.align.map(|align| {
             Value::Token(match align {
                 Align::Left => "left",

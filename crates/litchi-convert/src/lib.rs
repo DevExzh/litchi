@@ -3,15 +3,17 @@
 //!
 //! Each pair is behind a Cargo feature: `word`, `sheet` and `slide`. A
 //! converter reads the typed source package of its leaf crate and builds the
-//! target from scratch with the target crate's writer. Nothing is lost
-//! silently: every construct the target cannot hold exactly is recorded as a
-//! [`Finding`] in the [`Report`], or refused under [`OnLoss::Fail`].
+//! target from scratch with the target crate's writer. Constructs that the
+//! target cannot represent exactly are recorded as [`Finding`] values in the
+//! [`Report`], or refused under [`OnLoss::Fail`]. Source content outside the
+//! modeled conversion surface can still be preserved only when the target
+//! format and writer provide an appropriate opaque or inert representation.
 //!
 //! ```no_run
 //! use litchi_convert::{Options, convert_file};
 //!
 //! let converted = convert_file("report.doc", "report.docx", &Options::default())?;
-//! assert!(converted.report.is_lossless());
+//! println!("{} conversion findings", converted.report.findings().len());
 //! # Ok::<(), litchi_convert::Error>(())
 //! ```
 

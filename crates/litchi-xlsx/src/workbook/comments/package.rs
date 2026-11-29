@@ -300,8 +300,8 @@ fn validate_comments_part(part: &dyn Part) -> Result<()> {
 
 fn next_part_name(package: &OpcPackage) -> Result<PackURI> {
     for suffix in 1..=65_536u32 {
-        let candidate = PackURI::new(format!("/xl/comments{suffix}.xml"))
-            .map_err(|error| invalid(error.clone()))?;
+        let candidate =
+            PackURI::new(format!("/xl/comments{suffix}.xml")).map_err(crate::Error::Uri)?;
         match package.get_part(&candidate) {
             Ok(_) => {},
             Err(OpcError::PartNotFound(_)) => return Ok(candidate),

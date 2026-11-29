@@ -12,47 +12,10 @@ use std::fmt;
 use std::io::{self, Write};
 
 /// Result of a checked RTF authoring operation.
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = crate::Result<T>;
 
-/// Errors returned while constructing a fresh RTF package.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Error {
-    /// The source profile rejected an input or the generated source.
-    Source(crate::Error),
-    /// The native writer or package parser reported an I/O failure.
-    Io(io::Error),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Source(error) => error.fmt(formatter),
-            Self::Io(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Source(error) => Some(error),
-            Self::Io(error) => Some(error),
-        }
-    }
-}
-
-impl From<crate::Error> for Error {
-    fn from(error: crate::Error) -> Self {
-        Self::Source(error)
-    }
-}
-
-impl From<io::Error> for Error {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error)
-    }
-}
+/// The canonical RTF error type is shared by parsing and authoring.
+pub use crate::Error;
 
 /// A fresh RTF authoring configuration.
 ///
@@ -133,19 +96,19 @@ impl Builder {
     pub fn text(mut self, text: &str) -> Result<Self> {
         let maximum = self.source_limits.max_input_bytes();
         if text.len() > maximum {
-            return Err(Error::Source(crate::Error::Limit {
+            return Err(Error::Source(Box::new(Error::Limit {
                 kind: SourceLimitKind::InputBytes,
                 observed: text.len(),
                 maximum,
-            }));
+            })));
         }
 
         let mut copied = String::new();
         copied.try_reserve_exact(text.len()).map_err(|_error| {
-            Error::Source(crate::Error::AllocationFailed {
+            Error::Source(Box::new(Error::AllocationFailed {
                 resource: "builder text",
                 requested: text.len(),
-            })
+            }))
         })?;
         copied.push_str(text);
         self.text = copied;
@@ -179,9 +142,9 @@ impl Builder {
 
         if let Err(error) = write_result {
             if let Some(source_error) = sink.take_source_error() {
-                return Err(Error::Source(source_error));
+                return Err(Error::Source(Box::new(source_error)));
             }
-            return Err(Error::Io(error));
+            return Err(Error::Io(error.into()));
         }
 
         let bytes = sink.into_inner();
@@ -189,7 +152,7 @@ impl Builder {
             bytes,
             OpenOptions::new().source_limits(self.source_limits),
         )
-        .map_err(Error::Source)
+        .map_err(|error| Error::Source(Box::new(error)))
     }
 }
 
@@ -213,7 +176,7 @@ impl fmt::Debug for Builder {
 struct BoundedSink {
     bytes: Vec<u8>,
     maximum: usize,
-    source_error: Option<crate::Error>,
+    source_error: Option<Error>,
 }
 
 impl BoundedSink {
@@ -225,7 +188,7 @@ impl BoundedSink {
         }
     }
 
-    fn take_source_error(&mut self) -> Option<crate::Error> {
+    fn take_source_error(&mut self) -> Option<Error> {
         self.source_error.take()
     }
 
@@ -238,7 +201,7 @@ impl Write for BoundedSink {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let observed = self.bytes.len().saturating_add(bytes.len());
         if observed > self.maximum {
-            let error = crate::Error::Limit {
+            let error = Error::Limit {
                 kind: SourceLimitKind::InputBytes,
                 observed,
                 maximum: self.maximum,
@@ -257,7 +220,7 @@ impl Write for BoundedSink {
                 .try_reserve_exact(capacity - self.bytes.len())
                 .is_err()
         {
-            self.source_error = Some(crate::Error::AllocationFailed {
+            self.source_error = Some(Error::AllocationFailed {
                 resource: "builder output",
                 requested: observed,
             });
@@ -346,7 +309,7 @@ mod tests {
             .expect_err("text should be rejected");
         assert!(matches!(
             error,
-            Error::Source(crate::Error::Limit {
+            Error::Source(source) if matches!(source.as_ref(), Error::Limit {
                 kind: SourceLimitKind::InputBytes,
                 ..
             })
@@ -365,7 +328,7 @@ mod tests {
             .expect_err("header plus body should exceed the tiny source budget");
         assert!(matches!(
             error,
-            Error::Source(crate::Error::Limit {
+            Error::Source(source) if matches!(source.as_ref(), Error::Limit {
                 kind: SourceLimitKind::InputBytes,
                 ..
             })
@@ -385,7 +348,7 @@ mod tests {
             .expect_err("events denied");
         assert!(matches!(
             error,
-            Error::Source(crate::Error::Limit {
+            Error::Source(source) if matches!(source.as_ref(), Error::Limit {
                 kind: SourceLimitKind::Events,
                 maximum: 0,
                 ..

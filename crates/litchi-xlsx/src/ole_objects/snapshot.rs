@@ -6,7 +6,7 @@ use litchi_opc::{OpcPackage, PackURI, Part, TargetMode};
 
 use super::model::OleObjects;
 use super::{codec, package::validate_graph};
-use crate::error::{Result, invalid};
+use crate::error::Result;
 
 /// An immutable semantic and physical snapshot of one worksheet OLE graph.
 ///
@@ -110,7 +110,7 @@ impl SourceState {
 
         let mut resources = Vec::with_capacity(names.len());
         for name in names {
-            let uri = PackURI::new(&name).map_err(invalid)?;
+            let uri = PackURI::new(&name).map_err(crate::Error::Uri)?;
             resources.push(SourcePart::from_part(package.get_part(&uri)?));
         }
         resources.sort_by(|left, right| left.part_name.cmp(&right.part_name));

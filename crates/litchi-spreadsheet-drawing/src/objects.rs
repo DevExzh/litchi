@@ -15,6 +15,8 @@
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
+use litchi_drawingml::line::PresetDash;
+use litchi_drawingml::text::Underline;
 use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{PackURI, Relationships};
 use quick_xml::events::{BytesStart, Event};
@@ -431,21 +433,6 @@ pub const SCHEME_COLORS: &[&str] = &[
     "hlink", "folHlink", "phClr", "dk1", "lt1", "dk2", "lt2",
 ];
 
-/// The `DrawingML` preset dash names (`ST_PresetLineDashVal`).
-pub const DASHES: &[&str] = &[
-    "solid",
-    "dot",
-    "dash",
-    "lgDash",
-    "dashDot",
-    "lgDashDot",
-    "lgDashDotDot",
-    "sysDash",
-    "sysDot",
-    "sysDashDot",
-    "sysDashDotDot",
-];
-
 /// The canonical spelling of a name in `names`, matched case-insensitively.
 #[must_use]
 pub fn canonical(names: &'static [&'static str], value: &str) -> Option<&'static str> {
@@ -467,8 +454,8 @@ pub enum Line<C> {
         color: C,
         /// The width in EMU.
         width: Option<i64>,
-        /// A preset dash, one of [`DASHES`].
-        dash: Option<&'static str>,
+        /// A preset dash.
+        dash: Option<PresetDash>,
     },
 }
 
@@ -479,8 +466,8 @@ pub struct Font<C> {
     pub bold: Option<bool>,
     /// Italic.
     pub italic: Option<bool>,
-    /// An underline token (`sng`, `dbl`).
-    pub underline: Option<String>,
+    /// The underline; `None` when the run is not underlined.
+    pub underline: Option<Underline>,
     /// The size in points.
     pub size: Option<f64>,
     /// The color.
@@ -902,7 +889,7 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                     b"prstDash" if depth == 5 && stack.last().is_some_and(|n| n == b"ln") => {
                         if let Some(Line::Solid { dash, .. }) = object.line.as_mut() {
                             *dash = attribute(&element, b"val")
-                                .and_then(|value| canonical(DASHES, &value));
+                                .and_then(|value| PresetDash::from_token_ignore_case(&value));
                         }
                     },
                     b"ln" if depth == 4 => {
@@ -943,7 +930,9 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                             attribute(&element, b"b").map(|v| v == "1" || v == "true");
                         object.font.italic =
                             attribute(&element, b"i").map(|v| v == "1" || v == "true");
-                        object.font.underline = attribute(&element, b"u").filter(|v| v != "none");
+                        object.font.underline = attribute(&element, b"u")
+                            .and_then(|value| Underline::from_dml(&value).ok())
+                            .filter(|underline| *underline != Underline::None);
                         object.font.size = attribute(&element, b"sz")
                             .and_then(|v| v.parse::<f64>().ok())
                             .map(|v| v / 100.0);
@@ -1272,11 +1261,8 @@ fn write_font_properties<C: Color, W: fmt::Write>(
     if let Some(italic) = font.italic {
         let _ = write!(out, " i=\"{}\"", u8::from(italic));
     }
-    if let Some(underline) = &font.underline {
-        if !underline.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(invalid("an underline is an alphanumeric token"));
-        }
-        let _ = write!(out, " u=\"{underline}\"");
+    if let Some(underline) = font.underline {
+        let _ = write!(out, " u=\"{}\"", underline.dml());
     }
     put(out, ">")?;
     if let Some(color) = font.color {
@@ -1353,9 +1339,6 @@ fn write_shape_xml<C: Color, W: fmt::Write>(
                 color.hex()
             );
             if let Some(dash) = dash {
-                if canonical(DASHES, dash).is_none() {
-                    return Err(invalid("a line dash names a DrawingML preset dash"));
-                }
                 let _ = write!(out, "<a:prstDash val=\"{dash}\"/>");
             }
             put(out, "</a:ln>")?;

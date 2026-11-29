@@ -80,11 +80,12 @@ fn main() -> litchi::Result<()> {
 ## Family views
 
 Family reads go through the view of the file's family: `document()`,
-`presentation()` or `workbook()`. Every format has the view of its family:
-`document()` reads DOC, DOCX, RTF, ODT and Pages; `presentation()` reads PPT,
-PPTX, ODP and Keynote; `workbook()` reads XLS, XLSX, XLSB, ODS and Numbers. A
-view refuses a file of another family with the `unsupported_format` code, and
-`Error::detected` names the format it found.
+`presentation()` or `workbook()`. The document view reads DOC, DOCX, RTF, ODT
+and Pages; the presentation view reads PPT, PPTX, ODP and Keynote; the
+workbook view reads XLS, XLSX, XLSB, ODS and Numbers. Other OpenDocument
+objects use paths, queries and object views instead. A view refuses a file of
+another family with the `unsupported_format` code, and `Error::detected` names
+the format it found.
 
 ```rust
 fn main() -> litchi::Result<()> {

@@ -1,6 +1,6 @@
 //! Shared implementation imports for the semantic subdomains.
 
-pub(super) use super::super::state::Document;
+pub(super) use super::super::state::{DeferredResult, Document};
 pub(super) use crate::bookmark::Bookmark;
 pub(super) use crate::comment::Comment;
 pub(super) use crate::footnote::Footnote;

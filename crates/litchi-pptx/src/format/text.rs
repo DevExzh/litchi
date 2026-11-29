@@ -1,5 +1,7 @@
 //! Text run styling values used by shape writers.
 
+use litchi_drawingml::color::Argb;
+
 /// Optional styling applied to one `PresentationML` text run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TextFormat {
@@ -13,6 +15,6 @@ pub struct TextFormat {
     pub italic: Option<bool>,
     /// Underlined text.
     pub underline: Option<bool>,
-    /// Hexadecimal RGB text color, for example `FF0000`.
-    pub color: Option<String>,
+    /// sRGB text color, with an optional explicit alpha byte.
+    pub color: Option<Argb>,
 }

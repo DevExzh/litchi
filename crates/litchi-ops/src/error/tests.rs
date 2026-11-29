@@ -1282,7 +1282,10 @@ fn wildcard_execution_policy_errors_are_invalid_argument() {
 #[test]
 fn wildcard_opc_errors_are_corrupt_file() {
     assert_code(
-        litchi_opc::OpcError::InvalidPackUri("bad".into()),
+        litchi_opc::OpcError::InvalidPackUri(litchi_opc::PackUriError::new(
+            litchi_opc::PackUriErrorKind::MissingLeadingSlash,
+            "bad",
+        )),
         Code::CorruptFile,
     );
 }
