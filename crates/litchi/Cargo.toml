@@ -96,14 +96,14 @@ ods = ["dep:litchi-ods", "odf-common", "sheet", "dep:litchi-ops", "litchi-ops/od
 odp = ["dep:litchi-odp", "odf-common", "dep:litchi-ops", "litchi-ops/odp"]
 # OpenDocument HTML templates and master documents open through the unified
 # ODT adapter.
-oth = ["odt", "litchi-ops/oth"]
-odm = ["odt", "litchi-ops/odm"]
+oth = ["odt", "dep:litchi-oth", "litchi-ops/oth"]
+odm = ["odt", "dep:litchi-odm", "litchi-ops/odm"]
 # The OpenDocument object formats open through the unified object-tree
 # adapter.
-odg = ["odf-common", "dep:litchi-ops", "litchi-ops/odg"]
-odc = ["odf-common", "dep:litchi-ops", "litchi-ops/odc"]
-odi = ["odf-common", "dep:litchi-ops", "litchi-ops/odi"]
-odb = ["odf-common", "dep:litchi-ops", "litchi-ops/odb"]
+odg = ["odf-common", "dep:litchi-odg", "dep:litchi-ops", "litchi-ops/odg"]
+odc = ["odf-common", "dep:litchi-odc", "dep:litchi-ops", "litchi-ops/odc"]
+odi = ["odf-common", "dep:litchi-odi", "dep:litchi-ops", "litchi-ops/odi"]
+odb = ["odf-common", "dep:litchi-odb", "dep:litchi-ops", "litchi-ops/odb"]
 odf-formula = ["odf-common", "dep:litchi-ops", "litchi-ops/odf-formula"]
 pages = [
     "dep:litchi-pages",
@@ -266,10 +266,16 @@ litchi-keynote = { workspace = true, optional = true } # Apple Keynote support
 litchi-markdown = { workspace = true, optional = true } # Markdown emission
 litchi-numbers = { workspace = true, optional = true } # Apple Numbers support
 litchi-odf-common = { workspace = true, optional = true } # Shared OpenDocument vocabulary
+litchi-odb = { workspace = true, optional = true } # OpenDocument Database support
+litchi-odc = { workspace = true, optional = true } # OpenDocument Chart support
+litchi-odg = { workspace = true, optional = true } # OpenDocument Drawing support
+litchi-odi = { workspace = true, optional = true } # OpenDocument Image support
+litchi-odm = { workspace = true, optional = true } # OpenDocument Master support
 litchi-odp = { workspace = true, optional = true } # OpenDocument Presentation support
 litchi-odraw = { workspace = true, optional = true } # OfficeArt image grammar
 litchi-ods = { workspace = true, optional = true } # OpenDocument Spreadsheet support
 litchi-odt = { workspace = true, optional = true } # OpenDocument Text support
+litchi-oth = { workspace = true, optional = true } # OpenDocument HTML template support
 litchi-ole-common = { workspace = true, optional = true } # Shared OLE2 vocabulary
 litchi-ooxml-common = { workspace = true, optional = true } # Shared OOXML vocabulary
 litchi-opc = { workspace = true, optional = true } # Open Packaging Conventions support

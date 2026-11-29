@@ -1675,9 +1675,9 @@ impl SourceBackedWorkbook {
     /// # Errors
     ///
     /// As [`Self::write_to`], plus the atomic-rename errors.
-    pub fn save<P: AsRef<Path>>(
+    pub fn save(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
     ) -> std::result::Result<Option<litchi_cfb::PublishReport>, crate::source_backed::OutputError>
     {
         self.save_with_durability(path, litchi_core::Durability::Full)
@@ -1688,9 +1688,9 @@ impl SourceBackedWorkbook {
     /// # Errors
     ///
     /// As [`Self::save`].
-    pub fn save_with_durability<P: AsRef<Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: litchi_core::Durability,
     ) -> std::result::Result<Option<litchi_cfb::PublishReport>, crate::source_backed::OutputError>
     {

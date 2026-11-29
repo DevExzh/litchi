@@ -264,7 +264,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_options(path, OpenOptions::default())
     }
 
@@ -273,7 +273,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn open_with_options<P: AsRef<Path>>(path: P, options: OpenOptions) -> Result<Self> {
+    pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self> {
         options.check_owning()?;
         Ok(
             Self::from_opc_package(OpcPackage::open(path, options.source_limits)?)?
@@ -287,7 +287,7 @@ impl Package {
     ///
     /// Returns an error on I/O, failed decryption, exceeded limits or invalid DOCX.
     #[cfg(feature = "encryption")]
-    pub fn open_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
+    pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> Result<Self> {
         Self::open_with_password_and_options(path, password, OpenOptions::default())
     }
 
@@ -298,8 +298,8 @@ impl Package {
     ///
     /// Returns an error on I/O, failed decryption, exceeded limits or invalid DOCX.
     #[cfg(feature = "encryption")]
-    pub fn open_with_password_and_options<P: AsRef<Path>>(
-        path: P,
+    pub fn open_with_password_and_options(
+        path: impl AsRef<Path>,
         password: &str,
         options: OpenOptions,
     ) -> Result<Self> {
@@ -518,7 +518,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with_durability(path, Durability::Full)
     }
 
@@ -538,9 +538,9 @@ impl Package {
     /// As [`Self::save`], except that only [`Durability::Full`] can report
     /// that the destination was replaced but its directory could not be
     /// synchronized ([`litchi_opc::OpcError::Committed`]).
-    pub fn save_with_durability<P: AsRef<Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: Durability,
     ) -> Result<()> {
         self.ensure_plain_output("save")?;
@@ -552,7 +552,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_plain<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save_plain(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_plain_with_durability(path, Durability::Full)
     }
 
@@ -562,9 +562,9 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_plain_with_durability<P: AsRef<Path>>(
+    pub fn save_plain_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: Durability,
     ) -> Result<()> {
         self.save_plain_impl(path, durability)
@@ -672,12 +672,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_encrypted<P: AsRef<Path>>(
-        &self,
-        path: P,
-        password: &str,
-        mode: Mode,
-    ) -> Result<()> {
+    pub fn save_encrypted(&self, path: impl AsRef<Path>, password: &str, mode: Mode) -> Result<()> {
         let output = self.to_encrypted(password, mode)?;
         litchi_opc::atomic::replace(path.as_ref(), |temporary| {
             temporary.write_all(&output)?;
@@ -692,7 +687,7 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if the operation cannot be completed.
-    pub fn save_reencrypted<P: AsRef<Path>>(&self, path: P, password: &str) -> Result<()> {
+    pub fn save_reencrypted(&self, path: impl AsRef<Path>, password: &str) -> Result<()> {
         let mode = self.preserved_mode("save_reencrypted")?;
         self.save_encrypted(path, password, mode)
     }

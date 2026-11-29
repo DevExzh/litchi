@@ -422,9 +422,6 @@ pub enum Source {
     /// A Rich Text Format error.
     #[cfg(feature = "rtf")]
     Rtf(litchi_rtf::Error),
-    /// A native RTF authoring error.
-    #[cfg(feature = "rtf")]
-    RtfBuild(litchi_rtf::builder::Error),
     /// A native RTF transaction or patch error.
     #[cfg(feature = "rtf")]
     RtfEdit(litchi_rtf::edit::Error),
@@ -536,8 +533,6 @@ impl Source {
             Self::Sign(error) => Some(error),
             #[cfg(feature = "rtf")]
             Self::Rtf(error) => Some(error),
-            #[cfg(feature = "rtf")]
-            Self::RtfBuild(error) => Some(error),
             #[cfg(feature = "rtf")]
             Self::RtfEdit(error) => Some(error),
             #[cfg(feature = "encryption")]
@@ -894,8 +889,13 @@ impl Error {
             litchi_convert::Error::Unsupported { to, .. } => {
                 (Class::of(Code::UnsupportedCapability), Some(*to))
             },
-            litchi_convert::Error::Read { format, .. } => {
-                (Class::of(Code::CorruptFile), Some(*format))
+            litchi_convert::Error::Read { format, source } => {
+                let code = if conversion_source_is_limit(source) {
+                    Code::LimitExceeded
+                } else {
+                    Code::CorruptFile
+                };
+                (Class::of(code), Some(*format))
             },
             litchi_convert::Error::Write { format, .. } => {
                 (Class::of(Code::InternalError), Some(*format))
@@ -916,6 +916,7 @@ impl Error {
         Self::from_class(class, error.to_string(), format, Source::Conversion(error))
     }
 
+    #[cfg(feature = "conversion")]
     pub(crate) fn from_publication(error: litchi_core::atomic::Error, format: FileFormat) -> Self {
         Self::from_class(
             Class::of(Code::IoError),
@@ -924,6 +925,26 @@ impl Error {
             Source::Publication(error),
         )
     }
+}
+
+#[cfg(feature = "conversion")]
+fn conversion_source_is_limit(source: &litchi_convert::LeafError) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(source);
+    while let Some(error) = current {
+        if let Some(error) = error.downcast_ref::<litchi_opc::OpcError>() {
+            if matches!(
+                error,
+                litchi_opc::OpcError::InvalidLimit { .. }
+                    | litchi_opc::OpcError::Limit { .. }
+                    | litchi_opc::OpcError::SourcePartSpliceLimit { .. }
+                    | litchi_opc::OpcError::InvalidSourcePartSpliceLimit { .. }
+            ) {
+                return true;
+            }
+        }
+        current = error.source();
+    }
+    false
 }
 
 impl fmt::Debug for Error {
@@ -2505,17 +2526,6 @@ impl Classify for litchi_odp::tail_append::Error {
 }
 
 #[cfg(feature = "rtf")]
-impl Classify for litchi_rtf::builder::Error {
-    fn classify(&self) -> Class {
-        match self {
-            Self::Source(error) => error.classify(),
-            Self::Io(error) => error.classify(),
-            _ => Class::of(Code::InternalError),
-        }
-    }
-}
-
-#[cfg(feature = "rtf")]
 impl Classify for litchi_rtf::Error {
     fn classify(&self) -> Class {
         match self {
@@ -2964,7 +2974,6 @@ from_leaf!(
     #[cfg(feature = "odp")]
     litchi_odp::tail_append::Error => OdpTailAppend, Some(FileFormat::Odp)
 );
-from_leaf!(#[cfg(feature = "rtf")] litchi_rtf::builder::Error => RtfBuild, Some(FileFormat::Rtf));
 from_leaf!(#[cfg(feature = "rtf")] litchi_rtf::edit::Error => RtfEdit, Some(FileFormat::Rtf));
 from_leaf!(
     #[cfg(feature = "encryption")]

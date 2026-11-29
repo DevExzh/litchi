@@ -57,8 +57,5 @@ fn builder_limit_keeps_native_typed_source() {
     let error = litchi_ops::Error::from(native);
     assert_eq!(error.code(), Code::LimitExceeded);
     assert_eq!(error.format(), Some(FileFormat::Rtf));
-    assert!(matches!(
-        error.leaf(),
-        litchi_ops::error::Source::RtfBuild(_)
-    ));
+    assert!(matches!(error.leaf(), litchi_ops::error::Source::Rtf(_)));
 }
