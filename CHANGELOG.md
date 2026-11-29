@@ -118,6 +118,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
+- DOC section page-setup edits preserve existing column geometry when the
+  column count is unchanged; real count changes still write valid layout data.
 - ODF text extraction preserves XML entities and character references (#33).
 - ODF note citations and note bodies stay out of running text while surrounding
   text is preserved (#34).
