@@ -404,6 +404,16 @@ impl Builder {
         image_data: Vec<u8>,
         kind: PictureKind,
     ) -> Result<(), WriteError> {
+        if width <= 0 || height <= 0 {
+            return Err(WriteError::InvalidData(
+                "master picture dimensions must be positive".into(),
+            ));
+        }
+        if master >= self.master_pictures.len() {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
         let blip_id = self.add_picture_data_as(image_data, kind)?;
         let pictures = self
             .master_pictures

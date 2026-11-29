@@ -185,6 +185,12 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
         .to_bytes()
         .expect("PPTX bytes");
     let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    assert!(!converted.report.findings().iter().any(|finding| {
+        finding.category == Category::MastersLayouts && finding.severity == Severity::Dropped
+    }));
+    assert!(!converted.report.findings().iter().any(|finding| {
+        finding.category == Category::Images && finding.severity == Severity::Dropped
+    }));
     let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
     let presentation = package.presentation().expect("PPT presentation");
     let structure = presentation.document_structure().expect("PPT structure");
