@@ -566,19 +566,9 @@ impl<'a> DocumentView<'a> {
                 let mut writer =
                     SequentialTextWriter::new(output, options.with_paragraph_separator("\r"));
                 let reader = doc.reader().map_err(|error| writer.document_error(error))?;
-                let count = reader
-                    .paragraph_count()
-                    .map_err(|error| writer.document_error(Error::from(error)))?;
-                for index in 0..count {
-                    let paragraph = reader
-                        .paragraph_at(litchi_core::Position::new(index))
-                        .map_err(|error| writer.document_error(Error::from(error)))?
-                        .ok_or_else(|| {
-                            writer.document_error(Error::new(
-                                Code::PathNotFound,
-                                "paragraph index is no longer available",
-                            ))
-                        })?;
+                for paragraph in reader.paragraphs_iter() {
+                    let paragraph =
+                        paragraph.map_err(|error| writer.document_error(Error::from(error)))?;
                     let text = paragraph
                         .text()
                         .map_err(|error| writer.document_error(Error::from(error)))?;

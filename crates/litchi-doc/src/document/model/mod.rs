@@ -11,7 +11,7 @@ mod validation;
 
 pub(in crate::document) use semantic::stories::StoryIndexCache;
 pub use semantic::stories::{StoryBlock, StoryBlockKind, StoryBlocks, StoryIndexDiagnostics};
-pub use semantic::{BodyParagraphs, HeaderFooterSlot};
+pub use semantic::{BodyParagraphs, HeaderFooterSlot, Paragraphs};
 pub use state::Document;
 
 pub(in crate::document) use state::DocumentState;
