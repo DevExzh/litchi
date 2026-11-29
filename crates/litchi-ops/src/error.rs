@@ -2544,6 +2544,8 @@ impl Classify for litchi_odp::tail_append::Error {
 impl Classify for litchi_rtf::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::Io(_) => Class::of(Code::IoError),
+            Self::Source(error) => error.classify(),
             Self::Limit { .. } | Self::LimitExceeded { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::AllocationFailed { .. } => Class::of(Code::InternalError),

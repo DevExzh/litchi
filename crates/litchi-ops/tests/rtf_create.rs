@@ -59,3 +59,12 @@ fn builder_limit_keeps_native_typed_source() {
     assert_eq!(error.format(), Some(FileFormat::Rtf));
     assert!(matches!(error.leaf(), litchi_ops::error::Source::Rtf(_)));
 }
+
+#[test]
+fn malformed_rtf_keeps_the_corrupt_classification_and_typed_source() {
+    let native = litchi_rtf::Package::from_bytes(b"not an RTF document").unwrap_err();
+    let error = litchi_ops::Error::from(native);
+    assert_eq!(error.code(), Code::CorruptFile);
+    assert_eq!(error.format(), Some(FileFormat::Rtf));
+    assert!(matches!(error.leaf(), litchi_ops::error::Source::Rtf(_)));
+}
