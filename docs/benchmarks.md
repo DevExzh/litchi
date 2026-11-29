@@ -36,11 +36,11 @@ LITCHI_BENCH_OPS=1000 cargo bench -p litchi --features docx,xlsx \
 The tables and plots below are pinned local runs. The process was pinned to
 CPU 0, used generated inputs for the unified suite, and used
 `test-data/ooxml/docx/comment.docx` for the matched DOCX comparison. Times are
-Criterion medians or the probe's elapsed wall time, in milliseconds unless
+Criterion time estimates or the probe's elapsed wall time, in milliseconds unless
 shown otherwise. Results from different format families are directional because
 their packages and semantic models have different sizes.
 
-| Workload | Input | Median |
+| Workload | Input | Time |
 | --- | --- | ---: |
 | Keynote `batch_add` | n=100, 100 ops, one native commit | 21.1 ms |
 | Keynote `batch_add` | n=100, 1,000 ops, one native commit | 862 ms |
@@ -53,7 +53,7 @@ The scaling sweep below used the same generated inputs, CPU pinning, and ten
 Criterion samples for every point. The operation count was 100 unless shown
 otherwise.
 
-| Workload | Initial n | Operations | Median |
+| Workload | Initial n | Operations | Time |
 | --- | ---: | ---: | ---: |
 | Keynote `batch_set` | 100 | 100 | 47.4 ms |
 | Keynote `batch_set` | 100 | 1,000 | 75.7 ms |
@@ -101,8 +101,7 @@ The Keynote batch path stages consecutive drawable additions in one leaf
 transaction. Structural additions in DOC and the ODF object formats retain one
 leaf commit per item, so their totals are not used as a cross-family ranking.
 The ODF set-batch path interns repeated property families and keeps one native
-commit for each set batch. The post-change set-batch run is shown above. Its
-small differences from the earlier run are within normal local noise.
+commit for each set batch.
 
 ![Keynote batch-add timings](benchmarks/keynote-batch.svg)
 
