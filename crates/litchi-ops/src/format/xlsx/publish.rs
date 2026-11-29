@@ -60,6 +60,10 @@ impl Xlsx {
         self.0.owner.finish(|| result)
     }
 
+    #[allow(
+        dead_code,
+        reason = "the conversion snapshot path uses this authored XLSX writer"
+    )]
     pub(crate) fn write_to_with_xml_attribute_limit<W: Write>(
         &self,
         mut sink: W,

@@ -203,6 +203,45 @@ fn create_xlsx_is_eager_deterministic_and_reopens() {
 }
 
 #[test]
+fn authored_xlsx_xml_attribute_limit_is_typed_and_reopens() {
+    let edited = create(FileFormat::Xlsx)
+        .expect("create XLSX")
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .expect("edit XLSX");
+    let directory = tempfile::tempdir().expect("limit directory");
+    let destination = directory.path().join("edited.xlsx");
+    assert_code(
+        edited
+            .save_with(
+                SaveTo::Path(&destination),
+                &SaveOptions::new().xlsx_xml_attribute_limit(1),
+            )
+            .expect_err("low XML ceiling must refuse publication"),
+        Code::LimitExceeded,
+    );
+    edited
+        .save_with(
+            SaveTo::Path(&destination),
+            &SaveOptions::new().xlsx_xml_attribute_limit(250_000),
+        )
+        .expect("authored XLSX publication");
+    let reopened = litchi_ops::open(&destination).expect("reopen edited XLSX");
+    assert_eq!(
+        reopened
+            .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+}
+
+#[test]
 fn source_and_eager_write_to_match_and_preserve_opaque_members() {
     let bytes = fixture();
     let native_bytes = litchi_xlsx::Package::from_bytes(&bytes)

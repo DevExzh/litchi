@@ -36,6 +36,13 @@ For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
+For an edited XLSX snapshot, the same `max_xml_attributes` setting also
+controls the XLSX snapshot publication and its per-part XML attribute audit
+before conversion. The default remains 250,000 aggregate attributes. Raise it only for a trusted
+workbook whose authored snapshot is known to need the larger ceiling. The
+setting applies to `convert_to_with` and `export_with`; it does not change
+source-backed exact publication.
+
 The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
 `--fail-on-loss`.
 

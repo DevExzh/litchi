@@ -1377,6 +1377,17 @@ class EditTests(WriteAssertions):
 
 
 class SaveTests(WriteAssertions):
+    def test_xlsx_xml_attribute_limit_save_keyword(self) -> None:
+        file = L.create(F.Xlsx).set("/Sheet1/A1", {"value": 1})
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "limited.xlsx")
+            self.assertGreater(
+                file.save_as(path, xlsx_xml_attribute_limit=250_000),
+                0,
+            )
+            with self.assertRaises(LitchiError):
+                file.save_as(path, xlsx_xml_attribute_limit=True)  # type: ignore[arg-type]
+
     def test_save_as_and_save_round_trip_every_format(self) -> None:
         builders: Dict[str, Callable[[], File]] = {
             "docx": lambda: docx_with("saved"),

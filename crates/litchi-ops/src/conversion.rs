@@ -11,6 +11,8 @@ use crate::{Code, Error, File, Result};
 
 pub use litchi_convert::{Limits, OnLoss, Options, ReopenLimits};
 
+const MAX_XLSX_XML_ATTRIBUTES: usize = 1_000_000;
+
 struct Publish(atomic::Error);
 
 impl From<atomic::Error> for Publish {
@@ -50,6 +52,12 @@ impl Write for SnapshotSink {
 }
 
 fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
+    if options.limits.max_xml_attributes > MAX_XLSX_XML_ATTRIBUTES {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "the XLSX XML attribute limit exceeds the supported ceiling",
+        ));
+    }
     let maximum = usize::try_from(options.limits.max_input_bytes).unwrap_or(usize::MAX);
     let mut sink = SnapshotSink {
         bytes: Vec::new(),

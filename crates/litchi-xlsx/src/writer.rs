@@ -35,7 +35,9 @@ pub(crate) fn write_to_with_xml_limits(
     writer: impl Write,
     limits: xml_minifier::audit::Limits,
 ) -> Result<()> {
-    Ok(PackageWriter::write_to_with_xml_limits(writer, package, limits)?)
+    Ok(PackageWriter::write_to_with_xml_limits(
+        writer, package, limits,
+    )?)
 }
 
 /// Atomically publish a validated XLSX package to a filesystem path at a
