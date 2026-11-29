@@ -11,6 +11,15 @@ print(','.join(k for k in features if k not in ('default', 'encryption')))
 PY
 )
 cargo test -q -p litchi-ops --features "$features" --test capabilities --test registry
+features_without_conversion=$(python3 - <<'PY'
+import tomllib
+with open('crates/litchi-ops/Cargo.toml', 'rb') as f:
+    features=tomllib.load(f)['features']
+print(','.join(k for k in features if k not in ('default', 'encryption', 'conversion')))
+PY
+)
+cargo test -q -p litchi-ops --features "$features_without_conversion" --test capabilities --test registry
+cargo test -q -p litchi-ops --features "$features_without_conversion,encryption" --test capabilities --test registry
 cargo test -q -p litchi-cli --all-features --test officecli_corpus
 python3 tools/officecli_capability_delta.py --check
 python3 tools/officecli_corpus.py --check

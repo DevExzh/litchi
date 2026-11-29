@@ -482,9 +482,9 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         .filter(|gap| {
             matches!(
                 gap.subject(),
-                crate::node::spec::Subject::OperationWire {
-                    verb: "create",
-                    element: "workbook",
+                crate::node::spec::Subject::Operation {
+                    verb: Verb::Create,
+                    element: crate::vocab::ElementKind::Workbook,
                     ..
                 }
             )

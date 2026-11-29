@@ -28,16 +28,25 @@ from typing import (
 
 from ._enums import (
     BatchMode,
+    Category,
     Comparison,
     CsvEncoding,
     ErrorCode,
     FileFormat,
     FormulaStatus,
+    ImageKind,
+    LocationKind,
     MissingPolicy,
+    OnLoss,
     PageNumbers,
     PartType,
     RawAction,
     RefreshStatus,
+    ReasonKind,
+    Severity,
+    ShapeContainerKind,
+    Story,
+    TargetLimit,
     ValueOrigin,
     ViewMode,
 )
@@ -101,8 +110,15 @@ __all__ = [
     "create",
     "schema",
     "Commit",
+    "Converted",
+    "ConversionFinding",
+    "ConversionLocation",
+    "ConversionReport",
+    "ConversionReason",
+    "ConversionShapeContainer",
     "Patch",
     "Edit",
+    "Exported",
 ]
 
 
@@ -697,6 +713,68 @@ def schema(format: FileFormat) -> Schema:
     ``litchi_ops::schema`` JSON. A format without a reader in this build has
     no elements and a ``pending`` entry."""
     ...
+
+@final
+class ConversionShapeContainer:
+    kind: ShapeContainerKind
+    index: Optional[int]
+    detail: Optional[str]
+
+@final
+class ConversionLocation:
+    kind: LocationKind
+    story: Optional[Story]
+    index: Optional[int]
+    sheet: Optional[int]
+    table: Optional[int]
+    row: Optional[int]
+    column: Optional[int]
+    first_row: Optional[int]
+    first_column: Optional[int]
+    last_row: Optional[int]
+    last_column: Optional[int]
+    container: Optional[ConversionShapeContainer]
+    slide: Optional[int]
+    detail: Optional[str]
+
+@final
+class ConversionReason:
+    kind: ReasonKind
+    limit: Optional[TargetLimit]
+    value: Optional[int]
+    maximum: Optional[int]
+    field: Optional[str]
+    source_image: Optional[ImageKind]
+    target_image: Optional[ImageKind]
+    detail: Optional[str]
+
+@final
+class ConversionFinding:
+    category: Category
+    severity: Severity
+    location: ConversionLocation
+    reason: ConversionReason
+    detail: Optional[str]
+
+@final
+class ConversionReport:
+    lossless: bool
+    has_dropped: bool
+    omitted_findings: int
+    findings: List[ConversionFinding]
+    converted: Dict[Category, int]
+
+@final
+class Converted:
+    output: bytes
+    target: FileFormat
+    report: ConversionReport
+
+@final
+class Exported:
+    path: str
+    target: FileFormat
+    report: ConversionReport
 
 @final
 class File:
@@ -1638,6 +1716,30 @@ class File:
         ...
     def to_bytes(self) -> bytes:
         """The File's bytes, in its own format."""
+        ...
+    def convert_to(
+        self,
+        target: FileFormat,
+        *,
+        on_loss: OnLoss = OnLoss.Degrade,
+        max_input_bytes: Optional[int] = None,
+        max_output_bytes: Optional[int] = None,
+        max_findings: Optional[int] = None,
+        max_xml_attributes: Optional[int] = None,
+    ) -> Converted:
+        """Convert this snapshot to target bytes with a typed fidelity report."""
+        ...
+    def export(
+        self,
+        path: StrPath,
+        *,
+        on_loss: OnLoss = OnLoss.Degrade,
+        max_input_bytes: Optional[int] = None,
+        max_output_bytes: Optional[int] = None,
+        max_findings: Optional[int] = None,
+        max_xml_attributes: Optional[int] = None,
+    ) -> Exported:
+        """Convert and atomically publish this snapshot by destination extension."""
         ...
     def dump(self, *, strict: bool = False) -> List[BatchItem]:
         """The document as an OfficeCLI v2 batch that ``batch`` replays onto

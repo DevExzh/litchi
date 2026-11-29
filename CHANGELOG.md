@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Typed family conversion APIs and the `litchi convert` command for supported
+  OLE and OOXML pairs, with fidelity reports and caller-selected loss/limit
+  policies.
+
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
   ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS, ODG, ODC, ODI, ODB, ODF, Pages,

@@ -47,6 +47,7 @@ use them through `litchi::open`.
 
 | Feature | What it adds |
 |---|---|
+| `conversion` | DOC/DOCX, XLS/XLSX/XLSB and PPT/PPTX conversion through typed family APIs. |
 | `sign` | Digital signature support. No format implies it. |
 | `encryption` | Opening password-encrypted files (`Locked::unlock`) and re-encrypting OOXML packages on save. |
 | `vba-inspection` | Read-only inspection of VBA projects in DOCX, PPT, PPTX, XLSX and XLSB files. Macros are never run. |

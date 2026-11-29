@@ -1320,6 +1320,11 @@ pub use litchi_ops::PresentationView;
     feature = "numbers"
 ))]
 pub use litchi_ops::WorkbookView;
+#[cfg(feature = "conversion")]
+pub use litchi_ops::conversion::{
+    Converted, Exported, Limits as ConversionLimits, OnLoss as ConversionOnLoss,
+    Options as ConversionOptions,
+};
 #[cfg(litchi_unified)]
 pub use litchi_ops::{
     Added, Applied, Assign, BatchCommit, BatchItem, BatchMode, Code, Conformance, CreateOptions,
@@ -1451,6 +1456,8 @@ mod user_guide {
     mod editing {}
     #[doc = include_str!("../../../docs/guide/saving.md")]
     mod saving {}
+    #[doc = include_str!("../../../docs/guide/converting.md")]
+    mod converting {}
     #[doc = include_str!("../../../docs/guide/raw-parts.md")]
     mod raw_parts {}
     #[doc = include_str!("../../../docs/guide/spreadsheets.md")]

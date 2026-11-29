@@ -74,6 +74,27 @@ fn arg(path: &Path) -> &str {
     path.to_str().expect("UTF-8 path")
 }
 
+#[test]
+fn convert_publishes_a_reported_target() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let output = directory.path().join("converted.doc");
+    let run = expect(
+        0,
+        [
+            "convert",
+            arg(&fixture("ooxml/docx/documentProperties.docx")),
+            arg(&output),
+            "--json",
+        ],
+    );
+    let json = run.json();
+    assert_eq!(json["target"], "doc");
+    assert!(json["findings_retained"].is_number());
+    assert!(json["findings_omitted"].is_number());
+    assert_eq!(json["path"], output.display().to_string());
+    assert!(output.is_file());
+}
+
 /// One fixture per format with a read adapter: paths to `get` and a
 /// selector to `query`.
 const READS: &[(&str, &[&str], &str)] = &[

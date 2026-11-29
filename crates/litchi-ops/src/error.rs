@@ -328,6 +328,9 @@ pub enum Source {
     Io(io::Error),
     /// A shared Litchi core error.
     Core(litchi_core::Error),
+    /// A family conversion error.
+    #[cfg(feature = "conversion")]
+    Conversion(litchi_convert::Error),
     /// An execution-context refusal: cancellation or a budget charge.
     Execution(ExecutionError),
     /// A path or selector syntax error, with its typed kind and byte offset.
@@ -467,6 +470,8 @@ impl Source {
             Self::Transaction(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Core(error) => Some(error),
+            #[cfg(feature = "conversion")]
+            Self::Conversion(error) => Some(error),
             Self::Execution(error) => Some(error),
             Self::Selector(error) => Some(error),
             #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
@@ -875,6 +880,69 @@ impl Error {
             warnings: Box::default(),
         }))
     }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn from_conversion(error: litchi_convert::Error) -> Self {
+        let (class, format) = match &error {
+            litchi_convert::Error::UnknownSource => (Class::of(Code::UnsupportedFormat), None),
+            litchi_convert::Error::UnknownTarget { .. } => (Class::of(Code::InvalidArgument), None),
+            litchi_convert::Error::Unsupported { to, .. } => {
+                (Class::of(Code::UnsupportedCapability), Some(*to))
+            },
+            litchi_convert::Error::Read { format, source }
+            | litchi_convert::Error::Write { format, source } => (source.classify(), Some(*format)),
+            litchi_convert::Error::LossRefused { .. } => {
+                (Class::of(Code::UnsupportedCapability), None)
+            },
+            litchi_convert::Error::LimitExceeded { .. } | litchi_convert::Error::Budget(_) => {
+                (Class::of(Code::LimitExceeded), None)
+            },
+            litchi_convert::Error::PasswordRequired => (
+                Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
+                None,
+            ),
+            litchi_convert::Error::Io { .. } => (Class::of(Code::IoError), None),
+            _ => (Class::of(Code::InternalError), None),
+        };
+        Self::from_class(class, error.to_string(), format, Source::Conversion(error))
+    }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn from_publication(error: litchi_core::atomic::Error, format: FileFormat) -> Self {
+        Self::from_class(
+            Class::of(Code::IoError),
+            error.to_string(),
+            Some(format),
+            Source::Publication(error),
+        )
+    }
+}
+
+#[cfg(feature = "conversion")]
+impl Classify for litchi_convert::LeafError {
+    fn classify(&self) -> Class {
+        match self {
+            #[cfg(feature = "doc")]
+            Self::Doc(error) => error.classify(),
+            #[cfg(feature = "docx")]
+            Self::Docx(error) => error.classify(),
+            #[cfg(feature = "xls")]
+            Self::Xls(error) => error.classify(),
+            #[cfg(feature = "xls")]
+            Self::XlsReader(error) => error.classify(),
+            #[cfg(feature = "xlsx")]
+            Self::Xlsx(error) => error.classify(),
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(error) => error.classify(),
+            #[cfg(feature = "ppt")]
+            Self::Ppt(error) => error.classify(),
+            #[cfg(feature = "pptx")]
+            Self::Pptx(error) => error.classify(),
+            Self::Cfb(error) => error.classify(),
+            Self::Core(error) => error.classify(),
+            _ => Class::of(Code::InternalError),
+        }
+    }
 }
 
 impl fmt::Debug for Error {
@@ -1055,11 +1123,28 @@ impl Classify for io::Error {
     fn classify(&self) -> Class {
         // Format-owned cooperative adapters carry cancellation and budget
         // refusals through `Read`/`Write` as an execution error.
-        if let Some(execution) = self
+        let mut current: Option<&(dyn std::error::Error + 'static)> = self
             .get_ref()
-            .and_then(|source| source.downcast_ref::<ExecutionError>())
-        {
-            return execution.classify();
+            .map(|source| -> &(dyn std::error::Error + 'static) { source });
+        while let Some(source) = current {
+            if let Some(execution) = source.downcast_ref::<ExecutionError>() {
+                return execution.classify();
+            }
+            #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+            if let Some(error) = source.downcast_ref::<litchi_opc::OpcError>() {
+                return error.classify();
+            }
+            #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+            if let Some(error) = source.downcast_ref::<litchi_cfb::OleError>() {
+                return error.classify();
+            }
+            if let Some(nested) = source.downcast_ref::<io::Error>() {
+                current = nested
+                    .get_ref()
+                    .map(|inner| -> &(dyn std::error::Error + 'static) { inner });
+            } else {
+                current = source.source();
+            }
         }
         match self.kind() {
             io::ErrorKind::NotFound => Class::of(Code::FileNotFound),
