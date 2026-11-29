@@ -175,8 +175,9 @@ pub use leniency::{
     StyleDefect, StylesheetDefect, TableDefinitionDefect, ToleranceReport, ToleratedDefect,
 };
 pub use package::{
-    Commit, Diagnostics, Edit, EditOptions, EncryptionKind, Error, LimitKind, OpenOptions, Package,
-    Password, Patch, Result, SourceLimitKind, SourceLimits, SourceLimitsBuilder,
+    Commit, DeferredError, DeferredErrorKind, Diagnostics, Edit, EditOptions, EncryptionKind,
+    Error, LimitKind, OpenOptions, Package, Password, Patch, Result, SourceLimitKind, SourceLimits,
+    SourceLimitsBuilder,
 };
 pub use paragraph::{Paragraph, Run};
 pub use parts::associated_strings::{AssociatedStringSlot, DocumentAssociatedStrings};

@@ -1,7 +1,22 @@
 //! Lazy family-view and bounded text-sink coverage.
 
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "pptx",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "rtf",
+    feature = "odt",
+    feature = "ods",
+    feature = "odp",
+    feature = "pages",
+    feature = "keynote",
+    feature = "numbers",
+    feature = "odg",
+))]
 use litchi_ops::open_bytes;
-#[cfg(any(feature = "doc", feature = "docx", feature = "pages"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "pages", feature = "xls",))]
 use std::io::{self, Write};
 
 #[cfg(any(feature = "doc", feature = "pages"))]

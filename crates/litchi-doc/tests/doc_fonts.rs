@@ -3,7 +3,7 @@
 use litchi_core::Position;
 use litchi_doc::raw::Reader;
 use litchi_doc::writer::{Builder, CharacterFormatting, ParagraphFormatting};
-use litchi_doc::{Document, Error, FontFamily};
+use litchi_doc::{DeferredErrorKind, Document, Error, FontFamily};
 use litchi_ole_common::object::{
     Edit as ObjectEditor, Limits, OpenOptions as ObjectOpenOptions, Package as ObjectPackage,
     Targets,
@@ -194,8 +194,15 @@ fn a_malformed_font_table_is_a_typed_error_that_spares_the_rest() {
     assert_eq!(document.text().unwrap(), original.text().unwrap());
     for _ in 0..2 {
         let error = document.font_table().unwrap_err();
-        assert!(matches!(error, Error::Corrupted(_)), "{error}");
-        assert!(error.to_string().contains("invalid font table"), "{error}");
+        assert!(
+            matches!(
+                error,
+                Error::Deferred(ref deferred)
+                    if deferred.kind() == DeferredErrorKind::Parse
+                    && deferred.message() == "Corrupted file: SttbfFfn has a truncated font record"
+            ),
+            "{error}"
+        );
         assert!(document.font_name(0).is_err());
     }
 }
