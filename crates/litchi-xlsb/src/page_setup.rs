@@ -108,10 +108,10 @@ fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
     Ok(PageSetup {
         paper_size: Some(paper_size),
         scale: (scale != 0).then_some(scale),
-        fit_width: (fit_width > 1).then_some(fit_width),
-        fit_height: (fit_height > 1).then_some(fit_height),
+        fit_width: (fit_width != 0).then_some(fit_width),
+        fit_height: (fit_height != 0).then_some(fit_height),
         landscape: (flags & (1 << 6) == 0).then_some(flags & (1 << 1) != 0),
-        fit_to_page: fit_width > 1 || fit_height > 1,
+        fit_to_page: false,
         ..PageSetup::default()
     })
 }
@@ -162,6 +162,7 @@ pub(crate) fn read_layout(
     }
     let mut setup = setup.unwrap_or_default();
     setup.margins = margins;
+    setup.fit_to_page = fit_to_page_flag(data, limits)?.unwrap_or(false);
     if let Some(flags) = print_options {
         setup.center_horizontally = flags & 0x0001 != 0;
         setup.center_vertically = flags & 0x0002 != 0;
@@ -169,6 +170,22 @@ pub(crate) fn read_layout(
         setup.print_gridlines = flags & 0x0008 != 0;
     }
     Ok(Some(setup))
+}
+
+fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
+    for record in Records::new(data, limits) {
+        let record = record?;
+        if record.kind() == kind::WS_PROP {
+            if record.payload().len() < 2 {
+                return Err(Error::InvalidLength {
+                    expected: 2,
+                    found: record.payload().len(),
+                });
+            }
+            return Ok(Some(record.payload()[1] & 1 != 0));
+        }
+    }
+    Ok(None)
 }
 
 impl PageSetup {
@@ -226,8 +243,18 @@ impl PageSetup {
         encoder.write_u32(0)?;
         encoder.write_u32(0)?;
         encoder.write_i32(0)?;
-        encoder.write_u32(self.fit_width.unwrap_or(0))?;
-        encoder.write_u32(self.fit_height.unwrap_or(0))?;
+        let fit_width = if self.fit_to_page {
+            self.fit_width.unwrap_or(1)
+        } else {
+            self.fit_width.unwrap_or(0)
+        };
+        let fit_height = if self.fit_to_page {
+            self.fit_height.unwrap_or(1)
+        } else {
+            self.fit_height.unwrap_or(0)
+        };
+        encoder.write_u32(fit_width)?;
+        encoder.write_u32(fit_height)?;
         let flags = match self.landscape {
             Some(landscape) => u16::from(landscape) << 1,
             None => 1 << 6,
@@ -288,6 +315,19 @@ mod tests {
         );
         assert_eq!(records[1].payload(), &[0x0C, 0x00]);
         assert_eq!(records[2].payload().len(), PAGE_SETUP_BYTES);
+    }
+
+    #[test]
+    fn fit_to_page_uses_the_ws_property_flag() {
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+        writer
+            .write_record(kind::WS_PROP, &[0xC9, 0x05, 0x02])
+            .unwrap();
+        assert_eq!(
+            fit_to_page_flag(&bytes, Limits::DEFAULT).unwrap(),
+            Some(true)
+        );
     }
 
     fn hex(value: &str) -> Vec<u8> {
