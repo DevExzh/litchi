@@ -54,6 +54,7 @@ pub struct Reader<R: Read + Seek> {
     pub(super) environment: crate::environment::WorkbookEnvironment,
     pub(super) book_ext: Option<crate::book_ext::BookExt>,
     pub(super) style_extensions: Vec<crate::style_ext::StyleExt>,
+    pub(super) cell_styles: Vec<crate::cell_style::CellStyle>,
     pub(super) theme: Option<crate::theme::Theme>,
     pub(super) write_access: Result<Option<crate::access::WriteAccess>>,
     pub(super) table_styles: Option<crate::table_styles::TableStyles>,
@@ -454,6 +455,12 @@ impl<R: Read + Seek> Reader<R> {
     /// Cell-style extensions from `StyleExt` records, in record order.
     pub fn style_extensions(&self) -> &[crate::style_ext::StyleExt] {
         &self.style_extensions
+    }
+
+    /// Named cell styles from `Style` records, in record order.
+    #[must_use]
+    pub fn cell_styles(&self) -> &[crate::cell_style::CellStyle] {
+        &self.cell_styles
     }
 
     /// The document theme from the `Theme` record, when present.

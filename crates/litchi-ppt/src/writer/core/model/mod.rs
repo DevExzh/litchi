@@ -12,7 +12,7 @@ mod semantic;
 mod validation;
 
 use super::super::blip::{Id as PictureId, Pictures};
-use super::super::chart::PositionedChart;
+use super::super::chart::{PositionedChart, PositionedOle};
 use super::super::comments::SlideComment;
 use super::super::custom_shows::CustomShow;
 use super::super::escher::FreeformGeometry;
@@ -26,6 +26,7 @@ use super::super::text_format::{Paragraph, TextAlign};
 use crate::animation::AnimationInfo;
 #[cfg(feature = "encryption")]
 use crate::encryption::{EncryptionEntropy, EncryptionProfile};
+use crate::external_media::Object as ExternalMediaObject;
 use crate::header_footer::HeaderFooter;
 use crate::transition::TransitionInfo;
 use crate::view_info::SlideViewInfo;
@@ -270,6 +271,8 @@ pub(super) struct WritableShape {
     pub(super) properties: ShapeProperties,
     /// Animation info for this shape
     pub(super) animation_info: Option<AnimationInfo>,
+    /// Shape type override, placeholder role and text layout.
+    pub(super) options: super::super::shape_options::ShapeOptions,
 }
 
 impl Default for ShapeProperties {
@@ -302,12 +305,19 @@ impl Default for ShapeProperties {
 /// Represents a slide
 #[derive(Debug, Clone)]
 pub(super) struct WritableSlide {
+    /// Index of the main master this slide follows.
+    pub(super) master_index: usize,
     /// Shapes on this slide
     pub(super) shapes: Vec<WritableShape>,
+    /// Native nested OfficeArt groups.
+    pub(super) groups: Vec<WritableGroup>,
     /// Tables on this slide
     pub(super) tables: Vec<PositionedTable>,
     /// Native charts on this slide
     pub(super) charts: Vec<PositionedChart>,
+    pub(super) ole_objects: Vec<PositionedOle>,
+    /// Typed legacy audio/video objects with inert payload or link metadata.
+    pub(super) media_objects: Vec<PositionedMedia>,
     /// Slide notes text (simple)
     pub(super) notes: Option<String>,
     /// Rich notes page
@@ -322,6 +332,20 @@ pub(super) struct WritableSlide {
     pub(super) header_footer: Option<HeaderFooter>,
 }
 
+/// A native OfficeArt group retained until the slide drawing is encoded.
+#[derive(Debug, Clone)]
+pub(super) struct WritableGroup {
+    pub(super) anchor: crate::writer::escher::ChildAnchor,
+    pub(super) coordinate_space: crate::writer::escher::EscherSpgrData,
+    pub(super) children: Vec<WritableGroupChild>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum WritableGroupChild {
+    Shape(Box<WritableShape>),
+    Group(WritableGroup),
+}
+
 pub(super) struct SerializedHeaderFooters {
     pub(super) presentation_slides: Option<Vec<u8>>,
     pub(super) notes_and_handouts: Option<Vec<u8>>,
@@ -334,12 +358,44 @@ impl WritableSlide {
     /// group patriarch, the background shape, and every table group/cell.
     pub(super) fn escher_shape_count(&self) -> u32 {
         let table_shapes: u32 = self.tables.iter().map(|t| t.table.shape_count()).sum();
-        2 + self.shapes.len() as u32 + table_shapes + self.charts.len() as u32
+        let group_shapes: u32 = self.groups.iter().map(group_shape_count).sum();
+        2 + self.shapes.len() as u32
+            + table_shapes
+            + self.charts.len() as u32
+            + self.ole_objects.len() as u32
+            + self.media_objects.len() as u32
+            + group_shapes
     }
+}
+
+/// One typed external-media definition pinned to a slide frame.
+#[derive(Debug, Clone)]
+pub(super) struct PositionedMedia {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) object: ExternalMediaObject,
+}
+
+fn group_shape_count(group: &WritableGroup) -> u32 {
+    1 + group
+        .children
+        .iter()
+        .map(|child| match child {
+            WritableGroupChild::Shape(_) => 1,
+            WritableGroupChild::Group(nested) => group_shape_count(nested),
+        })
+        .sum::<u32>()
 }
 pub struct Builder {
     /// Slides in the presentation
     pub(super) slides: Vec<WritableSlide>,
+    /// Number of typed main-master drafts. The writer always keeps one
+    /// default master for compatibility with existing callers.
+    pub(super) master_count: usize,
+    pub(super) master_header_footers: Vec<Option<HeaderFooter>>,
+    pub(super) master_text_boxes: Vec<Vec<crate::writer::master_drawing::MasterTextBox>>,
     /// Presentation properties for the `\x05SummaryInformation` and
     /// `\x05DocumentSummaryInformation` streams; the fixed blank streams are
     /// written while empty.
@@ -382,6 +438,9 @@ pub struct Builder {
     modify_password: Option<WriterModifyPassword>,
     /// Standalone CFB project wrapped for a persisted `VbaProjectStg`.
     pub(super) vba_project: Option<crate::embedded::storage::Storage>,
+    /// Active nested group path while a caller is authoring one slide.
+    pub(super) active_group_slide: Option<usize>,
+    pub(super) active_group_path: Vec<usize>,
 }
 
 #[cfg(feature = "encryption")]

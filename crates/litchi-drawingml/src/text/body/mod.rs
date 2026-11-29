@@ -8,6 +8,7 @@
 mod model;
 pub mod raw;
 pub mod reader;
+pub mod rich;
 pub mod writer;
 
 #[cfg(test)]

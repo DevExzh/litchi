@@ -58,7 +58,7 @@ const BUILT_IN_COLORS: [Color; 8] = [
     Color::new(0x00, 0xff, 0xff),
 ];
 
-const DEFAULT_PALETTE: [Color; PALETTE_COLOR_COUNT] = [
+pub(crate) const DEFAULT_PALETTE: [Color; PALETTE_COLOR_COUNT] = [
     Color::new(0x00, 0x00, 0x00),
     Color::new(0xff, 0xff, 0xff),
     Color::new(0xff, 0x00, 0x00),

@@ -32,6 +32,7 @@ litchi-equation    = { workspace = true, optional = true }
 litchi-odraw       = { workspace = true }
 litchi-ograph      = { workspace = true }
 litchi-ole-common = { workspace = true }
+litchi-sheet       = { workspace = true }
 litchi-sign        = { workspace = true }
 litchi-vba         = { workspace = true }
 rand               = { workspace = true }

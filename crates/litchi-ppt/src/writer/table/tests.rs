@@ -46,6 +46,42 @@ fn cell_text_access_is_bounds_checked() {
 }
 
 #[test]
+fn cell_fill_and_border_are_emitted_as_native_shape_properties() {
+    let mut table = Table::new(1, 1).unwrap();
+    table.set_cell_fill_rgb(0, 0, 0x0033_2211).unwrap();
+    table
+        .set_cell_border(
+            0,
+            0,
+            CellBorderSide::Top,
+            CellBorder {
+                color: 0x0066_5544,
+                width_pt: 2,
+            },
+        )
+        .unwrap();
+    let bytes = build_table_spgr_container(&positioned(table, 0, 0), 3).unwrap();
+    let shape = parse_emitted_group(&bytes);
+    let cell = shape.children()[0].container();
+    let opt = cell
+        .find(RecordKind::Opt)
+        .expect("cell style properties")
+        .unwrap();
+    let properties: Vec<(u16, u32)> = opt
+        .data()
+        .chunks_exact(6)
+        .map(|property| {
+            (
+                u16::from_le_bytes([property[0], property[1]]),
+                u32::from_le_bytes(property[2..6].try_into().unwrap()),
+            )
+        })
+        .collect();
+    assert!(properties.contains(&(0x0181, 0x0033_2211)));
+    assert!(properties.contains(&(0x01C0, 0x0066_5544)));
+}
+
+#[test]
 fn dimension_setters_validate_and_convert() {
     let mut table = Table::new(2, 2).unwrap();
     assert_eq!(table.column_width(0), Some(DEFAULT_COLUMN_WIDTH_PT));

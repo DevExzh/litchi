@@ -330,6 +330,28 @@ pub(crate) struct PositionedChart {
     pub workbook: Arc<[u8]>,
 }
 
+/// An inert arbitrary OLE payload pinned to a slide frame.
+#[derive(Debug, Clone)]
+pub(crate) struct PositionedOle {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub payload: Arc<[u8]>,
+    pub subtype: ObjectSubtype,
+    pub prog_id: String,
+    pub clipboard_name: String,
+}
+
+/// Save-time identifiers assigned to one authored OLE object.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OlePlan {
+    pub slide: usize,
+    pub object: usize,
+    pub ex_obj_id: u32,
+    pub persist_id: u32,
+}
+
 /// Save-time identifiers assigned to one positioned chart.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartPlan {
@@ -375,6 +397,45 @@ impl ChartPlan {
         .to_record_bytes(&authoring_limits)
         .map_err(|error| invalid(format!("chart object container is invalid: {error}")))
     }
+}
+
+impl OlePlan {
+    pub(crate) fn embed_container_bytes(
+        &self,
+        object: &PositionedOle,
+    ) -> Result<Vec<u8>, WriteError> {
+        let limits = crate::SourceLimits::default();
+        Definition {
+            kind: ContainerKind::Embedded(EmbedPreferences {
+                color_follow: ColorFollow::EntireScheme,
+                cannot_lock_server: false,
+                dimension_policy: DimensionPolicy::Send,
+                is_word_table: false,
+                unused: 0,
+            }),
+            object: Metadata {
+                draw_aspect: DrawAspect::Content,
+                object_type: ObjectType::Embedded,
+                id: self.ex_obj_id,
+                subtype: object.subtype,
+                persist_id: self.persist_id,
+                unused: [0; 4],
+            },
+            menu_name: None,
+            program_id: Some(object.prog_id.clone()),
+            clipboard_name: Some(object.clipboard_name.clone()),
+            metafile: None,
+        }
+        .to_record_bytes(&limits)
+        .map_err(|error| invalid(format!("OLE object container is invalid: {error}")))
+    }
+}
+
+pub(crate) fn ole_storage_record(object: &PositionedOle) -> Result<Vec<u8>, WriteError> {
+    Storage::uncompressed(StorageKind::OleObject, object.payload.to_vec())
+        .map_err(|error| invalid(format!("OLE storage is invalid: {error}")))?
+        .to_record_bytes()
+        .map_err(|error| invalid(format!("OLE storage record is invalid: {error}")))
 }
 
 /// A chart frame shape placed into a slide's drawing at save time.
@@ -446,16 +507,26 @@ fn check_string_units(value: &str, context: &str) -> Result<(), WriteError> {
 ///
 /// Returns empty bytes when the presentation has neither, matching the
 /// previous hyperlink-only behavior.
+#[cfg(test)]
 pub(crate) fn build_ex_obj_list(
     hyperlinks: &HyperlinkCollection,
     plans: &[ChartPlan],
 ) -> Result<Vec<u8>, WriteError> {
-    if hyperlinks.is_empty() && plans.is_empty() {
+    build_ex_obj_list_with_ole(hyperlinks, plans, &[], None)
+}
+
+pub(crate) fn build_ex_obj_list_with_ole(
+    hyperlinks: &HyperlinkCollection,
+    plans: &[ChartPlan],
+    ole_records: &[Vec<u8>],
+    ole_id_seed: Option<u32>,
+) -> Result<Vec<u8>, WriteError> {
+    if hyperlinks.is_empty() && plans.is_empty() && ole_records.is_empty() {
         return Ok(Vec::new());
     }
-    let id_seed = plans
-        .last()
-        .map_or_else(|| hyperlinks.id_seed(), |plan| plan.ex_obj_id);
+    let id_seed = ole_id_seed
+        .or_else(|| plans.last().map(|plan| plan.ex_obj_id))
+        .unwrap_or_else(|| hyperlinks.id_seed());
     let mut container = RecordBuilder::new(0x0F, 0, hyperlink_record_type::EX_OBJ_LIST);
     let mut list_atom = RecordBuilder::new(0x00, 0, hyperlink_record_type::EX_OBJ_LIST_ATOM);
     list_atom.write_data(&id_seed.to_le_bytes());
@@ -465,6 +536,9 @@ pub(crate) fn build_ex_obj_list(
     }
     for plan in plans {
         container.write_child(&plan.embed_container_bytes()?);
+    }
+    for record in ole_records {
+        container.write_child(record);
     }
     Ok(container.build()?)
 }

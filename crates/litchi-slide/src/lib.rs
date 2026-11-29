@@ -20,6 +20,8 @@ pub enum LayoutRole {
     Blank,
     ContentWithCaption,
     PictureWithCaption,
+    /// A vertical title with vertical body text.
+    VerticalTitleAndText,
     Custom,
     Unknown,
 }

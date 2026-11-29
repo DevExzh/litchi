@@ -1,0 +1,1296 @@
+//! Reads a `litchi_xls::Package` into the neutral model.
+
+use std::collections::HashMap;
+
+use litchi_core::RGBColor;
+use litchi_core::sheet::{Cell as _, CellValue};
+use litchi_xls::Package;
+use litchi_xls::cell_style::CellStyleKind;
+use litchi_xls::{NameBody, SupportingBook};
+
+use crate::error::{Error, Result};
+use crate::report::{Category, Location, Reason, Recorder};
+use crate::sheet::formula::biff8::{self, DecodeContext, DecodeError, NameTarget};
+use crate::sheet::formula::{Function, NameRef, SheetScope, functions, text};
+use crate::sheet::model::{
+    Alignment, Border, BuiltinName, Cell, CellStyle, Color, ColumnInfo, DefinedName, ExternalBook,
+    Fill, Font, Formula, FormulaKind, HAlign, Line, LineStyle, NameScope, Pane, Pattern, Range,
+    RichText, RowInfo, Run, Script, Sheet, SheetKind, SheetView, Styles, Underline, VAlign, Value,
+    Visibility, Workbook, Xf,
+};
+use litchi_core::FileFormat;
+
+type Reader = litchi_xls::raw::Reader<std::io::Cursor<Vec<u8>>>;
+
+/// Reads `package` into a workbook.
+pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
+    let reader = package
+        .reader_ref()
+        .map_err(|error| Error::read(FileFormat::Xls, error))?;
+    let mut workbook = Workbook::default();
+    let tabs = reader.sheets();
+    let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
+    let context = Context::new(reader, &sheet_names);
+
+    workbook.date1904 = matches!(reader.date_system(), litchi_xls::DateSystem::Excel1904);
+    if let Some(window) = reader.workbook_view().primary_window() {
+        workbook.active_sheet = usize::from(window.active_sheet_index());
+        workbook.first_visible_sheet = usize::from(window.first_visible_sheet_index());
+    }
+    let protection = reader.protection();
+    workbook.protection.structure = protection.structure_protected();
+    workbook.protection.windows = protection.windows_protected();
+    let password = protection.password().raw();
+    workbook.protection.password_hash = (password != 0).then_some(password);
+    workbook.properties = package.metadata().unwrap_or_default();
+    workbook.properties.codepage = None;
+
+    let palette = reader.palette();
+    if palette.is_custom() {
+        workbook.palette = Some(
+            palette
+                .palette_colors()
+                .iter()
+                .map(|color| RGBColor::new(color.red(), color.green(), color.blue()))
+                .collect(),
+        );
+    }
+    let xf_map = read_styles(reader, &mut workbook.styles);
+
+    for (tab_index, tab) in tabs.iter().enumerate() {
+        let mut sheet = Sheet::new(tab.name());
+        sheet.visibility = match tab.visibility() {
+            litchi_xls::SheetVisibility::Visible => Visibility::Visible,
+            litchi_xls::SheetVisibility::Hidden => Visibility::Hidden,
+            litchi_xls::SheetVisibility::VeryHidden => Visibility::VeryHidden,
+        };
+        sheet.kind = match tab.kind() {
+            litchi_xls::SheetKind::WorksheetOrDialog => SheetKind::Worksheet,
+            litchi_xls::SheetKind::MacroSheet => SheetKind::Macro,
+            litchi_xls::SheetKind::ChartSheet => SheetKind::Chart,
+            litchi_xls::SheetKind::VbaModule => SheetKind::Macro,
+        };
+        if let Some(index) = tab.parsed_worksheet_index()
+            && let Ok(worksheet) = reader.xls_worksheet(index)
+        {
+            read_sheet(
+                reader,
+                worksheet,
+                &context,
+                &xf_map,
+                tab_index,
+                &mut sheet,
+                &mut workbook.strings,
+                recorder,
+            )?;
+        } else if sheet.kind != SheetKind::Worksheet {
+            recorder.dropped(
+                Category::SheetKinds,
+                Location::Sheet { sheet: tab_index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        workbook.sheets.push(sheet);
+    }
+    if workbook.active_sheet >= workbook.sheets.len() {
+        workbook.active_sheet = 0;
+    }
+    read_names(reader, &context, &mut workbook, recorder)?;
+    for (index, _) in tabs.iter().enumerate() {
+        if let Ok(features) =
+            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::ALL)
+        {
+            if !features.drawings.is_empty() {
+                recorder.dropped(
+                    Category::Shapes,
+                    Location::Sheet { sheet: index },
+                    Reason::NotYetSupported,
+                )?;
+            }
+            read_features(features, index, &mut workbook.sheets[index], recorder)?;
+        }
+    }
+    if let Ok(mut charts) = package.edit_charts()
+        && charts.charts().map(|charts| charts.len()).unwrap_or(0) > 0
+    {
+        recorder.dropped(
+            Category::Charts,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
+    if package.source_bytes().is_ok_and(|bytes| {
+        litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
+    }) {
+        recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
+    }
+    workbook.external_books = context.books.clone();
+    Ok(workbook)
+}
+
+/// A supporting workbook formulas refer through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SupBook {
+    Internal,
+    AddIn,
+    /// Another workbook, by its encoded path, with its sheet names.
+    External {
+        path: String,
+        sheets: Vec<String>,
+    },
+    /// A DDE or OLE link, or a book formulas cannot refer to.
+    Other,
+}
+
+/// One EXTERNSHEET entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Xti {
+    sup_book: u16,
+    first: i16,
+    last: i16,
+}
+
+/// Resolves sheet, name and external references of the source workbook.
+struct Context {
+    sheet_names: Vec<String>,
+    sup_books: Vec<SupBook>,
+    xti: Vec<Xti>,
+    /// Defined names by one-based NAME index.
+    names: Vec<(String, Option<usize>)>,
+    extern_names: Vec<Vec<String>>,
+    /// The model external book (one-based) of each external SUPBOOK.
+    book_of: Vec<Option<u32>>,
+    books: Vec<ExternalBook>,
+}
+
+impl Context {
+    fn new(reader: &Reader, sheet_names: &[String]) -> Self {
+        let mut context = Self {
+            sheet_names: sheet_names.to_vec(),
+            sup_books: Vec::new(),
+            xti: Vec::new(),
+            names: reader
+                .defined_name_records()
+                .iter()
+                .map(|name| {
+                    let scope = match name.scope {
+                        litchi_xls::NameScope::Workbook => None,
+                        litchi_xls::NameScope::Worksheet(index) => Some(index),
+                    };
+                    (display_name(name), scope)
+                })
+                .collect(),
+            extern_names: Vec::new(),
+            book_of: Vec::new(),
+            books: Vec::new(),
+        };
+        let links = reader.external_links();
+        context.sup_books = links
+            .supporting_books()
+            .iter()
+            .map(|book| match book {
+                SupportingBook::SelfReference => SupBook::Internal,
+                SupportingBook::AddIn => SupBook::AddIn,
+                SupportingBook::ExternalWorkbook(book) => SupBook::External {
+                    path: book.encoded_virtual_path().to_owned(),
+                    sheets: book
+                        .sheets()
+                        .iter()
+                        .map(|sheet| sheet.name().to_owned())
+                        .collect(),
+                },
+                _ => SupBook::Other,
+            })
+            .collect();
+        context.xti = links
+            .sheet_references()
+            .iter()
+            .map(|reference| Xti {
+                sup_book: reference.supporting_book_index(),
+                first: reference.first_sheet_index(),
+                last: reference.last_sheet_index(),
+            })
+            .collect();
+        context.extern_names = vec![Vec::new(); context.sup_books.len()];
+        for name in links.external_names() {
+            let text = match name.body() {
+                NameBody::ExternalDefinedName { name, .. }
+                | NameBody::AddInFunction { name, .. }
+                | NameBody::DdeOrOle { name, .. }
+                | NameBody::DdeStandardDocumentName { name } => name.clone(),
+            };
+            if let Some(names) = context
+                .extern_names
+                .get_mut(usize::from(name.supporting_book_index()))
+            {
+                names.push(text);
+            }
+        }
+        for (index, sup_book) in context.sup_books.iter().enumerate() {
+            if let SupBook::External { path, sheets } = sup_book {
+                context.books.push(ExternalBook {
+                    target: decode_virtual_path(path),
+                    sheets: sheets.clone(),
+                    names: context.extern_names.get(index).cloned().unwrap_or_default(),
+                });
+                context
+                    .book_of
+                    .push(u32::try_from(context.books.len()).ok());
+            } else {
+                context.book_of.push(None);
+            }
+        }
+        context
+    }
+
+    fn sheet_name(&self, index: i16) -> Option<String> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.sheet_names.get(index))
+            .cloned()
+    }
+}
+
+/// The name of a defined name as the model keeps it.
+fn display_name(name: &litchi_xls::DefinedName) -> String {
+    match name.kind {
+        litchi_xls::DefinedNameKind::BuiltIn(builtin) => {
+            builtin_from_leaf(builtin).name().to_owned()
+        },
+        litchi_xls::DefinedNameKind::User => name.name.clone(),
+    }
+}
+
+fn builtin_from_leaf(builtin: litchi_xls::BuiltInName) -> BuiltinName {
+    use litchi_xls::BuiltInName as B;
+    match builtin {
+        B::ConsolidateArea => BuiltinName::ConsolidateArea,
+        B::AutoOpen => BuiltinName::AutoOpen,
+        B::AutoClose => BuiltinName::AutoClose,
+        B::Extract => BuiltinName::Extract,
+        B::Database => BuiltinName::Database,
+        B::Criteria => BuiltinName::Criteria,
+        B::PrintArea => BuiltinName::PrintArea,
+        B::PrintTitles => BuiltinName::PrintTitles,
+        B::Recorder => BuiltinName::Recorder,
+        B::DataForm => BuiltinName::DataForm,
+        B::AutoActivate => BuiltinName::AutoActivate,
+        B::AutoDeactivate => BuiltinName::AutoDeactivate,
+        B::SheetTitle => BuiltinName::SheetTitle,
+        B::FilterDatabase => BuiltinName::FilterDatabase,
+    }
+}
+
+/// Decodes an encoded BIFF8 virtual path ([MS-XLS] 2.5.277) into a file
+/// path or URL.
+pub(crate) fn decode_virtual_path(path: &str) -> String {
+    let mut chars = path.chars().peekable();
+    let mut out = String::new();
+    match chars.peek() {
+        Some('\u{1}') => {
+            chars.next();
+        },
+        Some('\u{2}') => {
+            chars.next();
+            return chars.collect();
+        },
+        _ => return path.to_owned(),
+    }
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1}' => {
+                if let Some(drive) = chars.next() {
+                    if drive == '@' {
+                        out.push_str("\\\\");
+                    } else {
+                        out.push(drive);
+                        out.push_str(":\\");
+                    }
+                }
+            },
+            '\u{2}' | '\u{3}' => out.push('\\'),
+            '\u{4}' => out.push_str("..\\"),
+            '\u{5}' => {
+                // A URL: a length byte, then the URL.
+                chars.next();
+            },
+            '\u{6}' | '\u{7}' | '\u{8}' => {},
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+impl DecodeContext for Context {
+    fn scope(&self, ixti: u16) -> Option<SheetScope> {
+        let xti = self.xti.get(usize::from(ixti))?;
+        let sup_book = self.sup_books.get(usize::from(xti.sup_book))?;
+        match sup_book {
+            SupBook::Internal => {
+                if xti.first < 0 {
+                    return Some(SheetScope::Deleted);
+                }
+                let first = self.sheet_name(xti.first)?;
+                let last = self.sheet_name(xti.last)?;
+                Some(if first == last {
+                    SheetScope::Sheet(first)
+                } else {
+                    SheetScope::Span(first, last)
+                })
+            },
+            SupBook::External { sheets, .. } => {
+                let book = (*self.book_of.get(usize::from(xti.sup_book))?)?;
+                let name = |index: i16| {
+                    usize::try_from(index)
+                        .ok()
+                        .and_then(|index| sheets.get(index))
+                        .cloned()
+                };
+                let first = name(xti.first);
+                let last = name(xti.last).filter(|last| Some(last) != first.as_ref());
+                Some(SheetScope::External { book, first, last })
+            },
+            _ => None,
+        }
+    }
+
+    fn name(&self, index: u16) -> Option<NameTarget> {
+        let (name, _) = self.names.get(usize::from(index).checked_sub(1)?)?;
+        Some(name_target(name, SheetScope::Local))
+    }
+
+    fn extern_name(&self, ixti: u16, index: u16) -> Option<NameTarget> {
+        let xti = self.xti.get(usize::from(ixti))?;
+        let sup_book = usize::from(xti.sup_book);
+        match self.sup_books.get(sup_book)? {
+            SupBook::Internal => {
+                let (name, scope) = self.names.get(usize::from(index).checked_sub(1)?)?;
+                let scope = match scope {
+                    Some(sheet) => SheetScope::Sheet(self.sheet_names.get(*sheet)?.clone()),
+                    None => SheetScope::Local,
+                };
+                Some(name_target(name, scope))
+            },
+            SupBook::AddIn => {
+                let name = self
+                    .extern_names
+                    .get(sup_book)?
+                    .get(usize::from(index).checked_sub(1)?)?;
+                Some(NameTarget::Function(function_name(name)))
+            },
+            SupBook::External { .. } => {
+                let name = self
+                    .extern_names
+                    .get(sup_book)?
+                    .get(usize::from(index).checked_sub(1)?)?;
+                let book = (*self.book_of.get(sup_book)?)?;
+                Some(NameTarget::Defined(NameRef {
+                    scope: SheetScope::External {
+                        book,
+                        first: None,
+                        last: None,
+                    },
+                    name: name.clone(),
+                }))
+            },
+            SupBook::Other => None,
+        }
+    }
+}
+
+/// A name operand: a function name when it carries the future-function
+/// prefix, a defined name otherwise.
+fn name_target(name: &str, scope: SheetScope) -> NameTarget {
+    if name.starts_with("_xlfn.") {
+        NameTarget::Function(function_name(name))
+    } else {
+        NameTarget::Defined(NameRef {
+            scope,
+            name: name.to_owned(),
+        })
+    }
+}
+
+/// The SpreadsheetML spelling of a function BIFF8 calls through a name:
+/// functions BIFF12 knows lose the `_xlfn.` prefix; others keep it.
+pub(crate) fn function_name(name: &str) -> String {
+    let bare = name.strip_prefix("_xlfn.").unwrap_or(name);
+    let upper = bare.to_ascii_uppercase();
+    if functions::biff12_by_name(&upper).is_some() {
+        upper
+    } else if name.starts_with("_xlfn.") {
+        format!("_xlfn.{bare}")
+    } else {
+        bare.to_owned()
+    }
+}
+
+fn color_of(index: u16) -> Color {
+    match index {
+        0x7FFF | 0x40 | 0x41 | 0x51 | 0x4D | 0x4E => Color::Auto,
+        index => Color::Indexed(index),
+    }
+}
+
+fn read_font(font: &litchi_xls::Font) -> Font {
+    Font {
+        name: font.name().to_owned(),
+        height: font.height_twips(),
+        bold: font.weight() >= 700,
+        italic: font.is_italic(),
+        strike: font.is_struck_out(),
+        outline: font.is_outline(),
+        shadow: font.has_shadow(),
+        underline: match font.underline() {
+            litchi_xls::FontUnderline::None => Underline::None,
+            litchi_xls::FontUnderline::Single => Underline::Single,
+            litchi_xls::FontUnderline::Double => Underline::Double,
+            litchi_xls::FontUnderline::SingleAccounting => Underline::SingleAccounting,
+            litchi_xls::FontUnderline::DoubleAccounting => Underline::DoubleAccounting,
+        },
+        script: match font.escapement() {
+            litchi_xls::FontEscapement::Normal => Script::Baseline,
+            litchi_xls::FontEscapement::Superscript => Script::Superscript,
+            litchi_xls::FontEscapement::Subscript => Script::Subscript,
+        },
+        color: color_of(font.color_index()),
+        family: match font.family() {
+            litchi_xls::FontFamily::NotApplicable => 0,
+            litchi_xls::FontFamily::Roman => 1,
+            litchi_xls::FontFamily::Swiss => 2,
+            litchi_xls::FontFamily::Modern => 3,
+            litchi_xls::FontFamily::Script => 4,
+            litchi_xls::FontFamily::Decorative => 5,
+        },
+        charset: charset_code(font.charset()),
+    }
+}
+
+fn charset_code(charset: litchi_xls::FontCharset) -> u8 {
+    use litchi_xls::FontCharset as C;
+    match charset {
+        C::Ansi => 0,
+        C::Default => 1,
+        C::Symbol => 2,
+        C::Mac => 77,
+        C::ShiftJis => 128,
+        C::Korean => 129,
+        C::Johab => 130,
+        C::Gb2312 => 134,
+        C::ChineseBig5 => 136,
+        C::Greek => 161,
+        C::Turkish => 162,
+        C::Vietnamese => 163,
+        C::Hebrew => 177,
+        C::Arabic => 178,
+        C::Baltic => 186,
+        C::Russian => 204,
+        C::Thai => 222,
+        C::EastEurope => 238,
+        C::Oem => 255,
+    }
+}
+
+fn line(side: &litchi_xls::BorderSide) -> Line {
+    use litchi_xls::BorderStyle as B;
+    let style = match side.style() {
+        B::None => LineStyle::None,
+        B::Thin => LineStyle::Thin,
+        B::Medium => LineStyle::Medium,
+        B::Dashed => LineStyle::Dashed,
+        B::Dotted => LineStyle::Dotted,
+        B::Thick => LineStyle::Thick,
+        B::Double => LineStyle::Double,
+        B::Hair => LineStyle::Hair,
+        B::MediumDashed => LineStyle::MediumDashed,
+        B::DashDot => LineStyle::DashDot,
+        B::MediumDashDot => LineStyle::MediumDashDot,
+        B::DashDotDot => LineStyle::DashDotDot,
+        B::MediumDashDotDot => LineStyle::MediumDashDotDot,
+        B::SlantedDashDot => LineStyle::SlantDashDot,
+        _ => LineStyle::Thin,
+    };
+    Line {
+        style,
+        color: if style == LineStyle::None {
+            Color::Auto
+        } else {
+            color_of(side.color_index())
+        },
+    }
+}
+
+fn fill(fill: &litchi_xls::CellFill) -> Fill {
+    use litchi_xls::FillPattern as P;
+    let pattern = match fill.pattern() {
+        P::None => Pattern::None,
+        P::Solid => Pattern::Solid,
+        P::MediumGray => Pattern::MediumGray,
+        P::DarkGray => Pattern::DarkGray,
+        P::LightGray => Pattern::LightGray,
+        P::DarkHorizontal => Pattern::DarkHorizontal,
+        P::DarkVertical => Pattern::DarkVertical,
+        P::DarkDown => Pattern::DarkDown,
+        P::DarkUp => Pattern::DarkUp,
+        P::DarkGrid => Pattern::DarkGrid,
+        P::DarkTrellis => Pattern::DarkTrellis,
+        P::LightHorizontal => Pattern::LightHorizontal,
+        P::LightVertical => Pattern::LightVertical,
+        P::LightDown => Pattern::LightDown,
+        P::LightUp => Pattern::LightUp,
+        P::LightGrid => Pattern::LightGrid,
+        P::LightTrellis => Pattern::LightTrellis,
+        _ => Pattern::Gray125,
+    };
+    if pattern == Pattern::None {
+        return Fill::default();
+    }
+    Fill {
+        pattern,
+        foreground: color_of(fill.foreground_color_index()),
+        background: color_of(fill.background_color_index()),
+        gradient: false,
+    }
+}
+
+fn alignment(alignment: &litchi_xls::CellAlignment) -> Alignment {
+    use litchi_xls::{
+        HorizontalAlignment as H, ReadingOrder as R, TextRotation as T, VerticalAlignment as V,
+    };
+    Alignment {
+        horizontal: match alignment.horizontal() {
+            H::General => HAlign::General,
+            H::Left => HAlign::Left,
+            H::Center => HAlign::Center,
+            H::Right => HAlign::Right,
+            H::Fill => HAlign::Fill,
+            H::Justify => HAlign::Justify,
+            H::CenterAcrossSelection => HAlign::CenterContinuous,
+            H::Distributed => HAlign::Distributed,
+        },
+        vertical: match alignment.vertical() {
+            V::Top => VAlign::Top,
+            V::Center => VAlign::Center,
+            V::Bottom => VAlign::Bottom,
+            V::Justify => VAlign::Justify,
+            V::Distributed => VAlign::Distributed,
+        },
+        wrap: alignment.wraps_text(),
+        shrink: alignment.shrinks_to_fit(),
+        rotation: match alignment.rotation() {
+            T::None => 0,
+            T::CounterClockwise(degrees) => degrees.min(90),
+            T::Clockwise(degrees) => 90 + degrees.min(90),
+            T::Vertical => 255,
+        },
+        indent: alignment.indent(),
+        reading_order: match alignment.reading_order() {
+            R::Context => 0,
+            R::LeftToRight => 1,
+            R::RightToLeft => 2,
+        },
+    }
+}
+
+fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
+    let index = table
+        .iter()
+        .position(|held| *held == value)
+        .unwrap_or_else(|| {
+            table.push(value);
+            table.len() - 1
+        });
+    u32::try_from(index).unwrap_or(0)
+}
+
+/// Where each BIFF8 XF index lands in the model: a cell XF index.
+struct XfMap {
+    cell: HashMap<u16, u32>,
+    font: HashMap<u16, u32>,
+}
+
+impl XfMap {
+    fn cell(&self, index: u16) -> u32 {
+        self.cell.get(&index).copied().unwrap_or(0)
+    }
+
+    fn font(&self, index: u16) -> u32 {
+        self.font.get(&index).copied().unwrap_or(0)
+    }
+}
+
+fn read_styles(reader: &Reader, styles: &mut Styles) -> XfMap {
+    // Fonts by logical index (index 4 does not exist in BIFF8).
+    styles.fonts.clear();
+    let mut font_index: HashMap<u16, u32> = HashMap::new();
+    for font in reader.fonts() {
+        let index = intern(&mut styles.fonts, read_font(font));
+        font_index.insert(font.index(), index);
+    }
+    if styles.fonts.is_empty() {
+        styles.fonts.push(Font::default());
+    }
+    styles.number_formats = reader
+        .number_formats()
+        .iter()
+        .filter(|format| {
+            !crate::sheet::numfmt::is_builtin_id(format.id()) || format.is_builtin_override()
+        })
+        .map(|format| (format.id(), format.code().to_owned()))
+        .collect();
+    styles.style_xfs.clear();
+    styles.cell_xfs.clear();
+    let mut style_index: HashMap<u16, u32> = HashMap::new();
+    let mut cell = HashMap::new();
+    let convert = |xf: &litchi_xls::ExtendedFormat, styles: &mut Styles| Xf {
+        font: font_index.get(&xf.font_index()).copied().unwrap_or(0),
+        number_format: xf.number_format_id(),
+        fill: intern(&mut styles.fills, fill(xf.fill())),
+        border: {
+            let borders = xf.borders();
+            intern(
+                &mut styles.borders,
+                Border {
+                    left: line(borders.left()),
+                    right: line(borders.right()),
+                    top: line(borders.top()),
+                    bottom: line(borders.bottom()),
+                    diagonal: line(borders.diagonal()),
+                    diagonal_up: borders.diagonal_up(),
+                    diagonal_down: borders.diagonal_down(),
+                },
+            )
+        },
+        alignment: alignment(xf.alignment()),
+        locked: xf.locked(),
+        hidden: xf.hidden(),
+        quote_prefix: xf.quote_prefix(),
+        parent: None,
+    };
+    for xf in reader.extended_formats() {
+        if !xf.is_cell_format() {
+            let model = convert(xf, styles);
+            let index = u32::try_from(styles.style_xfs.len()).unwrap_or(0);
+            styles.style_xfs.push(model);
+            style_index.insert(xf.index(), index);
+        }
+    }
+    for xf in reader.extended_formats() {
+        if xf.is_cell_format() {
+            let mut model = convert(xf, styles);
+            model.parent = Some(
+                xf.parent_style_xf_index()
+                    .and_then(|parent| style_index.get(&parent).copied())
+                    .unwrap_or(0),
+            );
+            let index = u32::try_from(styles.cell_xfs.len()).unwrap_or(0);
+            styles.cell_xfs.push(model);
+            cell.insert(xf.index(), index);
+        }
+    }
+    if styles.style_xfs.is_empty() {
+        styles.style_xfs.push(Xf {
+            parent: None,
+            ..Xf::default()
+        });
+    }
+    if styles.cell_xfs.is_empty() {
+        styles.cell_xfs.push(Xf::default());
+    }
+    styles.cell_styles.clear();
+    for style in reader.cell_styles() {
+        let Some(&xf) = style_index.get(&style.xf()) else {
+            continue;
+        };
+        let (name, builtin) = match style.kind() {
+            CellStyleKind::User(name) => (name.clone(), None),
+            CellStyleKind::BuiltIn { id, outline_level } => (
+                builtin_style_name(*id, *outline_level),
+                Some((*id, *outline_level)),
+            ),
+        };
+        styles.cell_styles.push(CellStyle {
+            name,
+            xf,
+            builtin,
+            hidden: false,
+        });
+    }
+    if !styles
+        .cell_styles
+        .iter()
+        .any(|style| style.builtin == Some((0, 0)))
+    {
+        styles.cell_styles.insert(
+            0,
+            CellStyle {
+                name: "Normal".to_owned(),
+                xf: 0,
+                builtin: Some((0, 0)),
+                hidden: false,
+            },
+        );
+    }
+    XfMap {
+        cell,
+        font: font_index,
+    }
+}
+
+/// The English name of a built-in cell style.
+pub(crate) fn builtin_style_name(id: u8, level: u8) -> String {
+    match id {
+        0 => "Normal".to_owned(),
+        1 => format!("RowLevel_{}", level + 1),
+        2 => format!("ColLevel_{}", level + 1),
+        3 => "Comma".to_owned(),
+        4 => "Currency".to_owned(),
+        5 => "Percent".to_owned(),
+        6 => "Comma [0]".to_owned(),
+        7 => "Currency [0]".to_owned(),
+        8 => "Hyperlink".to_owned(),
+        9 => "Followed Hyperlink".to_owned(),
+        other => format!("Style {other}"),
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sheet reader threads the workbook-wide tables it fills"
+)]
+fn read_sheet(
+    reader: &Reader,
+    worksheet: &litchi_xls::Worksheet,
+    context: &Context,
+    xf_map: &XfMap,
+    sheet_index: usize,
+    sheet: &mut Sheet,
+    strings: &mut Vec<RichText>,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    for cell in worksheet.stored_cells() {
+        let (row, column) = (cell.row(), cell.column());
+        let mut value = match cell.value() {
+            CellValue::Empty => Value::Blank,
+            CellValue::Bool(flag) => Value::Bool(*flag),
+            CellValue::Int(number) => Value::Number(*number as f64),
+            CellValue::Float(number) | CellValue::DateTime(number) => Value::Number(*number),
+            CellValue::String(text) => {
+                let mut rich = RichText::plain(text.clone());
+                if let Some(properties) = reader.shared_string_properties_for_cell(cell) {
+                    rich.runs = properties
+                        .formatting_runs
+                        .iter()
+                        .map(|run| Run {
+                            start: u32::from(run.character_index),
+                            font: xf_map.font(run.font_index),
+                        })
+                        .collect();
+                }
+                strings.push(rich);
+                Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+            },
+            CellValue::Error(text) => crate::sheet::formula::ErrorValue::from_text(text)
+                .map_or(Value::Blank, Value::Error),
+            CellValue::Formula { cached_value, .. } => match cached_value.as_deref() {
+                Some(CellValue::Float(number)) => Value::Number(*number),
+                _ => Value::Blank,
+            },
+        };
+        let mut formula = None;
+        if cell.formula_bytes().is_some() || cell.formula().is_some() {
+            match read_formula(cell, worksheet, context) {
+                FormulaRead::Formula(read) => formula = Some(Box::new(read)),
+                FormulaRead::ArrayMember => {},
+                FormulaRead::Unreadable => recorder.degraded(
+                    Category::Formulas,
+                    Location::Cell {
+                        sheet: sheet_index,
+                        row,
+                        column,
+                    },
+                    Reason::CachedValueOnly,
+                )?,
+            }
+            if matches!(value, Value::Text(index) if strings.get(index as usize).is_some_and(|text| text.text.is_empty()))
+                && formula.is_none()
+            {
+                value = Value::Blank;
+            }
+        }
+        sheet.cells.push(Cell {
+            row,
+            column,
+            xf: xf_map.cell(cell.xf_index()),
+            value,
+            formula,
+        });
+    }
+    sheet.normalize();
+
+    sheet.merges = worksheet
+        .merged_cells()
+        .iter()
+        .map(|merge| {
+            Range::new(
+                u32::from(merge.first_row),
+                u32::from(merge.first_col),
+                u32::from(merge.last_row),
+                u32::from(merge.last_col),
+            )
+        })
+        .collect();
+    let layout = worksheet.layout();
+    sheet.default_row_height = Some(layout.default_row_height_twips());
+    sheet.default_column_width = Some(f64::from(layout.default_column_width_chars()));
+    sheet.outline_below = layout.summary_rows_below();
+    sheet.outline_right = layout.summary_columns_right();
+    sheet.page_setup.fit_to_page = layout.fit_to_page();
+    for row in worksheet.row_layouts() {
+        let info = RowInfo {
+            height: row.has_custom_height().then(|| row.height_twips()),
+            hidden: row.is_hidden(),
+            outline: row.outline_level(),
+            collapsed: row.is_collapsed(),
+            xf: row.format_index().map(|index| xf_map.cell(index)),
+        };
+        if info != RowInfo::default() {
+            sheet.rows.insert(u32::from(row.row()), info);
+        }
+    }
+    for column in worksheet.column_layouts() {
+        sheet.columns.push(ColumnInfo {
+            first: u32::from(column.first_column()),
+            last: u32::from(column.last_column()).min(255),
+            width: Some(f64::from(column.width_256ths()) / 256.0),
+            hidden: column.is_hidden(),
+            outline: column.outline_level(),
+            collapsed: column.is_collapsed(),
+            xf: (column.format_index() != 15).then(|| xf_map.cell(column.format_index())),
+        });
+    }
+    if let Some(extension) = worksheet.sheet_ext()
+        && let Some(index) = extension.tab_color()
+    {
+        sheet.tab_color = Some(Color::Indexed(u16::from(index)));
+    }
+    if let Some(view) = worksheet.worksheet_view() {
+        sheet.view = read_view(view);
+    }
+    let location = Location::Sheet { sheet: sheet_index };
+    if !worksheet.pivot_tables().is_empty() {
+        recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
+    }
+    if !worksheet.list_objects().is_empty() {
+        recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
+    }
+    if let Some(setup) = worksheet.page_setup() {
+        let model = &mut sheet.page_setup;
+        let print = setup.print_setup();
+        model.paper_size = print.paper_size();
+        model.scale = print.scale_percent();
+        if model.fit_to_page {
+            model.fit_width = Some(print.fit_width_pages());
+            model.fit_height = Some(print.fit_height_pages());
+        }
+        model.landscape = print
+            .orientation()
+            .map(|orientation| matches!(orientation, litchi_xls::PrintOrientation::Landscape));
+        model.margins = Some([
+            setup.left_margin_inches().unwrap_or(0.75),
+            setup.right_margin_inches().unwrap_or(0.75),
+            setup.top_margin_inches().unwrap_or(1.0),
+            setup.bottom_margin_inches().unwrap_or(1.0),
+            print.header_margin_inches(),
+            print.footer_margin_inches(),
+        ]);
+        model.center_horizontally = setup.is_horizontally_centered();
+        model.center_vertically = setup.is_vertically_centered();
+        model.header = Some(setup.header().to_owned()).filter(|text| !text.is_empty());
+        model.footer = Some(setup.footer().to_owned()).filter(|text| !text.is_empty());
+        if setup.header_footer().is_some_and(|extra| {
+            !extra.even_header().is_empty() || !extra.first_header().is_empty()
+        }) {
+            recorder.degraded(Category::HeadersFooters, location, Reason::NotYetSupported)?;
+        }
+    }
+    let protection = worksheet.protection();
+    sheet.protection.protected = protection.is_protected();
+    sheet.protection.objects = protection.objects_protected();
+    sheet.protection.scenarios = protection.scenarios_protected();
+    sheet.protection.password_hash = protection
+        .password()
+        .map(|password| password.raw())
+        .filter(|raw| *raw != 0);
+    Ok(())
+}
+
+fn read_view(view: &litchi_xls::view::View) -> SheetView {
+    let mut model = SheetView {
+        selected: view.is_selected(),
+        gridlines: view.shows_gridlines(),
+        headers: view.shows_row_column_headers(),
+        zeros: view.shows_zero_values(),
+        right_to_left: view.is_right_to_left(),
+        formulas: view.shows_formulas(),
+        page_layout_break: view.is_page_break_preview(),
+        zoom: view.normal_zoom_percent(),
+        top_row: u32::from(view.first_visible_row()),
+        left_column: u32::from(view.first_visible_column()),
+        pane: None,
+        active_cell: None,
+        selection: Vec::new(),
+    };
+    if let Some(pane) = view.pane() {
+        model.pane = Some(if view.has_frozen_panes() {
+            Pane::Frozen {
+                rows: u32::from(pane.horizontal_split()),
+                columns: u32::from(pane.vertical_split()),
+                top_row: u32::from(pane.bottom_pane_top_row()),
+                left_column: u32::from(pane.right_pane_left_column()),
+            }
+        } else {
+            Pane::Split {
+                x: f64::from(pane.vertical_split()),
+                y: f64::from(pane.horizontal_split()),
+                top_row: u32::from(pane.bottom_pane_top_row()),
+                left_column: u32::from(pane.right_pane_left_column()),
+            }
+        });
+    }
+    if let Some(selection) = view.selections().last() {
+        model.active_cell = Some((
+            u32::from(selection.active_row()),
+            u32::from(selection.active_column()),
+        ));
+        model.selection = selection
+            .ranges()
+            .iter()
+            .map(|range| {
+                Range::new(
+                    u32::from(range.first_row()),
+                    u32::from(range.first_column()),
+                    u32::from(range.last_row()),
+                    u32::from(range.last_column()),
+                )
+            })
+            .collect();
+    }
+    model
+}
+
+enum FormulaRead {
+    Formula(Formula),
+    /// A non-anchor cell of an array formula: the anchor holds the formula.
+    ArrayMember,
+    Unreadable,
+}
+
+fn read_formula(
+    cell: &litchi_xls::Cell,
+    worksheet: &litchi_xls::Worksheet,
+    context: &Context,
+) -> FormulaRead {
+    let row = cell.row();
+    let column = cell.column();
+    let origin = (row, column);
+    if let Some(tokens) = cell.formula_bytes() {
+        let extra = cell
+            .formula_metadata()
+            .and_then(litchi_xls::formula_metadata::Metadata::ancillary_bytes)
+            .unwrap_or_default();
+        match biff8::decode(tokens, extra, origin, context) {
+            Ok(expr) => {
+                return FormulaRead::Formula(Formula {
+                    expr,
+                    kind: FormulaKind::Normal,
+                });
+            },
+            Err(DecodeError::Exp(anchor_row, anchor_column)) => {
+                if let Some(array) = cell.array_formula() {
+                    let range = array.range();
+                    let range = Range::new(
+                        u32::from(range.first().row()),
+                        u32::from(range.first().col()),
+                        u32::from(range.last().row()),
+                        u32::from(range.last().col()),
+                    );
+                    if (range.first_row, range.first_column) != origin {
+                        return FormulaRead::ArrayMember;
+                    }
+                    if let Ok(expr) = biff8::decode(array.tokens(), array.extra(), origin, context)
+                    {
+                        return FormulaRead::Formula(Formula {
+                            expr,
+                            kind: FormulaKind::Array(range),
+                        });
+                    }
+                } else if let Some(shared) =
+                    worksheet.shared_formula(row, column, (anchor_row, anchor_column))
+                    && let Ok(expr) = biff8::decode(shared.tokens(), &[], origin, context)
+                {
+                    return FormulaRead::Formula(Formula {
+                        expr,
+                        kind: FormulaKind::Normal,
+                    });
+                }
+            },
+            Err(_) => {},
+        }
+    }
+    // Fall back to the typed reader's rendered text.
+    if let Some(array) = cell.array_formula() {
+        let range = array.range();
+        let range = Range::new(
+            u32::from(range.first().row()),
+            u32::from(range.first().col()),
+            u32::from(range.last().row()),
+            u32::from(range.last().col()),
+        );
+        if (range.first_row, range.first_column) != (row, column) {
+            return FormulaRead::ArrayMember;
+        }
+        if let Some(expr) = cell.formula().and_then(|text| text::parse(text).ok()) {
+            return FormulaRead::Formula(Formula {
+                expr,
+                kind: FormulaKind::Array(range),
+            });
+        }
+        return FormulaRead::Unreadable;
+    }
+    match cell.formula().and_then(|text| text::parse(text).ok()) {
+        Some(expr) => FormulaRead::Formula(Formula {
+            expr: text::clean_rendered(expr),
+            kind: FormulaKind::Normal,
+        }),
+        None => FormulaRead::Unreadable,
+    }
+}
+
+fn read_names(
+    reader: &Reader,
+    context: &Context,
+    workbook: &mut Workbook,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    for (index, name) in reader.defined_name_records().iter().enumerate() {
+        let scope = match name.scope {
+            litchi_xls::NameScope::Workbook => NameScope::Workbook,
+            litchi_xls::NameScope::Worksheet(sheet) => NameScope::Sheet(sheet),
+        };
+        let builtin = match name.kind {
+            litchi_xls::DefinedNameKind::BuiltIn(builtin) => Some(builtin_from_leaf(builtin)),
+            litchi_xls::DefinedNameKind::User => None,
+        };
+        let display = display_name(name);
+        // Future-function names are an encoding detail of BIFF8 formulas.
+        if display.starts_with("_xlfn.") || display.starts_with("_xlpm.") {
+            continue;
+        }
+        let formula = if name.formula_tokens.is_empty() {
+            None
+        } else {
+            biff8::decode(&name.formula_tokens, &name.formula_extra, (0, 0), context)
+                .ok()
+                .or_else(|| {
+                    name.formula
+                        .as_deref()
+                        .and_then(|text| text::parse(text).ok())
+                        .map(text::clean_rendered)
+                })
+        };
+        if formula.is_none() && !name.formula_tokens.is_empty() {
+            recorder.dropped(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        }
+        workbook.names.push(DefinedName {
+            name: display,
+            builtin,
+            scope,
+            hidden: name.hidden,
+            function: name.function,
+            comment: name.comment.clone(),
+            formula,
+        });
+    }
+    let _ = Function::Named(String::new());
+    Ok(())
+}
+
+fn area(area: &litchi_xls::sheet_features::Area) -> Range {
+    Range::new(
+        u32::from(area.first_row),
+        u32::from(area.first_column),
+        u32::from(area.last_row),
+        u32::from(area.last_column),
+    )
+}
+
+fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
+    text.and_then(|text| text::parse(text).ok())
+        .map(text::clean_rendered)
+}
+
+/// The notes, hyperlinks, data validations, conditional formats, filter
+/// and page breaks of one sheet.
+fn read_features(
+    features: litchi_xls::sheet_features::Features,
+    index: usize,
+    sheet: &mut Sheet,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Validation};
+    use litchi_xls::sheet_features::RuleType;
+    let location = Location::Sheet { sheet: index };
+    for note in features.notes {
+        sheet.comments.push(crate::sheet::model::Comment {
+            row: u32::from(note.row),
+            column: u32::from(note.column),
+            author: note.author,
+            text: note.text,
+            visible: note.visible,
+        });
+    }
+    for link in features.hyperlinks {
+        let range = link.range();
+        sheet.hyperlinks.push(crate::sheet::model::Hyperlink {
+            range: Range::new(
+                u32::from(range.first_row()),
+                u32::from(range.first_column()),
+                u32::from(range.last_row()),
+                u32::from(range.last_column()),
+            ),
+            target: link
+                .address()
+                .map(str::to_owned)
+                .filter(|address| !address.is_empty()),
+            location: link.location().map(str::to_owned),
+            display: link.display_name().map(str::to_owned),
+            tooltip: link.tooltip().map(str::to_owned),
+        });
+    }
+    for validation in features.validations {
+        let formula1 = rendered(validation.formula1.as_deref());
+        if validation.formula1.is_some() && formula1.is_none() {
+            recorder.dropped(
+                Category::DataValidation,
+                location,
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
+        sheet.validations.push(Validation {
+            ranges: validation.ranges.iter().map(area).collect(),
+            kind: DvKind::from_code(validation.kind),
+            operator: CompareOp::from_code(validation.operator),
+            error_style: validation.error_style,
+            allow_blank: validation.allow_blank,
+            show_dropdown: !validation.suppress_dropdown,
+            show_input: validation.show_input,
+            show_error: validation.show_error,
+            prompt_title: validation.prompt_title,
+            prompt: validation.prompt,
+            error_title: validation.error_title,
+            error: validation.error,
+            formula1,
+            formula2: rendered(validation.formula2.as_deref()),
+        });
+    }
+    for format in features.formats {
+        let Some(rule) = format.rule else {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::UnreadableSource,
+            )?;
+            continue;
+        };
+        let formulas: Vec<_> = rule
+            .formulas
+            .iter()
+            .filter_map(|text| rendered(Some(text)))
+            .collect();
+        let model = match rule.rule_type {
+            RuleType::CellIs if formulas.len() == rule.formulas.len() && !formulas.is_empty() => {
+                CfRule::CellIs {
+                    operator: CompareOp::from_code(rule.operator.unwrap_or(1).saturating_sub(1)),
+                    formulas,
+                }
+            },
+            RuleType::Expression if formulas.len() == 1 => CfRule::Expression(
+                formulas
+                    .into_iter()
+                    .next()
+                    .unwrap_or(crate::sheet::formula::Expr::Missing),
+            ),
+            RuleType::TopN => CfRule::Top {
+                top: !rule.bottom,
+                percent: rule.percent,
+                rank: rule.parameter,
+            },
+            _ => {
+                recorder.dropped(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+                continue;
+            },
+        };
+        let rgb = |value: u32| {
+            let [blue, green, red, _] = value.to_le_bytes();
+            Color::Rgb(RGBColor::new(red, green, blue))
+        };
+        let style = Dxf {
+            font_color: rule.style.font_color.map(rgb),
+            bold: rule.style.bold,
+            italic: rule.style.italic,
+            strike: rule.style.strike,
+            underline: rule.style.underline.map(|underline| match underline {
+                0 => Underline::None,
+                2 => Underline::Double,
+                _ => Underline::Single,
+            }),
+            fill: rule.style.fill.map(|color| Fill {
+                pattern: Pattern::Solid,
+                foreground: rgb(color),
+                background: rgb(color),
+                gradient: false,
+            }),
+            border: None,
+            number_format: None,
+        };
+        sheet.conditional_formats.push(ConditionalFormat {
+            ranges: format.ranges.iter().map(area).collect(),
+            rule: model,
+            style,
+            stop_if_true: rule.stop_if_true,
+        });
+    }
+    if let Some(filter) = features.auto_filter {
+        sheet.autofilter = filter.area.as_ref().map(area);
+    }
+    sheet.page_setup.row_breaks = features
+        .row_breaks
+        .iter()
+        .map(|brk| u32::from(brk.index))
+        .collect();
+    sheet.page_setup.column_breaks = features
+        .column_breaks
+        .iter()
+        .map(|brk| u32::from(brk.index))
+        .collect();
+    Ok(())
+}

@@ -23,6 +23,7 @@
 
 pub mod actions;
 pub mod animations;
+pub mod authoring;
 pub mod backgrounds;
 pub mod builder;
 pub mod change_tracking;

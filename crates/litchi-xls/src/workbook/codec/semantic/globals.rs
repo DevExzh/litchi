@@ -121,6 +121,11 @@ impl<R: Read + Seek> Reader<R> {
                     }
                     self.theme = Some(crate::theme::Theme::parse(record.payload(), &continues)?);
                 },
+                crate::cell_style::STYLE_RECORD_TYPE => {
+                    if let Some(style) = crate::cell_style::CellStyle::parse(record.payload()) {
+                        self.cell_styles.push(style);
+                    }
+                },
                 crate::style_ext::STYLE_EXT_RECORD_TYPE => {
                     self.style_extensions
                         .push(crate::style_ext::StyleExt::parse(record.payload())?);
