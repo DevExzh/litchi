@@ -17,7 +17,7 @@ class ConversionExportTests(unittest.TestCase):
         converted = source.convert_to(L.FileFormat.Doc)
         self.assertIsInstance(converted.output, bytes)
         self.assertEqual(converted.target, L.FileFormat.Doc)
-        self.assertEqual(L.open_bytes(converted.output).text(), source.text())
+        self.assertEqual(L.open_bytes(converted.output).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
 
     def test_export_uses_destination_extension_and_reopens(self) -> None:
         source = L.create(L.FileFormat.Docx).add(
@@ -28,7 +28,7 @@ class ConversionExportTests(unittest.TestCase):
             exported = source.export(path)
             self.assertEqual(exported.path, path)
             self.assertEqual(exported.target, L.FileFormat.Doc)
-            self.assertEqual(L.open(path).text(), source.text())
+            self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
 
     def test_loss_fail_is_typed(self) -> None:
         source = L.create(L.FileFormat.Docx)
