@@ -241,6 +241,191 @@ fn authored_multiple_masters_keep_legacy_identity_links() {
 }
 
 #[test]
+fn authored_master_decorations_keep_z_order_ids_and_payloads() {
+    use litchi_pptx::authoring::{Image, ImageRef, Master, Shape, ShapeKind, Slide, Xfrm};
+
+    let first = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/officecli/examples/word/pictures-logo.png"),
+    );
+    let second = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/officecli/examples/word/pictures-banner.png"),
+    );
+    let text = |id, value, x| {
+        let mut shape = Shape::new(id, ShapeKind::Shape { text_box: true });
+        shape.xfrm = Some(Xfrm {
+            x,
+            y: 100_000,
+            cx: 1_500_000,
+            cy: 300_000,
+            ..Xfrm::default()
+        });
+        shape.text = Some(litchi_pptx::authoring::TextBody::plain(value));
+        shape
+    };
+    let picture = |id, image, x| {
+        let mut shape = Shape::new(
+            id,
+            ShapeKind::Picture {
+                image: ImageRef(image),
+                crop: litchi_pptx::authoring::Crop::default(),
+            },
+        );
+        shape.xfrm = Some(Xfrm {
+            x,
+            y: 600_000,
+            cx: 900_000,
+            cy: 900_000,
+            ..Xfrm::default()
+        });
+        shape
+    };
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        masters: vec![Master {
+            shapes: vec![
+                text(10, "MASTER FIRST", 100_000),
+                picture(11, 0, 2_000_000),
+                text(12, "MASTER SECOND", 3_500_000),
+                picture(13, 1, 5_000_000),
+                picture(14, 0, 6_000_000),
+            ],
+            ..Master::default()
+        }],
+        slides: vec![Slide::default()],
+        images: vec![
+            Image {
+                bytes: first.clone(),
+                kind: litchi_pptx::authoring::PictureFormat::Png,
+            },
+            Image {
+                bytes: second.clone(),
+                kind: litchi_pptx::authoring::PictureFormat::Png,
+            },
+        ],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    assert!(!converted.report.findings().iter().any(|finding| {
+        finding.category == Category::MastersLayouts && finding.severity == Severity::Dropped
+    }));
+    assert!(!converted.report.findings().iter().any(|finding| {
+        finding.category == Category::Images && finding.severity == Severity::Dropped
+    }));
+    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
+    let presentation = package.presentation().expect("PPT presentation");
+    for slide in presentation.slides().expect("PPT slides") {
+        slide.shapes().expect("PPT slide shapes");
+        assert!(!slide.text().expect("PPT slide text").contains("MASTER"));
+    }
+    let round_trip =
+        convert(&converted.output, FileFormat::Pptx, &Options::new()).expect("PPTX round trip");
+    let round_trip_package =
+        litchi_pptx::Package::from_bytes(&round_trip.output).expect("open round-trip PPTX");
+    let round_trip_deck =
+        litchi_pptx::authoring::read(&round_trip_package).expect("read round-trip deck");
+    let mut order = Vec::new();
+    for shape in &round_trip_deck.masters[0].shapes {
+        match &shape.kind {
+            ShapeKind::Picture { .. } => order.push("picture"),
+            ShapeKind::Shape { .. }
+                if shape
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text().contains("MASTER FIRST")) =>
+            {
+                order.push("first")
+            },
+            ShapeKind::Shape { .. }
+                if shape
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.text().contains("MASTER SECOND")) =>
+            {
+                order.push("second")
+            },
+            _ => {},
+        }
+    }
+    assert_eq!(order, ["first", "picture", "second", "picture", "picture"]);
+    assert!(round_trip_deck.slides[0].shapes.iter().all(|shape| {
+        shape
+            .text
+            .as_ref()
+            .is_none_or(|text| !text.text().contains("MASTER"))
+    }));
+    assert!(
+        round_trip_deck
+            .images
+            .iter()
+            .any(|image| image.bytes == first)
+    );
+    assert!(
+        round_trip_deck
+            .images
+            .iter()
+            .any(|image| image.bytes == second)
+    );
+    assert_eq!(round_trip_deck.images.len(), 2);
+}
+
+#[test]
+fn animations_follow_shapes_that_are_emitted() {
+    use litchi_pptx::animations::{Effect, EffectInstance, Sequence};
+    use litchi_pptx::authoring::{Shape, ShapeKind, Slide, TextBody, Xfrm};
+
+    let omitted = Shape::new(
+        10,
+        ShapeKind::Opaque {
+            what: litchi_pptx::authoring::Opaque::Chart,
+            fallback: None,
+            payload: None,
+        },
+    );
+    let mut visible = Shape::new(20, ShapeKind::Shape { text_box: true });
+    visible.xfrm = Some(Xfrm {
+        x: 500_000,
+        y: 500_000,
+        cx: 2_000_000,
+        cy: 500_000,
+        ..Xfrm::default()
+    });
+    visible.text = Some(TextBody::plain("animated"));
+    let mut timing = Sequence::new();
+    timing.add(EffectInstance::new(20, Effect::Fade));
+    let deck = litchi_pptx::authoring::Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        slides: vec![Slide {
+            shapes: vec![omitted, visible],
+            timing: Some(timing),
+            ..Slide::default()
+        }],
+        ..litchi_pptx::authoring::Deck::default()
+    };
+    let source = litchi_pptx::authoring::write(&deck)
+        .expect("author PPTX")
+        .to_bytes()
+        .expect("PPTX bytes");
+    let converted = convert(&source, FileFormat::Ppt, &Options::new()).expect("PPT output");
+    assert_eq!(converted.report.converted(Category::Animations), 1);
+    let package = litchi_ppt::Package::from_bytes(&converted.output).expect("open PPT");
+    let presentation = package.presentation().expect("PPT presentation");
+    let slides = presentation.slides().expect("PPT slides");
+    assert_eq!(slides.len(), 1);
+    assert_eq!(slides[0].shapes().expect("PPT shapes").len(), 1);
+    let animations = slides[0].animations().expect("PPT animations");
+    assert_eq!(animations.len(), 1);
+    assert!(animations[0].shape_id > 0);
+}
+
+#[test]
 fn authored_audio_media_keeps_payload_through_legacy_ppt() {
     let mut audio = litchi_pptx::authoring::Shape::new(
         11,

@@ -450,6 +450,49 @@ impl Builder {
         }
         let (left, top, right, bottom) = master_bounds(x, y, width, height)?;
         let blip_id = self.add_picture_data_as(image_data, kind)?;
+        self.push_master_picture_id(master, left, top, right, bottom, blip_id)
+    }
+
+    /// Add a native picture decoration referring to an existing validated BLIP.
+    pub fn add_master_picture_id(
+        &mut self,
+        master: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        blip_id: PictureId,
+    ) -> Result<(), WriteError> {
+        let (left, top, right, bottom) = master_bounds(x, y, width, height)?;
+        self.push_master_picture_id(master, left, top, right, bottom, blip_id)
+    }
+
+    fn push_master_picture_id(
+        &mut self,
+        master: usize,
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        blip_id: PictureId,
+    ) -> Result<(), WriteError> {
+        if master >= self.master_content.len() {
+            return Err(WriteError::InvalidData(format!(
+                "Master {master} does not exist"
+            )));
+        }
+        if right <= left || bottom <= top {
+            return Err(WriteError::InvalidData(
+                "master decoration bounds must have positive extent".into(),
+            ));
+        }
+        let raw = usize::try_from(blip_id.get())
+            .map_err(|_err| WriteError::InvalidData("master picture ID is too large".into()))?;
+        if raw == 0 || raw > self.blip_store.len() {
+            return Err(WriteError::InvalidData(
+                "master picture ID does not refer to a registered BLIP".into(),
+            ));
+        }
         let content = self
             .master_content
             .get_mut(master)

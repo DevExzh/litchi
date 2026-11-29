@@ -251,6 +251,43 @@ impl MasterPPDrawingBuilder {
         self.write_escher_header(0x0F, 0, escher_rt::CLIENT_DATA, content_len);
     }
 
+    fn build_client_textbox(&mut self, text: &str) {
+        let start = self.data.len();
+        self.write_escher_header(0x0F, 0, 0xF00D, 0);
+        self.write_ppt_header(crate::writer::records::record_type::TEXT_HEADER_ATOM, 4);
+        self.data.extend_from_slice(&4u32.to_le_bytes());
+        let text_units = if text.is_ascii() {
+            self.write_ppt_header(
+                crate::writer::records::record_type::TEXT_BYTES_ATOM,
+                text.len() as u32,
+            );
+            self.data.extend_from_slice(text.as_bytes());
+            text.len() as u32
+        } else {
+            let units = text.encode_utf16().count() as u32;
+            self.write_ppt_header(
+                crate::writer::records::record_type::TEXT_CHARS_ATOM,
+                units * 2,
+            );
+            for unit in text.encode_utf16() {
+                self.data.extend_from_slice(&unit.to_le_bytes());
+            }
+            units
+        };
+        let char_count = text_units.saturating_add(1);
+        self.write_ppt_header(
+            crate::writer::records::record_type::STYLE_TEXT_PROP_ATOM,
+            18,
+        );
+        self.data.extend_from_slice(&char_count.to_le_bytes());
+        self.data.extend_from_slice(&0u16.to_le_bytes());
+        self.data.extend_from_slice(&0u32.to_le_bytes());
+        self.data.extend_from_slice(&char_count.to_le_bytes());
+        self.data.extend_from_slice(&0u32.to_le_bytes());
+        let content_len = (self.data.len() - start - 8) as u32;
+        self.data[start + 4..start + 8].copy_from_slice(&content_len.to_le_bytes());
+    }
+
     fn build_picture_container(&mut self, picture: MasterPicture, id: u32) {
         let start = self.data.len();
         self.write_escher_header(0x0F, 0, escher_rt::SP_CONTAINER, 0);
@@ -382,6 +419,7 @@ impl MasterPPDrawingBuilder {
         ph_position: u32,
         text: Option<&[u8]>,
         opt_props: &[(u16, u32)],
+        write_textbox: bool,
     ) -> usize {
         let start = self.data.len();
         // SpContainer header (will be patched)
@@ -424,6 +462,10 @@ impl MasterPPDrawingBuilder {
         let client_content_len = (self.data.len() - client_content_start) as u32;
         let client_len_bytes = client_content_len.to_le_bytes();
         self.data[client_data_start + 4..client_data_start + 8].copy_from_slice(&client_len_bytes);
+
+        if write_textbox && let Some(t) = text {
+            self.build_client_textbox(&String::from_utf8_lossy(t));
+        }
 
         // Patch SpContainer length
         let content_len = (self.data.len() - content_start) as u32;
@@ -478,6 +520,7 @@ impl MasterPPDrawingBuilder {
             0,
             Some(placeholder_text::TITLE),
             &title_props,
+            false,
         );
 
         // Body placeholder properties (similar but different lock value)
@@ -500,6 +543,7 @@ impl MasterPPDrawingBuilder {
             1,
             Some(placeholder_text::BODY),
             &body_props,
+            false,
         );
 
         // Date/Footer/SlideNumber placeholders (simpler, no text)
@@ -521,6 +565,7 @@ impl MasterPPDrawingBuilder {
             2,
             None,
             &simple_props,
+            false,
         );
 
         let custom_props = [
@@ -542,6 +587,7 @@ impl MasterPPDrawingBuilder {
                         index as u32,
                         Some(text.text.as_bytes()),
                         &custom_props,
+                        true,
                     );
                 },
                 MasterContent::Picture(picture) => {
@@ -556,6 +602,7 @@ impl MasterPPDrawingBuilder {
             3,
             None,
             &simple_props,
+            false,
         );
         self.build_placeholder_container(
             self.spid(6),
@@ -564,6 +611,7 @@ impl MasterPPDrawingBuilder {
             4,
             None,
             &simple_props,
+            false,
         );
 
         // Patch SpgrContainer length
@@ -673,5 +721,59 @@ mod tests {
                 .any(|window| window == expected_bytes),
             "master background must contain the exact OfficeArt property table"
         );
+    }
+
+    #[test]
+    fn ordered_master_content_uses_distinct_ids_and_signed_anchors() {
+        let mut content = Vec::new();
+        for index in 0..20u32 {
+            if index % 3 == 1 {
+                content.push(MasterContent::Picture(MasterPicture {
+                    left: 100 + index as i32,
+                    top: 200,
+                    right: 600 + index as i32,
+                    bottom: 700,
+                    blip_id: index + 1,
+                }));
+            } else {
+                content.push(MasterContent::Text(MasterTextBox {
+                    left: if index == 0 {
+                        -60000
+                    } else {
+                        100 + index as i32
+                    },
+                    top: 200,
+                    right: 900 + index as i32,
+                    bottom: 500,
+                    text: format!("decoration {index}"),
+                }));
+            }
+        }
+        let built = build_master_ppdrawing_with_ordered_content(2, &content);
+        let mut ids = Vec::new();
+        for offset in built.windows(8).enumerate().filter_map(|(offset, bytes)| {
+            (u16::from_le_bytes(bytes[0..2].try_into().unwrap()) & 0x000F == 0x0002
+                && bytes[2..4] == [0x0A, 0xF0]
+                && bytes[4..8] == [0x08, 0x00, 0x00, 0x00])
+            .then_some(offset + 8)
+        }) {
+            ids.push(u32::from_le_bytes(
+                built[offset..offset + 4].try_into().unwrap(),
+            ));
+        }
+        let full_anchors = built
+            .windows(8)
+            .filter(|bytes| {
+                bytes[0..4] == [0x00, 0x00, 0x10, 0xF0] && bytes[4..8] == [0x10, 0x00, 0x00, 0x00]
+            })
+            .count();
+        assert_eq!(ids.len(), 7 + content.len());
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            ids.len()
+        );
+        assert!(ids.contains(&2048));
+        assert!(ids.contains(&(2048 + 26)));
+        assert!(full_anchors >= 1);
     }
 }

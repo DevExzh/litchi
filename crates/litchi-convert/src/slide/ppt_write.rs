@@ -54,6 +54,7 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
+        master_pictures: HashMap::new(),
     };
     for _ in 1..deck.masters.len() {
         writer.builder.add_master().map_err(write_error)?;
@@ -92,16 +93,19 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
                     )?;
                     continue;
                 };
+                let Some(blip_id) = writer.master_picture(image.0, source, kind, master_index)?
+                else {
+                    continue;
+                };
                 writer
                     .builder
-                    .add_master_picture(
+                    .add_master_picture_id(
                         master_index,
                         emu_to_points(xfrm.x),
                         emu_to_points(xfrm.y),
                         emu_to_points(xfrm.cx).max(1),
                         emu_to_points(xfrm.cy).max(1),
-                        source.bytes.clone(),
-                        kind,
+                        blip_id,
                     )
                     .map_err(write_error)?;
                 writer.recorder.converted(Category::Images, 1);
@@ -255,6 +259,7 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
+    master_pictures: HashMap<usize, litchi_ppt::writer::PictureId>,
 }
 
 /// A transform from a group's child space to slide space.
@@ -694,6 +699,45 @@ impl Writer<'_, '_, '_> {
             None => None,
         };
         self.pictures.insert(image, id);
+        Ok(id)
+    }
+
+    fn master_picture(
+        &mut self,
+        image: usize,
+        source: &litchi_pptx::authoring::Image,
+        kind: PictureKind,
+        master: usize,
+    ) -> Result<Option<litchi_ppt::writer::PictureId>> {
+        let cache_native = matches!(kind, PictureKind::Png | PictureKind::Jpeg);
+        if cache_native {
+            if let Some(known) = self.pictures.get(&image) {
+                return Ok(*known);
+            }
+        } else if let Some(known) = self.master_pictures.get(&image) {
+            return Ok(Some(*known));
+        }
+        let location = Location::Master { index: master };
+        let id = match self.builder.add_picture_data_as(source.bytes.clone(), kind) {
+            Ok(id) => Some(id),
+            Err(_) => {
+                self.recorder.dropped(
+                    Category::Images,
+                    location,
+                    Reason::ImageConversionFailed {
+                        from: super::pptx::image_kind(source.kind),
+                    },
+                )?;
+                None
+            },
+        };
+        if let Some(id) = id {
+            if cache_native {
+                self.pictures.insert(image, Some(id));
+            } else {
+                self.master_pictures.insert(image, id);
+            }
+        }
         Ok(id)
     }
 
