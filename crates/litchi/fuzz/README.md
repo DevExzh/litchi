@@ -1,9 +1,13 @@
 # litchi fuzzing
 
-This fuzz package exercises opening iWork packages from bytes and the Keynote, Numbers and Pages edit operations, checking reopen, replay, undo and that the source is never changed.
+This fuzz package exercises Office-package opening, round trips, conversion, and Keynote, Numbers and Pages edit operations.
 
 | Target | Purpose |
 | --- | --- |
+| `open_bytes` | Open ordinary Office bytes and read the unified surface. |
+| `roundtrip_ole` | Round-trip legacy DOC, XLS and PPT inputs. |
+| `roundtrip_ooxml` | Round-trip DOCX, XLSX, XLSB and PPTX inputs. |
+| `convert_office` | Convert ordinary Word, spreadsheet and presentation documents within their format families and reopen successful outputs. |
 | `parse_iwork` | Open whole Pages, Numbers and Keynote packages and read their content. |
 | `keynote_slide_text`, `keynote_slide_deletion` | Edit slide text and delete slides. |
 | `keynote_show_settings`, `keynote_slide_transition` | Edit show settings and slide transitions. |
@@ -22,7 +26,6 @@ This fuzz package exercises opening iWork packages from bytes and the Keynote, N
 | `pages_page_layout`, `pages_document_settings`, `pages_section_pagination`, `pages_section_text` | Edit page layout, document settings and sections. |
 | `pages_body_footnote_lifecycle`, `pages_header_footer_lifecycle` | Add and remove footnotes, headers and footers. |
 | `pages_body_table_name`, `pages_body_table_appearance`, `pages_body_table_sort_order` | Edit body-table name, appearance and sort order. |
-| `convert_office` | Convert ordinary Word, spreadsheet and presentation documents within their format families and reopen successful outputs. |
 
 Run from this directory:
 

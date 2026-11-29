@@ -61,6 +61,7 @@ fuzz_target!(|data: &[u8]| {
             Err(_typed_refusal) => continue,
         };
         assert!(converted.output.len() as u64 <= MAX_OUTPUT);
+        assert!(converted.report.findings().len() <= 256);
         let reopened = litchi::open_bytes_with(converted.output.clone(), &readback_options)
             .unwrap_or_else(|error| {
                 panic!("successful conversion {source_format:?}->{target:?} did not reopen: {error}")
