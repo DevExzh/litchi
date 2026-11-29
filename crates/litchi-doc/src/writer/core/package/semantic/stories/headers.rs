@@ -134,6 +134,7 @@ impl Builder {
                         let before = table_cp;
                         let mut ignored_pieces = Vec::new();
                         let mut table_field_char_cps = Vec::new();
+                        let mut table_anchor_cps = Vec::new();
                         self.append_table_to_header_story(
                             table,
                             header_pic_offsets,
@@ -147,6 +148,7 @@ impl Builder {
                             &mut table_field_char_cps,
                             font_builder,
                             None,
+                            &mut table_anchor_cps,
                         )?;
                         let delta = table_cp.saturating_sub(before);
                         let story_base = *current_cp_total;
@@ -155,6 +157,14 @@ impl Builder {
                                 (
                                     header_cp.saturating_add(field_cp.saturating_sub(story_base)),
                                     character,
+                                )
+                            },
+                        ));
+                        shape_anchor_cps.extend(table_anchor_cps.into_iter().map(
+                            |(anchor_cp, kind)| {
+                                (
+                                    header_cp.saturating_add(anchor_cp.saturating_sub(story_base)),
+                                    kind,
                                 )
                             },
                         ));

@@ -577,10 +577,26 @@ impl Builder {
             &mut font_builder,
         )?;
 
-        // Header pictures are floating shapes. Their BLIPs are written to the
-        // WordDocument delay stream with the drawing group below, so no
-        // duplicate Data-stream PICF is needed.
-        let header_pic_offsets = vec![None; self.header_pictures.len()];
+        // Header pictures that are embedded in a paragraph or table cell use
+        // the same Data-stream PICF path as body inline pictures. Floating
+        // header pictures are resolved through their delayed OfficeArt BLIP.
+        let mut header_pic_offsets = Vec::with_capacity(self.header_pictures.len());
+        for entry in &self.header_pictures {
+            if entry.floating.is_some() {
+                header_pic_offsets.push(None);
+                continue;
+            }
+            let pic_offset = u32::try_from(data_stream.len()).map_err(|_| {
+                WriteError::InvalidData("DOC Data stream exceeds 32-bit FC space".to_string())
+            })?;
+            crate::writer::images::write_picture_block(
+                &entry.picture,
+                entry.shape_id,
+                &mut data_stream,
+                litchi_odraw::image::Limits::default(),
+            )?;
+            header_pic_offsets.push(Some(pic_offset));
+        }
 
         let header_plcfhdd = self.build_header_story(
             text_fc_start,
