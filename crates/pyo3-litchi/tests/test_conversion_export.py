@@ -1,0 +1,131 @@
+"""Cross-format conversion through the typed Python File API."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from typing import Callable
+
+import litchi_py as L
+
+from _support import fixture
+
+
+class ConversionExportTests(unittest.TestCase):
+    def test_convert_to_returns_bytes_and_report(self) -> None:
+        source = L.create(L.FileFormat.Docx).add(
+            "/body", L.ElementKind.Paragraph, {"text": "converted"}
+        )[0]
+        converted = source.convert_to(L.FileFormat.Doc)
+        self.assertIsInstance(converted.output, bytes)
+        self.assertEqual(converted.target, L.FileFormat.Doc)
+        self.assertEqual(L.open_bytes(converted.output).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
+
+    def test_export_uses_destination_extension_and_reopens(self) -> None:
+        source = L.create(L.FileFormat.Docx).add(
+            "/body", L.ElementKind.Paragraph, {"text": "exported"}
+        )[0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "converted.doc")
+            exported = source.export(path)
+            self.assertEqual(exported.path, path)
+            self.assertEqual(exported.target, L.FileFormat.Doc)
+            self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
+
+    def test_loss_fail_is_typed(self) -> None:
+        source = L.create(L.FileFormat.Docx)
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(L.LitchiError):
+                source.export(
+                    os.path.join(directory, "converted.doc"),
+                    on_loss=L.OnLoss.Fail,
+                )
+
+    def test_loss_finding_keeps_typed_category_location_and_reason(self) -> None:
+        source = L.open(fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx"))
+        converted = source.convert_to(L.FileFormat.Ppt)
+        self.assertTrue(converted.report.findings)
+        self.assertIsInstance(converted.report.converted, dict)
+
+        finding = next(
+            finding
+            for finding in converted.report.findings
+            if finding.category is L.Category.Charts
+        )
+        self.assertIs(finding.severity, L.Severity.Dropped)
+        self.assertIsInstance(finding.location, L.ConversionLocation)
+        self.assertIsInstance(finding.location.kind, L.LocationKind)
+        self.assertIn(
+            finding.reason.kind,
+            (L.ReasonKind.NotRepresentable, L.ReasonKind.NotYetSupported),
+        )
+        self.assertIsNone(finding.reason.limit)
+        self.assertIsNone(finding.reason.source_image)
+
+    def test_conversion_limits_reject_bool_negative_and_overflow(self) -> None:
+        source = L.create(L.FileFormat.Docx)
+        with tempfile.TemporaryDirectory() as directory:
+            operations: tuple[tuple[str, Callable[[int | bool], object]], ...] = (
+                (
+                    "max_input_bytes",
+                    lambda value: source.convert_to(L.FileFormat.Doc, max_input_bytes=value),
+                ),
+                (
+                    "max_output_bytes",
+                    lambda value: source.convert_to(L.FileFormat.Doc, max_output_bytes=value),
+                ),
+                (
+                    "max_findings",
+                    lambda value: source.convert_to(L.FileFormat.Doc, max_findings=value),
+                ),
+                (
+                    "max_xml_attributes",
+                    lambda value: source.convert_to(
+                        L.FileFormat.Doc, max_xml_attributes=value
+                    ),
+                ),
+                (
+                    "max_input_bytes (export)",
+                    lambda value: source.export(
+                        os.path.join(directory, "limits.doc"), max_input_bytes=value
+                    ),
+                ),
+                (
+                    "max_output_bytes (export)",
+                    lambda value: source.export(
+                        os.path.join(directory, "limits.doc"), max_output_bytes=value
+                    ),
+                ),
+                (
+                    "max_findings (export)",
+                    lambda value: source.export(
+                        os.path.join(directory, "limits.doc"), max_findings=value
+                    ),
+                ),
+                (
+                    "max_xml_attributes (export)",
+                    lambda value: source.export(
+                        os.path.join(directory, "limits.doc"), max_xml_attributes=value
+                    ),
+                ),
+            )
+            for parameter, operation in operations:
+                for value in (True, -1, 1 << 100):
+                    with self.subTest(parameter=parameter, value=value):
+                        with self.assertRaises(L.PropertyError) as caught:
+                            operation(value)
+                        self.assertIn(parameter.split(" ", 1)[0], caught.exception.message)
+
+        converted = source.convert_to(
+            L.FileFormat.Doc,
+            max_input_bytes=len(source.to_bytes()),
+            max_output_bytes=1 << 30,
+            max_findings=0,
+            max_xml_attributes=250_000,
+        )
+        self.assertIsInstance(converted.output, bytes)
+
+
+if __name__ == "__main__":
+    unittest.main()
