@@ -243,7 +243,7 @@ impl State {
 /// assert!(Verb::Merge.is_edit());
 /// assert!(Verb::Replace.is_edit());
 /// assert!(Verb::Refresh.is_edit());
-/// assert_eq!(Verb::ALL.len(), 23);
+/// assert_eq!(Verb::ALL.len(), 24);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -286,6 +286,8 @@ pub enum Verb {
     Refresh,
     /// Save in the same format.
     Save,
+    /// Convert and publish in another format within a supported family.
+    Export,
     /// Create a new package of this format.
     Create,
     /// [`File::dump`]: the document as an OfficeCLI v2 batch.
@@ -304,7 +306,7 @@ pub enum Verb {
 impl Verb {
     /// Every verb, in declaration order: the reads, then the edits,
     /// publication and creation.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Get,
         Self::Find,
         Self::Query,
@@ -322,6 +324,7 @@ impl Verb {
         Self::Replace,
         Self::Refresh,
         Self::Save,
+        Self::Export,
         Self::Create,
         Self::Dump,
         Self::Raw,
@@ -351,6 +354,7 @@ impl Verb {
             Self::Replace => "replace",
             Self::Refresh => "refresh",
             Self::Save => "save",
+            Self::Export => "export",
             Self::Create => "create",
             Self::Dump => "dump",
             Self::Raw => "raw",
@@ -386,6 +390,7 @@ impl Verb {
             | Self::View
             | Self::Evaluate
             | Self::Save
+            | Self::Export
             | Self::Create
             | Self::Dump
             | Self::Raw
@@ -1011,6 +1016,7 @@ impl Capabilities {
             | Verb::Edit
             | Verb::Batch => Support::Supported,
             Verb::Save => self.publication_support(),
+            Verb::Export => self.export_support(),
             Verb::Create => self.creation_support(),
             Verb::Import | Verb::Evaluate => self.import_eval_support(verb),
             Verb::Merge => self.merge_support(),
@@ -1019,6 +1025,32 @@ impl Capabilities {
             Verb::Dump | Verb::Raw | Verb::Validate | Verb::AddPart | Verb::RawSet => {
                 self.raw_support(verb).unwrap_or_else(|| EDITS.support())
             },
+        }
+    }
+
+    /// Whether this report's format has an integrated publisher.
+    fn export_support(&self) -> Support {
+        #[cfg(feature = "conversion")]
+        {
+            if matches!(
+                self.format,
+                Some(
+                    FileFormat::Doc
+                        | FileFormat::Docx
+                        | FileFormat::Xls
+                        | FileFormat::Xlsx
+                        | FileFormat::Xlsb
+                        | FileFormat::Ppt
+                        | FileFormat::Pptx
+                )
+            ) {
+                return Support::Supported;
+            }
+        }
+        Support::Unsupported {
+            code: Code::UnsupportedCapability,
+            follow_up: "enable the conversion feature and use a supported family",
+            reason: "conversion is available only for the Word, spreadsheet and presentation families",
         }
     }
 

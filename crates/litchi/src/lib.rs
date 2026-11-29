@@ -424,6 +424,8 @@ pub use litchi_ops::PresentationView;
     feature = "numbers"
 ))]
 pub use litchi_ops::WorkbookView;
+#[cfg(feature = "conversion")]
+pub use litchi_ops::conversion::{Converted, Exported};
 #[cfg(litchi_unified)]
 pub use litchi_ops::{
     Added, Applied, Assign, BatchCommit, BatchItem, BatchMode, Code, Conformance, CreateOptions,
