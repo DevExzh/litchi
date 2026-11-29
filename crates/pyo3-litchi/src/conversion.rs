@@ -1,12 +1,20 @@
 //! Python records and option helpers for cross-format conversion.
 
+use std::collections::BTreeMap;
+
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use crate::enums::{FileFormat, OnLoss};
+use crate::enums::{
+    Category, FileFormat, ImageKind, LocationKind, OnLoss, ReasonKind, Severity,
+    ShapeContainerKind, Story, TargetLimit,
+};
 
 /// Registers conversion result records.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<ConversionShapeContainer>()?;
+    m.add_class::<ConversionLocation>()?;
+    m.add_class::<ConversionReason>()?;
     m.add_class::<ConversionFinding>()?;
     m.add_class::<ConversionReport>()?;
     m.add_class::<Converted>()?;
@@ -14,27 +22,309 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// The typed source container of a shape location.
+#[pyclass(frozen, eq, get_all, module = "litchi_py")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversionShapeContainer {
+    /// The container kind.
+    kind: ShapeContainerKind,
+    /// The zero-based container index, when the kind has one.
+    index: Option<usize>,
+    /// Debug detail retained only for a future core variant.
+    detail: Option<String>,
+}
+
+impl ConversionShapeContainer {
+    fn from_core(container: litchi_convert::ShapeContainer) -> Self {
+        use litchi_convert::ShapeContainer as Core;
+        match container {
+            Core::Document => Self {
+                kind: ShapeContainerKind::Document,
+                index: None,
+                detail: None,
+            },
+            Core::Sheet(index) => Self {
+                kind: ShapeContainerKind::Sheet,
+                index: Some(index),
+                detail: None,
+            },
+            Core::Slide(index) => Self {
+                kind: ShapeContainerKind::Slide,
+                index: Some(index),
+                detail: None,
+            },
+            Core::Master(index) => Self {
+                kind: ShapeContainerKind::Master,
+                index: Some(index),
+                detail: None,
+            },
+            Core::Layout(index) => Self {
+                kind: ShapeContainerKind::Layout,
+                index: Some(index),
+                detail: None,
+            },
+            Core::NotesPage(index) => Self {
+                kind: ShapeContainerKind::NotesPage,
+                index: Some(index),
+                detail: None,
+            },
+            _ => Self {
+                kind: ShapeContainerKind::Unknown,
+                index: None,
+                detail: Some(format!("{container:?}")),
+            },
+        }
+    }
+}
+
+/// A source location with a typed discriminant and payload fields.
+#[pyclass(frozen, eq, get_all, module = "litchi_py")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversionLocation {
+    /// The location variant.
+    kind: LocationKind,
+    /// The word-processing story, when this is a paragraph or note.
+    story: Option<Story>,
+    /// A general zero-based index, when the variant uses one.
+    index: Option<usize>,
+    /// The worksheet index.
+    sheet: Option<usize>,
+    /// The table index.
+    table: Option<usize>,
+    /// The zero-based row.
+    row: Option<usize>,
+    /// The zero-based column.
+    column: Option<usize>,
+    /// The first row of an inclusive range.
+    first_row: Option<usize>,
+    /// The first column of an inclusive range.
+    first_column: Option<usize>,
+    /// The last row of an inclusive range.
+    last_row: Option<usize>,
+    /// The last column of an inclusive range.
+    last_column: Option<usize>,
+    /// The shape's source container.
+    container: Option<ConversionShapeContainer>,
+    /// The slide index for a notes-page location.
+    slide: Option<usize>,
+    /// Debug detail retained only for a future core variant.
+    detail: Option<String>,
+}
+
+impl ConversionLocation {
+    fn empty(kind: LocationKind) -> Self {
+        Self {
+            kind,
+            story: None,
+            index: None,
+            sheet: None,
+            table: None,
+            row: None,
+            column: None,
+            first_row: None,
+            first_column: None,
+            last_row: None,
+            last_column: None,
+            container: None,
+            slide: None,
+            detail: None,
+        }
+    }
+
+    fn from_core(location: litchi_convert::Location) -> Self {
+        use litchi_convert::Location as Core;
+        match location {
+            Core::Document => Self::empty(LocationKind::Document),
+            Core::Paragraph { story, index } => Self {
+                story: Some(Story::from_core(story)),
+                index: Some(index),
+                ..Self::empty(LocationKind::Paragraph)
+            },
+            Core::Table { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::Table)
+            },
+            Core::TableCell {
+                table,
+                row,
+                column,
+            } => Self {
+                table: Some(table),
+                row: Some(row),
+                column: Some(column),
+                ..Self::empty(LocationKind::TableCell)
+            },
+            Core::Section { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::Section)
+            },
+            Core::Note { story, index } => Self {
+                story: Some(Story::from_core(story)),
+                index: Some(index),
+                ..Self::empty(LocationKind::Note)
+            },
+            Core::Sheet { sheet } => Self {
+                sheet: Some(sheet),
+                ..Self::empty(LocationKind::Sheet)
+            },
+            Core::Cell {
+                sheet,
+                row,
+                column,
+            } => Self {
+                sheet: Some(sheet),
+                row: Some(row as usize),
+                column: Some(column as usize),
+                ..Self::empty(LocationKind::Cell)
+            },
+            Core::Range {
+                sheet,
+                first_row,
+                first_column,
+                last_row,
+                last_column,
+            } => Self {
+                sheet: Some(sheet),
+                first_row: Some(first_row as usize),
+                first_column: Some(first_column as usize),
+                last_row: Some(last_row as usize),
+                last_column: Some(last_column as usize),
+                ..Self::empty(LocationKind::Range)
+            },
+            Core::Row { sheet, row } => Self {
+                sheet: Some(sheet),
+                row: Some(row as usize),
+                ..Self::empty(LocationKind::Row)
+            },
+            Core::Column { sheet, column } => Self {
+                sheet: Some(sheet),
+                column: Some(column as usize),
+                ..Self::empty(LocationKind::Column)
+            },
+            Core::DefinedName { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::DefinedName)
+            },
+            Core::Slide { slide } => Self {
+                slide: Some(slide),
+                ..Self::empty(LocationKind::Slide)
+            },
+            Core::Master { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::Master)
+            },
+            Core::Layout { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::Layout)
+            },
+            Core::NotesPage { slide } => Self {
+                slide: Some(slide),
+                ..Self::empty(LocationKind::NotesPage)
+            },
+            Core::Shape { container, index } => Self {
+                container: Some(ConversionShapeContainer::from_core(container)),
+                index: Some(index),
+                ..Self::empty(LocationKind::Shape)
+            },
+            Core::Image { index } => Self {
+                index: Some(index),
+                ..Self::empty(LocationKind::Image)
+            },
+            _ => Self {
+                detail: Some(format!("{location:?}")),
+                ..Self::empty(LocationKind::Unknown)
+            },
+        }
+    }
+}
+
+/// A typed reason and its payload for a conversion finding.
+#[pyclass(frozen, eq, get_all, module = "litchi_py")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversionReason {
+    /// The reason variant.
+    kind: ReasonKind,
+    /// The target ceiling for an `ExceedsTargetLimit` finding.
+    limit: Option<TargetLimit>,
+    /// The observed value or producer-supplied value.
+    value: Option<u64>,
+    /// The largest value accepted by the target.
+    maximum: Option<u64>,
+    /// The producer field whose optional value was ignored.
+    field: Option<String>,
+    /// The source image encoding, when applicable.
+    source_image: Option<ImageKind>,
+    /// The target image encoding, when applicable.
+    target_image: Option<ImageKind>,
+    /// Debug detail retained only for a future core variant.
+    detail: Option<String>,
+}
+
+impl ConversionReason {
+    fn from_core(reason: &litchi_convert::Reason) -> Self {
+        use litchi_convert::Reason as Core;
+        let kind = ReasonKind::from_core(reason);
+        let mut result = Self {
+            kind,
+            limit: None,
+            value: None,
+            maximum: None,
+            field: None,
+            source_image: None,
+            target_image: None,
+            detail: None,
+        };
+        match reason {
+            Core::ExceedsTargetLimit {
+                limit,
+                value,
+                maximum,
+            } => {
+                result.limit = Some(TargetLimit::from_core(*limit));
+                result.value = Some(*value);
+                result.maximum = Some(*maximum);
+            }
+            Core::ProducerOptionalValueIgnored { field, value } => {
+                result.field = Some((*field).to_owned());
+                result.value = Some(u64::from(*value));
+            }
+            Core::Transcoded { from, to } => {
+                result.source_image = Some(ImageKind::from_core(*from));
+                result.target_image = Some(ImageKind::from_core(*to));
+            }
+            Core::ImageConversionFailed { from } | Core::ImageDroppedByPolicy { from } => {
+                result.source_image = Some(ImageKind::from_core(*from));
+            }
+            _ if kind == ReasonKind::Unknown => {
+                result.detail = Some(format!("{reason:?}"));
+            }
+            _ => {}
+        }
+        result
+    }
+}
+
 /// One fidelity finding emitted by a conversion.
 #[pyclass(frozen, eq, get_all, module = "litchi_py")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConversionFinding {
     /// The content family affected.
-    category: String,
+    category: Category,
     /// The severity of the finding.
-    severity: String,
-    /// The source location, in the converter's stable display form.
-    location: String,
+    severity: Severity,
+    /// The typed source location.
+    location: ConversionLocation,
     /// The reason for the finding.
-    reason: String,
+    reason: ConversionReason,
 }
 
 impl ConversionFinding {
     pub(crate) fn from_core(finding: &litchi_convert::Finding) -> Self {
         Self {
-            category: format!("{:?}", finding.category),
-            severity: format!("{:?}", finding.severity),
-            location: format!("{:?}", finding.location),
-            reason: format!("{:?}", finding.reason),
+            category: Category::from_core(finding.category),
+            severity: Severity::from_core(finding.severity),
+            location: ConversionLocation::from_core(finding.location),
+            reason: ConversionReason::from_core(&finding.reason),
         }
     }
 }
@@ -61,6 +351,8 @@ pub struct ConversionReport {
     omitted_findings: u64,
     /// Findings in observation order.
     findings: Vec<ConversionFinding>,
+    /// Number of faithfully converted constructs by category.
+    converted: BTreeMap<Category, u64>,
 }
 
 impl ConversionReport {
@@ -73,6 +365,10 @@ impl ConversionReport {
                 .findings()
                 .iter()
                 .map(ConversionFinding::from_core)
+                .collect(),
+            converted: report
+                .converted_counts()
+                .map(|(category, count)| (Category::from_core(category), count))
                 .collect(),
         }
     }
