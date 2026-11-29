@@ -13,7 +13,7 @@ use crate::Result;
 use crate::compose::model::{Document, ImageKind};
 use crate::compose::notice::{Notice, Place, Recorder};
 
-/// Default per-part XML attribute ceiling used by [`write`].
+/// Default per-part XML attribute ceiling used by [`write()`].
 pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 
 /// Typed options for composing a DOCX package.
