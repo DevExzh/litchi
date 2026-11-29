@@ -108,8 +108,8 @@ fn parse_page_setup(payload: &[u8]) -> Result<PageSetup> {
     Ok(PageSetup {
         paper_size: Some(paper_size),
         scale: (scale != 0).then_some(scale),
-        fit_width: (fit_width != 0).then_some(fit_width),
-        fit_height: (fit_height != 0).then_some(fit_height),
+        fit_width: Some(fit_width),
+        fit_height: Some(fit_height),
         landscape: (flags & (1 << 6) == 0).then_some(flags & (1 << 1) != 0),
         fit_to_page: false,
         ..PageSetup::default()
@@ -157,12 +157,18 @@ pub(crate) fn read_layout(
             _ => {},
         }
     }
-    if setup.is_none() && margins.is_none() && print_options.is_none() {
+    let fit_to_page = fit_to_page_flag(data, limits)?;
+    if setup.is_none() && margins.is_none() && print_options.is_none() && fit_to_page != Some(true)
+    {
         return Ok(None);
     }
     let mut setup = setup.unwrap_or_default();
     setup.margins = margins;
-    setup.fit_to_page = fit_to_page_flag(data, limits)?.unwrap_or(false);
+    setup.fit_to_page = fit_to_page.unwrap_or(false);
+    if !setup.fit_to_page {
+        setup.fit_width = None;
+        setup.fit_height = None;
+    }
     if let Some(flags) = print_options {
         setup.center_horizontally = flags & 0x0001 != 0;
         setup.center_vertically = flags & 0x0002 != 0;
@@ -190,6 +196,28 @@ fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
 
 impl PageSetup {
     pub(crate) fn write<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        if let Some(paper_size) = self.paper_size
+            && paper_size >= 2_147_483_647
+        {
+            return Err(Error::InvalidFormat(
+                "worksheet paper size is outside the BIFF12 domain",
+            ));
+        }
+        if let Some(scale) = self.scale
+            && scale != 0
+            && !(10..=400).contains(&scale)
+        {
+            return Err(Error::InvalidFormat(
+                "worksheet print scale is outside the BIFF12 domain",
+            ));
+        }
+        for value in [self.fit_width, self.fit_height].into_iter().flatten() {
+            if value > 32_767 {
+                return Err(Error::InvalidFormat(
+                    "worksheet fit-to-page count is outside the BIFF12 domain",
+                ));
+            }
+        }
         if let Some(margins) = self.margins {
             for value in [
                 margins.left,
@@ -199,9 +227,9 @@ impl PageSetup {
                 margins.header,
                 margins.footer,
             ] {
-                if !value.is_finite() || value < 0.0 {
+                if !value.is_finite() || !(0.0..49.0).contains(&value) {
                     return Err(Error::InvalidFormat(
-                        "worksheet page margins must be finite and non-negative",
+                        "worksheet page margin is outside the BIFF12 domain",
                     ));
                 }
             }
@@ -327,6 +355,86 @@ mod tests {
         assert_eq!(
             fit_to_page_flag(&bytes, Limits::DEFAULT).unwrap(),
             Some(true)
+        );
+    }
+
+    #[test]
+    fn fit_to_page_retains_zero_axes_and_standalone_property() {
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+        writer.write_record(kind::BEGIN_SHEET, &[]).unwrap();
+        writer
+            .write_record(kind::WS_PROP, &[0xC9, 0x05, 0x02])
+            .unwrap();
+        writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+        writer.write_record(kind::END_SHEET_DATA, &[]).unwrap();
+        PageSetup {
+            fit_to_page: true,
+            fit_width: Some(0),
+            fit_height: Some(0),
+            ..PageSetup::default()
+        }
+        .write(&mut writer)
+        .unwrap();
+        writer.write_record(kind::END_SHEET, &[]).unwrap();
+        let layout = SheetLayout::scan_with_limits(&bytes, Limits::DEFAULT).unwrap();
+        let setup = read_layout(&bytes, &layout, Limits::DEFAULT, true)
+            .unwrap()
+            .unwrap();
+        assert!(setup.fit_to_page);
+        assert_eq!(setup.fit_width, Some(0));
+        assert_eq!(setup.fit_height, Some(0));
+
+        let mut standalone = Vec::new();
+        let mut writer = Encoder::new(&mut standalone, Limits::DEFAULT);
+        writer.write_record(kind::BEGIN_SHEET, &[]).unwrap();
+        writer
+            .write_record(kind::WS_PROP, &[0xC9, 0x05, 0x02])
+            .unwrap();
+        writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+        writer.write_record(kind::END_SHEET_DATA, &[]).unwrap();
+        writer.write_record(kind::END_SHEET, &[]).unwrap();
+        let layout = SheetLayout::scan_with_limits(&standalone, Limits::DEFAULT).unwrap();
+        let setup = read_layout(&standalone, &layout, Limits::DEFAULT, true)
+            .unwrap()
+            .unwrap();
+        assert!(setup.fit_to_page);
+    }
+
+    #[test]
+    fn authored_page_setup_rejects_out_of_domain_values() {
+        let mut bytes = Vec::new();
+        let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+        assert!(
+            PageSetup {
+                scale: Some(1),
+                ..PageSetup::default()
+            }
+            .write(&mut writer)
+            .is_err()
+        );
+        assert!(
+            PageSetup {
+                fit_width: Some(32_768),
+                ..PageSetup::default()
+            }
+            .write(&mut writer)
+            .is_err()
+        );
+        assert!(
+            PageSetup {
+                margins: Some(Margins {
+                    left: 49.0,
+                    right: 0.0,
+                    top: 0.0,
+                    bottom: 0.0,
+                    header: 0.0,
+                    footer: 0.0,
+                }),
+                ..PageSetup::default()
+            }
+            .write(&mut writer)
+            .is_err()
         );
     }
 
