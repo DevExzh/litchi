@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 mod common;
+mod conversion;
 mod document;
 mod enums;
 mod errors;
@@ -124,6 +125,7 @@ fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // Register common types
     common::register(m)?;
+    conversion::register(m)?;
 
     // Register document types
     document::register(m)?;

@@ -37,6 +37,8 @@ impl Cli {
 /// The verbs.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Convert an Office document to the format named by the output extension.
+    Convert(Convert),
     /// Create a blank document; the type comes from `--type` or the
     /// extension.
     Create(Create),
@@ -96,6 +98,18 @@ pub(crate) enum Command {
     /// relationships and their targets, XML well-formedness and the format
     /// owner's checks. Exits 1 when an error is found.
     Validate(Validate),
+}
+
+/// Cross-format conversion arguments.
+#[derive(Debug, Args)]
+pub(crate) struct Convert {
+    /// Source document.
+    pub(crate) input: PathBuf,
+    /// Destination document. Its extension selects the target format.
+    pub(crate) output: PathBuf,
+    /// Refuse conversions that would report a fidelity finding.
+    #[arg(long)]
+    pub(crate) fail_on_loss: bool,
 }
 
 /// What `set`, `add` and `batch` do with a property the target does not

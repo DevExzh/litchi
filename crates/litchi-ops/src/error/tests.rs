@@ -860,6 +860,14 @@ fn row_resource_limits_are_limit_exceeded() {
             .into(),
         );
         check(
+            litchi_core::Error::Io(io::Error::other(litchi_opc::OpcError::Limit {
+                kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
+                observed: 11,
+                maximum: 10,
+            }))
+            .into(),
+        );
+        check(
             litchi_docx::Error::RevisionLimit {
                 kind: litchi_docx::revision::LimitKind::Records,
                 actual: 11,

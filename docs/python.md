@@ -312,6 +312,28 @@ with open("presentation.pptx", "rb") as f:
 - **`File.query(selector, limit=None, depth=0)`**: The node views of every match, in document order
 - **`File.view(mode, json=False)`**: The `ViewMode.Text`, `Annotated`, `Outline` or `Stats` view, or `Issues` when the format has a validator, as text or as a typed dict
 - **`File.capabilities()`**: What the file's format answers (OfficeCLI's help schema), as a typed dict
+- **`File.convert_to(target, ...)`**: Convert an immutable snapshot to target
+  bytes and return a typed `Converted` record with a `ConversionReport`
+- **`File.export(path, ...)`**: Convert and atomically publish to the target
+  extension. Use `OnLoss.Fail` to refuse degraded or dropped content
+- **`OnLoss`**: `OnLoss.Degrade` records representability findings and
+  continues; `OnLoss.Fail` refuses the first degraded or dropped construct.
+- **`Converted`**: `output` (`bytes`), `target` (`FileFormat`) and `report`
+  (`ConversionReport`).
+- **`Exported`**: `path` (`str`), `target` (`FileFormat`) and `report`
+  (`ConversionReport`).
+- **`ConversionReport`**: `lossless`, `has_dropped`, `omitted_findings`,
+  `findings` and `converted` (a typed `Category`-to-count mapping).
+- **`ConversionFinding`**: `category`, `severity`, `location`, `reason` and
+  `detail`. `ConversionLocation` exposes `kind`, optional story/index/sheet,
+  table/row/column and range coordinates, shape-container metadata, slide and
+  detail fields.
+- **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
+  `maximum`, producer `field`, source/target image kinds and detail.
+- Conversion limits include `max_input_bytes`, `max_output_bytes`,
+  `max_findings`, and `max_xml_attributes`; the output limit bounds retained
+  serialized bytes while decoded and intermediate model memory remains bounded
+  by the family reader's own limits
 - **`File.text()`**: Extract all text
 - **`File.metadata()`**: The document properties, as a dict
 - **`File.close()`**: Close the file (also on leaving a `with` block)

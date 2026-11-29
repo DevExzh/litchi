@@ -41,10 +41,7 @@ fn capability_goldens_follow_enabled_formats() {
         if !enabled {
             continue;
         }
-        let actual = format!(
-            "{}\n",
-            serde_json::to_string_pretty(&Capabilities::of(format)).unwrap()
-        );
+        let mut actual_value = serde_json::to_value(Capabilities::of(format)).unwrap();
         let golden_name = match (name, cfg!(feature = "encryption")) {
             ("docx", true) => "docx-encryption",
             ("xlsx", true) => "xlsx-encryption",
@@ -55,12 +52,64 @@ fn capability_goldens_follow_enabled_formats() {
             .join(format!("{golden_name}.json"));
         if std::env::var_os("LITCHI_BLESS").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &actual).unwrap();
+            std::fs::write(
+                &path,
+                format!("{}\n", serde_json::to_string_pretty(&actual_value).unwrap()),
+            )
+            .unwrap();
         }
-        assert_eq!(
-            std::fs::read_to_string(path).unwrap(),
-            actual,
-            "{golden_name}"
+        let mut expected_value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        if !cfg!(feature = "conversion")
+            && matches!(
+                format,
+                FileFormat::Doc
+                    | FileFormat::Docx
+                    | FileFormat::Xls
+                    | FileFormat::Xlsx
+                    | FileFormat::Xlsb
+                    | FileFormat::Ppt
+                    | FileFormat::Pptx
+            )
+        {
+            let expected_export = serde_json::json!({
+                "supported": false,
+                "code": "unsupported_capability",
+                "followUp": "enable the conversion feature and use a supported family",
+                "reason": "conversion is available only for the Word, spreadsheet and presentation families"
+            });
+            assert_eq!(
+                actual_value["verbs"]["export"], expected_export,
+                "{golden_name} export capability"
+            );
+            actual_value["verbs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("export");
+            expected_value["verbs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("export");
+        }
+        assert_eq!(actual_value, expected_value, "{golden_name}");
+    }
+}
+
+#[test]
+#[cfg(feature = "conversion")]
+fn conversion_enabled_formats_advertise_export() {
+    for format in [
+        FileFormat::Doc,
+        FileFormat::Docx,
+        FileFormat::Xls,
+        FileFormat::Xlsx,
+        FileFormat::Xlsb,
+        FileFormat::Ppt,
+        FileFormat::Pptx,
+    ] {
+        assert!(
+            Capabilities::of(format).verb(Verb::Export).is_supported(),
+            "{format:?}"
         );
     }
 }

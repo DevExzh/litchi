@@ -56,6 +56,7 @@ __all__ = [
     "JsonInput",
     "JsonValue",
     "Metadata",
+    "OnLossName",
     "NodeView",
     "ObjectOutlineView",
     "ObjectStatsView",
@@ -249,8 +250,12 @@ VerbName: TypeAlias = Literal[
     "merge",
     "refresh",
     "replace",
+    "export",
 ]
 """A verb the capability report and the gaps name."""
+
+OnLossName: TypeAlias = Literal["degrade", "fail"]
+"""The conversion loss policy accepted by ``File.export``."""
 
 FileStateName: TypeAlias = Literal["open", "signed", "locked"]
 """The state of a File: readable and writable, signed (writes refuse until

@@ -47,6 +47,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+conversion = [
+    "doc",
+    "docx",
+    "ppt",
+    "pptx",
+    "xls",
+    "xlsx",
+    "xlsb",
+    "dep:litchi-convert",
+    "dep:litchi-ops",
+    "litchi-ops/conversion",
+]
 
 # Format leaves
 doc = ["dep:litchi-doc", "cfb", "ole", "dep:litchi-ops", "litchi-ops/doc"]
@@ -215,6 +227,7 @@ spreadsheets = ["xls", "xlsx", "xlsb", "ods", "numbers", "sheet"]
 office = ["legacy", "ooxml", "odf", "rtf", "iwork"]
 all-formats = ["office"]
 all = [
+    "conversion",
     "all-formats",
     "cfb",
     "ole",
@@ -239,6 +252,7 @@ all = [
 [dependencies]
 litchi-cfb = { workspace = true, optional = true } # Compound File Binary substrate
 litchi-core = { workspace = true } # Common types, traits, and utilities
+litchi-convert = { workspace = true, optional = true } # Cross-format family conversion
 litchi-crypto = { workspace = true, features = ["ooxml"], optional = true } # Office encryption support
 litchi-doc = { workspace = true, optional = true } # Legacy Word binary support
 litchi-docx = { workspace = true, optional = true } # WordprocessingML support

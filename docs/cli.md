@@ -23,6 +23,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | Command | Does |
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
+| `convert INPUT OUTPUT [--fail-on-loss]` | Convert within a supported document family. The output extension selects the target format. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |

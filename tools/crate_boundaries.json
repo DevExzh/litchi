@@ -3,6 +3,7 @@
   "packages": {
     "litchi": [
       "litchi-cfb",
+      "litchi-convert",
       "litchi-core",
       "litchi-crypto",
       "litchi-doc",
@@ -307,6 +308,7 @@
     "litchi-ops": [
       "litchi-biff",
       "litchi-cfb",
+      "litchi-convert",
       "litchi-core",
       "litchi-crypto",
       "litchi-doc",

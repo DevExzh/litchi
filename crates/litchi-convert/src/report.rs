@@ -555,6 +555,7 @@ impl fmt::Display for Finding {
 pub struct Report {
     findings: Vec<Finding>,
     omitted: u64,
+    dropped: u64,
     converted: BTreeMap<Category, u64>,
 }
 
@@ -594,9 +595,11 @@ impl Report {
     /// Whether anything was dropped.
     #[must_use]
     pub fn has_dropped(&self) -> bool {
-        self.findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Dropped)
+        self.dropped > 0
+            || self
+                .findings
+                .iter()
+                .any(|finding| finding.severity == Severity::Dropped)
     }
 
     /// How many constructs of `category` were carried over faithfully.
@@ -629,6 +632,7 @@ impl Report {
     pub fn merge(&mut self, other: Self) {
         self.findings.extend(other.findings);
         self.omitted = self.omitted.saturating_add(other.omitted);
+        self.dropped = self.dropped.saturating_add(other.dropped);
         for (category, count) in other.converted {
             self.add_converted(category, count);
         }
@@ -680,6 +684,9 @@ impl<'options> Recorder<'options> {
             return Err(Error::LossRefused {
                 finding: Box::new(finding),
             });
+        }
+        if finding.severity == Severity::Dropped {
+            self.report.dropped = self.report.dropped.saturating_add(1);
         }
         let cap = self.options.limits.max_findings;
         if self.report.findings.len() < cap {
@@ -769,5 +776,26 @@ mod tests {
         assert!(
             matches!(error, Error::LossRefused { finding } if finding.category == Category::Pivots)
         );
+    }
+
+    #[test]
+    fn dropped_state_survives_a_zero_finding_budget() {
+        let options = Options::new().limits(Limits::new().max_findings(0));
+        let mut recorder = Recorder::new(&options);
+        recorder
+            .degraded(Category::Text, Location::Document, Reason::Approximated)
+            .unwrap();
+        recorder
+            .dropped(
+                Category::Images,
+                Location::Document,
+                Reason::NotRepresentable,
+            )
+            .unwrap();
+        let report = recorder.finish(()).report;
+        assert_eq!(report.findings().len(), 0);
+        assert_eq!(report.omitted_findings(), 2);
+        assert!(report.has_dropped());
+        assert!(!report.is_lossless());
     }
 }

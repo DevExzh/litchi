@@ -13,11 +13,20 @@ use crate::cli::{self, Cli, Command};
 use crate::render::{self, ItemJson, Report, Summary};
 use crate::{exit, formats};
 
+#[derive(serde::Serialize)]
+struct ConvertJson {
+    path: String,
+    target: &'static str,
+    findings_retained: usize,
+    findings_omitted: u64,
+}
+
 /// Runs the parsed command line, writing its result to `out`, and returns
 /// the exit status of a run that did not fail outright.
 pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
     let json = cli.json();
     match cli.command {
+        Command::Convert(args) => convert(&args, json, out),
         Command::Create(args) => create(&args, json, out),
         Command::Get(args) => get(&args, json, out),
         Command::Query(args) => query(&args, json, out),
@@ -107,6 +116,50 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
         Command::AddPart(args) => crate::raw::add_part(&args, json, out),
         Command::Validate(args) => crate::raw::validate(&args, json, out),
     }
+}
+
+fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
+    let file = litchi_ops::open(&args.input)?;
+    let options = litchi_ops::conversion::Options::new().on_loss(if args.fail_on_loss {
+        litchi_ops::conversion::OnLoss::Fail
+    } else {
+        litchi_ops::conversion::OnLoss::Degrade
+    });
+    let exported = file.export_with(&args.output, &options)?;
+    let findings_retained = exported.report.findings().len();
+    let findings_omitted = exported.report.omitted_findings();
+    if json {
+        render::json(
+            out,
+            &ConvertJson {
+                path: exported.path.display().to_string(),
+                target: formats::name(exported.target),
+                findings_retained,
+                findings_omitted,
+            },
+        )?;
+    } else {
+        if findings_omitted == 0 {
+            writeln!(
+                out,
+                "converted {} -> {} ({} findings)",
+                args.input.display(),
+                exported.path.display(),
+                findings_retained,
+            )
+        } else {
+            writeln!(
+                out,
+                "converted {} -> {} ({} findings retained, {} omitted)",
+                args.input.display(),
+                exported.path.display(),
+                findings_retained,
+                findings_omitted,
+            )
+        }
+        .map_err(|error| render::io(&error))?;
+    }
+    Ok(exit::OK)
 }
 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.

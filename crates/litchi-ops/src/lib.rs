@@ -100,6 +100,8 @@ pub mod batch;
 ))]
 pub mod calc;
 pub mod capabilities;
+#[cfg(feature = "conversion")]
+pub mod conversion;
 mod create;
 pub mod error;
 mod file;
