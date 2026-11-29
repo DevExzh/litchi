@@ -1,5 +1,6 @@
 //! Typed, inert ODF drawing marker resources.
 
+use super::write_attribute;
 use crate::core::{ResolvedReader, XmlStreamLimits};
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
@@ -498,27 +499,6 @@ fn write_marker(output: &mut String, marker: &Definition, standalone: bool) {
     write_attribute(output, "svg:viewBox", &marker.view_box.to_string());
     write_attribute(output, "svg:d", marker.path_data.as_str());
     output.push_str("/>");
-}
-
-fn write_attribute(output: &mut String, name: &str, value: &str) {
-    output.push(' ');
-    output.push_str(name);
-    output.push_str("=\"");
-    escape_xml(output, value);
-    output.push('"');
-}
-
-fn escape_xml(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            _ => output.push(character),
-        }
-    }
 }
 
 fn decode(value: &[u8], what: &str) -> Result<String> {

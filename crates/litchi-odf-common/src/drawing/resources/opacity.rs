@@ -1,5 +1,6 @@
 //! Typed ODF drawing opacity-gradient resources.
 
+use super::write_attribute;
 use crate::core::{ResolvedReader, XmlStreamLimits};
 use crate::value::Angle as OdfAngle;
 use litchi_core::{Error, Result};
@@ -761,27 +762,6 @@ fn write_opacity(output: &mut String, opacity: &Definition, standalone: bool) {
             output.push_str("/>");
         }
         output.push_str("</draw:opacity>");
-    }
-}
-
-fn write_attribute(output: &mut String, name: &str, value: &str) {
-    output.push(' ');
-    output.push_str(name);
-    output.push_str("=\"");
-    escape_xml(output, value);
-    output.push('"');
-}
-
-fn escape_xml(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            _ => output.push(character),
-        }
     }
 }
 
