@@ -873,7 +873,7 @@ fn preserves_unknown_presentation_event_values() {
     let mut output = String::new();
     crate::model::action::write_event_listeners(
         &mut output,
-        &slides[0].shapes[0].event_listeners(),
+        slides[0].shapes[0].event_listeners(),
     )
     .unwrap();
     assert!(output.contains("presentation:action=\"vendor-action\""));
