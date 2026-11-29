@@ -10,9 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Cross-format family conversion through `File::convert_to`, `File::export`,
-  and `litchi convert` for supported OLE and OOXML pairs, with typed fidelity
-  reports and caller-selected loss and limit policies; enable `conversion`.
+- Rust `File::convert_to` and `File::export`, Python `File.convert_to` and
+  `File.export`, and `litchi convert` support DOC ↔ DOCX, XLS ↔ XLSX/XLSB and
+  PPT ↔ PPTX under `conversion`, with typed fidelity reports and
+  caller-selected loss and limit policies.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -23,6 +24,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   `tolerance_report`.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
+- Bounded view options and streaming sinks for documents, presentations and
+  workbooks, with worksheet ranges where the format supports them.
 - Immutable edits: `set`, `add`, `remove`, `move_to` and `swap`;
   transactions with exact inverse patches; atomic and best-effort batches.
 - Atomic saves: `save`, `save_as`, `save_with`, `to_bytes` and `write_to`.
@@ -37,15 +40,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   typed result classes, a generic `Commit[T]`, and element kinds and
   property keys generated from the registry; checked with `mypy --strict`,
   pyright and `mypy.stubtest`.
-- Format crates for Word, RTF, Excel, PowerPoint, OpenDocument (including ODG,
-  ODC, ODI, ODB, ODM, OTH and ODF formula documents and flat XML variants) and
-  Apple iWork, each reading and writing its format.
+- Explicit typed facade modules for Word, RTF, Excel, PowerPoint, OpenDocument
+  and Apple iWork leaves, including ODF object packages and the canonical RTF
+  builder error surface.
 - Text workbooks (`sheet-text`): CSV, TSV, PRN, SYLK, DIF and fixed-width.
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
 - Equation conversion between OMML, MTEF, MathML and LaTeX (`equation`).
-- Runnable benchmark workloads and matched facade/leaf comparisons are
-  documented in `docs/benchmarks.md`.
+- Runnable benchmark workloads include matched facade/leaf and independent
+  Calamine comparisons. See [benchmarks](docs/benchmarks.md).
 - Font embedding, subsetting and discovery (`fonts`, `font-subset`,
   `font-discovery`, `automatic-fonts`).
 - Opening encrypted files (`encryption`) and verifying and creating
@@ -86,8 +89,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Dependency updates, including PyO3 0.30 and zip 9; `reqwest` and `rowan`
   removed; allsorts, flate2 and zlib-rs vendored.
 - Release engineering: docs.rs metadata on every published crate, an
-  ordered crate publish script, MSRV and Python-binding CI, Python wheels on
-  tags and a weekly fuzz run.
+  ordered crate publish script with a pre-upload version check, MSRV and
+  Python-binding CI, Python wheels on tags and a weekly fuzz run.
 
 ### Deprecated
 
@@ -114,6 +117,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
+- ODF text extraction preserves XML entities and character references (#33).
+- ODF note citations and note bodies stay out of running text while surrounding
+  text is preserved (#34).
+- ODP speaker notes are exposed as slide notes instead of running text (#35).
+- XLS eager and source-backed text projections enforce cumulative work and
+  output limits while preserving path and in-memory text termination behavior.
 
 ### Security
 
