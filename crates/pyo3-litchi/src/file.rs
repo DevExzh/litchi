@@ -1106,10 +1106,10 @@ impl File {
         py: Python<'_>,
         target: FileFormat,
         on_loss: OnLoss,
-        max_input_bytes: Option<u64>,
-        max_output_bytes: Option<u64>,
-        max_findings: Option<usize>,
-        max_xml_attributes: Option<usize>,
+        #[pyo3(from_py_with = ints::max_input_bytes)] max_input_bytes: Option<u64>,
+        #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
+        #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
+        #[pyo3(from_py_with = ints::max_xml_attributes)] max_xml_attributes: Option<usize>,
     ) -> PyResult<Converted> {
         let file = self.handle()?;
         let options = conversion::options(
@@ -1136,10 +1136,10 @@ impl File {
         py: Python<'_>,
         path: PathBuf,
         on_loss: OnLoss,
-        max_input_bytes: Option<u64>,
-        max_output_bytes: Option<u64>,
-        max_findings: Option<usize>,
-        max_xml_attributes: Option<usize>,
+        #[pyo3(from_py_with = ints::max_input_bytes)] max_input_bytes: Option<u64>,
+        #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
+        #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
+        #[pyo3(from_py_with = ints::max_xml_attributes)] max_xml_attributes: Option<usize>,
     ) -> PyResult<Exported> {
         let file = self.handle()?;
         let options = conversion::options(

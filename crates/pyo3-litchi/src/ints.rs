@@ -55,7 +55,7 @@ macro_rules! range {
     )*};
 }
 
-range!(u8, u32, i64, usize);
+range!(u8, u32, u64, i64, usize);
 
 /// One extractor per integer parameter, named after it; the optional ones
 /// take `None` as absent.
@@ -94,4 +94,8 @@ int_arguments! {
     max_bytes: usize,
     max_replacements: usize,
     max_changes: usize,
+    max_input_bytes: u64,
+    max_output_bytes: u64,
+    max_findings: usize,
+    max_xml_attributes: usize,
 }
