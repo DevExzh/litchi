@@ -1,5 +1,6 @@
 #![cfg(feature = "conversion")]
 
+use std::error::Error as _;
 use std::path::Path;
 
 use litchi_core::FileFormat;
@@ -95,5 +96,6 @@ fn fail_on_loss_preserves_existing_destination() {
         error.code(),
         Code::UnsupportedCapability | Code::InternalError
     ));
+    assert!(error.source().is_some());
     assert_eq!(std::fs::read(&output).unwrap(), b"existing");
 }
