@@ -18,6 +18,7 @@ struct LineWindow<'a, W: fmt::Write + ?Sized> {
     next_line: u32,
     first: u32,
     last: Option<u32>,
+    stopped: bool,
 }
 
 impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
@@ -35,6 +36,7 @@ impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
             next_line: 1,
             first,
             last,
+            stopped: false,
         }
     }
 
@@ -58,13 +60,24 @@ impl<'a, W: fmt::Write + ?Sized> LineWindow<'a, W> {
         }
         Ok(())
     }
+
+    fn stopped(&self) -> bool {
+        self.stopped
+    }
 }
 
 impl<W: fmt::Write + ?Sized> fmt::Write for LineWindow<'_, W> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.stopped {
+            return Err(fmt::Error);
+        }
         let mut start = 0;
         for (offset, byte) in text.bytes().enumerate() {
             if byte == b'\n' {
+                if self.last.is_some_and(|last| self.next_line > last) {
+                    self.stopped = true;
+                    return Err(fmt::Error);
+                }
                 self.pending.push_str(&text[start..offset]);
                 let line = std::mem::take(&mut self.pending);
                 self.emit(&line, true)?;
@@ -567,7 +580,11 @@ impl File {
         }
         if self.needs_generic_line_window(mode, options) {
             let mut window = LineWindow::new(output, options);
-            self.view_to_with_inner(mode, options, &mut window)?;
+            let result = self.view_to_with_inner(mode, options, &mut window);
+            if window.stopped() {
+                return Ok(());
+            }
+            result?;
             window.finish().map_err(|_| {
                 Error::new(
                     crate::Code::IoError,
@@ -659,6 +676,12 @@ impl File {
     /// Refuse bounded view options for a format whose renderer takes none.
     fn check_view_options(&self, mode: Mode, options: &Options) -> Result<()> {
         if mode == Mode::Issues {
+            if options.columns().is_some() || options.range().is_some() {
+                return Err(Error::new(
+                    crate::Code::InvalidArgument,
+                    "worksheet columns and ranges do not apply to the issues view",
+                ));
+            }
             // The issues view pages findings for every validating format;
             // iWork has no validator.
             return match self.format() {
@@ -686,6 +709,19 @@ impl File {
                     crate::Code::InvalidArgument,
                     "worksheet columns and ranges apply only to workbook views",
                 ));
+            }
+            if matches!(
+                self.format(),
+                Some(FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)
+            ) {
+                let mut error = Error::new(
+                    crate::Code::UnsupportedCapability,
+                    "worksheet columns and ranges are not supported for iWork views",
+                );
+                if let Some(format) = self.format() {
+                    error = error.with_format(format);
+                }
+                return Err(error);
             }
         }
         #[cfg(workbook_view)]
