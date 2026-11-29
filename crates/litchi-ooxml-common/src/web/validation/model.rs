@@ -465,11 +465,10 @@ pub(in crate::web) fn validate_external_uri_reference(value: &str) -> Result<()>
             index += 1;
         }
     }
-    let base = url::Url::parse("https://litchi.invalid/")
-        .map_err(|error| Error::Uri(error.to_string()))?;
+    let base = url::Url::parse("https://litchi.invalid/").map_err(Error::UriReference)?;
     url::Url::options()
         .base_url(Some(&base))
         .parse(value)
-        .map_err(|error| Error::Uri(format!("invalid external snapshot URI-reference: {error}")))?;
+        .map_err(Error::UriReference)?;
     Ok(())
 }

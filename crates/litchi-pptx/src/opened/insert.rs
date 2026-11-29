@@ -360,7 +360,7 @@ fn available_name(source: &Snapshot) -> Result<PackURI> {
         if used.contains(&index) {
             continue;
         }
-        let name = PackURI::new(format!("/ppt/slides/slide{index}.xml")).map_err(Error::Invalid)?;
+        let name = PackURI::new(format!("/ppt/slides/slide{index}.xml")).map_err(Error::Uri)?;
         if source.package.validate_new_part_name(&name).is_ok() {
             return Ok(name);
         }

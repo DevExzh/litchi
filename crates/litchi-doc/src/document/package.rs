@@ -4,7 +4,8 @@ use super::model::{Document, DocumentState};
 use crate::encryption::decrypt_document_streams;
 use crate::leniency::{AuxiliaryTableDefect, ToleranceReport};
 use crate::package::{
-    Error as PackageError, OpenOptions, Result, SourceLimitKind, preflight_declared_streams,
+    DeferredError, Error as PackageError, OpenOptions, Result, SourceLimitKind,
+    preflight_declared_streams,
 };
 use crate::parts::associated_strings::DocumentAssociatedStrings;
 use crate::parts::auto_summary::DocumentAutoSummary;
@@ -329,6 +330,7 @@ impl Document {
                     source_limits.max_entry_bytes(),
                     "OfficeArtContent",
                 )
+                .map_err(|error| error.to_string())
             },
         );
         let textbox_entries = Self::parse_textbox_entries(
@@ -613,30 +615,32 @@ fn capture_optional_table_range(
     index: usize,
     max_bytes: usize,
     field: &str,
-) -> std::result::Result<Option<Vec<u8>>, String> {
+) -> std::result::Result<Option<Vec<u8>>, DeferredError> {
     let Some((offset, length)) = fib.get_table_pointer(index) else {
         return Ok(None);
     };
     if length == 0 {
         return Ok(None);
     }
-    let length =
-        usize::try_from(length).map_err(|_| format!("{field} length does not fit in memory"))?;
+    let length = usize::try_from(length)
+        .map_err(|_| DeferredError::source(format!("{field} length does not fit in memory")))?;
     if length > max_bytes {
-        return Err(format!("{field} exceeds the {max_bytes}-byte limit"));
+        return Err(DeferredError::source(format!(
+            "{field} exceeds the {max_bytes}-byte limit"
+        )));
     }
-    let start =
-        usize::try_from(offset).map_err(|_| format!("{field} offset does not fit in memory"))?;
+    let start = usize::try_from(offset)
+        .map_err(|_| DeferredError::source(format!("{field} offset does not fit in memory")))?;
     let end = start
         .checked_add(length)
-        .ok_or_else(|| format!("{field} range overflows"))?;
+        .ok_or_else(|| DeferredError::source(format!("{field} range overflows")))?;
     let data = table_stream
         .get(start..end)
-        .ok_or_else(|| format!("{field} extends beyond the table stream"))?;
+        .ok_or_else(|| DeferredError::source(format!("{field} extends beyond the table stream")))?;
     let mut source = Vec::new();
-    source
-        .try_reserve_exact(data.len())
-        .map_err(|error| format!("{field} source allocation failed: {error}"))?;
+    source.try_reserve_exact(data.len()).map_err(|error| {
+        DeferredError::source(format!("{field} source allocation failed: {error}"))
+    })?;
     source.extend_from_slice(data);
     Ok(Some(source))
 }

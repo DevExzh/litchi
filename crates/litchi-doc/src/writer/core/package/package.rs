@@ -1036,7 +1036,6 @@ impl Builder {
                     self.section_text_flow,
                     self.section_page_borders.as_ref(),
                 )
-                .map_err(|error| WriteError::InvalidData(error.clone()))
             })
             .collect::<Result<Vec<_>, _>>()?;
 

@@ -27,14 +27,14 @@ fn text_box_package(texts: &[&str]) -> Result<Package> {
 }
 
 fn slide_xml(package: &Package) -> Result<String> {
-    let name = PackURI::new(SLIDE).map_err(Error::Invalid)?;
+    let name = PackURI::new(SLIDE).map_err(Error::Uri)?;
     std::str::from_utf8(package.opc.get_part(&name)?.blob())
         .map(str::to_owned)
         .map_err(|error| Error::Xml(error.to_string()))
 }
 
 fn set_slide_xml(package: &mut Package, xml: Vec<u8>) -> Result<()> {
-    let name = PackURI::new(SLIDE).map_err(Error::Invalid)?;
+    let name = PackURI::new(SLIDE).map_err(Error::Uri)?;
     std::sync::Arc::make_mut(&mut package.opc)
         .get_part_mut(&name)?
         .set_blob(xml);
@@ -112,7 +112,7 @@ fn well_formed_empty_text_runs_still_edit() -> Result<()> {
         commit
             .snapshot()
             .package
-            .get_part(&PackURI::new(SLIDE).map_err(Error::Invalid)?)?
+            .get_part(&PackURI::new(SLIDE).map_err(Error::Uri)?)?
             .blob(),
         crate::shape::Limits::DEFAULT,
     )?
@@ -241,7 +241,7 @@ fn a_byte_order_marked_slide_is_edited_correctly_and_keeps_its_mark() -> Result<
     let blob = commit
         .snapshot()
         .package
-        .get_part(&PackURI::new(SLIDE).map_err(Error::Invalid)?)?
+        .get_part(&PackURI::new(SLIDE).map_err(Error::Uri)?)?
         .blob()
         .to_vec();
     assert!(blob.starts_with(&[0xef, 0xbb, 0xbf]), "the mark is kept");

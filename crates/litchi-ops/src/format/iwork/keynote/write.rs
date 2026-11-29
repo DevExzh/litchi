@@ -149,6 +149,9 @@ pub(super) struct Pending {
     removals: BTreeMap<(usize, usize), usize>,
     /// New drawables, in order.
     adds: Vec<(Add, usize)>,
+    /// Number of staged drawables on each slide. This keeps append-path
+    /// planning independent of the total number of earlier additions.
+    add_counts: BTreeMap<(usize, &'static str), usize>,
     /// Slide visibility: slide → (hidden, item).
     hidden: BTreeMap<usize, (bool, usize)>,
     /// Character styles: (slide, drawable, first char, end char) → (style,
@@ -609,12 +612,9 @@ impl Pending {
             && self.visibility.is_empty()
     }
 
-    /// The new drawables staged on `slide` so far.
-    pub(super) fn adds_on(&self, slide: usize) -> impl Iterator<Item = &Add> {
-        self.adds
-            .iter()
-            .map(|(add, _)| add)
-            .filter(move |add| add.slide() == slide)
+    /// The number of new drawables staged on `slide` so far.
+    pub(super) fn add_count_on(&self, slide: usize, element: &'static str) -> usize {
+        self.add_counts.get(&(slide, element)).copied().unwrap_or(0)
     }
 
     /// The staged text of `text`, joined; `None` when it is not staged.
@@ -1123,6 +1123,10 @@ impl Pending {
 
     /// Stage one new drawable.
     pub(super) fn stage_add(&mut self, add: Add, index: usize) {
+        *self
+            .add_counts
+            .entry((add.slide(), add.element()))
+            .or_default() += 1;
         self.adds.push((add, index));
     }
 
@@ -1375,6 +1379,7 @@ impl Pending {
         self.chart_sizes.clear();
         self.comments.clear();
         self.adds.clear();
+        self.add_counts.clear();
         self.groups.clear();
         Ok(published)
     }

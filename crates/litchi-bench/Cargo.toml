@@ -1,0 +1,27 @@
+[package]
+name        = "litchi-bench"
+description = "Comparison benchmarks between Litchi and other Rust Office-format readers. Not published."
+version.workspace      = true
+edition.workspace      = true
+authors.workspace      = true
+license.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+publish     = false
+
+[dependencies]
+calamine = "0.38.0"
+criterion = { workspace = true }
+litchi = { path = "../litchi", version = "0.0.1", features = ["docx", "xlsx"] }
+litchi-docx = { workspace = true }
+
+[[bench]]
+name = "matched_docx"
+harness = false
+
+[[bench]]
+name = "matched_xlsx"
+harness = false
+
+[lints]
+workspace = true

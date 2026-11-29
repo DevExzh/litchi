@@ -18,7 +18,7 @@ pub struct Part<'a> {
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn load(package: &OpcPackage, part_name: &str) -> Result<Document> {
-    let uri = PackURI::new(part_name).map_err(|error| Error::Uri(error.clone()))?;
+    let uri = PackURI::new(part_name).map_err(Error::Uri)?;
     let part = Part::from_part(package.get_part(&uri)?)?;
     part.parse_in_package(package)
 }

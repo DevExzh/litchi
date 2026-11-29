@@ -82,6 +82,9 @@ use std::sync::Arc;
 
 use litchi_core::Metadata;
 use litchi_core::detection::FileFormat;
+use litchi_core::{
+    SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
+};
 use litchi_odf_common::PreparedPackage;
 
 use crate::{Error, OpenOptions, Result};
@@ -478,6 +481,27 @@ impl OdfTree {
             }
         }
         Ok(text)
+    }
+
+    /// Streams each text-bearing object directly to a caller-owned sink.
+    /// The object tree itself is retained on the handle, while output limits
+    /// and sink failures stop traversal before later objects are visited.
+    pub fn write_text_to<W: std::io::Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        let mut writer = SequentialTextWriter::new(output, options);
+        for item in self.tree().items() {
+            let Some(value) = item.text() else {
+                continue;
+            };
+            if value.is_empty() {
+                continue;
+            }
+            writer.write_object(TextObjectKind::Paragraph, value)?;
+        }
+        Ok(writer.finish())
     }
 
     /// Document properties from `meta.xml`, when the package has them.

@@ -87,8 +87,7 @@ impl Package {
         use litchi_opc::constants::relationship_type as rt;
         use litchi_opc::part::BlobPart;
 
-        let footnotes_uri = PackURI::new("/word/footnotes.xml")
-            .map_err(|e| Error::InvalidUri(format!("footnotes URI: {e}")))?;
+        let footnotes_uri = PackURI::new("/word/footnotes.xml").map_err(Error::InvalidUri)?;
 
         let content_type = ct::WML_FOOTNOTES.to_string();
         let footnotes_part = BlobPart::new(footnotes_uri.clone(), content_type, xml.into_bytes());
@@ -97,8 +96,7 @@ impl Package {
         self.opc.add_part(Box::new(footnotes_part));
 
         // Create relationship from document to footnotes (use relative path)
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         let doc_part = self.opc.get_part_mut(&doc_uri)?;
         let _ = doc_part.relate_to("footnotes.xml", rt::FOOTNOTES);
@@ -113,8 +111,7 @@ impl Package {
         use litchi_opc::constants::relationship_type as rt;
         use litchi_opc::part::BlobPart;
 
-        let endnotes_uri = PackURI::new("/word/endnotes.xml")
-            .map_err(|e| Error::InvalidUri(format!("endnotes URI: {e}")))?;
+        let endnotes_uri = PackURI::new("/word/endnotes.xml").map_err(Error::InvalidUri)?;
 
         let content_type = ct::WML_ENDNOTES.to_string();
         let endnotes_part = BlobPart::new(endnotes_uri.clone(), content_type, xml.into_bytes());
@@ -123,8 +120,7 @@ impl Package {
         self.opc.add_part(Box::new(endnotes_part));
 
         // Create relationship from document to endnotes (use relative path)
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         let doc_part = self.opc.get_part_mut(&doc_uri)?;
         let _ = doc_part.relate_to("endnotes.xml", rt::ENDNOTES);
@@ -138,8 +134,7 @@ impl Package {
         use litchi_opc::constants::relationship_type as rt;
         use litchi_opc::part::BlobPart;
 
-        let comments_uri = PackURI::new("/word/comments.xml")
-            .map_err(|e| Error::InvalidUri(format!("comments URI: {e}")))?;
+        let comments_uri = PackURI::new("/word/comments.xml").map_err(Error::InvalidUri)?;
 
         let content_type = ct::WML_COMMENTS.to_string();
         let comments_part = BlobPart::new(comments_uri.clone(), content_type, xml.into_bytes());
@@ -148,8 +143,7 @@ impl Package {
         self.opc.add_part(Box::new(comments_part));
 
         // Create relationship from document to comments
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         let doc_part = self.opc.get_part_mut(&doc_uri)?;
         let _ = doc_part.relate_to("/word/comments.xml", rt::COMMENTS);
@@ -193,8 +187,7 @@ impl Package {
             },
             Some(relationship) => (relationship.target_partname()?, true),
             None => (
-                PackURI::new("/word/settings.xml")
-                    .map_err(|error| Error::InvalidUri(error.clone()))?,
+                PackURI::new("/word/settings.xml").map_err(Error::InvalidUri)?,
                 false,
             ),
         };
@@ -272,8 +265,7 @@ impl Package {
     pub(in crate::package) fn update_theme_part(&mut self, xml: String) -> Result<()> {
         use litchi_opc::part::BlobPart;
 
-        let theme_uri = PackURI::new("/word/theme/theme1.xml")
-            .map_err(|e| Error::InvalidUri(format!("theme URI: {e}")))?;
+        let theme_uri = PackURI::new("/word/theme/theme1.xml").map_err(Error::InvalidUri)?;
 
         let content_type = "application/vnd.openxmlformats-officedocument.theme+xml".to_string();
         let theme_part = BlobPart::new(theme_uri.clone(), content_type, xml.into_bytes());
@@ -282,8 +274,7 @@ impl Package {
         self.opc.add_part(Box::new(theme_part));
 
         // Add relationship from document to theme if not exists
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         let doc_part = self.opc.get_part_mut(&doc_uri)?;
         // Check if theme relationship already exists
@@ -329,8 +320,7 @@ impl Package {
             ("/word/header3.xml", "even"),
         ];
 
-        let doc_uri = PackURI::new("/word/document.xml")
-            .map_err(|e| Error::InvalidUri(format!("document URI: {e}")))?;
+        let doc_uri = PackURI::new("/word/document.xml").map_err(Error::InvalidUri)?;
 
         for (idx, (header_path, _header_type)) in header_types.iter().enumerate() {
             // Generate watermark XML for this header - need to get watermark again each iteration
@@ -366,8 +356,7 @@ impl Package {
                 )
             };
 
-            let header_uri = PackURI::new(*header_path)
-                .map_err(|e| Error::InvalidUri(format!("header URI: {e}")))?;
+            let header_uri = PackURI::new(*header_path).map_err(Error::InvalidUri)?;
 
             let header_part = BlobPart::new(
                 header_uri,

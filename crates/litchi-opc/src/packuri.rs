@@ -37,13 +37,16 @@ impl PackURI {
     /// * `Err` if the URI is not a canonical, fragment-free package path
     ///
     /// # Errors
-    /// Returns an error message if `uri` is not a canonical, fragment-free
+    /// Returns a [`PackUriError`] if `uri` is not a canonical, fragment-free
     /// package path (for example a missing leading slash, dot segments,
     /// unencoded spaces, or invalid percent-encoding).
-    pub fn new<S: Into<String>>(uri: S) -> Result<Self, String> {
+    pub fn new<S: Into<String>>(uri: S) -> Result<Self, PackUriError> {
         let candidate = uri.into();
         if !candidate.starts_with('/') {
-            return Err(format!("PackURI must begin with slash, got '{candidate}'"));
+            return Err(PackUriError::new(
+                PackUriErrorKind::MissingLeadingSlash,
+                candidate,
+            ));
         }
         if candidate == "/" {
             return Ok(PackURI { uri: candidate });
@@ -52,31 +55,30 @@ impl PackURI {
             return Ok(PackURI { uri: candidate });
         }
         if candidate.ends_with('/') {
-            return Err(format!(
-                "PackURI must not end with slash, got '{candidate}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::TrailingSlash,
+                candidate,
             ));
         }
         if candidate.contains("//") {
-            return Err(format!(
-                "PackURI must not contain empty segments, got '{candidate}'"
-            ));
+            return Err(PackUriError::new(PackUriErrorKind::EmptySegment, candidate));
         }
         if candidate.contains('\\') {
-            return Err(format!(
-                "PackURI must use forward slashes, got '{candidate}'"
-            ));
+            return Err(PackUriError::new(PackUriErrorKind::Backslash, candidate));
         }
         if candidate.contains(['?', '#']) {
-            return Err(format!(
-                "PackURI must not contain a query or fragment, got '{candidate}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::QueryOrFragment,
+                candidate,
             ));
         }
         if candidate
             .chars()
             .any(|character| character.is_control() || character == ' ')
         {
-            return Err(format!(
-                "PackURI spaces and control characters must be percent-encoded, got '{candidate}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::UnencodedSpaceOrControl,
+                candidate,
             ));
         }
         if candidate
@@ -84,20 +86,20 @@ impl PackURI {
             .skip(1)
             .any(|part| matches!(part, "." | ".."))
         {
-            return Err(format!(
-                "PackURI must not contain dot segments, got '{candidate}'"
-            ));
+            return Err(PackUriError::new(PackUriErrorKind::DotSegment, candidate));
         }
         Self::validate_percent_encoding(&candidate)?;
         for segment in candidate.split('/').skip(1) {
             if segment.ends_with('.') {
-                return Err(format!(
-                    "PackURI segments must not end with a dot, got '{candidate}'"
+                return Err(PackUriError::new(
+                    PackUriErrorKind::SegmentEndsWithDot,
+                    candidate,
                 ));
             }
             if !segment.as_bytes().iter().any(|byte| *byte != b'.') {
-                return Err(format!(
-                    "PackURI segments must contain a non-dot character, got '{candidate}'"
+                return Err(PackUriError::new(
+                    PackUriErrorKind::DotOnlySegment,
+                    candidate,
                 ));
             }
         }
@@ -114,21 +116,26 @@ impl PackURI {
     /// * `relative_ref` - The relative reference to resolve
     ///
     /// # Errors
-    /// Returns an error message if `relative_ref` is empty, absolute, uses
+    /// Returns a [`PackUriError`] if `relative_ref` is empty, absolute, uses
     /// backslashes, contains a query or fragment, escapes the package root,
     /// or does not otherwise resolve to a canonical package path.
-    pub fn from_rel_ref(base_uri: &str, relative_ref: &str) -> Result<Self, String> {
+    pub fn from_rel_ref(base_uri: &str, relative_ref: &str) -> Result<Self, PackUriError> {
         if relative_ref.is_empty() {
-            return Err("Relationship target must not be empty".to_string());
+            return Err(PackUriError::new(
+                PackUriErrorKind::EmptyTarget,
+                relative_ref,
+            ));
         }
         if relative_ref.contains('\\') {
-            return Err(format!(
-                "Relationship target must use forward slashes, got '{relative_ref}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::TargetBackslash,
+                relative_ref,
             ));
         }
         if relative_ref.contains(['?', '#']) {
-            return Err(format!(
-                "Internal relationship target must not contain a query or fragment, got '{relative_ref}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::TargetQueryOrFragment,
+                relative_ref,
             ));
         }
         if relative_ref
@@ -136,8 +143,9 @@ impl PackURI {
             .next()
             .is_some_and(|first| first.contains(':'))
         {
-            return Err(format!(
-                "Internal relationship target must not be an absolute URI, got '{relative_ref}'"
+            return Err(PackUriError::new(
+                PackUriErrorKind::TargetAbsoluteUri,
+                relative_ref,
             ));
         }
         // Join the paths using POSIX-style path manipulation
@@ -315,9 +323,9 @@ impl PackURI {
     /// For example, "/word/_rels/document.xml.rels" for "/word/document.xml".
     ///
     /// # Errors
-    /// Returns an error message if the constructed `.rels` URI is not a valid
+    /// Returns a [`PackUriError`] if the constructed `.rels` URI is not a valid
     /// `PackURI`.
-    pub fn rels_uri(&self) -> Result<PackURI, String> {
+    pub fn rels_uri(&self) -> Result<PackURI, PackUriError> {
         let filename = self.filename();
         let base_uri = self.base_uri();
 
@@ -366,7 +374,7 @@ impl PackURI {
     }
 
     /// Helper function to normalize a path (resolve ".." and ".")
-    fn normalize_path(path: &str) -> Result<String, String> {
+    fn normalize_path(path: &str) -> Result<String, PackUriError> {
         let mut parts = Vec::new();
 
         for part in path.split('/') {
@@ -383,9 +391,7 @@ impl PackURI {
                     if parts.len() > 1 {
                         parts.pop();
                     } else {
-                        return Err(format!(
-                            "Relationship target escapes the package root: '{path}'"
-                        ));
+                        return Err(PackUriError::new(PackUriErrorKind::TargetEscapesRoot, path));
                     }
                 },
                 _ => {
@@ -402,7 +408,7 @@ impl PackURI {
         Ok(parts.join("/"))
     }
 
-    fn validate_percent_encoding(uri: &str) -> Result<(), String> {
+    fn validate_percent_encoding(uri: &str) -> Result<(), PackUriError> {
         let bytes = uri.as_bytes();
         let mut index = 0usize;
         while index < bytes.len() {
@@ -412,37 +418,209 @@ impl PackURI {
             }
             if bytes[index] != b'%' {
                 if !is_pchar(bytes[index]) {
-                    return Err(format!(
-                        "PackURI contains a character outside RFC 3986 pchar, got '{uri}'"
-                    ));
+                    return Err(PackUriError::new(PackUriErrorKind::InvalidCharacter, uri));
                 }
                 index += 1;
                 continue;
             }
             let encoded = bytes.get(index + 1..index + 3).ok_or_else(|| {
-                format!("PackURI contains incomplete percent encoding, got '{uri}'")
+                PackUriError::new(PackUriErrorKind::IncompletePercentEncoding, uri)
             })?;
             if !encoded.iter().all(u8::is_ascii_hexdigit) {
-                return Err(format!(
-                    "PackURI contains invalid percent encoding, got '{uri}'"
+                return Err(PackUriError::new(
+                    PackUriErrorKind::InvalidPercentEncoding,
+                    uri,
                 ));
             }
             let decoded = (hex_value(encoded[0]) << 4) | hex_value(encoded[1]);
             if matches!(decoded, b'/' | b'\\') {
-                return Err(format!(
-                    "PackURI must not percent-encode path separators, got '{uri}'"
-                ));
+                return Err(PackUriError::new(PackUriErrorKind::EncodedSeparator, uri));
             }
             if is_unreserved(decoded) {
-                return Err(format!(
-                    "PackURI must not percent-encode unreserved characters, got '{uri}'"
-                ));
+                return Err(PackUriError::new(PackUriErrorKind::EncodedUnreserved, uri));
             }
             index += 3;
         }
         Ok(())
     }
 }
+
+/// Why a candidate part name or relationship target is not a valid [`PackURI`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PackUriErrorKind {
+    /// The part name does not begin with `/`.
+    MissingLeadingSlash,
+    /// The part name ends with `/`.
+    TrailingSlash,
+    /// The part name contains an empty segment (`//`).
+    EmptySegment,
+    /// The part name uses a backslash separator.
+    Backslash,
+    /// The part name contains a query or fragment.
+    QueryOrFragment,
+    /// The part name contains an unencoded space or control character.
+    UnencodedSpaceOrControl,
+    /// The part name contains a `.` or `..` segment.
+    DotSegment,
+    /// The part name contains a character outside RFC 3986 `pchar`.
+    InvalidCharacter,
+    /// A `%` escape is truncated.
+    IncompletePercentEncoding,
+    /// A `%` escape is not followed by two hexadecimal digits.
+    InvalidPercentEncoding,
+    /// A `%` escape encodes `/` or `\`.
+    EncodedSeparator,
+    /// A `%` escape encodes an unreserved character.
+    EncodedUnreserved,
+    /// A segment ends with `.`.
+    SegmentEndsWithDot,
+    /// A segment consists only of dots.
+    DotOnlySegment,
+    /// A relationship target is empty.
+    EmptyTarget,
+    /// A relationship target uses a backslash separator.
+    TargetBackslash,
+    /// An internal relationship target contains a query or fragment.
+    TargetQueryOrFragment,
+    /// An internal relationship target is an absolute URI.
+    TargetAbsoluteUri,
+    /// A relationship target climbs above the package root.
+    TargetEscapesRoot,
+    /// The package root `/` was used where a Part name is required.
+    PackageRoot,
+    /// A generated-name prefix does not begin with `/`.
+    GeneratedPrefixMissingSlash,
+    /// A generated-name indexed prefix ends with `%`.
+    GeneratedPrefixEndsWithPercent,
+    /// A generated-name index range overflows.
+    GeneratedIndexOverflow,
+    /// A generated or derived name length overflows.
+    NameLengthOverflow,
+    /// A part-name template has no `%d` placeholder.
+    TemplateMissingPlaceholder,
+    /// A candidate part name is not valid UTF-8.
+    InvalidUtf8,
+    /// No free part name exists within the bounded search.
+    NamesExhausted,
+}
+
+/// A rejected part name or relationship target.
+///
+/// The [`kind`](Self::kind) is the machine-readable cause; the
+/// [`value`](Self::value) is the offending text when one exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackUriError {
+    kind: PackUriErrorKind,
+    value: Box<str>,
+}
+
+impl PackUriError {
+    /// Construct an error of `kind` for the offending `value`.
+    #[must_use]
+    pub fn new(kind: PackUriErrorKind, value: impl Into<String>) -> Self {
+        Self {
+            kind,
+            value: value.into().into_boxed_str(),
+        }
+    }
+
+    /// Return the cause.
+    #[must_use]
+    pub const fn kind(&self) -> PackUriErrorKind {
+        self.kind
+    }
+
+    /// Return the offending text, empty when the cause has none.
+    #[must_use]
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+}
+
+impl std::fmt::Display for PackUriError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use PackUriErrorKind as K;
+        let value = &self.value;
+        match self.kind {
+            K::MissingLeadingSlash => write!(f, "PackURI must begin with slash, got '{value}'"),
+            K::TrailingSlash => write!(f, "PackURI must not end with slash, got '{value}'"),
+            K::EmptySegment => write!(f, "PackURI must not contain empty segments, got '{value}'"),
+            K::Backslash => write!(f, "PackURI must use forward slashes, got '{value}'"),
+            K::QueryOrFragment => write!(
+                f,
+                "PackURI must not contain a query or fragment, got '{value}'"
+            ),
+            K::UnencodedSpaceOrControl => write!(
+                f,
+                "PackURI spaces and control characters must be percent-encoded, got '{value}'"
+            ),
+            K::DotSegment => write!(f, "PackURI must not contain dot segments, got '{value}'"),
+            K::InvalidCharacter => write!(
+                f,
+                "PackURI contains a character outside RFC 3986 pchar, got '{value}'"
+            ),
+            K::IncompletePercentEncoding => write!(
+                f,
+                "PackURI contains incomplete percent encoding, got '{value}'"
+            ),
+            K::InvalidPercentEncoding => {
+                write!(
+                    f,
+                    "PackURI contains invalid percent encoding, got '{value}'"
+                )
+            },
+            K::EncodedSeparator => write!(
+                f,
+                "PackURI must not percent-encode path separators, got '{value}'"
+            ),
+            K::EncodedUnreserved => write!(
+                f,
+                "PackURI must not percent-encode unreserved characters, got '{value}'"
+            ),
+            K::SegmentEndsWithDot => {
+                write!(f, "PackURI segments must not end with a dot, got '{value}'")
+            },
+            K::DotOnlySegment => write!(
+                f,
+                "PackURI segments must contain a non-dot character, got '{value}'"
+            ),
+            K::EmptyTarget => f.write_str("Relationship target must not be empty"),
+            K::TargetBackslash => write!(
+                f,
+                "Relationship target must use forward slashes, got '{value}'"
+            ),
+            K::TargetQueryOrFragment => write!(
+                f,
+                "Internal relationship target must not contain a query or fragment, got '{value}'"
+            ),
+            K::TargetAbsoluteUri => write!(
+                f,
+                "Internal relationship target must not be an absolute URI, got '{value}'"
+            ),
+            K::TargetEscapesRoot => {
+                write!(f, "Relationship target escapes the package root: '{value}'")
+            },
+            K::PackageRoot => f.write_str("the package root is not a Part URI"),
+            K::GeneratedPrefixMissingSlash => write!(
+                f,
+                "generated OPC name prefix must begin with slash, got '{value}'"
+            ),
+            K::GeneratedPrefixEndsWithPercent => {
+                f.write_str("generated OPC indexed prefixes cannot end with '%'")
+            },
+            K::GeneratedIndexOverflow => {
+                f.write_str("generated OPC name index range overflows u64")
+            },
+            K::NameLengthOverflow => write!(f, "OPC part name length overflows: {value}"),
+            K::TemplateMissingPlaceholder => f.write_str("Template must contain %d placeholder"),
+            K::InvalidUtf8 => f.write_str("Invalid UTF-8 in partname"),
+            K::NamesExhausted => f.write_str("Too many parts, cannot find next partname"),
+        }
+    }
+}
+
+impl std::error::Error for PackUriError {}
 
 impl std::fmt::Display for PackURI {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

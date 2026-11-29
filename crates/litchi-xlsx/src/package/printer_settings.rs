@@ -182,7 +182,7 @@ pub(crate) fn store_printer_settings(
 ) -> Result<()> {
     validate_id(&value.reference.relationship_id)?;
     validate_settings_bytes(&value.resource.data)?;
-    let resource_uri = PackURI::new(&value.resource.part_name).map_err(invalid)?;
+    let resource_uri = PackURI::new(&value.resource.part_name).map_err(Error::Uri)?;
     validate_printer_settings_uri(&resource_uri)?;
     if load_printer_settings(package, worksheet_name)?.is_some() {
         return Err(invalid("worksheet already has Printer Settings"));

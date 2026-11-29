@@ -627,7 +627,7 @@ fn next_slide_part_name(package: &Package) -> Result<PackURI> {
             continue;
         }
         let candidate =
-            PackURI::new(format!("/ppt/slides/slide{index}.xml")).map_err(Error::Invalid)?;
+            PackURI::new(format!("/ppt/slides/slide{index}.xml")).map_err(Error::Uri)?;
         match package.owner.package.part(&candidate) {
             Ok(_) => continue,
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(candidate),
@@ -675,7 +675,7 @@ fn reserve_relationship_targets(
                 }
                 if !external && let Some(target) = target {
                     let target =
-                        PackURI::from_rel_ref(owner.base_uri(), &target).map_err(Error::Invalid)?;
+                        PackURI::from_rel_ref(owner.base_uri(), &target).map_err(Error::Uri)?;
                     reserve_slide_uri(target.as_str(), used)?;
                 }
             },

@@ -25,7 +25,10 @@ pub use model::{
     AdjustHandle, AdjustValue, ConnectionSite, CustomGeometry, Guide, Path, PathCommand,
     PathFillMode, Point, PolarAdjustHandle, Rectangle, XyAdjustHandle,
 };
-pub use validation::{validate_custom_geometry, validate_parsed_custom_geometry};
+pub use validation::{
+    GeometryError, GeometryLimit, GuideNameDefect, validate_custom_geometry,
+    validate_parsed_custom_geometry,
+};
 
 /// Caller-selected bounds for a raw custom-geometry subtree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

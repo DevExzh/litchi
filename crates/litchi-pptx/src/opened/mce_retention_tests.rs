@@ -72,7 +72,7 @@ fn marked_slides_package(count: usize, marked: &[usize]) -> Result<Package> {
 
 fn add_mce_marker(package: &mut Package, index: usize) -> Result<()> {
     let part_name =
-        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Invalid)?;
+        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Uri)?;
     let xml = std::str::from_utf8(package.opc.get_part(&part_name)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .to_owned();
@@ -448,7 +448,7 @@ fn changed_root_relationship_metadata_remains_a_typed_refusal_on_slide_cache_hit
 fn changed_notes_root_remains_a_typed_refusal_while_slides_are_cache_hits() -> Result<()> {
     let package = marked_slides_package(2, &[0, 1])?;
     let source = package.opened_presentation_with_limits(Limits::default())?;
-    let notes_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Invalid)?;
+    let notes_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Uri)?;
     let mut candidate = source.package.as_ref().clone();
     candidate
         .get_part_mut(&notes_name)?
@@ -506,7 +506,7 @@ fn a_cache_hit_adds_no_blob_or_blob_arc_observations_over_the_uncached_route() -
 
 fn counted_marked_slides_package() -> Result<(Package, Arc<AtomicUsize>)> {
     let package = marked_slides_package(1, &[0])?;
-    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Invalid)?;
+    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
     let observations = Arc::new(AtomicUsize::new(0));
     let mut opc = (*package.opc).clone();
     let counted =
@@ -517,7 +517,7 @@ fn counted_marked_slides_package() -> Result<(Package, Arc<AtomicUsize>)> {
 }
 
 fn rewrite_notes_on_opc(opc: &mut OpcPackage, text: &str) -> Result<()> {
-    let notes_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Invalid)?;
+    let notes_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Uri)?;
     let xml = std::str::from_utf8(opc.get_part(&notes_name)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .to_owned();
@@ -634,7 +634,7 @@ fn malformed_root_name_and_notes_inputs_keep_typed_refusal_precedence() -> Resul
 }
 
 fn remove_slide_relationship(package: &mut Package, index: usize) -> Result<()> {
-    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Invalid)?;
+    let presentation_name = PackURI::new("/ppt/presentation.xml").map_err(Error::Uri)?;
     let relationship_id = crate::parts::PresentationPart::from_package(&package.opc)?
         .slide_references()?
         .get(index)
@@ -671,7 +671,7 @@ fn rewrite_slide(
     rewrite: impl FnOnce(String) -> String,
 ) -> Result<()> {
     let part_name =
-        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Invalid)?;
+        PackURI::new(format!("/ppt/slides/slide{}.xml", index + 1)).map_err(Error::Uri)?;
     let xml = std::str::from_utf8(package.opc.get_part(&part_name)?.blob())
         .map_err(|error| Error::Xml(error.to_string()))?
         .to_owned();
@@ -682,7 +682,7 @@ fn rewrite_slide(
 }
 
 fn replace_notes_root(package: &mut Package) -> Result<()> {
-    let part_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Invalid)?;
+    let part_name = PackURI::new("/ppt/notesSlides/notesSlide1.xml").map_err(Error::Uri)?;
     Arc::make_mut(&mut package.opc)
         .get_part_mut(&part_name)?
         .set_blob(format!(r#"<p:wrong xmlns:p="{PRESENTATION_NAMESPACE}"/>"#).into_bytes());
@@ -825,7 +825,7 @@ impl Part for MismatchedBlobArcPart {
 fn foreign_blob_arc_and_clone_allocations_cannot_pin_or_answer_for_foreign_payloads() -> Result<()>
 {
     let package = marked_slides_package(1, &[0])?;
-    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Invalid)?;
+    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
     let foreign = Arc::new(b"foreign payload with a different identity".to_vec());
 
     let mut mismatched = (*package.opc).clone();
@@ -908,8 +908,8 @@ fn rebound_drops_unproven_foreign_owners() -> Result<()> {
 #[test]
 fn rebound_keeps_a_package_owned_allocation_but_new_equal_slide_bytes_miss() -> Result<()> {
     let mut package = marked_slides_package(1, &[0])?;
-    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Invalid)?;
-    let unrelated_name = PackURI::new("/retained-source.bin").map_err(Error::Invalid)?;
+    let slide_name = PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?;
+    let unrelated_name = PackURI::new("/retained-source.bin").map_err(Error::Uri)?;
     let raw = package.opc.get_part(&slide_name)?.blob_arc();
     Arc::make_mut(&mut package.opc).try_add_part(Box::new(BlobPart::new_shared(
         unrelated_name.clone(),

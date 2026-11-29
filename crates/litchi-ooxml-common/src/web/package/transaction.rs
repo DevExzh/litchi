@@ -993,7 +993,7 @@ impl LexicalChange {
             })?;
 
         if root.is_some() {
-            let owner = PackURI::new("/").map_err(|error| Error::Uri(error.to_string()))?;
+            let owner = PackURI::new("/").map_err(Error::Uri)?;
             let before = package.source_relationships(&owner, package.read_limits())?;
             let after = match root {
                 Some(root) if root.before != root.after => transition_relationships(

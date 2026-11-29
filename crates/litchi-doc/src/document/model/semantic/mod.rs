@@ -20,4 +20,5 @@ pub(in crate::document) mod stories;
 mod subdocuments;
 
 pub use body::BodyParagraphs;
+pub use layout::Paragraphs;
 pub use subdocuments::HeaderFooterSlot;

@@ -421,7 +421,7 @@ impl Edit<Package> {
             target: relationship.target_ref().to_owned(),
             external: false,
         };
-        let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Invalid)?;
+        let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
         let part = self
             .package
             .opc_package()

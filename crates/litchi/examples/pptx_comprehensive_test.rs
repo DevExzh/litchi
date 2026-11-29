@@ -5,7 +5,7 @@
 //! borrowed presentation/slide/shape/text inspection.
 
 use litchi_pptx::Package;
-use litchi_pptx::backgrounds::{GradientStop, PatternType, SlideBackground};
+use litchi_pptx::backgrounds::{BackgroundColor, GradientStop, PatternType, SlideBackground};
 use litchi_pptx::shape::Shape;
 use litchi_pptx::transition::{
     Axis, InOut, Kind, Ms, Shape as TransitionShape, Side, Speed, Transition,
@@ -16,6 +16,10 @@ const X: i64 = 914_400;
 const Y: i64 = 1_828_800;
 const WIDTH: i64 = 7_315_200;
 const HEIGHT: i64 = 914_400;
+
+fn background_color(value: &str) -> BackgroundColor {
+    BackgroundColor::parse(value).expect("example background color")
+}
 
 fn main() -> Result<(), Box<dyn StdError>> {
     println!("=== PPTX Comprehensive Feature Test ===\n");
@@ -37,36 +41,25 @@ fn main() -> Result<(), Box<dyn StdError>> {
 }
 
 fn test_typed_models() -> Result<(), Box<dyn StdError>> {
-    let backgrounds = [
-        SlideBackground::solid("1F4E78"),
+    let backgrounds = vec![
+        SlideBackground::solid(background_color("1F4E78")),
         SlideBackground::linear_gradient(
             90.0,
             vec![
-                GradientStop {
-                    position: 0.0,
-                    color: "4472C4".into(),
-                },
-                GradientStop {
-                    position: 0.5,
-                    color: "70AD47".into(),
-                },
-                GradientStop {
-                    position: 1.0,
-                    color: "FFC000".into(),
-                },
+                GradientStop::new(0.0, background_color("4472C4")).unwrap(),
+                GradientStop::new(0.5, background_color("70AD47")).unwrap(),
+                GradientStop::new(1.0, background_color("FFC000")).unwrap(),
             ],
-        ),
+        )?,
         SlideBackground::radial_gradient(vec![
-            GradientStop {
-                position: 0.0,
-                color: "FFFFFF".into(),
-            },
-            GradientStop {
-                position: 1.0,
-                color: "000000".into(),
-            },
+            GradientStop::new(0.0, background_color("FFFFFF")).unwrap(),
+            GradientStop::new(1.0, background_color("000000")).unwrap(),
         ]),
-        SlideBackground::pattern(PatternType::DiagonalCross, "FF0000".into(), "FFFF00".into()),
+        SlideBackground::pattern(
+            PatternType::DiagonalCross,
+            background_color("FF0000"),
+            background_color("FFFF00"),
+        ),
     ];
     for background in backgrounds {
         let xml = background.to_xml(None)?;
@@ -128,7 +121,7 @@ fn add_feature_slides(
 ) -> Result<(), Box<dyn StdError>> {
     let slide = presentation.add_slide()?;
     slide.set_title("PPTX Feature Test Suite");
-    slide.set_background(SlideBackground::solid("1F4E78"));
+    slide.set_background(SlideBackground::solid(background_color("1F4E78")));
     slide.set_transition(
         Transition::new(Kind::Fade { black: None })
             .with_speed(Speed::Medium)
@@ -142,20 +135,11 @@ fn add_feature_slides(
     slide.set_background(SlideBackground::linear_gradient(
         90.0,
         vec![
-            GradientStop {
-                position: 0.0,
-                color: "4472C4".into(),
-            },
-            GradientStop {
-                position: 0.5,
-                color: "70AD47".into(),
-            },
-            GradientStop {
-                position: 1.0,
-                color: "FFC000".into(),
-            },
+            GradientStop::new(0.0, background_color("4472C4")).unwrap(),
+            GradientStop::new(0.5, background_color("70AD47")).unwrap(),
+            GradientStop::new(1.0, background_color("FFC000")).unwrap(),
         ],
-    ));
+    )?);
     slide.set_transition(Transition::new(Kind::Push(Side::Left)).with_speed(Speed::Fast));
     slide.add_text_box(
         "Linear gradient: Blue -> Green -> Orange",
@@ -168,14 +152,8 @@ fn add_feature_slides(
     let slide = presentation.add_slide()?;
     slide.set_title("Radial Gradients");
     slide.set_background(SlideBackground::radial_gradient(vec![
-        GradientStop {
-            position: 0.0,
-            color: "FFFFFF".into(),
-        },
-        GradientStop {
-            position: 1.0,
-            color: "000000".into(),
-        },
+        GradientStop::new(0.0, background_color("FFFFFF")).unwrap(),
+        GradientStop::new(1.0, background_color("000000")).unwrap(),
     ]));
     slide.set_transition(Transition::new(Kind::Wipe(Side::Up)).with_speed(Speed::Medium));
     slide.add_text_box(
@@ -190,8 +168,8 @@ fn add_feature_slides(
     slide.set_title("Pattern Backgrounds");
     slide.set_background(SlideBackground::pattern(
         PatternType::DiagonalCross,
-        "FF0000".into(),
-        "FFFF00".into(),
+        background_color("FF0000"),
+        background_color("FFFF00"),
     ));
     slide.set_transition(
         Transition::new(Kind::Shape(TransitionShape::Circle)).with_speed(Speed::Slow),
@@ -200,7 +178,7 @@ fn add_feature_slides(
 
     let slide = presentation.add_slide()?;
     slide.set_title("Shape Examples");
-    slide.set_background(SlideBackground::solid("F5F5F5"));
+    slide.set_background(SlideBackground::solid(background_color("F5F5F5")));
     slide.add_rectangle(X, Y, 2_286_000, 1_371_600, Some("FF0000".into()));
     slide.add_text_box("Rectangle", X, Y, 2_286_000, 1_371_600);
     slide.add_ellipse(3_657_600, Y, 2_286_000, 1_371_600, Some("0000FF".into()));
@@ -210,7 +188,7 @@ fn add_feature_slides(
 
     let slide = presentation.add_slide()?;
     slide.set_title("Transition Types");
-    slide.set_background(SlideBackground::solid("E7E6E6"));
+    slide.set_background(SlideBackground::solid(background_color("E7E6E6")));
     for (label, x, y) in [
         ("Fade", X, Y),
         ("Push", 3_657_600, Y),
@@ -228,7 +206,7 @@ fn add_feature_slides(
 
     let slide = presentation.add_slide()?;
     slide.set_title("Hyperlink Examples");
-    slide.set_background(SlideBackground::solid("FFFFFF"));
+    slide.set_background(SlideBackground::solid(background_color("FFFFFF")));
     slide.add_text_box("URL: https://example.com", X, Y, WIDTH, 685_800);
     slide.add_text_box("Email: contact@example.com", X, 2_743_200, WIDTH, 685_800);
     slide.add_text_box("Internal: Link to Slide 1", X, 3_657_600, WIDTH, 685_800);
@@ -236,7 +214,7 @@ fn add_feature_slides(
 
     let slide = presentation.add_slide()?;
     slide.set_title("Advanced Transitions");
-    slide.set_background(SlideBackground::solid("FFE699"));
+    slide.set_background(SlideBackground::solid(background_color("FFE699")));
     slide.add_text_box(
         "This slide uses the wheel transition",
         X,
@@ -250,13 +228,13 @@ fn add_feature_slides(
 
     let slide = presentation.add_slide()?;
     slide.set_title("More Transitions");
-    slide.set_background(SlideBackground::solid("C6E0B4"));
+    slide.set_background(SlideBackground::solid(background_color("C6E0B4")));
     slide.add_text_box("Dissolve effect", X, 2_743_200, WIDTH, HEIGHT);
     slide.set_transition(Transition::new(Kind::Dissolve));
 
     let slide = presentation.add_slide()?;
     slide.set_title("Feature Summary");
-    slide.set_background(SlideBackground::solid("1F4E78"));
+    slide.set_background(SlideBackground::solid(background_color("1F4E78")));
     for (index, text) in [
         "Slide creation and manipulation",
         "Transitions and typed timing",

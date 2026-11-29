@@ -14,6 +14,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use litchi_drawingml::color::Rgb;
 use litchi_drawingml::theme::{Color, Face, FontSet, Palette, Slot, Theme};
 
 use super::spec::{THEME_WRITE_TABLE, ThemeKey};
@@ -92,13 +93,8 @@ fn face_text(face: &Face, script: Writing) -> &str {
     }
 }
 
-/// The RGB of a hex color, `RRGGBB`.
-fn hex_rgb(value: &str) -> Option<crate::value::Color> {
-    if value.len() != 6 || !value.is_ascii() {
-        return None;
-    }
-    let byte = |at: usize| u8::from_str_radix(&value[at..at + 2], 16).ok();
-    Some(crate::value::Color::rgb(byte(0)?, byte(2)?, byte(4)?))
+fn typed_rgb(value: &Rgb) -> crate::value::Color {
+    crate::value::Color::rgb(value.red(), value.green(), value.blue())
 }
 
 /// The value of the theme property at `index` (OfficeCLI's readback: a
@@ -108,8 +104,9 @@ pub(super) fn value(theme: &Theme, index: usize) -> Option<Value<'_>> {
     let key = ThemeKey::at(index)?;
     if let Some(slot) = slot(key) {
         return match theme.colors.color(slot)? {
-            Color::Rgb(hex) => hex_rgb(hex).map(Value::Color),
-            Color::System { last, .. } => last.as_deref().and_then(hex_rgb).map(Value::Color),
+            Color::Rgb(rgb) => Some(Value::Color(typed_rgb(rgb))),
+            Color::System { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
+            Color::UnknownSystem { last, .. } => last.as_ref().map(typed_rgb).map(Value::Color),
         };
     }
     if let Some((major, script)) = typeface(key) {

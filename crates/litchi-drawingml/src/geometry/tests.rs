@@ -136,8 +136,9 @@ fn validation_accepts_a_complete_geometry() {
 fn validation_rejects_an_empty_path_list() {
     let geometry = CustomGeometry::new();
     let error = validate_custom_geometry(&geometry).unwrap_err();
-    assert!(
-        error.contains("at least one path"),
+    assert_eq!(
+        error,
+        GeometryError::MissingPath,
         "unexpected error: {error}"
     );
 }

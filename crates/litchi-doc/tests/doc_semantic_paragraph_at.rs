@@ -62,3 +62,20 @@ fn paragraph_at_matches_materialized_paragraphs_and_preserves_runs() {
             .is_none()
     );
 }
+
+#[test]
+fn paragraphs_iter_decodes_forward_without_ordinal_restarts() {
+    let mut writer = Builder::new();
+    for text in ["first", "second", "third"] {
+        writer.add_paragraph(text).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    let mut package = Reader::from_reader(Cursor::new(output.into_inner())).unwrap();
+    let document = package.document().unwrap();
+    let text = document
+        .paragraphs_iter()
+        .map(|paragraph| paragraph.unwrap().text().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(text, ["first", "second", "third"]);
+}

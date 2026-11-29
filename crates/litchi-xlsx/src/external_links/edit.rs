@@ -333,7 +333,7 @@ fn next_part_uri_after(
     loop {
         let uri =
             litchi_opc::PackURI::new(format!("/xl/externalLinks/externalLink{candidate}.xml"))
-                .map_err(invalid)?;
+                .map_err(crate::Error::Uri)?;
         match package.get_part(&uri) {
             Ok(_) => {},
             Err(litchi_opc::OpcError::PartNotFound(_)) => return Ok(uri),

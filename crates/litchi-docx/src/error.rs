@@ -168,11 +168,11 @@ pub enum Error {
 
     /// An OPC part URI is invalid.
     #[error("invalid DOCX part URI: {0}")]
-    Uri(String),
+    Uri(#[from] litchi_opc::PackUriError),
 
     /// An invalid URI was supplied to a package operation.
     #[error("invalid DOCX URI: {0}")]
-    InvalidUri(String),
+    InvalidUri(litchi_opc::PackUriError),
 
     /// Markup-compatibility preprocessing failed.
     #[error("DOCX markup compatibility error: {0}")]

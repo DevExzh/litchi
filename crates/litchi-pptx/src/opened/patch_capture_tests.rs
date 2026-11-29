@@ -73,7 +73,7 @@ fn package(
 }
 
 fn name(index: usize) -> Result<PackURI> {
-    PackURI::new(format!("/part{index}.bin")).map_err(Error::Invalid)
+    PackURI::new(format!("/part{index}.bin")).map_err(Error::Uri)
 }
 
 fn limits(parts: usize, bytes: usize) -> Result<Limits> {

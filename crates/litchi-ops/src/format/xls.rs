@@ -11,12 +11,44 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_cfb::OleFile;
 use litchi_core::sheet::WorkbookTrait;
-use litchi_core::{FileFormat, Metadata};
+use litchi_core::{FileFormat, Metadata, TextOutputError, TextOutputOptions, TextOutputReport};
 use litchi_xls::{Package, SourceBackedWorkbook};
 
 use super::LegacyOpen;
 use super::signature::{self, Opened, Signature};
-use crate::{OpenOptions, Result};
+use crate::{Error, OpenOptions, Result};
+
+fn map_text_output_error<E: Into<Error>>(error: TextOutputError<E>) -> TextOutputError<Error> {
+    let progress = error.progress();
+    match error {
+        TextOutputError::Document { source, progress } => TextOutputError::Document {
+            source: source.into(),
+            progress,
+        },
+        TextOutputError::Limit { limit, progress } => TextOutputError::Limit { limit, progress },
+        TextOutputError::Sink { source, progress } => TextOutputError::Sink { source, progress },
+        TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        } => TextOutputError::NonDeterministicFragments {
+            preflight_fragments,
+            emitted_fragments,
+            preflight_bytes,
+            emitted_bytes,
+            progress,
+        },
+        _ => TextOutputError::Document {
+            source: Error::new(
+                crate::Code::CorruptFile,
+                "the text sink reported an unknown error",
+            ),
+            progress,
+        },
+    }
+}
 
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
@@ -489,6 +521,23 @@ impl Xls {
         Ok(self.owner().workbook().text()?)
     }
 
+    /// Stream XLS text through the native source-backed sink when available.
+    pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
+        &self,
+        output: &mut W,
+        options: TextOutputOptions<'_>,
+    ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
+        let workbook = self.owner().workbook();
+        if let Some(source) = workbook.source_backed_ref() {
+            return source
+                .write_text_to(output, options)
+                .map_err(map_text_output_error);
+        }
+        workbook
+            .write_text_to(output, options)
+            .map_err(map_text_output_error)
+    }
+
     /// Read package metadata under the native source consistency fence.
     ///
     /// # Errors
@@ -537,7 +586,7 @@ use crate::view::sheet::{Worksheet as Sheet, WorksheetsInner};
 /// once. When that read fails, the fallible methods return its error and the
 /// infallible ones report an empty workbook.
 impl WorkbookTrait for Xls {
-    type Error = crate::Error;
+    type Error = Error;
     type Worksheet<'a> = Sheet<'a>;
     type Worksheets<'a> = crate::view::sheet::Worksheets<'a>;
 
@@ -603,7 +652,7 @@ impl std::fmt::Debug for Xls {
 /// reader's, or one error, the failed materialization.
 pub(crate) enum Worksheets<'a> {
     Read(litchi_xls::workbook::Worksheets<'a>),
-    Failed(Option<crate::Error>),
+    Failed(Option<Error>),
 }
 
 impl<'a> Iterator for Worksheets<'a> {

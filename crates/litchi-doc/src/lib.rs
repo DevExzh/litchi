@@ -157,8 +157,8 @@ pub use builder::Builder;
 pub use comment::{Comment, DateTime, ExtendedMetadata};
 pub use cp_range::CpRange;
 pub use document::{
-    BodyParagraphs, Document, HeaderFooterSlot, StoryBlock, StoryBlockKind, StoryBlocks,
-    StoryIndexDiagnostics,
+    BodyParagraphs, Document, HeaderFooterSlot, Paragraphs, StoryBlock, StoryBlockKind,
+    StoryBlocks, StoryIndexDiagnostics,
 };
 pub use embedded_object::WriteOptions;
 pub use encryption::EncryptionProfile;

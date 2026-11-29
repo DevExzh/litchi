@@ -361,7 +361,7 @@ impl Edit<Package> {
         let (uri, existing) = match owner {
             Owner::Main => (main.partname().clone(), Some(main.rels())),
             Owner::Story { part, .. } => {
-                let uri = PackURI::new(part.clone()).map_err(crate::Error::Invalid)?;
+                let uri = PackURI::new(part.clone()).map_err(crate::Error::Uri)?;
                 let rels = package.get_part(&uri).ok().map(|found| found.rels());
                 (uri, rels)
             },
@@ -461,7 +461,7 @@ impl Edit<Package> {
             }
             index += 1;
         };
-        PackURI::new(name.clone()).map_err(crate::Error::Invalid)?;
+        PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
         let ids: BTreeSet<String> = self
             .owner_relationships(owner)?
             .into_iter()
@@ -547,7 +547,7 @@ impl Edit<Package> {
         if released.is_empty() {
             return Ok(());
         }
-        let uri = PackURI::new(part.clone()).map_err(crate::Error::Invalid)?;
+        let uri = PackURI::new(part.clone()).map_err(crate::Error::Uri)?;
         let package_relationships: Vec<&litchi_opc::rel::Relationship> =
             match self.package.opc_package().get_part(&uri) {
                 Ok(source) => source.rels().iter().collect(),

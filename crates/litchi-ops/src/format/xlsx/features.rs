@@ -31,7 +31,10 @@ use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
 use xlsx::conditional_formatting::edit::{DifferentialStyle, Underline};
 use xlsx::conditional_formatting::{Formatting, Payload, ValueKind};
-use xlsx::drawing::edit::{Align, Element, ElementKind, Fill, Line, Placement, VerticalAlign};
+use xlsx::drawing::edit::{
+    Align, Element, ElementKind, Fill, Line, Placement, Underline as DrawingUnderline,
+    VerticalAlign,
+};
 
 use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
@@ -1087,10 +1090,10 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
         ShapeKey::Size => element.font.size.map(points),
         ShapeKey::Bold => element.font.bold.map(Value::Bool),
         ShapeKey::Italic => element.font.italic.map(Value::Bool),
-        ShapeKey::Underline => element.font.underline.as_deref().map(|value| {
+        ShapeKey::Underline => element.font.underline.map(|value| {
             Value::Token(match value {
-                "dbl" => "double",
-                "sng" => "single",
+                DrawingUnderline::None => "none",
+                DrawingUnderline::Double => "double",
                 _ => "single",
             })
         }),
