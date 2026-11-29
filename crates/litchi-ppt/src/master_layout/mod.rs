@@ -1,9 +1,9 @@
 //! Contextual master-layout inventory and package-level record-tree editing.
 //!
 //! This owner deliberately stops at the PowerPoint record-tree boundary.
-//! [`inventory`] locates main, title,
+//! [`crate::master_layout::inventory`] locates main, title,
 //! notes, and handout masters in a parsed record tree and
-//! [`Snapshot`] reads one of those records.
+//! [`crate::master_layout::Snapshot`] reads one of those records.
 //! An [`Edit`] (from [`crate::Package::edit_master_layout`]) stages add / append /
 //! remove / replace operations on one master record of a package; its
 //! commit validates and re-encodes the candidate before publishing a new

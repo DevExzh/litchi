@@ -1,6 +1,6 @@
 //! A from-scratch BIFF8 workbook writer over a typed workbook description.
 //!
-//! [`write`] serializes a [`Book`] record by record ([MS-XLS] 2.1.7): the
+//! [`crate::writer::book::write`] serializes a [`crate::writer::book::Book`] record by record ([MS-XLS] 2.1.7): the
 //! globals substream (fonts, number formats, cell and style formats, named
 //! styles, palette, sheets, supporting links, defined names, shared strings)
 //! and one worksheet substream per sheet with rows, cells, formulas with
@@ -16,7 +16,7 @@
 //! BIFF8 are called through hidden `_xlfn.` NAME records.
 //!
 //! Content beyond the BIFF8 limits is shortened or left out, and each such
-//! decision is returned as a [`Finding`], so the written file always stays
+//! decision is returned as a [`crate::writer::book::Finding`], so the written file always stays
 //! valid.
 
 mod model;
@@ -258,7 +258,7 @@ pub struct Written {
 ///
 /// Returns an error when the compound file cannot be assembled or the
 /// written workbook cannot be reopened; content beyond the BIFF8 limits is
-/// reported as [`Finding`]s instead.
+/// reported as [`crate::writer::book::Finding`]s instead.
 pub fn write(book: &Book) -> Result<Written, WriteError> {
     let mut writer = Writer::new(book);
     let features = writer.features();

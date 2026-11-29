@@ -2,7 +2,7 @@
 //! keeps them: the template token stream and the range of cells that use it.
 //!
 //! A Formula record of a shared-formula cell holds only a `PtgExp` pointing
-//! at the first cell of its group. [`SharedFormula::tokens`] is the template
+//! at the first cell of its group. [`crate::shared_formula::SharedFormula::tokens`] is the template
 //! those cells share; its relative references (`PtgRefN`, `PtgAreaN`) resolve
 //! against each using cell, for example through
 //! [`crate::formula_expr::decode`] with that cell as the origin.
