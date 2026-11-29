@@ -1,6 +1,6 @@
 //! Byte- and file-level entry points.
 
-use std::io::Write as _;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 use litchi_core::atomic::{self, Overwrite};
@@ -109,7 +109,11 @@ fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
 pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Converted<Vec<u8>>> {
     let input_len = u64::try_from(input.len()).unwrap_or(u64::MAX);
     charge(LimitKind::InputBytes, input_len, options)?;
-    let source = crate::detect::detect(input).ok_or(Error::UnknownSource)?;
+    let source = match crate::detect::detect_kind(input) {
+        Some(crate::detect::Detection::Format(format)) => format,
+        Some(crate::detect::Detection::Encrypted) => return Err(Error::PasswordRequired),
+        None => return Err(Error::UnknownSource),
+    };
     let converted = dispatch(check_pair(source, target)?, source, target, input, options)?;
     let output_len = u64::try_from(converted.output.len()).unwrap_or(u64::MAX);
     charge(LimitKind::OutputBytes, output_len, options)?;
@@ -164,7 +168,7 @@ pub fn convert_file(
         },
         other => Error::Io {
             path: target.to_path_buf(),
-            source: std::io::Error::other(other.to_string()),
+            source: io::Error::other(other.to_string()),
         },
     })?;
     Ok(converted.map(|_| ()))
@@ -204,6 +208,77 @@ fn charge(limit: LimitKind, observed: u64, options: &Options) -> Result<()> {
         budget.consume(resource, observed)?;
     }
     Ok(())
+}
+
+/// A sequential sink that refuses to retain bytes beyond the conversion's
+/// serialized-output ceiling.  Leaf writers may still allocate their typed
+/// document model before publication.  This sink bounds the final artifact
+/// buffer and is deliberately separate from those model allocations.
+pub(crate) struct LimitedOutput {
+    bytes: Vec<u8>,
+    maximum: u64,
+    observed: u64,
+}
+
+impl LimitedOutput {
+    pub(crate) fn new(maximum: u64) -> Self {
+        Self {
+            bytes: Vec::new(),
+            maximum,
+            observed: 0,
+        }
+    }
+
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    pub(crate) fn observed(&self) -> u64 {
+        self.observed
+    }
+}
+
+impl io::Write for LimitedOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let next = self
+            .observed
+            .checked_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+            .unwrap_or(u64::MAX);
+        self.observed = next;
+        if next > self.maximum {
+            return Err(io::Error::other(
+                "conversion serialized-output limit exceeded",
+            ));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn write_limited<E>(
+    options: &Options,
+    write: impl FnOnce(&mut LimitedOutput) -> std::result::Result<(), E>,
+    map_error: impl FnOnce(E) -> Error,
+) -> Result<Vec<u8>> {
+    let mut output = LimitedOutput::new(options.limits.max_output_bytes);
+    match write(&mut output) {
+        Ok(()) => {
+            charge(LimitKind::OutputBytes, output.observed(), options)?;
+            Ok(output.into_bytes())
+        },
+        Err(_error) if output.observed() > options.limits.max_output_bytes => {
+            Err(Error::LimitExceeded {
+                limit: LimitKind::OutputBytes,
+                observed: output.observed(),
+                maximum: options.limits.max_output_bytes,
+            })
+        },
+        Err(error) => Err(map_error(error)),
+    }
 }
 
 #[allow(
@@ -273,6 +348,14 @@ mod tests {
     }
 
     #[test]
+    fn encrypted_ooxml_wrapper_reports_password_required() {
+        let input =
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsb");
+        let error = convert(input, FileFormat::Xlsx, &Options::new()).unwrap_err();
+        assert!(matches!(error, Error::PasswordRequired));
+    }
+
+    #[test]
     fn input_ceiling_is_enforced_before_detection() {
         let options = Options::new().limits(crate::Limits::new().max_input_bytes(4));
         let error = convert(b"12345", FileFormat::Docx, &options).unwrap_err();
@@ -282,6 +365,67 @@ mod tests {
                 limit: LimitKind::InputBytes,
                 observed: 5,
                 maximum: 4
+            }
+        ));
+    }
+
+    #[test]
+    fn serialized_output_ceiling_stops_the_sink_before_retention() {
+        use std::io::Write;
+
+        let options = Options::new().limits(crate::Limits::new().max_output_bytes(4));
+        let error = write_limited(
+            &options,
+            |sink| sink.write_all(b"12345"),
+            |error| Error::write(FileFormat::Docx, litchi_core::Error::from(error)),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LimitExceeded {
+                limit: LimitKind::OutputBytes,
+                observed: 5,
+                maximum: 4,
+            }
+        ));
+
+        let bytes = write_limited(
+            &Options::new().limits(crate::Limits::new().max_output_bytes(5)),
+            |sink| sink.write_all(b"12345"),
+            |error| Error::write(FileFormat::Docx, litchi_core::Error::from(error)),
+        )
+        .unwrap();
+        assert_eq!(bytes, b"12345");
+    }
+
+    #[cfg(feature = "word")]
+    #[test]
+    fn word_conversion_applies_the_serialized_output_ceiling() {
+        let source = litchi_doc::Package::new().unwrap().to_bytes().unwrap();
+        let options = Options::new().limits(crate::Limits::new().max_output_bytes(0));
+        let error = convert(&source, FileFormat::Docx, &options).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LimitExceeded {
+                limit: LimitKind::OutputBytes,
+                maximum: 0,
+                ..
+            }
+        ));
+    }
+
+    #[cfg(feature = "sheet")]
+    #[test]
+    fn sheet_conversion_applies_the_serialized_output_ceiling() {
+        let source = litchi_xlsx::Package::new().unwrap().to_bytes().unwrap();
+        let options = Options::new().limits(crate::Limits::new().max_output_bytes(0));
+        let error = convert(&source, FileFormat::Xls, &options).unwrap_err();
+        assert!(matches!(
+            error,
+            Error::LimitExceeded {
+                limit: LimitKind::OutputBytes,
+                maximum: 0,
+                ..
             }
         ));
     }

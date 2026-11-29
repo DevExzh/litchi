@@ -6,6 +6,7 @@
 
 use litchi_core::FileFormat;
 
+use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::Converted;
@@ -50,18 +51,22 @@ pub(crate) fn convert_bytes(
             let package = litchi_ppt::Package::from_bytes(input)
                 .map_err(|error| Error::read(source, error))?;
             ppt_to_pptx(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         (FileFormat::Pptx, FileFormat::Ppt) => {
             let package = litchi_pptx::Package::from_bytes(input)
                 .map_err(|error| Error::read(source, error))?;
             pptx_to_ppt(&package, options)?.try_map(|output| {
-                output
-                    .to_bytes()
-                    .map_err(|error| Error::write(target, error))
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
             })
         },
         _ => Err(Error::Unsupported {

@@ -1,6 +1,8 @@
 //! Assembling OPC packages from authored parts, and XML text helpers shared
 //! by the XLSX and XLSB writers.
 
+use std::io::Write;
+
 use litchi_opc::Part as _;
 
 /// One relationship of a part or of the package.
@@ -55,11 +57,12 @@ pub(super) const CT_APP: &str =
 /// same relationship, content-type, ZIP and XML validation path as every
 /// other OOXML writer. The result is reopened by the target leaf crate, which
 /// validates the format-specific graph.
-pub(super) fn build(
+pub(super) fn build_to(
+    mut output: impl Write,
     parts: Vec<PartSpec>,
     package_rels: &[Rel],
     audit_limits: xml_minifier::audit::Limits,
-) -> std::io::Result<Vec<u8>> {
+) -> std::io::Result<()> {
     let mut package = litchi_opc::OpcPackage::new();
     for part in &parts {
         let partname = litchi_opc::PackURI::new(&part.name).map_err(std::io::Error::other)?;
@@ -98,7 +101,7 @@ pub(super) fn build(
             )
             .map_err(std::io::Error::other)?;
     }
-    litchi_opc::PackageWriter::to_bytes_with_xml_limits(&package, audit_limits)
+    litchi_opc::PackageWriter::write_to_with_xml_limits(&mut output, &package, audit_limits)
         .map_err(std::io::Error::other)
 }
 
