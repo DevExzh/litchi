@@ -859,14 +859,14 @@ impl Package {
     }
 
     /// Atomically replace a destination with the exact package bytes.
-    pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         self.save_with_durability(path, Durability::Full)
     }
 
     /// Atomically replace a destination with explicit durability.
-    pub fn save_with_durability<P: AsRef<Path>>(
+    pub fn save_with_durability(
         &self,
-        path: P,
+        path: impl AsRef<Path>,
         durability: Durability,
     ) -> Result<()> {
         ensure_publication_allowed(&self.inner)?;
