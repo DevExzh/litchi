@@ -71,6 +71,9 @@ pub enum LeafError {
     #[cfg(feature = "slide")]
     #[error(transparent)]
     Pptx(#[from] litchi_pptx::Error),
+    /// An error assembling a compound file.
+    #[error(transparent)]
+    Cfb(#[from] litchi_cfb::OleError),
     /// A shared Litchi error (image codec, I/O or parsing helpers).
     #[error(transparent)]
     Core(#[from] litchi_core::Error),

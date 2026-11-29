@@ -42,6 +42,9 @@ pub struct Limits {
     /// How many findings the report records. Further findings are only
     /// counted ([`Report::omitted_findings`](crate::Report::omitted_findings)).
     pub max_findings: usize,
+    /// The aggregate XML attribute budget used while validating generated
+    /// OOXML parts.
+    pub max_xml_attributes: usize,
 }
 
 impl Limits {
@@ -51,6 +54,8 @@ impl Limits {
     pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
     /// Default ceiling on recorded findings.
     pub const DEFAULT_MAX_FINDINGS: usize = 10_000;
+    /// Default aggregate XML attribute budget used by the OPC auditor.
+    pub const DEFAULT_MAX_XML_ATTRIBUTES: usize = 250_000;
 
     /// The default ceilings.
     #[must_use]
@@ -59,6 +64,7 @@ impl Limits {
             max_input_bytes: Self::DEFAULT_MAX_INPUT_BYTES,
             max_output_bytes: Self::DEFAULT_MAX_OUTPUT_BYTES,
             max_findings: Self::DEFAULT_MAX_FINDINGS,
+            max_xml_attributes: Self::DEFAULT_MAX_XML_ATTRIBUTES,
         }
     }
 
@@ -80,6 +86,13 @@ impl Limits {
     #[must_use]
     pub const fn max_findings(mut self, findings: usize) -> Self {
         self.max_findings = findings;
+        self
+    }
+
+    /// Sets [`Self::max_xml_attributes`].
+    #[must_use]
+    pub const fn max_xml_attributes(mut self, attributes: usize) -> Self {
+        self.max_xml_attributes = attributes;
         self
     }
 }

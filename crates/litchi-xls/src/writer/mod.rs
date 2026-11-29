@@ -15,6 +15,9 @@ pub mod formatting;
 /// Formula tokenization
 pub mod formula;
 
+/// From-scratch workbook writing over a typed workbook description.
+pub mod book;
+
 /// Checked BIFF8 worksheet locations and frozen-pane counts.
 pub mod location;
 

@@ -19,7 +19,12 @@ word = [
     "litchi-docx/vba-inspection",
 ]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
-sheet = ["dep:litchi-xls", "dep:litchi-xlsx", "dep:litchi-xlsb"]
+sheet = [
+    "dep:litchi-sheet",
+    "dep:litchi-xls",
+    "dep:litchi-xlsb",
+    "dep:litchi-xlsx",
+]
 # PPT <-> PPTX.
 slide = ["dep:litchi-ppt", "dep:litchi-pptx"]
 
@@ -31,18 +36,22 @@ litchi-doc      = { workspace = true, optional = true }
 litchi-docx     = { workspace = true, optional = true }
 litchi-equation = { workspace = true }
 litchi-imgconv  = { workspace = true }
-litchi-opc      = { workspace = true }
 litchi-ole-common = { workspace = true }
+litchi-opc      = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
+litchi-sheet    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
 litchi-ooxml-common = { workspace = true }
 thiserror       = { workspace = true }
+xml-minifier    = { workspace = true }
 
 [dev-dependencies]
+litchi-eval = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

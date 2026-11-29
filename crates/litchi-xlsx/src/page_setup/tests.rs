@@ -11,6 +11,25 @@ fn parse(body: &str) -> Result<Option<Setup>> {
     parse_worksheet_page_setup(format!("{START}{body}</worksheet>").as_bytes())
 }
 
+#[test]
+fn tolerant_parse_drops_optional_zero_values_but_strict_parse_rejects_them() {
+    let xml = format!(
+        "{START}<pageSetup paperSize=\"0\" copies=\"0\" firstPageNumber=\"0\"/></worksheet>"
+    );
+    assert!(parse_worksheet_page_setup(xml.as_bytes()).is_err());
+    let (setup, defects) =
+        parse_worksheet_page_setup_tolerant(xml.as_bytes()).expect("tolerant page setup");
+    assert_eq!(setup, Some(Setup::default()));
+    assert_eq!(
+        defects,
+        vec![
+            OptionalPageSetupDefect::PaperSizeZero,
+            OptionalPageSetupDefect::CopiesZero,
+            OptionalPageSetupDefect::FirstPageNumberZero,
+        ]
+    );
+}
+
 fn parse_fixture(path: &str) -> Result<Setup> {
     let package = OpcPackage::open(path, litchi_opc::SourceLimits::default()).unwrap();
     let uri = PackURI::new("/xl/worksheets/sheet1.xml").unwrap();

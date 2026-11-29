@@ -34,6 +34,8 @@ pub struct Worksheet {
     source_bound: bool,
     cells: BTreeMap<(u32, u32), Cell>,
     array_formulas: Vec<Arc<ArrayFormula>>,
+    /// Shared-formula templates (`ShrFmla`), ordered by anchor cell.
+    shared_formulas: Vec<crate::shared_formula::SharedFormula>,
     max_row: u32,
     max_col: u32,
     dimensions_declared: bool,
@@ -101,6 +103,7 @@ impl Worksheet {
             source_bound: false,
             cells: BTreeMap::new(),
             array_formulas: Vec::new(),
+            shared_formulas: Vec::new(),
             max_row: 0,
             max_col: 0,
             dimensions_declared: false,
@@ -151,6 +154,7 @@ impl Worksheet {
             source_bound: false,
             cells: BTreeMap::new(),
             array_formulas: Vec::new(),
+            shared_formulas: Vec::new(),
             max_row: 0,
             max_col: 0,
             dimensions_declared: false,
@@ -352,6 +356,38 @@ impl Worksheet {
 
     pub(crate) fn set_array_formulas(&mut self, owners: Vec<Arc<ArrayFormula>>) {
         self.array_formulas = owners;
+    }
+
+    /// Shared-formula templates, ordered by anchor cell.
+    #[must_use]
+    pub fn shared_formulas(&self) -> &[crate::shared_formula::SharedFormula] {
+        &self.shared_formulas
+    }
+
+    /// The shared formula a cell's `PtgExp` names: the template anchored at
+    /// `anchor`, or else the one whose range covers the zero-based cell.
+    #[must_use]
+    pub fn shared_formula(
+        &self,
+        row: u32,
+        column: u32,
+        anchor: (u16, u16),
+    ) -> Option<&crate::shared_formula::SharedFormula> {
+        self.shared_formulas
+            .iter()
+            .find(|shared| shared.anchor() == anchor)
+            .or_else(|| {
+                self.shared_formulas
+                    .iter()
+                    .find(|shared| shared.contains(row, column))
+            })
+    }
+
+    pub(crate) fn set_shared_formulas(
+        &mut self,
+        shared: Vec<crate::shared_formula::SharedFormula>,
+    ) {
+        self.shared_formulas = shared;
     }
 
     // -- Merged cells --

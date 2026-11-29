@@ -75,7 +75,7 @@ fn part(sheet: &Worksheet) -> Result<&dyn Part> {
         .map_err(Into::into)
 }
 
-fn xml(sheet: &Worksheet) -> Result<&[u8]> {
+pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
     Ok(part(sheet)?.blob())
 }
 
