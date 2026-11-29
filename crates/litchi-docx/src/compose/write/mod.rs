@@ -40,7 +40,7 @@ pub fn write(model: &Document) -> Result<Written> {
 
 /// Builds a DOCX package with an explicit XML attribute ceiling per part.
 ///
-/// The default [`write`] entry point keeps the standard package-reader
+/// The default [`write()`] entry point keeps the standard package-reader
 /// ceiling. Conversion callers that have a larger, explicitly authorized
 /// XML budget can use this entry point without weakening the default.
 pub fn write_with_limits(model: &Document, max_part_attributes: usize) -> Result<Written> {

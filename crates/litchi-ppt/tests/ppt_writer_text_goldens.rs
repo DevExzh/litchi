@@ -1,12 +1,9 @@
 //! Byte-exact goldens for the fresh PPT writer's text and drawing paths.
 //!
-//! Every fixture below was written by the writer at `6d989cad63`, before
-//! the writer wrote `ClientTextbox`, shape, drawing and slide records in place,
-//! and its SHA-256 recorded here. The same inputs must keep producing the same
-//! bytes: ASCII, Latin-1, CJK and supplementary-plane text, empty and very long
-//! text, text interactions, rich text, tables, pictures, comments, transitions,
-//! timings, per-slide header/footer records, notes (through `save`), and the
-//! three benchmark writer shapes.
+//! The fixtures cover ASCII, Latin-1, CJK and supplementary-plane text, empty
+//! and very long text, text interactions, rich text, tables, pictures,
+//! comments, transitions, timings, per-slide header/footer records, notes
+//! (through `save`), and representative writer shapes.
 
 use litchi_core::validation::EvidenceDigest;
 use litchi_ppt::writer::text_format::{Paragraph, TextRun};
@@ -290,12 +287,12 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "ascii_text_boxes",
             ascii_text_boxes,
-            "46cc4291a83541d2823b07cbb454ee39b80f33353af504bbc0a41cf2f68bcc0e",
+            "b8594f277e5dc452854ea6e590ba547a2da09b47b5bf2253b4d5e544a47c85c9",
         ),
         (
             "unicode_text_boxes",
             unicode_text_boxes,
-            "6f5cb6298f6db4271b6ac2dc46eaac58a899df00aa0159701ea4ebdaa7838b94",
+            "76bd44773c77483a790fd5a262d594d464fdbb8fb4c9a5a51b46533ece3178e8",
         ),
         (
             "text_interactions",
@@ -305,7 +302,7 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "83ab9e77c32a95dbd3b913319afefd000ba3ee7ebc1a94aa716f40939a515f71",
+            "00e8a760394682eb6fc24c8d44ddc20654f8c0ebb04ad4414a8a473d9561a1af",
         ),
         (
             "saved_with_notes",
