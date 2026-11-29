@@ -47,8 +47,8 @@ keeps its text and cell coordinates. BIFF requires a non-empty author, so the
 writer uses one neutral space and records a degraded finding with
 `litchi_convert::Reason::CommentAuthorNormalized`. Python exposes the same
 finding through `ConversionReason.kind == ReasonKind.CommentAuthorNormalized`.
-`ConversionOnLoss::Fail` (or Python's `OnLoss.Fail`) refuses this conversion;
-the default policy records the finding and continues.
+`ConversionOnLoss::Fail` (or Python's `OnLoss.Fail`) refuses this conversion.
+The default policy records the finding and continues.
 
 ## XLSB worksheet print settings
 
@@ -67,7 +67,7 @@ XLSB column metadata can be authored with
 `litchi_xlsb::builder::Worksheet::set_column_span_with` and
 `litchi_xlsb::builder::ColumnSpan`. The typed span carries supported width,
 hidden, best-fit, outline, collapsed and default cell-style metadata. Its
-`style_id` must identify a registered cell XF;
+`style_id` must identify a registered cell XF.
 `litchi_xlsb::builder::Builder::build` rejects an unknown reference before
 writing. Unsupported style subproperties are reported through the conversion
 fidelity report.
@@ -91,12 +91,15 @@ Body table-cell floating pictures may be emitted as inline and reported as an
 approximated `litchi_convert::Category::Images` /
 `litchi_convert::Reason::Approximated` finding, so their anchor geometry and
 wrapping are not guaranteed. PNG and JPEG pictures are interoperable with
-common DOC consumers. In supported native cases, Litchi preserves WMF payload
-bytes and geometry. External renderers may display those bytes differently.
+common DOC consumers. Floating DOC images now display in supported consumers.
+In supported native cases, Litchi preserves WMF payload bytes and geometry.
+External renderers may display those bytes differently.
 
 Large native paragraph and table-row formatting can use DOC's indirect
 Data-stream property path when direct paragraph properties are too large. This
 keeps valid native formatting in the DOC output.
+This native DOC record ceiling is separate from the caller-selected DOCX XML
+attribute ceiling described above.
 
 ## PowerPoint master pictures
 

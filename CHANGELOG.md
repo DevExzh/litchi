@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   fidelity reports and caller-selected loss and limit policies.
 - Typed XLSB worksheet page and print settings through
   `litchi_xlsb::PageSetup` and `litchi_xlsb::Margins`, including page margins,
-  scale, orientation, fit-to-page counts and print flags; the types are also
+  scale, orientation, fit-to-page counts and print flags. The types are also
   re-exported by `litchi::xlsb`.
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
@@ -135,7 +135,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
-- XLSX → XLS conversion retains anonymous comment text and cell coordinates;
+- XLSX → XLS conversion retains anonymous comment text and cell coordinates.
   BIFF requires a non-empty author, so it writes one neutral space and reports
   `CommentAuthorNormalized` instead of dropping the note. `ConversionOnLoss::Fail`
   refuses this degraded conversion.
@@ -145,9 +145,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   picture placement is retained. Payload bytes remain unchanged when the target
   accepts the source encoding. Floating body table-cell anchors may be
   approximated and reported. Native PNG/JPEG pictures remain interoperable.
-  Floating pictures use delayed OfficeArt BLIPs. In supported native paths,
-  Litchi preserves WMF payload bytes and geometry. External renderers may
-  display those bytes differently.
+  Floating DOC images now display in supported consumers. In supported native
+  paths, Litchi preserves WMF payload bytes and geometry. External renderers
+  may display those bytes differently.
 - DOC writing stores oversized paragraph and table-row formatting through an
   indirect Data-stream property path when direct paragraph properties are too
   large.
@@ -161,7 +161,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   Other master groups and unsupported animation forms stay scoped to the
   conversion fidelity report.
 - XLSX → XLSB → XLS conversion preserves supported worksheet formatting,
-  column spans and print settings through the intermediate XLSB; unsupported
+  column spans and print settings through the intermediate XLSB. Unsupported
   style subproperties and unmodeled print details remain fidelity findings.
 - DOC section page-setup edits preserve existing column geometry when the
   column count is unchanged. Real count changes still write valid layout data.
