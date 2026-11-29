@@ -9,14 +9,15 @@
 //! bounded work.
 
 use super::query_cache::{CellSlot, IndexCandidate, QueryIndexCache, WorksheetCellIndex};
-use crate::cell::Cell;
+use crate::cell::{Cell, error_text};
 use crate::error::Error;
 use crate::leniency::{EncodingDefect, Leniency, ToleranceLog, ToleranceReport};
 use crate::number_format::{DateSystem, Formatting};
 use crate::records::{
-    BofRecord, BoundSheetRecord, CellRecord, DimensionsRecord, Encoding, FormulaValue,
-    MeasuredCell, SharedStringEntryLocation, SharedStringScanError, SharedStringSstScan,
-    SharedStringSstSegment, SheetType, decode_shared_string_entry, scan_shared_string_records,
+    BofRecord, BoolErrValue, BoundSheetRecord, CellRecord, DimensionsRecord, Encoding,
+    FormulaValue, MeasuredCell, SharedStringEntryLocation, SharedStringScanError,
+    SharedStringSstScan, SharedStringSstSegment, SheetType, decode_shared_string_entry,
+    scan_shared_string_records,
 };
 use crate::{SheetKind, SheetVisibility, raw::Reader};
 use litchi_biff::{Limits as BiffLimits, RecordRef, Records as BiffRecords};
@@ -5525,17 +5526,57 @@ fn decode_source_cell(
     strings: &mut SharedStringResolver<'_>,
 ) -> Result<Option<(u16, u16, litchi_core::sheet::CellValue)>> {
     owner.check_cell_xf(formatting, cell_xf_index(record), record.row());
-    let cell = Cell::from_record_with_formula_context(record, None, None, Some(formatting));
-    let value = if let Some(string_index) = cell.shared_string_index() {
-        if owner.sst.segments.is_empty() {
-            litchi_core::sheet::CellValue::Error(format!(
-                "Invalid SST index: {string_index} (max: 0)"
-            ))
-        } else {
-            resolve_shared_string(owner, string_index, execution, strings)?
-        }
-    } else {
-        cell.value().clone()
+    let value = match record {
+        CellRecord::Blank { .. } => litchi_core::sheet::CellValue::Empty,
+        CellRecord::Label { value, .. } => litchi_core::sheet::CellValue::String(value.clone()),
+        CellRecord::BoolErr { value, .. } => match value {
+            BoolErrValue::Bool(value) => litchi_core::sheet::CellValue::Bool(*value),
+            BoolErrValue::Error(value) => litchi_core::sheet::CellValue::Error(error_text(*value)),
+        },
+        CellRecord::Number { value, .. } | CellRecord::Rk { value, .. } => {
+            let value = *value;
+            if value.is_finite()
+                && value >= 0.0
+                && formatting
+                    .cell_format(cell_xf_index(record))
+                    .is_some_and(|format| formatting.is_date_time_format(format.number_format_id()))
+            {
+                litchi_core::sheet::CellValue::DateTime(value)
+            } else {
+                litchi_core::sheet::CellValue::Float(value)
+            }
+        },
+        CellRecord::LabelSst { sst_index, .. } => {
+            if owner.sst.segments.is_empty() {
+                litchi_core::sheet::CellValue::Error(format!(
+                    "Invalid SST index: {sst_index} (max: 0)"
+                ))
+            } else {
+                resolve_shared_string(owner, *sst_index, execution, strings)?
+            }
+        },
+        CellRecord::Formula { value, .. } => match value {
+            FormulaValue::Number(value) => {
+                let value = *value;
+                if value.is_finite()
+                    && value >= 0.0
+                    && formatting
+                        .cell_format(cell_xf_index(record))
+                        .is_some_and(|format| {
+                            formatting.is_date_time_format(format.number_format_id())
+                        })
+                {
+                    litchi_core::sheet::CellValue::DateTime(value)
+                } else {
+                    litchi_core::sheet::CellValue::Float(value)
+                }
+            },
+            FormulaValue::StringPending => litchi_core::sheet::CellValue::Empty,
+            FormulaValue::String(value) => litchi_core::sheet::CellValue::String(value.clone()),
+            FormulaValue::Bool(value) => litchi_core::sheet::CellValue::Bool(*value),
+            FormulaValue::Error(value) => litchi_core::sheet::CellValue::Error(error_text(*value)),
+            FormulaValue::Empty => litchi_core::sheet::CellValue::String(String::new()),
+        },
     };
     Ok(Some((record.row(), record.col(), value)))
 }

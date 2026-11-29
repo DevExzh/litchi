@@ -9,7 +9,7 @@ use crate::utils;
 use litchi_core::sheet::{Cell as CellTrait, CellValue};
 use std::sync::Arc;
 
-fn error_text(code: u8) -> String {
+pub(crate) fn error_text(code: u8) -> String {
     match code {
         0x00 => "#NULL!".into(),
         0x07 => "#DIV/0!".into(),
