@@ -32,6 +32,14 @@ impl Builder {
             && self.footer_even.is_none()
             && self.footer_odd.is_none()
             && self.footer_first.is_none()
+            && self.section_header_footers.iter().all(|section| {
+                section.odd_header.is_none()
+                    && section.even_header.is_none()
+                    && section.first_header.is_none()
+                    && section.odd_footer.is_none()
+                    && section.even_footer.is_none()
+                    && section.first_footer.is_none()
+            })
         {
             return Ok(None);
         }
@@ -47,37 +55,67 @@ impl Builder {
         //   Slot 11:    first page footer (section 0)
         // PlcfHdd has 14 CPs (12 slot starts + story end + ignored final CP).
         // Verified against LibreOffice DOC writer output.
-        let mut idx_paragraphs: [Option<&[HeaderFooterParagraph]>; 12] = [None; 12];
-        if let Some(ref paragraphs) = self.header_even {
-            idx_paragraphs[6] = Some(paragraphs);
-        }
-        if let Some(ref paragraphs) = self.header_odd {
-            idx_paragraphs[7] = Some(paragraphs);
-        }
-        if let Some(ref paragraphs) = self.header_first {
-            idx_paragraphs[10] = Some(paragraphs);
-        }
-        if let Some(ref paragraphs) = self.footer_even {
-            idx_paragraphs[8] = Some(paragraphs);
-        }
-        if let Some(ref paragraphs) = self.footer_odd {
-            idx_paragraphs[9] = Some(paragraphs);
-        }
-        if let Some(ref paragraphs) = self.footer_first {
-            idx_paragraphs[11] = Some(paragraphs);
+        let section_count = self.section_header_footers.len().max(1);
+        let mut idx_paragraphs: Vec<Option<&[HeaderFooterParagraph]>> =
+            vec![None; section_count * 12];
+        for section in 0..section_count {
+            let base = section * 12;
+            let selected = self.section_header_footers.get(section);
+            idx_paragraphs[base + 6] = selected
+                .and_then(|value| value.even_header.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.header_even.as_deref())
+                        .flatten()
+                });
+            idx_paragraphs[base + 7] = selected
+                .and_then(|value| value.odd_header.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.header_odd.as_deref())
+                        .flatten()
+                });
+            idx_paragraphs[base + 10] = selected
+                .and_then(|value| value.first_header.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.header_first.as_deref())
+                        .flatten()
+                });
+            idx_paragraphs[base + 8] = selected
+                .and_then(|value| value.even_footer.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.footer_even.as_deref())
+                        .flatten()
+                });
+            idx_paragraphs[base + 9] = selected
+                .and_then(|value| value.odd_footer.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.footer_odd.as_deref())
+                        .flatten()
+                });
+            idx_paragraphs[base + 11] = selected
+                .and_then(|value| value.first_footer.as_deref())
+                .or_else(|| {
+                    (section == 0)
+                        .then_some(self.footer_first.as_deref())
+                        .flatten()
+                });
         }
 
         // Local CP within header story (counts only header subdocument)
         // Empty slots consume no CPs. Non-empty header/footer stories contain a content paragraph
         // mark and a separate guard paragraph mark.
         let mut header_cp: u32 = 0;
-        let mut cp_starts: [u32; 12] = [0; 12];
+        let mut cp_starts = Vec::with_capacity(idx_paragraphs.len());
         let mut field_char_cps = Vec::new();
         let mut shape_anchor_cps: Vec<(u32, FloatingAnchorKind)> = Vec::new();
 
-        for i in 0..12 {
-            cp_starts[i] = header_cp;
-            if let Some(paragraphs) = idx_paragraphs[i] {
+        for (i, paragraphs) in idx_paragraphs.iter().enumerate() {
+            cp_starts.push(header_cp);
+            if let Some(paragraphs) = *paragraphs {
                 let mut field_state = HeaderFieldState::default();
                 let fc_story_start = checked_text_fc(text_fc_start, text_stream.text_len())?;
                 let mut story_chars = 0u32;

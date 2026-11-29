@@ -60,6 +60,7 @@ impl<W: Write> Write for Counted<'_, W> {
 /// Building this plan is deliberately separate from emission: every fallible
 /// serialization and XML audit completes before a sequential sink sees bytes.
 struct PublicationPlan<'package> {
+    audit_limits: xml_minifier::audit::Limits,
     content_types_uri: PackURI,
     /// `None` while the opened source's own `[Content_Types].xml` still
     /// describes the package exactly, so the member is copied and a rebuilt
@@ -185,12 +186,15 @@ impl PlannedRelationships<'_> {
 
 /// The retained source manifest while its declarations still describe the
 /// current parts, and deterministic authored XML otherwise.
-fn planned_content_types(package: &OpcPackage) -> Result<PlannedXml<'_>> {
+fn planned_content_types(
+    package: &OpcPackage,
+    audit_limits: xml_minifier::audit::Limits,
+) -> Result<PlannedXml<'_>> {
     if let Some((bytes, _declarations)) = package.source_content_types_source()? {
         return Ok(PlannedXml::Source(bytes));
     }
     let bytes = authored_content_types_xml(package)?;
-    PackageWriter::audit_authored_xml("[Content_Types].xml", &bytes)?;
+    PackageWriter::audit_authored_xml("[Content_Types].xml", &bytes, audit_limits)?;
     Ok(PlannedXml::Authored(bytes))
 }
 
@@ -199,9 +203,10 @@ fn planned_content_types(package: &OpcPackage) -> Result<PlannedXml<'_>> {
 fn planned_package_relationships<'package>(
     package: &'package OpcPackage,
     package_uri: &PackURI,
+    audit_limits: xml_minifier::audit::Limits,
 ) -> Result<PlannedXml<'package>> {
     let xml = package.rels().try_to_xml_bytes()?;
-    PackageWriter::audit_authored_xml("_rels/.rels", xml.as_slice())?;
+    PackageWriter::audit_authored_xml("_rels/.rels", xml.as_slice(), audit_limits)?;
     Ok(
         match package.source_relationships_xml(package_uri, package.rels())? {
             Some(source) => PlannedXml::Source(source),
@@ -217,12 +222,13 @@ fn planned_relationships<'package>(
     package: &'package OpcPackage,
     partname: &PackURI,
     relationships: &Relationships,
+    audit_limits: xml_minifier::audit::Limits,
 ) -> Result<PlannedRelationships<'package>> {
     let uri = partname
         .rels_uri()
         .map_err(crate::OpcError::InvalidPackUri)?;
     let xml = relationships.try_to_xml_bytes()?;
-    PackageWriter::audit_authored_xml(uri.as_str(), xml.as_slice())?;
+    PackageWriter::audit_authored_xml(uri.as_str(), xml.as_slice(), audit_limits)?;
     let source_xml = package.source_relationships_xml(partname, relationships)?;
     Ok(PlannedRelationships {
         uri,
@@ -262,7 +268,10 @@ impl PlannedAppend<'_> {
 }
 
 impl<'package> PublicationPlan<'package> {
-    fn from_package(package: &'package OpcPackage) -> Result<Self> {
+    fn from_package(
+        package: &'package OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<Self> {
         let provenance = package
             .preservation_source()
             .map(|(_source, provenance)| provenance);
@@ -335,7 +344,7 @@ impl<'package> PublicationPlan<'package> {
         let content_types_xml = if content_types_pristine {
             None
         } else {
-            Some(planned_content_types(package)?)
+            Some(planned_content_types(package, audit_limits)?)
         };
 
         let package_uri = PackURI::new(PACKAGE_URI).map_err(crate::OpcError::InvalidPackUri)?;
@@ -345,7 +354,11 @@ impl<'package> PublicationPlan<'package> {
         let package_rels_xml = if package_rels_pristine {
             None
         } else {
-            Some(planned_package_relationships(package, &package_uri)?)
+            Some(planned_package_relationships(
+                package,
+                &package_uri,
+                audit_limits,
+            )?)
         };
 
         for part in &mut parts {
@@ -362,7 +375,11 @@ impl<'package> PublicationPlan<'package> {
                     .payload()
                     .publication_audit_covers(&blob)
                 {
-                    PackageWriter::audit_published_xml(part.partname.as_str(), &blob)?;
+                    PackageWriter::audit_published_xml(
+                        part.partname.as_str(),
+                        &blob,
+                        audit_limits,
+                    )?;
                 }
                 part.blob = Some(blob);
             }
@@ -374,11 +391,13 @@ impl<'package> PublicationPlan<'package> {
                     package,
                     part.partname,
                     part.rels,
+                    audit_limits,
                 )?);
             }
         }
 
         Ok(Self {
+            audit_limits,
             content_types_uri,
             content_types_xml,
             package_rels_uri,
@@ -397,11 +416,15 @@ impl<'package> PublicationPlan<'package> {
     /// emission, exactly as building the plan does.
     fn materialize_pristine(&mut self, package: &'package OpcPackage) -> Result<()> {
         if self.content_types_xml.is_none() {
-            self.content_types_xml = Some(planned_content_types(package)?);
+            self.content_types_xml = Some(planned_content_types(package, self.audit_limits)?);
         }
         if self.package_rels_xml.is_none() {
             let package_uri = PackURI::new(PACKAGE_URI).map_err(crate::OpcError::InvalidPackUri)?;
-            self.package_rels_xml = Some(planned_package_relationships(package, &package_uri)?);
+            self.package_rels_xml = Some(planned_package_relationships(
+                package,
+                &package_uri,
+                self.audit_limits,
+            )?);
         }
         for part in &mut self.parts {
             // The full writer republishes every member, so every payload has
@@ -413,6 +436,7 @@ impl<'package> PublicationPlan<'package> {
                     package,
                     part.partname,
                     part.rels,
+                    self.audit_limits,
                 )?);
             }
         }
@@ -1256,6 +1280,18 @@ impl PackageWriter {
     /// the sink has already accepted bytes, the error is wrapped in
     /// [`crate::OpcError::IncompleteOutput`] with the accepted byte count.
     pub fn write_to<W: Write>(writer: W, package: &OpcPackage) -> Result<()> {
+        Self::write_to_with_xml_limits(writer, package, xml_minifier::audit::Limits::default())
+    }
+
+    /// Write an OPC package while applying a caller-selected XML audit profile.
+    ///
+    /// The profile controls the aggregate XML attribute budget as well as the
+    /// other finite audit budgets. It is applied before any output is written.
+    pub fn write_to_with_xml_limits<W: Write>(
+        writer: W,
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
         let mut written = 0_u64;
         let result = Self::write_counted(
             Counted {
@@ -1263,6 +1299,7 @@ impl PackageWriter {
                 written: &mut written,
             },
             package,
+            audit_limits,
         );
         match result {
             Err(source) if written != 0 => Err(crate::OpcError::IncompleteOutput {
@@ -1273,7 +1310,11 @@ impl PackageWriter {
         }
     }
 
-    fn write_counted<W: Write>(writer: W, package: &OpcPackage) -> Result<()> {
+    fn write_counted<W: Write>(
+        writer: W,
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
         if let Some(source) = package.exact_source() {
             let mut writer = writer;
             for chunk in source.chunks(EXACT_SOURCE_CHUNK_BYTES) {
@@ -1283,7 +1324,7 @@ impl PackageWriter {
             return Ok(());
         }
         Self::validate_source_publication(package)?;
-        let mut plan = PublicationPlan::from_package(package)?;
+        let mut plan = PublicationPlan::from_package(package, audit_limits)?;
         let writer = match try_write_preserved(writer, package, &plan)? {
             PreservationWrite::Written(_writer) => return Ok(()),
             PreservationWrite::Fallback(writer) => {
@@ -1313,6 +1354,15 @@ impl PackageWriter {
     /// Returns an error if the package cannot be serialized (for example an
     /// invalid content type or partname) or if the in-memory zip writer fails.
     pub fn to_bytes(package: &OpcPackage) -> Result<Vec<u8>> {
+        Self::to_bytes_with_xml_limits(package, xml_minifier::audit::Limits::default())
+    }
+
+    /// Serialize an OPC package while applying a caller-selected XML audit
+    /// profile.
+    pub fn to_bytes_with_xml_limits(
+        package: &OpcPackage,
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<Vec<u8>> {
         if let Some(source) = package.exact_source() {
             let mut bytes = Vec::new();
             bytes.try_reserve_exact(source.len()).map_err(|source| {
@@ -1325,7 +1375,7 @@ impl PackageWriter {
             return Ok(bytes);
         }
         Self::validate_source_publication(package)?;
-        let mut plan = PublicationPlan::from_package(package)?;
+        let mut plan = PublicationPlan::from_package(package, audit_limits)?;
         match try_write_preserved(Vec::new(), package, &plan)? {
             PreservationWrite::Written(bytes) => return Ok(bytes),
             PreservationWrite::Fallback(bytes) => {
@@ -1357,8 +1407,12 @@ impl PackageWriter {
     /// constructed from the same [`xml_minifier::audit::Error`], and it still
     /// precedes every emitted byte because the whole plan is built before a
     /// sink sees anything.
-    fn audit_published_xml(name: &str, bytes: &[u8]) -> Result<()> {
-        xml_minifier::audit::verify_source(bytes, xml_minifier::audit::Limits::default())
+    fn audit_published_xml(
+        name: &str,
+        bytes: &[u8],
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
+        xml_minifier::audit::verify_source(bytes, audit_limits)
             .map(|_report| ())
             .map_err(|source| crate::OpcError::XmlPublication {
                 part: name.to_string(),
@@ -1376,7 +1430,11 @@ impl PackageWriter {
     /// every test run and every debug build checking it, so a serializer that
     /// regresses is caught where it is written rather than where a caller's
     /// package is refused.
-    fn audit_authored_xml(name: &str, bytes: &[u8]) -> Result<()> {
+    fn audit_authored_xml(
+        name: &str,
+        bytes: &[u8],
+        audit_limits: xml_minifier::audit::Limits,
+    ) -> Result<()> {
         debug_assert!(
             xml_minifier::audit::verify_authored(bytes, xml_minifier::audit::Limits::default())
                 .is_ok(),
@@ -1384,7 +1442,7 @@ impl PackageWriter {
             xml_minifier::audit::verify_authored(bytes, xml_minifier::audit::Limits::default())
                 .err()
         );
-        Self::audit_published_xml(name, bytes)
+        Self::audit_published_xml(name, bytes, audit_limits)
     }
 
     fn validate_source_publication(package: &OpcPackage) -> Result<()> {
@@ -4324,8 +4382,8 @@ mod tests {
             .expect("part exists")
             .relate_to("/custom/metadata.xml", "urn:test:selfref");
 
-        let plan = PublicationPlan::from_package(&package).expect("plan builds");
         let limits = xml_minifier::audit::Limits::default();
+        let plan = PublicationPlan::from_package(&package, limits).expect("plan builds");
         let mut audited = 0_usize;
         for (name, bytes) in [
             (

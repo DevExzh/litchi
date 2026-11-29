@@ -11,11 +11,27 @@ rust-version.workspace = true
 [features]
 default = []
 # DOC <-> DOCX.
-word = ["dep:litchi-doc", "dep:litchi-docx"]
+word = [
+    "dep:litchi-doc",
+    "dep:litchi-docx",
+    "litchi-doc/equation",
+    "litchi-docx/equation",
+    "litchi-docx/vba-inspection",
+]
 # XLS <-> XLSX, XLS <-> XLSB, XLSX <-> XLSB.
-sheet = ["dep:litchi-xls", "dep:litchi-xlsx", "dep:litchi-xlsb"]
+sheet = [
+    "dep:litchi-sheet",
+    "dep:litchi-xls",
+    "dep:litchi-xlsb",
+    "dep:litchi-xlsx",
+]
 # PPT <-> PPTX.
-slide = ["dep:litchi-ppt", "litchi-ppt/equation", "dep:litchi-pptx", "dep:litchi-slide"]
+slide = [
+    "dep:litchi-ppt",
+    "litchi-ppt/equation",
+    "dep:litchi-pptx",
+    "dep:litchi-slide",
+]
 
 [dependencies]
 image           = { workspace = true }
@@ -25,17 +41,23 @@ litchi-doc      = { workspace = true, optional = true }
 litchi-docx     = { workspace = true, optional = true }
 litchi-equation = { workspace = true }
 litchi-imgconv  = { workspace = true }
+litchi-ole-common = { workspace = true }
 litchi-opc      = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
+litchi-sheet    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
 litchi-slide    = { workspace = true, optional = true }
+litchi-ooxml-common = { workspace = true }
 thiserror       = { workspace = true }
+xml-minifier    = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+litchi-eval = { workspace = true }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

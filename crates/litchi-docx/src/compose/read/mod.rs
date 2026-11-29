@@ -1,0 +1,1315 @@
+//! DOCX to model: lowers the WordprocessingML parts of a `litchi_docx`
+//! package into a [`Document`].
+//!
+//! The parts are read through the package's OPC graph and walked as
+//! bounded element trees, so every construct of a story (fields, ranges,
+//! revisions, content controls, drawings) is seen in document order.
+
+mod dom;
+mod props;
+
+use std::collections::HashMap;
+
+use litchi_opc::{OpcPackage, PackURI};
+
+use self::dom::Node;
+use self::props::Ids;
+use crate::Result;
+use crate::compose::model::ImageKind;
+use crate::compose::model::{
+    Block, BreakKind, BuiltinStyle, Cell, Comment, CommentDate, Defaults, Document, Floating,
+    HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
+    ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
+    Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
+    StyleKind, Table, VerticalFrom, Wrap,
+};
+use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
+use crate::compose::vocab;
+
+/// Reads `package` into the model.
+///
+/// # Errors
+///
+/// Never fails for a readable package: unreadable parts and constructs the
+/// model cannot hold are listed as notices.
+pub fn read(package: &crate::Package) -> Result<(Document, Vec<Notice>)> {
+    let mut recorder = Recorder::default();
+    let document = read_document(package, &mut recorder, default_equation_limits())?;
+    Ok((document, recorder.notices))
+}
+
+/// Reads a DOCX package with explicit equation conversion bounds.
+#[cfg(feature = "equation")]
+pub fn read_with_limits(
+    package: &crate::Package,
+    equation_limits: &litchi_equation::Limits,
+) -> Result<(Document, Vec<Notice>)> {
+    let mut recorder = Recorder::default();
+    let document = read_document(package, &mut recorder, *equation_limits)?;
+    Ok((document, recorder.notices))
+}
+
+#[cfg(feature = "equation")]
+type EquationLimits = litchi_equation::Limits;
+
+#[cfg(not(feature = "equation"))]
+type EquationLimits = std::marker::PhantomData<()>;
+
+#[cfg(feature = "equation")]
+fn default_equation_limits() -> EquationLimits {
+    litchi_equation::Limits::DEFAULT
+}
+
+#[cfg(not(feature = "equation"))]
+const fn default_equation_limits() -> EquationLimits {
+    std::marker::PhantomData
+}
+
+fn read_document(
+    package: &crate::Package,
+    recorder: &mut Recorder,
+    equation_limits: EquationLimits,
+) -> Result<Document> {
+    #[cfg(not(feature = "equation"))]
+    let _equation_limits = equation_limits;
+    let opc = package.opc_package();
+    let main = opc
+        .main_document_part()
+        .map(|part| part.partname().to_string())
+        .unwrap_or_else(|_| "/word/document.xml".to_owned());
+    let mut reader = Reader {
+        opc,
+        recorder,
+        model: Document::default(),
+        ids: Ids {
+            styles: HashMap::new(),
+            lists: HashMap::new(),
+        },
+        images: HashMap::new(),
+        footnotes: HashMap::new(),
+        endnotes: HashMap::new(),
+        comments: HashMap::new(),
+        paragraphs: HashMap::new(),
+        reported: Vec::new(),
+        #[cfg(feature = "equation")]
+        equation_limits,
+    };
+    if let Some(metadata) = package.metadata() {
+        reader.model.metadata = metadata.clone();
+    }
+    let parts = reader.related_parts(&main);
+    if let Some(styles) = parts.get("styles") {
+        reader.read_styles(styles);
+    }
+    if let Some(numbering) = parts.get("numbering") {
+        reader.read_numbering(numbering);
+    }
+    if let Some(settings) = parts.get("settings") {
+        reader.read_settings(settings);
+    }
+    if let Some(footnotes) = parts.get("footnotes") {
+        reader.read_notes(footnotes, NoteKind::Footnote)?;
+    }
+    if let Some(endnotes) = parts.get("endnotes") {
+        reader.read_notes(endnotes, NoteKind::Endnote)?;
+    }
+    if let Some(comments) = parts.get("comments") {
+        reader.read_comments(comments)?;
+    }
+    reader.read_body(&main)?;
+    #[cfg(feature = "vba-inspection")]
+    if let Ok(Some(project)) = package.vba()
+        && let Ok(part) = opc.get_part(project.project_part_name())
+    {
+        reader.model.vba_project = Some(part.blob().to_vec());
+    }
+    if !package.custom_props().is_empty() {
+        reader.model.custom_props = Some(package.custom_props().clone());
+    }
+    if parts.contains_key("vbaProject") {
+        reader
+            .recorder
+            .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
+    }
+    Ok(reader.model)
+}
+
+struct Reader<'p, 'r> {
+    opc: &'p OpcPackage,
+    recorder: &'r mut Recorder,
+    model: Document,
+    ids: Ids,
+    /// Image part name to model image index (`None` when unreadable).
+    images: HashMap<String, Option<usize>>,
+    footnotes: HashMap<i64, usize>,
+    endnotes: HashMap<i64, usize>,
+    comments: HashMap<i64, usize>,
+    paragraphs: HashMap<StoryKind, usize>,
+    #[cfg(feature = "equation")]
+    equation_limits: EquationLimits,
+    /// (category, reason) pairs already reported once per document.
+    reported: Vec<(Aspect, Cause)>,
+}
+
+/// The story a walk belongs to, and the relationships of its part.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    story: StoryKind,
+    part: &'a str,
+    revision: Option<&'a Revision>,
+}
+
+impl Reader<'_, '_> {
+    /// The parts `part` relates to, by relationship type suffix
+    /// (`styles`, `numbering`, ...).
+    fn related_parts(&self, part: &str) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        let Ok(uri) = PackURI::new(part) else {
+            return out;
+        };
+        let Ok(part) = self.opc.get_part(&uri) else {
+            return out;
+        };
+        for relationship in part.rels().iter() {
+            if relationship.is_external() {
+                continue;
+            }
+            let kind = relationship
+                .reltype()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            if let Ok(target) = relationship.target_partname() {
+                out.entry(kind).or_insert_with(|| target.to_string());
+            }
+        }
+        out
+    }
+
+    /// The target of relationship `id` of `part`: a part name, or an
+    /// external URL with `true`.
+    fn relationship(&self, part: &str, id: &str) -> Option<(String, bool)> {
+        let uri = PackURI::new(part).ok()?;
+        let part = self.opc.get_part(&uri).ok()?;
+        let relationship = part.rels().get(id)?;
+        if relationship.is_external() {
+            return Some((relationship.target_ref().to_owned(), true));
+        }
+        Some((relationship.target_partname().ok()?.to_string(), false))
+    }
+
+    fn part_bytes(&self, name: &str) -> Option<Vec<u8>> {
+        let uri = PackURI::new(name).ok()?;
+        let part = self.opc.get_part(&uri).ok()?;
+        Some(part.blob().to_vec())
+    }
+
+    fn part_tree(&mut self, name: &str) -> Option<Node> {
+        self.part_bytes(name).and_then(|bytes| dom::parse(&bytes))
+    }
+
+    fn location(&mut self, story: StoryKind) -> Place {
+        let counter = self.paragraphs.entry(story).or_insert(0);
+        let index = *counter;
+        *counter += 1;
+        Place::Paragraph { story, index }
+    }
+
+    /// Records a loss once per document.
+    fn loss_once(
+        &mut self,
+        category: Aspect,
+        location: Place,
+        reason: Cause,
+        dropped: bool,
+    ) -> Result<()> {
+        if self.reported.contains(&(category, reason)) {
+            return Ok(());
+        }
+        self.reported.push((category, reason));
+        if dropped {
+            self.recorder.dropped(category, location, reason)
+        } else {
+            self.recorder.degraded(category, location, reason)
+        }
+    }
+
+    fn read_styles(&mut self, part: &str) {
+        let Some(root) = self.part_tree(part) else {
+            return;
+        };
+        if let Some(defaults) = root.child("docDefaults") {
+            let run = defaults
+                .child("rPrDefault")
+                .and_then(|node| node.child("rPr"));
+            let paragraph = defaults
+                .child("pPrDefault")
+                .and_then(|node| node.child("pPr"));
+            self.model.defaults = Defaults {
+                run: props::run(run, &self.ids),
+                paragraph: props::paragraph(paragraph, &self.ids),
+            };
+        }
+        let styles: Vec<&Node> = root.children_named("style").collect();
+        for style in &styles {
+            let Some(id) = style.attr("styleId") else {
+                continue;
+            };
+            if !self.ids.styles.contains_key(id) {
+                self.ids.styles.insert(id.to_owned(), self.ids.styles.len());
+            }
+        }
+        let mut model_styles: Vec<Option<Style>> = vec![None; self.ids.styles.len()];
+        for style in styles {
+            let Some(id) = style.attr("styleId") else {
+                continue;
+            };
+            let Some(&index) = self.ids.styles.get(id) else {
+                continue;
+            };
+            if model_styles[index].is_some() {
+                continue;
+            }
+            let kind = match style.attr("type").unwrap_or("paragraph") {
+                "character" => StyleKind::Character,
+                "table" => StyleKind::Table,
+                "numbering" => StyleKind::Numbering,
+                _ => StyleKind::Paragraph,
+            };
+            let name = style.child_val("name").unwrap_or(id).to_owned();
+            let reference = |element: &str| {
+                style
+                    .child_val(element)
+                    .and_then(|other| self.ids.styles.get(other).copied())
+                    .filter(|other| *other != index)
+            };
+            let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
+            paragraph.style = None;
+            let mut run = props::run(style.child("rPr"), &self.ids);
+            run.style = None;
+            model_styles[index] = Some(Style {
+                id: id.to_owned(),
+                builtin: builtin_style(&name),
+                name,
+                kind,
+                based_on: reference("basedOn"),
+                next: reference("next"),
+                linked: reference("link"),
+                is_default: matches!(style.attr("default"), Some("1" | "true" | "on")),
+                hidden: style.child("hidden").is_some(),
+                semi_hidden: style.child("semiHidden").is_some(),
+                unhide_when_used: style.child("unhideWhenUsed").is_some(),
+                quick_format: style.child("qFormat").is_some(),
+                locked: style.child("locked").is_some(),
+                priority: style
+                    .child_val("uiPriority")
+                    .and_then(|value| value.parse().ok()),
+                run,
+                paragraph,
+                table: (kind == StyleKind::Table)
+                    .then(|| props::table(style.child("tblPr"), &self.ids)),
+            });
+        }
+        self.model.styles = model_styles
+            .into_iter()
+            .enumerate()
+            .map(|(index, style)| {
+                style.unwrap_or_else(|| Style {
+                    id: format!("Style{index}"),
+                    name: format!("Style{index}"),
+                    kind: StyleKind::Paragraph,
+                    based_on: None,
+                    next: None,
+                    linked: None,
+                    builtin: None,
+                    is_default: false,
+                    hidden: true,
+                    semi_hidden: true,
+                    unhide_when_used: false,
+                    quick_format: false,
+                    locked: false,
+                    priority: None,
+                    run: RunProps::default(),
+                    paragraph: Default::default(),
+                    table: None,
+                })
+            })
+            .collect();
+    }
+
+    fn read_numbering(&mut self, part: &str) {
+        let Some(root) = self.part_tree(part) else {
+            return;
+        };
+        let mut abstracts: HashMap<String, usize> = HashMap::new();
+        for definition in root.children_named("abstractNum") {
+            let Some(id) = definition.attr("abstractNumId") else {
+                continue;
+            };
+            let mut levels = Vec::new();
+            for level in definition.children_named("lvl").take(9) {
+                let format = level
+                    .child_val("numFmt")
+                    .and_then(vocab::parse_number_format)
+                    .unwrap_or(NumberFormat::DECIMAL);
+                let mut paragraph = props::paragraph(level.child("pPr"), &self.ids);
+                paragraph.style = None;
+                paragraph.numbering = None;
+                let mut run = props::run(level.child("rPr"), &self.ids);
+                run.style = None;
+                levels.push(ListLevel {
+                    start: level
+                        .child_val("start")
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(1),
+                    format,
+                    text: level_text(level.child_val("lvlText").unwrap_or("")),
+                    alignment: match level.child_val("lvlJc") {
+                        Some("center") => LevelAlignment::Center,
+                        Some("right" | "end") => LevelAlignment::Right,
+                        _ => LevelAlignment::Left,
+                    },
+                    suffix: match level.child_val("suff") {
+                        Some("space") => LevelSuffix::Space,
+                        Some("nothing") => LevelSuffix::Nothing,
+                        _ => LevelSuffix::Tab,
+                    },
+                    restart_after: level
+                        .child_val("lvlRestart")
+                        .and_then(|value| value.parse().ok()),
+                    legal: level.child("isLgl").is_some(),
+                    style: level
+                        .child_val("pStyle")
+                        .and_then(|id| self.ids.styles.get(id).copied()),
+                    paragraph,
+                    run,
+                });
+            }
+            let hex =
+                |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
+            let index = self.model.numbering.definitions.len();
+            let list_id = hex(definition.child_val("nsid"))
+                .unwrap_or_else(|| 0x1000_0000 + u32::try_from(index).unwrap_or(0));
+            self.model.numbering.definitions.push(ListDefinition {
+                id: list_id,
+                template: hex(definition.child_val("tmpl")),
+                kind: match definition.child_val("multiLevelType") {
+                    Some("singleLevel") => ListKind::Single,
+                    Some("hybridMultilevel") => ListKind::HybridMulti,
+                    _ => ListKind::Multi,
+                },
+                levels,
+                name: definition.child_val("name").map(str::to_owned),
+            });
+            abstracts.insert(id.to_owned(), index);
+        }
+        for instance in root.children_named("num") {
+            let Some(id) = instance.attr("numId").and_then(|id| id.parse::<u32>().ok()) else {
+                continue;
+            };
+            let Some(&definition) = instance
+                .child_val("abstractNumId")
+                .and_then(|abstract_id| abstracts.get(abstract_id))
+            else {
+                continue;
+            };
+            let start_overrides = instance
+                .children_named("lvlOverride")
+                .filter_map(|level| {
+                    let ilvl: u8 = level.attr("ilvl")?.parse().ok()?;
+                    let start = level.child_val("startOverride")?.parse().ok()?;
+                    Some((ilvl.min(8), start))
+                })
+                .collect();
+            self.ids
+                .lists
+                .insert(id, self.model.numbering.instances.len());
+            self.model.numbering.instances.push(ListInstance {
+                definition,
+                start_overrides,
+            });
+        }
+    }
+
+    fn read_settings(&mut self, part: &str) {
+        let Some(root) = self.part_tree(part) else {
+            return;
+        };
+        let mut settings = Settings {
+            even_and_odd_headers: root.child("evenAndOddHeaders").is_some(),
+            default_tab_stop: root
+                .child_val("defaultTabStop")
+                .and_then(|value| value.parse().ok()),
+            protection: None,
+            track_revisions: root.child("trackRevisions").is_some(),
+        };
+        if let Some(protection) = root.child("documentProtection")
+            && matches!(protection.attr("enforcement"), Some("1" | "true" | "on"))
+        {
+            settings.protection = match protection.attr("edit") {
+                Some("readOnly") => Some(Protection::ReadOnly),
+                Some("comments") => Some(Protection::Comments),
+                Some("trackedChanges") => Some(Protection::TrackedChanges),
+                Some("forms") => Some(Protection::Forms),
+                _ => None,
+            };
+        }
+        self.model.settings = settings;
+    }
+
+    fn read_notes(&mut self, part: &str, kind: NoteKind) -> Result<()> {
+        let Some(root) = self.part_tree(part) else {
+            return Ok(());
+        };
+        let (element, story) = match kind {
+            NoteKind::Footnote => ("footnote", StoryKind::Footnote),
+            NoteKind::Endnote => ("endnote", StoryKind::Endnote),
+        };
+        for note in root.children_named(element) {
+            if matches!(
+                note.attr("type"),
+                Some("separator" | "continuationSeparator" | "continuationNotice")
+            ) {
+                continue;
+            }
+            let Some(id) = note.attr("id").and_then(|id| id.parse::<i64>().ok()) else {
+                continue;
+            };
+            let context = Context {
+                story,
+                part,
+                revision: None,
+            };
+            let blocks = self.blocks(note, context)?;
+            let notes = match kind {
+                NoteKind::Footnote => &mut self.model.footnotes,
+                NoteKind::Endnote => &mut self.model.endnotes,
+            };
+            let index = notes.len();
+            notes.push(Note { blocks });
+            match kind {
+                NoteKind::Footnote => self.footnotes.insert(id, index),
+                NoteKind::Endnote => self.endnotes.insert(id, index),
+            };
+        }
+        Ok(())
+    }
+
+    fn read_comments(&mut self, part: &str) -> Result<()> {
+        let Some(root) = self.part_tree(part) else {
+            return Ok(());
+        };
+        for comment in root.children_named("comment") {
+            let Some(id) = comment.attr("id").and_then(|id| id.parse::<i64>().ok()) else {
+                continue;
+            };
+            let context = Context {
+                story: StoryKind::Comment,
+                part,
+                revision: None,
+            };
+            let blocks = self.blocks(comment, context)?;
+            self.comments.insert(id, self.model.comments.len());
+            self.model.comments.push(Comment {
+                author: comment.attr("author").unwrap_or_default().to_owned(),
+                initials: comment.attr("initials").unwrap_or_default().to_owned(),
+                date: comment.attr("date").and_then(parse_date),
+                blocks,
+            });
+        }
+        Ok(())
+    }
+
+    fn read_body(&mut self, part: &str) -> Result<()> {
+        let Some(root) = self.part_tree(part) else {
+            self.recorder
+                .dropped(Aspect::Text, Place::Document, Cause::Unreadable)?;
+            self.model.sections.push(default_section(0));
+            return Ok(());
+        };
+        let Some(body) = root.child("body") else {
+            self.model.sections.push(default_section(0));
+            return Ok(());
+        };
+        let context = Context {
+            story: StoryKind::Main,
+            part,
+            revision: None,
+        };
+        let mut blocks = Vec::new();
+        let mut sections = Vec::new();
+        self.body_blocks(body, context, &mut blocks, &mut sections)?;
+        let final_section = match body.child("sectPr") {
+            Some(properties) => self.section(properties, part, blocks.len())?,
+            None => default_section(blocks.len()),
+        };
+        sections.push(final_section);
+        self.model.body = blocks;
+        self.model.sections = sections;
+        Ok(())
+    }
+
+    /// Walks the main story's block containers, closing a section at each
+    /// paragraph-level section break.
+    fn body_blocks(
+        &mut self,
+        parent: &Node,
+        context: Context<'_>,
+        blocks: &mut Vec<Block>,
+        sections: &mut Vec<Section>,
+    ) -> Result<()> {
+        for node in parent.elements() {
+            match node.name.as_str() {
+                "p" => {
+                    let paragraph = self.paragraph(node, context)?;
+                    blocks.push(Block::Paragraph(paragraph));
+                    if let Some(properties) = node.child("pPr").and_then(|ppr| ppr.child("sectPr"))
+                    {
+                        sections.push(self.section(properties, context.part, blocks.len())?);
+                    }
+                },
+                "tbl" => blocks.push(Block::Table(self.table(node, context)?)),
+                "sdt" => {
+                    self.content_control(context)?;
+                    if let Some(content) = node.child("sdtContent") {
+                        self.body_blocks(content, context, blocks, sections)?;
+                    }
+                },
+                "customXml" | "ins" | "moveTo" => {
+                    self.body_blocks(node, context, blocks, sections)?;
+                },
+                "AlternateContent" => {
+                    if let Some(choice) = node.child("Choice").or_else(|| node.child("Fallback")) {
+                        self.body_blocks(choice, context, blocks, sections)?;
+                    }
+                },
+                _ => {},
+            }
+        }
+        Ok(())
+    }
+
+    fn content_control(&mut self, context: Context<'_>) -> Result<()> {
+        let location = Place::Paragraph {
+            story: context.story,
+            index: self.paragraphs.get(&context.story).copied().unwrap_or(0),
+        };
+        self.recorder
+            .degraded(Aspect::ContentControls, location, Cause::Flattened)
+    }
+
+    /// The blocks of a story container.
+    fn blocks(&mut self, parent: &Node, context: Context<'_>) -> Result<Vec<Block>> {
+        let mut blocks = Vec::new();
+        let mut sections = Vec::new();
+        self.body_blocks(parent, context, &mut blocks, &mut sections)?;
+        if blocks.is_empty() {
+            blocks.push(Block::Paragraph(Paragraph::default()));
+        }
+        Ok(blocks)
+    }
+
+    fn section(&mut self, node: &Node, part: &str, end: usize) -> Result<Section> {
+        let mut headers = HeaderFooterSet::default();
+        let mut footers = HeaderFooterSet::default();
+        for reference in node.elements() {
+            let (header, story) = match reference.name.as_str() {
+                "headerReference" => (true, StoryKind::Header),
+                "footerReference" => (false, StoryKind::Footer),
+                _ => continue,
+            };
+            let Some((target, false)) = reference
+                .attr("r:id")
+                .and_then(|id| self.relationship(part, id))
+            else {
+                continue;
+            };
+            let Some(root) = self.part_tree(&target) else {
+                continue;
+            };
+            let context = Context {
+                story,
+                part: &target,
+                revision: None,
+            };
+            let blocks = self.blocks(&root, context)?;
+            let set = if header { &mut headers } else { &mut footers };
+            match reference.attr("type").unwrap_or("default") {
+                "first" => set.first = Some(blocks),
+                "even" => set.even = Some(blocks),
+                _ => set.default = Some(blocks),
+            }
+        }
+        Ok(Section {
+            end,
+            props: props::section(node),
+            headers,
+            footers,
+        })
+    }
+
+    fn table(&mut self, node: &Node, context: Context<'_>) -> Result<Table> {
+        let props = props::table(node.child("tblPr"), &self.ids);
+        let grid = node
+            .child("tblGrid")
+            .map(|grid| {
+                grid.children_named("gridCol")
+                    .map(|column| column.attr("w").and_then(|w| w.parse().ok()).unwrap_or(0))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        for row in row_nodes(node) {
+            let mut cells = Vec::new();
+            for cell in cell_nodes(row) {
+                cells.push(Cell {
+                    props: props::cell(cell.child("tcPr")),
+                    blocks: self.blocks(cell, context)?,
+                });
+            }
+            rows.push(Row {
+                props: props::row(row.child("trPr")),
+                cells,
+            });
+        }
+        Ok(Table { props, grid, rows })
+    }
+
+    fn paragraph(&mut self, node: &Node, context: Context<'_>) -> Result<Paragraph> {
+        let location = self.location(context.story);
+        let properties = node.child("pPr");
+        let props = props::paragraph(properties, &self.ids);
+        let mark = props::run(properties.and_then(|ppr| ppr.child("rPr")), &self.ids);
+        let mut inlines = Vec::new();
+        self.inlines(node, context, location, &mut inlines)?;
+        Ok(Paragraph {
+            props,
+            mark,
+            inlines,
+        })
+    }
+
+    /// The inline content of a paragraph or inline container.
+    fn inlines(
+        &mut self,
+        parent: &Node,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        for node in parent.elements() {
+            match node.name.as_str() {
+                "r" => self.run(node, context, location, inlines)?,
+                "hyperlink" => {
+                    let code = match (
+                        node.attr("r:id")
+                            .and_then(|id| self.relationship(context.part, id)),
+                        node.attr("anchor"),
+                    ) {
+                        (Some((target, _)), _) => {
+                            Some(format!("HYPERLINK \"{}\"", target.replace('"', "\\\"")))
+                        },
+                        (None, Some(anchor)) => Some(format!("HYPERLINK \\l \"{anchor}\"")),
+                        (None, None) => None,
+                    };
+                    match code {
+                        Some(code) => {
+                            self.field(code, node, context, location, inlines)?;
+                        },
+                        None => self.inlines(node, context, location, inlines)?,
+                    }
+                },
+                "fldSimple" => {
+                    let code = node.attr("instr").unwrap_or_default().to_owned();
+                    self.field(code, node, context, location, inlines)?;
+                },
+                "ins" | "moveTo" | "del" | "moveFrom" => {
+                    let kind = if matches!(node.name.as_str(), "ins" | "moveTo") {
+                        RevisionKind::Inserted
+                    } else {
+                        RevisionKind::Deleted
+                    };
+                    let revision = Revision {
+                        kind,
+                        author: node.attr("author").unwrap_or_default().to_owned(),
+                        date: node.attr("date").and_then(parse_date),
+                    };
+                    if node.name.starts_with("move") {
+                        self.loss_once(
+                            Aspect::TrackedChanges,
+                            location,
+                            Cause::Approximated,
+                            false,
+                        )?;
+                    }
+                    let inner = Context {
+                        revision: Some(&revision),
+                        ..context
+                    };
+                    self.inlines(node, inner, location, inlines)?;
+                },
+                "smartTag" | "customXml" | "dir" | "bdo" => {
+                    self.inlines(node, context, location, inlines)?;
+                },
+                "sdt" => {
+                    self.content_control(context)?;
+                    if let Some(content) = node.child("sdtContent") {
+                        self.inlines(content, context, location, inlines)?;
+                    }
+                },
+                "AlternateContent" => {
+                    if let Some(choice) = node.child("Choice").or_else(|| node.child("Fallback")) {
+                        self.inlines(choice, context, location, inlines)?;
+                    }
+                },
+                "bookmarkStart" => {
+                    if let (Some(id), Some(name)) = (
+                        node.attr("id").and_then(|id| id.parse().ok()),
+                        node.attr("name"),
+                    ) {
+                        inlines.push(Inline::BookmarkStart {
+                            id,
+                            name: name.to_owned(),
+                        });
+                    }
+                },
+                "bookmarkEnd" => {
+                    if let Some(id) = node.attr("id").and_then(|id| id.parse().ok()) {
+                        inlines.push(Inline::BookmarkEnd { id });
+                    }
+                },
+                "commentRangeStart" | "commentRangeEnd" => {
+                    if let Some(&index) = node
+                        .attr("id")
+                        .and_then(|id| id.parse::<i64>().ok())
+                        .and_then(|id| self.comments.get(&id))
+                    {
+                        inlines.push(if node.name == "commentRangeStart" {
+                            Inline::CommentStart { index }
+                        } else {
+                            Inline::CommentEnd { index }
+                        });
+                    }
+                },
+                "oMath" | "oMathPara" => {
+                    self.math(node, location, inlines)?;
+                },
+                _ => {},
+            }
+        }
+        Ok(())
+    }
+
+    /// A field around the result content of `node`.
+    fn field(
+        &mut self,
+        code: String,
+        node: &Node,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let props = RunProps {
+            revision: context.revision.cloned(),
+            ..RunProps::default()
+        };
+        inlines.push(Inline::FieldBegin(props.clone()));
+        inlines.push(Inline::FieldCode {
+            code,
+            props: props.clone(),
+        });
+        inlines.push(Inline::FieldSeparator(props.clone()));
+        self.inlines(node, context, location, inlines)?;
+        inlines.push(Inline::FieldEnd(props));
+        Ok(())
+    }
+
+    /// Office Math is lowered to the neutral LaTeX equation representation.
+    fn math(&mut self, node: &Node, location: Place, inlines: &mut Vec<Inline>) -> Result<()> {
+        #[cfg(feature = "equation")]
+        {
+            let source = node.find("oMath").unwrap_or(node).xml_fragment();
+            if let Ok(latex) = litchi_equation::omml_to_latex(&source, &self.equation_limits) {
+                inlines.push(Inline::Equation {
+                    latex,
+                    props: RunProps::default(),
+                });
+                return Ok(());
+            }
+        }
+        let mut text = String::new();
+        collect_math_text(node, &mut text);
+        self.recorder
+            .degraded(Aspect::Equations, location, Cause::Flattened)?;
+        if !text.is_empty() {
+            inlines.push(Inline::Text {
+                text,
+                props: RunProps::default(),
+            });
+        }
+        Ok(())
+    }
+
+    fn run(
+        &mut self,
+        node: &Node,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        let mut props = props::run(node.child("rPr"), &self.ids);
+        props.revision = context.revision.cloned();
+        self.run_content(node, &props, context, location, inlines)
+    }
+
+    fn run_content(
+        &mut self,
+        node: &Node,
+        props: &RunProps,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        for child in node.elements() {
+            let props = props.clone();
+            match child.name.as_str() {
+                "t" | "delText" => {
+                    let text = child.text();
+                    if !text.is_empty() {
+                        inlines.push(Inline::Text { text, props });
+                    }
+                },
+                "instrText" | "delInstrText" => inlines.push(Inline::FieldCode {
+                    code: child.text(),
+                    props,
+                }),
+                "fldChar" => match child.attr("fldCharType") {
+                    Some("begin") => inlines.push(Inline::FieldBegin(props)),
+                    Some("separate") => inlines.push(Inline::FieldSeparator(props)),
+                    Some("end") => inlines.push(Inline::FieldEnd(props)),
+                    _ => {},
+                },
+                "tab" | "ptab" => inlines.push(Inline::Tab(props)),
+                "br" => {
+                    let kind = match child.attr("type") {
+                        Some("page") => BreakKind::Page,
+                        Some("column") => BreakKind::Column,
+                        _ => BreakKind::Line,
+                    };
+                    inlines.push(Inline::Break { kind, props });
+                },
+                "cr" => inlines.push(Inline::Break {
+                    kind: BreakKind::Line,
+                    props,
+                }),
+                "noBreakHyphen" => inlines.push(Inline::NoBreakHyphen(props)),
+                "softHyphen" => inlines.push(Inline::SoftHyphen(props)),
+                "sym" => {
+                    if let Some(character) = child
+                        .attr("char")
+                        .and_then(|code| u16::from_str_radix(code, 16).ok())
+                    {
+                        inlines.push(Inline::Symbol {
+                            font: child.attr("font").unwrap_or("Symbol").to_owned(),
+                            character,
+                            props,
+                        });
+                    }
+                },
+                "footnoteReference" | "endnoteReference" => {
+                    let footnote = child.name == "footnoteReference";
+                    let id = child.attr("id").and_then(|id| id.parse::<i64>().ok());
+                    let map = if footnote {
+                        &self.footnotes
+                    } else {
+                        &self.endnotes
+                    };
+                    if let Some(&index) = id.and_then(|id| map.get(&id)) {
+                        inlines.push(Inline::NoteReference {
+                            kind: if footnote {
+                                NoteKind::Footnote
+                            } else {
+                                NoteKind::Endnote
+                            },
+                            index,
+                            props,
+                        });
+                    }
+                },
+                "footnoteRef" => inlines.push(Inline::NoteMark {
+                    kind: NoteKind::Footnote,
+                    props,
+                }),
+                "endnoteRef" => inlines.push(Inline::NoteMark {
+                    kind: NoteKind::Endnote,
+                    props,
+                }),
+                "commentReference" => {
+                    if let Some(&index) = child
+                        .attr("id")
+                        .and_then(|id| id.parse::<i64>().ok())
+                        .and_then(|id| self.comments.get(&id))
+                    {
+                        inlines.push(Inline::CommentReference { index, props });
+                    }
+                },
+                "drawing" => self.drawing(child, &props, context, location, inlines)?,
+                "pict" | "object" => {
+                    self.legacy_picture(child, &props, context, location, inlines)?
+                },
+                "AlternateContent" => {
+                    if let Some(choice) = child.child("Choice").or_else(|| child.child("Fallback"))
+                    {
+                        self.run_content(choice, &props, context, location, inlines)?;
+                    }
+                },
+                _ => {},
+            }
+        }
+        Ok(())
+    }
+
+    /// The model image index of an image part.
+    fn image(&mut self, part: &str, id: &str) -> Option<usize> {
+        let (target, external) = self.relationship(part, id)?;
+        if external {
+            return None;
+        }
+        if let Some(index) = self.images.get(&target) {
+            return *index;
+        }
+        let index = self.part_bytes(&target).map(|bytes| {
+            let mut kind = sniff(&bytes);
+            if kind == ImageKind::Other && target.to_ascii_lowercase().ends_with(".pict") {
+                kind = ImageKind::Pict;
+            }
+            self.model.images.push(ImageData { bytes, kind });
+            self.model.images.len() - 1
+        });
+        self.images.insert(target, index);
+        index
+    }
+
+    fn drawing(
+        &mut self,
+        node: &Node,
+        props: &RunProps,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        for frame in node.elements() {
+            let anchored = frame.name == "anchor";
+            if !anchored && frame.name != "inline" {
+                continue;
+            }
+            let extent = frame.child("extent");
+            let size = |name: &str| {
+                extent
+                    .and_then(|extent| extent.attr(name))
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(914_400)
+            };
+            let data = frame.find("graphicData");
+            if let Some(textbox) = frame.find("txbxContent") {
+                inlines.push(Inline::TextBox {
+                    text: textbox.text(),
+                    floating: anchored.then(|| anchor(frame)),
+                    props: props.clone(),
+                });
+                continue;
+            }
+            let blip = data.and_then(|data| data.find("blip"));
+            let Some(embed) = blip.and_then(|blip| blip.attr("r:embed")) else {
+                let uri = data.and_then(|data| data.attr("uri")).unwrap_or_default();
+                let category = if uri.ends_with("/chart") {
+                    Aspect::Charts
+                } else if uri.ends_with("/diagram") {
+                    Aspect::Diagrams
+                } else {
+                    Aspect::Shapes
+                };
+                self.recorder
+                    .dropped(category, location, Cause::NotSupported)?;
+                continue;
+            };
+            let Some(image) = self.image(context.part, embed) else {
+                self.recorder
+                    .dropped(Aspect::Images, location, Cause::Unreadable)?;
+                continue;
+            };
+            let floating = anchored.then(|| anchor(frame));
+            inlines.push(Inline::Picture(Picture {
+                image,
+                width: size("cx"),
+                height: size("cy"),
+                floating,
+                description: frame
+                    .child("docPr")
+                    .and_then(|properties| properties.attr("descr"))
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned),
+                props: props.clone(),
+            }));
+        }
+        Ok(())
+    }
+
+    /// A VML picture (`w:pict`, `w:object`): its image data, or a finding.
+    fn legacy_picture(
+        &mut self,
+        node: &Node,
+        props: &RunProps,
+        context: Context<'_>,
+        location: Place,
+        inlines: &mut Vec<Inline>,
+    ) -> Result<()> {
+        if node.name == "object" {
+            self.recorder
+                .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;
+        }
+        let Some(id) = node.find("imagedata").and_then(|data| data.attr("r:id")) else {
+            self.recorder
+                .dropped(Aspect::Shapes, location, Cause::NotSupported)?;
+            return Ok(());
+        };
+        let Some(image) = self.image(context.part, id) else {
+            self.recorder
+                .dropped(Aspect::Images, location, Cause::Unreadable)?;
+            return Ok(());
+        };
+        let (width, height) = node
+            .find("shape")
+            .and_then(|shape| shape.attr("style"))
+            .map_or((914_400, 914_400), vml_size);
+        inlines.push(Inline::Picture(Picture {
+            image,
+            width,
+            height,
+            floating: None,
+            description: None,
+            props: props.clone(),
+        }));
+        Ok(())
+    }
+}
+
+/// Width and height in EMUs from a VML `style` (`width:72pt;height:36pt`).
+fn vml_size(style: &str) -> (i64, i64) {
+    let mut width = 914_400;
+    let mut height = 914_400;
+    for declaration in style.split(';') {
+        let Some((key, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        let emu = if let Some(points) = value.strip_suffix("pt") {
+            points
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .map(|points| points * 12_700.0)
+        } else if let Some(inches) = value.strip_suffix("in") {
+            inches
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .map(|inches| inches * 914_400.0)
+        } else {
+            None
+        };
+        if let Some(emu) = emu.filter(|emu| emu.is_finite() && *emu > 0.0 && *emu < 1e12) {
+            #[allow(clippy::cast_possible_truncation, reason = "bounded above")]
+            let emu = emu.round() as i64;
+            match key.trim() {
+                "width" => width = emu,
+                "height" => height = emu,
+                _ => {},
+            }
+        }
+    }
+    (width, height)
+}
+
+fn anchor(frame: &Node) -> Floating {
+    let offset = |name: &str| {
+        frame
+            .child(name)
+            .and_then(|position| position.child("posOffset"))
+            .and_then(|offset| offset.text().trim().parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+    let relative = |name: &str| {
+        frame
+            .child(name)
+            .and_then(|position| position.attr("relativeFrom"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let wrap = if frame.child("wrapNone").is_some() {
+        Wrap::None
+    } else if frame.child("wrapTopAndBottom").is_some() {
+        Wrap::TopAndBottom
+    } else if frame.child("wrapTight").is_some() {
+        Wrap::Tight
+    } else if frame.child("wrapThrough").is_some() {
+        Wrap::Through
+    } else {
+        Wrap::Square
+    };
+    Floating {
+        x: offset("positionH"),
+        y: offset("positionV"),
+        horizontal_from: match relative("positionH").as_str() {
+            "page" => HorizontalFrom::Page,
+            "margin" | "leftMargin" | "rightMargin" | "insideMargin" | "outsideMargin" => {
+                HorizontalFrom::Margin
+            },
+            "character" => HorizontalFrom::Character,
+            _ => HorizontalFrom::Column,
+        },
+        vertical_from: match relative("positionV").as_str() {
+            "page" => VerticalFrom::Page,
+            "margin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin" => {
+                VerticalFrom::Margin
+            },
+            "line" => VerticalFrom::Line,
+            _ => VerticalFrom::Paragraph,
+        },
+        wrap,
+        behind_text: matches!(frame.attr("behindDoc"), Some("1" | "true" | "on")),
+    }
+}
+
+fn collect_math_text(node: &Node, out: &mut String) {
+    for child in node.elements() {
+        if child.name == "t" {
+            out.push_str(&child.text());
+        } else {
+            collect_math_text(child, out);
+        }
+    }
+}
+
+/// The rows of a table, looking through row-level wrappers.
+fn row_nodes(table: &Node) -> Vec<&Node> {
+    let mut rows = Vec::new();
+    for node in table.elements() {
+        match node.name.as_str() {
+            "tr" => rows.push(node),
+            "sdt" => {
+                if let Some(content) = node.child("sdtContent") {
+                    rows.extend(row_nodes(content));
+                }
+            },
+            "customXml" => rows.extend(row_nodes(node)),
+            _ => {},
+        }
+    }
+    rows
+}
+
+/// The cells of a row, looking through cell-level wrappers.
+fn cell_nodes(row: &Node) -> Vec<&Node> {
+    let mut cells = Vec::new();
+    for node in row.elements() {
+        match node.name.as_str() {
+            "tc" => cells.push(node),
+            "sdt" => {
+                if let Some(content) = node.child("sdtContent") {
+                    cells.extend(cell_nodes(content));
+                }
+            },
+            "customXml" => cells.extend(cell_nodes(node)),
+            _ => {},
+        }
+    }
+    cells
+}
+
+fn level_text(text: &str) -> Vec<LevelText> {
+    let mut parts = Vec::new();
+    let mut literal = String::new();
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '%'
+            && let Some(digit) = characters.peek().and_then(|next| next.to_digit(10))
+            && (1..=9).contains(&digit)
+        {
+            characters.next();
+            if !literal.is_empty() {
+                parts.push(LevelText::Literal(std::mem::take(&mut literal)));
+            }
+            parts.push(LevelText::Level(u8::try_from(digit - 1).unwrap_or(0)));
+            continue;
+        }
+        literal.push(character);
+    }
+    if !literal.is_empty() {
+        parts.push(LevelText::Literal(literal));
+    }
+    parts
+}
+
+/// A minute-precision date from an `xsd:dateTime`.
+fn parse_date(value: &str) -> Option<CommentDate> {
+    let small = |range: std::ops::Range<usize>| value.get(range)?.parse::<u8>().ok();
+    Some(CommentDate {
+        year: value.get(0..4)?.parse().ok()?,
+        month: small(5..7)?,
+        day: small(8..10)?,
+        hour: small(11..13).unwrap_or(0),
+        minute: small(14..16).unwrap_or(0),
+    })
+}
+
+/// Word's built-in style identity from a style name.
+fn builtin_style(name: &str) -> Option<BuiltinStyle> {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "normal" => Some(BuiltinStyle::Normal),
+        "default paragraph font" => Some(BuiltinStyle::DefaultParagraphFont),
+        "normal table" | "table normal" => Some(BuiltinStyle::TableNormal),
+        "no list" => Some(BuiltinStyle::NoList),
+        _ => lower
+            .strip_prefix("heading ")
+            .and_then(|level| level.parse::<u8>().ok())
+            .filter(|level| (1..=9).contains(level))
+            .map(BuiltinStyle::Heading),
+    }
+}
+
+fn default_section(end: usize) -> Section {
+    Section {
+        end,
+        props: Default::default(),
+        headers: HeaderFooterSet::default(),
+        footers: HeaderFooterSet::default(),
+    }
+}
+
+/// The encoding of picture bytes, from their signature.
+fn sniff(bytes: &[u8]) -> ImageKind {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ImageKind::Png
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ImageKind::Jpeg
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        ImageKind::Gif
+    } else if bytes.starts_with(b"BM") {
+        ImageKind::Bmp
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        ImageKind::Tiff
+    } else if bytes.starts_with(&[1, 0, 0, 0]) && bytes.get(40..44) == Some(b" EMF") {
+        ImageKind::Emf
+    } else if bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A])
+        || matches!(bytes.get(..4), Some([1 | 2, 0, 9, 0]))
+    {
+        ImageKind::Wmf
+    } else if String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).contains("<svg") {
+        ImageKind::Svg
+    } else {
+        ImageKind::Other
+    }
+}
