@@ -17,6 +17,45 @@ use crate::compose::notice::{Notice, Place, Recorder};
 /// to reopen it.
 pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 
+/// Typed options for composing a DOCX package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// Maximum aggregate XML attributes allowed in one generated part.
+    pub max_xml_attributes: usize,
+}
+
+impl Options {
+    /// The default compose options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            max_xml_attributes: MAX_PART_ATTRIBUTES,
+        }
+    }
+
+    /// Set the aggregate XML attribute budget.
+    ///
+    /// The budget may be lowered to zero, but cannot exceed the immutable
+    /// parser ceiling.
+    pub fn max_xml_attributes(mut self, maximum: usize) -> Result<Self> {
+        if maximum > xml_minifier::audit::Limits::ATTRIBUTE_CEILING {
+            return Err(crate::Error::ComposeOptionLimit {
+                option: "max_xml_attributes",
+                maximum: xml_minifier::audit::Limits::ATTRIBUTE_CEILING,
+                actual: maximum,
+            });
+        }
+        self.max_xml_attributes = maximum;
+        Ok(self)
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A package built by [`write()`], with what it could not hold.
 pub struct Written {
     /// The package.
@@ -35,7 +74,7 @@ pub struct Written {
 /// [`crate::Error::ComposeLimit`] when a part would hold more than
 /// [`MAX_PART_ATTRIBUTES`] attributes, and the package graph's errors.
 pub fn write(model: &Document) -> Result<Written> {
-    write_with_limits(model, MAX_PART_ATTRIBUTES)
+    write_with_options(model, Options::new())
 }
 
 /// Builds a DOCX package with an explicit XML attribute ceiling per part.
@@ -43,10 +82,10 @@ pub fn write(model: &Document) -> Result<Written> {
 /// The default [`write()`] entry point keeps the standard package-reader
 /// ceiling. Conversion callers that have a larger, explicitly authorized
 /// XML budget can use this entry point without weakening the default.
-pub fn write_with_limits(model: &Document, max_part_attributes: usize) -> Result<Written> {
+pub fn write_with_options(model: &Document, options: Options) -> Result<Written> {
     let mut recorder = Recorder::default();
     let audit_limits = xml_minifier::audit::Limits::builder()
-        .attributes(max_part_attributes)
+        .attributes(options.max_xml_attributes)
         .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
         .build();
     let package = write_package(model, &mut recorder, audit_limits)?;

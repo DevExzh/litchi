@@ -299,6 +299,17 @@ pub enum Error {
         maximum: usize,
     },
 
+    /// A compose option exceeds the immutable XML audit ceiling.
+    #[error("DOCX compose option {option} exceeds {maximum}: {actual}")]
+    ComposeOptionLimit {
+        /// The option being configured.
+        option: &'static str,
+        /// The immutable maximum.
+        maximum: usize,
+        /// The requested value.
+        actual: usize,
+    },
+
     /// A numbering budget is exhausted.
     #[error("DOCX numbering {kind} limit exceeded: {actual} > {maximum}")]
     NumberingLimit {
