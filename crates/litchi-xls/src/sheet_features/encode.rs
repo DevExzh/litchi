@@ -129,8 +129,8 @@ pub(super) fn note(
     author: &str,
 ) -> Result<Vec<u8>> {
     let units: Vec<u16> = author.encode_utf16().collect();
-    if units.len() > 54 || author.contains('\0') {
-        return Err(invalid("a note author is longer than 54 characters"));
+    if units.is_empty() || units.len() > 54 || author.contains('\0') {
+        return Err(invalid("a note author must contain 1..=54 characters"));
     }
     let compressed = units.iter().all(|unit| *unit <= 0xff);
     let mut payload = Vec::with_capacity(12 + units.len() * 2);

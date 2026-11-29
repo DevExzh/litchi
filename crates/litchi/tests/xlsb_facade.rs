@@ -893,3 +893,44 @@ fn chart_first_writer_defaults_active_catalog_to_first_worksheet() {
         "Data"
     );
 }
+
+#[test]
+fn facade_xlsb_page_setup_is_typed_and_round_trips() {
+    use xlsb::builder::{Builder, Worksheet};
+
+    let mut sheet = Worksheet::new("Print");
+    sheet.set_page_setup(xlsb::PageSetup {
+        paper_size: Some(9),
+        scale: Some(80),
+        fit_to_page: true,
+        fit_width: Some(1),
+        fit_height: Some(2),
+        landscape: Some(true),
+        margins: Some(xlsb::Margins {
+            left: 0.7,
+            right: 0.7,
+            top: 0.5,
+            bottom: 0.5,
+            header: 0.3,
+            footer: 0.3,
+        }),
+        ..xlsb::PageSetup::default()
+    });
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let package = builder.build().unwrap();
+    let bytes = package.to_bytes().unwrap();
+    let package = xlsb::Package::from_bytes(&bytes).unwrap();
+    let workbook = package.workbook().unwrap();
+    let features = workbook
+        .sheet_features(0, xlsb::sheet::FeatureSet::PAGE_SETUP)
+        .unwrap();
+    let setup = features.page_setup.unwrap();
+    assert_eq!(setup.paper_size, Some(9));
+    assert_eq!(setup.scale, Some(80));
+    assert_eq!(setup.fit_width, Some(1));
+    assert_eq!(setup.fit_height, Some(2));
+    assert!(setup.fit_to_page);
+    assert_eq!(setup.landscape, Some(true));
+    assert_eq!(setup.margins.unwrap().left, 0.7);
+}

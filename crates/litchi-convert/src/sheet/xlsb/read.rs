@@ -2,7 +2,7 @@
 
 use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait as _, Worksheet as _};
 use litchi_core::{FileFormat, RGBColor};
-use litchi_xlsb::Package;
+use litchi_xlsb::{Package, page_setup::PageSetup as XlsbPageSetup, sheet::FeatureSet};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
@@ -53,6 +53,32 @@ fn line(side: Option<&litchi_xlsb::package::styles::BorderSide>) -> Line {
         style: LineStyle::from_code(side.style as u32),
         color: argb(side.color),
     })
+}
+
+fn page_setup(setup: XlsbPageSetup) -> crate::sheet::model::PageSetup {
+    crate::sheet::model::PageSetup {
+        paper_size: setup.paper_size.and_then(|value| u16::try_from(value).ok()),
+        scale: setup.scale.and_then(|value| u16::try_from(value).ok()),
+        fit_width: setup.fit_width.and_then(|value| u16::try_from(value).ok()),
+        fit_height: setup.fit_height.and_then(|value| u16::try_from(value).ok()),
+        landscape: setup.landscape,
+        margins: setup.margins.map(|margins| {
+            [
+                margins.left,
+                margins.right,
+                margins.top,
+                margins.bottom,
+                margins.header,
+                margins.footer,
+            ]
+        }),
+        center_horizontally: setup.center_horizontally,
+        center_vertically: setup.center_vertically,
+        print_gridlines: setup.print_gridlines,
+        print_headings: setup.print_headings,
+        fit_to_page: setup.fit_to_page,
+        ..crate::sheet::model::PageSetup::default()
+    }
 }
 
 /// Reads `package` into a workbook.
@@ -171,6 +197,12 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             continue;
         };
         let worksheet = grid.worksheet();
+        let page_features = source
+            .sheet_features(index, FeatureSet::PAGE_SETUP)
+            .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
+        if let Some(setup) = page_features.page_setup {
+            sheet.page_setup = page_setup(setup);
+        }
         for cell in worksheet.cells() {
             let Ok(cell) = cell else {
                 recorder.dropped(

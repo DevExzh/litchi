@@ -1446,6 +1446,11 @@ impl Worksheet {
         worksheet::outline_properties(self)
     }
 
+    /// Parse direct worksheet properties, including the fit-to-page flag.
+    pub fn sheet_properties(&self) -> Result<Option<crate::sheet::properties::SheetProperties>> {
+        worksheet::sheet_properties(self)
+    }
+
     /// Parse worksheet page margins.
     pub fn page_margins(&self) -> Result<Option<crate::page_margins::Margins>> {
         worksheet::page_margins(self)

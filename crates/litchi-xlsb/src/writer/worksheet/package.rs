@@ -79,6 +79,8 @@ impl Worksheet {
             self.write_hyperlinks(writer)?;
         }
 
+        self.write_page_setup(writer)?;
+
         // Write data validations if present
         if !self.data_validations.is_empty() {
             crate::writer::data_validation::write_data_validations(

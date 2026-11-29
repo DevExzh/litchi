@@ -19,6 +19,7 @@ use litchi_sheet::{Cell, Rect};
 use std::collections::{BTreeMap, HashSet};
 
 use super::wire::{CellData, ColumnInfo, RowInfo, formula_requires_context_free_authoring};
+use crate::page_setup::PageSetup;
 
 /// Auto-filter configuration for a rectangular range.
 ///
@@ -83,6 +84,8 @@ pub struct Worksheet {
     pub(crate) sheet_protection: Option<SheetProtection>,
     /// Optional worksheet view configuration (zoom, pane, selections).
     pub(crate) view: Option<View>,
+    /// Optional worksheet page and print settings.
+    pub(crate) page_setup: Option<PageSetup>,
     /// Data validation rules.
     pub(crate) data_validations: Vec<Validation>,
     pub(crate) data_validation_settings: Settings,
@@ -153,6 +156,7 @@ impl Worksheet {
             auto_filter: None,
             sheet_protection: None,
             view: None,
+            page_setup: None,
             data_validations: Vec::new(),
             data_validation_settings: Settings::default(),
             data_validation14_settings: Settings::default(),
@@ -185,6 +189,16 @@ impl Worksheet {
     /// Rename the worksheet
     pub fn set_name<S: Into<String>>(&mut self, name: S) {
         self.name = name.into();
+    }
+
+    /// Set typed worksheet page and print settings.
+    pub fn set_page_setup(&mut self, setup: PageSetup) {
+        self.page_setup = Some(setup);
+    }
+
+    /// Remove worksheet page and print settings.
+    pub fn clear_page_setup(&mut self) {
+        self.page_setup = None;
     }
 
     /// Set a cell value

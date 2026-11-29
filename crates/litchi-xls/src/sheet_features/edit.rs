@@ -1343,6 +1343,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_note_author_is_rejected_before_publication() {
+        let package = Builder::new().build().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        assert!(edit.add_note(0, 0, 0, "", "text").is_err());
+        assert!(edit.add_note(0, 0, 0, "Author", "text").is_ok());
+        let package = edit.commit().unwrap().into_package();
+        let bytes = package.to_bytes().unwrap();
+        assert!(crate::Package::from_bytes(&bytes).is_ok());
+    }
+
+    #[test]
     fn render_error_keeps_the_stable_admission_limit() {
         let source = Arc::new(SourceHook::new(source_bytes()));
         let edit = oversized_edit(&source);
