@@ -64,6 +64,26 @@ fn empty_rich_text_has_complete_style_coverage() {
 }
 
 #[test]
+fn empty_runs_do_not_create_zero_length_character_styles() {
+    let mut builder = TextPropsBuilder::new();
+    builder.add_paragraph(Paragraph::with_runs(vec![
+        TextRun::new("A"),
+        TextRun::new(""),
+        TextRun::new("B"),
+    ]));
+    let style = builder.build_style_text_prop().unwrap();
+    let (_, characters) =
+        crate::text_prop::parse_style_text_prop_atom_strict(&style, 2).expect("style coverage");
+    assert_eq!(
+        characters
+            .iter()
+            .map(|run| run.characters_covered)
+            .sum::<u32>(),
+        3
+    );
+}
+
+#[test]
 fn rejects_invalid_text_cf_values() {
     let mut invalid_size = TextPropsBuilder::new();
     invalid_size.add_paragraph(Paragraph::with_runs(vec![TextRun::new("x").size(0)]));
