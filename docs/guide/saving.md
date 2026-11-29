@@ -16,8 +16,8 @@ Saving to a path writes a temporary file next to the destination and renames
 it over the destination, so a reader never sees a half-written file and a
 failed save leaves the destination as it was. Saving never converts between
 formats: `save_as` refuses a destination whose extension names another
-format. An Apple iWork package opened from a directory is written back as a
-directory.
+format. Use [`File::export`](converting.md) for a family conversion. An Apple
+iWork package opened from a directory is written back as a directory.
 
 ```rust
 use std::path::Path;

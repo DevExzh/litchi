@@ -44,7 +44,19 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-conversion = ["dep:litchi-convert", "litchi-convert/word", "litchi-convert/sheet", "litchi-convert/slide"]
+conversion = [
+    "doc",
+    "docx",
+    "ppt",
+    "pptx",
+    "xls",
+    "xlsx",
+    "xlsb",
+    "dep:litchi-convert",
+    "litchi-convert/word",
+    "litchi-convert/sheet",
+    "litchi-convert/slide",
+]
 
 # Format features mirror the `litchi` facade's per-format features. Each one
 # gains its `dep:` leaf edge, and the matching `tools/crate_boundaries.json`
