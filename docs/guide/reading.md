@@ -193,10 +193,10 @@ fn main() -> litchi::Result<()> {
 ```
 
 `view_with`, `view_json_with` and `view_to_with` take `view::Options` that
-bound a text or annotated view: a page of lines (`start`, `end`), a most
+bound a text or annotated view: a page of lines (`start`, `end`), at most
 number of lines (`max_lines`) and, for a workbook, some columns or one
-rectangle of one sheet. `Options::builder()` validates them. A bound a view
-cannot honour is refused instead of ignored: the outline and stats views take
+rectangle of one sheet. `Options::builder()` validates them. A bound that a
+view cannot honour is refused instead of ignored: the outline and stats views take
 none, a document refuses columns and ranges, and a range naming a missing
 sheet is `not_found`.
 
