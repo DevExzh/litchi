@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::Verb;
-use litchi_ops::view::Mode;
+use litchi_ops::view::{Mode, Options, SheetRange};
 use litchi_ops::{Code, File};
 
 fn fixture(relative: &str) -> PathBuf {
@@ -190,6 +190,27 @@ fn views_render_each_mode() {
 }
 
 #[test]
+fn annotated_views_honor_a_sheet_and_cell_range() {
+    let file = open("odf/corpus/calc-two-sheets.ods");
+    let options = Options::builder()
+        .range(SheetRange::parse("Sheet1!A1:A1").unwrap())
+        .build()
+        .unwrap();
+
+    let annotated = file.view_with(Mode::Annotated, &options).unwrap();
+    assert!(annotated.contains("A1: [col A]"), "{annotated}");
+    assert!(!annotated.contains("sheet2"), "{annotated}");
+    assert!(!annotated.contains("another"), "{annotated}");
+
+    let json =
+        serde_json::to_value(file.view_json_with(Mode::Annotated, &options).unwrap()).unwrap();
+    let content = json["content"].as_str().unwrap();
+    assert!(content.contains("A1: [col A]"), "{content}");
+    assert!(!content.contains("sheet2"), "{content}");
+    assert!(!content.contains("another"), "{content}");
+}
+
+#[test]
 fn gaps_are_typed_per_element() {
     let file = open("odf/corpus/calc-two-sheets.ods");
     assert_eq!(
@@ -243,7 +264,7 @@ fn byte_and_path_routes_answer_alike() {
 }
 
 #[test]
-fn flat_spreadsheets_open_read_only() {
+fn flat_spreadsheets_publish_unchanged_source() {
     let file = open("odf/ods/rich-text-hyperlinks.fods");
     assert_eq!(file.format(), Some(FileFormat::Ods));
     let cells = listing(&file, "cell");

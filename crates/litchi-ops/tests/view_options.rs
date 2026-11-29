@@ -179,13 +179,40 @@ fn a_pptx_text_view_pages_by_slide() {
 
 #[cfg(feature = "rtf")]
 #[test]
-fn a_renderer_without_options_refuses_bounded_ones() {
+fn a_legacy_text_renderer_applies_line_bounds() {
     let file = litchi_ops::open_bytes(br"{\rtf1 Hello\par World}".to_vec()).unwrap();
     assert!(file.view_with(Mode::Text, &Options::default()).is_ok());
     let page = Options::builder().start(2).build().unwrap();
-    let error = file.view_with(Mode::Text, &page).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(error.format(), Some(FileFormat::Rtf));
+    assert_eq!(file.view_with(Mode::Text, &page).unwrap(), "World\n");
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn a_sink_error_on_the_last_selected_line_is_not_swallowed() {
+    struct Rejecting {
+        output: String,
+    }
+
+    impl std::fmt::Write for Rejecting {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            if text.contains("World") {
+                return Err(std::fmt::Error);
+            }
+            self.output.push_str(text);
+            Ok(())
+        }
+    }
+
+    let file = litchi_ops::open_bytes(br"{\rtf1 Hello\par World}".to_vec()).unwrap();
+    let page = Options::builder().start(1).end(2).build().unwrap();
+    let mut sink = Rejecting {
+        output: String::new(),
+    };
+    let error = file
+        .view_to_with(Mode::Text, &page, &mut sink)
+        .expect_err("the final selected line must report a sink error");
+    assert_eq!(error.code(), Code::IoError);
+    assert!(sink.output.contains("Hello"), "{}", sink.output);
 }
 
 #[test]

@@ -21,8 +21,7 @@ views and the write verbs; `capabilities()` lists what each can edit. The flat
 single-XML forms open as well: `.fodt` and `.fott` text, `.fods`
 spreadsheets, `.fodg` drawings (text edits only) and `.fodp` presentations.
 Edits that can be represented by the flat projection are saved back in flat
-form;
-edits that require package members or a different root are refused. The
+form; edits that require package members or a different root are refused. The
 [feature matrices](../FEATURE_MATRIX.md) list which edits each supports.
 
 ```rust

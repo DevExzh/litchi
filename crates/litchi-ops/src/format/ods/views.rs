@@ -180,8 +180,12 @@ fn text(file: &Ods, options: &Options, out: &mut impl fmt::Write) -> Result<()> 
 }
 
 fn annotated(file: &Ods, options: &Options, out: &mut impl fmt::Write) -> Result<()> {
+    let clip = options.range.as_ref();
     let mut emitted = 0_u32;
     for sheet in worksheets(file)? {
+        if clip.is_some_and(|range| !same_sheet(&sheet.sheet.name, &range.sheet)) {
+            continue;
+        }
         writeln!(out, "=== Sheet: {} ===", sheet.sheet.name).map_err(sink)?;
         let total = sheet.index.row_count();
         let mut stop = false;
@@ -198,13 +202,20 @@ fn annotated(file: &Ods, options: &Options, out: &mut impl fmt::Write) -> Result
             {
                 return Ok(ControlFlow::Break(()));
             }
+            if clip.is_some_and(|range| row < range.first.1 || row > range.last.1) {
+                return Ok(ControlFlow::Continue(()));
+            }
             if options.max_lines.is_some_and(|max| emitted >= max) {
                 truncation(out, emitted, total).map_err(sink)?;
                 stop = true;
                 return Ok(ControlFlow::Break(()));
             }
             for entry in sheet.index.row_cells(row) {
-                if !options.shows_column(entry.column) {
+                if !options.shows_column(entry.column)
+                    || clip.is_some_and(|range| {
+                        entry.column < range.first.0 || entry.column > range.last.0
+                    })
+                {
                     continue;
                 }
                 let Some(cell) = entry.cell(sheet.sheet) else {
