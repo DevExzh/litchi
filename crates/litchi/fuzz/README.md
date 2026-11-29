@@ -22,6 +22,7 @@ This fuzz package exercises opening iWork packages from bytes and the Keynote, N
 | `pages_page_layout`, `pages_document_settings`, `pages_section_pagination`, `pages_section_text` | Edit page layout, document settings and sections. |
 | `pages_body_footnote_lifecycle`, `pages_header_footer_lifecycle` | Add and remove footnotes, headers and footers. |
 | `pages_body_table_name`, `pages_body_table_appearance`, `pages_body_table_sort_order` | Edit body-table name, appearance and sort order. |
+| `convert_office` | Convert ordinary Word, spreadsheet and presentation documents within their format families and reopen successful outputs. |
 
 Run from this directory:
 
