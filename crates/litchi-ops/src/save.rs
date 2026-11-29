@@ -233,21 +233,24 @@ impl File {
     /// # fn main() {}
     /// ```
     pub fn save_with(&self, to: SaveTo<'_>, options: &SaveOptions) -> Result<Saved> {
-        if options
-            .xlsx_xml_attribute_limit
-            .is_some_and(|limit| limit > 1_000_000)
-        {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "the XLSX XML attribute limit exceeds the supported ceiling",
-            ));
-        }
         // A signed wrapper delegates to the wrapped handle.  The wrapped
         // format retains its signature disposition, so an ordinary signed
         // save preserves the signature while an explicitly unsigned handle
         // reaches the leaf's removal-authorized route.
         if let Self::Signed(signed) = self {
             return signed.file().save_with(to, options);
+        }
+
+        #[cfg(feature = "xlsx")]
+        if matches!(self, Self::Xlsx(_))
+            && options
+                .xlsx_xml_attribute_limit
+                .is_some_and(|limit| limit > litchi_xlsx::XML_ATTRIBUTE_CEILING)
+        {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "the XLSX XML attribute limit exceeds the supported ceiling",
+            ));
         }
 
         #[cfg(not(any(
