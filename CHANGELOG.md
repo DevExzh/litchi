@@ -11,21 +11,22 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Rust `File::convert_to` and `File::export`, Python `File.convert_to` and
-  `File.export`, and `litchi convert` support DOC ↔ DOCX, XLS ↔ XLSX/XLSB and
-  PPT ↔ PPTX under `conversion`, with typed fidelity reports and
-  caller-selected loss and limit policies.
+  `File.export`, and `litchi convert` support DOC ↔ DOCX, all six pairwise
+  XLS/XLSX/XLSB directions, and PPT ↔ PPTX under `conversion`, with typed
+  fidelity reports and caller-selected loss and limit policies.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
   ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS, ODG, ODC, ODI, ODB, ODF, Pages,
   Keynote and Numbers), implemented in the new `litchi-ops` crate.
-- Reads on every format: `text`, `metadata`, family views, paths, selector
-  queries, text/outline/annotated/stats views, `capabilities` and
-  `tolerance_report`.
+- Generic reads include `text`, `metadata`, paths, selector queries, views,
+  `capabilities` and `tolerance_report`. Family views cover Pages documents,
+  Keynote presentations, Numbers workbooks and ODS worksheets, including
+  cached formula values.
 - Bounded family text sinks through `File::text_to` and lazy paragraph, table,
   slide and worksheet iterators.
-- Bounded view options and streaming sinks for documents, presentations and
-  workbooks, with worksheet ranges where the format supports them.
+- Bounded view options for documents, presentations and workbooks, with
+  worksheet ranges where the format supports them.
 - Immutable edits: `set`, `add`, `remove`, `move_to` and `swap`;
   transactions with exact inverse patches; atomic and best-effort batches.
 - Atomic saves: `save`, `save_as`, `save_with`, `to_bytes` and `write_to`.
@@ -41,8 +42,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   property keys generated from the registry; checked with `mypy --strict`,
   pyright and `mypy.stubtest`.
 - Explicit typed facade modules for Word, RTF, Excel, PowerPoint, OpenDocument
-  and Apple iWork leaves, including ODF object packages and the canonical RTF
-  builder error surface.
+  and Apple iWork leaves, including ODF object packages and the canonical
+  `litchi_rtf::Error` for RTF builders.
 - Text workbooks (`sheet-text`): CSV, TSV, PRN, SYLK, DIF and fixed-width.
 - Formula evaluation (`eval`) and caller-supplied-transport web functions
   (`web-functions`).
