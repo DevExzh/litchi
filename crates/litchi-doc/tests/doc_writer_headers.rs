@@ -141,7 +141,7 @@ fn section_header_picture_round_trips_in_its_story() {
         for paragraph in header.paragraphs().unwrap() {
             for run in paragraph.runs().unwrap() {
                 if let Some(run_image) = run.image() {
-                    image = Some(run_image.clone());
+                    image = Some(*run_image);
                 }
             }
         }
