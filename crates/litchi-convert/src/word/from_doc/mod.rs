@@ -333,17 +333,15 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
 
     fn read_sections(&mut self) -> Result<()> {
         let sections = self.document.sections().to_vec();
-        if sections.is_empty() {
-            self.model.sections.push(Section {
-                end: self.model.body.len(),
-                props: SectionProps::default(),
-                headers: Default::default(),
-                footers: Default::default(),
-            });
-            return Ok(());
-        }
-        let ends = self.body_block_ends()?;
-        let count = sections.len();
+        let ends = if sections.is_empty() {
+            Vec::new()
+        } else {
+            self.body_block_ends()?
+        };
+        let count = sections
+            .len()
+            .max(self.document.header_footer_section_count())
+            .max(1);
         for (index, section) in sections.iter().enumerate() {
             let end = if index + 1 == count {
                 self.model.body.len()
@@ -356,6 +354,16 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             self.model.sections.push(Section {
                 end,
                 props: section_props(section),
+                headers,
+                footers,
+            });
+            self.recorder.converted(Category::Sections, 1);
+        }
+        for index in sections.len()..count {
+            let (headers, footers) = self.read_headers_footers(index)?;
+            self.model.sections.push(Section {
+                end: self.model.body.len(),
+                props: sections.last().map(section_props).unwrap_or_default(),
                 headers,
                 footers,
             });

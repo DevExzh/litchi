@@ -47,6 +47,20 @@ pub enum SectionHeaderFooterKind {
     FirstFooter,
 }
 
+impl SectionHeaderFooterKind {
+    /// The header-story slot used by this section-specific story.
+    pub(in crate::writer::core) const fn slot(self) -> usize {
+        match self {
+            Self::EvenHeader => HEADER_SLOT_EVEN,
+            Self::OddHeader => HEADER_SLOT_ODD,
+            Self::FirstHeader => HEADER_SLOT_FIRST,
+            Self::EvenFooter => HEADER_SLOT_EVEN + 2,
+            Self::OddFooter => HEADER_SLOT_ODD + 2,
+            Self::FirstFooter => HEADER_SLOT_FIRST + 1,
+        }
+    }
+}
+
 /// Header/footer paragraphs selected for one main-story section.
 #[derive(Debug, Default)]
 pub(in crate::writer::core) struct SectionHeaderFooter {

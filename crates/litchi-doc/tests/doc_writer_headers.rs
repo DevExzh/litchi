@@ -118,6 +118,40 @@ fn inert_header_field_round_trips_with_structural_markers() {
 }
 
 #[test]
+fn section_header_picture_round_trips_in_its_story() {
+    let png = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/officecli/examples/word/pictures-logo.png"),
+    )
+    .unwrap();
+    let mut writer = Builder::new();
+    writer.add_paragraph("Body").unwrap();
+    writer
+        .insert_section_header_picture(
+            0,
+            litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+            litchi_doc::writer::Picture::new(png.clone()).unwrap(),
+            litchi_doc::writer::FloatingPosition::new(720, 360),
+        )
+        .unwrap();
+    let package = writer.build().unwrap();
+    let document = package.document();
+    let mut image = None;
+    for header in document.headers().unwrap() {
+        for paragraph in header.paragraphs().unwrap() {
+            for run in paragraph.runs().unwrap() {
+                if let Some(run_image) = run.image() {
+                    image = Some(run_image.clone());
+                }
+            }
+        }
+    }
+    let image = image.expect("section header picture run");
+    assert_eq!(document.image_data(&image).unwrap().data().unwrap(), png);
+    assert_eq!(document.header_shape_positions().len(), 1);
+}
+
+#[test]
 fn writes_header_and_note_plcfs_through_fib_pointers() {
     fn table_field<'a>(
         fib: &FileInformationBlock,

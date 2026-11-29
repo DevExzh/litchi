@@ -639,6 +639,68 @@ impl Builder {
         self.append_header_anchor(kind, FloatingAnchorKind::Picture(item_index))
     }
 
+    /// Insert a floating picture into a section-specific header or footer.
+    ///
+    /// The picture is retained in the selected story and its anchor is
+    /// emitted after that story's existing paragraphs. This is useful when a
+    /// source package has a picture in a section-owned header or footer;
+    /// callers that need a paragraph-relative inline placement can use the
+    /// same story selection and provide the source's resolved position.
+    pub fn insert_section_header_picture(
+        &mut self,
+        section: usize,
+        kind: SectionHeaderFooterKind,
+        picture: crate::writer::images::Picture,
+        position: crate::writer::images::FloatingPosition,
+    ) -> Result<(), WriteError> {
+        let shape_id = self.allocate_header_shape_id()?;
+        let item_index = u32::try_from(self.header_pictures.len()).map_err(|_| {
+            WriteError::InvalidData("DOC header picture count exceeds the 32-bit range".to_string())
+        })?;
+        self.header_pictures.push(WriterPicture {
+            picture,
+            shape_id,
+            floating: Some(position),
+        });
+        if self.section_header_footers.len() <= section {
+            self.section_header_footers
+                .resize_with(section + 1, SectionHeaderFooter::default);
+        }
+        let selected = &mut self.section_header_footers[section];
+        let paragraphs = match kind {
+            SectionHeaderFooterKind::OddHeader => &mut selected.odd_header,
+            SectionHeaderFooterKind::EvenHeader => &mut selected.even_header,
+            SectionHeaderFooterKind::FirstHeader => &mut selected.first_header,
+            SectionHeaderFooterKind::OddFooter => &mut selected.odd_footer,
+            SectionHeaderFooterKind::EvenFooter => &mut selected.even_footer,
+            SectionHeaderFooterKind::FirstFooter => &mut selected.first_footer,
+        };
+        let paragraphs = paragraphs.get_or_insert_with(Vec::new);
+        let paragraph_index = paragraphs.len();
+        paragraphs.push(HeaderFooterParagraph::from_runs(
+            vec![(
+                "\u{0008}".to_string(),
+                CharacterFormatting {
+                    special: Some(true),
+                    ..CharacterFormatting::default()
+                },
+            )],
+            ParagraphFormatting::default(),
+        ));
+        let slot = section
+            .checked_mul(12)
+            .and_then(|base| base.checked_add(kind.slot()))
+            .ok_or_else(|| {
+                WriteError::InvalidData("DOC header picture section slot overflows".to_string())
+            })?;
+        self.header_anchors.push(HeaderAnchor {
+            slot,
+            paragraph_index,
+            kind: FloatingAnchorKind::Picture(item_index),
+        });
+        Ok(())
+    }
+
     /// Allocate the next header-drawing shape id from the header cluster.
     fn allocate_header_shape_id(&mut self) -> Result<u32, WriteError> {
         let count = self.header_shapes.len() + self.header_pictures.len();
