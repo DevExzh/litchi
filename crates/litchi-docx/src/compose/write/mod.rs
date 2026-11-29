@@ -13,8 +13,7 @@ use crate::Result;
 use crate::compose::model::{Document, ImageKind};
 use crate::compose::notice::{Notice, Place, Recorder};
 
-/// The default XML-attribute budget used by the package reader when reopening
-/// one composed part.
+/// Default per-part XML attribute ceiling used by [`write`].
 pub const MAX_PART_ATTRIBUTES: usize = 250_000;
 
 /// Typed options for composing a DOCX package.
@@ -91,7 +90,10 @@ pub fn write_with_options(model: &Document, options: Options) -> Result<Written>
     let mut recorder = Recorder::default();
     let audit_limits = xml_minifier::audit::Limits::builder()
         .attributes(options.xml_attribute_limit())
-        .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?
+        .map_err(|error| crate::Error::ComposeOptionLimit {
+            actual: error.requested(),
+            maximum: error.ceiling(),
+        })?
         .build();
     let package = write_package(model, &mut recorder, audit_limits)?;
     Ok(Written {
