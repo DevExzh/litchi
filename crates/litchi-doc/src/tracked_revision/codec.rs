@@ -745,11 +745,22 @@ pub(super) fn parse_bte(word: &[u8], table: &[u8], index: usize) -> Result<(Vec<
     Ok((fcs, pages))
 }
 
+/// The editor's error for a piece table with property modifiers: an `RgPrc`
+/// before the `Pcdt`, or a `Pcd.prm` that is not zero (MS-DOC 2.9.38,
+/// 2.9.177). Fast-saved documents store formatting there, which the editor's
+/// FKP model does not keep in step with an edit; the body facade reports it
+/// as a typed refusal.
+pub(crate) const PROPERTY_MODIFIER_PIECES: &str =
+    "the piece table carries property modifiers, as a fast-saved document does";
+
 pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
     let (offset, length) = fib_pair(word, CLX)?;
     let data = slice(table, offset, length, "CLX")?;
+    if data.first() == Some(&1) {
+        return Err(corrupted(PROPERTY_MODIFIER_PIECES));
+    }
     if data.first() != Some(&2) {
-        return Err(corrupted("fast-save RgPrc CLX is unsupported"));
+        return Err(corrupted("CLX does not begin with an RgPrc or a Pcdt"));
     }
     let size = u32_at(data, 1)? as usize;
     if size + 5 != data.len() || size < 4 || !(size - 4).is_multiple_of(12) {
@@ -789,7 +800,7 @@ pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
             return Err(corrupted("piece text exceeds WordDocument"));
         }
         if p[6] != 0 || p[7] != 0 {
-            return Err(corrupted("piece PRMs are unsupported for safe mutation"));
+            return Err(corrupted(PROPERTY_MODIFIER_PIECES));
         }
         output.push(RawPiece {
             start,

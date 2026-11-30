@@ -689,3 +689,48 @@ fn paragraphs_without_a_full_style_index_read_as_their_style() {
     let editor = RevisionEditor::open(one_byte, Limits::default()).unwrap();
     assert_eq!(editor.paragraph_grpprl(mark).unwrap(), [0, 0]);
 }
+
+/// `base_doc`'s CLX, read from the table stream.
+fn base_doc_clx() -> Vec<u8> {
+    let bytes = base_doc();
+    let package = open_object(bytes, Targets::default(), Limits::default());
+    let word = package.stream(&["WordDocument".to_string()]).unwrap();
+    let fib = FileInformationBlock::parse(word).unwrap();
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = package.stream(&[table_name.to_string()]).unwrap();
+    let (offset, length) = fib.get_table_pointer(33).unwrap();
+    table[offset as usize..(offset + length) as usize].to_vec()
+}
+
+/// A fast-saved piece table (an `RgPrc`, or a `Pcd.prm` that is not zero)
+/// is a typed refusal of the body editor, not a malformed file.
+#[test]
+fn piece_property_modifiers_are_refused_as_unsupported_content() {
+    use crate::body_text::{Error as BodyError, Refusal, Snapshot};
+
+    let clx = base_doc_clx();
+    // One Prc holding sprmPJc, ahead of the Pcdt.
+    let with_prc = [&[0x01, 0x03, 0x00, 0x03, 0x24, 0x01][..], &clx].concat();
+    // The first Pcd's Prm0 applies sprmPJc (isprm 0x05) with operand 1.
+    let mut with_prm = clx.clone();
+    let pieces = (with_prm.len() - 5 - 4) / 12;
+    let prm = 5 + (pieces + 1) * 4 + 6;
+    with_prm[prm..prm + 2].copy_from_slice(&[0x0A, 0x01]);
+    for clx in [with_prc, with_prm] {
+        let source = base_doc_with_table(33, &clx);
+        assert!(reopened_document(source.clone()).text().is_ok());
+        let error = Snapshot::open(source, Limits::default()).unwrap_err();
+        assert!(
+            matches!(error, BodyError::Refused(Refusal::PropertyModifiers)),
+            "{error}"
+        );
+        assert_eq!(
+            Refusal::PropertyModifiers.kind(),
+            litchi_core::edit::RefusalKind::UnsupportedContent
+        );
+    }
+}

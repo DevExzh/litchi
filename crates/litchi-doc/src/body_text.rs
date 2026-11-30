@@ -515,6 +515,19 @@ impl Paragraph {
     }
 }
 
+/// The body facade's error for a failed editor open: a piece table with
+/// property modifiers is a refusal, everything else invalid input.
+fn editor_open_error(error: PackageError) -> Error {
+    match &error {
+        PackageError::Corrupted(message)
+            if message == crate::tracked_revision::PROPERTY_MODIFIER_PIECES =>
+        {
+            Error::Refused(Refusal::PropertyModifiers)
+        },
+        _ => Error::Invalid(error),
+    }
+}
+
 /// A reason why an edit is outside this intentionally small safe closure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -616,6 +629,12 @@ pub enum Refusal {
     SectionNotFound,
     /// No equation object field begins at the requested position.
     EquationNotFound,
+    /// The piece table carries property modifiers, as a fast-saved document
+    /// does (an `RgPrc` or a non-zero `Pcd.prm`, MS-DOC 2.9.38 and 2.9.177).
+    /// The editor keeps formatting in the FKPs only, so it would lose or
+    /// misplace that formatting on an edit; a full save in Word removes the
+    /// modifiers.
+    PropertyModifiers,
 }
 
 /// What the CP-indexed FIB table `index` positions, for refusal messages
@@ -683,7 +702,8 @@ impl Refusal {
             | Self::AuxiliaryThreeWayMergeUnsupported
             | Self::TableBoundary
             | Self::AnchoredContent
-            | Self::RangeBoundary { .. } => RefusalKind::UnsupportedContent,
+            | Self::RangeBoundary { .. }
+            | Self::PropertyModifiers => RefusalKind::UnsupportedContent,
         }
     }
 }
@@ -822,6 +842,9 @@ impl std::fmt::Display for Refusal {
             Self::EquationNotFound => {
                 formatter.write_str("no DOC equation object field begins at the requested position")
             },
+            Self::PropertyModifiers => formatter.write_str(
+                "the DOC piece table carries property modifiers, as a fast-saved document does; save it in Word without fast save before editing",
+            ),
         }
     }
 }
@@ -1098,7 +1121,7 @@ impl Snapshot {
                 Err(original_error) => {
                     validate_original_source_for_fallback(&bytes, source_limits)?;
                     let Some(candidate) = unsigned_doc_source(&bytes) else {
-                        return Err(Error::Invalid(original_error));
+                        return Err(editor_open_error(original_error));
                     };
                     let candidate: Arc<[u8]> = Arc::from(candidate.into_boxed_slice());
                     let (editor, ole) =
@@ -1111,7 +1134,7 @@ impl Snapshot {
                                     .map(|_| ())
                             },
                         )
-                        .map_err(Error::Invalid)?;
+                        .map_err(editor_open_error)?;
                     (editor, ole, Some(candidate))
                 },
             };
@@ -1228,7 +1251,7 @@ impl Snapshot {
                             for event in failed_strict_events.drain(..) {
                                 cfb_observer(event);
                             }
-                            return Err(Error::Invalid(original_error));
+                            return Err(editor_open_error(original_error));
                         };
                         let candidate: Arc<[u8]> = Arc::from(candidate.into_boxed_slice());
                         let (_editor, ole) =
@@ -1242,7 +1265,7 @@ impl Snapshot {
                                         .map(|_| ())
                                 },
                             )
-                            .map_err(Error::Invalid)?;
+                            .map_err(editor_open_error)?;
                         Ok((ole, true, Some(candidate)))
                     },
                 }
@@ -1873,7 +1896,7 @@ impl Snapshot {
             self.protection_policy.clone(),
             |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
         )
-        .map_err(Error::Invalid)?;
+        .map_err(editor_open_error)?;
         editor.set_retained_render_limit(self.transaction_limits.max_retained_render_bytes());
         Ok(editor)
     }
@@ -1983,7 +2006,7 @@ impl Edit {
             self.source.protection_policy.clone(),
             |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
         )
-        .map_err(Error::Invalid)?;
+        .map_err(editor_open_error)?;
         editor
             .set_retained_render_limit(self.source.transaction_limits.max_retained_render_bytes());
         Ok(editor)
@@ -3102,7 +3125,7 @@ impl Edit {
                         crate::package::preflight_declared_streams(ole, source_limits).map(|_| ())
                     },
                 )
-                .map_err(Error::Invalid)?;
+                .map_err(editor_open_error)?;
             let document = crate::Document::from_ole_with_options(
                 &mut ole,
                 PackageOpenOptions::default().source_limits(self.source.source_limits),
