@@ -240,13 +240,18 @@ impl InfoEdit {
     /// Stage a text member; `None` removes it.
     ///
     /// # Errors
-    /// Returns an invalid-value refusal for text longer than the metadata
-    /// size limit, or text holding control characters (line breaks, tabs),
-    /// which the information group's `#PCDATA` does not keep.
+    /// Returns [`Error::InputTooLarge`] for text longer than the 64 KiB a
+    /// reader decodes as one text run, and an invalid-value refusal for text
+    /// holding control characters (line breaks, tabs), which the information
+    /// group's `#PCDATA` does not keep.
     pub fn set_text(&mut self, member: InfoText, value: Option<&str>) -> Result<&mut Self, Error> {
         if let Some(text) = value {
-            if text.len() > crate::metadata::info::MAX_INFO_TEXT_BYTES {
-                return Err(invalid("RTF info text exceeds the metadata size limit"));
+            // The reader decodes one text token of at most this many bytes.
+            if text.len() > crate::parser::MAX_TEXT_INTERMEDIATE_BYTES {
+                return Err(Error::InputTooLarge {
+                    observed: text.len(),
+                    limit: crate::parser::MAX_TEXT_INTERMEDIATE_BYTES,
+                });
             }
             if text.chars().any(char::is_control) {
                 return Err(invalid("RTF info text cannot hold control characters"));
@@ -554,8 +559,10 @@ struct InfoLayout {
     insertion: usize,
 }
 
-/// Header destinations RTF 1.9.1 places before the information group.
-const HEADER_TABLES: [&[u8]; 13] = [
+/// Header destinations RTF 1.9.1 (`<File>`, `<header>`) places before the
+/// information group, and the default-formatting destinations Word writes
+/// among them.
+const HEADER_TABLES: [&[u8]; 15] = [
     b"fonttbl",
     b"filetbl",
     b"colortbl",
@@ -569,6 +576,29 @@ const HEADER_TABLES: [&[u8]; 13] = [
     b"mmathPr",
     b"generator",
     b"pgptbl",
+    b"defchp",
+    b"defpap",
+];
+
+/// Root control words of the RTF 1.9.1 `<header>`: the character set, the
+/// default fonts and languages, and the Unicode fallback count.
+const HEADER_CONTROLS: [&[u8]; 16] = [
+    b"ansi",
+    b"mac",
+    b"pc",
+    b"pca",
+    b"ansicpg",
+    b"deff",
+    b"adeff",
+    b"stshfdbch",
+    b"stshfloch",
+    b"stshfhich",
+    b"stshfbi",
+    b"deflang",
+    b"deflangfe",
+    b"adeflang",
+    b"uc",
+    b"fbidis",
 ];
 
 fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
@@ -642,8 +672,16 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     // A bare numeric member (`\version2`).
                     members.push((word.0..word.1, range));
                 }
-                // Root-level controls between the header tables (`\deff0`,
-                // `\ansicpg1252`) keep the header open.
+                // The header's root controls (`\ansi\ansicpg1252\deff0`)
+                // extend it; any other root control (`\paperw`, `\pard`)
+                // belongs to the document and ends it.
+                else if depth == 1 && header_open {
+                    if HEADER_CONTROLS.contains(&name) {
+                        insertion = range.end;
+                    } else {
+                        header_open = false;
+                    }
+                }
             },
             Item::Other => {
                 let text = bytes.get(range.clone()).unwrap_or_default();
@@ -789,6 +827,38 @@ mod tests {
         let commit = same.commit().unwrap();
         assert!(!commit.diagnostics().changed());
         assert_eq!(commit.package().to_bytes().unwrap(), source.as_bytes());
+    }
+
+    #[test]
+    fn places_a_new_group_after_the_whole_header() {
+        for (source, expected) in [
+            (
+                r"{\rtf1\ansi\ansicpg1251\deff0 \pard Body\par}",
+                r"{\rtf1\ansi\ansicpg1251\deff0 {\info{\title T}}\pard Body\par}",
+            ),
+            (
+                r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\defchp \fs22}{\*\defpap \ql}{\stylesheet{\s0 Normal;}}\paperw12240\pard Body\par}",
+                r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\defchp \fs22}{\*\defpap \ql}{\stylesheet{\s0 Normal;}}{\info{\title T}}\paperw12240\pard Body\par}",
+            ),
+        ] {
+            let mut staged = edit(source);
+            staged.set_text(InfoText::Title, Some("T")).unwrap();
+            assert_eq!(published(staged), expected);
+        }
+    }
+
+    #[test]
+    fn refuses_text_longer_than_one_reader_text_run() {
+        let mut staged = edit(r"{\rtf1 Body}");
+        let long = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES + 1);
+        assert!(matches!(
+            staged.set_text(InfoText::Title, Some(&long)),
+            Err(Error::InputTooLarge { .. })
+        ));
+        let longest = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES);
+        staged.set_text(InfoText::Title, Some(&longest)).unwrap();
+        let reopened = Package::parse(&published(staged)).unwrap();
+        assert_eq!(reopened.info().title.as_deref(), Some(longest.as_str()));
     }
 
     #[test]
