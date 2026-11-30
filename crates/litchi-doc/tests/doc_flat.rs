@@ -21,10 +21,19 @@ fn a_word2_file_is_recognised_as_a_flat_word_file() {
 #[test]
 fn a_flat_file_opens_through_its_image() {
     let bytes = fixture("883207.doc");
-    match Package::from_bytes(&bytes) {
-        Err(Error::UnsupportedVersion { nfib, name }) => {
-            assert_eq!((nfib, name), (0x2D, "Word 2.0"));
-        },
-        other => panic!("expected the Word 2.0 refusal, got {other:?}"),
-    }
+    let package = Package::from_bytes(&bytes).unwrap();
+    assert!(package.is_flat_file());
+    assert_eq!(package.to_bytes().unwrap(), bytes);
+    // The image holds the file as its `WordDocument` stream.
+    let image = package.shared_source();
+    assert_eq!(image.open_stream(&["WordDocument"]).unwrap(), bytes);
+}
+
+#[test]
+fn a_flat_file_header_with_a_short_fib_is_corrupt() {
+    let bytes = fixture("883207.doc");
+    assert!(matches!(
+        Package::from_bytes(&bytes[..0x100]),
+        Err(Error::Corrupted(_))
+    ));
 }

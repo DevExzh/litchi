@@ -735,6 +735,123 @@ mod tests {
         stsh
     }
 
+    /// A budget of `bytes`.
+    fn budget(bytes: usize) -> Budget {
+        Budget::new(
+            SourceLimits::builder()
+                .max_aggregate_bytes(bytes)
+                .unwrap()
+                .build()
+                .unwrap(),
+        )
+    }
+
+    fn assert_refused(budget: &mut Budget) {
+        assert!(matches!(
+            budget.check(),
+            Err(Error::Limit {
+                kind: crate::package::SourceLimitKind::AggregateBytes,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn every_translated_table_is_charged_before_it_is_built() {
+        let mut report = Report::default();
+        let mut tiny = budget(16);
+        let styles = stylesheet(Some(&word2_stsh()), 0, &mut report, &mut tiny);
+        assert!(styles.stsh.is_empty());
+        assert_refused(&mut tiny);
+
+        let mut plc = Vec::new();
+        for cp in [0u32, 10] {
+            plc.extend_from_slice(&cp.to_le_bytes());
+        }
+        plc.extend_from_slice(&[0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+        let mut image = Image {
+            bytes: Vec::new(),
+            appended: Vec::new(),
+        };
+        let mut tiny = budget(16);
+        assert!(sections(&plc, &[], 0, &[0; 256], &mut image, &mut report, &mut tiny).is_empty());
+        assert_refused(&mut tiny);
+
+        let mut tiny = budget(8);
+        assert!(bookmark_starts(&plc[..10], 0, &mut report, &mut tiny).is_empty());
+        assert_refused(&mut tiny);
+
+        let mut tiny = budget(8);
+        let clx = [2, 16, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(
+            super::clx(&clx, &[0; 256], 0, &mut report, &mut tiny)
+                .unwrap()
+                .is_empty()
+        );
+        assert_refused(&mut tiny);
+
+        // One character page of one run.
+        let mut page = vec![0u8; PAGE];
+        page[4..8].copy_from_slice(&1u32.to_le_bytes());
+        page[8] = 10;
+        page[20] = 1;
+        page[21] = 0x01;
+        page[PAGE - 1] = 1;
+        let mut tiny = budget(16);
+        let read = runs(
+            &[0],
+            Kind::Character,
+            &page,
+            &[0; 256],
+            &mut report,
+            &mut tiny,
+        );
+        assert!(read.is_empty());
+        assert_refused(&mut tiny);
+        let mut ample = budget(1 << 20);
+        let read = runs(
+            &[0],
+            Kind::Character,
+            &page,
+            &[0; 256],
+            &mut report,
+            &mut ample,
+        );
+        assert_eq!(read[0][0].grpprl, [85, 129]);
+    }
+
+    #[test]
+    fn piece_modifiers_move_to_word6_opcodes() {
+        // Two pieces: one bold by an inline modifier (Word 2.0 opcode 60),
+        // one with a half-point size, which needs a two-byte Word 6 operand
+        // and so moves into a property group.
+        let mut plc = Vec::new();
+        for cp in [0u32, 4, 8] {
+            plc.extend_from_slice(&cp.to_le_bytes());
+        }
+        for (fc, prm) in [
+            (0x180u32, (60u16 << 1) | (129 << 8)),
+            (0x184, (74 << 1) | (24 << 8)),
+        ] {
+            plc.extend_from_slice(&0u16.to_le_bytes());
+            plc.extend_from_slice(&fc.to_le_bytes());
+            plc.extend_from_slice(&prm.to_le_bytes());
+        }
+        let mut clx = vec![2];
+        clx.extend_from_slice(&u16::try_from(plc.len()).unwrap().to_le_bytes());
+        clx.extend_from_slice(&plc);
+        let mut report = Report::default();
+        let mut ample = budget(1 << 20);
+        let out = super::clx(&clx, &[0; 256], 0, &mut report, &mut ample).unwrap();
+        // The group, then the piece table with a four-byte length.
+        assert_eq!(&out[..6], [1, 3, 0, 99, 24, 0]);
+        assert_eq!(out[6], 2);
+        assert_eq!(&out[7..11], 28u32.to_le_bytes());
+        let pcds = &out[11 + 12..];
+        assert_eq!(&pcds[6..8], ((85u16 << 1) | (129 << 8)).to_le_bytes());
+        assert_eq!(&pcds[14..16], 1u16.to_le_bytes());
+    }
+
     #[test]
     fn a_word2_stylesheet_becomes_a_word6_stylesheet() {
         let mut report = Report::default();

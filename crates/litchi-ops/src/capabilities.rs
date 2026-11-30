@@ -171,8 +171,8 @@ pub struct Capabilities {
     coverage: Coverage,
     ordinary_output_protected: bool,
     /// For a file report, why the opened document refuses edits although its
-    /// format is editable: a Word 6.0/95 `.doc` is read-only (a save
-    /// publishes its untouched source).
+    /// format is editable: a Word for Windows 2.0 or Word 6.0/95 `.doc` is
+    /// read-only (a save publishes its untouched source).
     read_only: Option<&'static str>,
     /// For a file report, whether the file is a Word-family file stored
     /// without a compound file: it has no package structure to read, write,
@@ -1482,8 +1482,10 @@ fn read_only(file: &File) -> Option<&'static str> {
     match file {
         #[cfg(feature = "doc")]
         File::Doc(handle) => handle.word_version().map(|version| match version {
+            litchi_doc::word6::Version::Word2 => "Word for Windows 2.0 documents are read-only",
             litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
-            _ => "Word 95 documents are read-only",
+            litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
+            _ => "documents of this Word release are read-only",
         }),
         File::Signed(signed) => read_only(signed.file()),
         _ => None,

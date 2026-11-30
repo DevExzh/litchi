@@ -195,3 +195,80 @@ fn put(
         fib.pairs[index] = (at, u32::try_from(bytes.len()).unwrap_or(0));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::SourceLimits;
+
+    /// A Word 2.0 file whose text is `text`, with a footnote story of
+    /// `footnote` characters at its end and a field table over the main
+    /// text.
+    fn file(text: &[u8], footnote: u32) -> (Fib, Image) {
+        let mut file = vec![0u8; 0x180];
+        file[0..2].copy_from_slice(&0xA5DBu16.to_le_bytes());
+        file[2..4].copy_from_slice(&0x2Du16.to_le_bytes());
+        file[0x18..0x1C].copy_from_slice(&0x180u32.to_le_bytes());
+        let end = 0x180 + u32::try_from(text.len()).unwrap();
+        file[0x1C..0x20].copy_from_slice(&end.to_le_bytes());
+        let main = u32::try_from(text.len()).unwrap() - footnote;
+        file[0x34..0x38].copy_from_slice(&main.to_le_bytes());
+        file[0x38..0x3C].copy_from_slice(&footnote.to_le_bytes());
+        file.extend_from_slice(text);
+        let fib = super::super::fib(&file).unwrap();
+        (
+            fib,
+            Image {
+                bytes: file,
+                appended: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn paragraph_and_cell_ends_become_single_marks() {
+        let text = b"A\r\nB\r\x07C\r\nF\r\n";
+        let (mut fib, mut image) = file(text, 3);
+        // A field table over the main text: a field from C to the end.
+        let mut plc = Vec::new();
+        for cp in [6u32, 9] {
+            plc.extend_from_slice(&cp.to_le_bytes());
+        }
+        plc.extend_from_slice(&[0x13, 0]);
+        let at = image
+            .append(&plc, 0, &mut Budget::new(SourceLimits::default()))
+            .unwrap();
+        fib.pairs[pointer::PLCFFLD_MOM] = (at, u32::try_from(plc.len()).unwrap());
+        let mut budget = Budget::new(SourceLimits::default());
+        normalise_marks(&mut fib, &mut image, &mut budget).unwrap();
+        let table = PieceTable::parse(&fib, &image.bytes).unwrap();
+        let decoded: Vec<u8> = table
+            .pieces
+            .iter()
+            .flat_map(|piece| {
+                image.bytes[piece.fc as usize..(piece.fc + piece.len()) as usize].to_vec()
+            })
+            .collect();
+        assert_eq!(decoded, b"A\rB\x07C\rF\r");
+        assert_eq!(fib.character_counts()[..2], [6, 2]);
+        let fields = fib.table(&image.bytes, pointer::PLCFFLD_MOM).unwrap();
+        assert_eq!(&fields[..8], [4, 0, 0, 0, 6, 0, 0, 0]);
+        // Each moved table is reported at its own file offset.
+        assert_eq!(image.origin(fib.pairs[pointer::CLX].0), 0);
+    }
+
+    #[test]
+    fn the_shortened_pieces_are_charged_before_they_are_built() {
+        let (mut fib, mut image) = file(b"A\r\nB\r\n", 0);
+        let mut budget = Budget::new(
+            SourceLimits::builder()
+                .max_aggregate_bytes(16)
+                .unwrap()
+                .build()
+                .unwrap(),
+        );
+        normalise_marks(&mut fib, &mut image, &mut budget).unwrap();
+        assert!(budget.check().is_err());
+        assert_eq!(fib.pairs[pointer::CLX], (0, 0));
+    }
+}
