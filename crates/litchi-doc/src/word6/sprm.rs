@@ -73,8 +73,9 @@ enum Lowering {
 /// does not define it.
 const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
     use Lowering::{
-        Border, CellBorders, Consumed, Font, FontSize, FrameHeight, LegacyBorder, TabChanges, Omitted, Picture, Plain,
-        Same, SameVariable, Style, Symbol, TableBorders, TableDefinition, Unmapped,
+        Border, CellBorders, Consumed, Font, FontSize, FrameHeight, LegacyBorder, Omitted, Picture,
+        Plain, Same, SameVariable, Style, Symbol, TabChanges, TableBorders, TableDefinition,
+        Unmapped,
     };
     use Operand::{Fixed, Tabs, Variable, Wide};
     let one = Fixed(1);
@@ -291,7 +292,10 @@ pub(super) fn sprms<'g>(
                 None => (1, body + 1, None),
             },
         };
-        let Some(end) = len.map(|len| start + len).filter(|end| *end <= grpprl.len()) else {
+        let Some(end) = len
+            .map(|len| start + len)
+            .filter(|end| *end <= grpprl.len())
+        else {
             report.record(Defect::TruncatedSprm, location);
             offset = grpprl.len();
             return None;
@@ -344,7 +348,8 @@ impl CharacterHints {
         let mut hints = Self::default();
         for sprm in sprms {
             let word = || {
-                (sprm.operand.len() >= 2).then(|| u16::from_le_bytes([sprm.operand[0], sprm.operand[1]]))
+                (sprm.operand.len() >= 2)
+                    .then(|| u16::from_le_bytes([sprm.operand[0], sprm.operand[1]]))
             };
             match sprm.opcode {
                 93 => hints.font = word().or(hints.font),
@@ -506,7 +511,11 @@ pub(super) fn lower(
             },
             Lowering::CellBorders { legacy } => {
                 let brc = u16::from_le_bytes([operand[3], operand[4]]);
-                let brc = if legacy { legacy_border(brc) } else { border(brc) };
+                let brc = if legacy {
+                    legacy_border(brc)
+                } else {
+                    border(brc)
+                };
                 out.extend_from_slice(&0xD620u16.to_le_bytes());
                 out.push(7);
                 out.extend_from_slice(&operand[..3]);

@@ -76,7 +76,11 @@ impl Word6 {
     }
 
     fn text(&self) -> Vec<u8> {
-        let mut text: Vec<u8> = self.paragraphs.iter().flat_map(|p| p.text.clone()).collect();
+        let mut text: Vec<u8> = self
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.text.clone())
+            .collect();
         if let Some((_, stories)) = &self.headers {
             for story in stories {
                 text.extend_from_slice(story);
@@ -142,7 +146,10 @@ impl Word6 {
             body.push(u8::try_from(ffn.len()).unwrap());
             body.extend_from_slice(&ffn);
         }
-        let mut table = u16::try_from(body.len() + 2).unwrap().to_le_bytes().to_vec();
+        let mut table = u16::try_from(body.len() + 2)
+            .unwrap()
+            .to_le_bytes()
+            .to_vec();
         table.extend_from_slice(&body);
         table
     }
@@ -200,7 +207,8 @@ impl Word6 {
         }
         let count = entries.len();
         for (index, fc) in boundaries.iter().enumerate() {
-            page[index * 4..index * 4 + 4].copy_from_slice(&u32::try_from(*fc).unwrap().to_le_bytes());
+            page[index * 4..index * 4 + 4]
+                .copy_from_slice(&u32::try_from(*fc).unwrap().to_le_bytes());
         }
         page[511] = u8::try_from(count).unwrap();
         let mut top = 510usize;
@@ -238,10 +246,12 @@ impl Word6 {
         let mut page = [0u8; 512];
         let count = paragraph_ranges.len();
         for (index, (start, _, _)) in paragraph_ranges.iter().enumerate() {
-            page[index * 4..index * 4 + 4].copy_from_slice(&u32::try_from(*start).unwrap().to_le_bytes());
+            page[index * 4..index * 4 + 4]
+                .copy_from_slice(&u32::try_from(*start).unwrap().to_le_bytes());
         }
         let last_end = paragraph_ranges.last().unwrap().1;
-        page[count * 4..count * 4 + 4].copy_from_slice(&u32::try_from(last_end).unwrap().to_le_bytes());
+        page[count * 4..count * 4 + 4]
+            .copy_from_slice(&u32::try_from(last_end).unwrap().to_le_bytes());
         page[511] = u8::try_from(count).unwrap();
         let mut top = 510usize;
         for (index, (_, _, paragraph)) in paragraph_ranges.iter().enumerate() {
@@ -429,7 +439,10 @@ fn word6_paragraphs_runs_and_styles_read_through_the_document_model() {
         .iter()
         .map(|run| (run.text().unwrap().to_string(), run.bold(), run.font_size()))
         .collect();
-    assert!(bold.contains(&("world".to_string(), Some(true), Some(24))), "{bold:?}");
+    assert!(
+        bold.contains(&("world".to_string(), Some(true), Some(24))),
+        "{bold:?}"
+    );
     let quote = &paragraphs[1];
     assert_eq!(
         quote.properties().justification,
@@ -455,7 +468,11 @@ fn word6_paragraphs_runs_and_styles_read_through_the_document_model() {
         Some("Times New Roman"),
         "the 8-bit font table lowers to the Word 97 one"
     );
-    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
     assert!(word6_defects(&package).is_empty());
     assert!(document.word6_omissions().is_empty());
 }
@@ -493,8 +510,15 @@ fn word6_tables_come_from_the_in_table_paragraph_properties() {
         .map(|cell| cell.text().unwrap().to_string())
         .collect();
     assert_eq!(cells.len(), 2);
-    assert!(cells[0].starts_with('A') && cells[1].starts_with('B'), "{cells:?}");
-    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+    assert!(
+        cells[0].starts_with('A') && cells[1].starts_with('B'),
+        "{cells:?}"
+    );
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
 }
 
 #[test]
@@ -519,10 +543,15 @@ fn fast_saved_pieces_read_in_character_order_with_their_modifiers() {
         .map(|run| (run.text().unwrap().to_string(), run.bold()))
         .collect();
     assert!(
-        bold.iter().any(|(text, bold)| text.contains("half") && *bold == Some(true)),
+        bold.iter()
+            .any(|(text, bold)| text.contains("half") && *bold == Some(true)),
         "the modifier of the later piece applies: {bold:?}"
     );
-    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
 }
 
 #[test]
@@ -571,8 +600,16 @@ fn sparse_header_tables_expand_to_the_word_97_slots() {
         .collect();
     assert!(stories.contains(&"Head".to_string()), "{stories:?}");
     assert!(stories.contains(&"Foot".to_string()), "{stories:?}");
-    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
-    assert!(word6_defects(&package).is_empty(), "{:?}", word6_defects(&package));
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
+    assert!(
+        word6_defects(&package).is_empty(),
+        "{:?}",
+        word6_defects(&package)
+    );
 }
 
 #[test]
@@ -667,7 +704,12 @@ fn word_1_and_2_fibs_in_a_compound_file_are_refused_by_name() {
         .paragraph(b"x\r", 0, &[])
         .build();
         match Package::from_bytes(&bytes) {
-            Err(error @ Error::UnsupportedVersion { nfib: found, name: found_name }) => {
+            Err(
+                error @ Error::UnsupportedVersion {
+                    nfib: found,
+                    name: found_name,
+                },
+            ) => {
                 assert_eq!((found, found_name), (nfib, name));
                 assert!(error.to_string().contains("not supported"), "{error}");
             },
@@ -680,9 +722,7 @@ fn word_1_and_2_fibs_in_a_compound_file_are_refused_by_name() {
 fn a_word_97_layout_stamped_with_a_word6_nfib_is_corrupt() {
     // A Word 6 nFib names the Word 6 layout, which starts with wIdent
     // 0xA5DC; the Word 97 identifier makes the FIB inconsistent.
-    let mut stream = Word6::new()
-        .paragraph(b"x\r", 0, &[])
-        .word_document();
+    let mut stream = Word6::new().paragraph(b"x\r", 0, &[]).word_document();
     stream[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
     let mut writer = litchi_cfb::OleWriter::new();
     writer.create_stream(&["WordDocument"], &stream).unwrap();
@@ -728,7 +768,11 @@ fn a_fast_saved_word6_report_with_a_table_and_endnotes() {
     let document = package.document();
     assert_eq!(document.word_version(), Some(Version::Word6));
     let text = document.text().unwrap();
-    assert!(text.contains("SPTR SITE SELECTION ANALYSIS"), "{}", &text[..200]);
+    assert!(
+        text.contains("SPTR SITE SELECTION ANALYSIS"),
+        "{}",
+        &text[..200]
+    );
     let tables = document.tables().unwrap();
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].rows().unwrap().len(), 24);
@@ -758,7 +802,11 @@ fn a_fast_saved_macintosh_word95_addendum() {
     assert!(text.contains("Announcement of Opportunity - Hubble Space Telescope"));
     // Curly quotes and the dash decode from the Macintosh character set.
     assert!(!text.contains('\u{fffd}'));
-    assert!(document.word6_omissions().contains(&Omission::AutoNumbering));
+    assert!(
+        document
+            .word6_omissions()
+            .contains(&Omission::AutoNumbering)
+    );
     assert_lowering_is_conformant(&package);
 }
 
@@ -777,7 +825,10 @@ fn every_editor_refuses_a_read_only_word6_package() {
     let package = Word6::new().paragraph(b"Read only\r", 0, &[]).open();
     let read_only = |error: &dyn std::fmt::Display| {
         let message = error.to_string();
-        assert!(message.contains("Word 6.0 documents are read-only"), "{message}");
+        assert!(
+            message.contains("Word 6.0 documents are read-only"),
+            "{message}"
+        );
     };
     read_only(&package.edit().unwrap_err());
     read_only(&package.edit_metadata().unwrap_err());
@@ -787,6 +838,8 @@ fn every_editor_refuses_a_read_only_word6_package() {
     read_only(&package.edit_captions().unwrap_err());
     assert!(matches!(
         package.edit(),
-        Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(Version::Word6)))
+        Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(
+            Version::Word6
+        )))
     ));
 }

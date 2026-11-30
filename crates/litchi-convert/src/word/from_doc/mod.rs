@@ -457,9 +457,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             seen.push(defect);
             let category = match defect {
                 Defect::Omitted(Omission::AutoNumbering) => Category::Numbering,
-                Defect::Omitted(Omission::DrawingObjects | Omission::TextBoxes) => {
-                    Category::Shapes
-                },
+                Defect::Omitted(Omission::DrawingObjects | Omission::TextBoxes) => Category::Shapes,
                 Defect::Omitted(Omission::Picture) => Category::Images,
                 Defect::Omitted(Omission::Macros) => Category::Macros,
                 Defect::Omitted(Omission::CommentRanges) | Defect::CommentHeading => {

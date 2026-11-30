@@ -59,7 +59,8 @@ pub(super) struct Stylesheet {
 }
 
 fn word(data: &[u8], at: usize) -> Option<u16> {
-    data.get(at..at + 2).map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+    data.get(at..at + 2)
+        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
 impl Stylesheet {
@@ -186,7 +187,9 @@ impl Stylesheet {
     }
 
     fn exists(&self, istd: u16) -> bool {
-        self.styles.get(usize::from(istd)).is_some_and(Option::is_some)
+        self.styles
+            .get(usize::from(istd))
+            .is_some_and(Option::is_some)
     }
 
     /// Point every base and next link at an existing style and break
@@ -215,7 +218,11 @@ impl Stylesheet {
         for index in 0..self.styles.len() {
             let mut seen = Vec::new();
             let mut current = u16::try_from(index).unwrap_or(NIL);
-            while let Some(style) = self.styles.get(usize::from(current)).and_then(Option::as_ref) {
+            while let Some(style) = self
+                .styles
+                .get(usize::from(current))
+                .and_then(Option::as_ref)
+            {
                 if seen.contains(&current) {
                     report.record(Defect::StyleLink, style.location);
                     if let Some(style) = &mut self.styles[usize::from(current)] {
@@ -273,11 +280,8 @@ impl Stylesheet {
         let mut current = istd;
         for _ in 0..self.styles.len() {
             let style = self.styles.get(usize::from(current))?.as_ref()?;
-            let hints = sprm::CharacterHints::of(&sprm::collect(
-                &style.character,
-                style.location,
-                report,
-            ));
+            let hints =
+                sprm::CharacterHints::of(&sprm::collect(&style.character, style.location, report));
             if hints.font.is_some() {
                 return hints.font;
             }

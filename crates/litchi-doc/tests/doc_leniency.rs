@@ -138,7 +138,8 @@ fn structural_defects_stay_fatal_when_tolerating_stylesheet_defects() {
     }
     let mut corrupted = Cursor::new(Vec::new());
     writer.write_to(&mut corrupted).unwrap();
-    let mut package = Reader::from_reader(Cursor::new(corrupted.into_inner())).expect("container opens");
+    let mut package =
+        Reader::from_reader(Cursor::new(corrupted.into_inner())).expect("container opens");
 
     assert!(
         package

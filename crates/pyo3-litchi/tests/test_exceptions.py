@@ -216,11 +216,6 @@ class RaisedErrorTests(unittest.TestCase):
                 self.assertIsNone(error.suggestion)
 
     def test_unsupported_variants(self) -> None:
-        self.assertError(
-            raised(L.Document, fixture("ole/doc/word6-no-table-stream.doc")),
-            L.UnsupportedError,
-            ErrorCode.UnsupportedFormat,
-        )
         for opener in OPENERS:
             with self.subTest(opener=opener.__name__):
                 self.assertError(

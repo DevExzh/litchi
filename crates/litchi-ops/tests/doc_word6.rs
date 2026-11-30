@@ -20,7 +20,10 @@ fn assert_read_only(error: &litchi_ops::Error, version: &str) {
     let message = error.to_string();
     assert!(message.contains(version), "{message}");
     assert!(message.contains("read-only"), "{message}");
-    assert!(message.contains("DOCX"), "the refusal names the conversion: {message}");
+    assert!(
+        message.contains("DOCX"),
+        "the refusal names the conversion: {message}"
+    );
 }
 
 #[test]
@@ -46,8 +49,15 @@ fn word6_documents_open_as_doc_and_read() {
         ] {
             // Some views are not offered for DOC at all; none fails untyped.
             if let Err(error) = file.view(mode) {
-                assert_ne!(error.code(), Code::InternalError, "{name} {mode:?}: {error}");
-                assert!(!error.to_string().contains("read-only"), "{name} {mode:?}: {error}");
+                assert_ne!(
+                    error.code(),
+                    Code::InternalError,
+                    "{name} {mode:?}: {error}"
+                );
+                assert!(
+                    !error.to_string().contains("read-only"),
+                    "{name} {mode:?}: {error}"
+                );
             }
         }
         let ToleranceReport::Doc(report) = file.tolerance_report().unwrap() else {
@@ -63,7 +73,10 @@ fn word6_documents_open_as_doc_and_read() {
         let capabilities = file.capabilities();
         for verb in [Verb::Set, Verb::Add, Verb::Remove, Verb::Save] {
             assert!(
-                !matches!(capabilities.verb(verb), litchi_ops::capabilities::Support::Supported),
+                !matches!(
+                    capabilities.verb(verb),
+                    litchi_ops::capabilities::Support::Supported
+                ),
                 "{name}: {verb:?} is refused"
             );
         }
@@ -90,13 +103,19 @@ fn word6_edits_and_saves_refuse_by_version() {
     );
     assert_read_only(
         &file
-            .set("/body/p[1]", props! { litchi_ops::Key::wire("text") => "changed" })
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "changed" },
+            )
             .unwrap_err(),
         "Word 6.0",
     );
     assert_read_only(
         &file
-            .set("/metadata", props! { litchi_ops::Key::wire("title") => "changed" })
+            .set(
+                "/metadata",
+                props! { litchi_ops::Key::wire("title") => "changed" },
+            )
             .unwrap_err(),
         "Word 6.0",
     );

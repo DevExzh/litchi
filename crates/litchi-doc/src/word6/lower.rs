@@ -155,7 +155,12 @@ pub(crate) fn lower(source: &[u8], has_password: bool, limits: SourceLimits) -> 
         });
     }
     let image_len = TEXT_BASE
-        .checked_add(source.len().checked_mul(2).ok_or_else(|| too_large(limits, u64::MAX))?)
+        .checked_add(
+            source
+                .len()
+                .checked_mul(2)
+                .ok_or_else(|| too_large(limits, u64::MAX))?,
+        )
         .ok_or_else(|| too_large(limits, u64::MAX))?;
     if image_len > limits.max_aggregate_bytes() {
         return Err(too_large(limits, image_len as u64));
@@ -231,13 +236,11 @@ impl Targets for Mapping<'_> {
                 PictureLocation::Lowered(at)
             },
             Err(true) => PictureLocation::Unsupported,
-            Err(false) => PictureLocation::Absent(
-                if (fc_pic as usize) < self.source.len() {
-                    fc_pic
-                } else {
-                    u32::MAX
-                },
-            ),
+            Err(false) => PictureLocation::Absent(if (fc_pic as usize) < self.source.len() {
+                fc_pic
+            } else {
+                u32::MAX
+            }),
         };
         self.pictures.insert(fc_pic, location);
         location
@@ -342,7 +345,8 @@ impl<'s> Lowering<'s> {
     fn run(mut self, image_len: usize, limits: SourceLimits) -> Result<Lowered> {
         let pieces = PieceTable::parse(&self.fib, self.source)?;
         let location = self.location(pointer::STSHF);
-        self.styles = Stylesheet::parse(self.word6_table(pointer::STSHF), location, &mut self.report);
+        self.styles =
+            Stylesheet::parse(self.word6_table(pointer::STSHF), location, &mut self.report);
 
         let (chp_first, chp_count) = self.fib.character_pages();
         let (pap_first, pap_count) = self.fib.paragraph_pages();
@@ -371,8 +375,18 @@ impl<'s> Lowering<'s> {
         let mut word_document = zeroed(image_len)?;
         self.decode_text(&pieces, &chp_runs, &pap_runs, &fonts, &mut word_document);
 
-        self.lower_pages(&chp_runs, Kind::Character, pointer::PLCFBTE_CHPX, &mut word_document);
-        self.lower_pages(&pap_runs, Kind::Paragraph, pointer::PLCFBTE_PAPX, &mut word_document);
+        self.lower_pages(
+            &chp_runs,
+            Kind::Character,
+            pointer::PLCFBTE_CHPX,
+            &mut word_document,
+        );
+        self.lower_pages(
+            &pap_runs,
+            Kind::Paragraph,
+            pointer::PLCFBTE_PAPX,
+            &mut word_document,
+        );
         self.lower_pieces(&pieces, &pap_runs);
         let header_flags = self.lower_sections(&mut word_document);
         self.lower_headers(&header_flags);
@@ -430,14 +444,20 @@ impl<'s> Lowering<'s> {
         let mut double_byte = false;
         for font in fonts {
             let mut font_report = Report::default();
-            charsets.push(text::font_charset(font.charset, text, location, &mut font_report));
+            charsets.push(text::font_charset(
+                font.charset,
+                text,
+                location,
+                &mut font_report,
+            ));
             double_byte |= !font_report.tolerance.is_clean();
             // LibreOffice decodes Word 6 font names in the font's own
             // character set, with Symbol fonts read as Windows-1252.
-            let charset = match text::font_charset(font.charset, text, location, &mut Report::default()) {
-                Some(Charset::Symbol) | None => language,
-                Some(charset) => charset,
-            };
+            let charset =
+                match text::font_charset(font.charset, text, location, &mut Report::default()) {
+                    Some(Charset::Symbol) | None => language,
+                    Some(charset) => charset,
+                };
             let name = strings::decode(&font.name, charset, &mut self.decoder);
             let alternate = font
                 .alternate
@@ -545,7 +565,8 @@ impl<'s> Lowering<'s> {
                 for at in fc..segment_end {
                     let byte = self.source[at as usize];
                     let target = TEXT_BASE + 2 * at as usize;
-                    image[target..target + 2].copy_from_slice(&table[usize::from(byte)].to_le_bytes());
+                    image[target..target + 2]
+                        .copy_from_slice(&table[usize::from(byte)].to_le_bytes());
                 }
                 fc = segment_end;
             }
@@ -641,7 +662,10 @@ impl<'s> Lowering<'s> {
             let word6 = if piece.prm == 0 {
                 None
             } else if piece.prm & 1 == 0 {
-                Some(vec![((piece.prm & 0x00FE) >> 1) as u8, (piece.prm >> 8) as u8])
+                Some(vec![
+                    ((piece.prm & 0x00FE) >> 1) as u8,
+                    (piece.prm >> 8) as u8,
+                ])
             } else {
                 pieces.groups.get(usize::from(piece.prm >> 1)).cloned()
             };
@@ -713,10 +737,13 @@ impl<'s> Lowering<'s> {
         if lowered.is_empty() {
             return 0;
         }
-        let index = groups.iter().position(|group| *group == lowered).unwrap_or_else(|| {
-            groups.push(lowered);
-            groups.len() - 1
-        });
+        let index = groups
+            .iter()
+            .position(|group| *group == lowered)
+            .unwrap_or_else(|| {
+                groups.push(lowered);
+                groups.len() - 1
+            });
         u16::try_from(index).map_or(0, |index| (index << 1) | 1)
     }
 
@@ -736,7 +763,8 @@ impl<'s> Lowering<'s> {
         let mut flags = Vec::with_capacity(count);
         for index in 0..count {
             let sed = (count + 1) * 4 + index * 12;
-            let fc_sepx = u32::from_le_bytes([plc[sed + 2], plc[sed + 3], plc[sed + 4], plc[sed + 5]]);
+            let fc_sepx =
+                u32::from_le_bytes([plc[sed + 2], plc[sed + 3], plc[sed + 4], plc[sed + 5]]);
             let mut header_flags = 0;
             let mut new_fc = u32::MAX;
             if fc_sepx != u32::MAX {
@@ -757,7 +785,9 @@ impl<'s> Lowering<'s> {
                             .unwrap_or(0);
                         let sepx = sprm::lower(&sprms, &mut mapping, fc_sepx, report);
                         new_fc = offset_u32(word_document.len());
-                        word_document.extend_from_slice(&u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes());
+                        word_document.extend_from_slice(
+                            &u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes(),
+                        );
                         word_document.extend_from_slice(&sepx);
                     },
                     None => self.report.record(Defect::Table, fc_sepx),
@@ -837,7 +867,12 @@ impl<'s> Lowering<'s> {
         let charset = self.language_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
-            .map(|(name, _)| (strings::decode(name, charset, &mut self.decoder), Vec::new()))
+            .map(|(name, _)| {
+                (
+                    strings::decode(name, charset, &mut self.decoder),
+                    Vec::new(),
+                )
+            })
             .collect();
         let mut unique = std::collections::HashSet::new();
         if decoded
@@ -869,7 +904,9 @@ impl<'s> Lowering<'s> {
             if self.byte_at(pieces, base + start) == Some(0x05) {
                 continue;
             }
-            if let Some(mark) = (start..end).find(|&cp| self.byte_at(pieces, base + cp) == Some(0x05)) {
+            if let Some(mark) =
+                (start..end).find(|&cp| self.byte_at(pieces, base + cp) == Some(0x05))
+            {
                 cps[index] = mark;
                 moved = true;
             }
@@ -884,7 +921,10 @@ impl<'s> Lowering<'s> {
     /// The Word 6 text byte at character position `cp`.
     fn byte_at(&self, pieces: &PieceTable, cp: u32) -> Option<u8> {
         let index = pieces.pieces.partition_point(|piece| piece.cp_end <= cp);
-        let piece = pieces.pieces.get(index).filter(|piece| piece.cp_start <= cp)?;
+        let piece = pieces
+            .pieces
+            .get(index)
+            .filter(|piece| piece.cp_start <= cp)?;
         let fc = u64::from(piece.fc) + u64::from(cp - piece.cp_start);
         self.source.get(usize::try_from(fc).ok()?).copied()
     }
@@ -905,7 +945,11 @@ impl<'s> Lowering<'s> {
         for index in 0..count {
             let at = (count + 1) * 4 + index * strings::WORD6_ATRD;
             let atrd = &references[at..at + strings::WORD6_ATRD];
-            lowered.extend_from_slice(&strings::comment_descriptor(atrd, charset, &mut self.decoder));
+            lowered.extend_from_slice(&strings::comment_descriptor(
+                atrd,
+                charset,
+                &mut self.decoder,
+            ));
         }
         let owners: Vec<u8> = self
             .word6_table(pointer::GRP_ATN_OWNERS)
@@ -914,7 +958,10 @@ impl<'s> Lowering<'s> {
             .iter()
             .flat_map(|owner| {
                 let name = strings::decode(owner, charset, &mut self.decoder);
-                let mut xst = u16::try_from(name.len()).unwrap_or(0).to_le_bytes().to_vec();
+                let mut xst = u16::try_from(name.len())
+                    .unwrap_or(0)
+                    .to_le_bytes()
+                    .to_vec();
                 xst.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
                 xst
             })
@@ -945,7 +992,12 @@ impl<'s> Lowering<'s> {
         let charset = self.language_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
-            .map(|(name, _)| (strings::decode(name, charset, &mut self.decoder), Vec::new()))
+            .map(|(name, _)| {
+                (
+                    strings::decode(name, charset, &mut self.decoder),
+                    Vec::new(),
+                )
+            })
             .collect();
         self.put(pointer::STTBF_RMARK, &strings::sttb(&decoded, 0));
     }
@@ -1018,7 +1070,9 @@ impl<'s> Lowering<'s> {
 
 /// The index of the run in `runs` (sorted by start) that contains `fc`.
 fn covering<T>(runs: &[T], fc: u32, range: impl Fn(&T) -> (u32, u32)) -> Option<usize> {
-    let index = runs.partition_point(|run| range(run).0 <= fc).checked_sub(1)?;
+    let index = runs
+        .partition_point(|run| range(run).0 <= fc)
+        .checked_sub(1)?;
     let (start, end) = range(&runs[index]);
     (start <= fc && fc < end).then_some(index)
 }

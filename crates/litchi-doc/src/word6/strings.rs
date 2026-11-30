@@ -41,7 +41,11 @@ pub(super) fn sttbf(data: &[u8], extra: usize) -> Option<Vec<(Vec<u8>, Vec<u8>)>
 pub(super) fn sttb(strings: &[(Vec<u16>, Vec<u8>)], extra: usize) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&0xFFFFu16.to_le_bytes());
-    out.extend_from_slice(&u16::try_from(strings.len()).unwrap_or(u16::MAX).to_le_bytes());
+    out.extend_from_slice(
+        &u16::try_from(strings.len())
+            .unwrap_or(u16::MAX)
+            .to_le_bytes(),
+    );
     out.extend_from_slice(&u16::try_from(extra).unwrap_or(0).to_le_bytes());
     for (text, bytes) in strings {
         out.extend_from_slice(&u16::try_from(text.len()).unwrap_or(u16::MAX).to_le_bytes());
@@ -69,7 +73,9 @@ pub(super) struct Font {
 /// `FFN` records, each a length byte (`cbFfnM1`) and that many bytes.
 pub(super) fn fonts(data: &[u8], location: u32, report: &mut Report) -> Vec<Font> {
     let mut fonts = Vec::new();
-    let Some(total) = data.get(..2).map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+    let Some(total) = data
+        .get(..2)
+        .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
     else {
         return fonts;
     };
@@ -77,17 +83,26 @@ pub(super) fn fonts(data: &[u8], location: u32, report: &mut Report) -> Vec<Font
     let mut offset = 2usize;
     while offset < end {
         let len = usize::from(data[offset]);
-        let Some(record) = data.get(offset + 1..offset + 1 + len).filter(|record| record.len() >= 5)
+        let Some(record) = data
+            .get(offset + 1..offset + 1 + len)
+            .filter(|record| record.len() >= 5)
         else {
             report.record(Defect::Table, location);
             break;
         };
         let names = &record[5..];
-        let name_end = names.iter().position(|&byte| byte == 0).unwrap_or(names.len());
+        let name_end = names
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(names.len());
         let alternate_at = usize::from(record[4]);
         let alternate = (alternate_at != 0 && alternate_at < names.len()).then(|| {
             let tail = &names[alternate_at..];
-            tail[..tail.iter().position(|&byte| byte == 0).unwrap_or(tail.len())].to_vec()
+            tail[..tail
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(tail.len())]
+                .to_vec()
         });
         fonts.push(Font {
             family: record[0],
@@ -107,7 +122,11 @@ const FFN_FIXED: usize = 39;
 
 /// A Word 97 [MS-DOC] 2.9.85 `SttbfFfn` holding the decoded fonts. A name
 /// that does not fit the one-byte record length is shortened.
-pub(super) fn font_table(fonts: &[(Font, Vec<u16>, Option<Vec<u16>>)], report: &mut Report, location: u32) -> Vec<u8> {
+pub(super) fn font_table(
+    fonts: &[(Font, Vec<u16>, Option<Vec<u16>>)],
+    report: &mut Report,
+    location: u32,
+) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&u16::try_from(fonts.len()).unwrap_or(u16::MAX).to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
@@ -125,7 +144,11 @@ pub(super) fn font_table(fonts: &[(Font, Vec<u16>, Option<Vec<u16>>)], report: &
         body.push(font.family);
         body.extend_from_slice(&font.weight);
         body.push(font.charset);
-        body.push(alternate.as_ref().map_or(0, |_| u8::try_from(name.len() + 1).unwrap_or(0)));
+        body.push(
+            alternate
+                .as_ref()
+                .map_or(0, |_| u8::try_from(name.len() + 1).unwrap_or(0)),
+        );
         body.extend_from_slice(&[0; 34]);
         for unit in name.iter().copied().chain([0]) {
             body.extend_from_slice(&unit.to_le_bytes());

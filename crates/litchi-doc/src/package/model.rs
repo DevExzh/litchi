@@ -983,9 +983,9 @@ impl From<Error> for litchi_core::Error {
             Error::UnsupportedVersion { nfib, name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} documents (nFib {nfib:#06x}) are not supported"
             )),
-            Error::ReadOnly(version) => litchi_core::Error::InvalidFormat(format!(
-                "{version} documents are read-only"
-            )),
+            Error::ReadOnly(version) => {
+                litchi_core::Error::InvalidFormat(format!("{version} documents are read-only"))
+            },
             Error::UnsupportedLegacyDocument { nfib, kind } => litchi_core::Error::InvalidFormat(
                 format!("{kind} (nFib {nfib:#06x}) are not supported"),
             ),

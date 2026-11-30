@@ -30,7 +30,6 @@ mod strings;
 mod styles;
 mod text;
 
-
 pub use fib::Fib;
 pub(crate) use lower::lower;
 
@@ -221,8 +220,12 @@ impl Defect {
             Self::StyleProperty => "dropped a property Word 97 does not allow in a style",
             Self::StyleName => "named an unnamed user-defined style after its index",
             Self::StyleLink => "read a style link that names no style as absent",
-            Self::FontCharacterSet => "decoded a double-byte font's text with the document code page",
-            Self::CommentHeading => "started each comment at its reference mark, after its heading field",
+            Self::FontCharacterSet => {
+                "decoded a double-byte font's text with the document code page"
+            },
+            Self::CommentHeading => {
+                "started each comment at its reference mark, after its heading field"
+            },
             Self::HeaderStory => "reconciled the header stories with the section flags",
             Self::Table => "read an inconsistent table as absent",
         }

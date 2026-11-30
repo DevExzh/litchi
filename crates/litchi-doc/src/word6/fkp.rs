@@ -7,8 +7,8 @@
 //! bin table shorter than the FIB's `cpnBte` count is completed with
 //! consecutive pages, as LibreOffice's `WW8PLCF::GeneratePLCF` does.
 
-use super::lower::Report;
 use super::Defect;
+use super::lower::Report;
 
 const PAGE: usize = 512;
 /// Word 6 `BX`: a one-byte word offset and a 6-byte `PHE`.
@@ -79,12 +79,17 @@ pub(super) fn runs(
     pages
         .iter()
         .map(|&pn| {
-            let start = usize::try_from(pn).unwrap_or(usize::MAX).saturating_mul(PAGE);
+            let start = usize::try_from(pn)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(PAGE);
             let Some(page) = start
                 .checked_add(PAGE)
                 .and_then(|end| word_document.get(start..end))
             else {
-                report.record(Defect::FormattedDiskPage, u32::try_from(start).unwrap_or(u32::MAX));
+                report.record(
+                    Defect::FormattedDiskPage,
+                    u32::try_from(start).unwrap_or(u32::MAX),
+                );
                 return Vec::new();
             };
             page_runs(page, start, kind, report)
@@ -138,11 +143,11 @@ fn page_runs(page: &[u8], page_offset: usize, kind: Kind, report: &mut Report) -
                 Kind::Paragraph => {
                     let len = usize::from(page[word_offset]) * 2;
                     let body = word_offset + 1;
-                    match page.get(body..body + len).filter(|_| len >= 2 && body + len < PAGE) {
-                        Some(papx) => (
-                            u16::from_le_bytes([papx[0], papx[1]]),
-                            papx[2..].to_vec(),
-                        ),
+                    match page
+                        .get(body..body + len)
+                        .filter(|_| len >= 2 && body + len < PAGE)
+                    {
+                        Some(papx) => (u16::from_le_bytes([papx[0], papx[1]]), papx[2..].to_vec()),
                         None => {
                             report.record(Defect::FormattedDiskPage, location);
                             (0, Vec::new())
