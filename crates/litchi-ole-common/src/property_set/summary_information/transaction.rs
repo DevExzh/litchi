@@ -38,7 +38,7 @@ impl<'source> Edit<'source> {
     /// Every property the edit added or changed must satisfy its typed
     /// rule; properties kept from the source are preserved as they were
     /// read. A changed section without a `CodePage` gets the Windows-1252
-    /// one its strings were read with, which [MS-OLEPS] 2.18.1 requires and
+    /// one its strings were read with, which [MS-OLEPS] 2.18.2 requires and
     /// which leaves those strings' bytes unchanged.
     ///
     /// # Errors
@@ -70,8 +70,20 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if an existing string cannot be represented by `page`.
+    /// Returns an error if an existing string cannot be represented by `page`,
+    /// or if the section keeps an unreadable PID 0 as opaque bytes tied to
+    /// its current code page.
     pub fn set_codepage(&mut self, page: CodePage) -> Result<(), OleError> {
+        if self
+            .section
+            .opaque_dictionary
+            .as_ref()
+            .is_some_and(|opaque| opaque.codepage != page)
+        {
+            return Err(invalid(
+                "SummaryInformation keeps an unreadable PID 0 in its code page; the code page cannot change",
+            ));
+        }
         validate_representable(&self.section, page)?;
         self.section.set_page(page);
         Ok(())

@@ -84,25 +84,26 @@ impl Edit {
         F: FnOnce(&mut Section) -> Result<(), Error>,
     {
         // A stream read as holding no section (an all-zero placeholder, a
-        // bare header) is rebuilt like an absent one.
-        let loaded = self
+        // bare header) keeps its header fields and gains the section.
+        let mut stream = self
             .load_stream_for_rewrite(kind)?
-            .filter(|stream| !stream.sections.is_empty());
-        let mut stream = loaded.unwrap_or_else(|| {
-            if kind == Binding::UserDefinedProperties {
-                // The user-defined section lives second in the
-                // `DocumentSummaryInformation` stream, whose own section
-                // [MS-OSHARED] 2.3.3.2.2 requires to carry a code page: a
-                // blank one would make the stream unreadable to the typed
-                // `document_summary` owner.
-                let mut base =
-                    Section::new(Binding::DocumentSummaryInformation.format_identifier());
-                base.set_page(CodePage::WINDOWS_1252);
-                Stream::new(base)
-            } else {
-                Stream::new(Section::new(kind.format_identifier()))
-            }
-        });
+            .unwrap_or_else(|| Stream {
+                version: Stream::VERSION_0,
+                system_identifier: 0,
+                class_identifier: super::super::model::Guid::from_bytes([0; 16]),
+                sections: Vec::new(),
+                tolerance: crate::leniency::ToleranceReport::default(),
+            });
+        if kind == Binding::UserDefinedProperties && stream.sections.is_empty() {
+            // The user-defined section lives second in the
+            // `DocumentSummaryInformation` stream, whose own section
+            // [MS-OSHARED] 2.3.3.2.2 requires to carry a code page: a
+            // blank one would make the stream unreadable to the typed
+            // `document_summary` owner.
+            let mut base = Section::new(Binding::DocumentSummaryInformation.format_identifier());
+            base.set_page(CodePage::WINDOWS_1252);
+            stream.add_section(base)?;
+        }
         if stream.section(kind.format_identifier()).is_none() {
             stream.add_section(Section::new(kind.format_identifier()))?;
         }
@@ -239,6 +240,13 @@ impl Edit {
     }
 
     fn load_stream(&self, kind: Binding) -> Result<Option<Stream>, OleError> {
+        self.stream_data(kind).map(Stream::parse).transpose()
+    }
+
+    /// The current bytes of the stream bound to `kind`: the staged
+    /// replacement when there is one, otherwise the source stream; `None`
+    /// when the stream is absent or staged for removal.
+    pub(crate) fn stream_data(&self, kind: Binding) -> Option<&[u8]> {
         let name = kind.name();
         if let Some((_, staged)) = self.staged.iter().find(|(staged_path, _)| {
             staged_path.len() == 1
@@ -246,12 +254,11 @@ impl Edit {
                     .first()
                     .is_some_and(|component| component == name.as_str())
         }) {
-            return staged.as_ref().map(|data| Stream::parse(data)).transpose();
+            return staged.as_deref();
         }
         self.streams
             .iter()
             .find(|(candidate, _)| candidate.len() == 1 && candidate[0] == name.as_str())
-            .map(|(_, data)| Stream::parse(data))
-            .transpose()
+            .map(|(_, data)| data.as_slice())
     }
 }

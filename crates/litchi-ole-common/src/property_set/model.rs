@@ -284,10 +284,19 @@ pub struct Section {
     pub(crate) property_order: Vec<u32>,
     /// Dictionary entry order as stored on disk.
     pub(crate) dictionary_order: Vec<u32>,
-    /// The exact source bytes of a PID 0 that did not parse as a dictionary
+    /// A PID 0 that did not parse as a dictionary
     /// ([`crate::leniency::PropertyDefect::OpaqueDictionary`]); written back
     /// unchanged in PID 0's place.
-    pub(crate) opaque_dictionary: Option<Vec<u8>>,
+    pub(crate) opaque_dictionary: Option<OpaqueDictionary>,
+}
+
+/// The exact source bytes of an unreadable PID 0 and the code page the
+/// section was read with, which the bytes stay tied to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpaqueDictionary {
+    pub(crate) bytes: Vec<u8>,
+    /// The effective code page: PID 1, or Windows-1252 when it is absent.
+    pub(crate) codepage: CodePage,
 }
 
 impl Section {
@@ -1341,8 +1350,13 @@ pub(crate) fn try_clone_property_set(section: &Section) -> Result<Section, OleEr
         dictionary_order: try_clone_vec(&section.dictionary_order, "dictionary order")?,
         opaque_dictionary: section
             .opaque_dictionary
-            .as_deref()
-            .map(|bytes| try_copy_bytes(bytes, "opaque property dictionary"))
+            .as_ref()
+            .map(|opaque| {
+                Ok::<_, OleError>(OpaqueDictionary {
+                    bytes: try_copy_bytes(&opaque.bytes, "opaque property dictionary")?,
+                    codepage: opaque.codepage,
+                })
+            })
             .transpose()?,
     })
 }

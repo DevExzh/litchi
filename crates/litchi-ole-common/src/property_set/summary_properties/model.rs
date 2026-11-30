@@ -9,6 +9,7 @@ use super::super::model::{
 use super::super::summary_information::FileTime;
 use super::super::{document_summary, summary_information};
 use super::names::{self, DocumentSummaryText, Name, SummaryText, SummaryTime};
+use crate::leniency::ToleranceReport;
 use chrono::{DateTime, Utc};
 use litchi_cfb::OleError;
 
@@ -28,13 +29,46 @@ const LAST_USER_DEFINED_IDENTIFIER: u32 = 0x00FF_FFFF;
 /// properties were never set is written exactly as before. See the
 /// [module documentation](super) for the names [`Self::set`] accepts and the
 /// code-page rules.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Equality compares the properties only; where they were read from
+/// ([`Self::tolerance_report`]) is not part of it.
+#[derive(Debug, Clone)]
 pub struct SummaryProperties {
     summary: summary_information::Snapshot,
     document_summary: document_summary::Snapshot,
     /// The user-defined section, present only while it holds a property
     /// besides its code page and dictionary.
     user_defined: Option<Section>,
+    /// How [`Self::from_editor`] read the `SummaryInformation` stream.
+    pub(super) summary_source: Source,
+    /// How [`Self::from_editor`] read the `DocumentSummaryInformation`
+    /// stream, which holds both the document-summary and user-defined
+    /// sections.
+    pub(super) document_summary_source: Source,
+    /// The repairs [`Self::from_editor`] applied while reading.
+    pub(super) tolerance: ToleranceReport,
+}
+
+/// How a source stream was read, which decides whether it may be written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Source {
+    /// Absent, built in memory, or read without a content-changing repair.
+    #[default]
+    Writable,
+    /// Read with a content-changing repair (a lossy decode, an unsupported
+    /// code page, a dropped value): writing it back would not reproduce
+    /// the source.
+    Lossy,
+    /// Present but not a readable property set; its sections read as absent.
+    Unreadable,
+}
+
+impl PartialEq for SummaryProperties {
+    fn eq(&self, other: &Self) -> bool {
+        self.summary == other.summary
+            && self.document_summary == other.document_summary
+            && self.user_defined == other.user_defined
+    }
 }
 
 impl SummaryProperties {
@@ -51,7 +85,22 @@ impl SummaryProperties {
                 section: blank_section(DOCUMENT_SUMMARY_INFORMATION_FMTID),
             },
             user_defined: None,
+            summary_source: Source::Writable,
+            document_summary_source: Source::Writable,
+            tolerance: ToleranceReport::default(),
         }
+    }
+
+    /// The repairs [`Self::from_editor`] applied while reading the source
+    /// streams, including an
+    /// [`UnreadableSummaryInformation`](crate::leniency::StreamDefect::UnreadableSummaryInformation)
+    /// or
+    /// [`UnreadableDocumentSummaryInformation`](crate::leniency::StreamDefect::UnreadableDocumentSummaryInformation)
+    /// entry for a stream it read as absent. Empty for properties built in
+    /// memory.
+    #[must_use]
+    pub const fn tolerance_report(&self) -> &ToleranceReport {
+        &self.tolerance
     }
 
     /// Builds the properties of an existing compound file from its three

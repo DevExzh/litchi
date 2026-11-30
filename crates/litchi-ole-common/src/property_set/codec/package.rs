@@ -8,6 +8,7 @@ use super::super::model::{
 use super::binary::{filetime_to_date, filetime_to_duration};
 use super::support::allocation;
 use crate::Error;
+use crate::leniency::{StreamDefect, ToleranceReport};
 use litchi_cfb::{OleError, OleFile, SharedOleFile};
 use std::io::{Read, Seek};
 
@@ -28,11 +29,26 @@ pub trait PropertySetReader {
     /// # Errors
     ///
     /// Returns an error if a present standard stream cannot be read from the
-    /// container, or if its metadata cannot be projected. A stream that is
-    /// present but not a readable property set contributes no fields; parse
-    /// it with [`Self::property_set_stream`] to see why.
+    /// container, a stream exceeds a parser safety limit or allocation fails,
+    /// or its metadata cannot be projected. A stream that is present but not
+    /// a readable property set contributes no fields;
+    /// [`Self::metadata_with_report`] records it, and
+    /// [`Self::property_set_stream`] reports why.
     fn get_metadata(&mut self) -> Result<Metadata, Error> {
-        project_metadata(|binding| self.property_set(binding))
+        Ok(self.metadata_with_report()?.0)
+    }
+
+    /// [`Self::get_metadata`] together with what the read repaired: every
+    /// parsed stream's [`Stream::tolerance_report`], and a
+    /// [`StreamDefect::UnreadableSummaryInformation`] or
+    /// [`StreamDefect::UnreadableDocumentSummaryInformation`] entry for a
+    /// stream that is present but not a readable property set.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get_metadata`].
+    fn metadata_with_report(&mut self) -> Result<(Metadata, ToleranceReport), Error> {
+        project_metadata(|binding| split_read(self.property_set(binding)))
     }
 
     /// Parse a standard or GUID-derived Property Set binding, applying and
@@ -81,11 +97,23 @@ pub trait SharedPropertySetReader {
     /// # Errors
     ///
     /// Returns an error if a present standard stream cannot be read from the
-    /// container, or if its metadata cannot be projected. A stream that is
-    /// present but not a readable property set contributes no fields; parse
-    /// it with [`Self::property_set_stream`] to see why.
+    /// container, a stream exceeds a parser safety limit or allocation fails,
+    /// or its metadata cannot be projected. A stream that is present but not
+    /// a readable property set contributes no fields;
+    /// [`Self::metadata_with_report`] records it, and
+    /// [`Self::property_set_stream`] reports why.
     fn get_metadata(&self) -> Result<Metadata, Error> {
-        project_metadata(|binding| self.property_set(binding))
+        Ok(self.metadata_with_report()?.0)
+    }
+
+    /// [`Self::get_metadata`] together with what the read repaired, as
+    /// [`PropertySetReader::metadata_with_report`] describes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get_metadata`].
+    fn metadata_with_report(&self) -> Result<(Metadata, ToleranceReport), Error> {
+        project_metadata(|binding| split_read(self.property_set(binding)))
     }
 
     /// Parse a standard or GUID-derived Property Set binding, applying and
@@ -113,6 +141,13 @@ pub trait SharedPropertySetReader {
 }
 
 impl<R: Read + Seek> PropertySetReader for OleFile<R> {
+    fn metadata_with_report(&mut self) -> Result<(Metadata, ToleranceReport), Error> {
+        project_metadata(|binding| {
+            let name = binding.name();
+            Ok(present(self.open_stream(&[name.as_str()]))?.map(|data| Stream::parse(&data)))
+        })
+    }
+
     /// Parse a Property Set stream at path, applying and recording (in
     /// [`Stream::tolerance_report`]) the reference-compatible repairs of
     /// [`Stream::parse`].
@@ -123,23 +158,42 @@ impl<R: Read + Seek> PropertySetReader for OleFile<R> {
 }
 
 impl SharedPropertySetReader for SharedOleFile {
+    fn metadata_with_report(&self) -> Result<(Metadata, ToleranceReport), Error> {
+        project_metadata(|binding| {
+            let name = binding.name();
+            Ok(present(self.open_stream(&[name.as_str()]))?.map(|data| Stream::parse(&data)))
+        })
+    }
+
     fn property_set_stream(&self, path: &[&str]) -> Result<Stream, Error> {
         let data = self.open_stream(path)?;
         Ok(Stream::parse(&data)?)
     }
 }
 
-fn project_metadata<F>(mut property_set: F) -> Result<Metadata, Error>
+/// One metadata stream as the projection sees it: `Err` for a container
+/// failure, `None` when the stream is absent, and otherwise its parse.
+type StreamRead = Result<Option<Result<Stream, OleError>>, Error>;
+
+fn project_metadata<F>(mut read: F) -> Result<(Metadata, ToleranceReport), Error>
 where
-    F: FnMut(Binding) -> Result<Stream, Error>,
+    F: FnMut(Binding) -> StreamRead,
 {
     let mut metadata = Metadata::default();
-    if let Some(stream) = readable_stream(property_set(Binding::SummaryInformation))?
-        && let Some(section) = stream.section(SUMMARY_INFORMATION_FMTID)
+    let mut report = ToleranceReport::default();
+    if let Some(stream) = readable_stream(
+        read(Binding::SummaryInformation)?,
+        StreamDefect::UnreadableSummaryInformation,
+        &mut report,
+    )? && let Some(section) = stream.section(SUMMARY_INFORMATION_FMTID)
     {
         extract_summary_info(&mut metadata, section)?;
     }
-    if let Some(stream) = readable_stream(property_set(Binding::DocumentSummaryInformation))? {
+    if let Some(stream) = readable_stream(
+        read(Binding::DocumentSummaryInformation)?,
+        StreamDefect::UnreadableDocumentSummaryInformation,
+        &mut report,
+    )? {
         if let Some(section) = stream.section(DOCUMENT_SUMMARY_INFORMATION_FMTID) {
             extract_document_summary_info(&mut metadata, section)?;
         }
@@ -165,22 +219,58 @@ where
             }
         }
     }
-    Ok(metadata)
+    Ok((metadata, report))
 }
 
 /// A metadata stream for projection: `None` when it is absent, or present
-/// but not a readable property set.
+/// but not a readable property set, which is recorded as `unreadable`.
 ///
 /// Metadata is a projection over the document, so one unreadable stream
 /// costs only its own fields: the other stream is still read, and opening the
 /// document does not fail over it. [`PropertySetReader::property_set_stream`]
 /// still reports the parse failure to a caller that asks for the stream.
-/// Container failures, allocation failures and resource limits propagate.
-fn readable_stream(read: Result<Stream, Error>) -> Result<Option<Stream>, Error> {
+/// Only grammar errors ([`OleError::InvalidFormat`]) are read past;
+/// allocation failures and safety limits ([`OleError::Allocation`],
+/// [`OleError::LimitExceeded`]) propagate.
+pub(crate) fn readable_stream(
+    read: Option<Result<Stream, OleError>>,
+    unreadable: StreamDefect,
+    report: &mut ToleranceReport,
+) -> Result<Option<Stream>, OleError> {
     match read {
-        Ok(stream) => Ok(Some(stream)),
-        Err(Error::Cfb(OleError::StreamNotFound | OleError::InvalidFormat(_))) => Ok(None),
+        None => Ok(None),
+        Some(Ok(stream)) => {
+            report.append(stream.tolerance_report());
+            Ok(Some(stream))
+        },
+        Some(Err(OleError::InvalidFormat(_))) => {
+            report.record(unreadable, 0);
+            Ok(None)
+        },
+        Some(Err(error)) => Err(error),
+    }
+}
+
+/// Splits a combined open-and-parse result for a reader that does not
+/// expose the two steps: a missing stream is absent, a grammar error is the
+/// parse's, and anything else is a container failure.
+fn split_read(read: Result<Stream, Error>) -> StreamRead {
+    match read {
+        Ok(stream) => Ok(Some(Ok(stream))),
+        Err(Error::Cfb(OleError::StreamNotFound)) => Ok(None),
+        Err(Error::Cfb(OleError::InvalidFormat(message))) => {
+            Ok(Some(Err(OleError::InvalidFormat(message))))
+        },
         Err(error) => Err(error),
+    }
+}
+
+/// A container read with a missing stream mapped to `None`.
+fn present(read: Result<Vec<u8>, OleError>) -> Result<Option<Vec<u8>>, Error> {
+    match read {
+        Ok(data) => Ok(Some(data)),
+        Err(OleError::StreamNotFound) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 

@@ -147,13 +147,18 @@ pub enum PropertyDefect {
     /// resource limits stay fatal. The drop loses content, so the
     /// property-set editor refuses to rewrite such a stream.
     MalformedValue,
-    /// PID 0, the dictionary identifier, held bytes that are not a
-    /// dictionary (some spreadsheet producers store a typed string there).
+    /// PID 0, the dictionary identifier, held bytes that do not parse as a
+    /// dictionary: some spreadsheet producers store a typed string there,
+    /// and a damaged dictionary reads the same way.
     ///
-    /// The bytes are kept opaque and written back unchanged by a rewrite,
-    /// so nothing is lost; no property names are read from them, as
-    /// LibreOffice ignores such a PID 0 and POI keeps it as an unnamed
-    /// value. The context is 0, the property identifier.
+    /// POI retries such a PID 0 as an ordinary typed value and keeps it;
+    /// here the bytes are kept opaque and written back unchanged by a
+    /// rewrite, so nothing is lost, but no property names are read from
+    /// them. (LibreOffice skips PID 0 only in sections that cannot carry a
+    /// dictionary.) The bytes stay tied to the code page they were read
+    /// with, so an edit that changes the section's code page is refused.
+    /// The dictionary-count safety limit stays a hard error. The context is
+    /// 0, the property identifier.
     OpaqueDictionary,
 }
 
@@ -177,7 +182,8 @@ impl PropertyDefect {
 /// The recorded [`ToleratedDefect::context`] is the stored field value for
 /// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], the section
 /// index for [`Self::SectionSizeMismatch`] and [`Self::SectionSizeShort`],
-/// and the stream length for [`Self::EmptyStream`].
+/// the stream length for [`Self::EmptyStream`], and 0 for the unreadable
+/// stream defects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StreamDefect {
@@ -219,6 +225,19 @@ pub enum StreamDefect {
     /// nonzero stream whose header is not a property-set header stays
     /// fatal. The context is the stream length in bytes.
     EmptyStream,
+    /// The `\x05SummaryInformation` stream is not a readable property set.
+    ///
+    /// Recorded by the metadata readers that read past it
+    /// ([`crate::property_set::PropertySetReader::metadata_with_report`],
+    /// [`crate::property_set::SummaryProperties::from_editor`]): its fields
+    /// read as absent, and the metadata editor refuses any change to the
+    /// stream, so it is never overwritten. [`crate::property_set::Stream::parse`]
+    /// itself still fails on it. The context is 0.
+    UnreadableSummaryInformation,
+    /// The `\x05DocumentSummaryInformation` stream is not a readable
+    /// property set; as [`Self::UnreadableSummaryInformation`], for the
+    /// document-summary and user-defined sections it would hold.
+    UnreadableDocumentSummaryInformation,
 }
 
 impl StreamDefect {
@@ -233,6 +252,9 @@ impl StreamDefect {
             },
             Self::SectionSizeShort => "extended the short section to its descriptor-implied range",
             Self::EmptyStream => "read the stream as a property set without sections",
+            Self::UnreadableSummaryInformation | Self::UnreadableDocumentSummaryInformation => {
+                "read past the unreadable stream; its metadata reads as absent"
+            },
         }
     }
 }
@@ -282,7 +304,12 @@ impl Defect {
             ) => true,
             Self::String(StringDefect::LossyDecode | StringDefect::UnsupportedCodePage)
             | Self::Property(PropertyDefect::MalformedValue)
-            | Self::Stream(StreamDefect::UnsupportedVersion | StreamDefect::SectionCount) => false,
+            | Self::Stream(
+                StreamDefect::UnsupportedVersion
+                | StreamDefect::SectionCount
+                | StreamDefect::UnreadableSummaryInformation
+                | StreamDefect::UnreadableDocumentSummaryInformation,
+            ) => false,
         }
     }
 }
@@ -513,6 +540,8 @@ mod tests {
             Defect::from(StreamDefect::SectionSizeMismatch),
             Defect::from(StreamDefect::SectionSizeShort),
             Defect::from(StreamDefect::EmptyStream),
+            Defect::from(StreamDefect::UnreadableSummaryInformation),
+            Defect::from(StreamDefect::UnreadableDocumentSummaryInformation),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty(), "{defect:?}");

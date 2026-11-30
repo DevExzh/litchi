@@ -1,8 +1,8 @@
 //! Section and stream structure validation and serialization.
 
 use super::super::super::model::{
-    CodePage, DEFAULT_CODEPAGE, Guid, PID_CODEPAGE, PID_DICTIONARY, Section, Stream,
-    UNICODE_CODEPAGE, Value, align4_len, checked_add, checked_mul, checked_u32, invalid,
+    CodePage, DEFAULT_CODEPAGE, Guid, OpaqueDictionary, PID_CODEPAGE, PID_DICTIONARY, Section,
+    Stream, UNICODE_CODEPAGE, Value, align4_len, checked_add, checked_mul, checked_u32, invalid,
     try_clone_vec, try_hash_map_with_capacity, try_hash_set_with_capacity, try_vec_with_capacity,
     valid_named_property_identifier, valid_property_identifier,
 };
@@ -463,7 +463,7 @@ fn serialize_dictionary(
 ) -> Result<Vec<u8>, OleError> {
     let mut out = ByteWriter::new(4, maximum, "serialized property dictionary")?;
     if let Some(opaque) = &section.opaque_dictionary {
-        append_bytes(&mut out, opaque, "serialized property dictionary")?;
+        append_bytes(&mut out, &opaque.bytes, "serialized property dictionary")?;
         return Ok(out.into_bytes());
     }
     append_dictionary(&mut out, section, codepage)?;
@@ -562,7 +562,7 @@ where
 
 fn serialized_dictionary_len(section: &Section, codepage: u16) -> Result<usize, OleError> {
     if let Some(opaque) = &section.opaque_dictionary {
-        return Ok(opaque.len());
+        return Ok(opaque.bytes.len());
     }
     let mut out = CountingWriter::new();
     append_dictionary(&mut out, section, codepage)?;
@@ -605,9 +605,10 @@ fn parse_section(
     let property_count = usize::try_from(read_u32(data, 4, "property count")?)
         .map_err(|_conversion_error| invalid("Property count is too large"))?;
     if property_count > MAX_PROPERTY_COUNT {
-        return Err(invalid(format!(
-            "Property count {property_count} exceeds the safety limit"
-        )));
+        return Err(property_count_limit(
+            "property-set section properties",
+            property_count,
+        ));
     }
     let table_end = property_count
         .checked_mul(PROPERTY_DESCRIPTOR_SIZE)
@@ -707,10 +708,14 @@ fn parse_section(
                 (dictionary, order)
             },
             // Producers that store a typed value under PID 0 are read as
-            // LibreOffice reads them: no names, and the bytes kept as they
-            // are so a rewrite does not lose them.
+            // POI reads them, without names, and the bytes are kept as they
+            // are so a rewrite does not lose them. The safety limit is a
+            // `LimitExceeded` error and stays fatal.
             Err(OleError::InvalidFormat(_)) => {
-                opaque_dictionary = Some(try_clone_vec(bytes, "opaque property dictionary")?);
+                opaque_dictionary = Some(OpaqueDictionary {
+                    bytes: try_clone_vec(bytes, "opaque property dictionary")?,
+                    codepage: codepage.unwrap_or(CodePage::WINDOWS_1252),
+                });
                 tolerance.record(PropertyDefect::OpaqueDictionary, PID_DICTIONARY);
                 (HashMap::new(), Vec::new())
             },
@@ -749,16 +754,12 @@ fn parse_section(
             // One malformed value no longer costs every other property in
             // the section: as POI resolves properties independently and Word
             // shows the readable ones, the property is dropped and recorded.
-            // Only grammar failures degrade;
-            // allocation failures and resource limits stay fatal.
+            // Only grammar failures degrade; allocation failures and
+            // resource limits propagate unchanged and stay fatal.
             Err(OleError::InvalidFormat(_)) => {
                 tolerance.record(PropertyDefect::MalformedValue, *identifier);
             },
-            Err(error) => {
-                return Err(invalid(format!(
-                    "Property {identifier} at section offset {start} is invalid: {error}"
-                )));
-            },
+            Err(error) => return Err(error),
         }
     }
     let mut dictionary = dictionary;
@@ -790,6 +791,16 @@ fn parse_section(
     Ok(section)
 }
 
+/// The typed resource-limit error for a section or dictionary count above
+/// [`MAX_PROPERTY_COUNT`]; unlike a grammar error it is never read past.
+fn property_count_limit(resource: &'static str, observed: usize) -> OleError {
+    OleError::LimitExceeded {
+        resource,
+        observed: u64::try_from(observed).unwrap_or(u64::MAX),
+        maximum: u64::try_from(MAX_PROPERTY_COUNT).unwrap_or(u64::MAX),
+    }
+}
+
 fn parse_dictionary(
     data: &[u8],
     codepage: u16,
@@ -799,9 +810,10 @@ fn parse_dictionary(
     let count = usize::try_from(reader.read_u32("dictionary count")?)
         .map_err(|_conversion_error| invalid("Dictionary count is too large"))?;
     if count > MAX_PROPERTY_COUNT {
-        return Err(invalid(format!(
-            "Dictionary count {count} exceeds the safety limit"
-        )));
+        return Err(property_count_limit(
+            "property-set dictionary entries",
+            count,
+        ));
     }
     if count > reader.remaining_len() / 8 {
         return Err(invalid("Dictionary count exceeds its property range"));
