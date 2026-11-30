@@ -267,17 +267,19 @@ impl<'a> Parser<'a> {
                                     "RTF blipupi is duplicated, late, or out of order".to_string(),
                                 ));
                             }
-                            let value = u16::try_from(*value).map_err(|_err| {
-                                crate::Error::MalformedDocument(
-                                    "RTF blipupi is outside 1..=65535".to_string(),
-                                )
-                            })?;
-                            if value == 0 {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF blipupi must be positive".to_string(),
-                                ));
+                            // Word writes negative `\blipupiN` values;
+                            // LibreOffice does not read the control at all.
+                            // A value outside 1..=65535 is ignored.
+                            match u16::try_from(*value) {
+                                Ok(value) if value != 0 => blip_upi = Some(value),
+                                _ => {
+                                    let offset = self.token_offset(self.pos);
+                                    self.tolerance.record(
+                                        crate::leniency::ParameterDefect::OutOfRangeValue,
+                                        offset,
+                                    );
+                                },
                             }
-                            blip_upi = Some(value);
                             identity_stage = 2;
                         },
                         ControlWord::BlipUid => {

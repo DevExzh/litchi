@@ -555,9 +555,8 @@ impl<'a> Parser<'a> {
                             continue;
                         },
                         _ => {
-                            return Err(crate::Error::MalformedDocument(
-                                "unsupported control in RTF pnseclvl destination".to_string(),
-                            ));
+                            self.ignore_numbering_control();
+                            continue;
                         },
                     };
                     if key == "format" {
@@ -595,6 +594,18 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         Err(crate::Error::UnexpectedEof)
+    }
+
+    /// Skip a control word the `\pn` and `\pnseclvl` grammar does not list.
+    ///
+    /// Word writes the paragraph's list linkage (`\ilvlN`, `\lsN`) inside
+    /// `{\*\pn ...}`; RTF 1.9.1 tells readers to ignore control words a
+    /// destination does not define.
+    fn ignore_numbering_control(&mut self) {
+        let offset = self.token_offset(self.pos);
+        self.tolerance
+            .record(crate::leniency::DestinationDefect::IgnoredControl, offset);
+        self.pos += 1;
     }
 
     pub(super) fn parse_legacy_paragraph_numbering(&mut self) -> crate::Result<()> {
@@ -959,10 +970,10 @@ impl<'a> Parser<'a> {
                         once!("revision-format", "pnrnfc");
                         revision.number_format = Some(value(*parameter, "pnrnfc")?);
                     },
+                    // Word writes `\pnrnot0`; a zero turns the flag off.
                     ControlWord::LegacyNumberingRevisionNoTrack(parameter) => {
-                        require_parameterless(*parameter, "pnrnot")?;
                         once!("revision-no-track", "pnrnot");
-                        revision.no_tracking = true;
+                        revision.no_tracking = toggle(*parameter, "pnrnot")?;
                     },
                     ControlWord::LegacyNumberingRevisionParagraph(parameter) => {
                         once!("revision-paragraph", "pnrpnbr");
@@ -990,9 +1001,8 @@ impl<'a> Parser<'a> {
                         revision.text_start = Some(value(*parameter, "pnrxst")?);
                     },
                     _ => {
-                        return Err(crate::Error::MalformedDocument(
-                            "unsupported control in RTF pn destination".to_string(),
-                        ));
+                        self.ignore_numbering_control();
+                        continue;
                     },
                 },
                 Some(_) => {

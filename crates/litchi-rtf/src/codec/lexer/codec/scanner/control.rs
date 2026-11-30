@@ -84,7 +84,7 @@ impl<'a> Lexer<'a> {
         let word = self.source_range(start, self.pos)?;
 
         // Parse optional numeric parameter
-        let param = self.parse_numeric_parameter()?;
+        let param = self.parse_numeric_parameter(start.saturating_sub(1))?;
 
         // Skip optional space delimiter after control word
         if self.pos < self.input.len() && self.current_char()? == ' ' {
@@ -132,7 +132,12 @@ impl<'a> Lexer<'a> {
     }
 
     /// Parse numeric parameter after control word.
-    fn parse_numeric_parameter(&mut self) -> crate::Result<Option<i32>> {
+    ///
+    /// A parameter outside the signed 32-bit range is repaired rather than
+    /// rejected; see [`crate::leniency::ParameterDefect::UnsignedParameter`]
+    /// and [`crate::leniency::ParameterDefect::OverflowingParameter`].
+    /// `control_offset` locates the control word's backslash.
+    fn parse_numeric_parameter(&mut self, control_offset: usize) -> crate::Result<Option<i32>> {
         if self.pos >= self.input.len() {
             return Ok(None);
         }
@@ -152,7 +157,23 @@ impl<'a> Lexer<'a> {
         }
 
         let num_str = self.source_range(start, self.pos)?;
-        let num = num_str.parse::<i32>()?;
-        Ok(Some(num))
+        let overflowing = match num_str.parse::<i32>() {
+            Ok(num) => return Ok(Some(num)),
+            Err(error) => match error.kind() {
+                std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
+                    num_str.parse::<u32>().ok()
+                },
+                _ => return Err(error.into()),
+            },
+        };
+        let (defect, value) = match overflowing {
+            Some(unsigned) => (
+                crate::leniency::ParameterDefect::UnsignedParameter,
+                unsigned.cast_signed(),
+            ),
+            None => (crate::leniency::ParameterDefect::OverflowingParameter, 0),
+        };
+        self.tolerance.record(defect, control_offset);
+        Ok(Some(value))
     }
 }

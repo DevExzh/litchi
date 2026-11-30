@@ -893,6 +893,12 @@ impl Parser<'_> {
                     }
                     self.pos += 1;
                 },
+                // `#SDATA` is hexadecimal or `\binN` data; Word writes form
+                // field data as a `\bin` payload.
+                Some(Token::Binary(bytes)) if high.is_none() => {
+                    data.extend_from_slice(bytes);
+                    self.pos += 1;
+                },
                 Some(Token::OpenBrace | Token::Binary(_) | Token::Control(_)) => {
                     return Err(crate::Error::MalformedDocument(
                         "RTF datafield cannot contain controls, nesting, or binary data"

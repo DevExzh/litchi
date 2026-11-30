@@ -1061,15 +1061,40 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
+        // RTF 1.9.1 orders a primitive `<dpsimpledpk> <dphead> <dpprops>`,
+        // but Word writes `\dpline` points followed by line properties and
+        // only then the `<dphead>` geometry. The properties apply either way.
+        let mut builder = LegacyPropertiesBuilder::default();
+        loop {
+            self.skip_legacy_whitespace();
+            let Some(Token::Control(control)) = self.tokens.get(self.pos) else {
+                break;
+            };
+            if matches!(control, ControlWord::LegacyDrawingX(_)) || !builder.apply(control)? {
+                break;
+            }
+            let offset = self.token_offset(self.pos);
+            self.tolerance.record(
+                crate::leniency::DestinationDefect::DrawingPropertiesBeforeGeometry,
+                offset,
+            );
+            self.pos += 1;
+        }
         let geometry = self.parse_legacy_geometry()?;
-        let properties = self.parse_legacy_properties_until_boundary()?;
+        let properties = self.parse_legacy_properties_with(builder)?;
         Ok((geometry, properties, flags))
     }
 
     pub(super) fn parse_legacy_properties_until_boundary(
         &mut self,
     ) -> crate::Result<crate::LegacyDrawingProperties> {
-        let mut builder = LegacyPropertiesBuilder::default();
+        self.parse_legacy_properties_with(LegacyPropertiesBuilder::default())
+    }
+
+    fn parse_legacy_properties_with(
+        &mut self,
+        mut builder: LegacyPropertiesBuilder,
+    ) -> crate::Result<crate::LegacyDrawingProperties> {
         loop {
             self.skip_legacy_whitespace();
             let Some(Token::Control(control)) = self.tokens.get(self.pos) else {

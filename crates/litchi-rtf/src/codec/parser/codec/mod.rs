@@ -979,38 +979,79 @@ fn table_indent_unit(parameter: Option<i32>) -> crate::Result<crate::TableIndent
         )),
     }
 }
+/// Clamp a table width value into `0..=maximum`, noting the repair.
+///
+/// Word writes percentage widths above 100% (`\trftsWidth2\trwWidth6199`)
+/// and negative widths; LibreOffice passes them to the layout, which limits
+/// them to the table's range.
+fn clamped_table_value(value: i32, maximum: u16, repaired: &mut bool) -> u16 {
+    let clamped = value.clamp(0, i32::from(maximum));
+    if clamped != value {
+        *repaired = true;
+    }
+    u16::try_from(clamped).unwrap_or(maximum)
+}
+
+/// Resolve a preferred width from its `\...ftsWidthN` unit and value.
+///
+/// A value without its unit control and a nonzero value for a null or auto
+/// unit carry no width and are ignored; an out-of-range value is clamped.
+/// Each repair sets `repaired`.
 fn resolve_preferred_width(
     unit: Option<crate::TablePreferredWidthUnit>,
     value: Option<i32>,
+    repaired: &mut bool,
+) -> crate::Result<Option<crate::TablePreferredWidth>> {
+    resolve_table_width(unit, value, "preferred width", false, repaired)
+}
+
+fn resolve_table_width(
+    unit: Option<crate::TablePreferredWidthUnit>,
+    value: Option<i32>,
+    name: &str,
+    zero_default: bool,
+    repaired: &mut bool,
 ) -> crate::Result<Option<crate::TablePreferredWidth>> {
     let Some(width_unit) = unit else {
-        return if value.is_none() {
-            Ok(None)
-        } else {
-            Err(crate::Error::MalformedDocument(
-                "RTF preferred-width value lacks its unit control".to_string(),
-            ))
-        };
+        if value.is_some() {
+            *repaired = true;
+        }
+        return Ok(None);
+    };
+    let value = if zero_default {
+        Some(value.unwrap_or(0))
+    } else {
+        value
     };
     let width_value = match width_unit {
         crate::TablePreferredWidthUnit::Null | crate::TablePreferredWidthUnit::Auto => {
             if value.is_some_and(|v| v != 0) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF null or auto preferred width must omit its value or use zero".to_string(),
-                ));
+                *repaired = true;
             }
             None
         },
-        crate::TablePreferredWidthUnit::Percent => Some(required_table_value(
-            value,
-            "preferred width percentage",
-            crate::MAX_TABLE_WIDTH_PERCENT as u16,
-        )?),
-        crate::TablePreferredWidthUnit::Twips => Some(required_table_value(
-            value,
-            "preferred width",
-            crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
-        )?),
+        crate::TablePreferredWidthUnit::Percent => {
+            let parameter = value.ok_or_else(|| {
+                crate::Error::MalformedDocument(format!(
+                    "RTF {name} percentage requires a numeric parameter"
+                ))
+            })?;
+            Some(clamped_table_value(
+                parameter,
+                crate::MAX_TABLE_WIDTH_PERCENT as u16,
+                repaired,
+            ))
+        },
+        crate::TablePreferredWidthUnit::Twips => {
+            let parameter = value.ok_or_else(|| {
+                crate::Error::MalformedDocument(format!("RTF {name} requires a numeric parameter"))
+            })?;
+            Some(clamped_table_value(
+                parameter,
+                crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
+                repaired,
+            ))
+        },
     };
     Ok(Some(crate::TablePreferredWidth::new(
         width_unit,
@@ -1021,56 +1062,37 @@ fn resolve_invisible_width(
     unit: Option<crate::TablePreferredWidthUnit>,
     value: Option<i32>,
     side: &str,
+    repaired: &mut bool,
 ) -> crate::Result<Option<crate::TablePreferredWidth>> {
-    let Some(width_unit) = unit else {
-        return if value.is_none() {
-            Ok(None)
-        } else {
-            Err(crate::Error::MalformedDocument(format!(
-                "RTF {side} invisible-width value lacks its unit control"
-            )))
-        };
-    };
-    let width_value = match width_unit {
-        crate::TablePreferredWidthUnit::Null | crate::TablePreferredWidthUnit::Auto => {
-            if value.is_some_and(|v| v != 0) {
-                return Err(crate::Error::MalformedDocument(format!(
-                    "RTF null or auto {side} invisible width must omit its value or use zero"
-                )));
-            }
-            None
-        },
-        crate::TablePreferredWidthUnit::Percent => Some(required_table_value(
-            Some(value.unwrap_or(0)),
-            &format!("{side} invisible width percentage"),
-            crate::MAX_TABLE_WIDTH_PERCENT as u16,
-        )?),
-        crate::TablePreferredWidthUnit::Twips => Some(required_table_value(
-            Some(value.unwrap_or(0)),
-            &format!("{side} invisible width"),
-            crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
-        )?),
-    };
-    Ok(Some(crate::TablePreferredWidth::new(
-        width_unit,
-        width_value,
-    )?))
+    resolve_table_width(
+        unit,
+        value,
+        &format!("{side} invisible width"),
+        true,
+        repaired,
+    )
 }
-fn resolve_row_geometry(state: &State) -> crate::Result<crate::TableRowGeometry> {
+fn resolve_row_geometry(
+    state: &State,
+    repaired: &mut bool,
+) -> crate::Result<crate::TableRowGeometry> {
     let mut geometry = state.table_row_geometry;
     geometry.set_preferred_width(resolve_preferred_width(
         state.table_width_unit,
         state.table_width_value,
+        repaired,
     )?);
     geometry.set_leading_invisible_width(resolve_invisible_width(
         state.table_leading_width_unit,
         state.table_leading_width_value,
         "leading",
+        repaired,
     )?);
     geometry.set_trailing_invisible_width(resolve_invisible_width(
         state.table_trailing_width_unit,
         state.table_trailing_width_value,
         "trailing",
+        repaired,
     )?);
     if state.table_indent_value.is_some() || state.table_indent_unit.is_some() {
         let unit = state

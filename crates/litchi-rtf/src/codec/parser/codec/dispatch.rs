@@ -374,6 +374,13 @@ impl Parser<'_> {
                         // (`<pnprops>`), the form Word writes; the unstarred
                         // form is read the same way.
                         Some(Token::Control(ControlWord::LegacyParagraphNumbering(_))) => {
+                            if self.legacy_paragraph_numbering_owner_is_table() {
+                                // Word numbers table paragraphs too; the read
+                                // model holds legacy numbering for body
+                                // paragraphs only.
+                                self.retain_open_uninterpretable_destination()?;
+                                return Ok(true);
+                            }
                             self.pos += 1; // ignorable-destination marker
                             self.parse_legacy_paragraph_numbering()?;
                             self.states.pop();

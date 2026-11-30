@@ -177,6 +177,31 @@ pub enum ParameterDefect {
     /// is absent. The documented default for the control is substituted
     /// (zero unless the control defines another default).
     MissingParameter,
+    /// A numeric parameter exceeded the signed 32-bit range but fit an
+    /// unsigned 32-bit value (`\listtemplateid4294967295`).
+    ///
+    /// Word writes 32-bit identifiers such as `\listidN`, `\listtemplateidN`
+    /// and `\bliptagN` as unsigned decimals. The value is read as the
+    /// two's-complement signed value with the same 32 bits, so identifiers
+    /// that refer to each other still match.
+    UnsignedParameter,
+    /// A numeric parameter did not fit 32 bits at all.
+    ///
+    /// LibreOffice's tokenizer converts the digits with `o3tl::toInt32`,
+    /// which yields zero on overflow, and keeps reading. Zero is
+    /// substituted.
+    OverflowingParameter,
+    /// A value control's parameter lay outside the range the control
+    /// defines, or the value had no meaning in its context (a table width
+    /// value without its `\...ftsWidthN` unit).
+    ///
+    /// Word writes such values (negative `\blipupiN`, percentage widths
+    /// above 100%, `\ilvl12`), and LibreOffice reads past them. A value
+    /// with a bounded range is clamped to its nearest bound; a value with no
+    /// meaningful nearest bound is ignored, leaving the property at its
+    /// inherited value. Each control's documentation in the read model
+    /// names which applies.
+    OutOfRangeValue,
 }
 
 impl ParameterDefect {
@@ -189,6 +214,13 @@ impl ParameterDefect {
                 "ignored the parameter the control does not define (a zero turns a toggled selector off)"
             },
             Self::MissingParameter => "substituted the control's default parameter",
+            Self::UnsignedParameter => {
+                "read the unsigned 32-bit parameter as the signed value with the same bits"
+            },
+            Self::OverflowingParameter => "substituted zero for the parameter that overflows 32 bits",
+            Self::OutOfRangeValue => {
+                "clamped the out-of-range value to its nearest bound, or ignored it when it has none"
+            },
         }
     }
 }
@@ -307,6 +339,28 @@ pub enum DestinationDefect {
     /// its result text, and a picture or starred destination is skipped, as
     /// a reader that does not interpret them would.
     LegacyTextBoxNestedDestination,
+    /// A legacy drawing primitive carried property controls before its
+    /// `\dpxN \dpyN \dpxsizeN \dpysizeN` geometry.
+    ///
+    /// RTF 1.9.1 orders a primitive `<dpsimpledpk> <dphead> <dpprops>`,
+    /// while Word writes `\dpline` points, then line properties, then the
+    /// geometry. The properties are applied to the primitive either way.
+    DrawingPropertiesBeforeGeometry,
+    /// A destination carried a control word its grammar does not list
+    /// (Word writes `\ilvlN` and `\lsN` inside `{\*\pn ...}`).
+    ///
+    /// RTF 1.9.1 tells readers to ignore control words they do not
+    /// understand; the control is ignored and the rest of the destination
+    /// read.
+    IgnoredControl,
+    /// A generated list marker (`{\pntext ...}` or `{\listtext ...}`)
+    /// fell at the same body position as the previous marker of its kind,
+    /// as the markers of paragraphs inside one table row do.
+    ///
+    /// RTF 1.9.1 tells readers that interpret paragraph numbering to ignore
+    /// these groups. The read model keeps one marker per body position: the
+    /// first is kept and the later one ignored; neither is document text.
+    CoincidentListMarker,
 }
 
 impl DestinationDefect {
@@ -325,6 +379,13 @@ impl DestinationDefect {
             },
             Self::LegacyTextBoxNestedDestination => {
                 "read the text box's nested field or object result as plain text and skipped other nested destinations"
+            },
+            Self::DrawingPropertiesBeforeGeometry => {
+                "applied the drawing properties that preceded the primitive's geometry"
+            },
+            Self::IgnoredControl => "ignored the control word the destination does not define",
+            Self::CoincidentListMarker => {
+                "kept the first generated list marker at its body position and ignored the later one"
             },
         }
     }
@@ -642,6 +703,9 @@ mod tests {
             Defect::from(ParameterDefect::NonBinaryToggle),
             Defect::from(ParameterDefect::UnexpectedParameter),
             Defect::from(ParameterDefect::MissingParameter),
+            Defect::from(ParameterDefect::UnsignedParameter),
+            Defect::from(ParameterDefect::OverflowingParameter),
+            Defect::from(ParameterDefect::OutOfRangeValue),
             Defect::from(UnicodeDefect::UnpairedSurrogate),
             Defect::from(FontDefect::UnsupportedCharset),
             Defect::from(FontDefect::UnsupportedCodePage),
@@ -650,6 +714,9 @@ mod tests {
             Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
             Defect::from(DestinationDefect::MisplacedEntryControl),
             Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
+            Defect::from(DestinationDefect::DrawingPropertiesBeforeGeometry),
+            Defect::from(DestinationDefect::IgnoredControl),
+            Defect::from(DestinationDefect::CoincidentListMarker),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

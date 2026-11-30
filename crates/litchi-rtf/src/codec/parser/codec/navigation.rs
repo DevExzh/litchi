@@ -78,6 +78,7 @@ impl<'a> Parser<'a> {
             ));
         }
 
+        let marker_start = self.pos.saturating_sub(1);
         self.pos += 1;
         let mut depth = 0usize;
         let mut unicode_skip = self.current_state()?.unicode_skip.max(0);
@@ -95,10 +96,14 @@ impl<'a> Parser<'a> {
                     if self.generated_list_markers.last().is_some_and(|previous| {
                         previous.position == marker.position && previous.kind == marker.kind
                     }) {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF contains duplicate generated list markers at one body position"
-                                .to_string(),
-                        ));
+                        // Paragraphs inside table cells do not advance the
+                        // body position, so their markers coincide.
+                        let offset = self.token_offset(marker_start);
+                        self.tolerance.record(
+                            crate::leniency::DestinationDefect::CoincidentListMarker,
+                            offset,
+                        );
+                        return Ok(());
                     }
                     self.generated_list_marker_text_bytes = self
                         .generated_list_marker_text_bytes

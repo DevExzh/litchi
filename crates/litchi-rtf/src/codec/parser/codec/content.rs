@@ -102,9 +102,19 @@ impl<'a> Parser<'a> {
                     }
                 }
                 if matches!(control, ControlWord::Par) {
-                    let state = self.current_state_mut()?;
-                    state.paragraph_content_started = false;
-                    state.paragraph_numbering_declared = false;
+                    // The paragraph mark ends the paragraph for every
+                    // enclosing group of the same story: Word writes
+                    // `{\fs28 text\par {\pntext ...}}\pard{\*\pn ...}`,
+                    // where the next paragraph's numbering follows the
+                    // group that ended the previous one.
+                    let destination = self.current_state()?.destination;
+                    for state in self.states.iter_mut().rev() {
+                        if state.destination != destination {
+                            break;
+                        }
+                        state.paragraph_content_started = false;
+                        state.paragraph_numbering_declared = false;
+                    }
                 }
             },
             ControlWord::Page(param) => {
