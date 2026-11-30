@@ -143,9 +143,11 @@ pub enum PropertyDefect {
     ///
     /// The property (and any dictionary name for it) is dropped so every
     /// other property in the section stays readable, as POI's per-property
-    /// resolution and Word's property pages allow. Allocation failures and
-    /// resource limits stay fatal. The drop loses content, so the
-    /// property-set editor refuses to rewrite such a stream.
+    /// resolution and Word's property pages allow. This includes a value
+    /// that trips a per-value element-count or nesting guard. Allocation
+    /// failures and the section and dictionary count ceilings stay fatal.
+    /// The drop loses content, so the property-set editor refuses to
+    /// rewrite such a stream.
     MalformedValue,
     /// PID 0, the dictionary identifier, held bytes that do not parse as a
     /// dictionary: some spreadsheet producers store a typed string there,
@@ -225,7 +227,8 @@ pub enum StreamDefect {
     /// nonzero stream whose header is not a property-set header stays
     /// fatal. The context is the stream length in bytes.
     EmptyStream,
-    /// The `\x05SummaryInformation` stream is not a readable property set.
+    /// The `\x05SummaryInformation` stream ([MS-OLEPS] 2.25.1) is not a
+    /// readable [MS-OLEPS] 2.21 `PropertySetStream`.
     ///
     /// Recorded by the metadata readers that read past it
     /// ([`crate::property_set::PropertySetReader::metadata_with_report`],
@@ -234,9 +237,10 @@ pub enum StreamDefect {
     /// stream, so it is never overwritten. [`crate::property_set::Stream::parse`]
     /// itself still fails on it. The context is 0.
     UnreadableSummaryInformation,
-    /// The `\x05DocumentSummaryInformation` stream is not a readable
-    /// property set; as [`Self::UnreadableSummaryInformation`], for the
-    /// document-summary and user-defined sections it would hold.
+    /// The `\x05DocumentSummaryInformation` stream ([MS-OSHARED] 2.3.3.2.2
+    /// and 2.3.3.2.3) is not a readable [MS-OLEPS] 2.21
+    /// `PropertySetStream`; as [`Self::UnreadableSummaryInformation`], for
+    /// the document-summary and user-defined sections it would hold.
     UnreadableDocumentSummaryInformation,
 }
 

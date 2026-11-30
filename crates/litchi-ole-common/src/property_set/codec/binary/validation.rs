@@ -307,23 +307,29 @@ fn serialization_order(section: &Section) -> Result<Vec<u32>, OleError> {
     let has_dictionary = !section.dictionary.is_empty() || section.opaque_dictionary.is_some();
     let mut order = try_clone_vec(&section.property_order, "property order")?;
     order
-        .try_reserve(properties.len())
+        .try_reserve(properties.len().saturating_add(1))
         .map_err(|source| allocation("property order", source))?;
-    if has_dictionary && !order.contains(&PID_DICTIONARY) {
+    // Membership is tracked in a set, so building the order stays linear in
+    // the property count.
+    let mut present = try_hash_set_with_capacity(
+        order.len().saturating_add(properties.len()),
+        "property order set",
+    )?;
+    present.extend(order.iter().copied());
+    if has_dictionary && present.insert(PID_DICTIONARY) {
         order.insert(0, PID_DICTIONARY);
     }
     for id in properties.keys() {
-        if !order.contains(id) {
+        if present.insert(*id) {
             order.push(*id);
         }
     }
     order.retain(|id| *id == PID_DICTIONARY && has_dictionary || properties.contains_key(id));
     let mut order_ids = try_hash_set_with_capacity(order.len(), "property order set")?;
     for identifier in order.iter().copied() {
-        order_ids.insert(identifier);
-    }
-    if order_ids.len() != order.len() {
-        return Err(invalid("Duplicate property order identifier"));
+        if !order_ids.insert(identifier) {
+            return Err(invalid("Duplicate property order identifier"));
+        }
     }
     Ok(order)
 }
@@ -604,18 +610,21 @@ fn parse_section(
     read_u32(data, 0, "section size")?;
     let property_count = usize::try_from(read_u32(data, 4, "property count")?)
         .map_err(|_conversion_error| invalid("Property count is too large"))?;
-    if property_count > MAX_PROPERTY_COUNT {
-        return Err(property_count_limit(
-            "property-set section properties",
-            property_count,
-        ));
-    }
+    // A count whose table does not fit the section is a grammar error, not
+    // a resource limit: only a table that is really present can exceed the
+    // safety ceiling.
     let table_end = property_count
         .checked_mul(PROPERTY_DESCRIPTOR_SIZE)
         .and_then(|size| SECTION_HEADER_SIZE.checked_add(size))
         .ok_or_else(|| invalid("Property table size overflow"))?;
     if table_end > data.len() {
         return Err(invalid("Property table exceeds its section"));
+    }
+    if property_count > MAX_PROPERTY_COUNT {
+        return Err(property_count_limit(
+            "property-set section properties",
+            property_count,
+        ));
     }
 
     let mut identifiers = try_hash_set_with_capacity(property_count, "property identifiers")?;
@@ -754,8 +763,11 @@ fn parse_section(
             // One malformed value no longer costs every other property in
             // the section: as POI resolves properties independently and Word
             // shows the readable ones, the property is dropped and recorded.
-            // Only grammar failures degrade; allocation failures and
-            // resource limits propagate unchanged and stay fatal.
+            // Only grammar failures degrade, and the per-value element-count
+            // and nesting guards are grammar failures here: that value is
+            // dropped and the stream becomes unrewritable. Allocation
+            // failures propagate unchanged and stay fatal, as do the
+            // section and dictionary ceilings checked above.
             Err(OleError::InvalidFormat(_)) => {
                 tolerance.record(PropertyDefect::MalformedValue, *identifier);
             },
@@ -809,14 +821,16 @@ fn parse_dictionary(
     let mut reader = ValueReader::new(data, property_offset);
     let count = usize::try_from(reader.read_u32("dictionary count")?)
         .map_err(|_conversion_error| invalid("Dictionary count is too large"))?;
+    // As for the property table, a count the bytes cannot hold is a grammar
+    // error before it is a resource limit.
+    if count > reader.remaining_len() / 8 {
+        return Err(invalid("Dictionary count exceeds its property range"));
+    }
     if count > MAX_PROPERTY_COUNT {
         return Err(property_count_limit(
             "property-set dictionary entries",
             count,
         ));
-    }
-    if count > reader.remaining_len() / 8 {
-        return Err(invalid("Dictionary count exceeds its property range"));
     }
     let mut dictionary = try_hash_map_with_capacity(count, "property dictionary")?;
     let mut order = try_vec_with_capacity(count, "dictionary order")?;

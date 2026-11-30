@@ -39,10 +39,12 @@ pub trait PropertySetReader {
     }
 
     /// [`Self::get_metadata`] together with what the read repaired: every
-    /// parsed stream's [`Stream::tolerance_report`], and a
+    /// parsed stream's [`Stream::tolerance_report`], and, for a
+    /// `SummaryInformation` ([MS-OLEPS] 2.25.1) or
+    /// `DocumentSummaryInformation` ([MS-OSHARED] 2.3.3.2.2) stream that is
+    /// present but not a readable [MS-OLEPS] 2.21 `PropertySetStream`, a
     /// [`StreamDefect::UnreadableSummaryInformation`] or
-    /// [`StreamDefect::UnreadableDocumentSummaryInformation`] entry for a
-    /// stream that is present but not a readable property set.
+    /// [`StreamDefect::UnreadableDocumentSummaryInformation`] entry.
     ///
     /// # Errors
     ///
@@ -107,7 +109,10 @@ pub trait SharedPropertySetReader {
     }
 
     /// [`Self::get_metadata`] together with what the read repaired, as
-    /// [`PropertySetReader::metadata_with_report`] describes.
+    /// [`PropertySetReader::metadata_with_report`] describes: the parsed
+    /// streams' repairs, and an entry for a `SummaryInformation` or
+    /// `DocumentSummaryInformation` stream that is not a readable
+    /// [MS-OLEPS] 2.21 `PropertySetStream`.
     ///
     /// # Errors
     ///

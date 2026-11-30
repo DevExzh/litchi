@@ -91,12 +91,15 @@ impl SummaryProperties {
         }
     }
 
-    /// The repairs [`Self::from_editor`] applied while reading the source
-    /// streams, including an
+    /// The repairs [`Self::from_editor`] applied while reading the
+    /// `SummaryInformation` ([MS-OLEPS] 2.25.1) and
+    /// `DocumentSummaryInformation` ([MS-OSHARED] 2.3.3.2.2) source streams,
+    /// including an
     /// [`UnreadableSummaryInformation`](crate::leniency::StreamDefect::UnreadableSummaryInformation)
     /// or
     /// [`UnreadableDocumentSummaryInformation`](crate::leniency::StreamDefect::UnreadableDocumentSummaryInformation)
-    /// entry for a stream it read as absent. Empty for properties built in
+    /// entry for a stream it read as absent because it is not a readable
+    /// [MS-OLEPS] 2.21 `PropertySetStream`. Empty for properties built in
     /// memory.
     #[must_use]
     pub const fn tolerance_report(&self) -> &ToleranceReport {

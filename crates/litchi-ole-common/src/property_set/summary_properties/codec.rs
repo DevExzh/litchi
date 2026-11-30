@@ -99,7 +99,7 @@ fn serialize(first: &Section, second: Option<&Section>) -> Result<Vec<u8>, OleEr
     if let Some(section) = second {
         stream.add_section(with_codepage(section)?)?;
     }
-    stream.to_bytes()
+    stream.to_bytes_read_back()
 }
 
 /// A copy of `section` carrying a `CodePage`: Windows-1252, the page a

@@ -105,7 +105,15 @@ impl Edit {
             stream.add_section(base)?;
         }
         if stream.section(kind.format_identifier()).is_none() {
-            stream.add_section(Section::new(kind.format_identifier()))?;
+            if kind == Binding::DocumentSummaryInformation {
+                // [MS-OLEPS] 2.21: in a two-section stream the
+                // document-summary section is the first one, so it goes
+                // before a user-defined section the stream already holds.
+                stream.add_section(Section::new(kind.format_identifier()))?;
+                stream.sections.rotate_right(1);
+            } else {
+                stream.add_section(Section::new(kind.format_identifier()))?;
+            }
         }
         let version = stream.version;
         let section = stream
@@ -115,7 +123,7 @@ impl Edit {
         edit(&mut candidate)?;
         validate_section(&candidate, version)?;
         *section = candidate;
-        let bytes = stream.to_bytes()?;
+        let bytes = stream.to_bytes_read_back()?;
         self.stage(kind, Some(bytes))?;
         Ok(())
     }
@@ -153,7 +161,7 @@ impl Edit {
                 .load_stream_for_rewrite(kind)?
                 .ok_or_else(|| invalid("Property Set stream disappeared during removal"))?;
             stream.remove_section(USER_DEFINED_PROPERTIES_FMTID);
-            self.stage(kind, Some(stream.to_bytes()?))?;
+            self.stage(kind, Some(stream.to_bytes_read_back()?))?;
         } else {
             self.stage(kind, None)?;
         }
