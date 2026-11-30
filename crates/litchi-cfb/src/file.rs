@@ -10,7 +10,9 @@ use crate::directory_name::{
     DirectoryNameData, DirectoryNameError, ascii_lookup_key,
     directory_name_data_allowing_forbidden, has_forbidden_character,
 };
-use crate::leniency::{AllocationDefect, DirectoryDefect, HeaderDefect, ToleranceReport};
+use crate::leniency::{
+    AllocationDefect, DirectoryDefect, HeaderDefect, StreamChainFault, ToleranceReport,
+};
 use crate::writer::{PublishFailure, SystemSteps, TemporaryIdentity, publish_staged};
 use litchi_core::Durability;
 use smallvec::SmallVec;
@@ -710,6 +712,27 @@ pub struct OleFile<R: Read + Seek> {
     /// Whether some sibling tree violates the MS-CFB 2.6.4 name ordering,
     /// so name lookups must scan instead of descending.
     misordered_siblings: bool,
+    /// Streams whose own sector chain is broken, in SID order; see
+    /// [`AllocationDefect::UnreadableStream`].
+    unreadable_streams: Vec<UnreadableStream>,
+}
+
+/// A stream the open left unreadable because its own sector chain is broken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnreadableStream {
+    pub(crate) sid: u32,
+    pub(crate) fault: StreamChainFault,
+}
+
+/// The typed error for reading a stream whose sector chain is broken.
+pub(crate) fn unreadable_stream_error(path: &[&str], fault: StreamChainFault) -> OleError {
+    let cause = match fault {
+        StreamChainFault::Cycle => "revisits a sector",
+        StreamChainFault::OutOfRange => "names a sector outside the file",
+    };
+    OleError::CorruptedFile(format!(
+        "CFB stream {path:?} cannot be read: its sector chain {cause}"
+    ))
 }
 
 /// The validated, cursor-independent portion of an OLE file.
@@ -733,6 +756,9 @@ pub(crate) struct ParsedOleIndex {
     pub(crate) tolerance: ToleranceReport,
     /// Whether name lookups must scan sibling trees.
     pub(crate) misordered_siblings: bool,
+    /// Streams whose own sector chain is broken; see
+    /// [`OleFile::ensure_stream_readable`].
+    pub(crate) unreadable_streams: Vec<UnreadableStream>,
 }
 
 /// Represents an OLE directory entry (stream or storage)
@@ -1297,6 +1323,7 @@ impl<R: Read + Seek> OleFile<R> {
             dir_name_data: self.dir_name_data,
             tolerance: self.tolerance,
             misordered_siblings: self.misordered_siblings,
+            unreadable_streams: self.unreadable_streams,
         };
         (self.reader, index)
     }
@@ -1365,6 +1392,7 @@ impl<R: Read + Seek> OleFile<R> {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
         match ole.load_tables(&plan, limits) {
             Ok(()) => Ok(ole),
@@ -1406,7 +1434,27 @@ impl<R: Read + Seek> OleFile<R> {
 
         // Load MiniFAT if needed
         if plan.num_minifat_sectors > 0 {
-            self.load_minifat(plan.first_minifat_sector, plan.num_minifat_sectors)?;
+            let count = usize::try_from(plan.num_minifat_sectors).map_err(|_err| {
+                OleError::CorruptedFile("MiniFAT sector count does not fit usize".to_string())
+            })?;
+            let unusable = self.mini_stream_unused()
+                && matches!(
+                    collect_sector_chain_exact(
+                        &self.fat,
+                        plan.first_minifat_sector,
+                        count,
+                        "MiniFAT",
+                    ),
+                    Err(OleError::CorruptedFile(_))
+                );
+            if unusable {
+                // Nothing is stored in the mini stream, so the broken
+                // MiniFAT chain is never read; it stays unclaimed.
+                self.tolerance
+                    .record(AllocationDefect::UnusedMiniFat, plan.first_minifat_sector);
+            } else {
+                self.load_minifat(plan.first_minifat_sector, plan.num_minifat_sectors)?;
+            }
         }
         self.validate_stream_allocations()?;
         self.validate_physical_sector_layout()
@@ -1691,6 +1739,15 @@ impl<R: Read + Seek> OleFile<R> {
         self.claim_sector(lock, PhysicalSectorRole::RangeLock)
     }
 
+    /// Whether no stream is stored in the mini stream: the root entry's mini
+    /// stream is empty and every stream is empty or at least the cutoff.
+    fn mini_stream_unused(&self) -> bool {
+        self.root.as_ref().is_some_and(|root| root.size == 0)
+            && self.dir_entries.iter().flatten().all(|entry| {
+                entry.entry_type != STGTY_STREAM || !entry.is_minifat || entry.size == 0
+            })
+    }
+
     /// Load the Mini FAT (for small streams)
     fn load_minifat(
         &mut self,
@@ -1960,12 +2017,29 @@ impl<R: Read + Seek> OleFile<R> {
                     .map_err(|_err| {
                         OleError::CorruptedFile("Mini stream is too large".to_string())
                     })?;
-                let end = mini_scratch.collect_bounded(
+                let end = match mini_scratch.collect_bounded(
                     &self.minifat,
                     start_sector,
                     sector_count,
                     "mini stream",
-                )?;
+                ) {
+                    Ok(end) => end,
+                    Err(error) => match mini_scratch.take_fault() {
+                        Some(fault) => {
+                            self.defer_unreadable_stream(sid, fault)?;
+                            continue;
+                        },
+                        None => return Err(error),
+                    },
+                };
+                // A mini sector past the root mini stream is a link out of
+                // range, confined to this stream.
+                if mini_scratch.sectors().iter().any(|&sector| {
+                    usize::try_from(sector).map_or(true, |index| index >= mini_sector_capacity)
+                }) {
+                    self.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
+                    continue;
+                }
                 if end == ChainEnd::Surplus {
                     Self::terminate_chain(&mut self.minifat, mini_scratch.sectors());
                     self.tolerance
@@ -2009,12 +2083,29 @@ impl<R: Read + Seek> OleFile<R> {
                     .map_err(|_err| {
                         OleError::CorruptedFile("Regular stream is too large".to_string())
                     })?;
-                let end = regular_scratch.collect_bounded(
+                let end = match regular_scratch.collect_bounded(
                     &self.fat,
                     start_sector,
                     sector_count,
                     "regular stream",
-                )?;
+                ) {
+                    Ok(end) => end,
+                    Err(error) => match regular_scratch.take_fault() {
+                        Some(fault) => {
+                            self.defer_unreadable_stream(sid, fault)?;
+                            continue;
+                        },
+                        None => return Err(error),
+                    },
+                };
+                // A sector the FAT covers but the file does not hold is a
+                // link out of range, confined to this stream.
+                if regular_scratch.sectors().iter().any(|&sector| {
+                    usize::try_from(sector).map_or(true, |index| index >= self.sector_roles.len())
+                }) {
+                    self.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
+                    continue;
+                }
                 if end == ChainEnd::Surplus {
                     Self::terminate_chain(&mut self.fat, regular_scratch.sectors());
                     self.tolerance
@@ -2024,6 +2115,36 @@ impl<R: Read + Seek> OleFile<R> {
             }
         }
         Ok(())
+    }
+
+    /// Leaves stream `sid` unreadable: its own chain is broken, which
+    /// LibreOffice discovers only when the stream is read. Nothing is
+    /// claimed for it and nothing is substituted; reads fail typed.
+    fn defer_unreadable_stream(
+        &mut self,
+        sid: u32,
+        fault: StreamChainFault,
+    ) -> Result<(), OleError> {
+        self.unreadable_streams
+            .try_reserve(1)
+            .map_err(|source| OleError::allocation("unreadable stream list", source))?;
+        self.unreadable_streams
+            .push(UnreadableStream { sid, fault });
+        self.tolerance
+            .record(AllocationDefect::UnreadableStream(fault), sid);
+        Ok(())
+    }
+
+    /// Refuses a read of a stream the open left unreadable.
+    fn ensure_stream_readable(&self, sid: u32, path: &[&str]) -> Result<(), OleError> {
+        match self
+            .unreadable_streams
+            .iter()
+            .find(|stream| stream.sid == sid)
+        {
+            Some(stream) => Err(unreadable_stream_error(path, stream.fault)),
+            None => Ok(()),
+        }
     }
 
     /// Ends a chain whose FAT or MiniFAT entries continue past its declared
@@ -2289,14 +2410,24 @@ impl<R: Read + Seek> OleFile<R> {
         }
 
         let name_len = usize::from(raw.name_len.get());
-        if !(2..=64).contains(&name_len) || name_len % 2 != 0 {
-            return Err(OleError::CorruptedFile(format!(
-                "invalid CFB directory name length {name_len} at SID {sid}"
-            )));
-        }
         let mut name_utf16 = SmallVec::<[u16; 32]>::with_capacity(name_len / 2);
-        for pair in raw.name[..name_len].as_chunks::<2>().0.iter() {
-            name_utf16.push(u16::from_le_bytes([pair[0], pair[1]]));
+        if !(2..=64).contains(&name_len) || name_len % 2 != 0 {
+            // SID 0 is the root by position and its name is never looked
+            // up. Classic Mac writers store it as the 8-bit string
+            // "Root Entry" with an odd byte count; LibreOffice
+            // (`StgEntry::Load`) reads any length up to 64 there.
+            if sid != 0 || raw.entry_type != STGTY_ROOT || name_len > 64 {
+                return Err(OleError::CorruptedFile(format!(
+                    "invalid CFB directory name length {name_len} at SID {sid}"
+                )));
+            }
+            tolerance.record(DirectoryDefect::RootEntryFields, 0);
+            name_utf16.extend("Root Entry".encode_utf16());
+            name_utf16.push(0);
+        } else {
+            for pair in raw.name[..name_len].as_chunks::<2>().0.iter() {
+                name_utf16.push(u16::from_le_bytes([pair[0], pair[1]]));
+            }
         }
         // Some classic Mac Excel writers store SID 0 as the two-byte sequence
         // `00 52` (an abbreviated, byte-swapped "R") instead of a terminated
@@ -2441,12 +2572,18 @@ impl<R: Read + Seek> OleFile<R> {
 
         // Decode name from UTF-16LE
         let name_len = usize::from(raw.name_len.get());
-        if !(2..=64).contains(&name_len) || !name_len.is_multiple_of(2) {
-            return Err(OleError::CorruptedFile(format!(
-                "invalid CFB directory name length {name_len} at SID {sid}"
-            )));
-        }
-        let name = decode_utf16le(&raw.name[..name_len - 2])?;
+        let name = if !(2..=64).contains(&name_len) || !name_len.is_multiple_of(2) {
+            // Validation accepted this only for the root, whose name is never
+            // looked up; see `parse_validated_directory_entry`.
+            if sid != 0 || raw.entry_type != STGTY_ROOT || name_len > 64 {
+                return Err(OleError::CorruptedFile(format!(
+                    "invalid CFB directory name length {name_len} at SID {sid}"
+                )));
+            }
+            "Root Entry".to_string()
+        } else {
+            decode_utf16le(&raw.name[..name_len - 2])?
+        };
 
         // Format CLSID
         let clsid = format_clsid(&raw.clsid);
@@ -3678,6 +3815,7 @@ impl<R: Read + Seek> OleFile<R> {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.ensure_stream_readable(entry.sid, path)?;
 
             (entry.is_minifat, entry.start_sector, entry.size)
         };
@@ -3723,6 +3861,7 @@ impl<R: Read + Seek> OleFile<R> {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.ensure_stream_readable(entry.sid, path)?;
             (entry.is_minifat, entry.start_sector, entry.size)
         };
         let output_len = u64::try_from(output.len())
@@ -3938,6 +4077,7 @@ impl<R: Read + Seek, C: CandidateBytes> StreamComparer<'_, R, C> {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.file.ensure_stream_readable(entry.sid, path)?;
             (entry.is_minifat, entry.start_sector, entry.size)
         };
         if is_minifat {
@@ -4649,11 +4789,20 @@ struct SectorChainScratch {
     sectors: Vec<u32>,
     /// Every bit is clear between calls to [`Self::collect_exact`].
     visited: CheckedBitSet,
+    /// Why the last [`Self::collect_bounded`] failed, when the fault lies in
+    /// the chain's own links.
+    fault: Option<StreamChainFault>,
 }
 
 impl SectorChainScratch {
     fn sectors(&self) -> &[u32] {
         &self.sectors
+    }
+
+    /// The fault of the last failed [`Self::collect_bounded`] walk, when it
+    /// lies in the chain's own links.
+    fn take_fault(&mut self) -> Option<StreamChainFault> {
+        self.fault.take()
     }
 
     fn reset_visited(&mut self) {
@@ -4708,6 +4857,8 @@ impl SectorChainScratch {
             "a reusable chain map must be all-clear when a walk starts"
         );
         self.reset();
+        self.fault = None;
+        let mut fault = None;
         let result = (|| {
             if expected_count == 0 {
                 if start_sector != ENDOFCHAIN {
@@ -4746,11 +4897,13 @@ impl SectorChainScratch {
                     ))
                 })?;
                 if slot >= allocation_table.len() {
+                    fault = Some(StreamChainFault::OutOfRange);
                     return Err(OleError::CorruptedFile(format!(
                         "Invalid sector index {sector} in {table_name}"
                     )));
                 }
                 if self.visited.contains(slot) {
+                    fault = Some(StreamChainFault::Cycle);
                     return Err(OleError::CorruptedFile(format!(
                         "Cycle detected in {table_name} chain at sector {sector}"
                     )));
@@ -4794,6 +4947,7 @@ impl SectorChainScratch {
         } else {
             self.visited.clear_table(allocation_table.len());
             self.reset();
+            self.fault = fault;
         }
         result
     }
@@ -5619,6 +5773,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         }
     }
 
@@ -5675,6 +5830,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
 
         assert_eq!(file.read_stream_from_fat(0, 3).unwrap(), b"abc");
@@ -5699,6 +5855,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         }
     }
 
@@ -5952,6 +6109,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         }
     }
 
@@ -6019,6 +6177,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         }
     }
 
@@ -6512,6 +6671,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         }
     }
 
@@ -6889,6 +7049,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
         let mut data = vec![0xFF; 2 * SECTOR_SIZE_V3];
 
@@ -6950,6 +7111,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
         assert!(matches!(
             file.load_fat(&header, 111, 109, 2),
@@ -6990,6 +7152,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
 
         assert!(matches!(
@@ -7019,6 +7182,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
 
         assert!(matches!(
@@ -7063,6 +7227,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
         assert!(matches!(
             file.read_sector(0),
@@ -7092,6 +7257,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
         let mut destination = [0xFF; SECTOR_SIZE_V3];
 
@@ -7186,6 +7352,7 @@ mod tests {
             stream_chain: EndChainScratch::default(),
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
+            unreadable_streams: Vec::new(),
         };
 
         let streams = file.list_streams();

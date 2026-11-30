@@ -627,6 +627,7 @@ fn fresh_reader(file: &OleFile<Cursor<Vec<u8>>>) -> OleFile<Cursor<Vec<u8>>> {
         stream_chain: EndChainScratch::default(),
         tolerance: file.tolerance.clone(),
         misordered_siblings: file.misordered_siblings,
+        unreadable_streams: file.unreadable_streams.clone(),
     }
 }
 
