@@ -825,7 +825,15 @@ fn appended_text_is_covered_by_its_paragraphs_papx() {
     }
     let mut synthetic = Cursor::new(Vec::new());
     writer.build().unwrap().write_to(&mut synthetic).unwrap();
-    for source in [synthetic.into_inner(), real] {
+    // An empty paragraph before a table: text written into it takes the
+    // paragraph's properties, not those of the table cell that follows.
+    let mut writer = Builder::new();
+    writer.add_paragraph("").unwrap();
+    let table = writer.add_table(1, 1).unwrap();
+    writer.set_table_cell_text(table, 0, 0, "cell").unwrap();
+    let mut before_table = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut before_table).unwrap();
+    for source in [synthetic.into_inner(), before_table.into_inner(), real] {
         let before = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
         assert_eq!(before.papx_coverage_gaps().unwrap(), (0, 0));
 
@@ -838,7 +846,8 @@ fn appended_text_is_covered_by_its_paragraphs_papx() {
             .text()
             .encode_utf16()
             .count();
-        for text in ["Replaced first paragraph".to_string(), "x".repeat(first)] {
+        let same_length = (first > 0).then(|| "x".repeat(first));
+        for text in std::iter::once("Replaced first paragraph".to_string()).chain(same_length) {
             let snapshot = Snapshot::open(source.clone(), Limits::default()).unwrap();
             let mut edit = snapshot.edit().unwrap();
             edit.replace_paragraph(Position::new(0), &text).unwrap();

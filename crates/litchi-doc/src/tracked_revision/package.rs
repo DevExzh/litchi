@@ -1647,7 +1647,7 @@ impl RevisionEditor {
             ));
         }
 
-        let paragraph = self.paragraph_papx_of_text(formatting_end);
+        let paragraph = self.paragraph_papx_of_text(start);
         let mut candidate = self.clone();
         let removed = end - start;
         delete_piece_range(&mut candidate.pieces, start, end)?;
@@ -1853,12 +1853,26 @@ impl RevisionEditor {
     }
 
     /// The paragraph formatting of the paragraph whose mark is at `mark`.
-    /// The PAPX run that covers the character at `cp`, cloned: the
-    /// properties of the paragraph that holds it. `None` when the character
-    /// has no PAPX run, as text a fast save appended may not.
+    /// The PAPX run of the paragraph that holds the character at `cp`, read
+    /// at that paragraph's mark (the first paragraph or cell mark at or after
+    /// `cp`), cloned. `None` when no mark follows or the mark has no PAPX
+    /// run, as text a fast save appended may not.
     fn paragraph_papx_of_text(&self, cp: u32) -> Option<PapxRun> {
-        let fc = self.fc_at_cp(cp).ok()?;
-        containing_papx(&self.papx, fc).cloned()
+        const CHUNK: u32 = 4096;
+        let mut cursor = cp;
+        while cursor < self.main_ccp {
+            let end = cursor.saturating_add(CHUNK).min(self.main_ccp);
+            let units = read_units(&self.word, &self.pieces, cursor, end).ok()?;
+            if let Some(offset) = units
+                .iter()
+                .position(|unit| matches!(unit, 0x000D | 0x0007))
+            {
+                let mark = cursor.checked_add(u32::try_from(offset).ok()?)?;
+                return self.paragraph_papx_at(mark).ok().cloned();
+            }
+            cursor = end;
+        }
+        None
     }
 
     /// Give text appended to `WordDocument` at `fc..fc_end` the paragraph
@@ -2769,7 +2783,7 @@ impl RevisionEditor {
             ));
         }
 
-        let paragraph = self.paragraph_papx_of_text(end);
+        let paragraph = self.paragraph_papx_of_text(start);
         let mut candidate = self.clone();
         let picture_offset = u32::try_from(candidate.data.len())
             .map_err(|error| corrupted(format!("Data stream exceeds u32: {error}")))?;
@@ -2914,7 +2928,7 @@ impl RevisionEditor {
             ));
         }
 
-        let paragraph = self.paragraph_papx_of_text(end);
+        let paragraph = self.paragraph_papx_of_text(start);
         let mut candidate = self.clone();
         candidate.data.truncate(data_start);
         candidate.data_changed = true;
