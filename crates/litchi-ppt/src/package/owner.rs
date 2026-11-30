@@ -440,6 +440,20 @@ impl Package {
         self.inner.presentation.is_encrypted()
     }
 
+    /// Whether the package is a dual-format file: a `PP97_DUALSTORAGE`
+    /// storage holds the copy PowerPoint 97 and later read, beside root
+    /// streams that hold a `PowerPoint` 95 copy. An edit could update only
+    /// one of the two copies, so every write path refuses such a package
+    /// with [`Error::DualFormat`].
+    #[must_use]
+    pub(crate) fn is_dual_format(&self) -> bool {
+        const DUAL_STORAGE: &[&str] = &["PP97_DUALSTORAGE"];
+        // `stream_len` fails on a storage, so a present entry that is not a
+        // stream is the storage.
+        self.inner.shared.exists(DUAL_STORAGE)
+            && self.inner.shared.stream_len(DUAL_STORAGE).is_err()
+    }
+
     /// Return the exact native encryption profile when encryption support is
     /// enabled.
     #[cfg(feature = "encryption")]

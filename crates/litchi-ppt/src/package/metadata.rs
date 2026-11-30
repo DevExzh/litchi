@@ -13,7 +13,8 @@
 //! commits the source package unchanged and a changed commit keeps every other
 //! stream and the root class identifier. A missing stream, or the blank
 //! section a presentation built without properties carries, is replaced by
-//! one with the Windows-1252 code page. Encrypted presentations are refused.
+//! one with the Windows-1252 code page. Encrypted presentations and
+//! dual-format files are refused.
 //!
 //! ```
 //! let package = litchi_ppt::Package::new()?;
@@ -216,6 +217,12 @@ impl Edit {
         if base.is_encrypted() {
             return Err(Error::Encrypted);
         }
+        // The property-set streams of the `PP97_DUALSTORAGE` copy are the
+        // ones PowerPoint 97 and later and LibreOffice read; an edit of the
+        // root streams alone would be invisible to them.
+        if base.is_dual_format() {
+            return Err(Error::Package(PackageError::DualFormat));
+        }
         let expected_source = base.source_version().map_err(Error::Package)?;
         Ok(Self {
             base: base.clone(),
@@ -339,8 +346,10 @@ impl Package {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Encrypted`] for an encrypted presentation, and an
-    /// error when the property streams cannot be read or are invalid.
+    /// Returns [`Error::Encrypted`] for an encrypted presentation,
+    /// [`Error::Package`] holding [`PackageError::DualFormat`] for a
+    /// dual-format file, and an error when the property streams cannot be
+    /// read or are invalid.
     pub fn edit_metadata(&self) -> Result<Edit> {
         Edit::new(self)
     }
@@ -350,8 +359,12 @@ impl Package {
     /// # Errors
     ///
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
-    /// source, and [`Error::Package`] when its result cannot be republished.
+    /// source, and [`Error::Package`] for a dual-format file or when its
+    /// result cannot be republished.
     pub fn apply_metadata(&self, patch: &Patch) -> Result<Commit> {
+        if self.is_dual_format() {
+            return Err(Error::Package(PackageError::DualFormat));
+        }
         let bytes = self.to_bytes()?;
         if bytes.as_slice() != patch.before_bytes() {
             return Err(Error::PatchConflict);
