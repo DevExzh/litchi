@@ -143,8 +143,32 @@ fn single_storage_output_is_byte_identical_to_the_pre_fix_writer() {
     // FNV-1a prime; the same bytes digest to the constant below under the
     // standard prime. A canonical storage order must leave these bytes exactly
     // where they were.
+    //
+    // The writer has since padded the directory with unused entries whose
+    // sibling and child IDs are `NOSTREAM`, as MS-CFB 2.6.3 requires; those
+    // twelve bytes per unused entry are the only change. With them written
+    // back as zeroes the bytes still digest to the captured constant.
+    let bytes = sibling_storages(&[0]).unwrap();
     assert_eq!(
-        digest(&sibling_storages(&[0]).unwrap()),
+        digest(&bytes),
+        (2560, 0x4352_2e2a_c8bc_7bd5),
+        "the one-storage output no longer matches the recorded digest"
+    );
+    let mut with_zero_unused_links = bytes;
+    let directory =
+        (u32::from_le_bytes(with_zero_unused_links[0x30..0x34].try_into().unwrap()) as usize + 1)
+            * 512;
+    let mut unused = 0;
+    for entry in with_zero_unused_links[directory..directory + 512].chunks_exact_mut(128) {
+        if entry[66] == 0 {
+            assert!(entry[0x44..0x50].iter().all(|&byte| byte == 0xFF));
+            entry[0x44..0x50].fill(0);
+            unused += 1;
+        }
+    }
+    assert_eq!(unused, 1);
+    assert_eq!(
+        digest(&with_zero_unused_links),
         (2560, 0xb795_f367_a541_7d81),
         "the one-storage output no longer matches the pre-fix digest"
     );

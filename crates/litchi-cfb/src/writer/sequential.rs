@@ -1379,7 +1379,7 @@ impl<'a> SequentialOleWriter<'a> {
                 "CFB directory preflight disagrees with builder entry count",
             ));
         }
-        let directory_bytes = directory
+        let mut directory_bytes = directory
             .generate_directory_stream()
             .map_err(SequentialWriteError::Planning)?;
         if u64::try_from(directory_bytes.len()).unwrap_or(u64::MAX) != preflight.directory_bytes {
@@ -1387,6 +1387,9 @@ impl<'a> SequentialOleWriter<'a> {
                 "CFB directory preflight disagrees with serialized length",
             ));
         }
+        // The padding stays inside the sectors the preflight counted.
+        DirectoryBuilder::pad_with_unused_entries(&mut directory_bytes, sector_size)
+            .map_err(SequentialWriteError::Planning)?;
         let directory_start = fat
             .allocate_chain_u64(u64::try_from(directory_bytes.len()).unwrap_or(u64::MAX))
             .map_err(SequentialWriteError::Planning)?;

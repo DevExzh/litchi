@@ -302,8 +302,9 @@ pub(super) struct DirectoryMetadata {
 ///
 /// - **A fresh file** (no source adopted) follows the specification. Every
 ///   entry starts with the all-zero fields, streams have no CLSID API,
-///   and storages are always written with a zero start and size. Only an
-///   explicit source-replay setter can place a
+///   storages are always written with a zero start and size, and the unused
+///   entries that pad the directory carry `NOSTREAM` sibling and child IDs
+///   (MS-CFB 2.6.3). Only an explicit source-replay setter can place a
 ///   nonzero MUST-zero value: [`Self::set_root_creation_time_from_source`]
 ///   and every stream metadata setter ([`Self::set_stream_metadata`],
 ///   [`Self::set_stream_state_bits`], [`Self::set_stream_creation_time`],
@@ -2073,7 +2074,8 @@ impl OleWriter {
         }
 
         // Generate directory stream
-        let dir_stream = directory.generate_directory_stream()?;
+        let mut dir_stream = directory.generate_directory_stream()?;
+        DirectoryBuilder::pad_with_unused_entries(&mut dir_stream, self.sector_size)?;
         validate_stream_size(self.sector_size, dir_stream.len(), "directory stream")?;
         let dir_sector_count =
             sector_count(dir_stream.len(), self.sector_size, "directory stream")?;
