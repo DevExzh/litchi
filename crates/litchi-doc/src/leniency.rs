@@ -309,6 +309,13 @@ pub enum AuxiliaryTableDefect {
     /// the start of the document in its place, so the saved file carries a
     /// valid selection.
     SavedSelection,
+    /// The deprecated table-character cache (`PlcfTch`, FIB index 93) failed
+    /// to parse. The document reports no cache.
+    ///
+    /// MS-DOC 2.8.29 says the cache SHOULD be ignored. Its bytes stay as they
+    /// are until an edit moves main-story text, which writes the form 2.8.29
+    /// gives for an undefined cache in their place.
+    TableCharacterCache,
 }
 
 impl AuxiliaryTableDefect {
@@ -384,6 +391,9 @@ impl AuxiliaryTableDefect {
             Self::SavedSelection => {
                 "ignored the invalid saved selection; an edit that moves text resets it to the document start"
             },
+            Self::TableCharacterCache => {
+                "ignored the malformed PlcfTch cache; an edit that moves text marks the cache undefined"
+            },
         }
     }
 
@@ -417,6 +427,7 @@ impl AuxiliaryTableDefect {
             Self::ListTemplates => 96,
             Self::Sections => 6,
             Self::SavedSelection => 30,
+            Self::TableCharacterCache => 93,
         }
     }
 }

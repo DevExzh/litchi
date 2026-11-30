@@ -3,14 +3,15 @@
 use super::Limits;
 use super::codec::{
     CLX, DOP, FIB_CCP_TEXT, FIB_FC_LCB, MAX_AUTHORS, MAX_REVISIONS, MAX_TEXT_UNITS, PLCFANDREF,
-    PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM,
+    PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, PLCFTCH,
     ParsedMetadata, STTBFRMARK, align2, align512, append_table_block, build_papx_pages, corrupted,
     delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
     merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx,
     parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32, read_units,
     replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall, retain_sprms,
     revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
-    split_transform_papx, strict_sprms, u16_at, u32_at, validate_metadata, validate_range,
+    split_transform_papx, strict_sprms, u16_at, u32_at, undefined_table_char_cache,
+    validate_metadata, validate_range,
 };
 use super::model::{CpTable, FcRun, PapxRun, RawPiece, Revision, RevisionKind, RevisionMetadata};
 use crate::package::{Error as PackageError, Result};
@@ -977,6 +978,8 @@ pub(crate) struct RevisionEditor {
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
     unmodeled_cp_tables: Vec<usize>,
+    /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
+    stale_table_char_cache: bool,
     main_ccp: u32,
     /// Exact bytes admitted before this editor was exposed. The lower owner
     /// uses this source for publication-time signature checks, including a
@@ -1132,7 +1135,7 @@ impl RevisionEditor {
             (55, 2),          // PlcfSpl / SPLS
             (89, 4),          // PlcfAsumy / ASUMY
             (90, 2),          // PlcfGram / SPLS
-            (93, 4),          // PlcfTch / TCH
+            (PLCFTCH, 4),     // PlcfTch / TCH
             (98, 2),          // PlcfLvc / LSPD
             (115, 6),         // PlcfBkfFactoid / FBKFD
             (117, 4),         // PlcfBklFactoid / FBKLD
@@ -1147,17 +1150,32 @@ impl RevisionEditor {
             (143, 0),         // PlcfBklProt
         ];
         let pair_count = usize::from(u16_at(&word, FIB_FC_LCB - 2)?);
-        let cp_tables = modeled_cp_tables
-            .into_iter()
-            .filter(|(index, _size)| *index < pair_count)
-            .filter_map(|(index, size)| parse_cp_table(&word, &table, index, size).transpose())
-            .collect::<Result<Vec<_>>>()?;
+        // The table-character cache is one Word is told to ignore (MS-DOC
+        // 2.8.29); the reader reports an invalid one as absent. Its bytes stay
+        // until an edit moves text, which writes the cache's undefined form.
+        let stale_table_char_cache = PLCFTCH < pair_count
+            && crate::parts::table_char_cache::TableCharacterCache::parse(&fib, &table).is_err();
+        // A malformed modeled table cannot be shifted. Every other table is
+        // still modeled, and the malformed one keeps its bytes and joins the
+        // unmodeled tables below, so only a length-changing edit is refused.
+        let mut cp_tables = Vec::new();
+        let mut malformed_cp_tables = Vec::new();
+        for (index, size) in modeled_cp_tables {
+            if index >= pair_count || (index == PLCFTCH && stale_table_char_cache) {
+                continue;
+            }
+            match parse_cp_table(&word, &table, index, size) {
+                Ok(Some(cp_table)) => cp_tables.push(cp_table),
+                Ok(None) => {},
+                Err(_) => malformed_cp_tables.push(index),
+            }
+        }
         // Known CP-indexed tables whose coupled records are not owned here.
         // Length-changing edits refuse these instead of silently leaving stale
         // positions. Equal-length text and formatting edits remain safe.
         // PlcfSea has producer-private records. The cookie and UIM records
         // carry coupled character lengths that a CP-only splice cannot repair.
-        let unmodeled_cp_tables = [14, 101, 110, 116]
+        let mut unmodeled_cp_tables = [14, 101, 110, 116]
             .into_iter()
             .filter(|index| *index < pair_count)
             .filter_map(|index| {
@@ -1166,6 +1184,7 @@ impl RevisionEditor {
                     .transpose()
             })
             .collect::<Result<Vec<_>>>()?;
+        unmodeled_cp_tables.extend(malformed_cp_tables);
         let source = package.source_shared();
         let editor = Self {
             package,
@@ -1182,6 +1201,7 @@ impl RevisionEditor {
             authors,
             cp_tables,
             unmodeled_cp_tables,
+            stale_table_char_cache,
             main_ccp,
             // The common owner already retains the admitted source allocation;
             // keep a handle to that same immutable bytes without copying it.
@@ -3066,6 +3086,11 @@ impl RevisionEditor {
             ));
         }
         validate_metadata(kind, &metadata)?;
+        if !self.unmodeled_cp_tables.is_empty() {
+            return Err(corrupted(
+                "tracked insertion has unmodeled CP-indexed dependencies",
+            ));
+        }
         let length =
             u32::try_from(units.len()).map_err(|_| corrupted("tracked text length exceeds u32"))?;
         let saved_selection = self.saved_selection_splice(cp, cp, length)?;
@@ -3279,6 +3304,11 @@ impl RevisionEditor {
 
     fn delete_revision_text(&mut self, revision: &Revision) -> Result<()> {
         self.reject_destructive_interactions(revision.start_cp, revision.end_cp)?;
+        if !self.unmodeled_cp_tables.is_empty() {
+            return Err(corrupted(
+                "tracked text removal has unmodeled CP-indexed dependencies",
+            ));
+        }
         let saved_selection = self.saved_selection_splice(revision.start_cp, revision.end_cp, 0)?;
         let mut candidate = self.clone();
         delete_piece_range(&mut candidate.pieces, revision.start_cp, revision.end_cp)?;
@@ -3597,6 +3627,15 @@ impl RevisionEditor {
             if table.cps.windows(2).any(|v| v[0] > v[1]) {
                 return Err(corrupted("PLCF CPs became non-monotonic"));
             }
+        }
+        if self.stale_table_char_cache && removed != added {
+            let new_ccp = self
+                .main_ccp
+                .checked_sub(removed)
+                .and_then(|value| value.checked_add(added))
+                .ok_or_else(|| corrupted("main story CP shift overflow"))?;
+            self.cp_tables.push(undefined_table_char_cache(new_ccp)?);
+            self.stale_table_char_cache = false;
         }
         Ok(())
     }

@@ -29,6 +29,8 @@ pub(super) const CLX: usize = 33;
 pub(super) const PLCFATNBKF: usize = 42;
 pub(super) const PLCFATNBKL: usize = 43;
 pub(super) const STTBFRMARK: usize = 51;
+/// `fcPlcfTch`/`lcbPlcfTch`, the deprecated table-character cache.
+pub(super) const PLCFTCH: usize = 93;
 pub(super) const MAX_PIECES: usize = 65_536;
 pub(super) const MAX_REVISIONS: usize = 65_536;
 pub(super) const MAX_AUTHORS: usize = i16::MAX as usize;
@@ -585,10 +587,16 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
             if entry.fc < fcs[index] || entry.end_fc > fcs[index + 1] {
                 return Err(corrupted("PAPX FKP overlaps its BTE range"));
             }
-            let grpprl = entry.grpprl.clone();
-            if grpprl.len() < 2 {
-                return Err(corrupted("PAPX style index is missing"));
-            }
+            // A paragraph whose BxPap.bOffset is 0 stores no PapxInFkp and has
+            // the default properties, style 0 (MS-DOC 2.9.23). A one-byte
+            // GrpPrlAndIstd holds only the low byte of its style index; the
+            // reader takes that byte as the index. Both are written back in
+            // full form only when their FKP page is rebuilt.
+            let grpprl = match entry.grpprl.as_slice() {
+                [] => vec![0, 0],
+                [istd] => vec![*istd, 0],
+                _ => entry.grpprl.clone(),
+            };
             let table_state = papx_table_state(&grpprl)?;
             output.push(PapxRun::new(
                 entry.fc,
@@ -1007,6 +1015,20 @@ pub(super) fn parse_cp_table(
         cps,
         records: data[(n + 1) * 4..].to_vec(),
     }))
+}
+
+/// The `PlcfTch` MS-DOC 2.8.29 says a writer SHOULD store to mark the cache
+/// undefined: CPs 0, `ccpText` and `ccpText + 2`, with a first `Tch` whose
+/// `fUnk` is 0 and a second whose `fUnk` is 1.
+pub(super) fn undefined_table_char_cache(ccp_text: u32) -> Result<CpTable> {
+    let end = ccp_text
+        .checked_add(2)
+        .ok_or_else(|| corrupted("PlcfTch CP overflows"))?;
+    Ok(CpTable {
+        index: PLCFTCH,
+        cps: vec![0, ccp_text, end],
+        records: [0u32.to_le_bytes(), 1u32.to_le_bytes()].concat(),
+    })
 }
 
 pub(super) fn read_units(

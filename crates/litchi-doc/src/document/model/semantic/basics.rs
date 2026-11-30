@@ -173,11 +173,12 @@ impl Document {
         })
     }
 
-    /// Strictly access the deprecated table-character cache (`PlcfTch`).
+    /// Access the deprecated table-character cache (`PlcfTch`).
     ///
-    /// Parsing is deferred because Word itself is instructed to ignore this
-    /// producer cache. The cache is exposed as metadata only and is never
-    /// acted upon.
+    /// Word itself is instructed to ignore this producer cache, so it is
+    /// exposed as metadata only and never acted upon. A cache that does not
+    /// parse reads as `None` and is listed in [`Self::tolerance_report`] as
+    /// [`crate::AuxiliaryTableDefect::TableCharacterCache`].
     pub fn table_character_cache(&self) -> Result<Option<&TableCharacterCache>> {
         self.0
             .table_char_cache

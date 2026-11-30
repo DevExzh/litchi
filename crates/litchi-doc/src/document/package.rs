@@ -307,7 +307,11 @@ impl Document {
         ));
         let proofing_tables = ProofingTables::parse(&fib, &table_stream);
         let grammar_cookies = GrammarCookieTables::parse(&fib, &table_stream);
-        let table_char_cache = TableCharacterCache::parse(&fib, &table_stream);
+        let table_char_cache = Ok(auxiliary_or_absent(
+            TableCharacterCache::parse(&fib, &table_stream),
+            AuxiliaryTableDefect::TableCharacterCache,
+            &mut tolerance,
+        ));
         let textbox_breaks = TextBoxBreakTables::parse(&fib, &table_stream);
         let text_services = TextServicesTables::parse(&fib, &table_stream);
         let saved_by_table = SavedByTable::parse(&fib, &table_stream);
