@@ -19,8 +19,10 @@
 //! [`crate::Document::word6_omissions`] lists the omitted feature kinds.
 //!
 //! Word for Windows 1.x/2.x and Word for DOS files are not compound files and
-//! are not read. Far East (double-byte) Word 6.0/95 documents are refused with
-//! [`crate::Error::UnsupportedLegacyDocument`].
+//! are not read. Far East (double-byte) Word 6.0/95 documents and those that
+//! store 16-bit characters are refused with
+//! [`crate::Error::UnsupportedLegacyDocument`]. An edit of any Word 6.0/95
+//! package returns [`crate::Error::ReadOnly`].
 
 mod fib;
 mod fkp;

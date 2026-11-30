@@ -216,6 +216,19 @@ class RaisedErrorTests(unittest.TestCase):
                 self.assertIsNone(error.suggestion)
 
     def test_unsupported_variants(self) -> None:
+        # A compound file whose FIB names Word 2.0 (nFib 0x0045): the Word 6.0
+        # fixture with its nFib rewritten in place.
+        data = bytearray(read_fixture("ole/doc/word6-no-table-stream.doc"))
+        fib = data.find(b"\xdc\xa5\x65\x00")
+        self.assertGreaterEqual(fib, 0)
+        data[fib + 2 : fib + 4] = b"\x45\x00"
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "word2.doc")
+            with open(path, "wb") as handle:
+                handle.write(bytes(data))
+            error = raised(L.Document, path)
+        self.assertError(error, L.UnsupportedError, ErrorCode.UnsupportedFormat)
+        self.assertIn("Word 2.0", error.message)
         for opener in OPENERS:
             with self.subTest(opener=opener.__name__):
                 self.assertError(
@@ -223,6 +236,20 @@ class RaisedErrorTests(unittest.TestCase):
                     L.UnsupportedError,
                     ErrorCode.UnsupportedCapability,
                 )
+
+    def test_word6_edits_are_read_only(self) -> None:
+        file = L.open(fixture("ole/doc/word6-no-table-stream.doc"))
+        try:
+            file.set("/body/p[1]", {"text": "changed"})
+        except LitchiError as error:
+            self.assertIs(type(error), L.UnsupportedError)
+            self.assertIs(error.code, ErrorCode.UnsupportedCapability)
+            self.assertIn("read-only", error.message)
+            self.assertIn("DOCX", error.suggestion or "")
+        else:
+            raise AssertionError("editing a Word 6.0 document did not raise")
+        # The untouched source still saves byte for byte.
+        self.assertEqual(file.to_bytes(), read_fixture("ole/doc/word6-no-table-stream.doc"))
 
     def test_encrypted_document(self) -> None:
         error = raised(L.Document, fixture("ole/doc/PasswordProtected.doc"))
