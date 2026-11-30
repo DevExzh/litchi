@@ -164,6 +164,32 @@ pub enum AllocationDefect {
     /// never followed; olefile accepts both terminators. Any other value
     /// stays fatal. The context is the last DIFAT sector's index.
     DifatChainEnd,
+    /// A sector holding the FAT or the DIFAT did not carry the `FATSECT` or
+    /// `DIFSECT` type marker in its own FAT entry.
+    ///
+    /// MS-CFB 2.3 gives those two entry values to the sectors that store the
+    /// allocation tables, but the tables' own location is named by the header
+    /// and the DIFAT chain, never by a link. Writers in the
+    /// `OLE::Storage_Lite` family chain the FAT sectors to each other
+    /// (`ENDOFCHAIN` on the last one) instead. POI (`BATBlock`), olefile
+    /// (`loadfat`) and LibreOffice (`StgFAT`) build the table from the naming
+    /// structures and never inspect the marker. The entry is set to the
+    /// marker in memory, so the stale value is never followed; the sector is
+    /// claimed as a table sector before any chain is walked, so a chain that
+    /// runs into it is still rejected as cross-structure sharing. The context
+    /// is the physical sector index.
+    TableSectorMarker,
+    /// The file held physical sectors past the end of the FAT.
+    ///
+    /// MS-CFB 2.3 gives every sector in the file a FAT entry; producers that
+    /// append data after the compound file, or size the FAT before the final
+    /// sector count is known, leave trailing sectors without one. No chain,
+    /// directory entry or table can name such a sector, because an index at
+    /// or past the end of the FAT is rejected as out of range, so the sectors
+    /// are never read; olefile and POI ignore them too. They are recorded
+    /// once, with the first uncovered physical sector as the context. A
+    /// structure that claims a sector past the end of the FAT stays fatal.
+    TrailingSectorsBeyondFat,
 }
 
 impl AllocationDefect {
@@ -182,6 +208,12 @@ impl AllocationDefect {
             },
             Self::DifatChainEnd => {
                 "ended the DIFAT chain at its declared sector count; the FREESECT link was not followed"
+            },
+            Self::TableSectorMarker => {
+                "used the FAT and DIFAT sectors the header and DIFAT name; their own stale entries were not followed"
+            },
+            Self::TrailingSectorsBeyondFat => {
+                "ignored the physical sectors past the end of the FAT; nothing can name them"
             },
         }
     }
@@ -503,6 +535,9 @@ mod tests {
             Defect::from(AllocationDefect::ChainLongerThanSize),
             Defect::from(AllocationDefect::UnclaimedAllocatedSector),
             Defect::from(AllocationDefect::EmptyStreamStartSector),
+            Defect::from(AllocationDefect::DifatChainEnd),
+            Defect::from(AllocationDefect::TableSectorMarker),
+            Defect::from(AllocationDefect::TrailingSectorsBeyondFat),
             Defect::from(DirectoryDefect::SiblingNameOrder),
             Defect::from(DirectoryDefect::UnreachableEntry),
             Defect::from(DirectoryDefect::NodeColor),

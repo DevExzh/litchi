@@ -1466,24 +1466,34 @@ impl<R: Read + Seek> OleFile<R> {
             pending = pending.get(run_sectors.get()..).unwrap_or_default();
         }
 
-        for sector in fat_sectors {
+        // The header and the DIFAT name the table sectors; their own FAT
+        // entries are only type markers. A producer that left a chain link or
+        // FREESECT there is repaired in memory, so no reader can follow the
+        // stale value, and recorded.
+        let table_sectors = fat_sectors
+            .iter()
+            .map(|&sector| (sector, FATSECT, "FAT"))
+            .chain(
+                difat_sectors
+                    .iter()
+                    .map(|&sector| (sector, DIFSECT, "DIFAT")),
+            );
+        for (sector, marker, table) in table_sectors {
             let sector_index = usize::try_from(sector).map_err(|_err| {
-                OleError::CorruptedFile("FAT sector index does not fit usize".to_string())
+                OleError::CorruptedFile(format!("{table} sector index does not fit usize"))
             })?;
-            if fat.get(sector_index) != Some(&FATSECT) {
-                return Err(OleError::CorruptedFile(format!(
-                    "FAT sector {sector} is not marked FATSECT"
-                )));
-            }
-        }
-        for sector in difat_sectors {
-            let sector_index = usize::try_from(sector).map_err(|_err| {
-                OleError::CorruptedFile("DIFAT sector index does not fit usize".to_string())
-            })?;
-            if fat.get(sector_index) != Some(&DIFSECT) {
-                return Err(OleError::CorruptedFile(format!(
-                    "DIFAT sector {sector} is not marked DIFSECT"
-                )));
+            match fat.get_mut(sector_index) {
+                Some(entry) if *entry == marker => {},
+                Some(entry) => {
+                    *entry = marker;
+                    self.tolerance
+                        .record(AllocationDefect::TableSectorMarker, sector);
+                },
+                None => {
+                    return Err(OleError::CorruptedFile(format!(
+                        "FAT does not contain an entry for {table} sector {sector}"
+                    )));
+                },
             }
         }
 
@@ -1918,14 +1928,29 @@ impl<R: Read + Seek> OleFile<R> {
     /// is what surplus chain links and interrupted saves leave behind. No
     /// validated chain reaches it and no reader reads it, so it is recorded
     /// as [`AllocationDefect::UnclaimedAllocatedSector`] rather than
-    /// rejected.
+    /// rejected. Unclaimed physical sectors past the end of the FAT are
+    /// unreachable for the same reason and are recorded once as
+    /// [`AllocationDefect::TrailingSectorsBeyondFat`].
     fn validate_physical_sector_layout(&mut self) -> Result<(), OleError> {
+        let mut first_uncovered: Option<u32> = None;
         for (sector, role) in self.sector_roles.iter().enumerate() {
-            let entry = self.fat.get(sector).copied().ok_or_else(|| {
-                OleError::CorruptedFile(format!(
-                    "FAT does not contain an entry for physical sector {sector}"
-                ))
-            })?;
+            let Some(entry) = self.fat.get(sector).copied() else {
+                // A sector past the end of the FAT is only harmless while
+                // nothing claims it; a claimed one is unfollowable.
+                if *role != PhysicalSectorRole::Unclaimed {
+                    return Err(OleError::CorruptedFile(format!(
+                        "FAT does not contain an entry for physical sector {sector}"
+                    )));
+                }
+                if first_uncovered.is_none() {
+                    first_uncovered = Some(u32::try_from(sector).map_err(|_err| {
+                        OleError::CorruptedFile(format!(
+                            "uncovered physical sector {sector} does not fit a sector index"
+                        ))
+                    })?);
+                }
+                continue;
+            };
             if *role == PhysicalSectorRole::Unclaimed && entry != FREESECT {
                 let sector = u32::try_from(sector).map_err(|_err| {
                     OleError::CorruptedFile(format!(
@@ -1935,6 +1960,10 @@ impl<R: Read + Seek> OleFile<R> {
                 self.tolerance
                     .record(AllocationDefect::UnclaimedAllocatedSector, sector);
             }
+        }
+        if let Some(first) = first_uncovered {
+            self.tolerance
+                .record(AllocationDefect::TrailingSectorsBeyondFat, first);
         }
         Ok(())
     }
@@ -5725,6 +5754,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn physical_layout_accepts_unclaimed_sectors_past_the_end_of_the_fat() {
+        // The image is three sectors long while the FAT describes two; the
+        // third is not reachable from any table, chain or directory entry.
+        let mut file = synthetic_fat_file(vec![FREESECT, FREESECT], Vec::new());
+        file.sector_roles = vec![
+            PhysicalSectorRole::Unclaimed,
+            PhysicalSectorRole::Unclaimed,
+            PhysicalSectorRole::Unclaimed,
+        ];
+        file.validate_physical_sector_layout().unwrap();
+        assert_eq!(
+            file.tolerance.defects(),
+            [crate::ToleratedDefect {
+                defect: AllocationDefect::TrailingSectorsBeyondFat.into(),
+                context: 2,
+            }]
+        );
+
+        // A claimed sector with no FAT entry cannot be followed at all.
+        let mut file = synthetic_fat_file(vec![FREESECT, FREESECT], Vec::new());
+        file.sector_roles = vec![
+            PhysicalSectorRole::Unclaimed,
+            PhysicalSectorRole::Unclaimed,
+            PhysicalSectorRole::RegularStream,
+        ];
+        assert_claim_error(
+            file.validate_physical_sector_layout(),
+            "FAT does not contain an entry for physical sector 2",
+        );
+    }
+
     fn synthetic_minifat_file(minifat: Vec<u32>, ministream: Vec<u8>) -> OleFile<Cursor<Vec<u8>>> {
         OleFile {
             reader: Cursor::new(Vec::new()),
@@ -6454,16 +6515,21 @@ mod tests {
             "the readable sector before the bad one is still read, in order"
         );
 
-        // A FAT that does not mark one of its own sectors FATSECT.
+        // A FAT that does not mark one of its own sectors FATSECT still
+        // loads that sector, marks it in memory and records the repair.
         let (mut image, header) = fat_image(&[1, 2, 3], SECTOR_SIZE_V3);
         let entry_two = 2 * SECTOR_SIZE_V3 + 2 * 4;
         image[entry_two..entry_two + 4].copy_from_slice(&FREESECT.to_le_bytes());
         let mut file = table_loader(image, SECTOR_SIZE_V3, 4);
-        assert!(matches!(
-            file.load_fat(&header, 3, ENDOFCHAIN, 0),
-            Err(OleError::CorruptedFile(message))
-                if message == "FAT sector 2 is not marked FATSECT"
-        ));
+        file.load_fat(&header, 3, ENDOFCHAIN, 0).unwrap();
+        assert_eq!(file.fat[1..4], [FATSECT; 3]);
+        assert_eq!(
+            file.tolerance.defects(),
+            [crate::ToleratedDefect {
+                defect: AllocationDefect::TableSectorMarker.into(),
+                context: 2,
+            }]
+        );
 
         // A header DIFAT whose list ends before the declared FAT count.
         let (image, mut header) = fat_image(&[1, 2, 3], SECTOR_SIZE_V3);

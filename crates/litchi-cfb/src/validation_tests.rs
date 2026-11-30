@@ -203,10 +203,10 @@ fn valid_source_completes_the_single_truthful_ingress_capability() {
 #[test]
 fn fat_topology_rejection_is_a_deterministic_structured_issue() {
     let mut bytes = sample_file();
-    let sector_size = 1usize << u16::from_le_bytes([bytes[0x1e], bytes[0x1f]]);
-    let first_fat_sector = read_u32(&bytes, 0x4c) as usize;
-    let marker_offset = (first_fat_sector + 1) * sector_size + first_fat_sector * 4;
-    write_u32(&mut bytes, marker_offset, 0xffff_ffff);
+    // Point the directory chain at a FAT sector: two structures then claim the
+    // same physical sector.
+    let first_fat_sector = read_u32(&bytes, 0x4c);
+    write_u32(&mut bytes, 0x30, first_fat_sector);
 
     let first = validate_source(
         Arc::new(OwnedSource::new(bytes.clone())),
