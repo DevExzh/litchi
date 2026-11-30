@@ -28,9 +28,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   text boxes and AutoShapes a new `ClientTextbox`; formatting, interaction,
   bookmark and field positions follow the minimal edit of the text, and a
   range the edit would cut is a typed refusal. Reading and editing tolerate
-  records after `EndDocumentAtom`, empty OfficeArt array properties, repeated
-  identical properties, host-anchored group children, out-of-range text
-  margins and an unreadable Current User stream (recorded repairs).
+  records after `EndDocumentAtom`, OfficeArt array properties without
+  complex bytes, simple properties repeated with the same value and group
+  children anchored by a host `ClientAnchor` (read as POI reads them, not
+  recorded), and an out-of-range text margin or an unreadable Current User
+  stream (recorded as `ShapeDefect::OutOfRangeTextMargin` and
+  `PersistDefect::UnreadableCurrentUser`).
 - `PropertySetReader::metadata_with_report`, `SharedPropertySetReader::metadata_with_report`
   and `SummaryProperties::tolerance_report` record a metadata stream that is
   not a readable property set (`StreamDefect::UnreadableSummaryInformation`,
@@ -87,10 +90,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- PPT shape-text refusals for metacharacter fields and bookmarks are now
-  `Refusal::TextRangeDependency { record }`, naming the record, instead of
-  `Refusal::DependencyClosure`; callers matching `DependencyClosure` for them
-  must match the new variant.
+- PPT shape-text refusals for metacharacter fields, bookmarks and
+  interaction ranges are now `Refusal::TextRangeDependency { record }`,
+  naming the record, instead of `Refusal::DependencyClosure`, and a
+  `StyleTextPropAtom` whose runs cannot be framed is that refusal instead of
+  a package `Corrupted` error; callers matching the old errors must match
+  the new variant.
 - PowerPoint 95 and PowerPoint 4.0 presentations are reported as
   `litchi_ppt::Error::UnsupportedVersion` (`unsupported_format`) instead of a
   corrupt file. PPT edits accept files with nested storages, republished
