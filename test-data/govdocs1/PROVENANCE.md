@@ -30,6 +30,12 @@
 - Upstream path: `by_type/doc.zip`, members `387/387660.doc`, `894/894533.doc`, `532/532241.doc` and `381/381233.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
+`doc/085505.doc`, `doc/113599.doc`, `doc/191777.doc` and `doc/054795.doc` are Word for MS-DOS documents copied byte-for-byte from the GovDocs1 corpus for flat legacy Word read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, members `085/085505.doc`, `113/113599.doc`, `191/191777.doc` and `054/054795.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
 `ppt/312138.ppt` is copied byte-for-byte from the GovDocs1 corpus: a PowerPoint 95 presentation for legacy-version read coverage of title and body placeholders.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
