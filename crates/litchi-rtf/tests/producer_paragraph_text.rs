@@ -1,0 +1,102 @@
+//! Paragraph text replacement on producer RTF (Word, WordPad, LibreOffice
+//! bodies with formatting groups, list markers, bookmarks and tables) by
+//! splicing the paragraph's source segment.
+
+use litchi_core::Position;
+use litchi_rtf::Package;
+use litchi_rtf::edit::ParagraphTextReplacement;
+
+fn replace_first(source: &[u8], text: &str) -> Result<Package, litchi_rtf::edit::Error> {
+    let package = Package::from_bytes(source).unwrap();
+    let mut edit = package.edit();
+    edit.replace_body_paragraph_texts(&[ParagraphTextReplacement::new(Position::new(0), text)])?;
+    Ok(edit.commit()?.into_package())
+}
+
+fn paragraphs(package: &Package) -> Vec<String> {
+    package
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.to_text())
+        .collect()
+}
+
+#[test]
+fn replaces_the_text_of_a_formatted_paragraph_before_a_table() {
+    let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\plain \qc\f0 {\b\fs28 Old }{\i title}\par \pard Second\par \trowd\cellx1000\pard\intbl Cell\cell\row \pard Tail\par}";
+    let edited = replace_first(source, "New {title} \u{e9}").unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(
+        text.starts_with(r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\plain \qc\f0 {\b\fs28 New \{title\} {\uc1\u233?}}{\i }\par \pard Second\par "),
+        "{text}"
+    );
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(paragraphs(&reopened)[0], "New {title} \u{e9}");
+    assert_eq!(paragraphs(&reopened)[1], "Second");
+    assert_eq!(reopened.tables().len(), 1);
+    // Every byte after the edited paragraph is kept.
+    assert!(
+        text.ends_with(
+            r"\pard Second\par \trowd\cellx1000\pard\intbl Cell\cell\row \pard Tail\par}"
+        )
+    );
+}
+
+#[test]
+fn keeps_list_markers_bookmarks_and_numbering_of_the_paragraph() {
+    let source = br"{\rtf1{\*\pnseclvl1\pndec}{\pntext\f0 1.\tab}\pard{\*\pn\pnlvlbody\pndec}{\*\bkmkstart one}Item {\b text}{\*\bkmkend one}\par \pard Next\par}";
+    let edited = replace_first(source, "Changed").unwrap();
+    let text = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(text.contains(r"{\pntext\f0 1.\tab}"), "{text}");
+    assert!(
+        text.contains(r"{\*\bkmkstart one}Changed{\b }{\*\bkmkend one}"),
+        "{text}"
+    );
+    assert_eq!(edited.raw().legacy_paragraph_numbering_records().len(), 1);
+    assert_eq!(paragraphs(&edited), ["Changed", "Next"]);
+}
+
+#[test]
+fn splits_a_group_spanning_paragraphs_only_at_the_edited_paragraph() {
+    let source = br"{\rtf1\pard {\fs24 One\par Two\par }}";
+    let edited = replace_first(source, "First").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard {\fs24 First\par Two\par }}"
+    );
+}
+
+#[test]
+fn reads_eight_bit_transports_and_delimits_control_words() {
+    let source = b"{\\rtf1\\ansi\\ansicpg1252\\pard\\b0Caf\xe9{\\i x}\\par \\pard Next\\par}";
+    let edited = replace_first(source, "5 items").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        b"{\\rtf1\\ansi\\ansicpg1252\\pard\\b0 5 items{\\i }\\par \\pard Next\\par}"
+    );
+    assert_eq!(paragraphs(&edited), ["5 items", "Next"]);
+}
+
+#[test]
+fn keeps_a_field_beside_the_replaced_text() {
+    // Field results are not paragraph text in the read model; the field
+    // stays where it was.
+    let source = br"{\rtf1\pard {\b x}{\field{\*\fldinst PAGE}{\fldrslt 1}}\par \pard Next\par}";
+    let edited = replace_first(source, "Changed").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard {\b Changed}{\field{\*\fldinst PAGE}{\fldrslt 1}}\par \pard Next\par}"
+    );
+    assert_eq!(edited.raw().fields().len(), 1);
+}
+
+#[test]
+fn refuses_a_protected_document() {
+    let source = br"{\rtf1\formprot\pard {\b x}\par \pard Next\par}";
+    let error = replace_first(source, "Changed").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(refusal.kind(), litchi_rtf::edit::RefusalKind::Protected);
+}

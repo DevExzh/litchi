@@ -343,7 +343,13 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
         Err(_) => {
             view = source_bytes
                 .iter()
-                .map(|byte| if byte.is_ascii() { char::from(*byte) } else { 'x' })
+                .map(|byte| {
+                    if byte.is_ascii() {
+                        char::from(*byte)
+                    } else {
+                        'x'
+                    }
+                })
                 .collect::<String>();
             view.as_str()
         },
@@ -366,9 +372,10 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
     // Control words this reader does not know stay in place: readers ignore
     // them, so they hold no paragraph text.
     let bytes = replace_segment_text(&source, input, source_bytes, range, after)?;
-    let snapshot = Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
-        Error::unsupported_source("the edited paragraph segment does not parse as RTF")
-    })?;
+    let snapshot =
+        Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
+            Error::unsupported_source("the edited paragraph segment does not parse as RTF")
+        })?;
     let order: Vec<Slot<'_>> = (0..source.paragraph_count())
         .map(|index| {
             if index == position {
@@ -523,7 +530,10 @@ fn replace_segment_text(
     let mut output = Vec::with_capacity(bytes.len().saturating_add(replacement.len()));
     let mut cursor = 0usize;
     let mut inserted = false;
-    for deletion in deletions.iter().chain(std::iter::once(&(bytes.len()..bytes.len()))) {
+    for deletion in deletions
+        .iter()
+        .chain(std::iter::once(&(bytes.len()..bytes.len())))
+    {
         if !inserted && insertion <= deletion.start {
             output.extend_from_slice(bytes.get(cursor..insertion).unwrap_or_default());
             output.extend_from_slice(replacement.as_bytes());
@@ -560,11 +570,7 @@ fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
 /// continues (`{\b one\par two\par}`) ends after its `\par`, inside the
 /// group, instead of being refused. Such segments do not stand alone, so only
 /// an edit inside one segment may use them.
-fn segments_with(
-    source: &Package,
-    input: &str,
-    inner_boundaries: bool,
-) -> Result<Segments, Error> {
+fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Result<Segments, Error> {
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());

@@ -40,10 +40,10 @@ pub use composition::{
     Composition, CompositionConflict, CompositionError, CompositionLimits, ConflictSet,
     DurableComposition, DurableMergePlan, MergePlan, MergeResolution, Prepared,
 };
+pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
-pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].
@@ -5178,9 +5178,13 @@ impl Edit {
             // A paragraph text replacement with single-line text that the
             // plain-body path refuses falls back to splicing the producer
             // paragraph's text.
-            [operation @ Operation::Text { after, raw_structure: None, .. }]
-                if self.paragraph_batch_len == Some(1) && !after.contains('\n') =>
-            {
+            [
+                operation @ Operation::Text {
+                    after,
+                    raw_structure: None,
+                    ..
+                },
+            ] if self.paragraph_batch_len == Some(1) && !after.contains('\n') => {
                 let operation = operation.clone();
                 let source = self.source.clone();
                 match self.commit_staged() {
@@ -12222,7 +12226,19 @@ fn ordinary_body_source_span(
             .map(str::to_owned)
             .map_err(|error| Error::Write(error.to_string()))?
     } else {
-        source.iter().map(|byte| char::from(*byte)).collect()
+        // RTF syntax is ASCII. One placeholder letter per non-ASCII byte
+        // keeps every token span a byte offset into `source`; a Latin-1
+        // view would widen each high byte to two UTF-8 bytes.
+        source
+            .iter()
+            .map(|byte| {
+                if byte.is_ascii() {
+                    char::from(*byte)
+                } else {
+                    'x'
+                }
+            })
+            .collect()
     };
     let arena = Bump::new();
     let mut lexer =

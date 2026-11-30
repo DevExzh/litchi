@@ -244,7 +244,10 @@ impl InfoEdit {
                 return Err(invalid("RTF info text cannot hold control characters"));
             }
         }
-        self.stage(Member::Text(member), value.map(|text| Value::Text(text.to_owned())));
+        self.stage(
+            Member::Text(member),
+            value.map(|text| Value::Text(text.to_owned())),
+        );
         Ok(self)
     }
 
@@ -272,7 +275,11 @@ impl InfoEdit {
     /// # Errors
     /// Returns an invalid-value refusal for a value above the signed 32-bit
     /// range of RTF control-word parameters.
-    pub fn set_number(&mut self, member: InfoNumber, value: Option<u32>) -> Result<&mut Self, Error> {
+    pub fn set_number(
+        &mut self,
+        member: InfoNumber,
+        value: Option<u32>,
+    ) -> Result<&mut Self, Error> {
         if value.is_some_and(|number| number > i32::MAX.cast_unsigned()) {
             return Err(invalid(
                 "RTF info number exceeds the signed control-word range",
@@ -297,7 +304,12 @@ impl InfoEdit {
             apply(&mut expected, *member, value.as_ref());
         }
         if expected == current {
-            return Ok(Commit::new(source.clone(), source, staged.len(), Vec::new()));
+            return Ok(Commit::new(
+                source.clone(),
+                source,
+                staged.len(),
+                Vec::new(),
+            ));
         }
         super::ensure_changed_publication_allowed(&source)?;
         let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
@@ -314,9 +326,10 @@ impl InfoEdit {
             .map(|(member, value)| (*member, value.as_ref()))
             .collect();
         let candidate = splice(bytes, &changed)?;
-        let snapshot = Package::from_bytes_with_options(&candidate, source.options()).map_err(
-            |_error| Error::unsupported_source("the edited info group does not parse as RTF"),
-        )?;
+        let snapshot =
+            Package::from_bytes_with_options(&candidate, source.options()).map_err(|_error| {
+                Error::unsupported_source("the edited info group does not parse as RTF")
+            })?;
         if snapshot.model().info() != &expected {
             return Err(Error::unsupported_source(
                 "the edited info group does not read back as staged",
@@ -431,7 +444,9 @@ enum Item {
     Open,
     Close,
     /// A control word; `word` indexes its letters.
-    Word { word: (usize, usize) },
+    Word {
+        word: (usize, usize),
+    },
     /// Text, a control symbol, or a `\bin` payload.
     Other,
 }
@@ -649,9 +664,10 @@ fn splice(bytes: &[u8], changed: &[(Member, Option<&Value>)]) -> Result<Vec<u8>,
     let mut replacements: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
     let mut appended = Vec::new();
     for (member, value) in changed {
-        let existing = layout.members.iter().find(|(word, _)| {
-            bytes.get(word.clone()) == Some(member.control().as_bytes())
-        });
+        let existing = layout
+            .members
+            .iter()
+            .find(|(word, _)| bytes.get(word.clone()) == Some(member.control().as_bytes()));
         let mut encoded = Vec::new();
         if let Some(value) = value {
             encode(*member, value, &mut encoded);
@@ -665,9 +681,10 @@ fn splice(bytes: &[u8], changed: &[(Member, Option<&Value>)]) -> Result<Vec<u8>,
     if !appended.is_empty() {
         match &layout.group {
             Some(group) => {
-                let close = group.end.checked_sub(1).ok_or(Error::Internal(
-                    "the info group has no closing brace",
-                ))?;
+                let close = group
+                    .end
+                    .checked_sub(1)
+                    .ok_or(Error::Internal("the info group has no closing brace"))?;
                 replacements.push((close..close, appended));
             },
             None => {
@@ -769,8 +786,16 @@ mod tests {
     #[test]
     fn refuses_values_the_group_cannot_hold() {
         let mut staged = edit(r"{\rtf1 Body}");
-        assert!(staged.set_text(InfoText::Title, Some("two\nlines")).is_err());
-        assert!(staged.set_number(InfoNumber::Words, Some(u32::MAX)).is_err());
+        assert!(
+            staged
+                .set_text(InfoText::Title, Some("two\nlines"))
+                .is_err()
+        );
+        assert!(
+            staged
+                .set_number(InfoNumber::Words, Some(u32::MAX))
+                .is_err()
+        );
         assert!(
             staged
                 .set_time(
