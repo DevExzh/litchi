@@ -2,6 +2,7 @@
 //!
 //! Verifiers exposed here are inert legacy metadata, not encryption keys.
 
+use crate::leniency::{ToleranceReport, WorkbookDefect};
 use crate::{Error, Result};
 
 pub const PROTECT_TYPE: u16 = 0x0012;
@@ -248,6 +249,7 @@ pub(crate) struct WorkbookProtectionCollector {
     password: bool,
     window: bool,
     rev: bool,
+    rev_offset: u32,
     rev_pass: bool,
     write: bool,
     sharing: bool,
@@ -259,7 +261,9 @@ impl WorkbookProtectionCollector {
         Self::default()
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    /// Feed one globals record found at byte `offset` of the Workbook
+    /// stream.
+    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8], offset: u32) -> Result<()> {
         match record_type {
             PROTECT_TYPE => {
                 if self.protect {
@@ -287,6 +291,7 @@ impl WorkbookProtectionCollector {
                     return Err(duplicate(record_type));
                 }
                 self.rev = true;
+                self.rev_offset = offset;
                 self.value.revisions_protected = parse_bool(record_type, data)?;
             },
             PROT4REVPASS_TYPE => {
@@ -335,8 +340,15 @@ impl WorkbookProtectionCollector {
         Ok(())
     }
 
-    pub(crate) fn finish(&self) -> Result<WorkbookProtection> {
-        if self.rev != self.rev_pass {
+    pub(crate) fn finish(&self, tolerance: &mut ToleranceReport) -> Result<WorkbookProtection> {
+        if self.rev && !self.rev_pass {
+            // The revision password keeps its default zero verifier.
+            tolerance.record(
+                WorkbookDefect::RevisionPasswordMissing,
+                self.rev_offset,
+                u32::from(self.value.revisions_protected),
+            );
+        } else if self.rev != self.rev_pass {
             return Err(Error::InvalidRecord {
                 record_type: PROT4REVPASS_TYPE,
                 message: "PROT4REV and PROT4REVPASS must occur as a pair".into(),
@@ -452,16 +464,40 @@ mod tests {
     #[test]
     fn revision_pair_must_be_immediate() {
         let mut value = WorkbookProtectionCollector::new();
-        value.feed_record(PROTECT_TYPE, &[0, 0]).unwrap();
-        value.feed_record(PASSWORD_TYPE, &[0, 0]).unwrap();
-        value.feed_record(PROT4REV_TYPE, &[1, 0]).unwrap();
-        value.feed_record(0x1234, &[]).unwrap();
-        assert!(value.feed_record(PROT4REVPASS_TYPE, &[1, 0]).is_err());
+        value.feed_record(PROTECT_TYPE, &[0, 0], 0).unwrap();
+        value.feed_record(PASSWORD_TYPE, &[0, 0], 6).unwrap();
+        value.feed_record(PROT4REV_TYPE, &[1, 0], 12).unwrap();
+        value.feed_record(0x1234, &[], 18).unwrap();
+        assert!(value.feed_record(PROT4REVPASS_TYPE, &[1, 0], 22).is_err());
+    }
+
+    #[test]
+    fn revision_flag_without_password_record_reads_as_no_password() {
+        let mut value = WorkbookProtectionCollector::new();
+        value.feed_record(PROT4REV_TYPE, &[0, 0], 125).unwrap();
+        let mut report = ToleranceReport::default();
+        let protection = value.finish(&mut report).unwrap();
+        assert!(!protection.revisions_protected());
+        assert!(!protection.revision_password().is_set());
+        let entry = report.defects()[0];
+        assert_eq!(
+            entry.defect(),
+            crate::leniency::Defect::Workbook(WorkbookDefect::RevisionPasswordMissing)
+        );
+        assert_eq!((entry.ordinal(), entry.observed()), (125, 0));
+    }
+
+    #[test]
+    fn revision_password_without_flag_stays_refused() {
+        let mut value = WorkbookProtectionCollector::new();
+        assert!(value.feed_record(PROT4REVPASS_TYPE, &[0, 0], 0).is_err());
     }
 
     #[test]
     fn absent_workbook_records_default_to_unprotected() {
-        let value = WorkbookProtectionCollector::new().finish().unwrap();
+        let value = WorkbookProtectionCollector::new()
+            .finish(&mut ToleranceReport::default())
+            .unwrap();
         assert!(!value.structure_protected());
         assert!(!value.windows_protected());
         assert!(!value.password().is_set());

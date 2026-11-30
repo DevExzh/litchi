@@ -9,6 +9,45 @@ use super::{
     UNCALCED_RECORD_TYPE,
 };
 
+impl WorkbookCalculationCollector {
+    fn feed(&mut self, record_type: u16, data: &[u8]) -> crate::error::Result<()> {
+        let mut report = crate::leniency::ToleranceReport::default();
+        self.feed_record(
+            record_type,
+            data,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
+    }
+}
+
+#[test]
+fn recalc_id_with_a_wrong_header_keeps_its_build() {
+    let mut globals = WorkbookCalculationCollector::new();
+    let mut report = crate::leniency::ToleranceReport::default();
+    // A byte-swapped header type, as one producer writes it.
+    let recalc = [0x01, 0xc1, 0, 0, 0x00, 0x01, 0x69, 0x61];
+    globals
+        .feed_record(
+            RECALC_ID_RECORD_TYPE,
+            &recalc,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 2596),
+        )
+        .unwrap();
+    assert_eq!(
+        globals.finish().recalculation_engine_id(),
+        Some(0x6169_0100)
+    );
+    let entry = report.defects()[0];
+    assert_eq!(
+        (entry.defect(), entry.ordinal(), entry.observed()),
+        (
+            crate::leniency::Defect::Workbook(crate::leniency::WorkbookDefect::RecalcIdHeader),
+            2596,
+            0xc101
+        )
+    );
+}
+
 fn complete_sheet(collector: &mut WorksheetCalculationCollector) {
     collector
         .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
@@ -52,7 +91,7 @@ fn rejects_malformed_lengths_values_and_reserved_fields() {
     force[2] = 1;
     assert!(
         globals
-            .feed_record(FORCE_FULL_CALCULATION_RECORD_TYPE, &force)
+            .feed(FORCE_FULL_CALCULATION_RECORD_TYPE, &force)
             .is_err()
     );
 
@@ -62,12 +101,12 @@ fn rejects_malformed_lengths_values_and_reserved_fields() {
     mtr[12..16].copy_from_slice(&1u32.to_le_bytes());
     mtr[16..20].copy_from_slice(&2u32.to_le_bytes());
     mtr[20..24].copy_from_slice(&4u32.to_le_bytes());
-    assert!(globals.feed_record(MTR_SETTINGS_RECORD_TYPE, &mtr).is_err());
+    assert!(globals.feed(MTR_SETTINGS_RECORD_TYPE, &mtr).is_err());
 
     let mut globals = WorkbookCalculationCollector::new();
     mtr[16..20].copy_from_slice(&1u32.to_le_bytes());
     mtr[20..24].copy_from_slice(&1025u32.to_le_bytes());
-    assert!(globals.feed_record(MTR_SETTINGS_RECORD_TYPE, &mtr).is_err());
+    assert!(globals.feed(MTR_SETTINGS_RECORD_TYPE, &mtr).is_err());
 }
 
 #[test]
@@ -107,24 +146,24 @@ fn parses_complete_blocks_and_global_future_records() {
     assert!(sheet.finish().unwrap().formulas_pending_recalculation());
     let mut globals = WorkbookCalculationCollector::new();
     globals
-        .feed_record(CALC_PRECISION_RECORD_TYPE, &0u16.to_le_bytes())
+        .feed(CALC_PRECISION_RECORD_TYPE, &0u16.to_le_bytes())
         .unwrap();
     let mut mtr = [0u8; 24];
     mtr[0..2].copy_from_slice(&MTR_SETTINGS_RECORD_TYPE.to_le_bytes());
     mtr[12..16].copy_from_slice(&1u32.to_le_bytes());
     mtr[16..20].copy_from_slice(&1u32.to_le_bytes());
     mtr[20..24].copy_from_slice(&8u32.to_le_bytes());
-    globals.feed_record(MTR_SETTINGS_RECORD_TYPE, &mtr).unwrap();
+    globals.feed(MTR_SETTINGS_RECORD_TYPE, &mtr).unwrap();
     let mut force = [0u8; 16];
     force[0..2].copy_from_slice(&FORCE_FULL_CALCULATION_RECORD_TYPE.to_le_bytes());
     force[12..16].copy_from_slice(&1u32.to_le_bytes());
     globals
-        .feed_record(FORCE_FULL_CALCULATION_RECORD_TYPE, &force)
+        .feed(FORCE_FULL_CALCULATION_RECORD_TYPE, &force)
         .unwrap();
     let mut recalc = [0u8; 8];
     recalc[0..2].copy_from_slice(&RECALC_ID_RECORD_TYPE.to_le_bytes());
     recalc[4..8].copy_from_slice(&0x1234_5678u32.to_le_bytes());
-    globals.feed_record(RECALC_ID_RECORD_TYPE, &recalc).unwrap();
+    globals.feed(RECALC_ID_RECORD_TYPE, &recalc).unwrap();
     let calculation = globals.finish();
     assert!(!calculation.full_precision());
     assert_eq!(

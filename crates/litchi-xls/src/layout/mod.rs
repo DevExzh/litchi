@@ -135,7 +135,7 @@ impl Collector {
                 self.state = LayoutBlockState::Columns { has_colinfo: true };
             },
             ROW_RECORD_TYPE => {
-                let row = row::parse(data)?;
+                let row = row::parse(data, tolerance)?;
                 if self.last_row.is_some_and(|last| row.row() <= last) {
                     return Err(invalid(
                         record_type,

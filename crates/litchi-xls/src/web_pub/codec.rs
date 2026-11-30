@@ -82,9 +82,14 @@ impl WebPub {
         let style_id = read_u32(data, 20);
         let declared_size = read_u32(data, 24);
 
-        // cb counts everything after the fixed part (MS-XLS 2.4.344).
+        // MS-XLS 2.4.344 has cb count everything after the fixed part,
+        // unused3 included. Excel itself writes cb without the trailing
+        // unused3 field, so both sizes describe the same record.
         let tail_size = data.len() - FIXED_LEN;
-        if usize::try_from(declared_size) != Ok(tail_size) {
+        let declared_size = usize::try_from(declared_size).ok();
+        if declared_size != Some(tail_size)
+            && declared_size != Some(tail_size - TRAILING_UNUSED_LEN)
+        {
             return Err(invalid("WebPub cb does not match the record size"));
         }
         // Per MS-XLS 2.4.344 the ref8 range applies iff tws is 0x04, and

@@ -1,6 +1,7 @@
 //! Typed BIFF8 workbook-global environment and behavioral options.
 
 use super::{Error, Result};
+use crate::leniency::{RecordRepairs, WorkbookDefect};
 
 pub(crate) const BACKUP_RECORD_TYPE: u16 = 0x0040;
 pub(crate) const TEMPLATE_RECORD_TYPE: u16 = 0x0060;
@@ -145,7 +146,12 @@ impl EnvironmentCollector {
             last_rank: None,
         }
     }
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         let (rank, bit) = match record_type {
             TEMPLATE_RECORD_TYPE => (0, 1 << 0),
             DSF_RECORD_TYPE => (1, 1 << 1),
@@ -162,13 +168,11 @@ impl EnvironmentCollector {
             return invalid(record_type, "duplicate workbook environment record");
         }
         if self.last_rank.is_some_and(|previous| rank < previous) {
-            return invalid(
-                record_type,
-                "workbook environment record is out of BIFF8 order",
-            );
+            // Each record is an independent flag; it is read where it stands.
+            repairs.record(WorkbookDefect::EnvironmentOrder, u32::from(record_type));
         }
         self.seen |= bit;
-        self.last_rank = Some(rank);
+        self.last_rank = Some(self.last_rank.map_or(rank, |previous| previous.max(rank)));
         match record_type {
             TEMPLATE_RECORD_TYPE => {
                 require_length(record_type, data, 0)?;
@@ -194,7 +198,7 @@ impl EnvironmentCollector {
             REFRESH_ALL_RECORD_TYPE => {
                 self.value.refresh_external_data_on_load = parse_bool(record_type, data)?;
             },
-            BOOK_BOOL_RECORD_TYPE => self.parse_book_bool(data)?,
+            BOOK_BOOL_RECORD_TYPE => self.parse_book_bool(data, repairs)?,
             USES_ELFS_RECORD_TYPE => {
                 self.value.supports_natural_language_formulas = parse_bool(record_type, data)?;
             },
@@ -212,20 +216,20 @@ impl EnvironmentCollector {
         }
         Ok(())
     }
-    fn parse_book_bool(&mut self, data: &[u8]) -> Result<()> {
+    fn parse_book_bool(&mut self, data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<()> {
         require_length(BOOK_BOOL_RECORD_TYPE, data, 2)?;
         let bits = read_u16(data, 0);
         if bits & 0xFE02 != 0 {
             return invalid(BOOK_BOOL_RECORD_TYPE, "BookBool contains reserved bits");
         }
         let has_envelope = bits & 0x0004 != 0;
-        let visible = bits & 0x0008 != 0;
-        let initialized = bits & 0x0010 != 0;
+        let mut visible = bits & 0x0008 != 0;
+        let mut initialized = bits & 0x0010 != 0;
         if (visible || initialized) && !has_envelope {
-            return invalid(
-                BOOK_BOOL_RECORD_TYPE,
-                "BookBool envelope flags require fHasEnvelope",
-            );
+            // Without an envelope the envelope state describes nothing.
+            repairs.record(WorkbookDefect::BookBoolEnvelope, u32::from(bits));
+            visible = false;
+            initialized = false;
         }
         self.value.save_external_link_values = bits & 1 == 0;
         self.value.has_envelope = has_envelope;
@@ -284,40 +288,85 @@ fn invalid<T>(record_type: u16, message: impl Into<String>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn rejects_bad_lengths_reserved_bits_values_and_order() {
-        let mut collector = EnvironmentCollector::new();
-        assert!(collector.feed_record(DSF_RECORD_TYPE, &[2, 0]).is_err());
-        let mut collector = EnvironmentCollector::new();
-        assert!(
-            collector
-                .feed_record(HIDE_OBJ_RECORD_TYPE, &[3, 0])
-                .is_err()
-        );
-        let mut collector = EnvironmentCollector::new();
-        assert!(
-            collector
-                .feed_record(BOOK_BOOL_RECORD_TYPE, &[2, 0])
-                .is_err()
-        );
-        let mut collector = EnvironmentCollector::new();
+    use crate::leniency::{Defect, ToleranceReport};
+
+    impl EnvironmentCollector {
+        fn feed(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+            let mut report = ToleranceReport::default();
+            self.feed_record(record_type, data, &mut RecordRepairs::new(&mut report, 0))
+        }
+    }
+
+    fn feed_recording(
+        collector: &mut EnvironmentCollector,
+        record_type: u16,
+        data: &[u8],
+    ) -> Vec<(Defect, u32, u32)> {
+        let mut report = ToleranceReport::default();
         collector
-            .feed_record(COUNTRY_RECORD_TYPE, &[1, 0, 1, 0])
+            .feed_record(record_type, data, &mut RecordRepairs::new(&mut report, 30))
             .unwrap();
-        assert!(collector.feed_record(BACKUP_RECORD_TYPE, &[0, 0]).is_err());
+        report
+            .defects()
+            .iter()
+            .map(|entry| (entry.defect(), entry.ordinal(), entry.observed()))
+            .collect()
+    }
+
+    #[test]
+    fn envelope_state_without_an_envelope_is_cleared() {
+        let mut collector = EnvironmentCollector::new();
+        let repairs = feed_recording(&mut collector, BOOK_BOOL_RECORD_TYPE, &[0x18, 0]);
+        assert_eq!(
+            repairs,
+            [(Defect::Workbook(WorkbookDefect::BookBoolEnvelope), 30, 0x18)]
+        );
+        let environment = collector.finish().unwrap();
+        assert!(!environment.has_envelope);
+        assert!(!environment.envelope_visible);
+        assert!(!environment.envelope_initialized);
+    }
+
+    #[test]
+    fn environment_records_out_of_order_are_read_where_they_stand() {
+        let mut collector = EnvironmentCollector::new();
+        assert!(feed_recording(&mut collector, EXCEL9_FILE_RECORD_TYPE, &[]).is_empty());
+        let repairs = feed_recording(&mut collector, DSF_RECORD_TYPE, &[0, 0]);
+        assert_eq!(
+            repairs,
+            [(
+                Defect::Workbook(WorkbookDefect::EnvironmentOrder),
+                30,
+                u32::from(DSF_RECORD_TYPE)
+            )]
+        );
+        assert!(feed_recording(&mut collector, BACKUP_RECORD_TYPE, &[0, 0]).is_empty());
+        let environment = collector.finish().unwrap();
+        assert!(environment.excel9_file_marker);
+        assert!(!environment.has_biff5_stream);
+    }
+    #[test]
+    fn rejects_bad_lengths_reserved_bits_values_and_duplicates() {
+        let mut collector = EnvironmentCollector::new();
+        assert!(collector.feed(DSF_RECORD_TYPE, &[2, 0]).is_err());
+        let mut collector = EnvironmentCollector::new();
+        assert!(collector.feed(HIDE_OBJ_RECORD_TYPE, &[3, 0]).is_err());
+        let mut collector = EnvironmentCollector::new();
+        assert!(collector.feed(BOOK_BOOL_RECORD_TYPE, &[2, 0]).is_err());
+        let mut collector = EnvironmentCollector::new();
+        collector.feed(BACKUP_RECORD_TYPE, &[0, 0]).unwrap();
+        assert!(collector.feed(BACKUP_RECORD_TYPE, &[0, 0]).is_err());
     }
     #[test]
     fn rejects_refresh_for_non_template() {
         let mut collector = EnvironmentCollector::new();
-        collector
-            .feed_record(REFRESH_ALL_RECORD_TYPE, &[1, 0])
-            .unwrap();
+        collector.feed(REFRESH_ALL_RECORD_TYPE, &[1, 0]).unwrap();
         assert!(collector.finish().is_err());
     }
     #[test]
     fn accepts_dual_stream_dsf_value() {
         let mut collector = EnvironmentCollector::new();
-        collector.feed_record(DSF_RECORD_TYPE, &[1, 0]).unwrap();
+        collector.feed(DSF_RECORD_TYPE, &[1, 0]).unwrap();
         assert!(collector.finish().unwrap().has_biff5_stream());
     }
 }

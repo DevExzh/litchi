@@ -178,6 +178,20 @@ fn rejects_cb_mismatch() {
 }
 
 #[test]
+fn accepts_cb_that_excludes_trailing_unused_field_as_excel_writes_it() {
+    let mut builder = WebPubBuilder::new(0x01);
+    builder.file_destination = "C:\\pub\\page.htm".to_string();
+    builder.title = "Report".to_string();
+    let strict = builder.build();
+    let mut payload = strict.clone();
+    let cb = u32::from_le_bytes(payload[24..28].try_into().unwrap());
+    payload[24..28].copy_from_slice(&(cb - 2).to_le_bytes());
+    let parsed = WebPub::parse(&payload).expect("Excel's cb convention is valid");
+    assert_eq!(parsed, WebPub::parse(&strict).unwrap());
+    assert_eq!(parsed.title, "Report");
+}
+
+#[test]
 fn rejects_unknown_type_codes_and_rt_mismatch() {
     let mut builder = WebPubBuilder::new(0x09); // not in the tws table
     builder.file_destination = "x.htm".to_string();

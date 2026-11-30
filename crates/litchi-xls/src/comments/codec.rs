@@ -100,11 +100,19 @@ impl CommentCollector {
         }
 
         if let Some(object_id) = self.awaiting_drawing {
-            if record_type != MSODRAWING_TYPE {
-                return invalid(format!(
-                    "comment OBJ {object_id} must be followed by its MSODRAWING textbox"
-                ));
-            }
+            // Inside a drawing run Excel also writes drawing data as CONTINUE
+            // records following an OBJ or TXO; LibreOffice and POI read such
+            // a CONTINUE as the next drawing fragment. The retained record
+            // keeps the type the file used.
+            let kind = match record_type {
+                MSODRAWING_TYPE => RecordKind::Drawing,
+                CONTINUE_TYPE => RecordKind::Continue,
+                _ => {
+                    return invalid(format!(
+                        "comment OBJ {object_id} must be followed by its MSODRAWING textbox"
+                    ));
+                },
+            };
             if data.len() != 8
                 || u16_at(data, 0)? != 0
                 || u16_at(data, 2)? != 0xF00D
@@ -114,7 +122,7 @@ impl CommentCollector {
                     "comment object {object_id} must be followed by an OfficeArtClientTextbox boundary"
                 ));
             }
-            self.retain_object_record(object_id, RecordKind::Drawing, data)?;
+            self.retain_object_record(object_id, kind, data)?;
             self.awaiting_drawing = None;
             self.awaiting_txo = Some(object_id);
             return Ok(());

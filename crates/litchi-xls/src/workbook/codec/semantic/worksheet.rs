@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::formula::{FormulaContext, ptg_exp_anchor, render_formula};
 use crate::formula_metadata::array::{self, Owner as ArrayFormula};
 use crate::formula_metadata::{Cell as FormulaCell, Defect as FormulaDefect, FlagDefect};
-use crate::leniency::{EncodingDefect, ToleranceReport, WorksheetDefect};
+use crate::leniency::{EncodingDefect, RecordRepairs, ToleranceReport, WorksheetDefect};
 use crate::number_format::Formatting;
 use crate::records::{
     BoundSheetRecord, CellRecord, DimensionsRecord, Encoding, FormulaValue, SharedStringProperties,
@@ -442,7 +442,11 @@ impl<R: Read + Seek> Reader<R> {
                     );
                 }
             }
-            page_setup_collector.feed_record(record.kind().get(), record.payload())?;
+            page_setup_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             protection_collector.feed_record(record.kind().get(), record.payload())?;
             conditional_format_collector.feed_record(
                 record.kind().get(),
@@ -450,7 +454,11 @@ impl<R: Read + Seek> Reader<R> {
                 formula_context,
             )?;
             calculation_collector.feed_record(record.kind().get(), record.payload())?;
-            scenario_collector.feed_record(record.kind().get(), record.payload())?;
+            scenario_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             vba_collector.feed_record(record.kind().get(), record.payload())?;
             consolidation_collector.feed_record(record.kind().get(), record.payload())?;
             formula_error_collector.feed_record(record.kind().get(), record.payload())?;
@@ -656,7 +664,14 @@ impl<R: Read + Seek> Reader<R> {
                             // normal collector feed path. Close the stateful page-setup
                             // collector explicitly so primary records after the custom-view
                             // bracket are not mistaken for custom-view content.
-                            page_setup_collector.feed_record(next.kind().get(), next.payload())?;
+                            page_setup_collector.feed_record(
+                                next.kind().get(),
+                                next.payload(),
+                                &mut RecordRepairs::new(
+                                    tolerance,
+                                    region.base_position + next.offset() as u64,
+                                ),
+                            )?;
                             break end;
                         }
                     };

@@ -77,6 +77,23 @@ impl BofRecord {
             substream_type,
         })
     }
+
+    /// Refuse a workbook-globals BOF written in a pre-BIFF8 layout.
+    ///
+    /// A BIFF8 BOF is always 16 bytes ([MS-XLS] 2.4.21); Excel 5.0/95 wrote
+    /// an 8-byte BIFF5 BOF, and BIFF2-BIFF4 shorter ones still. Such a
+    /// stream stores strings, formats and cells in the older layouts this
+    /// BIFF8 reader does not decode, so it is refused as an unsupported
+    /// version rather than misread as corrupt BIFF8. A 16-byte BOF is read as
+    /// BIFF8 whatever version it declares.
+    pub(crate) fn reject_pre_biff8_layout(payload: &[u8]) -> Result<()> {
+        const BIFF8_BOF_LENGTH: usize = 16;
+        let version = binary::read_u16_le_at(payload, 0)?;
+        if version != BiffVersion::Biff8 as u16 && payload.len() < BIFF8_BOF_LENGTH {
+            return Err(Error::UnsupportedBiffVersion(version));
+        }
+        Ok(())
+    }
 }
 
 /// Dimensions record (worksheet bounds)

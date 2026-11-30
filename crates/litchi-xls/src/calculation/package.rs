@@ -1,6 +1,7 @@
 //! Ordered workbook and worksheet calculation-block assembly.
 
 use crate::error::Result;
+use crate::leniency::{RecordRepairs, WorkbookDefect};
 
 use super::codec::{
     parse_bool16, parse_bool32, read_u16, read_u32, require_future_record_header, require_length,
@@ -34,7 +35,12 @@ impl WorkbookCalculationCollector {
         }
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         // BIFF8 overloads these future-record IDs. After the workbook
         // calculation block has advanced past their rank, 0x089A is
         // CompressPictures rather than MTRSettings and 0x08A3 is Compat12
@@ -95,11 +101,9 @@ impl WorkbookCalculationCollector {
             RECALC_ID_RECORD_TYPE => {
                 reject_duplicate(record_type, &mut self.recalc_id_seen)?;
                 require_length(record_type, data, 8)?;
+                // The header repeats the record type; dwBuild is the data.
                 if read_u16(data, 0) != RECALC_ID_RECORD_TYPE || read_u16(data, 2) != 0 {
-                    return invalid(
-                        record_type,
-                        "RecalcId type must match and reserved field must be zero",
-                    );
+                    repairs.record(WorkbookDefect::RecalcIdHeader, u32::from(read_u16(data, 0)));
                 }
                 self.calculation.recalculation_engine_id = Some(read_u32(data, 4));
             },

@@ -2,6 +2,7 @@
 
 use super::{ROW_RECORD_TYPE, invalid, read_u16};
 use crate::error::Result;
+use crate::leniency::{ToleranceReport, WorksheetDefect};
 
 /// Formatting and display metadata for one worksheet row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +89,7 @@ impl Row {
     }
 }
 
-pub(super) fn parse(data: &[u8]) -> Result<Row> {
+pub(super) fn parse(data: &[u8], tolerance: &mut ToleranceReport) -> Result<Row> {
     if data.len() != 16 {
         return Err(invalid(
             ROW_RECORD_TYPE,
@@ -103,7 +104,14 @@ pub(super) fn parse(data: &[u8]) -> Result<Row> {
     let flags = read_u16(data, 12);
     let format_flags = read_u16(data, 14);
 
-    if first_cell_column > 255 {
+    if first_cell_column == EMPTY_ROW_COLUMN && last_cell_column_exclusive == EMPTY_ROW_COLUMN {
+        // MS-XLS 2.4.221: equal bounds describe a row without cells.
+        tolerance.record(
+            WorksheetDefect::RowColumnSpan,
+            u32::from(row),
+            u32::from(first_cell_column),
+        );
+    } else if first_cell_column > 255 {
         return Err(invalid(
             ROW_RECORD_TYPE,
             "ROW first cell column exceeds 255",
@@ -150,9 +158,16 @@ pub(super) fn parse(data: &[u8]) -> Result<Row> {
     })
 }
 
+/// The column bound producers store for both ends of an empty row's span.
+const EMPTY_ROW_COLUMN: u16 = 256;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(data: &[u8]) -> Result<Row> {
+        super::parse(data, &mut ToleranceReport::default())
+    }
 
     fn payload(row: u16, flags: u16, format_flags: u16) -> [u8; 16] {
         let mut data = [0u8; 16];
@@ -186,6 +201,27 @@ mod tests {
         assert!(parse(&[0; 15]).is_err());
         assert!(parse(&payload(0, 0, 0)).is_err());
         assert!(parse(&payload(0, 0x0200, 0)).is_err());
+    }
+
+    #[test]
+    fn empty_span_at_column_256_reads_as_an_empty_row() {
+        let mut data = payload(12, 0x0100, 0);
+        data[2..4].copy_from_slice(&256u16.to_le_bytes());
+        data[4..6].copy_from_slice(&256u16.to_le_bytes());
+        let mut report = ToleranceReport::default();
+        let row = super::parse(&data, &mut report).unwrap();
+        assert_eq!(row.row(), 12);
+        let entry = report.defects()[0];
+        assert_eq!(
+            (entry.defect(), entry.ordinal(), entry.observed()),
+            (
+                crate::leniency::Defect::Worksheet(WorksheetDefect::RowColumnSpan),
+                12,
+                256
+            )
+        );
+        data[4..6].copy_from_slice(&257u16.to_le_bytes());
+        assert!(parse(&data).is_err());
     }
 
     #[test]

@@ -688,6 +688,58 @@ pub enum WorksheetDefect {
     /// keeps the flag instead and reports
     /// [`crate::formula_metadata::Defect::SharedFlagWithoutPtgExp`].
     SharedFormulaFlag,
+    /// A `ROW` record (MS-XLS 2.4.221) stored `colMic` 256 with `colMac`
+    /// equal to it.
+    ///
+    /// MS-XLS defines equal bounds as a row without cells, so the record is
+    /// read as such an empty row, its span kept as stored. Producers write
+    /// 256 for both bounds of an empty formatted row. The ordinal is the
+    /// zero-based row; the observed value is `colMic`.
+    RowColumnSpan,
+    /// A `HorizontalPageBreaks` break (MS-XLS 2.5.160 `HorzBrk`) had an
+    /// empty or reversed column range, or one ending past column 16383.
+    ///
+    /// The break is read at its stored row, spanning columns 0 to 255, the
+    /// full BIFF8 width Excel and LibreOffice write. LibreOffice reads only
+    /// the row. The ordinal is the record's byte offset in the Workbook
+    /// stream; the observed value is the stored `colEnd`.
+    HorizontalPageBreakRange,
+    /// A `VerticalPageBreaks` break (MS-XLS 2.5.276 `VertBrk`) had an empty
+    /// or reversed row range, or a column past 255.
+    ///
+    /// The break is read spanning rows 0 to 65535, and a column past 255 is
+    /// clamped to 255. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored `rowEnd`.
+    VerticalPageBreakRange,
+    /// The breaks of a `HorizontalPageBreaks` record (MS-XLS 2.4.142) were
+    /// not sorted or overlapped.
+    ///
+    /// The breaks are kept in stored order. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is the
+    /// zero-based index of the first break out of order.
+    HorizontalPageBreakOrder,
+    /// The breaks of a `VerticalPageBreaks` record (MS-XLS 2.4.350) were not
+    /// sorted or overlapped.
+    ///
+    /// The breaks are kept in stored order. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is the
+    /// zero-based index of the first break out of order.
+    VerticalPageBreakOrder,
+    /// A `ScenMan` record (MS-XLS 2.4.244) selected or showed a scenario
+    /// index outside its scenario list.
+    ///
+    /// The selection reads as no scenario. Excel writes `isnCur` 0 in a
+    /// sheet without scenarios. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the stored index.
+    ScenarioSelection,
+    /// A `Setup` record (MS-XLS 2.4.257) named a paper size in the reserved
+    /// range 118..=255.
+    ///
+    /// The identifier is kept as stored: printer drivers assign their own
+    /// paper identifiers, and LibreOffice and POI read any value. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the paper size.
+    PaperSize,
 }
 
 impl WorksheetDefect {
@@ -697,6 +749,14 @@ impl WorksheetDefect {
         match self {
             WorksheetDefect::ZoomLevel => WINDOW2_RECORD,
             WorksheetDefect::SharedFormulaFlag => FORMULA_RECORD,
+            WorksheetDefect::RowColumnSpan => ROW_RECORD,
+            WorksheetDefect::HorizontalPageBreakRange
+            | WorksheetDefect::HorizontalPageBreakOrder => HORIZONTAL_PAGE_BREAKS_RECORD,
+            WorksheetDefect::VerticalPageBreakRange | WorksheetDefect::VerticalPageBreakOrder => {
+                VERTICAL_PAGE_BREAKS_RECORD
+            },
+            WorksheetDefect::ScenarioSelection => SCEN_MAN_RECORD,
+            WorksheetDefect::PaperSize => SETUP_RECORD,
         }
     }
 
@@ -708,6 +768,23 @@ impl WorksheetDefect {
             WorksheetDefect::SharedFormulaFlag => {
                 "Formula sets fShrFmla without a leading PtgExp token"
             },
+            WorksheetDefect::RowColumnSpan => "ROW stores an empty cell span at column 256",
+            WorksheetDefect::HorizontalPageBreakRange => {
+                "Horizontal page break column range is empty or out of bounds"
+            },
+            WorksheetDefect::VerticalPageBreakRange => {
+                "Vertical page break row range or column is out of bounds"
+            },
+            WorksheetDefect::HorizontalPageBreakOrder => {
+                "Horizontal page breaks are unsorted or overlap"
+            },
+            WorksheetDefect::VerticalPageBreakOrder => {
+                "Vertical page breaks are unsorted or overlap"
+            },
+            WorksheetDefect::ScenarioSelection => {
+                "ScenMan selects a scenario outside its scenario list"
+            },
+            WorksheetDefect::PaperSize => "Setup paper size is a reserved identifier",
         }
     }
 }
@@ -716,6 +793,115 @@ impl WorksheetDefect {
 const WINDOW2_RECORD: u16 = 0x023E;
 /// `Formula` (MS-XLS 2.4.127).
 const FORMULA_RECORD: u16 = 0x0006;
+/// `Row` (MS-XLS 2.4.221).
+const ROW_RECORD: u16 = 0x0208;
+/// `HorizontalPageBreaks` (MS-XLS 2.4.142).
+const HORIZONTAL_PAGE_BREAKS_RECORD: u16 = 0x001B;
+/// `VerticalPageBreaks` (MS-XLS 2.4.350).
+const VERTICAL_PAGE_BREAKS_RECORD: u16 = 0x001A;
+/// `ScenMan` (MS-XLS 2.4.244).
+const SCEN_MAN_RECORD: u16 = 0x00AE;
+/// `Setup` (MS-XLS 2.4.257).
+const SETUP_RECORD: u16 = 0x00A1;
+
+/// The class of workbook-globals defect the reader repairs the way Excel,
+/// LibreOffice and Apache POI repair it.
+///
+/// Repaired and recorded under every [`Leniency`] variant. Each class is
+/// workbook metadata — protection, calculation, view or environment state —
+/// that `[MS-XLS]` constrains as a producer obligation and that no cell,
+/// formula or string depends on; the record bytes are kept. Unless a
+/// variant says otherwise, the ordinal is the byte offset of the carrying
+/// record within the Workbook stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WorkbookDefect {
+    /// A `Prot4Rev` record (MS-XLS 2.4.207) had no `Prot4RevPass`.
+    ///
+    /// The revision password reads as absent (a zero verifier), the value
+    /// `Prot4RevPass` stores for an unprotected revision log. The observed
+    /// value is the `Prot4Rev` flag.
+    RevisionPasswordMissing,
+    /// A `RecalcId` record (MS-XLS 2.4.215) stored the wrong record type in
+    /// its header or a nonzero reserved field.
+    ///
+    /// The header is ignored and `dwBuild` read as stored. The observed
+    /// value is the stored header type.
+    RecalcIdHeader,
+    /// A `BookBool` record (MS-XLS 2.4.22) set `fEnvelopeVisible` or
+    /// `fEnvelopeInitDone` without `fHasEnvelope`.
+    ///
+    /// The two envelope flags are cleared: without an envelope they describe
+    /// nothing. The observed value is the stored flag word.
+    BookBoolEnvelope,
+    /// The `RRTabId` record (MS-XLS 2.4.219) was missing, repeated an
+    /// identifier, stored the 0xFFFF sentinel, or disagreed with the number
+    /// of `BoundSheet8` records.
+    ///
+    /// The sheet identifiers are read as `1..=n` in sheet order, the
+    /// identifiers a new workbook carries. The ordinal is the record's byte
+    /// offset, or zero when it is missing; the observed value is the number
+    /// of identifiers stored.
+    SheetIdentifiers,
+    /// A `Window1` record (MS-XLS 2.4.345) stored a zero or negative window
+    /// width or height.
+    ///
+    /// The extent is read as one twip, the smallest valid extent. The
+    /// observed value is the stored extent's bit pattern.
+    WindowSize,
+    /// A workbook environment record (`Template`, `DSF`, `Excel9File`,
+    /// `Backup`, `HideObj`, `RefreshAll`, `BookBool`, `UsesELFs` or
+    /// `Country`) appeared before one MS-XLS 2.1.7.20.4 orders ahead of it.
+    ///
+    /// Each record is an independent setting and is read where it stands.
+    /// The observed value is the out-of-order record's type.
+    EnvironmentOrder,
+}
+
+impl WorkbookDefect {
+    /// The BIFF record type whose payload carried the defect, or `None`
+    /// when the carrying record varies per occurrence (the observed value
+    /// then names it).
+    #[must_use]
+    pub fn record_type(self) -> Option<u16> {
+        match self {
+            WorkbookDefect::RevisionPasswordMissing => Some(PROT4REV_RECORD),
+            WorkbookDefect::RecalcIdHeader => Some(RECALC_ID_RECORD),
+            WorkbookDefect::BookBoolEnvelope => Some(BOOK_BOOL_RECORD),
+            WorkbookDefect::SheetIdentifiers => Some(RR_TAB_ID_RECORD),
+            WorkbookDefect::WindowSize => Some(WINDOW1_RECORD),
+            WorkbookDefect::EnvironmentOrder => None,
+        }
+    }
+
+    /// A stable, allocation-free description of the defect class.
+    #[must_use]
+    pub fn description(self) -> &'static str {
+        match self {
+            WorkbookDefect::RevisionPasswordMissing => "Prot4Rev has no Prot4RevPass",
+            WorkbookDefect::RecalcIdHeader => {
+                "RecalcId header type is wrong or its reserved field is nonzero"
+            },
+            WorkbookDefect::BookBoolEnvelope => "BookBool sets envelope state without fHasEnvelope",
+            WorkbookDefect::SheetIdentifiers => {
+                "RRTabId is missing, repeats an identifier, or disagrees with the sheets"
+            },
+            WorkbookDefect::WindowSize => "Window1 width or height is not positive",
+            WorkbookDefect::EnvironmentOrder => "Workbook environment record is out of BIFF8 order",
+        }
+    }
+}
+
+/// `Prot4Rev` (MS-XLS 2.4.207).
+const PROT4REV_RECORD: u16 = 0x01AF;
+/// `RecalcId` (MS-XLS 2.4.215).
+const RECALC_ID_RECORD: u16 = 0x01C1;
+/// `BookBool` (MS-XLS 2.4.22).
+const BOOK_BOOL_RECORD: u16 = 0x00DA;
+/// `RRTabId` (MS-XLS 2.4.219).
+const RR_TAB_ID_RECORD: u16 = 0x013D;
+/// `Window1` (MS-XLS 2.4.345).
+const WINDOW1_RECORD: u16 = 0x003D;
 
 /// One class of defect repaired while a workbook was read.
 ///
@@ -746,6 +932,8 @@ pub enum Defect {
     SheetName(SheetNameDefect),
     /// A worksheet-record defect repaired the way Excel repairs it.
     Worksheet(WorksheetDefect),
+    /// A workbook-globals defect repaired the way Excel repairs it.
+    Workbook(WorkbookDefect),
     /// A compound-file (CFB) repair the container reader applied while the
     /// workbook's OLE file was opened; see [`litchi_cfb::Defect`] for the
     /// closed set of container repairs and their substitutions. Applied under
@@ -779,6 +967,7 @@ impl Defect {
             Defect::SharedString(defect) => Some(defect.record_type()),
             Defect::SheetName(defect) => Some(defect.record_type()),
             Defect::Worksheet(defect) => Some(defect.record_type()),
+            Defect::Workbook(defect) => defect.record_type(),
             Defect::Container(_) | Defect::PropertySet(_) => None,
         }
     }
@@ -795,6 +984,7 @@ impl Defect {
             Defect::SharedString(defect) => defect.description(),
             Defect::SheetName(defect) => defect.description(),
             Defect::Worksheet(defect) => defect.description(),
+            Defect::Workbook(defect) => defect.description(),
             Defect::Container(defect) => defect.repair(),
             Defect::PropertySet(defect) => defect.repair(),
         }
@@ -816,6 +1006,12 @@ impl From<CellFormatDefect> for Defect {
 impl From<WorksheetDefect> for Defect {
     fn from(defect: WorksheetDefect) -> Self {
         Self::Worksheet(defect)
+    }
+}
+
+impl From<WorkbookDefect> for Defect {
+    fn from(defect: WorkbookDefect) -> Self {
+        Self::Workbook(defect)
     }
 }
 
@@ -904,7 +1100,9 @@ impl ToleratedDefect {
     /// offset of the `Palette` record within the Workbook stream. For
     /// [`WorksheetDefect::ZoomLevel`] it is the byte offset of the `WINDOW2`
     /// record within the Workbook stream, and for
-    /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based row. For a
+    /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based row. For
+    /// every other [`WorksheetDefect`] and every [`WorkbookDefect`] it is
+    /// documented on the variant. For a
     /// [`Defect::Container`] it is the compound-file context (a directory
     /// SID, sector index, or header field value — see
     /// [`litchi_cfb::ToleratedDefect::context`]). For a
@@ -962,7 +1160,8 @@ impl ToleratedDefect {
     /// [`SheetDefect::TrailingBytes`] the number of bytes ignored. For
     /// [`WorksheetDefect::ZoomLevel`] it is the raw zoom field and for
     /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based column.
-    /// For a
+    /// For every other [`WorksheetDefect`] and every [`WorkbookDefect`] it is
+    /// documented on the variant. For a
     /// [`Defect::Container`] or [`Defect::PropertySet`] it is always zero;
     /// the substrate's context is the [`Self::ordinal`].
     #[must_use]
@@ -1106,6 +1305,34 @@ impl ToleranceReport {
         } else {
             self.unrecorded = self.unrecorded.saturating_add(1);
         }
+    }
+}
+
+/// The repairs one record's parse may record: the report under construction
+/// and the record's byte offset within the Workbook stream, the ordinal a
+/// record-level repair carries.
+pub(crate) struct RecordRepairs<'a> {
+    report: &'a mut ToleranceReport,
+    offset: u32,
+}
+
+impl<'a> RecordRepairs<'a> {
+    /// Repairs of the record at `offset`, recorded into `report`.
+    pub(crate) fn new(report: &'a mut ToleranceReport, offset: u64) -> Self {
+        Self {
+            report,
+            offset: u32::try_from(offset).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The carrying record's byte offset, saturated to `u32`.
+    pub(crate) fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    /// Record one repair of the carrying record.
+    pub(crate) fn record(&mut self, defect: impl Into<Defect>, observed: u32) {
+        self.report.record(defect, self.offset, observed);
     }
 }
 
