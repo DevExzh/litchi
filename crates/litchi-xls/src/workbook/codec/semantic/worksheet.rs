@@ -751,7 +751,7 @@ impl<R: Read + Seek> Reader<R> {
                 => {
                     let preserve_formula_defect = compatibility_profile
                         .preserves_shared_formula_flag_without_ptg_exp();
-                    let (cell_record, formula_defect) = if record.kind().get() == 0x0006 {
+                    let (mut cell_record, formula_defect) = if record.kind().get() == 0x0006 {
                         CellRecord::parse_formula_reporting_defect(
                             record.payload(),
                             preserve_formula_defect,
@@ -822,6 +822,25 @@ impl<R: Read + Seek> Reader<R> {
                             ptg_exp_cells.insert(position, link);
                         }
                         immediately_preceding_formula = Some(link);
+                    }
+                    // A String right after a Formula whose cached result is
+                    // not a string carries the result: producers that leave
+                    // the formula to be recalculated store a placeholder and
+                    // the text. It is read as the cached string, the value
+                    // LibreOffice displays after recalculating.
+                    if let CellRecord::Formula { value, .. } = &mut cell_record
+                        && !matches!(value, FormulaValue::StringPending)
+                        && records_iter
+                            .clone()
+                            .next()
+                            .is_some_and(|next| next.is_ok_and(|next| next.kind().get() == 0x0207))
+                    {
+                        *value = FormulaValue::StringPending;
+                        tolerance.record(
+                            WorksheetDefect::FormulaStringMismatch,
+                            u32::try_from(record_position).unwrap_or(u32::MAX),
+                            u32::from(cell_record.row()),
+                        );
                     }
                     if matches!(
                         &cell_record,

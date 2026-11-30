@@ -3149,11 +3149,7 @@ fn snapshot_open_first_error_matrix_is_frozen() {
                 "Unexpected record type: expected 0x0809, found 0x003C"
                     .to_string()
             ),
-            (
-                "stray-string-after-formula".to_string(),
-                "Invalid record 0x0207: String record has no pending string-valued Formula"
-                    .to_string()
-            ),
+            ("stray-string-after-formula".to_string(), "ok:1".to_string()),
             (
                 "labelsst-past-sst".to_string(),
                 "Invalid record 0x00FD: LabelSst index 32767 is outside the SST".to_string()
@@ -3450,3 +3446,28 @@ const _: () = {
     assert_send_sync::<crate::SourceBackedWorkbook>();
     assert_send_sync::<Reader<Cursor<Vec<u8>>>>();
 };
+
+/// A String right after a numeric Formula opens as the formula's cached
+/// string, and an edit of that formula cell never writes a workbook the
+/// reader refuses.
+#[test]
+fn editing_a_formula_with_a_stray_string_writes_a_readable_workbook() {
+    let base = package();
+    let mut records = matrix_records(&base);
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    records.insert(formula + 1, (STRING, vec![1, 0, 0, b'a']));
+    let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default())
+        .expect("the stray String is ignored");
+    let mut edit = source.edit();
+    let outcome = edit
+        .set_value(
+            "Sheet1".into(),
+            Reference::new(8, 0).unwrap(),
+            Value::Text("replaced".to_owned()),
+        )
+        .and_then(|_| edit.commit());
+    if let Ok(commit) = outcome {
+        let bytes = commit.package().bytes().to_vec();
+        Reader::new(Cursor::new(bytes)).expect("the edited workbook reopens");
+    }
+}

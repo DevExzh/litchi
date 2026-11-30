@@ -1388,3 +1388,35 @@ fn a_window_gridline_color_disagreement_is_repaired() {
     assert_eq!(view.gridline_color_index(), 64);
     assert_fixture_cell(&workbook);
 }
+
+/// A String right after a Formula whose cached result is a number supplies
+/// the formula's cached string, as producers that leave the formula to be
+/// recalculated write it.
+#[test]
+fn a_string_after_a_numeric_formula_is_its_cached_result() {
+    const STRING: u16 = 0x0207;
+    let mut stream = Stream::from_writer(|writer| {
+        let sheet = writer.add_worksheet("Sheet1").unwrap();
+        writer.write_formula(sheet, 2, 1, "1+1").unwrap();
+    });
+    let formula = stream.position(FORMULA, 0);
+    stream
+        .records
+        .insert(formula + 1, Record::new(STRING, vec![2, 0, 0, b'o', b'k']));
+    let offset = stream.offset_of_kind(FORMULA, 0);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::FormulaStringMismatch),
+            offset,
+            2,
+        )],
+    );
+    let worksheet = workbook.xls_worksheet(0).unwrap();
+    let cell = worksheet.get_cell(2, 1).unwrap();
+    assert!(
+        matches!(cell.value(), CellValue::String(text) if text == "ok"),
+        "{:?}",
+        cell.value()
+    );
+}

@@ -803,7 +803,8 @@ pub enum WorksheetDefect {
     /// is the stored value.
     SaveRecalcValue,
     /// A worksheet carried `ObjProtect`, `ScenarioProtect` or `Password`
-    /// without the `Protect` record that enables protection.
+    /// without the `Protect` record that enables protection, or a `Protect`
+    /// record storing 0.
     ///
     /// The sheet reads as unprotected, the details dropped: without
     /// `Protect` they protect nothing. The ordinal is the byte offset of the
@@ -824,6 +825,16 @@ pub enum WorksheetDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is the first stored terminator unit.
     HyperlinkStringTerminator,
+    /// A `String` record (MS-XLS 2.4.268) directly followed a `Formula`
+    /// whose cached result was not a string.
+    ///
+    /// The `String`'s text is read as the formula's cached result: the
+    /// `FORMULA` production pairs the two, and producers that leave the
+    /// formula to be recalculated store a placeholder number beside the text
+    /// LibreOffice displays after recalculating. The ordinal is the
+    /// `Formula` record's byte offset in the Workbook stream; the observed
+    /// value is its zero-based row.
+    FormulaStringMismatch,
 }
 
 impl WorksheetDefect {
@@ -850,6 +861,7 @@ impl WorksheetDefect {
             WorksheetDefect::ProtectionWithoutProtect => PROTECT_RECORD,
             WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
             WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
+            WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
         }
     }
 
@@ -895,6 +907,9 @@ impl WorksheetDefect {
             },
             WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
             WorksheetDefect::HyperlinkStringTerminator => "HLink string terminator is not NUL",
+            WorksheetDefect::FormulaStringMismatch => {
+                "String record follows a Formula whose result is not a string"
+            },
         }
     }
 }
@@ -929,6 +944,8 @@ const PROTECT_RECORD: u16 = 0x0012;
 const HEADER_FOOTER_RECORD: u16 = 0x089C;
 /// `HLink` (MS-XLS 2.4.140).
 const HLINK_RECORD: u16 = 0x01B8;
+/// `String` (MS-XLS 2.4.268).
+const STRING_RECORD: u16 = 0x0207;
 
 /// The class of workbook-globals defect the reader repairs the way Excel,
 /// LibreOffice and Apache POI repair it.

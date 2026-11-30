@@ -389,13 +389,12 @@ impl SheetProtectionCollector {
                     return Err(duplicate(record_type));
                 }
                 self.protect = true;
-                if !parse_bool(record_type, data)? {
-                    return Err(Error::InvalidRecord {
-                        record_type,
-                        message: "sheet PROTECT must be 1".into(),
-                    });
+                // MS-XLS 2.4.207 has a worksheet write PROTECT only when the
+                // sheet is protected; a stored 0 still means unprotected.
+                self.value.sheet_protected = parse_bool(record_type, data)?;
+                if !self.value.sheet_protected {
+                    self.metadata_offset.get_or_insert(offset);
                 }
-                self.value.sheet_protected = true;
             },
             OBJECTPROTECT_TYPE => {
                 if self.object {
@@ -437,7 +436,8 @@ impl SheetProtectionCollector {
     }
 
     pub(crate) fn finish(&self, tolerance: &mut ToleranceReport) -> Result<SheetProtection> {
-        if !self.protect && (self.object || self.scenario || self.password) {
+        let disabled = self.protect && !self.value.sheet_protected;
+        if disabled || (!self.protect && (self.object || self.scenario || self.password)) {
             // Without PROTECT the sheet is unprotected and the protection
             // details describe nothing.
             tolerance.record(
@@ -536,6 +536,12 @@ mod tests {
                 50
             )
         );
+        let mut value = SheetProtectionCollector::new();
+        value.feed_record(PROTECT_TYPE, &[0, 0], 30).unwrap();
+        value.feed_record(OBJECTPROTECT_TYPE, &[1, 0], 36).unwrap();
+        let mut report = ToleranceReport::default();
+        assert!(!value.finish(&mut report).unwrap().objects_protected());
+        assert_eq!(report.defects()[0].ordinal(), 30);
         let mut value = SheetProtectionCollector::new();
         value.feed_record(PROTECT_TYPE, &[1, 0], 0).unwrap();
         assert!(value.feed_record(PASSWORD_TYPE, &[0, 0], 6).is_err());
