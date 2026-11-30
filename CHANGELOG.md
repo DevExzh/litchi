@@ -23,6 +23,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- PPT shape-text edits change the length of multi-run text, re-encode
+  `TextBytesAtom` text as `TextCharsAtom`, fill empty text bodies and give
+  text boxes and AutoShapes a new `ClientTextbox`; formatting, interaction,
+  bookmark and field positions follow the minimal edit of the text, and a
+  range the edit would cut is a typed refusal. Reading and editing tolerate
+  records after `EndDocumentAtom`, empty OfficeArt array properties, repeated
+  identical properties, host-anchored group children, out-of-range text
+  margins and an unreadable Current User stream (recorded repairs).
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
