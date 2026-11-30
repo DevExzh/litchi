@@ -83,6 +83,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- PPT shape-text refusals for metacharacter fields and bookmarks are now
+  `Refusal::TextRangeDependency { record }`, naming the record, instead of
+  `Refusal::DependencyClosure`; callers matching `DependencyClosure` for them
+  must match the new variant.
+- PowerPoint 95 and PowerPoint 4.0 presentations are reported as
+  `litchi_ppt::Error::UnsupportedVersion` (`unsupported_format`) instead of a
+  corrupt file. PPT edits accept files with nested storages, republished
+  with their directory metadata, except dual-format files with a
+  `PP97_DUALSTORAGE` copy.
+
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
