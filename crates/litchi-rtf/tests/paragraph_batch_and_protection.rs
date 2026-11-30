@@ -366,16 +366,20 @@ fn paragraph_batch_preserves_transport_encoding_and_opaque_guards() {
         Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
     ));
 
+    // The unknown control word stays byte-exact in the paragraph the edit
+    // does not touch: the producer splice replaces only the edited
+    // paragraph's segment.
     let opaque = Package::parse(r"{\rtf1\ansi A\future42 B\par C}").unwrap();
     let exact = opaque.to_bytes().unwrap();
     let mut opaque_edit = opaque.edit();
     opaque_edit
         .replace_body_paragraph_texts(&replacements(&[(1, "Changed")]))
         .unwrap();
-    assert!(matches!(
-        opaque_edit.commit(),
-        Err(Error::Refused(refusal)) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
-    ));
+    let changed = opaque_edit.commit().unwrap();
+    assert_eq!(
+        changed.package().to_bytes().unwrap(),
+        br"{\rtf1\ansi A\future42 B\par Changed}"
+    );
     assert_eq!(opaque.to_bytes().unwrap(), exact);
 }
 

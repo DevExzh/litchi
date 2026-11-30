@@ -416,8 +416,16 @@ impl SourceLayout {
     /// Returns the parser's own errors for a malformed artifact, and
     /// [`OleError::InvalidData`] when a declared chain or geometry cannot be
     /// represented.
+    #[cfg(test)]
     pub(super) fn parse(source: &[u8], limits: OleFileLimits) -> Result<Self, OleError> {
-        let ole = OleFile::open(Cursor::new(source), limits)?;
+        Self::from_opened(OleFile::open(Cursor::new(source), limits)?, source)
+    }
+
+    /// [`Self::parse`] for a `source` the caller has already opened as `ole`.
+    pub(super) fn from_opened(
+        ole: OleFile<Cursor<&[u8]>>,
+        source: &[u8],
+    ) -> Result<Self, OleError> {
         // Layout reuse copies source metadata into the output, so only a
         // conformant source is adopted; one that opened through read repairs
         // (see `crate::leniency`) is serialized from scratch instead.
@@ -570,20 +578,6 @@ impl SourceLayout {
             read_u32(&self.header_sector, NUM_DIFAT_SECTORS_OFFSET)? != 0
                 || read_u32(&self.header_sector, FIRST_DIFAT_SECTOR_OFFSET)? != ENDOFCHAIN,
         )
-    }
-
-    pub(super) const fn root_class_id(&self) -> [u8; 16] {
-        self.root_class_id
-    }
-
-    pub(super) fn storage_paths(&self) -> impl Iterator<Item = &Vec<String>> {
-        self.storage_paths.keys()
-    }
-
-    pub(super) fn storage_class_id(&self, path: &[String]) -> Option<[u8; 16]> {
-        let sid = self.storage_paths.get(path).copied()?;
-        let index = usize::try_from(sid).ok()?;
-        self.entries.get(index).map(|entry| entry.class_id)
     }
 }
 

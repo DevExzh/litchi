@@ -1,3 +1,5 @@
+mod repair_support;
+
 use std::borrow::Cow;
 
 use litchi_rtf::raw::Tree;
@@ -219,7 +221,6 @@ fn rejects_hostile_object_destination_grammar() {
         r"{\rtf1{\object\objemb{\*\objdata 00}{\*\oleclsid X}}}",
         r"{\rtf1{\object\objemb{\*\objdata 00}{\*\result x}}}",
         r"{\rtf1{\object\objemb{\*\objclass X{\object}}{\*\objdata 00}}}",
-        r"{\rtf1\intbl{\object\objemb{\*\objdata 00}}}",
     ] {
         assert!(
             Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
@@ -322,4 +323,14 @@ fn rejects_misplaced_object_time_destinations() {
             "accepted malformed {source}"
         );
     }
+}
+
+#[test]
+fn table_objects_are_retained_as_opaque_syntax() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    repair_support::assert_repaired(
+        r"{\rtf1\intbl{\object\objemb{\*\objdata 00}}}",
+        litchi_rtf::leniency::Defect::from(DestinationDefect::UnplacedMarkup),
+    );
 }

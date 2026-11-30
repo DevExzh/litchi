@@ -2,7 +2,7 @@
 
 use super::super::{Revision, RevisionEditor, RevisionKind, RevisionMetadata};
 use super::snapshot::Snapshot;
-use super::{Commit, Error, Patch, Result};
+use super::{Commit, Error, Patch, Result, editor_error};
 
 /// A staged, failure-atomic edit over one source tracked-revision snapshot.
 #[derive(Clone)]
@@ -77,7 +77,7 @@ impl Transaction {
     ) -> Result<Revision> {
         self.editor
             .add_text(cp, text, kind, metadata)
-            .map_err(Error::Invalid)
+            .map_err(editor_error)
     }
 
     /// Replaces one revision's typed metadata without touching unrelated SPRMs.
@@ -105,12 +105,12 @@ impl Transaction {
 
     /// Accepts one revision using Word redline semantics.
     pub(crate) fn accept(&mut self, index: usize) -> Result<Revision> {
-        self.editor.accept(index).map_err(Error::Invalid)
+        self.editor.accept(index).map_err(editor_error)
     }
 
     /// Rejects one revision using Word redline semantics.
     pub(crate) fn reject(&mut self, index: usize) -> Result<Revision> {
-        self.editor.reject(index).map_err(Error::Invalid)
+        self.editor.reject(index).map_err(editor_error)
     }
 
     /// Commits the candidate as a validated snapshot and reversible patch.

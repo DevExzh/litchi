@@ -763,8 +763,10 @@ fn source_layout_measurement_with_aa_floor() {
 }
 
 /// A source the parser rejects, or whose layout has been tampered with, never
-/// steers the output: the writer declines to adopt it and serializes exactly
-/// the bytes the from-scratch policy would have produced.
+/// steers the output: the writer declines to adopt its layout and serializes
+/// exactly the bytes the from-scratch policy would have produced. A mutated
+/// source that still opens (through read repairs) keeps the source's
+/// directory identity, as a from-scratch rewrite of the intact source does.
 #[test]
 fn a_mutated_source_never_steers_the_layout() {
     let mut fixtures = Vec::new();
@@ -779,6 +781,8 @@ fn a_mutated_source_never_steers_the_layout() {
     let (baseline, reused) = serialize(&model, Some(&bytes), SectorLayoutPolicy::Reuse);
     assert!(reused, "the unmutated source must be adopted");
     let (from_scratch, _) = serialize(&model, None, SectorLayoutPolicy::Reuse);
+    let (from_scratch_with_identity, _) =
+        serialize(&model, Some(&bytes), SectorLayoutPolicy::Rewrite);
 
     let sector_size = model.sector_size as u64;
     let mut declined = 0usize;
@@ -840,8 +844,15 @@ fn a_mutated_source_never_steers_the_layout() {
                 assert_eq!(got, want, "mutation at {offset:#x}/{pattern:#x}");
             } else {
                 declined += 1;
+                let opens =
+                    OleFile::open(Cursor::new(mutated.clone()), OleFileLimits::default()).is_ok();
+                let expected = if opens {
+                    &from_scratch_with_identity
+                } else {
+                    &from_scratch
+                };
                 assert_eq!(
-                    output, from_scratch,
+                    &output, expected,
                     "a declined mutation at {offset:#x}/{pattern:#x} must serialize from scratch"
                 );
             }

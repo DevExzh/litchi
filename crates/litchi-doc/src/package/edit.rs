@@ -1532,18 +1532,51 @@ mod tests {
         auxiliary_changed: false,
     };
 
-    /// A package whose body the strict body engine refuses, opened leniently.
+    /// A package the reader opens but whose body the body engine refuses: its
+    /// CLX begins with a fast-save `RgPrc`.
     fn package_with_refused_body() -> crate::Package {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-data/ole/doc/duplicate-style-names.doc");
-        crate::Package::from_bytes_with_options(
-            &std::fs::read(path).expect("fixture bytes"),
-            crate::OpenOptions::default().leniency(crate::Leniency::TolerateStylesheetDefects),
+        let mut output = Cursor::new(Vec::new());
+        package().write_to(&mut output).expect("fixture DOC");
+        let mut package = ObjectPackage::open_with_options(
+            output.into_inner(),
+            ObjectOpenOptions::new()
+                .targets(Targets::default())
+                .limits(RevisionLimits::default()),
         )
-        .expect("lenient open")
+        .expect("fixture package should open")
+        .edit()
+        .expect("fixture package should be editable");
+        let word_path = ["WordDocument".to_owned()];
+        let mut word = package.stream(&word_path).expect("WordDocument").to_vec();
+        let fib = FileInformationBlock::parse(&word).expect("fixture FIB");
+        let table_path = [if fib.which_table_stream() {
+            "1Table"
+        } else {
+            "0Table"
+        }
+        .to_owned()];
+        let mut table = package.stream(&table_path).expect("table stream").to_vec();
+        let (offset, length) = fib.get_table_pointer(33).expect("CLX pointer");
+        let clx = table[offset as usize..(offset + length) as usize].to_vec();
+        // One Prc holding sprmPJc, ahead of the Pcdt.
+        let clx = [&[0x01, 0x03, 0x00, 0x03, 0x24, 0x01][..], &clx].concat();
+        let offset = u32::try_from(table.len()).expect("CLX offset");
+        table.extend_from_slice(&clx);
+        let pointer = 154 + 33 * 8;
+        word[pointer..pointer + 4].copy_from_slice(&offset.to_le_bytes());
+        word[pointer + 4..pointer + 8]
+            .copy_from_slice(&u32::try_from(clx.len()).expect("CLX length").to_le_bytes());
+        package
+            .put_stream(&word_path, word)
+            .expect("WordDocument stream");
+        package
+            .put_stream(&table_path, table)
+            .expect("table stream");
+        let bytes = crate::package::object_edit_bytes(&package).expect("fixture publication");
+        crate::Package::from_bytes(&bytes).expect("the reader opens a fast-saved CLX")
     }
 
-    const REFUSED_BODY: &str = "Body(Invalid(Error::Corrupted(\"invalid stylesheet: style names and aliases must be unique\")))";
+    const REFUSED_BODY: &str = "Body(Refused(PropertyModifiers))";
 
     #[test]
     fn body_edit_opens_on_first_use_and_stays_open() {

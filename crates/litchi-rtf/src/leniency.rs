@@ -177,6 +177,36 @@ pub enum ParameterDefect {
     /// is absent. The documented default for the control is substituted
     /// (zero unless the control defines another default).
     MissingParameter,
+    /// A numeric parameter exceeded the signed 32-bit range but fit an
+    /// unsigned 32-bit value (`\listtemplateid4294967295`).
+    ///
+    /// Word writes 32-bit identifiers such as `\listidN`, `\listtemplateidN`
+    /// and `\bliptagN` as unsigned decimals. The value is read as the
+    /// two's-complement signed value with the same 32 bits, so identifiers
+    /// that refer to each other still match.
+    UnsignedParameter,
+    /// A numeric parameter did not fit 32 bits at all.
+    ///
+    /// LibreOffice's tokenizer converts the digits with `o3tl::toInt32`,
+    /// which yields zero on overflow, and keeps reading. Zero is
+    /// substituted; an overflowing `\uN` (any value beyond the signed
+    /// 32-bit range) names no character and reads as U+FFFD. An overflowing
+    /// `\binN` length is not repaired: it exceeds the binary payload limit
+    /// and is a [`crate::SourceLimitKind::BinaryBytes`] limit error.
+    OverflowingParameter,
+    /// A value control's parameter lay outside the range the control
+    /// defines, or the value had no meaning in its context (a table width
+    /// value without its `\...ftsWidthN` unit).
+    ///
+    /// Word writes such values, and LibreOffice reads past them. Table
+    /// preferred and invisible widths (`\trwWidthN`, `\clwWidthN` and their
+    /// relatives) are clamped into their unit's range (0 to 5000 fiftieths
+    /// of a percent, or 0 to 31680 twips), and a width value without its
+    /// unit or with a null or auto unit is dropped. `\blipupiN` outside
+    /// 1..=65535, `\ilvlN` outside 0..=8, `\linexN` outside 0..=31680 and a
+    /// repeated or negative grouped `\info` statistic (`{\nofpagesN}`) are
+    /// ignored, leaving the property at its inherited value.
+    OutOfRangeValue,
 }
 
 impl ParameterDefect {
@@ -189,6 +219,15 @@ impl ParameterDefect {
                 "ignored the parameter the control does not define (a zero turns a toggled selector off)"
             },
             Self::MissingParameter => "substituted the control's default parameter",
+            Self::UnsignedParameter => {
+                "read the unsigned 32-bit parameter as the signed value with the same bits"
+            },
+            Self::OverflowingParameter => {
+                "substituted zero for the parameter that overflows 32 bits"
+            },
+            Self::OutOfRangeValue => {
+                "clamped the out-of-range value to its nearest bound, or ignored it when it has none"
+            },
         }
     }
 }
@@ -245,6 +284,14 @@ pub enum FontDefect {
     /// used instead. Recorded once per font, when the fallback is first
     /// used; a font that is declared but never decodes text conforms.
     UnmappedCharset,
+    /// `\fprqN` carried a pitch other than the 0, 1, and 2 RTF 1.9.1
+    /// ("Font Table") defines (Word writes `\fprq3`). LibreOffice ignores an undefined
+    /// pitch; the font keeps the default pitch.
+    InvalidPitch,
+    /// A font-table name held bytes its code page leaves undefined. Word and
+    /// LibreOffice convert font names with substitution; the undefined bytes
+    /// become U+FFFD and the font is kept.
+    UndecodableName,
 }
 
 impl FontDefect {
@@ -260,6 +307,193 @@ impl FontDefect {
             },
             Self::UnmappedCharset => {
                 "decoded the font's text with the document code page, which its charset has no mapping for"
+            },
+            Self::InvalidPitch => "kept the default pitch for the undefined pitch value",
+            Self::UndecodableName => "substituted U+FFFD for the name's undefined code-page bytes",
+        }
+    }
+}
+
+/// A destination the reader could not interpret as RTF 1.9.1 describes it.
+///
+/// This enumeration is closed by design. RTF 1.9.1 ("Destinations") tells a
+/// reader to skip a
+/// `{\*\dest ...}` group it does not support, and Word and LibreOffice also
+/// read past destinations whose contents or placement deviate from the
+/// grammar. Each variant names the substitute applied; the recorded
+/// [`ToleratedDefect::offset`] is the byte offset of the group's opening
+/// brace or of the control word the deviation starts at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DestinationDefect {
+    /// A starred destination held contents or sat in a place its grammar
+    /// does not allow.
+    ///
+    /// RTF 1.9.1 ("Destinations") marks with `\*` the destinations a reader
+    /// may skip, and a
+    /// reader that does not interpret one ignores the whole group. This
+    /// repair covers the destinations whose content the read model can do
+    /// without: Word's legacy paragraph and section numbering
+    /// (`{\*\pn ...}`, `{\*\pnseclvlN ...}`), which the `\pntext` and
+    /// `\listtext` text accompanies, the `{\*\shppict ...}` picture wrapper,
+    /// and destinations the reader does not know, as well as navigation
+    /// entries' nested starred groups. The group is retained as inert opaque
+    /// syntax, exactly like an unknown starred destination, so its bytes
+    /// survive a save; its content is not part of the read model. Every
+    /// other destination keeps its strict reading.
+    UninterpretableDestination,
+    /// A section-numbering level (`{\*\pnseclvlN ...}`) was defined again,
+    /// or defined for the first time after the body text started.
+    ///
+    /// RTF 1.9.1 ("Section Formatting") lists `\pnseclvlN` among
+    /// the section-formatting properties, and Word repeats the whole level
+    /// table after each `\sectd`. The read model holds one document-wide
+    /// definition per level, taken from the document header: the first
+    /// definition is kept and a repeat is ignored, and a level a later
+    /// section defines first has no document-wide default to extend and is
+    /// ignored too.
+    RepeatedSectionNumberingLevel,
+    /// A table-of-contents entry carried its `\tcfN` or `\tclN` after the
+    /// entry text or inside a nested formatting group, or more than once.
+    ///
+    /// The RTF 1.9.1 grammar ("Table of Contents Entries") places both
+    /// controls once before the entry
+    /// text, but Word writes `{\tc {\b Heading \tcl2}}`. The controls are
+    /// applied wherever they occur in the entry; a repeated one replaces the
+    /// earlier value, as every later RTF property control does.
+    MisplacedEntryControl,
+    /// A legacy text box (`\dptxbxtext`) contained a field, object,
+    /// picture, or starred destination.
+    ///
+    /// The text box is read as plain text: a field or object contributes
+    /// its result text, and a picture or starred destination is skipped, as
+    /// a reader that does not interpret them would.
+    LegacyTextBoxNestedDestination,
+    /// A legacy drawing primitive carried property controls before its
+    /// `\dpxN \dpyN \dpxsizeN \dpysizeN` geometry.
+    ///
+    /// RTF 1.9.1 ("Drawing Objects") orders a primitive
+    /// `<dpsimpledpk> <dphead> <dpprops>`,
+    /// while Word writes `\dpline` points, then line properties, then the
+    /// geometry. The properties are applied to the primitive either way.
+    DrawingPropertiesBeforeGeometry,
+    /// A destination carried a control word its grammar does not list
+    /// (Word writes `\ilvlN` and `\lsN` inside `{\*\pn ...}`).
+    ///
+    /// RTF 1.9.1 ("Conventions of an RTF Reader") tells readers to ignore
+    /// control words they do not
+    /// understand; the control is ignored and the rest of the destination
+    /// read.
+    IgnoredControl,
+    /// A generated list marker (`{\pntext ...}` or `{\listtext ...}`)
+    /// fell at the same body position as the previous marker of its kind,
+    /// as the markers of paragraphs inside one table row do.
+    ///
+    /// RTF 1.9.1 ("Bullets and Numbering") tells readers that interpret
+    /// paragraph numbering to ignore
+    /// these groups. The read model keeps one marker per body position: the
+    /// first is kept and the later one ignored; neither is document text.
+    CoincidentListMarker,
+    /// A `\shppict` or `\nonshppict` wrapper held a `\pict` without
+    /// picture data.
+    ///
+    /// Word writes an empty `\nonshppict` picture when the `\shppict`
+    /// beside it holds the same blip. The empty wrapper is retained as inert
+    /// opaque syntax and contributes no picture.
+    EmptyPictureCompatibility,
+    /// A header/footer, note, or shape-text paragraph mixed superscript,
+    /// subscript, or raised and lowered runs.
+    ///
+    /// The read model holds one character baseline per paragraph of these
+    /// stories, and none for shape text. The paragraph keeps the baseline of
+    /// its first run (shape text keeps none); the text of every run is read,
+    /// and the source bytes are kept.
+    MixedStoryBaseline,
+    /// Markup the read model holds for the main body story only occurred
+    /// elsewhere, such as in a table cell or a header: a SmartTag
+    /// (`{\*\xmlopen ...}`, `{\*\xmlclose}`, or a close without an open
+    /// tag), an embedded `{\object ...}`, or a soft break (`\softline`,
+    /// `\softpage`, `\softcol`, `\softlheightN`).
+    ///
+    /// A SmartTag or object destination is retained as inert opaque syntax:
+    /// the text a SmartTag wraps is read normally, and an object contributes
+    /// nothing to the read model. A soft break, a layout hint without text,
+    /// is ignored.
+    UnplacedMarkup,
+}
+
+impl DestinationDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UninterpretableDestination => {
+                "retained the uninterpretable starred destination as inert opaque syntax"
+            },
+            Self::RepeatedSectionNumberingLevel => {
+                "kept the first section-numbering level definition and ignored the repeat"
+            },
+            Self::MisplacedEntryControl => {
+                "applied the misplaced table-of-contents entry control where it occurred"
+            },
+            Self::LegacyTextBoxNestedDestination => {
+                "read the text box's nested field or object result as plain text and skipped other nested destinations"
+            },
+            Self::DrawingPropertiesBeforeGeometry => {
+                "applied the drawing properties that preceded the primitive's geometry"
+            },
+            Self::IgnoredControl => "ignored the control word the destination does not define",
+            Self::CoincidentListMarker => {
+                "kept the first generated list marker at its body position and ignored the later one"
+            },
+            Self::EmptyPictureCompatibility => {
+                "retained the picture wrapper without picture data as inert opaque syntax"
+            },
+            Self::MixedStoryBaseline => {
+                "kept the paragraph's first character baseline for its later differing runs"
+            },
+            Self::UnplacedMarkup => {
+                "retained the markup found outside the main body as inert syntax, or ignored a soft break there"
+            },
+        }
+    }
+}
+
+/// Tracked-change markup the reader completed with a documented default.
+///
+/// This enumeration is closed by design. The recorded
+/// [`ToleratedDefect::offset`] is the byte offset of the revised text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReviewDefect {
+    /// Revised text carried no `\revauthN`, or one the `\revtbl` does not
+    /// list.
+    ///
+    /// RTF 1.9.1 ("Track Changes (Revision Mark) Properties") defines
+    /// `\revauthN` as an index into the `\revtbl` and gives no default.
+    /// Word 6 and Word 95 write `\revised` without an author, often without
+    /// a revision table; LibreOffice imports such a revision with an unknown
+    /// author. The revision keeps author index 0 when none was given, and
+    /// the name the table lists for its index, or an empty name.
+    UnattributedRevision,
+    /// A revision group held no text, only a paragraph mark or a break
+    /// (`{\revised \par}`).
+    ///
+    /// The read model holds revisions of text; the group's paragraph mark or
+    /// break is read as ordinary content, without a revision.
+    RevisionWithoutText,
+}
+
+impl ReviewDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UnattributedRevision => {
+                "kept the revision with author index 0 or an empty author name"
+            },
+            Self::RevisionWithoutText => {
+                "read the revision's paragraph mark or break as ordinary content"
             },
         }
     }
@@ -280,6 +514,10 @@ pub enum Defect {
     Unicode(UnicodeDefect),
     /// A font charset or code page replaced by the document code page.
     Font(FontDefect),
+    /// A destination read past or reinterpreted.
+    Destination(DestinationDefect),
+    /// Tracked-change markup completed with a default.
+    Review(ReviewDefect),
 }
 
 impl Defect {
@@ -291,6 +529,8 @@ impl Defect {
             Self::Parameter(defect) => defect.repair(),
             Self::Unicode(defect) => defect.repair(),
             Self::Font(defect) => defect.repair(),
+            Self::Destination(defect) => defect.repair(),
+            Self::Review(defect) => defect.repair(),
         }
     }
 }
@@ -316,6 +556,18 @@ impl From<UnicodeDefect> for Defect {
 impl From<FontDefect> for Defect {
     fn from(defect: FontDefect) -> Self {
         Self::Font(defect)
+    }
+}
+
+impl From<DestinationDefect> for Defect {
+    fn from(defect: DestinationDefect) -> Self {
+        Self::Destination(defect)
+    }
+}
+
+impl From<ReviewDefect> for Defect {
+    fn from(defect: ReviewDefect) -> Self {
+        Self::Review(defect)
     }
 }
 
@@ -568,10 +820,27 @@ mod tests {
             Defect::from(ParameterDefect::NonBinaryToggle),
             Defect::from(ParameterDefect::UnexpectedParameter),
             Defect::from(ParameterDefect::MissingParameter),
+            Defect::from(ParameterDefect::UnsignedParameter),
+            Defect::from(ParameterDefect::OverflowingParameter),
+            Defect::from(ParameterDefect::OutOfRangeValue),
             Defect::from(UnicodeDefect::UnpairedSurrogate),
             Defect::from(FontDefect::UnsupportedCharset),
             Defect::from(FontDefect::UnsupportedCodePage),
             Defect::from(FontDefect::UnmappedCharset),
+            Defect::from(FontDefect::InvalidPitch),
+            Defect::from(FontDefect::UndecodableName),
+            Defect::from(DestinationDefect::UninterpretableDestination),
+            Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
+            Defect::from(DestinationDefect::MisplacedEntryControl),
+            Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
+            Defect::from(DestinationDefect::DrawingPropertiesBeforeGeometry),
+            Defect::from(DestinationDefect::IgnoredControl),
+            Defect::from(DestinationDefect::CoincidentListMarker),
+            Defect::from(DestinationDefect::EmptyPictureCompatibility),
+            Defect::from(DestinationDefect::MixedStoryBaseline),
+            Defect::from(DestinationDefect::UnplacedMarkup),
+            Defect::from(ReviewDefect::UnattributedRevision),
+            Defect::from(ReviewDefect::RevisionWithoutText),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

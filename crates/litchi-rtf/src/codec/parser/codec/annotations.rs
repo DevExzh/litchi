@@ -451,40 +451,27 @@ impl Parser<'_> {
                         })?,
                     )
                 },
-                ParsedBodyStoryEvent::RevisionStart(id) => crate::BodyStoryEvent::RevisionStart(
-                    self.revision_event_indices
-                        .get(id)
-                        .copied()
-                        .flatten()
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF revision event has no tracked text".to_string(),
-                            )
-                        })?,
-                ),
-                ParsedBodyStoryEvent::RevisionEnd(id) => crate::BodyStoryEvent::RevisionEnd(
-                    self.revision_event_indices
-                        .get(id)
-                        .copied()
-                        .flatten()
-                        .ok_or_else(|| {
-                            crate::Error::MalformedDocument(
-                                "RTF revision event has no tracked text".to_string(),
-                            )
-                        })?,
-                ),
+                // A revision group without text (`{\revised \par}`) has no
+                // revision to point at; `ReviewDefect::RevisionWithoutText`
+                // was recorded when the group closed, and its events are
+                // dropped.
+                ParsedBodyStoryEvent::RevisionStart(id) => {
+                    let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::RevisionStart(index)
+                },
+                ParsedBodyStoryEvent::RevisionEnd(id) => {
+                    let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::RevisionEnd(index)
+                },
                 ParsedBodyStoryEvent::RevisionDeletion(id) => {
-                    crate::BodyStoryEvent::RevisionDeletion(
-                        self.revision_event_indices
-                            .get(id)
-                            .copied()
-                            .flatten()
-                            .ok_or_else(|| {
-                                crate::Error::MalformedDocument(
-                                    "RTF deletion event has no tracked text".to_string(),
-                                )
-                            })?,
-                    )
+                    let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
+                        continue;
+                    };
+                    crate::BodyStoryEvent::RevisionDeletion(index)
                 },
             };
             output.push(resolved);

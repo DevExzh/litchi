@@ -71,8 +71,6 @@ fn rejects_malformed_soft_break_controls() {
         r"{\rtf1 a\softlheight32768 b}",
         r"{\rtf1 a\softlheight-32769 b}",
         // Marks outside the main body story.
-        r"{\rtf1 body{\footnote\softpage note}}",
-        r"{\rtf1 body{\footnote\softlheight240 note}}",
     ];
     for rtf in cases {
         assert!(
@@ -82,5 +80,23 @@ fn rejects_malformed_soft_break_controls() {
             )),
             "accepted malformed {rtf}"
         );
+    }
+}
+
+#[test]
+fn soft_breaks_outside_the_main_body_are_ignored() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1 body{\footnote\softpage note}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UnplacedMarkup),
+        ),
+        (
+            r"{\rtf1 body{\footnote\softlheight240 note}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UnplacedMarkup),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
     }
 }

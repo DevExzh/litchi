@@ -532,3 +532,278 @@ fn tracked_insertion_after_the_final_paragraph_mark_is_refused() {
     let reopened = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
     assert!(reopened.main_story_text().unwrap().ends_with("x\r"));
 }
+
+/// `base_doc` with `data` appended to its table stream and FIB pair `index`
+/// pointing at it.
+fn base_doc_with_table(index: usize, data: &[u8]) -> Vec<u8> {
+    let mut package = open_object(base_doc(), Targets::default(), Limits::default());
+    let word_path = ["WordDocument".to_string()];
+    let mut word = package.stream(&word_path).unwrap().to_vec();
+    let fib = FileInformationBlock::parse(&word).unwrap();
+    assert!(fib.table_pointer_count().unwrap() > index);
+    let table_path = [if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    }
+    .to_string()];
+    let mut table = package.stream(&table_path).unwrap().to_vec();
+    let offset = u32::try_from(table.len()).unwrap();
+    table.extend_from_slice(data);
+    let pointer = 154 + index * 8;
+    word[pointer..pointer + 4].copy_from_slice(&offset.to_le_bytes());
+    word[pointer + 4..pointer + 8]
+        .copy_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
+    package.put_stream(&word_path, word).unwrap();
+    package.put_stream(&table_path, table).unwrap();
+    crate::package::object_edit_bytes(&package).unwrap()
+}
+
+fn plc(cps: &[u32], records: &[u8]) -> Vec<u8> {
+    let mut data = cps
+        .iter()
+        .flat_map(|cp| cp.to_le_bytes())
+        .collect::<Vec<_>>();
+    data.extend_from_slice(records);
+    data
+}
+
+fn reopened_document(bytes: Vec<u8>) -> crate::Document {
+    crate::raw::Reader::from_reader(Cursor::new(bytes))
+        .unwrap()
+        .document()
+        .unwrap()
+}
+
+/// A `PlcfTch` whose CPs run backwards is a stale cache Word ignores: it
+/// reads as absent, stays as it is until text moves, and then becomes the
+/// undefined cache MS-DOC 2.8.29 describes.
+#[test]
+fn a_stale_table_character_cache_is_marked_undefined_once_text_moves() {
+    let stale = plc(&[0, 9, 4, 14], &[0; 12]);
+    let source = base_doc_with_table(93, &stale);
+    let document = reopened_document(source.clone());
+    assert!(document.table_character_cache().unwrap().is_none());
+    assert!(document.tolerance_report().defects().iter().any(|defect| {
+        defect.defect
+            == crate::leniency::Defect::AuxiliaryTable(
+                crate::leniency::AuxiliaryTableDefect::TableCharacterCache,
+            )
+            && defect.context == 93
+    }));
+
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    let ccp = editor.main_story_cp_len();
+    editor
+        .add_text(
+            2,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    let document = reopened_document(editor.finish().unwrap());
+    assert!(document.tolerance_report().is_clean());
+    let cache = document.table_character_cache().unwrap().unwrap();
+    let starts = cache
+        .entries()
+        .iter()
+        .map(|entry| (entry.start_cp(), entry.info().is_unknown()))
+        .collect::<Vec<_>>();
+    assert_eq!(starts, [(0, false), (ccp + 3, true)]);
+    assert_eq!(cache.terminal_cp(), ccp + 5);
+}
+
+/// A valid `PlcfTch` in the undefined form is no defect; a length-changing
+/// edit shifts its CPs with the text and keeps its records.
+#[test]
+fn a_valid_table_character_cache_is_shifted_not_rewritten() {
+    let ccp = RevisionEditor::open(base_doc(), Limits::default())
+        .unwrap()
+        .main_story_cp_len();
+    let records = [0u32.to_le_bytes(), 1u32.to_le_bytes(), 7u32.to_le_bytes()].concat();
+    let valid = plc(&[0, 3, ccp, ccp + 2], &records);
+    let source = base_doc_with_table(93, &valid);
+    let document = reopened_document(source.clone());
+    assert!(document.tolerance_report().is_clean());
+    assert!(document.table_character_cache().unwrap().is_some());
+
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add_text(
+            5,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    let document = reopened_document(editor.finish().unwrap());
+    assert!(document.tolerance_report().is_clean());
+    let cache = document.table_character_cache().unwrap().unwrap();
+    let entries = cache
+        .entries()
+        .iter()
+        .map(|entry| entry.start_cp())
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [0, 3, ccp + 3]);
+    assert_eq!(cache.terminal_cp(), ccp + 5);
+    let unknown = cache
+        .entries()
+        .iter()
+        .map(|entry| entry.info().is_unknown())
+        .collect::<Vec<_>>();
+    assert_eq!(unknown, [false, true, true]);
+}
+
+/// A modeled CP table that does not parse no longer blocks the editor; it
+/// keeps its bytes and only a length-changing edit is refused.
+#[test]
+fn a_malformed_modeled_cp_table_refuses_only_length_changes() {
+    // A PlcfSpl whose CPs run backwards.
+    let malformed = plc(&[0, 9, 4], &[0; 4]);
+    let source = base_doc_with_table(55, &malformed);
+    let editor = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
+    assert_eq!(editor.unmodeled_length_dependencies(), &[55]);
+
+    // A tracked insertion would move text past the table: a typed refusal.
+    let snapshot = Snapshot::open(source.clone(), Limits::default()).unwrap();
+    let mut transaction = snapshot.edit().unwrap();
+    let error = transaction
+        .add_text(
+            2,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap_err();
+    let Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+
+    // Marking existing text keeps every CP, so it succeeds and leaves the
+    // malformed table's bytes as they are.
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add(0, 4, RevisionKind::Insertion, RevisionMetadata::new("Rev1"))
+        .unwrap();
+    let output = editor.finish().unwrap();
+    let package = open_object(output, Targets::default(), Limits::default());
+    let word = package.stream(&["WordDocument".to_string()]).unwrap();
+    let fib = FileInformationBlock::parse(word).unwrap();
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = package.stream(&[table_name.to_string()]).unwrap();
+    let (offset, length) = fib.get_table_pointer(55).unwrap();
+    assert_eq!(
+        &table[offset as usize..(offset + length) as usize],
+        malformed.as_slice()
+    );
+}
+
+/// `base_doc` with the first paragraph's `PapxInFkp` replaced by `edit`,
+/// which receives the FKP page and the paragraph's `BxPap` offset.
+fn base_doc_with_first_papx(edit: impl FnOnce(&mut [u8], usize)) -> Vec<u8> {
+    let mut package = open_object(base_doc(), Targets::default(), Limits::default());
+    let word_path = ["WordDocument".to_string()];
+    let mut word = package.stream(&word_path).unwrap().to_vec();
+    let fib = FileInformationBlock::parse(&word).unwrap();
+    let table_path = [if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    }
+    .to_string()];
+    let table = package.stream(&table_path).unwrap();
+    let (offset, length) = fib.get_table_pointer(13).unwrap();
+    let bte = &table[offset as usize..(offset + length) as usize];
+    let count = (bte.len() - 4) / 8;
+    let pn = u32::from_le_bytes(
+        bte[(count + 1) * 4..(count + 1) * 4 + 4]
+            .try_into()
+            .unwrap(),
+    ) & 0x003F_FFFF;
+    let page = &mut word[pn as usize * 512..pn as usize * 512 + 512];
+    let cpara = usize::from(page[511]);
+    edit(page, (cpara + 1) * 4);
+    package.put_stream(&word_path, word).unwrap();
+    crate::package::object_edit_bytes(&package).unwrap()
+}
+
+/// A paragraph with no `PapxInFkp` (`bOffset` 0) has style 0 and no direct
+/// properties (MS-DOC 2.9.23); a one-byte `GrpPrlAndIstd` holds the low byte
+/// of its style index, as the reader takes it.
+#[test]
+fn paragraphs_without_a_full_style_index_read_as_their_style() {
+    let without = base_doc_with_first_papx(|page, bx| page[bx] = 0);
+    let editor = RevisionEditor::open(without, Limits::default()).unwrap();
+    let mark = u32::try_from(
+        editor
+            .main_story_text()
+            .unwrap()
+            .encode_utf16()
+            .position(|unit| unit == 0x000D)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(editor.paragraph_grpprl(mark).unwrap(), [0, 0]);
+
+    let one_byte = base_doc_with_first_papx(|page, bx| {
+        let offset = usize::from(page[bx]) * 2;
+        page[offset] = 1;
+        page[offset + 1] = 0;
+    });
+    let editor = RevisionEditor::open(one_byte, Limits::default()).unwrap();
+    assert_eq!(editor.paragraph_grpprl(mark).unwrap(), [0, 0]);
+}
+
+/// `base_doc`'s CLX, read from the table stream.
+fn base_doc_clx() -> Vec<u8> {
+    let bytes = base_doc();
+    let package = open_object(bytes, Targets::default(), Limits::default());
+    let word = package.stream(&["WordDocument".to_string()]).unwrap();
+    let fib = FileInformationBlock::parse(word).unwrap();
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = package.stream(&[table_name.to_string()]).unwrap();
+    let (offset, length) = fib.get_table_pointer(33).unwrap();
+    table[offset as usize..(offset + length) as usize].to_vec()
+}
+
+/// A fast-saved piece table (an `RgPrc`, or a `Pcd.prm` that is not zero)
+/// is a typed refusal of the body editor, not a malformed file.
+#[test]
+fn piece_property_modifiers_are_refused_as_unsupported_content() {
+    use crate::body_text::{Error as BodyError, Refusal, Snapshot};
+
+    let clx = base_doc_clx();
+    // One Prc holding sprmPJc, ahead of the Pcdt.
+    let with_prc = [&[0x01, 0x03, 0x00, 0x03, 0x24, 0x01][..], &clx].concat();
+    // The first Pcd's Prm0 applies sprmPJc (isprm 0x05) with operand 1.
+    let mut with_prm = clx.clone();
+    let pieces = (with_prm.len() - 5 - 4) / 12;
+    let prm = 5 + (pieces + 1) * 4 + 6;
+    with_prm[prm..prm + 2].copy_from_slice(&[0x0A, 0x01]);
+    for clx in [with_prc, with_prm] {
+        let source = base_doc_with_table(33, &clx);
+        assert!(reopened_document(source.clone()).text().is_ok());
+        let error = Snapshot::open(source, Limits::default()).unwrap_err();
+        assert!(
+            matches!(error, BodyError::Refused(Refusal::PropertyModifiers)),
+            "{error}"
+        );
+        assert_eq!(
+            Refusal::PropertyModifiers.kind(),
+            litchi_core::edit::RefusalKind::UnsupportedContent
+        );
+    }
+}

@@ -62,7 +62,16 @@ mod lazy_auxiliary_tests {
             .expect("unrelated document open must not parse optional tables");
         assert!(document.0.paragraph_groups_source.is_err());
         assert!(document.0.dofr_records_source.is_err());
-        assert!(document.saved_selection().is_err());
+        // The saved selection is validated at open: the one-byte record reads
+        // as absent and is recorded.
+        assert!(document.saved_selection().unwrap().is_none());
+        assert!(document.tolerance_report().defects().iter().any(|defect| {
+            defect.defect
+                == crate::leniency::Defect::AuxiliaryTable(
+                    crate::leniency::AuxiliaryTableDefect::SavedSelection,
+                )
+                && defect.context == 30
+        }));
         let paragraph_error = document
             .paragraph_groups()
             .expect_err("malformed PGP metadata");

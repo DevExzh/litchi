@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{ImageType, PictureCompatibilityKind, PictureCompatibilityRecord, write::Writer};
 
@@ -124,17 +126,42 @@ fn rejects_hostile_wrapper_grammar() {
     for source in [
         r"{\rtf1{\shppict{\pict\pngblip 00}}}",
         r"{\rtf1{\*\nonshppict{\pict\pngblip 00}}}",
-        r"{\rtf1{\*\shppict1{\pict\pngblip 00}}}",
         r"{\rtf1{\nonshppict1{\pict\pngblip 00}}}",
-        r"{\rtf1{\*\shppict}}",
         r"{\rtf1{\nonshppict text{\pict\pngblip 00}}}",
-        r"{\rtf1{\*\shppict{\pict}}}",
-        r"{\rtf1{\*\shppict{\pict\pngblip 00}{\pict\pngblip 00}}}",
-        r"{\rtf1{\*\shppict{\pict\pngblip 00}}{\*\shppict{\pict\pngblip 01}}}",
     ] {
         assert!(
             Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
             "accepted malformed {source}"
         );
+    }
+}
+
+#[test]
+fn uninterpretable_or_empty_shape_picture_wrappers_are_retained() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1{\*\shppict1{\pict\pngblip 00}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\shppict}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\shppict{\pict}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::EmptyPictureCompatibility),
+        ),
+        (
+            r"{\rtf1{\*\shppict{\pict\pngblip 00}{\pict\pngblip 00}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\shppict{\pict\pngblip 00}}{\*\shppict{\pict\pngblip 01}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
     }
 }
