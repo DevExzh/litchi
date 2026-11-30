@@ -206,6 +206,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC files whose FIB pairs a Word pointer count with a `cswNew` or `nFibNew`
   value MS-DOC does not list are no longer reported as protected: protection
   is read from the DOP and the range-protection tables.
+- RTF: an `\info` group created by `File::set("/metadata", ..)` goes after
+  every header table, a paragraph text set never writes into a run that a
+  hidden character or paragraph style hides, and `\hsv` whitespace over its
+  limit is a typed limit error.
+- RTF: a paragraph text set splices only that paragraph, so untouched
+  paragraphs keep their source bytes; the whole-body rewrite refuses bodies
+  with formatting controls it would drop (a `\v0` undoing a hidden style lost
+  its effect). Fixed RTF reader bounds no longer suggest raising open options.
 - Compound files litchi writes pad their directory with unused entries that
   carry `NOSTREAM` sibling and child IDs, and a storage or stream deleted and
   created again in an edited file no longer keeps the old entry's class ID,

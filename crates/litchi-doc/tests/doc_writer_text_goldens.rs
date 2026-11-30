@@ -292,51 +292,53 @@ fn attached_glossary_template() -> Vec<u8> {
 
 #[test]
 fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
+    // The digests include the unused directory entries, whose sibling and
+    // child IDs fresh output writes as NOSTREAM.
     let fixtures: [(&str, fn() -> Vec<u8>, &str); 9] = [
         (
             "ascii_paragraphs",
             ascii_paragraphs,
-            "ac3ec26bad3fec491f1e7e5371bffa90928546afe4a9cf4fe0f9ee81090906c0",
+            "58b9629b950db82db1a5308fc59b554a3be9787da2a75135f648ff6e5e55eeb8",
         ),
         (
             "unicode_paragraphs",
             unicode_paragraphs,
-            "7058630276283726732af3036e90b216a5da38834685013f97eb59ab212eb2ae",
+            "3fa35bde40e720d44d1dbee9606d060861e37cce9539323557b5d1ecbd5c6902",
         ),
         (
             "main_story_fields",
             main_story_fields,
-            "94e9e068236543274d3bace63ea67bb9f533d158c5d063d5fd142044ee9206ce",
+            "334c5d34bb9867e7de7ce30af3df42e9720af253bad326f48a2e3d99293fd804",
         ),
         (
             "tables",
             tables,
-            "b132acb223e7168e37a529136c8d90eab67f6552808ce062a650022a9aa0ad89",
+            "99afe8472e2b8e307a6d9ac65de02aa080c7d4a7de4bc1c285699c7df849cf50",
         ),
         (
             "headers_and_footers",
             headers_and_footers,
-            "7182aece8dc42c91177239d319d84bf5168bd33a3840a5597d707bf072d25e51",
+            "dbab0eb895eea7746d932317c6712e361c137f1047b16756dbfcaa86a20a6dd3",
         ),
         (
             "notes_and_comments",
             notes_and_comments,
-            "e8ce076ac5c04225e8e2f63bfdb2eea3eed81a157f1b9c6ebdbcf5cd3544ff75",
+            "afb3710a7ff70360066a052b2a74e479e600fbf56c7f26d4be55ae4e49ed485c",
         ),
         (
             "text_boxes",
             text_boxes,
-            "482aeac3d553aa7b6fa7a94284ea357f54ac9452841b690bf29352fb94f4f0d5",
+            "036e87699851642b1ea9d6d4b0bbd75d79de710203c25edfc8876b98f7f3cadf",
         ),
         (
             "glossary_document",
             glossary_document,
-            "4901ae815515a73a07e3703abad209e07fc57c8c31d09c9c27439011800086b2",
+            "c10486928dcf16349a76dbe1be6d087f4ad18ddd84fec188ad2291285c0d9057",
         ),
         (
             "attached_glossary_template",
             attached_glossary_template,
-            "444e956843618b7b8dcc1a3da56460a72df4e57174e745863711eb533fa853bd",
+            "ce07cb5ceb0d3e2021b2c7d6b4df566c6ec052909faa91887d6bcb09153ca2bf",
         ),
     ];
     let mut mismatches = Vec::new();

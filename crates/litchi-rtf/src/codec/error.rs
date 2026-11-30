@@ -104,6 +104,11 @@ pub enum Error {
         maximum: usize,
     },
     /// A finite resource budget was exceeded.
+    ///
+    /// Apart from the compressed-RTF output bound
+    /// ([`crate::transport::COMPRESSED_OUTPUT_RESOURCE`]), these are fixed
+    /// bounds of the reader that no option raises; configurable source
+    /// limits are reported as [`Error::Limit`].
     LimitExceeded {
         /// Stable name of the exhausted resource.
         resource: &'static str,
