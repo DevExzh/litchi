@@ -3478,8 +3478,9 @@ mod tests {
     /// verdict for every document [`crafted_documents`] builds from `name`,
     /// and returns how many documents there were and how many both classified.
     /// The source refuses an encrypted FIB before it reads protection, and a
-    /// FIB whose shape the classifier cannot prove may also break this reader's
-    /// own structure checks.
+    /// FIB whose shape the classifier cannot prove, or a crafted `cswNew`
+    /// that runs into the text, may also break this reader's own structure
+    /// checks.
     fn crafted_protection_agreement(name: &str) -> (usize, usize) {
         let mut cases = 0;
         let mut compared = 0;
@@ -3492,6 +3493,10 @@ mod tests {
                 },
                 (_, Err(Error::Refused(Refusal::Encrypted))) if label.contains(" encrypted ") => {},
                 (Some(EditProtection::Unknown), Err(Error::InvalidData(_))) => {},
+                // A crafted cswNew that runs FibRgCswNew into the text breaks
+                // this reader's fcMin check, while the shared classifier only
+                // needs the FIB bytes to hold it and reads the DOP.
+                (Some(_), Err(Error::InvalidData(_))) if label.contains(" cswnew-wrong ") => {},
                 (shared, Err(error)) => panic!("{label}: shared {shared:?}, source: {error}"),
             }
         }
