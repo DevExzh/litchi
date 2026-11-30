@@ -147,9 +147,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Legacy `.xls` files with common real-world metadata deviations (web
   publishing, page breaks, views, selections, panes, scenarios, protection,
-  sheet identifiers, hyperlinks, cached formula strings) now open; each repair
-  is listed in the workbook's tolerance report, and Excel 5.0/95 workbooks are
-  refused as an unsupported format instead of a corrupt file.
+  sheet identifiers, hyperlinks, cached formula strings) now open. Each value
+  substitution is listed in the workbook's tolerance report; record layouts
+  that Excel writes and the reader previously misread are read without one.
+  Excel 5.0/95 workbooks are refused as an unsupported format instead of a
+  corrupt file.
+- The `.xls` WebPub writer now emits the pad byte [MS-XLS] 2.5.278 requires
+  after an odd-length string. WebPub records written by earlier versions
+  without it are still read, and recorded as `WorkbookDefect::WebPubStringPadding`.
+- An `.xls` HeaderFooter record keyed to a custom view (a nonzero
+  `guidSView`) is no longer read as the sheet's own header and footer.
 - Compound files whose final sector is short now open.
 - Setting a DOC, XLS or PPT metadata property no longer fails over unrelated
   property-set values producers write (thumbnails in other clipboard formats,

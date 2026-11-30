@@ -1049,7 +1049,10 @@ impl PageSetupCollector {
                 }
                 // MS-XLS 2.4.137: a nonzero guidSView keys the record to a
                 // custom view, which Excel writes after the views; only the
-                // sheet's own record (all-zero GUID) is primary.
+                // sheet's own record (all-zero GUID) is primary. This is the
+                // specified reading, not a repair, so nothing is recorded:
+                // the custom view's record is left out of the sheet's page
+                // setup and its bytes are kept.
                 if data[12..28] != [0; 16] {
                     return Ok(());
                 }

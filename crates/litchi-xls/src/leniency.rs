@@ -64,13 +64,15 @@ const MAX_RECORDED_DEFECTS: usize = 1024;
 ///
 /// Structural defects — malformed record framing, a broken workbook stream
 /// grammar, or unsupported/absent decryption material — are hard errors under
-/// every variant. The Excel-compatible repairs listed by [`CellFormatDefect`]
-/// are applied and recorded under every variant, including
-/// [`Leniency::Strict`].
+/// every variant. The Excel-compatible repairs ([`CellFormatDefect`],
+/// [`EncodingDefect`], [`PaletteDefect`], [`SheetDefect`],
+/// [`SharedStringDefect`], [`WorksheetDefect`], [`WorkbookDefect`] and the
+/// container and property-set classes) are applied and recorded under every
+/// variant, including [`Leniency::Strict`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leniency {
-    /// Every deviation outside the Excel-compatible [`CellFormatDefect`]
-    /// repairs is a hard error.
+    /// The opt-in [`FormattingDefect`] and [`SheetNameDefect`] classes are
+    /// hard errors; every Excel-compatible repair is still applied.
     ///
     /// This is the default: the [`FormattingDefect`] classes are rejected,
     /// while the [`CellFormatDefect`] repairs Excel itself applies are still
