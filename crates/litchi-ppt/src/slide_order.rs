@@ -1322,7 +1322,7 @@ impl Snapshot {
         if self.has_review_history {
             return Err(Error::Refused(Refusal::ReviewHistoryDependency));
         }
-        crate::font::require_stream_only_cfb(self.bytes())
+        require_single_presentation_copy(self.bytes())
             .and_then(|()| {
                 crate::embedded::object::Editor::open_records_arc_with_limit(
                     self.shared_bytes(),
@@ -1421,6 +1421,21 @@ impl ShapeTextReplacement {
     pub fn text(&self) -> &str {
         &self.text
     }
+}
+
+/// Refuses a dual-format file, whose `PP97_DUALSTORAGE` storage holds the
+/// presentation that `PowerPoint` 97 and later read beside a `PowerPoint` 95
+/// copy in the root storage: an edit of the newer copy would leave the
+/// older one stale. Other nested storages are republished with their exact
+/// streams and directory metadata.
+fn require_single_presentation_copy(source: &[u8]) -> crate::package::Result<()> {
+    let ole = litchi_cfb::OleFile::open(Cursor::new(source), litchi_cfb::OleFileLimits::default())?;
+    if ole.directory_exists(&["PP97_DUALSTORAGE"]) {
+        return Err(PackageError::InvalidFormat(
+            "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Flattens an aggregate shape-text plan only after all finite admission

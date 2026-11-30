@@ -243,3 +243,123 @@ fn unreadable_reviewer_history_is_a_review_history_refusal() {
     }
     assert!(review_history, "{error}");
 }
+
+/// `source` with a `MsoDataStore` storage holding one stream and an empty
+/// `Empty` storage, both carrying state bits and timestamps.
+fn with_nested_storages(source: &[u8]) -> Vec<u8> {
+    use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
+    let mut ole = OleFile::open(std::io::Cursor::new(source), OleFileLimits::default()).unwrap();
+    let mut writer = OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = ole.open_stream(&names).unwrap();
+        writer.create_stream(&names, &data).unwrap();
+    }
+    writer
+        .create_stream(&["MsoDataStore", "Item"], b"<custom-xml/>")
+        .unwrap();
+    writer.create_storage(&["MsoDataStore"]).unwrap();
+    writer
+        .set_storage_metadata(
+            &["MsoDataStore"],
+            7,
+            0x01D0_0000_0000_0001,
+            0x01D0_0000_0000_0002,
+        )
+        .unwrap();
+    writer.create_storage(&["Empty"]).unwrap();
+    writer
+        .set_storage_metadata(&["Empty"], 3, 0, 0x01D0_0000_0000_0003)
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+/// `(path, state bits, creation, modification)` of every storage.
+fn storages(bytes: &[u8]) -> Vec<(String, u32, u64, u64)> {
+    let ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let mut storages = ole
+        .list_directory_entries(&[])
+        .unwrap()
+        .into_iter()
+        .filter(|entry| ole.directory_exists(&[entry.name.as_str()]))
+        .map(|entry| {
+            (
+                entry.name.clone(),
+                entry.state_bits,
+                entry.creation_time,
+                entry.modified_time,
+            )
+        })
+        .collect::<Vec<_>>();
+    storages.sort();
+    storages
+}
+
+#[test]
+fn nested_storages_are_republished_with_their_metadata() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 200, 40, "Title").unwrap();
+    let source = with_nested_storages(&encode(writer));
+    let published = replace(&source, 0, "LitchiMarker").to_bytes().unwrap();
+    assert_eq!(storages(&published), storages(&source));
+    assert_eq!(storages(&published).len(), 2);
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(published.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        ole.open_stream(&["MsoDataStore", "Item"]).unwrap(),
+        b"<custom-xml/>"
+    );
+}
+
+#[test]
+fn a_dual_format_presentation_is_not_edited() {
+    use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 200, 40, "Title").unwrap();
+    let single = encode(writer);
+    let mut ole = OleFile::open(
+        std::io::Cursor::new(single.as_slice()),
+        OleFileLimits::default(),
+    )
+    .unwrap();
+    let mut dual = OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = ole.open_stream(&names).unwrap();
+        let mut nested = vec!["PP97_DUALSTORAGE"];
+        nested.extend_from_slice(&names);
+        dual.create_stream(&nested, &data).unwrap();
+        // The root copy stands in for the PowerPoint 95 presentation.
+        dual.create_stream(&names, &data).unwrap();
+    }
+    dual.create_stream(&["Header"], &[0; 57]).unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    dual.write_to(&mut output).unwrap();
+    let package = Package::from_bytes(&output.into_inner()).unwrap();
+    assert_eq!(texts(&package), ["Title"]);
+    let mut edit = package.edit().unwrap();
+    let error = edit.set_shape_text(target(0), "LitchiMarker").unwrap_err();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+    let mut unsupported = false;
+    while let Some(current) = source {
+        unsupported |= matches!(
+            current.downcast_ref::<slide_order::Error>(),
+            Some(slide_order::Error::Refused(
+                slide_order::Refusal::UnsupportedSource
+            ))
+        );
+        source = current.source();
+    }
+    assert!(unsupported, "{error}");
+}

@@ -1,6 +1,8 @@
 //! Package discovery and initial persisted-record state.
 
-use super::super::{Collection, EditState, Editor, Result, mapping, rewrite};
+use super::super::{
+    Collection, EditState, Editor, EntryMetadata, Result, SourceDirectory, mapping, rewrite,
+};
 use crate::package::{Error, SourceLimits};
 use litchi_cfb::OleFile;
 use litchi_ole_common::protection::is_protected_component;
@@ -105,6 +107,7 @@ fn open_with_limit(
     }
     let mut ole = OleFile::open(Cursor::new(bytes.clone()), cfb_limits)?;
     let signed = reject_unsupported_package(&ole, admit_signature)?;
+    let directory = read_directory(&ole)?;
     let paths = ole.list_streams();
 
     let document_path = find_stream(&paths, "PowerPoint Document")?;
@@ -153,7 +156,39 @@ fn open_with_limit(
         state: EditState::Unchanged,
         layout: litchi_cfb::SectorLayoutPolicy::default(),
         signed,
+        directory,
     })
+}
+
+/// The directory metadata of every entry of `ole`.
+pub(in crate::embedded::object::editor) fn read_directory<R: Read + Seek>(
+    ole: &OleFile<R>,
+) -> Result<SourceDirectory> {
+    let metadata = |entry: &litchi_cfb::DirectoryEntry| EntryMetadata {
+        state_bits: entry.state_bits,
+        creation_time: entry.creation_time,
+        modified_time: entry.modified_time,
+    };
+    let mut directory = SourceDirectory {
+        root: ole.root_entry().map(metadata).unwrap_or_default(),
+        ..SourceDirectory::default()
+    };
+    let mut pending = vec![Vec::<String>::new()];
+    while let Some(parent) = pending.pop() {
+        let parent_refs: Vec<_> = parent.iter().map(String::as_str).collect();
+        for entry in ole.list_directory_entries(&parent_refs)? {
+            let mut path = parent.clone();
+            path.push(entry.name.clone());
+            let path_refs: Vec<_> = path.iter().map(String::as_str).collect();
+            if ole.directory_exists(&path_refs) {
+                directory.storages.push((path.clone(), metadata(entry)));
+                pending.push(path);
+            } else {
+                directory.streams.push((path, metadata(entry)));
+            }
+        }
+    }
+    Ok(directory)
 }
 
 pub(crate) fn open_records(bytes: Arc<[u8]>, source_limits: SourceLimits) -> Result<Editor> {

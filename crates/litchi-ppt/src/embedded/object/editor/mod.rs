@@ -96,6 +96,36 @@ pub(crate) struct Editor {
     /// editor was opened for staging only: [`Self::finish`] refuses any
     /// changed publication, which would invalidate the signature.
     pub(super) signed: bool,
+    /// The source's directory metadata, replayed on a changed publication of
+    /// a source with nested storages.
+    pub(super) directory: SourceDirectory,
+}
+
+/// The user state bits and FILETIMEs of one compound-file directory entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct EntryMetadata {
+    pub(super) state_bits: u32,
+    pub(super) creation_time: u64,
+    pub(super) modified_time: u64,
+}
+
+/// The directory metadata of a source compound file: its root entry, and
+/// every storage and stream below it by path, in directory order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SourceDirectory {
+    pub(super) root: EntryMetadata,
+    pub(super) storages: Vec<(Vec<String>, EntryMetadata)>,
+    pub(super) streams: Vec<(Vec<String>, EntryMetadata)>,
+}
+
+impl SourceDirectory {
+    /// The same entries ordered by path: a rewritten compound file may list
+    /// siblings in another order.
+    pub(super) fn sorted(mut self) -> Self {
+        self.storages.sort();
+        self.streams.sort();
+        self
+    }
 }
 
 /// Replace the `ExObjListContainer` of the `DocumentContainer` `document`
