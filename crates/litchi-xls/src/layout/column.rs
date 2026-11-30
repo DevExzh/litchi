@@ -80,7 +80,10 @@ impl Column {
 }
 
 pub(super) fn parse(data: &[u8]) -> Result<Column> {
-    if data.len() != 12 {
+    // The record ends with the two-byte unused2 field, which readers ignore;
+    // older producers write only one of its bytes, and POI and LibreOffice
+    // read such an 11-byte record.
+    if !matches!(data.len(), 11 | 12) {
         return Err(invalid(
             COLINFO_RECORD_TYPE,
             format!("COLINFO payload must be 12 bytes, found {}", data.len()),
@@ -153,8 +156,16 @@ mod tests {
     }
 
     #[test]
+    fn accepts_an_eleven_byte_record_without_its_last_unused_byte() {
+        let column = parse(&payload(3, 4, 0x0001)[..11]).unwrap();
+        assert_eq!((column.first_column(), column.last_column()), (3, 4));
+        assert!(column.is_hidden());
+    }
+
+    #[test]
     fn rejects_malformed_records() {
-        assert!(parse(&[0; 11]).is_err());
+        assert!(parse(&[0; 10]).is_err());
+        assert!(parse(&[0; 13]).is_err());
         assert!(parse(&payload(5, 4, 0)).is_err());
         assert!(parse(&payload(0, 0, 0x0010)).is_err());
     }

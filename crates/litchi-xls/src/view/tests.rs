@@ -318,3 +318,12 @@ fn reads_poi_pane_and_zoom_fixtures() {
         (4, 26)
     );
 }
+
+#[test]
+fn selection_padding_after_the_declared_ranges_is_ignored() {
+    let mut padded = selection(3).to_vec();
+    padded.extend_from_slice(&[0, 0]);
+    let parsed = parse_selection(&padded).unwrap();
+    assert_eq!(parsed.ranges().len(), 1);
+    assert!(parse_selection(&selection(3)[..14]).is_err());
+}

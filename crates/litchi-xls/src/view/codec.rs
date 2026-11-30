@@ -264,7 +264,9 @@ pub(super) fn parse_selection(data: &[u8]) -> Result<Selection> {
             "SELECTION active range index must be nonnegative",
         ));
     }
-    if range_count > 1369 || data.len() != 9 + range_count * 6 {
+    // Ranges are read by count, as LibreOffice and POI read them; padding
+    // some producers leave after the last range is ignored.
+    if range_count > 1369 || data.len() < 9 + range_count * 6 {
         return Err(invalid(
             SELECTION_RECORD_TYPE,
             "SELECTION range count does not match its payload",
@@ -272,7 +274,7 @@ pub(super) fn parse_selection(data: &[u8]) -> Result<Selection> {
     }
     let mut ranges = Vec::with_capacity(range_count);
     let range_data = data
-        .get(9..)
+        .get(9..9 + range_count * 6)
         .ok_or_else(|| invalid(SELECTION_RECORD_TYPE, "truncated SELECTION ranges"))?;
     for chunk in range_data.as_chunks::<6>().0.iter() {
         let range = Range {
