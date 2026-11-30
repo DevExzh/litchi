@@ -86,25 +86,18 @@ pub(super) fn validate_document(document: &Record, limits: Limits) -> Result<Doc
         [index] => *index,
         _ => return corrupted("DocumentContainer must contain exactly one EndDocumentAtom"),
     };
+    // MS-PPT 2.4.1 ends a DocumentContainer with its EndDocumentAtom and an
+    // optional RoundTripCustomTableStyles12Atom on either side of it. Real
+    // producers also append undocumented round-trip records after the end
+    // atom; PowerPoint, POI and LibreOffice stop reading at the end atom, so
+    // those records are kept exactly and never interpreted. A custom
+    // table-style atom anywhere after the end atom is placed after it.
     let custom_table_styles = match custom_styles.as_slice() {
-        [] => {
-            if end_index.checked_add(1) != Some(document.children.len()) {
-                return corrupted(
-                    "DocumentContainer has records after EndDocumentAtom without custom table styles",
-                );
-            }
-            None
-        },
-        [style_index]
-            if style_index.checked_add(1) == Some(end_index)
-                && end_index.checked_add(1) == Some(document.children.len()) =>
-        {
+        [] => None,
+        [style_index] if style_index.checked_add(1) == Some(end_index) => {
             Some(CustomTableStylesPlacement::BeforeEndDocument)
         },
-        [style_index]
-            if end_index.checked_add(1) == Some(*style_index)
-                && style_index.checked_add(1) == Some(document.children.len()) =>
-        {
+        [style_index] if *style_index > end_index => {
             Some(CustomTableStylesPlacement::AfterEndDocument)
         },
         _ => {
