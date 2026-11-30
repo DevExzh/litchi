@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::super::codec::{corrupted, read_u16};
 use super::super::model::{StyleDefinition, StyleKind};
-use crate::leniency::{Leniency, StylesheetDefect, ToleranceReport};
+use crate::leniency::{Leniency, StyleDefect, StylesheetDefect, ToleranceReport};
 use crate::package::Result;
 use crate::sprm_operations::{get_sprm_operation, get_sprm_type};
 
@@ -164,7 +164,7 @@ pub(crate) fn validate_table_style_sprms(
 }
 
 pub(in crate::parts::styles) fn validate_styles(
-    styles: &[Option<StyleDefinition>],
+    styles: &mut [Option<StyleDefinition>],
     leniency: Leniency,
     tolerance: &mut ToleranceReport,
 ) -> Result<()> {
@@ -176,8 +176,11 @@ pub(in crate::parts::styles) fn validate_styles(
     const FIXED_IDS: [u16; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 65, 105, 107];
     for (index, expected_id) in FIXED_IDS.into_iter().enumerate() {
         if let Some(style) = styles.get(index).and_then(Option::as_ref) {
+            // MS-DOC 2.9.271 assigns each fixed slot its sti, but the slot is
+            // what built-in references resolve through, so a different stored
+            // identifier is kept and only recorded.
             if style.invariant_id != expected_id {
-                return Err(corrupted("fixed-index style has the wrong invariant ID"));
+                tolerance.record(StyleDefect::FixedStyleId, style.index);
             }
             let expected_kind = match index {
                 0..=9 => StyleKind::Paragraph,
@@ -192,6 +195,8 @@ pub(in crate::parts::styles) fn validate_styles(
         }
     }
 
+    let occupied = styles.iter().map(Option::is_some).collect::<Vec<_>>();
+    let is_style = |index: u16| occupied.get(usize::from(index)).copied().unwrap_or(false);
     let mut names = HashSet::new();
     for style in styles.iter().flatten() {
         for name in std::iter::once(&style.name).chain(style.aliases.iter()) {
@@ -206,21 +211,25 @@ pub(in crate::parts::styles) fn validate_styles(
                 tolerance.record(StylesheetDefect::DuplicateStyleName, style.index);
             }
         }
-        if let Some(base) = style.base_style
-            && (base == style.index || styles.get(usize::from(base)).is_none_or(Option::is_none))
-        {
-            return Err(corrupted("style has an invalid base style"));
-        }
-        if styles
-            .get(usize::from(style.next_style))
-            .is_none_or(Option::is_none)
-        {
-            return Err(corrupted("style has an invalid next style"));
-        }
         if let Some(linked) = style.post_2000.as_ref().and_then(|post| post.linked_style)
-            && styles.get(usize::from(linked)).is_none_or(Option::is_none)
+            && !is_style(linked)
         {
             return Err(corrupted("style has an invalid linked style"));
+        }
+    }
+    // MS-DOC 2.9.260 requires istdBase and istdNext to name another non-empty
+    // style. Word and LibreOffice read past an invalid reference: the style
+    // has no parent, and a paragraph that follows it keeps its style.
+    for style in styles.iter_mut().flatten() {
+        if let Some(base) = style.base_style
+            && (base == style.index || !is_style(base))
+        {
+            tolerance.record(StyleDefect::BaseStyle, style.index);
+            style.base_style = None;
+        }
+        if !is_style(style.next_style) {
+            tolerance.record(StyleDefect::NextStyle, style.index);
+            style.next_style = style.index;
         }
     }
 

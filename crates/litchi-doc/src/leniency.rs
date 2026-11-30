@@ -88,6 +88,13 @@ pub enum StylesheetDefect {
     /// only labels the style; lookup by index, which is how every stored
     /// reference works, is unaffected.
     DuplicateStyleName,
+    /// A style name or alias is empty.
+    ///
+    /// MS-DOC 2.9.258 requires every name to be non-empty. The empty name is
+    /// kept as-is, for the same reason a duplicate is: no stored reference
+    /// resolves a style by name, so the style keeps its index, kind and
+    /// formatting. LibreOffice reads past such a style without importing it.
+    EmptyStyleName,
 }
 
 impl StylesheetDefect {
@@ -96,6 +103,7 @@ impl StylesheetDefect {
     pub const fn repair(self) -> &'static str {
         match self {
             Self::DuplicateStyleName => "kept the duplicated name; styles are resolved by index",
+            Self::EmptyStyleName => "kept the empty name; styles are resolved by index",
         }
     }
 }
@@ -412,6 +420,58 @@ impl AuxiliaryTableDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StyleDefect {
+    /// `StdfBase.istdBase` named the style itself or a slot that holds no
+    /// style. The style reads as having no parent style.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. LibreOffice derives a
+    /// style only from an existing other style and otherwise gives it the
+    /// default formatting (`WW8RStyle::PrepareStyle`, `PostStyle`).
+    BaseStyle,
+    /// `StdfBase.istdNext` named a slot that holds no style. The style reads
+    /// as its own next-paragraph style.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. The field only chooses
+    /// the style of a paragraph the user adds after this one; LibreOffice
+    /// ignores an invalid successor, which leaves a paragraph style followed
+    /// by itself (`WW8RStyle::Import`).
+    NextStyle,
+    /// A fixed-index style (`istd` 0 to 12) carried a `StdfBase.sti` other
+    /// than the one MS-DOC 2.9.271 assigns to its slot. The stored identifier
+    /// is kept.
+    ///
+    /// The slot, not the identifier, is what built-in references resolve
+    /// through; LibreOffice reads the identifier only to map the style's
+    /// name and never compares it with the slot.
+    FixedStyleId,
+    /// `StdfBase.cupx` did not match the number of formatting sets the style
+    /// kind defines. The sets the record stores are read in order, and a set
+    /// the kind defines but the record omits reads as absent.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. LibreOffice reads the
+    /// sets by the style kind and stops at the end of the record
+    /// (`WW8RStyle::ImportGrupx`).
+    PropertyCount,
+    /// A formatting set's `cbUpx` ran past the end of its `STD`, or the
+    /// `STD` ended before a set's `cbUpx`. The set is cut to the bytes the
+    /// record holds; a set with no bytes left reads as absent.
+    ///
+    /// `LPStd.cbStd` bounds the record, so no byte of the next style belongs
+    /// to the set; LibreOffice cuts `cbUpx` the same way
+    /// (`WW8RStyle::ImportUPX`).
+    TruncatedPropertySet,
+    /// The alignment byte after an odd-length formatting set was not zero.
+    ///
+    /// MS-DOC 2.9.337: the padding "MUST be written as a zero value", a
+    /// writer constraint. The byte is outside the set, and LibreOffice skips
+    /// it unread, so the stored value is ignored.
+    PropertySetPadding,
+    /// A `STD` held bytes after its last formatting set. The bytes are
+    /// ignored.
+    ///
+    /// The bytes lie inside `LPStd.cbStd`, so they cannot belong to the next
+    /// style; LibreOffice moves to the end of the record whatever the sets
+    /// consumed (`WW8RStyle::Import1Style`).
+    TrailingPropertyBytes,
     /// `StdfBase.grfstd` set a reserved bit (`0x0080` or `0xE000`).
     ///
     /// MS-DOC 2.9.112: the reserved bits "MUST be 0 and MUST be ignored".
@@ -436,6 +496,21 @@ impl StyleDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::BaseStyle => "read the style as having no parent style",
+            Self::NextStyle => "read the style as its own next-paragraph style",
+            Self::FixedStyleId => "kept the stored style identifier in its fixed slot",
+            Self::PropertyCount => {
+                "read the formatting sets the record stores; a missing one reads as absent"
+            },
+            Self::TruncatedPropertySet => {
+                "cut the formatting set to the bytes the style record holds"
+            },
+            Self::PropertySetPadding => {
+                "ignored the non-zero alignment byte after the formatting set"
+            },
+            Self::TrailingPropertyBytes => {
+                "ignored the bytes after the last formatting set in the style record"
+            },
             Self::ReservedStyleFlags => {
                 "ignored the reserved GRFSTD bits; only the defined style flags were decoded"
             },
