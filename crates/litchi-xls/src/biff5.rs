@@ -15,6 +15,15 @@
 //! the original bytes. A file protected with XOR obfuscation (`FILEPASS`)
 //! is refused with [`crate::Error::UnsupportedEncryption`].
 //!
+//! Notes keep their text and have no author
+//! ([`crate::sheet_features::Note::author`] is `None`): the older `NOTE`
+//! record has no author field. They are read through
+//! [`crate::Package::sheet_features`].
+//!
+//! The decoded workbook is charged against
+//! [`crate::SourceLimits::max_aggregate_bytes`] as it is read; a file whose
+//! content exceeds it is refused with [`crate::Error::Limit`].
+//!
 //! What the reader does not carry into the model is never dropped
 //! silently: each omission appears in the workbook's
 //! [`crate::ToleranceReport`] as a [`crate::Defect::Biff5`] entry.

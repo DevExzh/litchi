@@ -17,6 +17,15 @@
 //! workbooks, chart and macro sheets, and Excel 2.x and 3.0 files, are
 //! refused with [`crate::Error::UnsupportedBiffVersion`].
 //!
+//! Notes keep their text and have no author
+//! ([`crate::sheet_features::Note::author`] is `None`): the older `NOTE`
+//! record has no author field. They are read through
+//! [`crate::Package::sheet_features`].
+//!
+//! The decoded worksheet is charged against
+//! [`crate::SourceLimits::max_aggregate_bytes`] as it is read; a file whose
+//! content exceeds it is refused with [`crate::Error::Limit`].
+//!
 //! What the reader does not carry into the model is never dropped
 //! silently: each omission appears in the workbook's
 //! [`crate::ToleranceReport`] as a [`crate::Defect::Biff4`] entry.
