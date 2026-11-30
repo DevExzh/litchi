@@ -684,37 +684,34 @@ impl Package {
                     .class_id()
                     .map_or([0; 16], |clsid| *clsid.as_bytes()),
             )?;
+            // The package's directory metadata is authoritative for every
+            // entry, zeroes included, so no adopted source value ever stands
+            // in for it.
             let directory = storage.directory();
-            if directory.state_bits() != 0
-                || directory.creation_time() != 0
-                || directory.modified_time() != 0
-            {
-                writer.set_storage_metadata(
-                    &refs,
-                    directory.state_bits(),
-                    directory.creation_time(),
-                    directory.modified_time(),
-                )?;
-            }
+            writer.set_storage_metadata(
+                &refs,
+                directory.state_bits(),
+                directory.creation_time(),
+                directory.modified_time(),
+            )?;
         }
         for stream in &self.streams {
             let refs = path_refs(stream.path());
-            if let Some(directory) = stream.directory() {
-                if directory.state_bits() != 0
-                    || directory.creation_time() != 0
-                    || directory.modified_time() != 0
-                {
-                    writer.create_stream_shared_with_metadata(
-                        &refs,
-                        stream.bytes_shared(),
+            let (state_bits, creation_time, modified_time) =
+                stream.directory().map_or((0, 0, 0), |directory| {
+                    (
                         directory.state_bits(),
                         directory.creation_time(),
                         directory.modified_time(),
-                    )?;
-                    continue;
-                }
-            }
-            writer.create_stream_shared(&refs, stream.bytes_shared())?;
+                    )
+                });
+            writer.create_stream_shared_with_metadata(
+                &refs,
+                stream.bytes_shared(),
+                state_bits,
+                creation_time,
+                modified_time,
+            )?;
         }
         let mut output = Cursor::new(Vec::new());
         writer.write_to(&mut output)?;

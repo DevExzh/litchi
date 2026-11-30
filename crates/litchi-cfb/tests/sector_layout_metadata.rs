@@ -1,12 +1,11 @@
 //! Directory state bits and FILETIMEs under the reuse sector-layout policy.
 //!
 //! A reused layout emits the adopted source's directory image. Directory
-//! metadata supplied through the writer's metadata setters is authoritative
-//! for every entry, including the all-zero default of an entry the caller did
-//! not set, so the reused image may be emitted only when it already holds the
-//! model's values; otherwise the writer declines to the from-scratch
-//! serializer, which publishes the model exactly. A caller that supplies no
-//! metadata keeps the source's values under a reused layout.
+//! metadata set through the writer's metadata setters is authoritative for
+//! the entry (or root field) it was set for, so the reused image may be
+//! emitted only when it already holds every set value; otherwise the writer
+//! declines to the from-scratch serializer, which publishes them exactly.
+//! Entries the caller left unset keep the source's values either way.
 
 use litchi_cfb::{OleFile, OleFileLimits, OleWriter, SectorLayoutFallback};
 use std::io::Cursor;
@@ -115,13 +114,26 @@ fn changed_supplied_metadata_declines_to_the_from_scratch_writer() {
 }
 
 #[test]
-fn supplied_metadata_is_authoritative_for_entries_left_unset() {
-    // Supplying only root metadata makes the whole model authoritative, so
-    // the storage that the caller left unset publishes the zero default
-    // instead of the source's values.
+fn entries_left_unset_keep_the_source_values() {
+    // Setting only a root field that already matches the source leaves the
+    // storage the caller did not set with the source's values, and the
+    // layout is still reused.
     let source = source();
     let mut writer = edited(&source);
     writer.set_root_state_bits(0);
+    let output = serialize(&mut writer);
+
+    let report = writer.last_sector_layout().unwrap();
+    assert!(report.reused_source_layout(), "{report:?}");
+    assert_eq!(storage_metadata(&output), (STATE, CREATED, MODIFIED));
+}
+
+#[test]
+fn an_explicit_zero_for_one_entry_declines_and_keeps_the_others() {
+    let source = source();
+    let mut writer = edited(&source);
+    writer.set_stream_metadata(&["Small"], 0, 0, 0).unwrap();
+    writer.set_root_modified_time(MODIFIED);
     let output = serialize(&mut writer);
 
     let report = writer.last_sector_layout().unwrap();
@@ -129,7 +141,9 @@ fn supplied_metadata_is_authoritative_for_entries_left_unset() {
         report.fallback(),
         Some(SectorLayoutFallback::DirectoryMetadataChanged)
     );
-    assert_eq!(storage_metadata(&output), (0, 0, 0));
+    // The storage the caller did not set keeps the adopted source values in
+    // the from-scratch serialization.
+    assert_eq!(storage_metadata(&output), (STATE, CREATED, MODIFIED));
 }
 
 #[test]
