@@ -1,12 +1,12 @@
 //! Word for MS-DOS (`.doc`) documents and their Windows Write relatives.
 //!
 //! Word for MS-DOS and Windows Write share one flat file layout that is not
-//! a compound file: a 128-byte header whose first word is `0xBE31` (Windows
-//! Write 3.1 documents with OLE objects use `0xBE32`), the document text from
-//! byte 128 on, and then whole 128-byte pages of character and paragraph
-//! formatting, the footnote table, the division (section) properties and
-//! table, and the summary sheet. [`Header::recognise`] recognises the
-//! layout by its header structure, not by the first bytes alone.
+//! a compound file: a 128-byte header whose first word is `0xBE31` or
+//! `0xBE32`, the document text from byte 128 on, and then whole 128-byte
+//! pages of character and paragraph formatting, the footnote table, the
+//! division (section) properties and table, and the summary sheet.
+//! [`crate::write::Header::recognise`] recognises the layout by its header
+//! structure, not by the first bytes alone.
 //!
 //! [`crate::Package`] opens a Word for MS-DOS document directly: the reader
 //! parses the text, its character and paragraph formatting, its divisions,
@@ -41,8 +41,9 @@ pub enum Version {
     /// Microsoft Word for MS-DOS. Its header names the external style sheet
     /// (`.STY`) and printer driver the document was formatted with.
     WordForDos,
-    /// Microsoft Windows Write 3.0 or 3.1, recognised by its page count in
-    /// the header. Such documents are not read.
+    /// Microsoft Windows Write, recognised by the nonzero page count it
+    /// stores at header offset 0x60, where Word for MS-DOS stores zero.
+    /// Such documents are not read.
     WindowsWrite,
 }
 

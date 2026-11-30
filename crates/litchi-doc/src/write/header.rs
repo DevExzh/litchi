@@ -7,7 +7,7 @@ pub(super) const PAGE: usize = 128;
 
 /// The header word that starts every such file.
 const IDENT: u16 = 0xBE31;
-/// The header word of a Windows Write 3.1 document with OLE objects.
+/// The other header word the shared layout admits.
 const IDENT_OLE: u16 = 0xBE32;
 /// The `wTool` word both programs write at offset 4.
 const TOOL: u16 = 0xAB00;
@@ -88,7 +88,7 @@ impl Header {
     /// Windows Write file: the identifier `0xBE31` or `0xBE32`, a zero
     /// document type, the `wTool` word `0xAB00`, zero reserved bytes, a text
     /// end past the header, and page numbers that follow the text and the
-    /// fixed table order. Only the first [`RECOGNISED_LEN`] bytes are read.
+    /// fixed table order. Only the first 30 bytes are read.
     #[must_use]
     pub fn recognise(prefix: &[u8]) -> bool {
         frame(prefix).is_some()
