@@ -382,9 +382,18 @@ pub enum DestinationDefect {
     /// subscript, or raised and lowered runs.
     ///
     /// The read model holds one character baseline per paragraph of these
-    /// stories. The paragraph keeps the baseline of its first run; the text
-    /// of every run is read, and the source bytes are kept.
+    /// stories, and none for shape text. The paragraph keeps the baseline of
+    /// its first run (shape text keeps none); the text of every run is read,
+    /// and the source bytes are kept.
     MixedStoryBaseline,
+    /// A SmartTag destination (`{\*\xmlopen ...}`, `{\*\xmlclose}`)
+    /// occurred outside the main body story, such as in a table cell, or a
+    /// close had no open tag.
+    ///
+    /// The read model holds SmartTags for the main body only. The
+    /// destination is retained as inert opaque syntax, and the text the tag
+    /// wraps is read normally.
+    UnplacedSmartTag,
 }
 
 impl DestinationDefect {
@@ -416,6 +425,9 @@ impl DestinationDefect {
             },
             Self::MixedStoryBaseline => {
                 "kept the paragraph's first character baseline for its later differing runs"
+            },
+            Self::UnplacedSmartTag => {
+                "retained the SmartTag destination outside the main body as inert opaque syntax"
             },
         }
     }
@@ -789,6 +801,7 @@ mod tests {
             Defect::from(DestinationDefect::CoincidentListMarker),
             Defect::from(DestinationDefect::EmptyPictureCompatibility),
             Defect::from(DestinationDefect::MixedStoryBaseline),
+            Defect::from(DestinationDefect::UnplacedSmartTag),
             Defect::from(ReviewDefect::UnattributedRevision),
         ];
         for defect in defects {

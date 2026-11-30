@@ -198,11 +198,27 @@ impl Parser<'_> {
         Ok(())
     }
 
+    /// Retain a SmartTag destination outside the main body story, or a close
+    /// without an open tag, as inert opaque syntax; the parser stands on its
+    /// `\*` marker.
+    ///
+    /// Word writes SmartTags in table cells, which the read model holds for
+    /// the main body only. The text the tag wraps is read normally.
+    fn retain_unplaced_smart_tag(&mut self) -> crate::Result<()> {
+        let offset = self.token_offset(self.pos.saturating_sub(1));
+        self.preserve_unknown_destination()?;
+        self.tolerance
+            .record(crate::leniency::DestinationDefect::UnplacedSmartTag, offset);
+        Ok(())
+    }
+
     /// Parse a starred RTF 1.9.1 SmartTag opening destination in the main body.
     /// The p.153 grammar requires `\xmlnsN` before `\factoidname` and each
     /// attribute group requires `\xmlattrnsN` before its name/value pair.
     pub(super) fn parse_smart_tag_open_destination(&mut self) -> crate::Result<()> {
-        require_body_markup(self, "SmartTag")?;
+        if require_body_markup(self, "SmartTag").is_err() {
+            return self.retain_unplaced_smart_tag();
+        }
         self.pos += 2; // ignorable marker and xmlopen
         let mut namespace = None;
         let mut name = None;
@@ -498,7 +514,9 @@ impl Parser<'_> {
 
     /// Parse a starred RTF 1.9.1 SmartTag closing destination.
     pub(super) fn parse_smart_tag_close_destination(&mut self) -> crate::Result<()> {
-        require_body_markup(self, "SmartTag")?;
+        if require_body_markup(self, "SmartTag").is_err() || self.open_smart_tags.is_empty() {
+            return self.retain_unplaced_smart_tag();
+        }
         self.pos += 2; // ignorable marker and xmlclose
         while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
             if !text.chars().all(char::is_whitespace) {
