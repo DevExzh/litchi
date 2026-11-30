@@ -1497,8 +1497,11 @@ mod tests {
             let limits = SourceLimits::default();
             let owned_result = owned.parse_document(&bytes, &limits);
             let mut shared = RecordParser::new();
-            let shared_result =
-                shared.parse_shared_document_with_limits(&Arc::new(bytes.clone()), limits);
+            let shared_result = shared.parse_shared_document_with_limits(
+                &Arc::new(bytes.clone()),
+                limits,
+                &mut crate::leniency::ToleranceReport::default(),
+            );
             assert_eq!(
                 format!("{owned_result:?}"),
                 format!("{shared_result:?}"),
@@ -1539,7 +1542,11 @@ mod tests {
             };
             let owned = RecordParser::new().parse_document(&bytes, &limits).is_ok();
             let shared = RecordParser::new()
-                .parse_shared_document_with_limits(&Arc::new(bytes.clone()), limits)
+                .parse_shared_document_with_limits(
+                    &Arc::new(bytes.clone()),
+                    limits,
+                    &mut crate::leniency::ToleranceReport::default(),
+                )
                 .is_ok();
             assert_eq!(
                 owned, shared,

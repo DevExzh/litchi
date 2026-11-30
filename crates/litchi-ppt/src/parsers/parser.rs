@@ -3,6 +3,7 @@
 //! Based on Apache POI's `HSLFSlideShow` and `QuickButCruddyTextExtractor`.
 
 use crate::consts::RecordType;
+use crate::leniency::{RecordFramingDefect, ToleranceReport};
 use crate::package::{Error, Result, SourceLimits};
 use crate::records::Record;
 use crate::records::record::ParseBudget;
@@ -44,12 +45,16 @@ impl RecordParser {
             return Ok(());
         }
         let mut budget = ParseBudget::new(*limits, data.len())?;
-        self.parse_top_level(data.len(), &mut budget, |offset, budget| {
+        // This report-less convenience applies the same skips without
+        // enumerating them.
+        let mut report = ToleranceReport::default();
+        self.parse_top_level(data, &mut budget, &mut report, |offset, budget| {
             Record::parse_with_budget(data, offset, false, budget)
         })
     }
 
-    /// Parse a complete PPT document whose record payloads borrow `data`.
+    /// Parse a complete PPT document whose record payloads borrow `data`,
+    /// recording every skipped top-level record in `report`.
     ///
     /// The record tree is value-identical to [`Self::parse_document`]
     /// on the same bytes; only the payload storage differs, so no payload byte
@@ -62,12 +67,13 @@ impl RecordParser {
         &mut self,
         data: &Arc<Vec<u8>>,
         limits: SourceLimits,
+        report: &mut ToleranceReport,
     ) -> Result<()> {
         if data.is_empty() {
             return Ok(());
         }
         let mut budget = ParseBudget::new(limits, data.len())?;
-        self.parse_top_level(data.len(), &mut budget, |offset, budget| {
+        self.parse_top_level(data, &mut budget, report, |offset, budget| {
             Record::parse_shared_with_budget(data, offset, false, budget)
         })
     }
@@ -75,14 +81,21 @@ impl RecordParser {
     /// The lenient top-level record loop shared by both payload sources.
     fn parse_top_level(
         &mut self,
-        len: usize,
+        data: &[u8],
         budget: &mut ParseBudget,
+        report: &mut ToleranceReport,
         mut parse: impl FnMut(usize, &mut ParseBudget) -> Result<(Record, usize)>,
     ) -> Result<()> {
+        let len = data.len();
         let mut offset = 0;
+        // The overrunning header the current skip started at, if any.
+        let mut overrun: Option<(usize, u16, u32)> = None;
         while offset + 8 <= len {
             match parse(offset, budget) {
                 Ok((record, consumed)) => {
+                    if let Some(start) = overrun.take() {
+                        record_overrun(report, start, offset);
+                    }
                     self.records
                         .try_reserve(1)
                         .map_err(|_err| Error::AllocationFailed("PPT top-level record table"))?;
@@ -102,12 +115,18 @@ impl RecordParser {
                     return Err(error);
                 },
                 Err(_) => {
+                    if overrun.is_none() {
+                        overrun = overrunning_header(data, offset);
+                    }
                     offset += 1;
                     if offset + 8 > len {
                         break;
                     }
                 },
             }
+        }
+        if let Some(start) = overrun {
+            record_overrun(report, start, len);
         }
 
         Ok(())
@@ -289,6 +308,33 @@ impl RecordParser {
         String::from_utf8(slide_data.to_vec())
             .map_err(|e| Error::InvalidFormat(format!("Invalid UTF-8 in slide text: {e}")))
     }
+}
+
+/// The record type and declared length of the header at `offset`, when its
+/// declared payload overruns `data`.
+fn overrunning_header(data: &[u8], offset: usize) -> Option<(usize, u16, u32)> {
+    let header = data.get(offset..offset.checked_add(8)?)?;
+    let record_type = u16::from_le_bytes([header[2], header[3]]);
+    let declared = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    let available = data.len() - offset - 8;
+    (usize::try_from(declared).map_or(true, |declared| declared > available)).then_some((
+        offset,
+        record_type,
+        declared,
+    ))
+}
+
+/// Record the skip from the overrunning header `start` to `end`.
+fn record_overrun(report: &mut ToleranceReport, start: (usize, u16, u32), end: usize) {
+    let (offset, record_type, declared_length) = start;
+    report.record(
+        RecordFramingDefect::OverrunningRecord {
+            record_type,
+            declared_length,
+            skipped_bytes: u32::try_from(end - offset).unwrap_or(u32::MAX),
+        },
+        u32::try_from(offset).unwrap_or(u32::MAX),
+    );
 }
 
 impl Default for RecordParser {

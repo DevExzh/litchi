@@ -113,6 +113,10 @@
 //!   `UserEditAtom` may carry any payload of at least 28 bytes, as the
 //!   mid-chain walk already allowed; `encryptSessionPersistIdRef` is
 //!   consulted only when 32 bytes are present.
+//! - [`RecordFramingDefect::OverrunningRecord`] — a top-level record
+//!   whose declared length overruns the document stream is skipped, up to
+//!   the next offset where a record frames; the persist directory still
+//!   locates every record the presentation reads.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
 //!   [`Leniency::TolerateUserEditChainDefects`] a `UserEdit` chain that
 //!   revisits an edit offset is cut at the repeat, keeping the newer
@@ -661,6 +665,44 @@ impl PersistDefect {
     }
 }
 
+/// A defect in the framing of the document stream's top-level record
+/// sequence.
+///
+/// The persist directory, not the top-level sequence, locates every record
+/// a presentation reads ([MS-PPT] 2.1.2), so a record that does not frame
+/// there costs only the record-tree view: the reader skips forward to the
+/// next offset where a record frames and records what it skipped. Applied
+/// under every [`Leniency`] variant; the context is the stream offset of the
+/// skipped record's header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RecordFramingDefect {
+    /// A top-level record header declared a payload length
+    /// ([MS-PPT] 2.3.1 `RecordHeader.recLen`) that overruns the document
+    /// stream.
+    OverrunningRecord {
+        /// The record type the header names.
+        record_type: u16,
+        /// The payload length the header declares.
+        declared_length: u32,
+        /// The bytes skipped from the header to the next record that frames,
+        /// or to the end of the stream.
+        skipped_bytes: u32,
+    },
+}
+
+impl RecordFramingDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::OverrunningRecord { .. } => {
+                "skipped a top-level record whose declared length overruns the document stream"
+            },
+        }
+    }
+}
+
 /// One class of defect repaired while a presentation was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of
@@ -683,6 +725,9 @@ pub enum Defect {
     /// A `UserEdit`-chain defect repaired only under
     /// [`Leniency::TolerateUserEditChainDefects`].
     UserEditChain(UserEditChainDefect),
+    /// A top-level record-framing defect of the document stream, repaired at
+    /// open time.
+    RecordFraming(RecordFramingDefect),
     /// A compound-file (CFB) repair the container reader applied while the
     /// presentation's OLE file was opened; see [`litchi_cfb::Defect`] for the
     /// closed set of container repairs and their substitutions. Applied under
@@ -707,6 +752,7 @@ impl Defect {
             Self::SlideList(defect) => defect.repair(),
             Self::Persist(defect) => defect.repair(),
             Self::UserEditChain(defect) => defect.repair(),
+            Self::RecordFraming(defect) => defect.repair(),
             Self::Container(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
         }
@@ -740,6 +786,12 @@ impl From<SlideListDefect> for Defect {
 impl From<ShapeDefect> for Defect {
     fn from(defect: ShapeDefect) -> Self {
         Self::Shape(defect)
+    }
+}
+
+impl From<RecordFramingDefect> for Defect {
+    fn from(defect: RecordFramingDefect) -> Self {
+        Self::RecordFraming(defect)
     }
 }
 

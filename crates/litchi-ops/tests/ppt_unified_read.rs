@@ -559,3 +559,43 @@ fn powerpoint_4_presentations_are_unsupported_versions() {
     ]);
     assert_unsupported_version(bytes, "PowerPoint 4.0");
 }
+
+/// A deck whose document stream ends with a record header declaring more
+/// payload than the stream holds.
+fn deck_with_overrunning_record() -> Vec<u8> {
+    let bytes = presentation_bytes();
+    let mut ole =
+        litchi_cfb::OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
+            .unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["PowerPoint Document"] {
+            data.extend_from_slice(&[0x0F, 0x00, 0xE8, 0x03, 0, 0, 0, 0x70]);
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn a_skipped_overrunning_record_surfaces_in_the_tolerance_report() {
+    let file = litchi_ops::open_bytes(deck_with_overrunning_record()).unwrap();
+    let litchi_ops::ToleranceReport::Ppt(report) = file.tolerance_report().unwrap() else {
+        panic!("a PPT report");
+    };
+    assert!(
+        report.defects().iter().any(|entry| matches!(
+            entry.defect,
+            litchi_ppt::Defect::RecordFraming(litchi_ppt::RecordFramingDefect::OverrunningRecord {
+                record_type: 0x03E8,
+                declared_length: 0x7000_0000,
+                skipped_bytes: 8,
+            })
+        )),
+        "{report:?}"
+    );
+}
