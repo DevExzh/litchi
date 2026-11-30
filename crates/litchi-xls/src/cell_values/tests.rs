@@ -3149,7 +3149,11 @@ fn snapshot_open_first_error_matrix_is_frozen() {
                 "Unexpected record type: expected 0x0809, found 0x003C"
                     .to_string()
             ),
-            ("stray-string-after-formula".to_string(), "ok:1".to_string()),
+            (
+                "stray-string-after-formula".to_string(),
+                "Invalid record 0x0207: String record has no pending string-valued Formula"
+                    .to_string()
+            ),
             (
                 "labelsst-past-sst".to_string(),
                 "Invalid record 0x00FD: LabelSst index 32767 is outside the SST".to_string()
@@ -3447,27 +3451,70 @@ const _: () = {
     assert_send_sync::<Reader<Cursor<Vec<u8>>>>();
 };
 
-/// A String right after a numeric Formula opens as the formula's cached
-/// string, and an edit of that formula cell never writes a workbook the
-/// reader refuses.
-#[test]
-fn editing_a_formula_with_a_stray_string_writes_a_readable_workbook() {
-    let base = package();
-    let mut records = matrix_records(&base);
+/// The worksheet records of `package()` with its Formula turned into the
+/// recalculation placeholder producers write (cached 0.0, option flags
+/// 0x0002) and followed by a String "a".
+fn placeholder_formula_with_string() -> Vec<(u16, Vec<u8>)> {
+    let mut records = matrix_records(&package());
     let formula = matrix_worksheet_index(&records, FORMULA);
+    records[formula].1[6..14].copy_from_slice(&[0; 8]);
+    records[formula].1[14..16].copy_from_slice(&0x0002u16.to_le_bytes());
     records.insert(formula + 1, (STRING, vec![1, 0, 0, b'a']));
+    records
+}
+
+/// The editing snapshot reads a recalculation placeholder's String as its
+/// cached result, as the worksheet reader does; a String after any other
+/// numeric Formula stays refused.
+#[test]
+fn a_placeholder_formula_reads_its_string_in_the_editing_snapshot() {
+    let records = placeholder_formula_with_string();
     let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default())
-        .expect("the stray String is ignored");
+        .expect("the placeholder's String is its result");
+    let worksheet = source.worksheet("Sheet1".into()).unwrap().unwrap();
+    let cell = worksheet
+        .cell(Reference::new(8, 0).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cell.value(),
+        &Value::FormulaCache(FormulaCache::String("a".to_owned()))
+    );
+
+    // Replacing the formula cell is refused by this editor...
     let mut edit = source.edit();
-    let outcome = edit
+    let refusal = edit
         .set_value(
             "Sheet1".into(),
             Reference::new(8, 0).unwrap(),
             Value::Text("replaced".to_owned()),
         )
-        .and_then(|_| edit.commit());
-    if let Ok(commit) = outcome {
-        let bytes = commit.package().bytes().to_vec();
-        Reader::new(Cursor::new(bytes)).expect("the edited workbook reopens");
-    }
+        .expect_err("formula cells are not replaced in place");
+    assert!(
+        refusal
+            .to_string()
+            .contains("Formula storage accepts only cached formula results"),
+        "{refusal}"
+    );
+    // ...while editing another cell keeps the String and reopens with it.
+    let mut edit = source.edit();
+    edit.set_number(0usize.into(), Reference::new(3, 2).unwrap(), 9.25)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let reopened = Reader::new(Cursor::new(commit.package().bytes().to_vec())).unwrap();
+    assert_eq!(
+        reopened
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(8, 0)
+            .unwrap()
+            .value(),
+        &CellValue::String("a".to_owned())
+    );
+
+    let mut records = matrix_records(&package());
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    records[formula].1[6..14].copy_from_slice(&7.0f64.to_le_bytes());
+    records.insert(formula + 1, (STRING, vec![1, 0, 0, b'a']));
+    assert!(Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default()).is_err());
 }

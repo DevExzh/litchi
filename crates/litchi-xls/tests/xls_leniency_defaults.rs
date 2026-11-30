@@ -1389,23 +1389,34 @@ fn a_window_gridline_color_disagreement_is_repaired() {
     assert_fixture_cell(&workbook);
 }
 
-/// A String right after a Formula whose cached result is a number supplies
-/// the formula's cached string, as producers that leave the formula to be
-/// recalculated write it.
-#[test]
-fn a_string_after_a_numeric_formula_is_its_cached_result() {
+/// The writer's one-formula workbook with its Formula cached as `cache` and
+/// flagged `flags`, followed by a String "ok".
+fn formula_with_string(cache: f64, flags: u16) -> (Vec<u8>, u32) {
     const STRING: u16 = 0x0207;
     let mut stream = Stream::from_writer(|writer| {
         let sheet = writer.add_worksheet("Sheet1").unwrap();
         writer.write_formula(sheet, 2, 1, "1+1").unwrap();
     });
+    let payload = stream.payload_mut(FORMULA, 0);
+    payload[6..14].copy_from_slice(&cache.to_le_bytes());
+    payload[14..16].copy_from_slice(&flags.to_le_bytes());
     let formula = stream.position(FORMULA, 0);
     stream
         .records
         .insert(formula + 1, Record::new(STRING, vec![2, 0, 0, b'o', b'k']));
     let offset = stream.offset_of_kind(FORMULA, 0);
+    (stream.package(), offset)
+}
+
+/// A String right after a recalculation placeholder (cached 0.0 with
+/// recalculation requested) supplies the formula's cached string, on the
+/// eager reader and on the source-backed owner's cell lookup and text scan
+/// alike.
+#[test]
+fn a_string_after_a_recalculation_placeholder_is_its_cached_result() {
+    let (package, offset) = formula_with_string(0.0, 0x0002);
     let workbook = assert_eager_repairs(
-        &stream.package(),
+        &package,
         &[(
             worksheet_defect(litchi_xls::WorksheetDefect::FormulaStringMismatch),
             offset,
@@ -1413,10 +1424,31 @@ fn a_string_after_a_numeric_formula_is_its_cached_result() {
         )],
     );
     let worksheet = workbook.xls_worksheet(0).unwrap();
-    let cell = worksheet.get_cell(2, 1).unwrap();
-    assert!(
-        matches!(cell.value(), CellValue::String(text) if text == "ok"),
-        "{:?}",
-        cell.value()
+    assert_eq!(
+        worksheet.get_cell(2, 1).unwrap().value(),
+        &CellValue::String("ok".to_owned())
     );
+
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+    assert_eq!(
+        owner.cell_by_index(0, 2, 1).unwrap().unwrap().value(),
+        &CellValue::String("ok".to_owned())
+    );
+    assert!(owner.text().unwrap().contains("ok"));
+}
+
+/// A String after a Formula that caches a real number stays refused on both
+/// paths: [MS-XLS] 2.5.133 pairs a String only with the string marker.
+#[test]
+fn a_string_after_a_numeric_formula_result_stays_refused() {
+    for (cache, flags) in [(7.0, 0x0002), (0.0, 0x0000)] {
+        let (package, _) = formula_with_string(cache, flags);
+        let Err(eager) = Reader::new(Cursor::new(package.clone())) else {
+            panic!("the eager open refuses the stray String");
+        };
+        assert!(eager.to_string().contains("String record"), "{eager}");
+        let owner =
+            SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+        assert!(owner.text().is_err());
+    }
 }

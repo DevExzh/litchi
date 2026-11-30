@@ -826,14 +826,16 @@ pub enum WorksheetDefect {
     /// observed value is the first stored terminator unit.
     HyperlinkStringTerminator,
     /// A `String` record (MS-XLS 2.4.268) directly followed a `Formula`
-    /// whose cached result was not a string.
+    /// that cached the number 0.0 and requested recalculation.
     ///
-    /// The `String`'s text is read as the formula's cached result: the
-    /// `FORMULA` production pairs the two, and producers that leave the
-    /// formula to be recalculated store a placeholder number beside the text
-    /// LibreOffice displays after recalculating. The ordinal is the
-    /// `Formula` record's byte offset in the Workbook stream; the observed
-    /// value is its zero-based row.
+    /// [MS-XLS] 2.5.133 has a `String` follow only the string marker. The
+    /// producers this repair covers write 0.0 as a placeholder, set the
+    /// recalculation flags, and store the text result in the `String`;
+    /// Excel recalculates on load and LibreOffice then shows that text. The
+    /// `String`'s text is read as the cached result, on every read path. A
+    /// `String` after any other numeric `Formula` stays refused. The ordinal
+    /// is the `Formula` record's byte offset in the Workbook stream; the
+    /// observed value is its zero-based row.
     FormulaStringMismatch,
 }
 
@@ -908,7 +910,7 @@ impl WorksheetDefect {
             WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
             WorksheetDefect::HyperlinkStringTerminator => "HLink string terminator is not NUL",
             WorksheetDefect::FormulaStringMismatch => {
-                "String record follows a Formula whose result is not a string"
+                "String record follows a Formula recalculation placeholder"
             },
         }
     }

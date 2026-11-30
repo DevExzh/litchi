@@ -2876,6 +2876,24 @@ pub enum FormulaValue {
     Empty,
 }
 
+/// Whether a `Formula` payload stores the recalculation placeholder some
+/// producers write in front of a `String` record that holds the result.
+///
+/// [MS-XLS] 2.5.133 has a `String` follow a `Formula` only when the cached
+/// value is the string marker (`byte1` 0x00, `fExprO` 0xFFFF). The producers
+/// observed in real workbooks instead cache the number 0.0 (eight zero
+/// bytes), request recalculation in the option flags (bit 0x0001
+/// `fAlwaysCalc`, or bit 0x0002 that those producers set), and write the
+/// formula's text result in the `String` that follows. Excel recalculates
+/// such a formula on load and LibreOffice then shows that text, so a reader
+/// takes the `String` as the cached result only in exactly this form; Apache
+/// POI notes that Excel ignores an extra `String` after any other `Formula`.
+pub(crate) fn formula_has_recalculation_placeholder(payload: &[u8]) -> bool {
+    payload.len() >= 16
+        && payload[6..14] == [0; 8]
+        && u16::from_le_bytes([payload[14], payload[15]]) & 0x0003 != 0
+}
+
 impl CellRecord {
     #[must_use]
     pub fn row(&self) -> u16 {

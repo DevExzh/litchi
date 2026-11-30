@@ -823,13 +823,14 @@ impl<R: Read + Seek> Reader<R> {
                         }
                         immediately_preceding_formula = Some(link);
                     }
-                    // A String right after a Formula whose cached result is
-                    // not a string carries the result: producers that leave
-                    // the formula to be recalculated store a placeholder and
-                    // the text. It is read as the cached string, the value
-                    // LibreOffice displays after recalculating.
+                    // A recalculation placeholder followed by a String takes
+                    // the String as its cached result; see
+                    // `formula_has_recalculation_placeholder`.
                     if let CellRecord::Formula { value, .. } = &mut cell_record
                         && !matches!(value, FormulaValue::StringPending)
+                        && crate::records::formula_has_recalculation_placeholder(
+                            record.payload(),
+                        )
                         && records_iter
                             .clone()
                             .next()
