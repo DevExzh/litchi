@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use super::fib::Fib;
 use super::fkp::{self, Kind, Run};
-use super::sprm::{self, CharacterHints, Targets};
+use super::sprm::{self, CharacterHints, PictureLocation, Targets};
 use super::styles::Stylesheet;
 use super::text::{self, Charset, Decoder, PieceTable};
 use super::{Defect, Omission, strings};
@@ -100,6 +100,14 @@ impl Report {
         if !std::mem::replace(&mut self.seen[set][usize::from(opcode)], true) {
             self.record(defect, u32::from(opcode));
         }
+    }
+
+    /// Record one omitted instance of a feature at `location`.
+    pub(super) fn omit_instance(&mut self, omission: Omission, location: u32) {
+        if !self.omissions.contains(&omission) {
+            self.omissions.push(omission);
+        }
+        self.record(Defect::Omitted(omission), location);
     }
 
     /// Record an omitted feature the first time it is met.
@@ -192,7 +200,7 @@ struct Lowering<'s> {
     decoder: Decoder,
     /// The lowered `Data` stream, created on first use.
     data: Option<Vec<u8>>,
-    pictures: HashMap<u32, Option<u32>>,
+    pictures: HashMap<u32, PictureLocation>,
     /// The Word 97 pointer pairs of the lowered table stream.
     pointers: [(u32, u32); WORD97_PAIRS],
     table: Vec<u8>,
@@ -203,7 +211,7 @@ struct Mapping<'a> {
     source: &'a [u8],
     styles: &'a Stylesheet,
     data: &'a mut Option<Vec<u8>>,
-    pictures: &'a mut HashMap<u32, Option<u32>>,
+    pictures: &'a mut HashMap<u32, PictureLocation>,
 }
 
 impl Targets for Mapping<'_> {
@@ -211,41 +219,60 @@ impl Targets for Mapping<'_> {
         self.styles.slot(istd)
     }
 
-    fn picture(&mut self, fc_pic: u32) -> Option<u32> {
+    fn picture(&mut self, fc_pic: u32) -> PictureLocation {
         if let Some(&known) = self.pictures.get(&fc_pic) {
             return known;
         }
-        let lowered = lower_picture(self.source, fc_pic).map(|picture| {
-            let data = self.data.get_or_insert_with(|| vec![0; self.source.len()]);
-            let at = offset_u32(data.len());
-            data.extend_from_slice(&picture);
-            at
-        });
-        self.pictures.insert(fc_pic, lowered);
-        lowered
+        let location = match lower_picture(self.source, fc_pic) {
+            Ok(picture) => {
+                let data = self.data.get_or_insert_with(|| vec![0; self.source.len()]);
+                let at = offset_u32(data.len());
+                data.extend_from_slice(&picture);
+                PictureLocation::Lowered(at)
+            },
+            Err(true) => PictureLocation::Unsupported,
+            Err(false) => PictureLocation::Absent(
+                if (fc_pic as usize) < self.source.len() {
+                    fc_pic
+                } else {
+                    u32::MAX
+                },
+            ),
+        };
+        self.pictures.insert(fc_pic, location);
+        location
     }
 }
 
 /// A Word 6 picture (`PIC`, a 0x3A-byte header followed by the picture)
 /// rewritten as a Word 97 [MS-DOC] 2.9.192 `PICF` in the Windows
 /// METAFILEPICT form: the 68-byte header and the same metafile. Only
-/// metafiles (mapping modes 1 through 8 with a WMF header) are carried.
-fn lower_picture(source: &[u8], fc_pic: u32) -> Option<Vec<u8>> {
-    let base = usize::try_from(fc_pic).ok()?;
-    let header = source.get(base..base.checked_add(0x3A)?)?;
+/// metafiles (mapping modes 1 through 8 with a WMF header) are carried;
+/// `Err(true)` marks a picture in another form and `Err(false)` a location
+/// with no readable picture header.
+fn lower_picture(source: &[u8], fc_pic: u32) -> std::result::Result<Vec<u8>, bool> {
+    let base = usize::try_from(fc_pic).map_err(|_| false)?;
+    let header = base
+        .checked_add(0x3A)
+        .and_then(|end| source.get(base..end))
+        .ok_or(false)?;
     let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
-    let lcb = usize::try_from(u32::from_le_bytes([header[0], header[1], header[2], header[3]])).ok()?;
+    let lcb = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
     let cb_header = usize::from(word(4));
     let mm = word(6);
-    let payload = source.get(base.checked_add(cb_header)?..base.checked_add(lcb)?)?;
+    let payload = (cb_header >= 0x3A && lcb >= cb_header)
+        .then(|| source.get(base + cb_header..base.checked_add(lcb)?))
+        .flatten()
+        .ok_or(false)?;
     let is_wmf = payload.len() >= 18
         && matches!(u16::from_le_bytes([payload[0], payload[1]]), 1 | 2)
         && u16::from_le_bytes([payload[2], payload[3]]) == 9;
     if !(1..=8).contains(&mm) || !is_wmf {
-        return None;
+        return Err(true);
     }
+    let total = u32::try_from(68 + payload.len()).map_err(|_| true)?;
     let mut picf = vec![0u8; 68];
-    picf[0..4].copy_from_slice(&u32::try_from(68 + payload.len()).ok()?.to_le_bytes());
+    picf[0..4].copy_from_slice(&total.to_le_bytes());
     picf[4..6].copy_from_slice(&0x44u16.to_le_bytes());
     // mfpf: mm, xExt, yExt (hMF is not carried).
     picf[6..12].copy_from_slice(&header[6..12]);
@@ -256,7 +283,7 @@ fn lower_picture(source: &[u8], fc_pic: u32) -> Option<Vec<u8>> {
         picf[46 + side * 4..50 + side * 4].copy_from_slice(&brc);
     }
     picf.extend_from_slice(payload);
-    Some(picf)
+    Ok(picf)
 }
 
 impl<'s> Lowering<'s> {
@@ -763,6 +790,10 @@ impl<'s> Lowering<'s> {
             .word6_table(pointer::DOP)
             .and_then(|dop| dop.get(1).copied())
             .unwrap_or(0);
+        // The table lists the start of each story it holds, then the end of
+        // the last story and the subdocument's final paragraph mark; with
+        // the positions clipped to that mark, the trailing entries are empty
+        // stories, which stand for nothing when no flag claims them.
         let mut stories = cps.windows(2).map(|pair| (pair[0], pair[1]));
         let mut lowered = Vec::with_capacity(6 * (section_flags.len() + 1) + 2);
         let mut cursor = 0u32;
@@ -785,7 +816,7 @@ impl<'s> Lowering<'s> {
                 }
             }
         }
-        if missing || stories.next().is_some() {
+        if missing || stories.any(|(start, end)| end > start) {
             self.report.record(Defect::HeaderStory, location);
         }
         lowered.push(total - 1);
@@ -865,7 +896,9 @@ impl<'s> Lowering<'s> {
         let Some(table) = self.word6_table(pointer::STTBF_RMARK) else {
             return;
         };
-        let Some(strings) = strings::sttbf(table, 0) else {
+        // Word 6 follows each author with a two-byte index that Word 97's
+        // SttbfRMark does not carry.
+        let Some(strings) = strings::sttbf(table, 2) else {
             self.report.record(Defect::Table, location);
             return;
         };

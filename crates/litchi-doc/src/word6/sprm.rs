@@ -365,9 +365,22 @@ impl CharacterHints {
 pub(super) trait Targets {
     /// The Word 97 index of the style at Word 6 index `istd`.
     fn style(&self, istd: u16) -> u16;
-    /// The lowered location of the picture at Word 6 `fcPic`, or `None`
-    /// when the picture is not carried.
-    fn picture(&mut self, fc_pic: u32) -> Option<u32>;
+    /// What the picture location Word 6 `fcPic` lowers to.
+    fn picture(&mut self, fc_pic: u32) -> PictureLocation;
+}
+
+/// What a Word 6 picture location lowers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PictureLocation {
+    /// The picture's location in the lowered `Data` stream.
+    Lowered(u32),
+    /// A picture in a form the document model does not read.
+    Unsupported,
+    /// No picture: a location left in the properties of a character that
+    /// is not a picture. The value kept names nothing in the lowered
+    /// `Data` stream: the stored location when it lies in the stream's
+    /// zero-filled prefix, otherwise `u32::MAX`.
+    Absent(u32),
 }
 
 /// Lower the SPRMs of one property group into a Word 97 `grpprl`.
@@ -425,10 +438,16 @@ pub(super) fn lower(
                     // An embedded object's picture location names its
                     // `ObjectPool` storage; it is kept as stored.
                     put(&mut out, 0x6A03, &fc_pic.to_le_bytes());
-                } else if let Some(lowered) = targets.picture(fc_pic) {
-                    put(&mut out, 0x6A03, &lowered.to_le_bytes());
                 } else {
-                    report.record(Defect::Omitted(Omission::Picture), fc_pic);
+                    match targets.picture(fc_pic) {
+                        PictureLocation::Lowered(lowered) => {
+                            put(&mut out, 0x6A03, &lowered.to_le_bytes());
+                        },
+                        PictureLocation::Unsupported => {
+                            report.omit_instance(Omission::Picture, fc_pic);
+                        },
+                        PictureLocation::Absent(kept) => put(&mut out, 0x6A03, &kept.to_le_bytes()),
+                    }
                 }
             },
             Lowering::Symbol => {
