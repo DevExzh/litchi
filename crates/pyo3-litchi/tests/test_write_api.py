@@ -24,6 +24,7 @@ are in test_threads.py.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import pickle
@@ -56,11 +57,11 @@ E = ErrorCode
 SIGNED_DOCX = "poi/test-data/xmldsign/hello-world-signed.docx"
 SIGNED_XLSX = "poi/test-data/xmldsign/hello-world-signed.xlsx"
 LOCKED = ("ole/doc/PasswordProtected.doc", "ole/xls/password.xls")
-#: The only PPT fixture whose shapes the native PPT editor accepts.
-#: A PPT whose third shape holds plain text. (`datetime.ppt` holds only
-#: date fields, whose text a set refuses.)
+#: A PPT whose third shape holds plain text.
 EDITABLE_PPT = "ole/ppt/text_shapes.ppt"
 SLIDESHOW_PPT = "ole/ppt/SampleShow.ppt"
+#: A PPT whose shapes hold only date fields, which a text set would remove.
+FIELD_PPT = "poi/test-data/slideshow/datetime.ppt"
 NOTES_PPT = "poi/test-data/slideshow/basic_test_ppt_file.ppt"
 #: An RTF body of one contiguous root-level span, which the RTF structural
 #: edits (remove, move, swap) require.
@@ -596,8 +597,22 @@ class LegacyVerbTests(WriteAssertions):
         retitled = show.set("/slide[1]/shape[1]", {"text": "A longer replacement title"})
         self.assertEqual(retitled.get("/slide[1]/shape[1]", 0).get("text"), "A longer replacement title")
         self.assertEqual(self.assertReopens(retitled).get("/slide[1]", 0).get("preview"), "A longer replacement title")
-        # A body with several formatting runs keeps the same-length contract.
-        error = raised(lambda: show.set("/slide[1]/shape[2]/paragraph[3]", {"text": "x"}))
+        # A body with several formatting runs takes a text of another
+        # length as its minimal edit: the replaced span takes the run it
+        # starts in, and every other run, paragraph and shape is unchanged.
+        subtitle = "/slide[1]/shape[2]"
+        runs = (subtitle + "/paragraph[1]/run[1]", subtitle + "/paragraph[3]/run[1]")
+        before = [show.get(run, 0)["format"] for run in runs]
+        shortened = show.set(subtitle + "/paragraph[3]", {"text": "x"})
+        self.assertEqual(texts(shortened, subtitle), ["Subtitle of the first slide", "", "x"])
+        self.assertEqual(texts(shortened, "/slide[1]")[0], texts(show, "/slide[1]")[0])
+        for read in (shortened, self.assertReopens(shortened)):
+            self.assertEqual([read.get(run, 0).get("text") for run in runs], ["Subtitle of the first slide", "x"])
+            self.assertEqual([read.get(run, 0)["format"] for run in runs], before)
+            missing = raised(functools.partial(read.get, subtitle + "/paragraph[3]/run[2]", 0))
+            self.assertError(missing, L.PathError, E.PathNotFound)
+        # A text set that would remove a date field is refused.
+        error = raised(lambda: L.open(fixture(FIELD_PPT)).set("/slide[1]/shape[1]", {"text": "x"}))
         self.assertError(error, L.UnsupportedError, E.UnsupportedCapability)
         # Blank slides, paragraphs and speaker notes.
         added, path = show.add("/", K.Slide, index=0)
