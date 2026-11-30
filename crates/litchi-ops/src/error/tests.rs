@@ -15,7 +15,7 @@ use super::PASSWORD_SUGGESTION;
 use super::classify_xlsx_join_source;
 use super::{Code, Error, LIMIT_SUGGESTION, SIGNED_SUGGESTION, Source};
 #[cfg(feature = "rtf")]
-use super::{RTF_HSV_LIMIT_SUGGESTION, RTF_INFO_TEXT_SUGGESTION};
+use super::{RTF_FIXED_LIMIT_SUGGESTION, RTF_HSV_LIMIT_SUGGESTION, RTF_INFO_TEXT_SUGGESTION};
 
 #[test]
 fn atomic_destination_conflicts_keep_their_typed_source_and_file_exists_code() {
@@ -1000,10 +1000,10 @@ fn row_resource_limits_are_limit_exceeded() {
     );
     #[cfg(feature = "rtf")]
     check(
-        litchi_rtf::Error::LimitExceeded {
-            resource: "groups",
+        litchi_rtf::Error::Limit {
+            kind: litchi_rtf::SourceLimitKind::Events,
             observed: 11,
-            limit: 10,
+            maximum: 10,
         }
         .into(),
     );
@@ -3125,7 +3125,37 @@ fn fixed_rtf_bounds_do_not_suggest_raising_open_options() {
     assert_eq!(info.code(), Code::LimitExceeded);
     assert_eq!(info.suggestion(), Some(RTF_INFO_TEXT_SUGGESTION));
 
-    // A configurable source limit keeps the open-options suggestion.
+    // Other fixed reader bounds, such as the pn-record count and the
+    // paragraph tab stops, name the bound instead.
+    for (resource, limit) in [
+        (
+            "RTF pn destinations",
+            litchi_rtf::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS,
+        ),
+        (
+            "RTF paragraph tab stops",
+            litchi_rtf::MAX_PARAGRAPH_TAB_STOPS,
+        ),
+    ] {
+        let fixed: Error = litchi_rtf::Error::LimitExceeded {
+            resource,
+            observed: limit + 1,
+            limit,
+        }
+        .into();
+        assert_eq!(fixed.code(), Code::LimitExceeded);
+        assert_eq!(fixed.suggestion(), Some(RTF_FIXED_LIMIT_SUGGESTION));
+    }
+
+    // The compressed-RTF output bound and the configurable source limits
+    // keep the open-options suggestion.
+    let compressed: Error = litchi_rtf::Error::LimitExceeded {
+        resource: litchi_rtf::transport::COMPRESSED_OUTPUT_RESOURCE,
+        observed: 11,
+        limit: 10,
+    }
+    .into();
+    assert_eq!(compressed.suggestion(), Some(LIMIT_SUGGESTION));
     let configurable: Error = litchi_rtf::Error::Limit {
         kind: litchi_rtf::SourceLimitKind::BinaryBytes,
         observed: 11,
