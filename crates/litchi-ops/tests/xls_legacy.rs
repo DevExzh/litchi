@@ -188,3 +188,36 @@ fn legacy_workbooks_convert_to_xlsx() {
         assert!(xlsx.text().unwrap().contains(phrase), "{name}");
     }
 }
+
+/// Each read-only format's capability refusal names its own conversion: XLSX
+/// for a legacy `.xls`, DOCX for a Word 6.0/95 `.doc`.
+#[cfg(feature = "doc")]
+#[test]
+fn read_only_capability_follow_ups_name_each_formats_conversion() {
+    let doc =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data/govdocs1/doc/894533.doc");
+    for (path, follow_up, reason) in [
+        (fixture("107188.xls"), "FileFormat::Xlsx", "Excel 4.0"),
+        (fixture("600796.xls"), "FileFormat::Xlsx", "Excel 5.0/95"),
+        (doc, "FileFormat::Docx", "Word 6.0"),
+    ] {
+        let file = open(&path).unwrap();
+        for verb in [Verb::Set, Verb::Add, Verb::Remove] {
+            let Support::Unsupported {
+                code,
+                follow_up: found,
+                reason: why,
+            } = file.capabilities().verb(verb)
+            else {
+                panic!("{}: {verb:?} is refused", path.display());
+            };
+            assert_eq!(code, Code::UnsupportedCapability, "{}", path.display());
+            assert!(found.contains(follow_up), "{}: {found}", path.display());
+            assert!(
+                why.contains(reason) && why.contains("read-only"),
+                "{}: {why}",
+                path.display()
+            );
+        }
+    }
+}
