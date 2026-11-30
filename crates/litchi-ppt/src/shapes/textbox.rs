@@ -167,7 +167,7 @@ impl<'a> TextBox<'a> {
             .cloned();
 
         let mut container = ShapeContainer::new(properties, Vec::new());
-        Self::extract_odraw_text_properties(shape, &mut container)?;
+        Self::extract_odraw_text_properties(shape, &mut container, report)?;
 
         Ok(TextBox {
             container,
@@ -301,6 +301,7 @@ impl<'a> TextBox<'a> {
     fn extract_odraw_text_properties(
         shape: &OdrawShape<'_>,
         container: &mut ShapeContainer<'_>,
+        report: &mut crate::leniency::ToleranceReport,
     ) -> super::super::package::Result<()> {
         use litchi_odraw::{
             RecordKind,
@@ -333,24 +334,23 @@ impl<'a> TextBox<'a> {
         };
 
         container.text_id = property(Id::TextId);
-        let margin_value = |id, name| -> super::super::package::Result<Option<i32>> {
+        let mut margin_value = |id: Id| -> Option<i32> {
             const MAX_TEXT_MARGIN: i32 = 0x0132_F540;
-            property(id)
-                .map(|value| {
-                    if (0..=MAX_TEXT_MARGIN).contains(&value) {
-                        Ok(value)
-                    } else {
-                        Err(super::super::package::Error::Corrupted(format!(
-                            "OfficeArt {name} margin exceeds the MS-ODRAW limit"
-                        )))
-                    }
-                })
-                .transpose()
+            let value = property(id)?;
+            if (0..=MAX_TEXT_MARGIN).contains(&value) {
+                Some(value)
+            } else {
+                report.record(
+                    crate::leniency::ShapeDefect::OutOfRangeTextMargin,
+                    u32::from(id.raw()),
+                );
+                None
+            }
         };
-        container.text_left = margin_value(Id::TextLeft, "left")?;
-        container.text_top = margin_value(Id::TextTop, "top")?;
-        container.text_right = margin_value(Id::TextRight, "right")?;
-        container.text_bottom = margin_value(Id::TextBottom, "bottom")?;
+        container.text_left = margin_value(Id::TextLeft);
+        container.text_top = margin_value(Id::TextTop);
+        container.text_right = margin_value(Id::TextRight);
+        container.text_bottom = margin_value(Id::TextBottom);
         container.id_of_next_shape = property(Id::IdOfNextShape).map(i32::cast_unsigned);
 
         let enum_value = |id, name| -> super::super::package::Result<Option<u16>> {
@@ -1095,10 +1095,37 @@ mod tests {
     }
 
     #[test]
-    fn rejects_out_of_range_text_margins() {
-        let data = formatted_textbox_record(0, 0x0132_F541);
-        let error = parse_formatted_textbox(&data).unwrap_err();
-        assert!(error.to_string().contains("left margin"));
+    fn records_out_of_range_text_margins_and_treats_them_as_absent() {
+        for margin in [0x0132_F541, (-34_i32).cast_unsigned()] {
+            let data = formatted_textbox_record(0, margin);
+            let shapes = litchi_odraw::shape::parse(&data, Default::default()).unwrap();
+            let mut report = crate::leniency::ToleranceReport::default();
+            let textbox = TextBox::from_odraw(
+                ShapeProperties {
+                    id: shapes[0].id(),
+                    shape_type: ShapeType::TextBox,
+                    ..Default::default()
+                },
+                &shapes[0],
+                &[],
+                crate::SourceLimits::default(),
+                &mut report,
+            )
+            .unwrap();
+            assert_eq!(textbox.container.text_left, None);
+            assert_eq!(textbox.container.text_top, Some(45_720));
+            assert_eq!(
+                report
+                    .defects()
+                    .iter()
+                    .map(|defect| (defect.defect, defect.context))
+                    .collect::<Vec<_>>(),
+                [(
+                    crate::Defect::Shape(crate::leniency::ShapeDefect::OutOfRangeTextMargin),
+                    0x0081
+                )]
+            );
+        }
     }
 
     #[test]

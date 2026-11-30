@@ -80,22 +80,42 @@ impl<'data> Props<'data> {
             let raw_opid = u16::from_le_bytes([header[0], header[1]]);
             let raw_id = raw_opid & PROPERTY_ID_MASK;
             let id = Id::from(raw_id);
-            if if linear {
-                descriptors.iter().any(|descriptor| descriptor.id == id)
-            } else {
-                by_id.insert(id, index).is_some()
-            } {
-                return Err(Error::MalformedProperties {
-                    reason: "duplicate property identifier",
-                });
-            }
-            descriptors.push(Descriptor {
+            let descriptor = Descriptor {
                 id,
                 raw_id,
                 blip: raw_opid & IS_BLIP != 0,
                 complex: raw_opid & IS_COMPLEX != 0,
                 raw_value: i32::from_le_bytes([header[2], header[3], header[4], header[5]]),
-            });
+            };
+            let earlier = if linear {
+                descriptors.iter().position(|earlier| earlier.id == id)
+            } else {
+                by_id.get(&id).copied()
+            };
+            if let Some(earlier) = earlier {
+                // Producers repeat a simple property with the same value
+                // (seen for `fillRectRight` and `fillRectBottom`); every
+                // reader gets that one value whichever entry it keeps, so
+                // the repeat is skipped. Repeats with another value, or of a
+                // complex property, remain ambiguous.
+                let repeat = descriptors.get(earlier).is_some_and(|earlier| {
+                    !earlier.complex
+                        && !descriptor.complex
+                        && earlier.raw_id == descriptor.raw_id
+                        && earlier.blip == descriptor.blip
+                        && earlier.raw_value == descriptor.raw_value
+                });
+                if !repeat {
+                    return Err(Error::MalformedProperties {
+                        reason: "duplicate property identifier",
+                    });
+                }
+                continue;
+            }
+            if !linear {
+                by_id.insert(id, descriptors.len());
+            }
+            descriptors.push(descriptor);
         }
 
         let mut properties = Vec::with_capacity(count);

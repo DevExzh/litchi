@@ -405,6 +405,14 @@ pub enum ShapeDefect {
     /// recorded too. The context is the atom's index field reinterpreted as
     /// unsigned, or `u32::MAX` for a malformed atom.
     UnresolvedOutlineTextRef,
+    /// A shape's text margin (`dxTextLeft`, `dyTextTop`, `dxTextRight` or
+    /// `dyTextBottom`) was outside the range MS-ODRAW 2.3.21.2 to 2.3.21.5
+    /// allow, 0 to 0x0132F540 EMUs; the margin is treated as absent, so the
+    /// MS-ODRAW default applies.
+    ///
+    /// Producers write small negative margins, which LibreOffice still
+    /// renders as written. The context is the property identifier.
+    OutOfRangeTextMargin,
 }
 
 impl ShapeDefect {
@@ -426,6 +434,9 @@ impl ShapeDefect {
             },
             Self::UnresolvedOutlineTextRef => {
                 "kept a shape whose outline text reference selects no readable slide-list text with empty text"
+            },
+            Self::OutOfRangeTextMargin => {
+                "treated a text margin outside the MS-ODRAW range as absent so its default applies"
             },
         }
     }

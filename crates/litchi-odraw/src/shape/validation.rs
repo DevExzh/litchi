@@ -228,13 +228,12 @@ pub(crate) fn validate_meta(
             reason: "shape HAVE_ANCHOR flag disagrees with its anchor records",
         });
     }
-    if flags.contains(Flags::CHILD) {
-        if meta.client_anchor.is_some() {
-            return Err(Error::MalformedShape {
-                reason: "group child uses a host ClientAnchor",
-            });
-        }
-    } else if meta.child_anchor.is_some() {
+    // A group child normally carries a ChildAnchor. Producers also write a
+    // group child that carries only its host ClientAnchor; POI
+    // (`HSLFShape.getAnchor`) then reads that host anchor, and the host
+    // reader does the same, so only a child with both anchors (rejected
+    // above) stays malformed.
+    if !flags.contains(Flags::CHILD) && meta.child_anchor.is_some() {
         return Err(Error::MalformedShape {
             reason: "non-child shape uses a ChildAnchor",
         });
