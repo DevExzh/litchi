@@ -365,7 +365,10 @@ fn detect_format_smart_without_ooxml<T: ZipTail>(
                 return Some(DetectedFormat::Doc(ole_file));
             }
             #[cfg(feature = "ppt")]
-            if ole_file.exists(&["PowerPoint Document"]) || ole_file.exists(&["Current User"]) {
+            if ole_file.exists(&["PowerPoint Document"])
+                || ole_file.exists(&["Current User"])
+                || ole_file.exists(&["PP40"])
+            {
                 return Some(DetectedFormat::Ppt(ole_file));
             }
             #[cfg(feature = "xls")]
@@ -475,7 +478,10 @@ pub(crate) fn detect_ooxml_smart<T: ZipTail>(
                 return Some(DetectedFormat::Doc(ole_file));
             }
             #[cfg(feature = "ppt")]
-            if ole_file.exists(&["PowerPoint Document"]) || ole_file.exists(&["Current User"]) {
+            if ole_file.exists(&["PowerPoint Document"])
+                || ole_file.exists(&["Current User"])
+                || ole_file.exists(&["PP40"])
+            {
                 return Some(DetectedFormat::Ppt(ole_file));
             }
             #[cfg(feature = "xls")]

@@ -458,9 +458,14 @@ impl std::fmt::Debug for Base {
 impl Base {
     /// Capture `package` for a scoped edit. Encrypted packages are refused:
     /// their content cannot be republished without storing it in plaintext.
+    /// Dual-format files are refused: an edit would leave one of their two
+    /// copies stale.
     pub(crate) fn capture(package: &Package) -> Result<Self, Failure> {
         if package.is_encrypted() {
             return Err(Failure::Package(PackageError::EncryptionPolicy));
+        }
+        if package.is_dual_format() {
+            return Err(Failure::Package(PackageError::DualFormat));
         }
         // Keep the source fence and encryption policy at entry, but defer the
         // exact-byte copy until a native editor, digest or publication really
@@ -696,6 +701,9 @@ enum Seed {
 pub(crate) fn apply(package: &Package, patch: &BytePatch) -> Result<Published, Failure> {
     if package.is_encrypted() {
         return Err(Failure::Package(PackageError::EncryptionPolicy));
+    }
+    if package.is_dual_format() {
+        return Err(Failure::Package(PackageError::DualFormat));
     }
     // Keep the one exact source image in its original Vec. Replay only borrows
     // it until it has rebuilt the target, so it does not need to create a

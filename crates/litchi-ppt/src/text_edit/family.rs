@@ -339,12 +339,15 @@ impl Package {
     ///
     /// # Errors
     ///
-    /// [`Error::Package`] for an encrypted package, a typed [`super::Refusal`] for
-    /// an absent or unsupported target or an unsupported source (macros,
+    /// [`Error::Package`] for an encrypted package or a dual-format file, a
+    /// typed [`super::Refusal`] for an absent or unsupported target or an unsupported source (macros,
     /// embedded storages), and [`Error::Source`] for a changed source.
     pub fn edit_text(&self, target: Target) -> Result<Edit> {
         if self.is_encrypted() {
             return Err(Error::Package(PackageError::EncryptionPolicy));
+        }
+        if self.is_dual_format() {
+            return Err(Error::Package(PackageError::DualFormat));
         }
         let state = if is_signed(self) {
             let bytes = self.to_encrypted_bytes()?;
@@ -369,11 +372,15 @@ impl Package {
     /// # Errors
     ///
     /// [`Error::PatchConflict`] unless this package's exact artifact
-    /// fingerprint is the patch source, and [`Error::Signed`] for a changed
-    /// patch on a signed package.
+    /// fingerprint is the patch source, [`Error::Signed`] for a changed
+    /// patch on a signed package, and [`Error::Package`] for an encrypted
+    /// package or a dual-format file.
     pub fn apply_text(&self, patch: &Patch) -> Result<Commit> {
         if self.is_encrypted() {
             return Err(Error::Package(PackageError::EncryptionPolicy));
+        }
+        if self.is_dual_format() {
+            return Err(Error::Package(PackageError::DualFormat));
         }
         if is_signed(self) {
             if signed_fingerprint(self)? != patch.source {

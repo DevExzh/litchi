@@ -122,7 +122,7 @@ impl ShapeSource {
 pub(crate) fn source_for(parent: &Node<'_>) -> Result<Option<ShapeSource>> {
     match parent.item() {
         Item::Slide(slide) => {
-            let Some(slide) = parent.file().reader().slide_at(slide.position)? else {
+            let Some(slide) = parent.file().reader()?.slide_at(slide.position)? else {
                 return Err(missing_slide(slide.position));
             };
             Ok(Some(ShapeSource::tree(
@@ -296,7 +296,11 @@ impl<'f> Children<'f> {
         if let Item::Presentation = parent.item()
             && kinds.contains(Kind::Theme)
         {
-            match parent.file().reader().theme() {
+            match parent
+                .file()
+                .reader()
+                .and_then(|reader| Ok(reader.theme()?))
+            {
                 Ok(Some(theme)) => extra.push(Node::element_node(
                     parent.file(),
                     parent.steps(),
@@ -304,7 +308,7 @@ impl<'f> Children<'f> {
                     super::elements::Element::Theme(Arc::new(theme)),
                 )),
                 Ok(None) => {},
-                Err(error) => failed = Some(error.into()),
+                Err(error) => failed = Some(error),
             }
         }
         if let Item::Shape(shape) = parent.item()
@@ -407,7 +411,11 @@ impl<'f> Children<'f> {
         let state = match parent.item() {
             Item::Presentation if kinds.contains(Kind::Slide) => State::Slides {
                 next: 0,
-                end: file.reader().slide_count(),
+                // Nodes of a presentation without a native reader are
+                // refused before they exist.
+                end: file
+                    .reader()
+                    .map_or(0, litchi_ppt::Presentation::slide_count),
             },
             Item::Presentation => State::Done,
             Item::Slide(slide) if wants_shapes(kinds) => State::Shapes {
@@ -566,7 +574,7 @@ impl<'f> Children<'f> {
                     ShapeSource::Slide(position) => {
                         let slide_ref = self
                             .file
-                            .reader()
+                            .reader()?
                             .slide_at(position)?
                             .ok_or_else(|| missing_slide(position))?;
                         ShapeSource::tree(

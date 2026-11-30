@@ -296,7 +296,7 @@ pub struct Ppt(Arc<Opened<PptState>>);
 struct PptState {
     /// The reader every read goes through, built at open exactly as the
     /// facade builds it.
-    presentation: litchi_ppt::Presentation,
+    presentation: PptReader,
     /// The OLE property-set projection, read at open as the facade reads it;
     /// `None` when the streams are absent, unreadable or
     /// empty.
@@ -311,7 +311,16 @@ struct PptState {
     owner: PptOwner,
 }
 
-/// The two source states of [`Ppt`].
+/// The two readers of [`Ppt`].
+enum PptReader {
+    /// A `PowerPoint` 97 or later presentation.
+    Native(litchi_ppt::Presentation),
+    /// A read-only `PowerPoint` 95 presentation, which retains its exact
+    /// source for byte-identical publication.
+    PowerPoint95(litchi_ppt::powerpoint95::Presentation),
+}
+
+/// The source states of [`Ppt`].
 enum PptOwner {
     /// Filesystem route: the positional package detection opened.
     Source(Package),
@@ -320,6 +329,9 @@ enum PptOwner {
     Eager(Package),
     /// Edit ownership was released after open (`retain_source(false)`).
     Released,
+    /// A `PowerPoint` 95 presentation: no editor exists, and publication
+    /// writes the exact source the reader retains.
+    PowerPoint95,
 }
 
 const _: () = {
@@ -327,6 +339,21 @@ const _: () = {
     assert_handle::<Ppt>();
     assert!(size_of::<Ppt>() == size_of::<usize>());
 };
+
+/// The typed refusal of `operation` when `file`, or the file a signature
+/// wraps, is a read-only `PowerPoint` 95 presentation.
+pub(crate) fn powerpoint95_refusal(file: &crate::File, operation: &str) -> Option<crate::Error> {
+    let file = match file {
+        crate::File::Signed(signed) => signed.file(),
+        file => file,
+    };
+    match file {
+        crate::File::Ppt(handle) if handle.powerpoint95().is_some() => {
+            Some(handle.powerpoint95_refusal(operation))
+        },
+        _ => None,
+    }
+}
 
 /// Whether the PowerPoint reader refused an encrypted presentation for want
 /// of a password, which makes the input a [`Locked`](crate::Locked) file.
@@ -392,7 +419,7 @@ impl Ppt {
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         Ok(PptState {
-            presentation,
+            presentation: PptReader::Native(presentation),
             metadata,
             source_limits,
             encrypted,
@@ -419,6 +446,9 @@ impl Ppt {
                 Some(usize::try_from(package.shared_ole_file().file_size()).unwrap_or(usize::MAX))
             },
             PptOwner::Released => None,
+            PptOwner::PowerPoint95 => self.powerpoint95().map(|presentation| {
+                usize::try_from(presentation.shared_ole_file().file_size()).unwrap_or(usize::MAX)
+            }),
         }
     }
 
@@ -447,6 +477,7 @@ impl Ppt {
     /// source-retention policy shared by the other native formats.
     pub(crate) fn admit_edit(&self) -> Result<()> {
         self.check_source()?;
+        self.refuse_powerpoint95("editing")?;
         if self.is_encrypted() {
             return Err(litchi_ppt::Error::EncryptionPolicy.into());
         }
@@ -494,7 +525,9 @@ impl Ppt {
         self.admit_edit()?;
         let package = match &self.0.owner {
             PptOwner::Source(package) | PptOwner::Eager(package) => package,
-            PptOwner::Released => unreachable!("admit_edit checks source retention"),
+            PptOwner::Released | PptOwner::PowerPoint95 => {
+                unreachable!("admit_edit checks source retention and the reader")
+            },
         };
         if self.signature() == Signature::RemovalAuthorized {
             let bytes = signature::unsign_compound_file(
@@ -519,7 +552,9 @@ impl Ppt {
         self.admit_edit_for_write()?;
         let package = match &self.0.owner {
             PptOwner::Source(package) | PptOwner::Eager(package) => package,
-            PptOwner::Released => unreachable!("admit_edit_for_write checks source retention"),
+            PptOwner::Released | PptOwner::PowerPoint95 => {
+                unreachable!("admit_edit_for_write checks source retention and the reader")
+            },
         };
         if matches!(
             self.signature(),
@@ -564,6 +599,7 @@ impl Ppt {
         self.admit_edit_for_write()?;
         match &self.0.owner {
             PptOwner::Source(package) | PptOwner::Eager(package) => Ok(package.clone()),
+            PptOwner::PowerPoint95 => Err(self.powerpoint95_refusal("editing")),
             PptOwner::Released => Err(crate::Error::new(
                 Code::UnsupportedCapability,
                 "the PPT source was released before signed no-op replay",
@@ -767,6 +803,14 @@ impl Ppt {
         package: SourceBackedPackage,
         options: &OpenOptions,
     ) -> Result<Self> {
+        let shared = package.shared_ole_file_arc();
+        if litchi_ppt::powerpoint95::Presentation::is_powerpoint95(&shared) {
+            let native = native_options(options, None);
+            return Self::from_powerpoint95(
+                litchi_ppt::powerpoint95::Presentation::from_shared(shared, native)?,
+                native.source_limits_value(),
+            );
+        }
         let package = Package::from_source(package, native_options(options, None))?;
         let presentation = package.presentation()?;
         let source_limits = package.source_limits();
@@ -778,12 +822,58 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(Self(Opened::new(PptState {
-            presentation,
+            presentation: PptReader::Native(presentation),
             metadata,
             source_limits,
             encrypted,
             owner,
         })))
+    }
+
+    /// Adopt a read-only `PowerPoint` 95 presentation. It keeps its source
+    /// whatever [`OpenOptions::retain_source`] says: an unedited save writes
+    /// those exact bytes.
+    fn from_powerpoint95(
+        presentation: litchi_ppt::powerpoint95::Presentation,
+        source_limits: SourceLimits,
+    ) -> Result<Self> {
+        let metadata = Some(presentation.metadata().clone()).filter(Metadata::has_data);
+        Ok(Self(Opened::new(PptState {
+            presentation: PptReader::PowerPoint95(presentation),
+            metadata,
+            source_limits,
+            encrypted: false,
+            owner: PptOwner::PowerPoint95,
+        })))
+    }
+
+    /// The `PowerPoint` 95 reader, for a `PowerPoint` 95 presentation.
+    pub(crate) fn powerpoint95(&self) -> Option<&litchi_ppt::powerpoint95::Presentation> {
+        match &self.0.presentation {
+            PptReader::PowerPoint95(presentation) => Some(presentation),
+            PptReader::Native(_) => None,
+        }
+    }
+
+    /// The typed refusal of `operation` on a `PowerPoint` 95 presentation.
+    pub(crate) fn powerpoint95_refusal(&self, operation: &str) -> crate::Error {
+        let version = self.powerpoint95().map_or("PowerPoint 95", |presentation| {
+            presentation.version().name()
+        });
+        crate::Error::new(
+            Code::UnsupportedCapability,
+            format!("{operation} a {version} presentation is not supported; it is read-only"),
+        )
+        .with_format(FileFormat::Ppt)
+        .with_suggestion("convert the presentation to PPTX (`File::convert_to`) and edit that")
+    }
+
+    /// Refuse `operation` on a `PowerPoint` 95 presentation.
+    pub(crate) fn refuse_powerpoint95(&self, operation: &str) -> Result<()> {
+        match self.powerpoint95() {
+            Some(_) => Err(self.powerpoint95_refusal(operation)),
+            None => Ok(()),
+        }
     }
 
     /// Opens the presentation from the OLE file byte detection already parsed
@@ -805,6 +895,16 @@ impl Ppt {
         options: &OpenOptions,
         password: Option<&str>,
     ) -> Result<LegacyOpen<Self>> {
+        let native = native_options(options, password);
+        let ole = match litchi_ppt::powerpoint95::Presentation::from_ole_file_if_powerpoint95(
+            ole, native,
+        )? {
+            Ok(presentation) => {
+                return Self::from_powerpoint95(presentation, native.source_limits_value())
+                    .map(LegacyOpen::Opened);
+            },
+            Err(ole) => ole,
+        };
         let package = match Package::from_ole_file_or_password_required(
             ole,
             native_options(options, password),
@@ -822,7 +922,7 @@ impl Ppt {
             PptOwner::Released
         };
         Ok(LegacyOpen::Opened(Self(Opened::new(PptState {
-            presentation,
+            presentation: PptReader::Native(presentation),
             metadata,
             source_limits,
             encrypted,
@@ -874,14 +974,22 @@ impl Ppt {
             PptOwner::Source(package) | PptOwner::Eager(package) => {
                 package.source_version().map(drop).map_err(Into::into)
             },
-            PptOwner::Released => self.0.presentation.check_source().map_err(Into::into),
+            PptOwner::Released | PptOwner::PowerPoint95 => match &self.0.presentation {
+                PptReader::Native(presentation) => presentation.check_source().map_err(Into::into),
+                PptReader::PowerPoint95(presentation) => {
+                    presentation.check_source().map_err(Into::into)
+                },
+            },
         }
     }
 
     /// Source freshness for a mutation that may still prove an exact signed
     /// no-op. Changed native results are rejected at publication.
     pub(crate) fn check_source_for_write(&self) -> Result<()> {
-        self.check_source()
+        self.check_source()?;
+        // Every PPT mutation starts with this fence, so it also refuses
+        // every edit of a read-only PowerPoint 95 presentation.
+        self.refuse_powerpoint95("editing")
     }
 
     /// Stream the exact native package.  A signed handle preserves the
@@ -891,9 +999,12 @@ impl Ppt {
     /// [`Self::write_to`] into an owned buffer: the leaf's single sized
     /// copy of the retained compound file.
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
+        if let Some(presentation) = self.powerpoint95() {
+            return Ok(presentation.to_bytes()?);
+        }
         let package = match &self.0.owner {
             PptOwner::Source(package) | PptOwner::Eager(package) => package,
-            PptOwner::Released => {
+            PptOwner::Released | PptOwner::PowerPoint95 => {
                 return Err(crate::Error::new(
                     Code::UnsupportedCapability,
                     "the PPT source was released before publication",
@@ -921,9 +1032,12 @@ impl Ppt {
     }
 
     pub(crate) fn write_to<W: Write>(&self, sink: &mut W) -> Result<()> {
+        if let Some(presentation) = self.powerpoint95() {
+            return Ok(presentation.write_to(sink)?);
+        }
         let package = match &self.0.owner {
             PptOwner::Source(package) | PptOwner::Eager(package) => package,
-            PptOwner::Released => {
+            PptOwner::Released | PptOwner::PowerPoint95 => {
                 return Err(crate::Error::new(
                     Code::UnsupportedCapability,
                     "the PPT source was released before publication",
@@ -958,7 +1072,13 @@ impl Ppt {
     ///
     /// Returns a typed PPT error when a slide cannot be decoded.
     pub fn text(&self) -> Result<String> {
-        Ok(self.0.presentation.text()?)
+        match &self.0.presentation {
+            PptReader::Native(presentation) => Ok(presentation.text()?),
+            PptReader::PowerPoint95(presentation) => {
+                presentation.check_source()?;
+                Ok(presentation.text())
+            },
+        }
     }
 
     /// The number of slides.
@@ -967,7 +1087,10 @@ impl Ppt {
     ///
     /// Never fails today; the `Result` matches the unified read surface.
     pub fn slide_count(&self) -> Result<usize> {
-        Ok(self.0.presentation.slide_count())
+        Ok(match &self.0.presentation {
+            PptReader::Native(presentation) => presentation.slide_count(),
+            PptReader::PowerPoint95(presentation) => presentation.slide_count(),
+        })
     }
 
     /// The presentation's OLE property-set metadata, read at open; `None`
@@ -988,12 +1111,19 @@ impl Ppt {
     /// Returns a typed PPT error when a slide, notes page or shape tree
     /// cannot be parsed.
     pub fn tolerance_report(&self) -> Result<litchi_ppt::ToleranceReport> {
-        Ok(self.0.presentation.collect_tolerance_report()?)
+        match &self.0.presentation {
+            PptReader::Native(presentation) => Ok(presentation.collect_tolerance_report()?),
+            PptReader::PowerPoint95(presentation) => Ok(presentation.tolerance_report().clone()),
+        }
     }
 
-    /// The reader the family views read slides from.
-    pub(crate) fn reader(&self) -> &litchi_ppt::Presentation {
-        &self.0.presentation
+    /// The `PowerPoint` 97 reader the nodes and views read slides from; a
+    /// `PowerPoint` 95 presentation refuses node reads.
+    pub(crate) fn reader(&self) -> Result<&litchi_ppt::Presentation> {
+        match &self.0.presentation {
+            PptReader::Native(presentation) => Ok(presentation),
+            PptReader::PowerPoint95(_) => Err(self.powerpoint95_refusal("navigating the nodes of")),
+        }
     }
 
     /// The length of the retained in-memory input, if the byte route
@@ -1002,7 +1132,7 @@ impl Ppt {
     fn retained_input_len(&self) -> Option<u64> {
         match &self.0.owner {
             PptOwner::Eager(package) => Some(package.shared_ole_file().file_size()),
-            PptOwner::Source(_) | PptOwner::Released => None,
+            PptOwner::Source(_) | PptOwner::Released | PptOwner::PowerPoint95 => None,
         }
     }
 }
@@ -1013,6 +1143,7 @@ impl std::fmt::Debug for Ppt {
             PptOwner::Source(_) => "source",
             PptOwner::Eager(_) => "eager",
             PptOwner::Released => "released",
+            PptOwner::PowerPoint95 => "powerpoint95",
         };
         formatter
             .debug_struct("Ppt")
@@ -1125,7 +1256,12 @@ mod tests {
         );
         let slides = presentation.slides().unwrap();
         for (index, slide) in slides.iter().enumerate() {
-            let selected = ppt.reader().slide_at(index).unwrap().expect("slide");
+            let selected = ppt
+                .reader()
+                .unwrap()
+                .slide_at(index)
+                .unwrap()
+                .expect("slide");
             assert_eq!(selected.text().unwrap(), slide.text().unwrap(), "{name}");
         }
     }
@@ -1327,7 +1463,7 @@ mod tests {
         let package = Package::from_read_at(source.clone()).unwrap();
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
-            presentation: package.presentation().unwrap(),
+            presentation: PptReader::Native(package.presentation().unwrap()),
             metadata: None,
             source_limits: package.source_limits(),
             encrypted: false,

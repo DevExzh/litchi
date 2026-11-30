@@ -718,10 +718,12 @@ pub enum Error {
     /// The file is a presentation of a `PowerPoint` release older than
     /// `PowerPoint` 97, whose binary format MS-PPT does not describe.
     ///
-    /// `PowerPoint` 4.0 keeps its presentation in a `PP40` stream, and
     /// `PowerPoint` 95 writes `Header` and `PersistentStorage Directory`
     /// streams beside a document stream without any `UserEditAtom` and a
-    /// Current User stream that is not a `CurrentUserAtom`.
+    /// Current User stream that is not a `CurrentUserAtom`; read its text
+    /// with [`crate::powerpoint95::Presentation`] instead. `PowerPoint` 4.0
+    /// keeps its presentation in a `PP40` stream, which no reader here
+    /// decodes.
     UnsupportedVersion {
         /// Human-readable name of the originating `PowerPoint` release.
         name: &'static str,

@@ -39,6 +39,13 @@ pub(crate) fn view_to<W: fmt::Write>(
     file.check_source()?;
     check_options(options)?;
     let mut out = TrimEnd::new(out);
+    if let Some(presentation) = file.powerpoint95() {
+        if mode != Mode::Text {
+            return Err(powerpoint95_view_refusal(file, mode));
+        }
+        powerpoint95_text_view(presentation, options, &mut out)?;
+        return file.check_source();
+    }
     match mode {
         Mode::Text => text_view(file, options, &mut out)?,
         Mode::Annotated => annotated(file, options, &mut out)?,
@@ -58,6 +65,14 @@ pub(crate) fn view_to<W: fmt::Write>(
 pub(crate) fn view_json(file: &Ppt, mode: Mode, options: &Options) -> Result<Json> {
     file.check_source()?;
     check_options(options)?;
+    if let Some(presentation) = file.powerpoint95() {
+        if mode != Mode::Text {
+            return Err(powerpoint95_view_refusal(file, mode));
+        }
+        let json = Json::Text(powerpoint95_text_json(presentation, options));
+        file.check_source()?;
+        return Ok(json);
+    }
     let json = match mode {
         Mode::Text => Json::Text(text_json(file, options)?),
         Mode::Annotated => {
@@ -74,6 +89,87 @@ pub(crate) fn view_json(file: &Ppt, mode: Mode, options: &Options) -> Result<Jso
     };
     file.check_source()?;
     Ok(json)
+}
+
+/// A `PowerPoint` 95 presentation renders the text view only.
+fn powerpoint95_view_refusal(file: &Ppt, mode: Mode) -> Error {
+    file.powerpoint95_refusal(&format!("rendering the {} view of", mode.name()))
+}
+
+/// The selected slides of a `PowerPoint` 95 presentation with their
+/// non-blank texts, and whether `max_lines` cut the selection short.
+fn powerpoint95_selection(
+    presentation: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+) -> (Vec<(u32, Vec<String>)>, bool) {
+    let start = options.start.unwrap_or(1);
+    let mut slides = Vec::new();
+    for slide in presentation.slides() {
+        let number = u32::try_from(slide.number()).unwrap_or(u32::MAX);
+        if number < start {
+            continue;
+        }
+        if options.end.is_some_and(|end| number > end) {
+            break;
+        }
+        if options
+            .max_lines
+            .is_some_and(|max| slides.len() >= max as usize)
+        {
+            return (slides, true);
+        }
+        let texts = slide
+            .texts()
+            .iter()
+            .map(|text| text.text().replace('\u{b}', "\n"))
+            .filter(|text| !is_blank(text))
+            .collect();
+        slides.push((number, texts));
+    }
+    (slides, false)
+}
+
+fn powerpoint95_text_view(
+    presentation: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+    out: &mut impl fmt::Write,
+) -> Result<()> {
+    let (slides, cut) = powerpoint95_selection(presentation, options);
+    for (number, texts) in &slides {
+        writeln!(out, "=== /slide[{number}] ===").map_err(sink)?;
+        for text in texts {
+            writeln!(out, "{text}").map_err(sink)?;
+        }
+        writeln!(out).map_err(sink)?;
+    }
+    if cut {
+        writeln!(
+            out,
+            "... (showed {shown} of {total} slides, use --start/--end to see more)",
+            shown = slides.len(),
+            total = presentation.slide_count()
+        )
+        .map_err(sink)?;
+    }
+    Ok(())
+}
+
+fn powerpoint95_text_json(
+    presentation: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+) -> TextJson {
+    let (slides, _) = powerpoint95_selection(presentation, options);
+    TextJson {
+        total_slides: presentation.slide_count(),
+        slides: slides
+            .into_iter()
+            .map(|(index, texts)| SlideTexts {
+                index,
+                path: format!("/slide[{index}]"),
+                texts,
+            })
+            .collect(),
+    }
 }
 
 fn unsupported(mode: Mode) -> Error {
@@ -129,7 +225,7 @@ fn each_slide<W: fmt::Write>(
     out: &mut W,
     mut visit: impl FnMut(u32, &[ShapeEnum<'static>], &mut W) -> Result<()>,
 ) -> Result<()> {
-    let total = file.reader().slide_count();
+    let total = file.reader()?.slide_count();
     let start = options.start.unwrap_or(1);
     for position in 0..total {
         let number = u32::try_from(position + 1).unwrap_or(u32::MAX);
@@ -152,7 +248,7 @@ fn each_slide<W: fmt::Write>(
             break;
         }
         let slide = file
-            .reader()
+            .reader()?
             .slide_at(position)?
             .ok_or_else(|| missing_slide(position))?;
         let shapes = slide.shapes()?;
@@ -284,7 +380,7 @@ fn collect_texts(
 
 fn text_json(file: &Ppt, options: &Options) -> Result<TextJson> {
     file.check_source()?;
-    let total = file.reader().slide_count();
+    let total = file.reader()?.slide_count();
     let start = options.start.unwrap_or(1);
     let mut slides = Vec::new();
     for position in 0..total {
@@ -302,7 +398,7 @@ fn text_json(file: &Ppt, options: &Options) -> Result<TextJson> {
             break;
         }
         let slide = file
-            .reader()
+            .reader()?
             .slide_at(position)?
             .ok_or_else(|| missing_slide(position))?;
         let mut texts = Vec::new();
@@ -482,11 +578,11 @@ fn outline_shape(
 
 fn slide_outlines(file: &Ppt) -> Result<Vec<SlideOutline>> {
     file.check_source()?;
-    let total = file.reader().slide_count();
+    let total = file.reader()?.slide_count();
     let mut slides = Vec::with_capacity(total);
     for position in 0..total {
         let slide = file
-            .reader()
+            .reader()?
             .slide_at(position)?
             .ok_or_else(|| missing_slide(position))?;
         let mut title = None;
@@ -647,12 +743,12 @@ fn walk_shape(
 fn stats(file: &Ppt) -> Result<Stats> {
     file.check_source()?;
     let mut stats = Stats {
-        slides: file.reader().slide_count(),
+        slides: file.reader()?.slide_count(),
         ..Stats::default()
     };
     for position in 0..stats.slides {
         let slide = file
-            .reader()
+            .reader()?
             .slide_at(position)?
             .ok_or_else(|| missing_slide(position))?;
         let mut titled = false;
