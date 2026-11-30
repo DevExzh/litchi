@@ -6,30 +6,61 @@
 //! stages back only the sections that changed. An unchanged section is never
 //! re-serialized, so an exact no-op leaves the editor without a staged stream
 //! and [`Edit::finish`] returns the source bytes.
+//!
+//! A source stream that is not a readable property set reads as absent and
+//! is recorded in [`SummaryProperties::tolerance_report`], so an edit of
+//! another stream (the title in `SummaryInformation` beside an unreadable
+//! `DocumentSummaryInformation`) is not refused over it. The read is
+//! remembered: [`SummaryProperties::stage_changes`] refuses any change to an
+//! unreadable stream, or to one read with a content-changing repair, so the
+//! editor never overwrites content it could not read exactly. Allocation
+//! failures and parser safety limits are errors, not unreadable streams.
 
 use super::super::binding::Binding;
-use super::super::codec::Edit;
-use super::model::SummaryProperties;
+use super::super::codec::{Edit, readable_stream};
+use super::super::model::{
+    DOCUMENT_SUMMARY_INFORMATION_FMTID, Guid, SUMMARY_INFORMATION_FMTID, Section, Stream,
+    USER_DEFINED_PROPERTIES_FMTID, invalid,
+};
+use super::model::{Source, SummaryProperties};
 use crate::Error;
+use crate::leniency::{StreamDefect, ToleranceReport};
 
 impl SummaryProperties {
     /// Reads the current properties of the compound file an editor holds.
     ///
     /// See [`Self::from_sections`] for how missing and blank sections read.
+    /// A stream that is present but not a readable property set reads as
+    /// absent and is recorded in [`Self::tolerance_report`].
     ///
     /// # Errors
     ///
-    /// Returns an error if a stream cannot be parsed or a present standard
-    /// section breaks its typed owner's invariants.
+    /// Returns an error if a stream exceeds a parser safety limit, an
+    /// allocation fails, or a present standard section is not structurally
+    /// valid.
     pub fn from_editor(editor: &Edit) -> Result<Self, Error> {
-        let summary = editor.property_set(Binding::SummaryInformation)?;
-        let document_summary = editor.property_set(Binding::DocumentSummaryInformation)?;
-        let user_defined = editor.property_set(Binding::UserDefinedProperties)?;
-        Ok(Self::from_sections(
-            summary.as_ref(),
-            document_summary.as_ref(),
-            user_defined.as_ref(),
-        )?)
+        let mut report = ToleranceReport::default();
+        let (summary, summary_source) = read_source(
+            editor,
+            Binding::SummaryInformation,
+            StreamDefect::UnreadableSummaryInformation,
+            &mut report,
+        )?;
+        let (document_summary, document_summary_source) = read_source(
+            editor,
+            Binding::DocumentSummaryInformation,
+            StreamDefect::UnreadableDocumentSummaryInformation,
+            &mut report,
+        )?;
+        let mut properties = Self::from_sections(
+            section(&summary, SUMMARY_INFORMATION_FMTID),
+            section(&document_summary, DOCUMENT_SUMMARY_INFORMATION_FMTID),
+            section(&document_summary, USER_DEFINED_PROPERTIES_FMTID),
+        )?;
+        properties.summary_source = summary_source;
+        properties.document_summary_source = document_summary_source;
+        properties.tolerance = report;
+        Ok(properties)
     }
 
     /// Stages into `editor` every section of `self` that differs from `base`,
@@ -41,11 +72,20 @@ impl SummaryProperties {
     ///
     /// # Errors
     ///
-    /// Returns an error if the editor refuses a replacement (for example a
-    /// source stream whose read repair would not preserve its content).
+    /// Returns an error, staging nothing, if a changed section belongs to a
+    /// stream `base` read as unreadable or with a content-changing repair,
+    /// and an error if the editor refuses a replacement.
     pub fn stage_changes(&self, base: &Self, editor: &mut Edit) -> Result<bool, Error> {
         let (summary, document_summary, user_defined) = self.sections();
         let (base_summary, base_document_summary, base_user_defined) = base.sections();
+        // Refuse before anything is staged, whatever a second parse of the
+        // stream would do.
+        if summary != base_summary {
+            require_writable(base.summary_source, "SummaryInformation")?;
+        }
+        if document_summary != base_document_summary || user_defined != base_user_defined {
+            require_writable(base.document_summary_source, "DocumentSummaryInformation")?;
+        }
         let mut changed = false;
         if summary != base_summary {
             editor.replace(
@@ -76,5 +116,44 @@ impl SummaryProperties {
             changed = true;
         }
         Ok(changed)
+    }
+}
+
+fn section(stream: &Option<Stream>, format_identifier: Guid) -> Option<&Section> {
+    stream
+        .as_ref()
+        .and_then(|stream| stream.section(format_identifier))
+}
+
+/// Reads one source stream through `editor`, recording how it was read.
+fn read_source(
+    editor: &Edit,
+    kind: Binding,
+    unreadable: StreamDefect,
+    report: &mut ToleranceReport,
+) -> Result<(Option<Stream>, Source), Error> {
+    let parsed = editor.stream_data(kind).map(Stream::parse);
+    let present = parsed.is_some();
+    let stream = readable_stream(parsed, unreadable, report)?;
+    let source = match &stream {
+        None if present => Source::Unreadable,
+        Some(stream) if !stream.tolerance_report().preserves_content() => Source::Lossy,
+        _ => Source::Writable,
+    };
+    Ok((stream, source))
+}
+
+/// Refuses a change to a stream that was not read exactly.
+fn require_writable(source: Source, stream: &str) -> Result<(), Error> {
+    match source {
+        Source::Writable => Ok(()),
+        Source::Lossy => Err(invalid(format!(
+            "the {stream} stream was read with content-changing repairs; refusing to rewrite it"
+        ))
+        .into()),
+        Source::Unreadable => Err(invalid(format!(
+            "the {stream} stream is not a readable property set; refusing to replace it"
+        ))
+        .into()),
     }
 }
