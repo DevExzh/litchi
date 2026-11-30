@@ -27,7 +27,7 @@ use super::super::consts::{
 };
 use super::super::file::{CandidateBytes, OleError, OleFile, OleFileLimits};
 use super::core::DirectoryMetadata;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 #[cfg(test)]
@@ -1329,6 +1329,11 @@ pub(super) struct ModelMetadata<'a> {
     pub(super) root_modified_time: Option<u64>,
     pub(super) storages: &'a HashMap<Vec<String>, DirectoryMetadata>,
     pub(super) streams: &'a HashMap<Vec<String>, DirectoryMetadata>,
+    /// Storage paths whose source entry was deleted: an entry there without
+    /// a set value is a new one, with all-zero metadata.
+    pub(super) fresh_storages: &'a HashSet<Vec<String>>,
+    /// Stream paths whose source entry was deleted, under the same rule.
+    pub(super) fresh_streams: &'a HashSet<Vec<String>>,
 }
 
 struct SectorPool {
@@ -1508,15 +1513,25 @@ pub(super) fn plan_reuse(
         return declined;
     }
     for (path, sid) in &source.storage_paths {
-        if let Some(wanted) = metadata.storages.get(path.as_slice())
-            && entry_metadata(&source.directory_image, *sid)? != *wanted
+        let wanted = metadata.storages.get(path.as_slice()).copied().or_else(|| {
+            (model.storages.contains(path) && metadata.fresh_storages.contains(path))
+                .then(DirectoryMetadata::default)
+        });
+        if let Some(wanted) = wanted
+            && entry_metadata(&source.directory_image, *sid)? != wanted
         {
             return declined;
         }
     }
     for (index, stream) in model.streams.iter().enumerate() {
-        if let Some(wanted) = metadata.streams.get(stream.path)
-            && entry_metadata(&source.directory_image, stream_sid[index])? != *wanted
+        let wanted = metadata.streams.get(stream.path).copied().or_else(|| {
+            metadata
+                .fresh_streams
+                .contains(stream.path)
+                .then(DirectoryMetadata::default)
+        });
+        if let Some(wanted) = wanted
+            && entry_metadata(&source.directory_image, stream_sid[index])? != wanted
         {
             return declined;
         }

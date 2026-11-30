@@ -783,7 +783,10 @@ fn identity_source() -> Vec<u8> {
         .unwrap();
     source.create_stream(&["Store", "Data"], b"data").unwrap();
     source.create_stream(&["Other", "More"], b"more").unwrap();
-    source.create_stream(&["Host"], &[0x5A; 5000]).unwrap();
+    // A producer's nonconforming stream state bits and FILETIMEs.
+    source
+        .create_stream_with_metadata(&["Host"], &[0x5A; 5000], 0x51, 0x52, 0x53)
+        .unwrap();
     let mut buffer = Cursor::new(Vec::new());
     source.write_to(&mut buffer).unwrap();
     buffer.into_inner()
@@ -792,8 +795,17 @@ fn identity_source() -> Vec<u8> {
 /// A from-scratch rebuild of [`identity_source`] that reproduces its shape,
 /// after `configure` has run on the adopting writer.
 fn rebuild_identity_source(configure: impl FnOnce(&mut OleWriter)) -> OleFile<Cursor<Vec<u8>>> {
+    rebuild_identity_source_with(crate::SectorLayoutPolicy::Rewrite, configure).0
+}
+
+/// [`rebuild_identity_source`] under `policy`; also reports whether the
+/// source layout was reused.
+fn rebuild_identity_source_with(
+    policy: crate::SectorLayoutPolicy,
+    configure: impl FnOnce(&mut OleWriter),
+) -> (OleFile<Cursor<Vec<u8>>>, bool) {
     let mut rebuild = OleWriter::new();
-    rebuild.set_sector_layout_policy(crate::SectorLayoutPolicy::Rewrite);
+    rebuild.set_sector_layout_policy(policy);
     rebuild
         .adopt_source_layout(&identity_source(), OleFileLimits::default())
         .unwrap();
@@ -805,7 +817,13 @@ fn rebuild_identity_source(configure: impl FnOnce(&mut OleWriter)) -> OleFile<Cu
     configure(&mut rebuild);
     let mut buffer = Cursor::new(Vec::new());
     rebuild.write_to(&mut buffer).unwrap();
-    OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap()
+    let reused = rebuild
+        .last_sector_layout()
+        .is_some_and(|report| report.reused_source_layout());
+    (
+        OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap(),
+        reused,
+    )
 }
 
 fn root_fields(ole: &OleFile<Cursor<Vec<u8>>>) -> (String, u32, u64, u64) {
@@ -927,6 +945,80 @@ fn a_deleted_and_recreated_storage_has_no_adopted_identity() {
         entry_fields(&ole, &["Other"]),
         (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
     );
+}
+
+/// Under the default reuse policy a deleted-and-recreated storage is a new
+/// entry too: the reused directory image does not keep the source entry's
+/// CLSID, state bits or FILETIMEs for it.
+#[test]
+fn a_deleted_and_recreated_storage_has_no_adopted_identity_under_reuse() {
+    let (ole, _) = rebuild_identity_source_with(crate::SectorLayoutPolicy::Reuse, |writer| {
+        writer.delete_storage(&["Store"]).unwrap();
+        writer.create_storage(&["Store"]).unwrap();
+        writer.create_stream(&["Store", "Data"], b"data").unwrap();
+    });
+    assert_eq!(entry_fields(&ole, &["Store"]), (String::new(), 0, 0, 0));
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
+    );
+    assert_eq!(root_fields(&ole), (ROOT_CLSID.into(), 0x11, 0x12, 0x13));
+}
+
+/// Under the default reuse policy a deleted-and-recreated stream is a new
+/// entry: it does not keep the source entry's nonconforming state bits and
+/// FILETIMEs, with identical or with different content.
+#[test]
+fn a_deleted_and_recreated_stream_is_conformant_under_reuse() {
+    for content in [vec![0x5A; 5000], vec![0x33; 9000]] {
+        let (ole, _) = rebuild_identity_source_with(crate::SectorLayoutPolicy::Reuse, |writer| {
+            writer.delete_stream(&["Host"]).unwrap();
+            writer.create_stream(&["Host"], &content).unwrap();
+        });
+        assert_eq!(entry_fields(&ole, &["Host"]), (String::new(), 0, 0, 0));
+        assert_eq!(
+            entry_fields(&ole, &["Store"]),
+            (STORE_CLSID.into(), 0x21, 0x22, 0x23)
+        );
+    }
+}
+
+/// An untouched stream keeps the source's values under a reused layout, so
+/// the recreation rule above is what clears them.
+#[test]
+fn an_untouched_stream_keeps_its_source_values_under_reuse() {
+    let (ole, reused) = rebuild_identity_source_with(crate::SectorLayoutPolicy::Reuse, |_| {});
+    assert!(reused);
+    assert_eq!(
+        entry_fields(&ole, &["Host"]),
+        (String::new(), 0x51, 0x52, 0x53)
+    );
+}
+
+/// A per-field stream setter starts from the adopted source values, as the
+/// per-field storage setters do.
+#[test]
+fn a_per_field_stream_setter_keeps_the_other_adopted_fields() {
+    for policy in [
+        crate::SectorLayoutPolicy::Reuse,
+        crate::SectorLayoutPolicy::Rewrite,
+    ] {
+        let (ole, _) = rebuild_identity_source_with(policy, |writer| {
+            writer.set_stream_state_bits(&["Host"], 0x77).unwrap();
+        });
+        assert_eq!(
+            entry_fields(&ole, &["Host"]),
+            (String::new(), 0x77, 0x52, 0x53),
+            "{policy:?}"
+        );
+    }
+    // A recreated stream has no adopted fields to keep.
+    let ole = rebuild_identity_source(|writer| {
+        writer.delete_stream(&["Host"]).unwrap();
+        writer.create_stream(&["Host"], &[0x5A; 5000]).unwrap();
+        writer.set_stream_state_bits(&["Host"], 0x77).unwrap();
+    });
+    assert_eq!(entry_fields(&ole, &["Host"]), (String::new(), 0x77, 0, 0));
 }
 
 /// Moving a storage carries its adopted identity to the new path.

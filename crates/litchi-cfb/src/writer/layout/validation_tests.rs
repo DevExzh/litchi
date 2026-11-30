@@ -60,6 +60,7 @@ fn plan(layout: &SourceLayout, streams: &[StreamInput<'_>]) -> ReusePlan {
     let storages: BTreeSet<Vec<String>> = layout.storage_paths.keys().cloned().collect();
     let class_ids = BTreeMap::new();
     let (storage_metadata, stream_metadata) = (HashMap::new(), HashMap::new());
+    let (fresh_storages, fresh_streams) = (HashSet::new(), HashSet::new());
     let model = ModelInputs {
         sector_size: layout.sector_size,
         mini_sector_size: layout.mini_sector_size,
@@ -74,6 +75,8 @@ fn plan(layout: &SourceLayout, streams: &[StreamInput<'_>]) -> ReusePlan {
             root_modified_time: None,
             storages: &storage_metadata,
             streams: &stream_metadata,
+            fresh_storages: &fresh_storages,
+            fresh_streams: &fresh_streams,
         },
     };
     match plan_reuse(layout, &model).unwrap() {

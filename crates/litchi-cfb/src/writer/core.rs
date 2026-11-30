@@ -301,11 +301,15 @@ pub(super) struct DirectoryMetadata {
 /// where the file comes from:
 ///
 /// - **A fresh file** (no source adopted) follows the specification. Every
-///   entry starts with the all-zero fields, streams have no CLSID API, and
-///   storages are always written with a zero start and size. Only an explicit
-///   source-replay setter ([`Self::set_root_creation_time_from_source`],
-///   [`Self::set_stream_metadata`], [`Self::create_stream_with_metadata`])
-///   can place a nonzero MUST-zero value, and fresh builders do not call them.
+///   entry starts with the all-zero fields, streams have no CLSID API,
+///   and storages are always written with a zero start and size. Only an
+///   explicit source-replay setter can place a
+///   nonzero MUST-zero value: [`Self::set_root_creation_time_from_source`]
+///   and every stream metadata setter ([`Self::set_stream_metadata`],
+///   [`Self::set_stream_state_bits`], [`Self::set_stream_creation_time`],
+///   [`Self::set_stream_modified_time`], [`Self::create_stream_with_metadata`]
+///   and [`Self::create_stream_shared_with_metadata`]). Fresh builders do not
+///   call them.
 /// - **A file derived from a source** ([`Self::adopt_source_layout`]) keeps
 ///   the source's directory identity: the root CLSID, state bits and
 ///   FILETIMEs (a nonzero root creation time included), and each storage's
@@ -315,15 +319,19 @@ pub(super) struct DirectoryMetadata {
 ///   image; a from-scratch serialization writes them as zero unless the
 ///   caller replays them.
 /// - **An entry added to a derived file** that has no source counterpart at
-///   the same path, or that was deleted and created again, adopts nothing
-///   and follows the specification like an entry of a fresh file.
+///   the same path, or that was deleted (or moved away) and created again,
+///   adopts nothing and follows the specification like an entry of a fresh
+///   file, under a reused layout and in a from-scratch serialization alike:
+///   a reused directory image is patched or declined so it never publishes
+///   the old entry's CLSID, state bits or FILETIMEs for the new one.
 ///
 /// A value the caller sets takes precedence entry by entry: a CLSID set for
 /// the root or a storage (an all-zero clear included), metadata set for one
 /// storage or stream, or one root field set through its setter replaces the
 /// adopted value of that entry or field only. Every other entry keeps its
-/// adopted identity. Moving a storage carries its adopted and set values to
-/// the new path.
+/// adopted identity. A per-field storage or stream setter starts from the
+/// entry's adopted values, so the fields it does not name keep the source's.
+/// Moving a storage carries its adopted and set values to the new path.
 pub struct OleWriter {
     /// Sector size (512 or 4096 bytes)
     sector_size: usize,
@@ -370,6 +378,20 @@ pub struct OleWriter {
     /// published for every storage without an entry in
     /// [`Self::storage_metadata`].
     adopted_storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
+    /// The adopted source's nonzero stream state bits and FILETIMEs.
+    ///
+    /// They are never published on their own, because [MS-CFB] 2.6.1 makes
+    /// them zero for a stream; they only seed the per-field stream setters,
+    /// so setting one field keeps the source's other two.
+    adopted_stream_metadata: HashMap<Vec<String>, DirectoryMetadata>,
+    /// Storage paths whose entry was deleted (or moved away) after the source
+    /// was adopted. A storage created there again is a new entry: it adopts
+    /// nothing, and a reused layout must not publish the source entry's
+    /// CLSID, state bits or FILETIMEs for it.
+    deleted_storage_paths: HashSet<Vec<String>>,
+    /// Stream paths deleted (or moved away) after the source was adopted,
+    /// under the same rule as [`Self::deleted_storage_paths`].
+    deleted_stream_paths: HashSet<Vec<String>>,
 }
 
 /// The root directory fields a caller set explicitly.
@@ -431,6 +453,9 @@ impl OleWriter {
             root_metadata_set: RootMetadataSet::default(),
             adopted_root_metadata: None,
             adopted_storage_metadata: HashMap::new(),
+            adopted_stream_metadata: HashMap::new(),
+            deleted_storage_paths: HashSet::new(),
+            deleted_stream_paths: HashSet::new(),
         };
 
         // Initialize with root entry
@@ -511,6 +536,9 @@ impl OleWriter {
         self.source_layout = None;
         self.adopted_root_metadata = None;
         self.adopted_storage_metadata.clear();
+        self.adopted_stream_metadata.clear();
+        self.deleted_storage_paths.clear();
+        self.deleted_stream_paths.clear();
         let ole = match OleFile::open(Cursor::new(source), limits) {
             Ok(ole) => ole,
             Err(error @ OleError::Allocation { .. }) => return Err(error),
@@ -568,6 +596,10 @@ impl OleWriter {
                     .insert(storage.path, storage.metadata);
             }
         }
+        self.adopted_stream_metadata
+            .try_reserve(identity.streams.len())
+            .map_err(|source| OleError::allocation("source stream metadata table", source))?;
+        self.adopted_stream_metadata.extend(identity.streams);
         Ok(())
     }
 
@@ -628,6 +660,13 @@ impl OleWriter {
         for (path, class_id) in &self.storage_clsids {
             storage_class_ids.insert(path.clone(), *class_id);
         }
+        // A storage created again at a deleted path has no CLSID; the
+        // reused directory image must not keep the source entry's.
+        for path in &self.deleted_storage_paths {
+            if storages.contains(path) {
+                storage_class_ids.entry(path.clone()).or_insert([0; 16]);
+            }
+        }
         let root_class_id = self
             .root_clsid_set
             .then(|| self.entries.first().map_or([0u8; 16], |entry| entry.clsid));
@@ -643,6 +682,8 @@ impl OleWriter {
                 .map(|root| root.modified_time),
             storages: &self.storage_metadata,
             streams: &self.stream_metadata,
+            fresh_storages: &self.deleted_storage_paths,
+            fresh_streams: &self.deleted_stream_paths,
         };
         plan_reuse(
             source,
@@ -1013,8 +1054,16 @@ impl OleWriter {
         let owned_path = own_path(path, "stream path", "stream path component")?;
 
         if let Some(pos) = self.streams.iter().position(|(p, _)| p == &owned_path) {
+            reserve_hash_set_entry(
+                &mut self.deleted_stream_paths,
+                &owned_path,
+                1,
+                "deleted stream paths",
+            )?;
             self.streams.remove(pos);
             self.stream_metadata.remove(&owned_path);
+            self.adopted_stream_metadata.remove(&owned_path);
+            self.deleted_stream_paths.insert(owned_path);
             Ok(())
         } else {
             Err(OleError::StreamNotFound)
@@ -1239,6 +1288,7 @@ impl OleWriter {
         Ok(self
             .stream_metadata
             .get(&owned_path)
+            .or_else(|| self.adopted_stream_metadata.get(&owned_path))
             .copied()
             .unwrap_or_default())
     }
@@ -1290,6 +1340,28 @@ impl OleWriter {
         if !self.storages.contains(&owned_path) {
             return Err(OleError::InvalidFormat("Storage not found".to_string()));
         }
+        // Remember every storage and stream the deletion removes, so one
+        // created at the same path again is a new entry.
+        let deleted_storages: Vec<Vec<String>> = self
+            .effective_storages()
+            .into_iter()
+            .filter(|candidate| candidate.starts_with(owned_path.as_slice()))
+            .collect();
+        let mut deleted_streams = Vec::new();
+        for (candidate, _) in &self.streams {
+            if candidate.starts_with(owned_path.as_slice()) {
+                deleted_streams
+                    .try_reserve(1)
+                    .map_err(|source| OleError::allocation("deleted stream paths", source))?;
+                deleted_streams.push(try_clone_path(candidate, "deleted stream path")?);
+            }
+        }
+        self.deleted_storage_paths
+            .try_reserve(deleted_storages.len())
+            .map_err(|source| OleError::allocation("deleted storage paths", source))?;
+        self.deleted_stream_paths
+            .try_reserve(deleted_streams.len())
+            .map_err(|source| OleError::allocation("deleted stream paths", source))?;
 
         self.streams
             .retain(|(candidate, _)| !candidate.starts_with(owned_path.as_slice()));
@@ -1303,6 +1375,10 @@ impl OleWriter {
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
         self.stream_metadata
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
+        self.adopted_stream_metadata
+            .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
+        self.deleted_storage_paths.extend(deleted_storages);
+        self.deleted_stream_paths.extend(deleted_streams);
 
         Ok(())
     }
@@ -1570,6 +1646,67 @@ impl OleWriter {
             }
         }
 
+        let mut adopted_stream_moves = Vec::new();
+        adopted_stream_moves
+            .try_reserve_exact(stream_descendants)
+            .map_err(|error| OleError::allocation("adopted stream metadata move plan", error))?;
+        for path_move in &stream_moves {
+            if let Some(metadata) = self.adopted_stream_metadata.get(&path_move.old) {
+                adopted_stream_moves.push(MetadataPathMove {
+                    old: try_clone_path(&path_move.old, "adopted stream metadata source path")?,
+                    new: try_clone_path(
+                        &path_move.new,
+                        "adopted stream metadata destination path",
+                    )?,
+                    metadata: *metadata,
+                });
+            }
+        }
+
+        // The paths the move vacates become deleted entries: one created
+        // there again adopts nothing. Implied ancestors of moved streams are
+        // vacated too. The destinations carry their entries' identity.
+        let mut vacated_storages = Vec::new();
+        for path_move in &storage_moves {
+            vacated_storages
+                .try_reserve(1)
+                .map_err(|error| OleError::allocation("vacated storage paths", error))?;
+            vacated_storages.push(try_clone_path(&path_move.old, "vacated storage path")?);
+        }
+        let mut vacated_streams = Vec::new();
+        vacated_streams
+            .try_reserve_exact(stream_moves.len())
+            .map_err(|error| OleError::allocation("vacated stream paths", error))?;
+        for path_move in &stream_moves {
+            vacated_streams.push(try_clone_path(&path_move.old, "vacated stream path")?);
+            for length in source.len()..path_move.old.len() {
+                vacated_storages
+                    .try_reserve(1)
+                    .map_err(|error| OleError::allocation("vacated storage paths", error))?;
+                vacated_storages.push(try_clone_path(
+                    &path_move.old[..length],
+                    "vacated storage path",
+                )?);
+            }
+        }
+        let mut destinations = Vec::new();
+        destinations
+            .try_reserve_exact(storage_moves.len() + stream_moves.len())
+            .map_err(|error| OleError::allocation("move destination paths", error))?;
+        for path in storage_moves
+            .iter()
+            .map(|path_move| &path_move.new)
+            .chain(stream_moves.iter().map(|path_move| &path_move.new))
+        {
+            destinations.push(try_clone_path(path, "move destination path")?);
+        }
+        self.deleted_storage_paths
+            .try_reserve(vacated_storages.len())
+            .map_err(|error| OleError::allocation("deleted storage paths", error))?;
+        self.deleted_stream_paths
+            .try_reserve(vacated_streams.len())
+            .map_err(|error| OleError::allocation("deleted stream paths", error))?;
+
         // Build the complete post-move path index before changing any table.
         // The canonical keys use the exact MS-CFB sibling comparison rule.
         let mut occupied = HashSet::new();
@@ -1656,6 +1793,22 @@ impl OleWriter {
                 .stream_metadata
                 .insert(path_move.new, path_move.metadata);
             debug_assert!(replaced.is_none());
+        }
+        for path_move in &adopted_stream_moves {
+            let removed = self.adopted_stream_metadata.remove(&path_move.old);
+            debug_assert_eq!(removed, Some(path_move.metadata));
+        }
+        for path_move in adopted_stream_moves {
+            let replaced = self
+                .adopted_stream_metadata
+                .insert(path_move.new, path_move.metadata);
+            debug_assert!(replaced.is_none());
+        }
+        self.deleted_storage_paths.extend(vacated_storages);
+        self.deleted_stream_paths.extend(vacated_streams);
+        for path in &destinations {
+            self.deleted_storage_paths.remove(path);
+            self.deleted_stream_paths.remove(path);
         }
 
         Ok(())
