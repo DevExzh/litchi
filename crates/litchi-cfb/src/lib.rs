@@ -27,7 +27,7 @@ mod validation;
 pub mod writer;
 
 pub use directory_name::{DirectoryNameKey, directory_names_equal, validate_directory_name};
-pub use file::{DirectoryEntry, OleError, OleFile, OleFileLimits, is_ole_file};
+pub use file::{DirectoryEntry, OleError, OleFile, OleFileLimits, OpenFailure, is_ole_file};
 pub use leniency::{
     AllocationDefect, Defect, DirectoryDefect, HeaderDefect, Leniency, ToleranceReport,
     ToleratedDefect,
@@ -37,7 +37,7 @@ pub use overlay::{
     OverlayOperationShape, OverlaySourceMode, PublishReport, SameLengthStreamOverlay,
     ValidatedOverlayPlan,
 };
-pub use root_scan::scan_root_stream_names;
+pub use root_scan::{scan_root_stream_names, scan_root_stream_names_at};
 pub use shared::{
     BufferedOleStreamCursor, SharedOleFile, SharedOleFileLimits, SharedOleStreamCursor,
     StreamChainCheckpoint, StreamChainHint,

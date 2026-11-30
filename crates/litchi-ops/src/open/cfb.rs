@@ -94,17 +94,17 @@ impl Cfb for ScannedRoot {
 ///
 /// When its directory still names a legacy host stream, the failure is the
 /// typed container error of that format; any other container stays "not a
-/// recognized Office file", as the facade's detectors report it.
+/// recognized Office file", as the facade's detectors report it. `scan`
+/// lists the root stream names without validating the container.
 fn container_failure(
     error: OleError,
-    source: &mut (impl std::io::Read + std::io::Seek),
-    limits: litchi_cfb::OleFileLimits,
+    scan: impl FnOnce() -> std::result::Result<Vec<String>, OleError>,
     ooxml_hint: Option<FileFormat>,
 ) -> Error {
     if matches!(error, OleError::NotOleFile | OleError::Io(_)) {
         return container_error(error, None, ooxml_hint);
     }
-    let format = litchi_cfb::scan_root_stream_names(source, limits)
+    let format = scan()
         .ok()
         .and_then(|names| match host(&ScannedRoot(names)) {
             Host::Doc => Some(FileFormat::Doc),
@@ -298,8 +298,13 @@ pub(super) fn open_bytes(
     let limits = ole_limits(options)?;
     let mut ole = match OleFile::open_keeping_reader(Cursor::new(bytes), limits) {
         Ok(ole) => ole,
-        Err((error, mut source)) => {
-            return Err(container_failure(error, &mut source, limits, ooxml_hint));
+        Err(failure) => {
+            let (error, mut source) = failure.into_parts();
+            return Err(container_failure(
+                error,
+                || litchi_cfb::scan_root_stream_names(&mut source, limits),
+                ooxml_hint,
+            ));
         },
     };
     let host = host(&ole);
@@ -422,18 +427,18 @@ pub(super) fn open_path(
     )?;
     let shared = match SharedOleFile::open(Arc::clone(&source), shared_limits) {
         Ok(shared) => shared,
-        Err(error) if soft(&error) => {
+        Err(error) if soft(&error) || matches!(error, OleError::LimitExceeded { .. }) => {
             ensure_path_source_current(source.as_ref(), version)?;
-            // The failure path reads the source once more, within the same
-            // input ceiling, to name the format of a damaged container.
-            let bytes = super::read_whole_source(source.as_ref(), version, ceiling)?;
+            // Name the format of a damaged container from its directory,
+            // read in place, as the in-memory route does.
             let limits = ole_limits(options)?;
-            return Err(container_failure(
+            let failure = container_failure(
                 error,
-                &mut Cursor::new(bytes),
-                limits,
+                || litchi_cfb::scan_root_stream_names_at(Arc::clone(&source), limits),
                 ooxml_hint,
-            ));
+            );
+            ensure_path_source_current(source.as_ref(), version)?;
+            return Err(failure);
         },
         Err(error) => return Err(error.into()),
     };

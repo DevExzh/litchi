@@ -10,11 +10,15 @@
 //! stops quietly at the first sector it cannot follow.
 
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
+
+use litchi_core::ReadAt;
 
 use crate::consts::{
     DIRENTRY_SIZE, HEADER_DIFAT_ENTRIES, HEADER_DIFAT_OFFSET, MAGIC, MAXREGSECT, NOSTREAM,
     SECTOR_SIZE_V3, SECTOR_SIZE_V4, STGTY_ROOT, STGTY_STREAM,
 };
+use crate::shared::ReadAtCursor;
 use crate::{OleError, OleFileLimits};
 
 /// Names of the streams directly below the root storage, read without
@@ -78,6 +82,20 @@ pub fn scan_root_stream_names<R: Read + Seek>(
     scan.locate_fat_sectors(&header, limits)?;
     let directory = scan.directory_bytes(header_u32(&header, 0x30), limits)?;
     root_stream_names(&directory)
+}
+
+/// [`scan_root_stream_names`] over a positional source, read in place.
+///
+/// # Errors
+///
+/// Returns the errors of [`scan_root_stream_names`], and [`OleError::Io`]
+/// when the source cannot report its length.
+pub fn scan_root_stream_names_at(
+    source: Arc<dyn ReadAt>,
+    limits: OleFileLimits,
+) -> Result<Vec<String>, OleError> {
+    let length = source.len()?;
+    scan_root_stream_names(&mut ReadAtCursor::new(source, length), limits)
 }
 
 fn header_u32(header: &[u8; 512], offset: usize) -> u32 {
@@ -194,23 +212,34 @@ impl<R: Read + Seek> Scan<'_, R> {
 
     fn directory_bytes(&mut self, start: u32, limits: OleFileLimits) -> Result<Vec<u8>, OleError> {
         let mut directory = Vec::new();
-        let mut visited = Vec::new();
+        // One bit per physical sector: every sector the chain can reach is
+        // inside the file, so a revisit is found in constant time.
+        let sector_count = usize::try_from(self.physical_sector_count())
+            .map_err(|_error| OleError::InvalidFormat("Too many physical sectors".to_string()))?;
+        let mut visited: Vec<u64> = Vec::new();
+        visited
+            .try_reserve_exact(sector_count.div_ceil(64))
+            .map_err(|source| OleError::allocation("root scan directory chain", source))?;
+        visited.resize(sector_count.div_ceil(64), 0);
         let mut sector = start;
         while (directory.len() as u64).saturating_add(self.sector_size as u64)
             <= limits.max_directory_bytes()
         {
-            // Directory chains are short; a linear revisit check keeps the
-            // scan allocation proportional to the directory it reads.
-            if visited.contains(&sector) {
-                break;
-            }
             let Some(data) = self.read_sector(sector)? else {
                 break;
             };
-            visited
-                .try_reserve(1)
-                .map_err(|source| OleError::allocation("root scan directory chain", source))?;
-            visited.push(sector);
+            // `read_sector` only returns sectors inside the file, which the
+            // map covers.
+            let Some((word, bit)) = usize::try_from(sector)
+                .ok()
+                .and_then(|index| Some((visited.get_mut(index / 64)?, 1u64 << (index % 64))))
+            else {
+                break;
+            };
+            if *word & bit != 0 {
+                break;
+            }
+            *word |= bit;
             directory
                 .try_reserve(data.len())
                 .map_err(|source| OleError::allocation("root scan directory", source))?;
@@ -324,6 +353,27 @@ mod tests {
         let mut names = scan(compound_file(&["WordDocument", "1Table"])).unwrap();
         names.sort();
         assert_eq!(names, ["1Table", "WordDocument"]);
+    }
+
+    #[test]
+    fn scans_a_positional_source_in_place() {
+        let bytes = compound_file(&["PowerPoint Document"]);
+        let source: Arc<dyn ReadAt> = Arc::new(litchi_core::OwnedSource::new(bytes));
+        assert_eq!(
+            scan_root_stream_names_at(source, OleFileLimits::default()).unwrap(),
+            ["PowerPoint Document"]
+        );
+    }
+
+    #[test]
+    fn stops_at_a_directory_chain_that_revisits_a_sector() {
+        let mut bytes = compound_file(&["Workbook"]);
+        // Link the directory's only sector to itself.
+        let directory = u32::from_le_bytes(bytes[0x30..0x34].try_into().unwrap());
+        let fat_sector = u32::from_le_bytes(bytes[0x4C..0x50].try_into().unwrap()) as usize;
+        let link = (fat_sector + 1) * 512 + directory as usize * 4;
+        bytes[link..link + 4].copy_from_slice(&directory.to_le_bytes());
+        assert_eq!(scan(bytes).unwrap(), ["Workbook"]);
     }
 
     #[test]

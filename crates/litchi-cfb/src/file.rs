@@ -1071,6 +1071,53 @@ impl std::error::Error for OleError {
     }
 }
 
+/// A failed [`OleFile::open_keeping_reader`]: why the open failed, and the
+/// reader it was given, handed back for further inspection.
+pub struct OpenFailure<R> {
+    error: OleError,
+    reader: R,
+}
+
+impl<R> OpenFailure<R> {
+    /// Why the open failed.
+    #[must_use]
+    pub const fn error(&self) -> &OleError {
+        &self.error
+    }
+
+    /// Splits the failure into the error and the reader.
+    #[must_use]
+    pub fn into_parts(self) -> (OleError, R) {
+        (self.error, self.reader)
+    }
+}
+
+impl<R> std::fmt::Debug for OpenFailure<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenFailure")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R> std::fmt::Display for OpenFailure<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl<R> std::error::Error for OpenFailure<R> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+impl<R> From<OpenFailure<R>> for OleError {
+    fn from(failure: OpenFailure<R>) -> Self {
+        failure.error
+    }
+}
+
 // Convert CFB-substrate errors into the unified `litchi_core::Error`.
 //
 // The reverse direction (`OleError -> litchi_core::Error`) used to live in the
@@ -1269,7 +1316,7 @@ impl<R: Read + Seek> OleFile<R> {
     /// The source length is checked immediately after the reader reports it,
     /// before any CFB metadata can cause an allocation or index traversal.
     pub fn open(reader: R, limits: OleFileLimits) -> Result<Self, OleError> {
-        Self::open_keeping_reader(reader, limits).map_err(|(error, _reader)| error)
+        Self::open_keeping_reader(reader, limits).map_err(OleError::from)
     }
 
     /// Opens like [`Self::open`], but hands the reader back with the error
@@ -1282,15 +1329,15 @@ impl<R: Read + Seek> OleFile<R> {
     ///
     /// # Errors
     ///
-    /// Returns the same errors as [`Self::open`], each paired with the
-    /// reader.
+    /// Returns the same errors as [`Self::open`], each in an
+    /// [`OpenFailure`] that also holds the reader.
     pub fn open_keeping_reader(
         mut reader: R,
         limits: OleFileLimits,
-    ) -> Result<Self, (OleError, R)> {
+    ) -> Result<Self, OpenFailure<R>> {
         let plan = match HeaderPlan::read(&mut reader, limits) {
             Ok(plan) => plan,
-            Err(error) => return Err((error, reader)),
+            Err(error) => return Err(OpenFailure { error, reader }),
         };
         let sector_roles = match try_filled_vec(
             plan.physical_sector_count,
@@ -1298,7 +1345,7 @@ impl<R: Read + Seek> OleFile<R> {
             "physical sector roles",
         ) {
             Ok(roles) => roles,
-            Err(error) => return Err((error, reader)),
+            Err(error) => return Err(OpenFailure { error, reader }),
         };
         let mut ole = OleFile {
             reader,
@@ -1321,7 +1368,10 @@ impl<R: Read + Seek> OleFile<R> {
         };
         match ole.load_tables(&plan, limits) {
             Ok(()) => Ok(ole),
-            Err(error) => Err((error, ole.reader)),
+            Err(error) => Err(OpenFailure {
+                error,
+                reader: ole.reader,
+            }),
         }
     }
 
