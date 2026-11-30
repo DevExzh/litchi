@@ -151,6 +151,19 @@ impl File {
                     )
                 }));
         }
+        // An Excel 4.0 or Excel 5.0/95 source does not convert to XLS: that
+        // would re-serialize the read-only workbook.
+        #[cfg(feature = "xls")]
+        if let Self::Xls(handle) = self
+            && target == FileFormat::Xls
+            && let Some(version) = handle.legacy_version()
+        {
+            return Err(litchi_xls::Error::ReadOnly {
+                version,
+                operation: "convert to XLS",
+            }
+            .into());
+        }
         let input = snapshot_bytes(self, options)?;
         // The snapshot sink owns the shared input-byte charge.  The direct
         // converter keeps its public accounting contract, so this operation

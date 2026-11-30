@@ -108,6 +108,23 @@ impl XlsState {
 
 type EagerWorkbook = litchi_xls::raw::Reader<Cursor<Vec<u8>>>;
 
+/// The leaf open options of an eager open under the unified `options`.
+fn leaf_open_options<'a>(
+    options: &OpenOptions,
+    password: Option<&'a str>,
+) -> Result<litchi_xls::OpenOptions<'a>> {
+    let mut leaf_options = litchi_xls::OpenOptions::new().password(password);
+    if let Some(maximum) = options.max_input_bytes {
+        let maximum = maximum.min(litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64);
+        let maximum = usize::try_from(maximum).unwrap_or(usize::MAX);
+        let limits = litchi_xls::SourceLimits::builder()
+            .max_input_bytes(maximum)?
+            .build()?;
+        leaf_options = leaf_options.source_limits(limits);
+    }
+    Ok(leaf_options)
+}
+
 const _: () = {
     const fn assert_handle<T: Send + Sync + Clone>() {}
     assert_handle::<Xls>();
@@ -120,9 +137,27 @@ impl Xls {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// The BIFF version of a read-only Excel 4.0 or Excel 5.0/95 workbook.
+    pub(crate) fn legacy_version(&self) -> Option<litchi_xls::records::BiffVersion> {
+        self.owner().legacy_version()
+    }
+
+    /// Refuse an edit of a read-only Excel 4.0 or Excel 5.0/95 workbook.
+    fn refuse_read_only(&self) -> Result<()> {
+        match self.legacy_version() {
+            Some(version) => Err(litchi_xls::Error::ReadOnly {
+                version,
+                operation: "edit the workbook",
+            }
+            .into()),
+            None => Ok(()),
+        }
+    }
+
     /// Admit a primary package edit under signature and source guards.
     pub(crate) fn admit_edit(&self) -> Result<()> {
         self.check_source()?;
+        self.refuse_read_only()?;
         if self.is_encrypted() {
             return Err(litchi_xls::package::Error::EncryptionPolicy.into());
         }
@@ -136,6 +171,7 @@ impl Xls {
     /// changed package is rejected by the publication fence.
     pub(crate) fn admit_edit_for_write(&self) -> Result<()> {
         self.check_source_for_write()?;
+        self.refuse_read_only()?;
         if self.is_encrypted() {
             return Err(litchi_xls::package::Error::EncryptionPolicy.into());
         }
@@ -387,21 +423,22 @@ impl Xls {
         )?))))
     }
 
+    /// Open a bare BIFF record stream: an Excel 4.0 worksheet, or a refused
+    /// Excel 2.x, 3.0 or 4.0 workbook, chart or macro sheet.
+    pub(crate) fn from_bare_bytes(bytes: Vec<u8>, options: &OpenOptions) -> Result<Self> {
+        let package = Package::from_bytes_with_options(&bytes, leaf_open_options(options, None)?)?;
+        Ok(Self(Opened::new(XlsState::new(package))))
+    }
+
     pub(crate) fn from_ole_file(
         ole: OleFile<Cursor<Vec<u8>>>,
         options: &OpenOptions,
         password: Option<&str>,
     ) -> Result<LegacyOpen<Self>> {
-        let mut leaf_options = litchi_xls::OpenOptions::new().password(password);
-        if let Some(maximum) = options.max_input_bytes {
-            let maximum = maximum.min(litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64);
-            let maximum = usize::try_from(maximum).unwrap_or(usize::MAX);
-            let limits = litchi_xls::SourceLimits::builder()
-                .max_input_bytes(maximum)?
-                .build()?;
-            leaf_options = leaf_options.source_limits(limits);
-        }
-        match Package::from_ole_file_or_password_required(ole, leaf_options)? {
+        match Package::from_ole_file_or_password_required(
+            ole,
+            leaf_open_options(options, password)?,
+        )? {
             Ok(package) => Ok(LegacyOpen::Opened(Self(Opened::new(XlsState::new(
                 package,
             ))))),

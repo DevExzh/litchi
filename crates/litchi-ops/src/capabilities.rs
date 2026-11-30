@@ -170,6 +170,10 @@ pub struct Capabilities {
     pptx_shape_remove: Option<bool>,
     coverage: Coverage,
     ordinary_output_protected: bool,
+    /// For a file report, why the opened document refuses edits although its
+    /// format is editable: an Excel 4.0 or Excel 5.0/95 `.xls` is read-only
+    /// (a save publishes its untouched source).
+    read_only: Option<&'static str>,
 }
 
 /// How far the unified read surface covers a format in this build.
@@ -571,6 +575,7 @@ impl Capabilities {
             pptx_shape_remove: (format == FileFormat::Pptx).then_some(true),
             coverage: coverage(Some(format)),
             ordinary_output_protected: false,
+            read_only: None,
         }
     }
 
@@ -632,6 +637,7 @@ impl Capabilities {
                 let _ = &mut protected;
                 protected
             },
+            read_only: read_only(file),
         }
     }
 
@@ -724,6 +730,16 @@ impl Capabilities {
             && self.state == State::Signed
         {
             return SIGNED.support();
+        }
+        if let Some(reason) = self.read_only
+            && verb.is_edit()
+        {
+            return Refusal {
+                code: Code::UnsupportedCapability,
+                follow_up: "File::export or File::convert_to(FileFormat::Xlsx)",
+                reason,
+            }
+            .support();
         }
         if self.ordinary_output_protected
             && (verb.is_edit() || matches!(verb, Verb::Save | Verb::Export))
@@ -1396,6 +1412,19 @@ fn retains_source(file: &File) -> Option<bool> {
         #[cfg(feature = "ppt")]
         File::Ppt(handle) => Some(handle.retains_source()),
         File::Signed(signed) => retains_source(signed.file()),
+        _ => None,
+    }
+}
+
+/// Why an opened document of an editable format refuses edits.
+fn read_only(file: &File) -> Option<&'static str> {
+    match file {
+        #[cfg(feature = "xls")]
+        File::Xls(handle) => handle.legacy_version().map(|version| match version {
+            litchi_xls::records::BiffVersion::Biff4 => "Excel 4.0 worksheets are read-only",
+            _ => "Excel 5.0/95 workbooks are read-only",
+        }),
+        File::Signed(signed) => read_only(signed.file()),
         _ => None,
     }
 }

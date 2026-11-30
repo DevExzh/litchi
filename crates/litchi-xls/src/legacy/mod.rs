@@ -79,7 +79,7 @@ pub(crate) fn classify_bare_stream(bytes: &[u8]) -> Option<BareStream> {
         BOF_BIFF4 => BiffVersion::Biff4,
         _ => return None,
     };
-    if !(4..=16).contains(&length) || bytes.len() < 4 + length {
+    if !(4..=16).contains(&length) {
         return None;
     }
     let dt = u16::from_le_bytes([header[6], header[7]]);

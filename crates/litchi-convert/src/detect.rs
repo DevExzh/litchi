@@ -34,6 +34,12 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
     if bytes.starts_with(ZIP_SIGNATURE) {
         return detect_opc(bytes).map(Detection::Format);
     }
+    // An Excel 2.x-4.0 file is a bare BIFF record stream; the XLS reader
+    // reads the Excel 4.0 worksheets among them.
+    #[cfg(feature = "sheet")]
+    if litchi_xls::biff4::is_bare_stream(bytes) {
+        return Some(Detection::Format(FileFormat::Xls));
+    }
     None
 }
 
