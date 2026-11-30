@@ -327,6 +327,8 @@ impl<'a> Parser<'a> {
                     .to_string(),
             ));
         }
+        let group_offset = self.token_offset(self.pos.saturating_sub(1));
+        let group_inner = self.pos;
         self.pos += 1; // ignorable-destination marker
         let level_index = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::LegacySectionNumberingLevel(value))) => {
@@ -357,12 +359,18 @@ impl<'a> Parser<'a> {
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
+                    let Some(numbering_format) = format else {
+                        // A level without a numbering style has no definition
+                        // the model can hold; keep it as inert syntax.
+                        self.pos = group_inner;
+                        self.preserve_unknown_destination()?;
+                        self.tolerance.record(
+                            crate::leniency::DestinationDefect::UninterpretableDestination,
+                            group_offset,
+                        );
+                        return Ok(());
+                    };
                     self.pos += 1;
-                    let numbering_format = format.ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF pnseclvl destination has no numbering format".to_string(),
-                        )
-                    })?;
                     let mut level =
                         crate::LegacySectionNumberingLevel::new(level_index, numbering_format);
                     level.start_at = start_at;
@@ -374,18 +382,27 @@ impl<'a> Parser<'a> {
                     level.font_ref = font_ref;
                     level.text_before = Cow::Owned(text_before);
                     level.text_after = Cow::Owned(text_after);
-                    if body_started {
-                        // Native Word repeats unchanged section defaults after
-                        // drawing groups. Accept only exact typed duplicates:
-                        // a differing late definition needs section ownership
-                        // that the document-level defaults do not represent.
-                        if self.legacy_section_numbering.get(level_index) == Some(&level) {
-                            return Ok(());
+                    if let Some(retained) = self.legacy_section_numbering.get(level_index) {
+                        // Word repeats the level table after each `\sectd`
+                        // (and after drawing groups). The model holds one
+                        // document-wide definition per level, so an exact
+                        // duplicate is inert and a differing one is reported.
+                        if retained != &level {
+                            self.tolerance.record(
+                                crate::leniency::DestinationDefect::RepeatedSectionNumberingLevel,
+                                group_offset,
+                            );
                         }
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF late pnseclvl differs from the retained section defaults"
-                                .to_string(),
-                        ));
+                        return Ok(());
+                    }
+                    if body_started {
+                        // A level first defined by a later section has no
+                        // document-wide default to extend.
+                        self.tolerance.record(
+                            crate::leniency::DestinationDefect::RepeatedSectionNumberingLevel,
+                            group_offset,
+                        );
+                        return Ok(());
                     }
                     return self.legacy_section_numbering.add(level);
                 },
@@ -545,9 +562,8 @@ impl<'a> Parser<'a> {
                             continue;
                         },
                         _ => {
-                            return Err(crate::Error::MalformedDocument(
-                                "unsupported control in RTF pnseclvl destination".to_string(),
-                            ));
+                            self.ignore_numbering_control();
+                            continue;
                         },
                     };
                     if key == "format" {
@@ -585,6 +601,18 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         Err(crate::Error::UnexpectedEof)
+    }
+
+    /// Skip a control word the `\pn` and `\pnseclvl` grammar does not list.
+    ///
+    /// Word writes the paragraph's list linkage (`\ilvlN`, `\lsN`) inside
+    /// `{\*\pn ...}`; RTF 1.9.1 tells readers to ignore control words a
+    /// destination does not define.
+    fn ignore_numbering_control(&mut self) {
+        let offset = self.token_offset(self.pos);
+        self.tolerance
+            .record(crate::leniency::DestinationDefect::IgnoredControl, offset);
+        self.pos += 1;
     }
 
     pub(super) fn parse_legacy_paragraph_numbering(&mut self) -> crate::Result<()> {
@@ -636,9 +664,11 @@ impl<'a> Parser<'a> {
             ));
         }
         if self.legacy_paragraph_numbering.len() >= crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF contains too many pn destinations".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF pn destinations",
+                observed: self.legacy_paragraph_numbering.len().saturating_add(1),
+                limit: crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS,
+            });
         }
         self.pos += 1;
         let mut level = None;
@@ -949,10 +979,10 @@ impl<'a> Parser<'a> {
                         once!("revision-format", "pnrnfc");
                         revision.number_format = Some(value(*parameter, "pnrnfc")?);
                     },
+                    // Word writes `\pnrnot0`; a zero turns the flag off.
                     ControlWord::LegacyNumberingRevisionNoTrack(parameter) => {
-                        require_parameterless(*parameter, "pnrnot")?;
                         once!("revision-no-track", "pnrnot");
-                        revision.no_tracking = true;
+                        revision.no_tracking = toggle(*parameter, "pnrnot")?;
                     },
                     ControlWord::LegacyNumberingRevisionParagraph(parameter) => {
                         once!("revision-paragraph", "pnrpnbr");
@@ -980,9 +1010,8 @@ impl<'a> Parser<'a> {
                         revision.text_start = Some(value(*parameter, "pnrxst")?);
                     },
                     _ => {
-                        return Err(crate::Error::MalformedDocument(
-                            "unsupported control in RTF pn destination".to_string(),
-                        ));
+                        self.ignore_numbering_control();
+                        continue;
                     },
                 },
                 Some(_) => {
@@ -1047,9 +1076,11 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             if value.len() > crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF pnseclvl text exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "RTF legacy-numbering text bytes",
+                    observed: value.len(),
+                    limit: crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES,
+                });
             }
         }
         Err(crate::Error::UnexpectedEof)

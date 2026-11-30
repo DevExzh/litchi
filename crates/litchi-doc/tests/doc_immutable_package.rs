@@ -176,31 +176,30 @@ fn path_open_seals_an_owned_snapshot_and_checks_input_limit() {
 }
 
 #[test]
-fn lenient_read_owner_does_not_bypass_strict_transaction_validation() {
+fn lenient_read_owner_edits_like_a_strict_one() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/ole/doc/duplicate-style-names.doc");
     let bytes = std::fs::read(path).unwrap();
-    let package = Package::from_bytes_with_options(
+    let lenient = Package::from_bytes_with_options(
         &bytes,
         OpenOptions::default().leniency(litchi_doc::Leniency::TolerateStylesheetDefects),
     )
     .unwrap();
     assert_eq!(
-        package.leniency(),
+        lenient.leniency(),
         litchi_doc::Leniency::TolerateStylesheetDefects
     );
-    assert!(!package.document().tolerance_report().defects().is_empty());
-    let dropped = package
-        .edit()
-        .expect("malformed body is not read during edit construction");
-    assert_eq!(dropped.retained_render_bytes(), None);
-    drop(dropped);
-    let mut edit = package
-        .edit()
-        .expect("edit construction is deferred until the first body operation");
-    assert!(
-        edit.changes().is_err(),
-        "the body engine still requires strict validation"
+    let strict = Package::from_bytes(&bytes).unwrap();
+    // The stylesheet repairs apply under every leniency, so both owners
+    // report them and the body engine opens either.
+    assert!(!lenient.document().tolerance_report().defects().is_empty());
+    assert_eq!(
+        lenient.document().tolerance_report(),
+        strict.document().tolerance_report()
     );
-    assert_eq!(package.to_bytes().unwrap(), bytes);
+    for package in [&lenient, &strict] {
+        let mut edit = package.edit().expect("edit construction");
+        assert_eq!(edit.changes().expect("the body engine opens").len(), 0);
+    }
+    assert_eq!(lenient.to_bytes().unwrap(), bytes);
 }

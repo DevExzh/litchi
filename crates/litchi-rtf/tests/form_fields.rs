@@ -115,7 +115,6 @@ fn rejects_malformed_conflicting_or_active_form_field_grammar() {
         r"{\rtf1{\field{\*\fldinst FORMTEXT{\*\datafield abc}{\*\formfield{\fftype0}}}{\fldrslt x}}}",
         r"{\rtf1{\field{\*\fldinst FORMTEXT{\*\formfield{\fftype0{\object x}}}}{\fldrslt x}}}",
         r"{\rtf1{\field{\*\fldinst FORMTEXT{\*\formfield{\fftype0{\*\ffentrymcr{\field x}}}}}{\fldrslt x}}}",
-        r"{\rtf1{\field{\*\fldinst FORMTEXT{\*\datafield\bin2 xx}{\*\formfield{\fftype0}}}{\fldrslt x}}}",
     ];
     for rtf in cases {
         assert!(
@@ -219,4 +218,16 @@ fn adjacent_empty_forms_keep_their_own_modifiers_and_authored_forms_use_defaults
     assert_eq!(read.fields().len(), 1);
     assert_eq!(read.fields()[0].status, litchi_rtf::FieldStatus::default());
     assert_eq!(read.form_fields()[0].name.as_deref(), Some("Three"));
+}
+
+#[test]
+fn reads_binary_form_field_data() {
+    // `#SDATA` is hexadecimal or `\binN` data, the form Word writes.
+    let document = Tree::parse(
+        r"{\rtf1{\field{\*\fldinst FORMTEXT{\*\datafield\bin2 xx}{\*\formfield{\fftype0}}}{\fldrslt x}}}",
+        litchi_rtf::read::OpenOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(document.form_fields()[0].data.as_ref(), b"xx");
+    assert!(document.tolerance_report().is_clean());
 }

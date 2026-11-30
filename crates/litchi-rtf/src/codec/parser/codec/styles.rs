@@ -4254,11 +4254,15 @@ impl<'a> Parser<'a> {
                 },
                 leader: state.pending_tab_leader.unwrap_or(TabLeader::None),
             };
-            state.paragraph.tab_stops.push(tab).map_err(|_err| {
-                crate::Error::MalformedDocument(
-                    "RTF paragraph exceeds the 64-tab safety limit".to_string(),
-                )
-            })?;
+            state
+                .paragraph
+                .tab_stops
+                .set(tab)
+                .map_err(|_err| crate::Error::LimitExceeded {
+                    resource: "RTF paragraph tab stops",
+                    observed: crate::MAX_PARAGRAPH_TAB_STOPS.saturating_add(1),
+                    limit: crate::MAX_PARAGRAPH_TAB_STOPS,
+                })?;
             state.pending_tab_alignment = None;
             state.pending_tab_leader = None;
             Ok(())

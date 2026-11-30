@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{FontPage, FontPitch, write::Writer};
 
@@ -54,12 +56,10 @@ fn rejects_malformed_extended_font_metadata() {
         r"{\rtf1 Body{\fonttbl{\f0\fnil Arial;}}}",
         r"{\rtf1{\fonttbl{\f0\fnil Arial;}{\f0\fnil Times;}}}",
         r"{\rtf1{\fonttbl{\f-1\fnil Arial;}}}",
-        r"{\rtf1{\fonttbl{\f0\fnil\fprq3 Arial;}}}",
         r"{\rtf1{\fonttbl{\f0\fnil{\*\panose 0202}Arial;}}}",
         r"{\rtf1{\fonttbl{\f0\fnil{\*\panose 0202060305040502030Z}Arial;}}}",
         r"{\rtf1{\fonttbl{\f0\fnil{\*\falt A}{\*\falt B}Arial;}}}",
         r"{\rtf1{\fonttbl{\f0\fnil{\*\falt {\field X}}Arial;}}}",
-        r"{\rtf1{\fonttbl{\f0\fnil;}}}",
     ];
     for source in malformed {
         assert!(
@@ -124,4 +124,27 @@ fn parses_real_libreoffice_font_metadata_fixture() {
     assert_eq!(first.alternate_name.as_deref(), Some("Bookman Old Style"));
     assert_eq!(first.panose, Some([2, 2, 6, 3, 5, 4, 5, 2, 3, 4]));
     assert_eq!(first.pitch, FontPitch::Variable);
+}
+
+#[test]
+fn undefined_font_pitch_keeps_the_default_pitch() {
+    use litchi_rtf::leniency::FontDefect;
+
+    repair_support::assert_repaired(
+        r"{\rtf1{\fonttbl{\f0\fnil\fprq3 Arial;}}}",
+        litchi_rtf::leniency::Defect::from(FontDefect::InvalidPitch),
+    );
+}
+
+#[test]
+fn reads_an_empty_font_name() {
+    // The font-table grammar spells the name `#PCDATA`; Word writes
+    // `{\f0\fnil \fcharset0 \fprq2 ;}` for a font it cannot name.
+    let document = Tree::parse(
+        r"{\rtf1{\fonttbl{\f0\fnil;}}}",
+        litchi_rtf::read::OpenOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(document.font_table().get(0).unwrap().name, "");
+    assert!(document.tolerance_report().is_clean());
 }

@@ -335,7 +335,8 @@ impl<'a> Parser<'a> {
     pub(super) fn finalize_nested_row(&mut self, level: u8) -> crate::Result<()> {
         self.drain_nested_to(level)?;
         let state = self.current_state()?.clone();
-        let geometry = resolve_row_geometry(&state)?;
+        let mut repaired = false;
+        let geometry = resolve_row_geometry(&state, &mut repaired)?;
         let cell_defaults = crate::TableRowCellDefaults {
             borders: state.table_default_borders.clone(),
             padding: state.table_default_padding.clone(),
@@ -343,8 +344,12 @@ impl<'a> Parser<'a> {
             preferred_cell_width: resolve_preferred_width(
                 state.table_default_width_unit,
                 state.table_default_width_value,
+                &mut repaired,
             )?,
         };
+        if repaired {
+            self.record_table_width_repair(self.token_offset(self.pos.saturating_sub(1)));
+        }
         let builder = self.ensure_nested_builder(level)?;
         if !builder.cell_text.is_empty()
             || !builder.cell_nested.is_empty()

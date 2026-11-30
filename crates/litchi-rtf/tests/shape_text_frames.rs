@@ -93,16 +93,22 @@ fn rejects_hostile_shape_text_grammar_and_resource_abuse() {
     assert!(document.set_background_shape(shape).is_err());
 }
 #[test]
-fn shape_text_baseline_controls_fail_closed() {
+fn shape_text_baseline_controls_are_ignored() {
+    // Shape text is read as plain text: baseline controls are ignored and
+    // recorded, and every run's text is kept.
     for source in [
         r#"{\rtf1{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \super One\nosupersub Two}}}}"#,
         r#"{\rtf1{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \up2 One\dn2 Two}}}}"#,
         r#"{\rtf1{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \aup2 One\aup4 Two}}}}"#,
         r#"{\rtf1{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 202}}{\shptxt \adn2 One\adn4 Two}}}}"#,
     ] {
-        assert!(
-            Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
-            "shape text baseline controls must be rejected"
-        );
+        let document = Tree::parse(source, litchi_rtf::read::OpenOptions::default()).unwrap();
+        assert_eq!(document.shapes()[0].text, "OneTwo");
+        assert!(document.tolerance_report().iter().any(|tolerated| {
+            tolerated.defect
+                == litchi_rtf::leniency::Defect::from(
+                    litchi_rtf::leniency::DestinationDefect::MixedStoryBaseline,
+                )
+        }));
     }
 }

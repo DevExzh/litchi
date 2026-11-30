@@ -145,18 +145,21 @@ fn native_rtf_edit_reopen_and_inverse_keep_the_original_word_source() {
         "RTF_MINIMAL_006: plain native Microsoft Word paragraph."
     );
     let before = source.to_bytes().unwrap();
-    let refusal = source
+    // Word's mixed run formatting is kept: the paragraph's source segment
+    // is spliced.
+    let replaced = source
         .set(
             "/body/p[1]",
             litchi::props! {litchi::Key::wire("text") => "replace mixed formatting"},
         )
-        .unwrap_err();
-    assert_eq!(refusal.code(), litchi::Code::UnsupportedCapability);
-    assert!(
-        std::error::Error::source(&refusal)
+        .unwrap();
+    assert_eq!(
+        litchi::open_bytes(replaced.to_bytes().unwrap())
             .unwrap()
-            .to_string()
-            .contains("mixed run or paragraph formatting")
+            .text()
+            .unwrap()
+            .trim(),
+        "replace mixed formatting"
     );
     assert_eq!(source.to_bytes().unwrap(), before);
     let commit = source

@@ -112,10 +112,10 @@ impl Document {
     /// Every non-structural defect the reader repaired while opening this
     /// document, in discovery order.
     ///
-    /// The report covers the opt-in [`crate::StylesheetDefect`] repairs a
-    /// lenient open performed and the Word-compatible [`crate::SprmDefect`],
-    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] repairs
-    /// every open applies. An empty report means the document conformed; see
+    /// The report covers the Word-compatible repairs every open applies, such
+    /// as the [`crate::StylesheetDefect`], [`crate::SprmDefect`],
+    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones. An
+    /// empty report means the document conformed; see
     /// [`crate::ToleranceReport`].
     #[must_use]
     pub fn tolerance_report(&self) -> &crate::leniency::ToleranceReport {
@@ -173,11 +173,12 @@ impl Document {
         })
     }
 
-    /// Strictly access the deprecated table-character cache (`PlcfTch`).
+    /// Access the deprecated table-character cache (`PlcfTch`).
     ///
-    /// Parsing is deferred because Word itself is instructed to ignore this
-    /// producer cache. The cache is exposed as metadata only and is never
-    /// acted upon.
+    /// Word itself is instructed to ignore this producer cache, so it is
+    /// exposed as metadata only and never acted upon. A cache that does not
+    /// parse reads as `None` and is listed in [`Self::tolerance_report`] as
+    /// [`crate::AuxiliaryTableDefect::TableCharacterCache`].
     pub fn table_character_cache(&self) -> Result<Option<&TableCharacterCache>> {
         self.0
             .table_char_cache
@@ -221,30 +222,17 @@ impl Document {
             .map_err(|error| PackageError::Corrupted(format!("invalid saved-by metadata: {error}")))
     }
 
-    /// Strictly access the inert main-document saved selection (`Selsf`).
+    /// Access the inert main-document saved selection (`Selsf`).
     ///
     /// Selection state is a historical Word UI cache. The returned record is
-    /// never applied to document navigation or host selection state, and its
-    /// optional malformed bytes are reported only when this accessor is used.
+    /// never applied to document navigation or host selection state. The
+    /// record is validated against the main story when the document opens; a
+    /// record that is not a valid selection reads as `None` and is listed in
+    /// [`Self::tolerance_report`] as
+    /// [`crate::AuxiliaryTableDefect::SavedSelection`].
     pub fn saved_selection(&self) -> Result<Option<&SavedSelection>> {
         match self.0.saved_selection.get_or_init(|| {
-            let ccp_text = self.0.fib.get_main_doc_range().1;
-            parse_deferred_source(&self.0.saved_selection_source, |source| {
-                let selection = SavedSelection::parse_bytes(source)?;
-                if selection.cp_first() > ccp_text {
-                    return Err(PackageError::Corrupted(format!(
-                        "Selsf cpFirst {} exceeds ccpText {ccp_text}",
-                        selection.cp_first()
-                    )));
-                }
-                if selection.cp_lim() > ccp_text {
-                    return Err(PackageError::Corrupted(format!(
-                        "Selsf cpLim {} exceeds ccpText {ccp_text}",
-                        selection.cp_lim()
-                    )));
-                }
-                Ok(selection)
-            })
+            parse_deferred_source(&self.0.saved_selection_source, SavedSelection::parse_bytes)
         }) {
             Ok(value) => Ok(value.as_ref()),
             Err(error) => Err(PackageError::Deferred(error.clone())),
