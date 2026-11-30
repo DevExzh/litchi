@@ -269,6 +269,9 @@ struct PackageInner {
     edit_snapshot: Option<crate::cell_values::Snapshot>,
     /// The Workbook stream, read once for worksheet-feature reads.
     workbook_stream: OnceLock<Arc<[u8]>>,
+    /// For an Excel 4.0 or Excel 5.0/95 file, its version, original bytes
+    /// and read defects; the reader then holds the file's BIFF8 lowering.
+    legacy: Option<Arc<crate::legacy::LegacyOrigin>>,
 }
 
 impl fmt::Debug for PackageInner {
@@ -377,6 +380,9 @@ impl Package {
         options: OpenOptions<'_>,
     ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
         crate::raw::preflight_ole_file(&ole_file, options.source_limits_value())?;
+        if let Some(stream) = biff5_book_stream(&mut ole_file)? {
+            return Self::from_biff5(ole_file, stream, options).map(Ok);
+        }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
         let reader = match RawReader::from_ole_file_or_password_required(ole_file, options) {
@@ -395,6 +401,9 @@ impl Package {
         options: OpenOptions<'_>,
     ) -> Result<Self> {
         crate::raw::preflight_ole_file(&ole_file, options.source_limits_value())?;
+        if let Some(stream) = biff5_book_stream(&mut ole_file)? {
+            return Self::from_biff5(ole_file, stream, options);
+        }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
@@ -430,19 +439,158 @@ impl Package {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                legacy: None,
             }),
         })
     }
 
     pub(crate) fn from_owned_bytes(bytes: Vec<u8>, options: OpenOptions<'_>) -> Result<Self> {
+        match crate::legacy::classify_bare_stream(&bytes) {
+            Some(crate::legacy::BareStream::Excel4Worksheet) => {
+                return Self::from_biff4(bytes, options);
+            },
+            Some(crate::legacy::BareStream::Unsupported(version)) => {
+                return Err(Error::Reader(ReaderError::UnsupportedBiffVersion(
+                    version as u16,
+                )));
+            },
+            None => {},
+        }
         let cfb_limits =
             litchi_cfb::OleFileLimits::new(options.source_limits_value().max_input_bytes() as u64)?;
         let mut ole_file = OleFile::open(Cursor::new(bytes), cfb_limits)?;
         crate::raw::preflight_ole_file(&ole_file, options.source_limits_value())?;
+        if let Some(stream) = biff5_book_stream(&mut ole_file)? {
+            return Self::from_biff5(ole_file, stream, options);
+        }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
         Self::from_reader_parts(reader, options, metadata, signed)
+    }
+
+    /// Open an Excel 5.0/95 workbook whose `Book` stream is `stream`.
+    fn from_biff5(
+        mut ole_file: OleFile<Cursor<Vec<u8>>>,
+        stream: Vec<u8>,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
+        let signed = has_signature(&ole_file);
+        let metadata = eager_metadata(&mut ole_file);
+        let has_vba = ole_file.exists(&["_VBA_PROJECT_CUR"]);
+        let mut lowered = crate::legacy::lower_biff5(
+            &stream,
+            options.source_limits_value().max_aggregate_bytes(),
+            has_vba,
+        )?;
+        drop(stream);
+        lowered
+            .report
+            .append_property_sets(|path| ole_file.property_set_stream(path));
+        let bytes = ole_file.into_inner().into_inner();
+        Self::from_lowered(
+            crate::records::BiffVersion::Biff5,
+            bytes,
+            lowered,
+            metadata,
+            signed,
+            options,
+        )
+    }
+
+    /// Open an Excel 4.0 worksheet file.
+    fn from_biff4(bytes: Vec<u8>, options: OpenOptions<'_>) -> Result<Self> {
+        let lowered = crate::legacy::lower_biff4(
+            &bytes,
+            options.source_limits_value().max_aggregate_bytes(),
+        )?;
+        Self::from_lowered(
+            crate::records::BiffVersion::Biff4,
+            bytes,
+            lowered,
+            Metadata::default(),
+            false,
+            options,
+        )
+    }
+
+    /// Write a lowered legacy file as its BIFF8 image and adopt the reader
+    /// of that image, retaining the original bytes for publication.
+    fn from_lowered(
+        version: crate::records::BiffVersion,
+        bytes: Vec<u8>,
+        lowered: crate::legacy::Lowered,
+        metadata: Metadata,
+        signed: bool,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
+        let crate::legacy::Lowered {
+            mut book,
+            mut report,
+        } = lowered;
+        book.properties = metadata.clone();
+        let written = crate::writer::book::write(&book).map_err(|error| match error {
+            crate::writer::book::WriteError::Reopen(error) => error,
+            crate::writer::book::WriteError::Container(error) => Error::Cfb(error),
+            crate::writer::book::WriteError::SheetFeatures(_) => Error::Reader(
+                ReaderError::Internal("the BIFF8 image of a legacy workbook was refused"),
+            ),
+        })?;
+        drop(book);
+        crate::legacy::record_findings(version, &mut report, &written.findings);
+        let image = written.package;
+        let PackageState::Eager { reader, .. } = &image.inner.state else {
+            return Err(Error::Reader(ReaderError::Internal(
+                "the BIFF8 image of a legacy workbook is not eager",
+            )));
+        };
+        let metadata_cache = OnceLock::new();
+        let _ = metadata_cache.set(metadata);
+        Ok(Self {
+            inner: Arc::new(PackageInner {
+                state: PackageState::Eager {
+                    reader: Arc::clone(reader),
+                    encryption: None,
+                },
+                policy: RetainedPolicy::Eager {
+                    source_limits: options.source_limits_value(),
+                    leniency: options.leniency_value(),
+                    compatibility_profile: options.compatibility_profile_value(),
+                },
+                signed,
+                metadata: metadata_cache,
+                catalog: OnceLock::new(),
+                edit_snapshot: None,
+                workbook_stream: OnceLock::new(),
+                legacy: Some(Arc::new(crate::legacy::LegacyOrigin {
+                    version,
+                    bytes,
+                    report,
+                })),
+            }),
+        })
+    }
+
+    /// The BIFF version of an Excel 4.0 ([`crate::records::BiffVersion::Biff4`])
+    /// or Excel 5.0/95 ([`crate::records::BiffVersion::Biff5`]) file, which is
+    /// read-only; `None` for an Excel 97-2003 workbook.
+    #[must_use]
+    pub fn legacy_version(&self) -> Option<crate::records::BiffVersion> {
+        self.inner.legacy.as_ref().map(|legacy| legacy.version)
+    }
+
+    /// Refuse `operation` on a read-only Excel 4.0 or Excel 5.0/95 package.
+    pub(crate) fn refuse_read_only(
+        &self,
+        operation: &'static str,
+    ) -> std::result::Result<(), ReaderError> {
+        match &self.inner.legacy {
+            Some(legacy) => Err(ReaderError::ReadOnly {
+                version: legacy.version,
+                operation,
+            }),
+            None => Ok(()),
+        }
     }
 
     fn from_reader_parts(
@@ -470,6 +618,7 @@ impl Package {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                legacy: None,
             }),
         })
     }
@@ -640,6 +789,7 @@ impl Package {
 
     /// Admit edited bytes under this package's retained read policy.
     pub(crate) fn republish_bytes(&self, bytes: Vec<u8>) -> Result<Self> {
+        self.refuse_read_only("publish an edit")?;
         ensure_source_fence(&self.inner)?;
         let result = (|| -> Result<Self> {
             match self.inner.policy {
@@ -872,7 +1022,10 @@ impl Package {
         ensure_publication_allowed(&self.inner)?;
         match &self.inner.state {
             PackageState::Eager { reader, .. } => {
-                let bytes = reader.get_ref().get_ref();
+                let bytes = match &self.inner.legacy {
+                    Some(legacy) => &legacy.bytes,
+                    None => reader.get_ref().get_ref(),
+                };
                 litchi_cfb::atomic::save(
                     path,
                     durability,
@@ -1191,7 +1344,14 @@ impl Workbook {
                 })();
                 finish_source_fence(&self.package, result)
             },
-            PackageState::Eager { reader, .. } => Ok(reader.tolerance_report().clone()),
+            PackageState::Eager { reader, .. } => match &self.package.legacy {
+                Some(legacy) => {
+                    let mut report = legacy.report.clone();
+                    report.absorb(reader.tolerance_report().clone());
+                    Ok(report)
+                },
+                None => Ok(reader.tolerance_report().clone()),
+            },
         }
     }
 
@@ -1444,6 +1604,17 @@ fn reader_ref(inner: &Arc<PackageInner>) -> Result<&RawReader> {
 }
 
 fn exact_bytes(inner: &Arc<PackageInner>) -> Result<Vec<u8>> {
+    if let Some(legacy) = &inner.legacy {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(legacy.bytes.len())
+            .map_err(|source| Error::Allocation {
+                resource: "XLS package output",
+                source,
+            })?;
+        bytes.extend_from_slice(&legacy.bytes);
+        return Ok(bytes);
+    }
     ensure_source_fence(inner)?;
     let result = (|| -> Result<Vec<u8>> {
         match &inner.state {
@@ -1484,6 +1655,9 @@ fn exact_bytes(inner: &Arc<PackageInner>) -> Result<Vec<u8>> {
 }
 
 fn stream_exact<W: Write>(inner: &Arc<PackageInner>, writer: &mut W) -> Result<()> {
+    if let Some(legacy) = &inner.legacy {
+        return writer.write_all(&legacy.bytes).map_err(Error::Io);
+    }
     ensure_source_fence(inner)?;
     let result = (|| -> Result<()> {
         match &inner.state {
@@ -1614,6 +1788,27 @@ fn eager_metadata(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Metadata {
         .get_metadata()
         .map(Metadata::from)
         .unwrap_or_default()
+}
+
+/// The `Book` stream of an Excel 5.0/95 workbook, or `None` when the
+/// compound file holds a later workbook (or none).
+fn biff5_book_stream(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Result<Option<Vec<u8>>> {
+    let name = if ole_file.exists(&["Workbook"]) {
+        "Workbook"
+    } else if ole_file.exists(&["Book"]) {
+        "Book"
+    } else {
+        return Ok(None);
+    };
+    let mut prefix = [0_u8; 8];
+    if ole_file.stream_len(&[name])? < 8 {
+        return Ok(None);
+    }
+    ole_file.read_stream_range(&[name], 0, &mut prefix)?;
+    if !crate::legacy::is_biff5_globals(&prefix) {
+        return Ok(None);
+    }
+    Ok(Some(ole_file.open_stream(&[name])?))
 }
 
 fn metadata_error_is_soft(error: &litchi_ole_common::Error) -> bool {

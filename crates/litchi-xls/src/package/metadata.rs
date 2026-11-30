@@ -362,6 +362,7 @@ impl Package {
     /// Returns [`Error::Protected`] for an encrypted workbook. Property
     /// stream errors are returned by the first accessor, verb, or commit.
     pub fn edit_metadata(&self) -> Result<Edit> {
+        self.refuse_read_only("edit the metadata")?;
         Edit::new(self)
     }
 
@@ -372,6 +373,7 @@ impl Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, and [`Error::Package`] when its result cannot be republished.
     pub fn apply_metadata(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a metadata patch")?;
         let bytes = self.to_bytes()?;
         if bytes.as_slice() != patch.before_bytes() {
             return Err(Error::PatchConflict);

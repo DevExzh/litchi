@@ -14,6 +14,9 @@ pub enum EncryptionKind {
     CryptoApi,
     /// An unknown `wEncryptionType` value.
     Unknown(u16),
+    /// The XOR obfuscation of an Excel 4.0 or Excel 5.0/95 file, written by
+    /// the release the version names.
+    LegacyXor(crate::records::BiffVersion),
 }
 
 /// Resource dimension governed by an XLS source or edit limit.
@@ -209,6 +212,16 @@ pub enum Error {
     },
     /// End of file
     Eof(&'static str),
+    /// An Excel 4.0 or Excel 5.0/95 file is read-only: its edits, metadata
+    /// changes and re-serializing exports are refused; an unedited save
+    /// publishes its original bytes. Convert it to XLSX to edit it.
+    ReadOnly {
+        /// The BIFF version of the file: [`crate::records::BiffVersion::Biff4`]
+        /// or [`crate::records::BiffVersion::Biff5`].
+        version: crate::records::BiffVersion,
+        /// The refused operation.
+        operation: &'static str,
+    },
 }
 
 impl fmt::Debug for Error {
@@ -369,6 +382,11 @@ impl fmt::Debug for Error {
                 .field("found", found)
                 .finish(),
             Error::Eof(context) => formatter.debug_tuple("Error::Eof").field(context).finish(),
+            Error::ReadOnly { version, operation } => formatter
+                .debug_struct("Error::ReadOnly")
+                .field("version", version)
+                .field("operation", operation)
+                .finish(),
         }
     }
 }
@@ -397,6 +415,11 @@ impl fmt::Display for Error {
             },
             Error::PasswordRequired => write!(f, "Workbook password is required"),
             Error::InvalidPassword => write!(f, "Invalid workbook password"),
+            Error::UnsupportedEncryption(EncryptionKind::LegacyXor(version)) => write!(
+                f,
+                "Unsupported workbook encryption: {} protected by XOR obfuscation is not decrypted",
+                crate::legacy::described(*version)
+            ),
             Error::UnsupportedEncryption(kind) => {
                 write!(f, "Unsupported workbook encryption: {kind:?}")
             },
@@ -526,6 +549,11 @@ impl fmt::Display for Error {
             Error::Eof(context) => {
                 write!(f, "End of file: {context}")
             },
+            Error::ReadOnly { version, operation } => write!(
+                f,
+                "{} is read-only and cannot be changed ({operation}); convert it to XLSX to edit it",
+                crate::legacy::described(*version)
+            ),
         }
     }
 }
@@ -686,6 +714,10 @@ impl From<Error> for litchi_core::sheet::Error {
             | Error::UnsupportedEncryption(_) => {
                 refused(RefusalKind::Protected, "the XLS workbook is encrypted")
             },
+            Error::ReadOnly { .. } => refused(
+                RefusalKind::UnsupportedContent,
+                "an Excel 4.0 or Excel 5.0/95 workbook is read-only",
+            ),
             Error::UnsupportedBiffVersion(_) | Error::UnsupportedFeature(_) => refused(
                 RefusalKind::UnsupportedContent,
                 "the XLS workbook uses an unsupported feature",

@@ -189,6 +189,7 @@ impl Package {
     /// stream errors are returned by the first feature verb or commit after
     /// deferred materialization.
     pub fn edit_sheet_features(&self) -> edit::Result<edit::Edit> {
+        self.refuse_read_only("edit sheet features")?;
         edit::Edit::new(self)
     }
 
@@ -200,6 +201,7 @@ impl Package {
     /// Returns [`edit::Error::PatchConflict`] when this package is not the
     /// patch's source.
     pub fn apply_sheet_features(&self, patch: &edit::Patch) -> edit::Result<edit::Commit> {
+        self.refuse_read_only("apply a sheet-feature patch")?;
         edit::apply(self, patch)
     }
 }
