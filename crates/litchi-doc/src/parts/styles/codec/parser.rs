@@ -255,8 +255,8 @@ fn parse_style(
             ));
         },
     };
-    // MS-DOC 2.9.260 fixes cupx per style kind; the count only says how many
-    // length-prefixed sets follow, so the stored sets are read as written.
+    // MS-DOC 2.9.260 fixes cupx per style kind. Like LibreOffice, the sets
+    // are read by the style kind, bounded by the record, whatever cupx says.
     if property_count != expected_count {
         tolerance.record(StyleDefect::PropertyCount, index);
     }
@@ -297,11 +297,15 @@ fn parse_style(
     }
 
     let mut offset = terminator_end;
-    let mut property_sets = Vec::with_capacity(usize::from(property_count));
+    let mut property_sets = Vec::with_capacity(usize::from(expected_count));
     // LPStd.cbStd bounds every formatting set: a set cut short by the end of
     // the record holds no more bytes, and a set whose cbUpx no longer fits
-    // reads as absent.
-    for _ in 0..property_count {
+    // reads as absent. A record that ends where a set would begin simply
+    // stores fewer sets, which cupx then also says.
+    for _ in 0..expected_count {
+        if offset == std.len() && property_count != expected_count {
+            break;
+        }
         let Ok(size) = read_u16(std, offset, "LPUpx.cbUpx") else {
             tolerance.record(StyleDefect::TruncatedPropertySet, index);
             offset = std.len();
@@ -327,7 +331,8 @@ fn parse_style(
                 Some(0) => {},
                 Some(_) => tolerance.record(StyleDefect::PropertySetPadding, index),
                 None => {
-                    tolerance.record(StyleDefect::TruncatedPropertySet, index);
+                    // The set is complete; only its alignment byte is missing.
+                    tolerance.record(StyleDefect::PropertySetPadding, index);
                     break;
                 },
             }

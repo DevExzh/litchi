@@ -470,12 +470,12 @@ pub enum StyleDefect {
     /// name and never compares it with the slot.
     FixedStyleId,
     /// `StdfBase.cupx` did not match the number of formatting sets the style
-    /// kind defines. The sets the record stores are read in order, and a set
-    /// the kind defines but the record omits reads as absent.
+    /// kind defines. The sets the kind defines are read in order up to the
+    /// end of the record, whatever `cupx` says, and a set the record does not
+    /// hold reads as absent.
     ///
     /// MS-DOC 2.9.260 states the writer constraint. LibreOffice reads the
-    /// sets by the style kind and stops at the end of the record
-    /// (`WW8RStyle::ImportGrupx`).
+    /// sets the same way (`WW8RStyle::ImportGrupx`).
     PropertyCount,
     /// A formatting set's `cbUpx` ran past the end of its `STD`, or the
     /// `STD` ended before a set's `cbUpx`. The set is cut to the bytes the
@@ -485,11 +485,13 @@ pub enum StyleDefect {
     /// to the set; LibreOffice cuts `cbUpx` the same way
     /// (`WW8RStyle::ImportUPX`).
     TruncatedPropertySet,
-    /// The alignment byte after an odd-length formatting set was not zero.
+    /// The alignment byte after an odd-length formatting set was not zero, or
+    /// the record ended before it.
     ///
     /// MS-DOC 2.9.337: the padding "MUST be written as a zero value", a
     /// writer constraint. The byte is outside the set, and LibreOffice skips
-    /// it unread, so the stored value is ignored.
+    /// it unread, so the stored value is ignored and a missing one changes
+    /// nothing.
     PropertySetPadding,
     /// A `STD` held bytes after its last formatting set. The bytes are
     /// ignored.

@@ -684,6 +684,41 @@ fn formatting_set_count_and_length_defects_are_cut_to_the_record() {
         (Some(15), vec![0x03, 0x24, 1], Vec::new())
     );
 
+    // A cupx that says one set while the record stores both: the sets the
+    // kind defines are read, as LibreOffice reads them.
+    let mut slots = vec![None; 16];
+    slots[15] = Some(with_property_count(
+        std_record(0x0FFE, 1, 0, 15, "Both", &[&[15, 0], &[0x35, 0x08, 1]]),
+        1,
+    ));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(
+        sheet.get(15).unwrap().character_properties(),
+        Some(&[0x35, 0x08, 1][..])
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertyCount), 15)]
+    );
+
+    // An odd set at the very end of the record without its alignment byte is
+    // complete; only the padding is reported.
+    let mut record = std_record(0x0FFE, 2, 10, 15, "Unpadded", &[&[0x35, 0x08, 1]]);
+    record.pop();
+    let size = record.len() as u16;
+    record[6..8].copy_from_slice(&size.to_le_bytes());
+    let mut slots = vec![None; 16];
+    slots[15] = Some(record);
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(
+        sheet.get(15).unwrap().character_properties(),
+        Some(&[0x35, 0x08, 1][..])
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertySetPadding), 15)]
+    );
+
     // A character set whose cbUpx runs past the record is cut to the bytes
     // the record holds.
     let mut record = std_record(0x0FFE, 1, 0, 15, "Cut", &[&[15, 0], &[0x35, 0x08, 1]]);
