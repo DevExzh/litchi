@@ -818,7 +818,8 @@ pub enum WorksheetDefect {
     /// observed value is its length.
     HeaderFooterTruncated,
     /// An `HLink` record (MS-XLS 2.4.140) held a `HyperlinkString`
-    /// ([MS-OSHARED] 2.3.7.9) whose terminator slot was not NUL.
+    /// ([MS-OSHARED] 2.3.7.9) whose terminator slot held a control character
+    /// (below U+0020) other than NUL.
     ///
     /// The slot is read as the terminator and the text is the units before
     /// it; LibreOffice skips the display name these producers write. The
@@ -908,7 +909,9 @@ impl WorksheetDefect {
                 "Sheet protection details exist without Protect"
             },
             WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
-            WorksheetDefect::HyperlinkStringTerminator => "HLink string terminator is not NUL",
+            WorksheetDefect::HyperlinkStringTerminator => {
+                "HLink string terminator is a control character other than NUL"
+            },
             WorksheetDefect::FormulaStringMismatch => {
                 "String record follows a Formula recalculation placeholder"
             },

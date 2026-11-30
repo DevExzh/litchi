@@ -401,4 +401,13 @@ fn a_non_nul_hyperlink_string_terminator_is_read_as_the_terminator() {
     let mut data = url_link();
     data[32 + 4..32 + 6].copy_from_slice(&0u16.to_le_bytes());
     assert!(parse_hlink_record(&data, &limits()).is_err());
+    // So does a printable unit in the terminator slot, which could be text,
+    // and an embedded NUL before a control-character terminator.
+    let mut data = url_link();
+    data[terminator..terminator + 2].copy_from_slice(&u16::from(b'X').to_le_bytes());
+    assert!(parse_hlink_record(&data, &limits()).is_err());
+    let mut data = url_link();
+    data[terminator..terminator + 2].copy_from_slice(&3u16.to_le_bytes());
+    data[32 + 4..32 + 6].copy_from_slice(&0u16.to_le_bytes());
+    assert!(parse_hlink_record(&data, &limits()).is_err());
 }

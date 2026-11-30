@@ -35,12 +35,13 @@ pub fn parse_hlink_record(data: &[u8], limits: &SourceLimits) -> Result<Hyperlin
 }
 
 /// Parse an `HLink` payload, also returning the stored terminator of the
-/// first `HyperlinkString` whose last code unit was not NUL.
+/// first `HyperlinkString` whose last code unit was a control character
+/// other than NUL.
 ///
 /// [MS-OSHARED] 2.3.7.9 counts the terminating NUL in a `HyperlinkString`'s
-/// length. Some producers store another value in that last slot; it is read
-/// as the terminator, so the text is the units before it. LibreOffice skips
-/// the display name altogether.
+/// length. Some producers store another control character in that last slot;
+/// it is read as the terminator, so the text is the units before it.
+/// LibreOffice skips the display name altogether.
 pub(super) fn parse_hlink_record_reporting(
     data: &[u8],
     limits: &SourceLimits,
@@ -423,11 +424,13 @@ impl<'a> Cursor<'a> {
             .ok_or_else(|| Error::InvalidData("HyperlinkString size overflow".to_string()))?;
         let data = self.take(bytes)?;
         let last = u16::from_le_bytes([data[bytes - 2], data[bytes - 1]]);
-        if last == 0 {
+        // The terminator slot holds a control character (producers write
+        // 0x0003): it is still the terminator, and the text is the units
+        // before it. A printable unit there could be text, so it stays
+        // refused rather than dropped.
+        if last == 0 || last >= 0x0020 {
             return decode_terminated_utf16(data);
         }
-        // The terminator slot holds another value: it is still the
-        // terminator, and the text is the units before it.
         self.repaired_terminator.get_or_insert(last);
         decode_unterminated_utf16(&data[..bytes - 2])
     }
