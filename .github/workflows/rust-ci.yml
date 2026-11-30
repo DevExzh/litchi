@@ -135,7 +135,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           components: rustfmt
 
@@ -219,7 +219,7 @@ jobs:
           sudo apt-get install -y pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           components: clippy
 
@@ -272,7 +272,7 @@ jobs:
           sudo apt-get install -y pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Reject deprecated non-iWork API use
         run: python3 tools/non_iwork_gate.py --jobs 4 --record-file target/non-iwork-gate-reports/deprecated.json deprecated
@@ -313,7 +313,7 @@ jobs:
           sudo apt-get install -y pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       # The facade's default feature set is empty, so its suite is not
       # reachable from any per-package selection. These focused runs come
@@ -372,7 +372,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           components: clippy
 
@@ -424,7 +424,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Reject deprecated iWork-lane API use
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --record-file target/iwork-gate-reports/deprecated.json deprecated
@@ -465,7 +465,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Run iWork-lane library and integration tests
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/lib-tests-${{ matrix.shard }}.json lib-tests
@@ -502,7 +502,7 @@ jobs:
           df -h .
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       # Pull-request runs restore the caches main wrote but never save their
       # own, so they do not evict main's entries from the repository limit.
@@ -565,7 +565,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           components: clippy
 
@@ -606,7 +606,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -686,7 +686,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -733,7 +733,7 @@ jobs:
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       # All parts build the same configuration; only the lib part saves it.
       - name: Rust cache
