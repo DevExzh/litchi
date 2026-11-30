@@ -117,6 +117,18 @@ impl Presentation {
         // while the OLE file was opened, before any record was read.
         tolerance.append_container(ole.tolerance_report());
         let powerpoint_document = Arc::new(powerpoint_document);
+        // The live UserEditAtom, recovered by a stream scan when the Current
+        // User stream is missing or unreadable or its edit offset is unusable.
+        // It is located before the records are parsed: a PowerPoint 95
+        // document stream has no UserEditAtom and is reported as such rather
+        // than through its first record that does not frame as a 97-2003
+        // record.
+        let head_user_edit = crate::slide::directory::locate_head_user_edit(
+            &powerpoint_document,
+            current_user_data.as_deref(),
+            source_limits,
+            &mut tolerance,
+        )?;
         let mut parser = RecordParser::new();
         #[cfg(feature = "encryption")]
         if let Some(encryption) = &encrypted {
@@ -131,14 +143,6 @@ impl Presentation {
         #[cfg(not(feature = "encryption"))]
         parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
 
-        // The live UserEditAtom, recovered by a stream scan when the Current
-        // User stream is missing or its edit offset is unusable.
-        let head_user_edit = crate::slide::directory::locate_head_user_edit(
-            &powerpoint_document,
-            current_user_data.as_deref(),
-            source_limits,
-            &mut tolerance,
-        )?;
         #[cfg(feature = "encryption")]
         let persist_mapping = if let Some(encryption) = &encrypted {
             let mut mapping = PersistMapping::new();
@@ -314,6 +318,18 @@ impl Presentation {
         // while the OLE file was opened, before any record was read.
         tolerance.append_container(shared.tolerance_report());
         let powerpoint_document = Arc::new(powerpoint_document);
+        // The live UserEditAtom, recovered by a stream scan when the Current
+        // User stream is missing or unreadable or its edit offset is unusable.
+        // It is located before the records are parsed: a PowerPoint 95
+        // document stream has no UserEditAtom and is reported as such rather
+        // than through its first record that does not frame as a 97-2003
+        // record.
+        let head_user_edit = crate::slide::directory::locate_head_user_edit(
+            &powerpoint_document,
+            current_user_data.as_deref(),
+            source_limits,
+            &mut tolerance,
+        )?;
         let mut parser = RecordParser::new();
         #[cfg(feature = "encryption")]
         if let Some(encryption) = &encrypted {
@@ -328,14 +344,6 @@ impl Presentation {
         #[cfg(not(feature = "encryption"))]
         parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
 
-        // The live UserEditAtom, recovered by a stream scan when the Current
-        // User stream is missing or its edit offset is unusable.
-        let head_user_edit = crate::slide::directory::locate_head_user_edit(
-            &powerpoint_document,
-            current_user_data.as_deref(),
-            source_limits,
-            &mut tolerance,
-        )?;
         #[cfg(feature = "encryption")]
         let persist_mapping = if let Some(encryption) = &encrypted {
             let mut mapping = PersistMapping::new();

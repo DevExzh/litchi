@@ -642,10 +642,12 @@ fn corpus_ppt_files() -> Vec<std::path::PathBuf> {
 /// Corpus files whose metadata deviates from MS-OLEPS, with the property-set
 /// repairs they record: PowerPoint 7.0 wrote `VT_BOOL` user-defined
 /// properties as `0xFFFFFFFF`, filling the two padding bytes MS-OLEPS 2.15
-/// requires to be zero. Everything else in these decks conforms.
+/// requires to be zero, and the GovDocs1 deck carries nonzero padding as
+/// well. Everything else in these decks conforms.
 const CORPUS_PROPERTY_SET_DEVIATIONS: &[(&str, &[u32])] = &[
     ("slideshow/45543.ppt", &[8, 10]),
     ("litchi-changed/45543-transition-litchi.ppt", &[8, 10]),
+    ("govdocs1/ppt/213579.ppt", &[0]),
 ];
 
 /// Every unencrypted `.ppt` in `test-data` opens through the default path
