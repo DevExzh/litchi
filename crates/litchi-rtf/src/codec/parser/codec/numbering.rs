@@ -664,9 +664,11 @@ impl<'a> Parser<'a> {
             ));
         }
         if self.legacy_paragraph_numbering.len() >= crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF contains too many pn destinations".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF pn destinations",
+                observed: self.legacy_paragraph_numbering.len().saturating_add(1),
+                limit: crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS,
+            });
         }
         self.pos += 1;
         let mut level = None;
@@ -1074,9 +1076,11 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             if value.len() > crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF pnseclvl text exceeds the safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "RTF legacy-numbering text bytes",
+                    observed: value.len(),
+                    limit: crate::legacy_numbering::MAX_LEGACY_NUMBERING_TEXT_BYTES,
+                });
             }
         }
         Err(crate::Error::UnexpectedEof)

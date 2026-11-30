@@ -74,6 +74,27 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Interpret a retainable starred destination (see
+    /// [`super::is_retainable_destination`]) that opens at token `group`.
+    ///
+    /// When the destination's content cannot be interpreted (a
+    /// `MalformedDocument` error), the failure is marked as retainable so
+    /// the document reader can retry with the group kept as inert syntax.
+    /// Resource limits and every other error type stay hard errors.
+    pub(super) fn interpret_retainable_destination<T>(
+        &mut self,
+        group: usize,
+        parse: impl FnOnce(&mut Self) -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        let result = parse(self);
+        if matches!(result, Err(crate::Error::MalformedDocument(_)))
+            && super::is_retainable_destination(self.tokens, group)
+        {
+            self.retainable_failure = Some((group, self.pos));
+        }
+        result
+    }
+
     /// Whether the paragraph a `{\*\pn ...}` group just opened belongs to
     /// is a table paragraph or outside the body.
     pub(super) fn legacy_paragraph_numbering_owner_is_table(&self) -> bool {

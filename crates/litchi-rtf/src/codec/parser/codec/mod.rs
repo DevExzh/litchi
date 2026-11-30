@@ -57,8 +57,10 @@ pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> usize {
 /// `\shppict` picture wrapper, whose `\nonshppict` sibling or shape
 /// carries the same picture, and destinations the reader does not know.
 /// Every other destination keeps its strict reading, and so does a group
-/// holding a `\passwordhash`, which must never be skipped.
-fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
+/// holding protection syntax (`\passwordhash`, `\password`,
+/// `\protusertbl`, `\protstart`, `\protend`), which must never be
+/// skipped.
+pub(super) fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
     start != 0
         && matches!(tokens.get(start), Some(Token::OpenBrace))
         && matches!(
@@ -78,42 +80,38 @@ fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
             .get(start..group_end(tokens, start))
             .unwrap_or_default()
             .iter()
-            .any(|token| matches!(token, Token::Control(ControlWord::PasswordHash)))
+            .any(|token| {
+                matches!(
+                    token,
+                    Token::Control(
+                        ControlWord::PasswordHash
+                            | ControlWord::Password
+                            | ControlWord::ProtectionUserTable
+                            | ControlWord::ProtectionRangeStart
+                            | ControlWord::ProtectionRangeEnd
+                    )
+                )
+            })
 }
 
-/// The retainable starred groups a parse failure at token `failure` may lie
-/// in (see [`is_retainable_destination`]),
-/// innermost first: a group opening at the failing token, the group that
-/// closed just before it (destination parsers validate after consuming the
-/// closing brace), and then every group still open there.
-pub(crate) fn uninterpretable_group_candidates(tokens: &[Token<'_>], failure: usize) -> Vec<usize> {
-    let end = failure.min(tokens.len());
-    let mut open = Vec::new();
-    let mut closed_before = None;
-    for (index, token) in tokens.iter().enumerate().take(end) {
+/// The innermost retainable starred group (see [`is_retainable_destination`])
+/// still open at token `failure`, where the pre-pass found a misplaced
+/// control.
+fn enclosing_retainable_destination(tokens: &[Token<'_>], failure: usize) -> Option<usize> {
+    let mut starts = Vec::new();
+    for (index, token) in tokens.iter().enumerate().take(failure) {
         match token {
-            Token::OpenBrace => open.push(index),
+            Token::OpenBrace => starts.push(index),
             Token::CloseBrace => {
-                let start = open.pop();
-                if index + 1 == end {
-                    closed_before = start;
-                }
+                starts.pop();
             },
             Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
         }
     }
-    let mut candidates = Vec::new();
-    if is_retainable_destination(tokens, end) {
-        candidates.push(end);
-    }
-    candidates.extend(closed_before.filter(|&start| is_retainable_destination(tokens, start)));
-    candidates.extend(
-        open.iter()
-            .rev()
-            .copied()
-            .filter(|&start| is_retainable_destination(tokens, start)),
-    );
-    candidates
+    starts
+        .into_iter()
+        .rev()
+        .find(|&start| is_retainable_destination(tokens, start))
 }
 
 fn initial_body_block_capacity(
@@ -1682,6 +1680,10 @@ pub(crate) struct Parser<'a> {
     /// Sorted token indices of the starred groups read as inert opaque
     /// destinations; see [`Parser::with_uninterpretable_groups`].
     uninterpretable_groups: Vec<usize>,
+    /// The retainable destination whose interpretation failed, and the
+    /// token position the failure was raised at; see
+    /// [`Parser::interpret_retainable_destination`].
+    retainable_failure: Option<(usize, usize)>,
     /// While a table-of-contents entry is read, the `\tcfN` and `\tclN`
     /// controls found in its nested groups, with their source offsets.
     nested_entry_controls: Option<Vec<(ControlWord<'a>, usize)>>,

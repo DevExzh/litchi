@@ -16,9 +16,11 @@ impl<'a> Parser<'a> {
             ));
         }
         if self.picture_compatibility_records.len() >= crate::MAX_PICTURE_COMPATIBILITY_RECORDS {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility record count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF picture-compatibility records",
+                observed: self.picture_compatibility_records.len().saturating_add(1),
+                limit: crate::MAX_PICTURE_COMPATIBILITY_RECORDS,
+            });
         }
         let wrapper_start = self.pos;
         self.pos += if starred { 2 } else { 1 };
@@ -108,9 +110,11 @@ impl<'a> Parser<'a> {
     /// {\pict\emfblip\picw<width>\pich<height>...<hex data>}
     pub(super) fn parse_picture(&mut self) -> crate::Result<()> {
         if self.pictures.len() >= crate::picture::MAX_PICTURES {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture count exceeds the safety limit".to_string(),
-            ));
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF pictures",
+                observed: self.pictures.len().saturating_add(1),
+                limit: crate::picture::MAX_PICTURES,
+            });
         }
         let shape_properties = self.scan_picture_shape_properties()?;
         self.pos += 1; // Skip \pict
@@ -417,7 +421,6 @@ impl<'a> Parser<'a> {
             additional,
             MAX_PICTURE_DATA_BYTES,
             "RTF picture data",
-            "RTF picture data exceeds the safety limit",
         )
     }
 
@@ -426,11 +429,14 @@ impl<'a> Parser<'a> {
         additional: usize,
         limit: usize,
         resource: &'static str,
-        message: &'static str,
     ) -> crate::Result<()> {
         let remaining = limit.saturating_sub(data.len());
         if additional > remaining {
-            return Err(crate::Error::MalformedDocument(message.to_string()));
+            return Err(crate::Error::LimitExceeded {
+                resource,
+                observed: data.len().saturating_add(additional),
+                limit,
+            });
         }
         data.try_reserve_exact(additional)
             .map_err(|_err| crate::Error::AllocationFailed {
@@ -521,9 +527,11 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::OpenBrace) => {
                     if depth >= MAX_GROUP_NESTING_DEPTH {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF picture nesting depth exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "RTF picture group nesting depth",
+                            observed: depth.saturating_add(1),
+                            limit: MAX_GROUP_NESTING_DEPTH,
+                        });
                     }
                     depth += 1;
                     index += 1;
@@ -614,9 +622,11 @@ impl<'a> Parser<'a> {
                     ) =>
                 {
                     if result.properties.len() >= crate::MAX_PICTURE_SHAPE_PROPERTIES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF picture shape-property count exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "RTF picture shape properties",
+                            observed: result.properties.len().saturating_add(1),
+                            limit: crate::MAX_PICTURE_SHAPE_PROPERTIES,
+                        });
                     }
                     result.properties.push(self.parse_picture_shape_property()?);
                 },
@@ -828,9 +838,11 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     if value.len() > crate::shape::MAX_SHAPE_HYPERLINK_BYTES {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF shape-hyperlink string exceeds the safety limit".to_string(),
-                        ));
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "RTF shape-hyperlink string bytes",
+                            observed: value.len(),
+                            limit: crate::shape::MAX_SHAPE_HYPERLINK_BYTES,
+                        });
                     }
                 },
             }
@@ -951,13 +963,7 @@ mod tests {
     #[test]
     fn picture_payload_capacity_rejects_one_over_before_reserving() {
         let mut data = vec![0_u8, 1_u8];
-        assert!(
-            Parser::reserve_picture_payload_with_limit(&mut data, 0, 2, "picture", "picture",)
-                .is_ok()
-        );
-        assert!(
-            Parser::reserve_picture_payload_with_limit(&mut data, 1, 2, "picture", "picture",)
-                .is_err()
-        );
+        assert!(Parser::reserve_picture_payload_with_limit(&mut data, 0, 2, "picture").is_ok());
+        assert!(Parser::reserve_picture_payload_with_limit(&mut data, 1, 2, "picture").is_err());
     }
 }

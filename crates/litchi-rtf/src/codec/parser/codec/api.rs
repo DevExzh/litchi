@@ -56,6 +56,7 @@ impl<'a> Parser<'a> {
             },
             tolerance: crate::leniency::ToleranceReport::default(),
             uninterpretable_groups: Vec::new(),
+            retainable_failure: None,
             nested_entry_controls: None,
             mixed_story_baselines: RefCell::new(Vec::new()),
             unmapped_charset_fonts: HashMap::new(),
@@ -282,12 +283,15 @@ impl<'a> Parser<'a> {
         self.parse_reporting_failure(&mut None)
     }
 
-    /// Parse the token stream into a document; on failure, `failure` holds
-    /// the index of the token being read when the error was raised, or
-    /// `None` when the error came from whole-document validation.
+    /// Parse the token stream into a document.
+    ///
+    /// On failure, `retainable` holds the opening token of the retainable
+    /// starred destination (see `is_retainable_destination`) whose content
+    /// could not be interpreted, when the error is such a failure; it stays
+    /// `None` for resource limits, truncation, and every other error.
     pub(crate) fn parse_reporting_failure(
         mut self,
-        failure: &mut Option<usize>,
+        retainable: &mut Option<usize>,
     ) -> crate::Result<ParsedDocument<'a>> {
         // Validate document structure
         #[derive(Clone, Copy)]
@@ -521,7 +525,7 @@ impl<'a> Parser<'a> {
                     | ControlWord::FootnoteNumbering(_)
                     | ControlWord::EndnoteNumbering(_),
                 ) if contexts.len() != 1 => {
-                    *failure = Some(index);
+                    *retainable = super::enclosing_retainable_destination(self.tokens, index);
                     return Err(crate::Error::MalformedDocument(
                         "RTF note options must be root document-format controls".to_string(),
                     ));
@@ -541,7 +545,7 @@ impl<'a> Parser<'a> {
                             || context.inert_section_format
                     }) =>
                 {
-                    *failure = Some(index);
+                    *retainable = super::enclosing_retainable_destination(self.tokens, index);
                     return Err(crate::Error::MalformedDocument(
                         "RTF section note options must be root controls or visible field-result formatting"
                             .to_string(),
@@ -576,7 +580,14 @@ impl<'a> Parser<'a> {
 
         // Parse document content
         if let Err(error) = self.parse_group() {
-            *failure = Some(self.pos);
+            // The marker belongs to this error only when it was raised where
+            // the parse stopped; an earlier, recovered failure left it stale.
+            *retainable = self
+                .retainable_failure
+                .filter(|(_, position)| {
+                    *position == self.pos && matches!(error, crate::Error::MalformedDocument(_))
+                })
+                .map(|(group, _)| group);
             return Err(error);
         }
         while let Some(token) = self.tokens.get(self.pos) {
