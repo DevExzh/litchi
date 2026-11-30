@@ -576,6 +576,7 @@ impl<'s> Lowering<'s> {
         self.lower_pieces(&pieces, &pap_runs);
         self.budget.check()?;
         let header_flags = self.lower_sections(&mut word_document);
+        self.budget.check()?;
         self.lower_headers(&header_flags);
         let stylesheet = {
             let (mut mapping, report, decoder) = self.mapping();
