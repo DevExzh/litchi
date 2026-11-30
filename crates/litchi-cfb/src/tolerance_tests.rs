@@ -265,16 +265,17 @@ fn an_allocated_sector_no_chain_claims_is_recorded() {
     );
 }
 
-/// The surplus repair never relaxes the checks inside the declared length.
+/// The surplus repair never relaxes the checks inside the declared length:
+/// a chain that ends early or holds a marker stays fatal. A cycle or a link
+/// out of range is confined to the stream's own chain: the file opens, the
+/// stream is recorded as unreadable and every reader refuses it, typed.
 #[test]
-fn chain_faults_within_the_declared_length_stay_fatal() {
-    let bytes = build(&[(&["Data"], &pattern(4096, 5))]);
-    let (_, offset) = entry(&bytes, "Data");
+fn chain_faults_within_the_declared_length_stay_fatal_or_leave_the_stream_unreadable() {
+    let bytes = build(&[(&["Data"], &pattern(4096, 5)), (&["Other"], b"other")]);
+    let (sid, offset) = entry(&bytes, "Data");
     let sectors = chain(&bytes, read_u32(&bytes, offset + 116), 8, false);
     for (link, expected) in [
-        (sectors[1], "Cycle detected in regular stream chain"),
         (crate::consts::ENDOFCHAIN, "ends before its declared length"),
-        (5000, "Invalid sector index 5000"),
         (crate::consts::FREESECT, "Invalid sector marker"),
     ] {
         let mut faulted = bytes.clone();
@@ -284,9 +285,187 @@ fn chain_faults_within_the_declared_length_stay_fatal() {
             Err(OleError::CorruptedFile(message)) => {
                 assert!(message.contains(expected), "{expected}: {message}");
             },
-            other => panic!("{expected}: expected a corruption error, got {other:?}"),
+            Err(other) => panic!("{expected}: expected a corruption error, got {other:?}"),
+            Ok(_) => panic!("{expected}: expected a corruption error, the file opened"),
         }
     }
+    for (link, fault) in [
+        (sectors[1], crate::StreamChainFault::Cycle),
+        (5000, crate::StreamChainFault::OutOfRange),
+    ] {
+        let mut faulted = bytes.clone();
+        let at = fat_offset(&faulted, sectors[3]);
+        write_u32(&mut faulted, at, link);
+        let report = open_report(&faulted);
+        assert_eq!(
+            report.defects()[0],
+            crate::ToleratedDefect {
+                defect: AllocationDefect::UnreadableStream(fault).into(),
+                context: sid,
+            }
+        );
+        assert_unreadable(&faulted, &["Data"]);
+        assert_eq!(read_both(&faulted, &["Other"]), b"other");
+    }
+}
+
+/// Both readers refuse `path` with a typed error that names it.
+fn assert_unreadable(bytes: &[u8], path: &[&str]) {
+    let mut file = OleFile::open(Cursor::new(bytes.to_vec()), OleFileLimits::default()).unwrap();
+    let shared = SharedOleFile::open_owned(
+        Arc::from(bytes.to_vec()),
+        SourceVersion::new(0x7c, 0),
+        SharedOleFileLimits::default(),
+    )
+    .unwrap();
+    let mut one = [0u8; 1];
+    for result in [
+        file.open_stream(path).map(drop),
+        file.read_stream_range(path, 0, &mut one),
+        shared.open_stream(path).map(drop),
+        shared.read_stream_range(path, 0, &mut one),
+        shared.stream_cursor_at(path, 0).map(drop),
+    ] {
+        match result {
+            Err(OleError::CorruptedFile(message)) => {
+                assert!(message.contains(&format!("{path:?}")), "{message}");
+                assert!(message.contains("cannot be read"), "{message}");
+            },
+            other => panic!("{path:?}: expected a typed refusal, got {other:?}"),
+        }
+    }
+}
+
+// --- A stream whose own chain is broken ---
+
+/// A mini stream that needs two sectors and whose MiniFAT entries are all
+/// zero (the first sector links to itself), as a producer that never wrote
+/// its MiniFAT leaves behind: the file opens and the stream is unreadable.
+#[test]
+fn a_cyclic_multi_sector_mini_stream_opens_and_is_unreadable() {
+    let bytes = build(&[
+        (&["Small"], &pattern(121, 3)),
+        (&["Large"], &pattern(5000, 4)),
+    ]);
+    let (sid, offset) = entry(&bytes, "Small");
+    let start = read_u32(&bytes, offset + 116);
+    let mut faulted = bytes.clone();
+    for sector in chain(&bytes, start, 2, true) {
+        let at = minifat_offset(&faulted, sector);
+        write_u32(&mut faulted, at, 0);
+    }
+    assert_eq!(
+        start, 0,
+        "the fixture's small stream starts at mini sector 0"
+    );
+    let report = open_report(&faulted);
+    assert_eq!(
+        recorded(&report),
+        [(
+            AllocationDefect::UnreadableStream(crate::StreamChainFault::Cycle).into(),
+            sid
+        )]
+    );
+    assert_unreadable(&faulted, &["Small"]);
+    assert_eq!(read_both(&faulted, &["Large"]), pattern(5000, 4));
+    // The source bytes are kept: a copy of the source is byte-identical.
+    let mut file = OleFile::open(Cursor::new(faulted.clone()), OleFileLimits::default()).unwrap();
+    let mut copy = Vec::new();
+    file.copy_source_to(&mut copy).unwrap();
+    assert_eq!(copy, faulted);
+}
+
+/// A mini stream that fits its first mini sector never follows that
+/// sector's link, so an all-zero MiniFAT entry there is the recorded
+/// surplus-chain repair and the stream reads exactly.
+#[test]
+fn a_single_sector_mini_stream_with_a_zero_link_reads_exactly() {
+    let first = pattern(40, 1);
+    let second = pattern(60, 2);
+    let bytes = build(&[(&["First"], &first), (&["Second"], &second)]);
+    let mut faulted = bytes.clone();
+    for name in ["First", "Second"] {
+        let (_, offset) = entry(&bytes, name);
+        let start = read_u32(&bytes, offset + 116);
+        let at = minifat_offset(&faulted, start);
+        write_u32(&mut faulted, at, 0);
+    }
+    let report = open_report(&faulted);
+    assert!(
+        report
+            .iter()
+            .all(|tolerated| tolerated.defect == AllocationDefect::ChainLongerThanSize.into())
+    );
+    assert_eq!(report.defects().len(), 2);
+    assert_eq!(read_both(&faulted, &["First"]), first);
+    assert_eq!(read_both(&faulted, &["Second"]), second);
+}
+
+/// Faults outside one stream's own chain stay fatal: the root mini
+/// stream's chain, the directory chain, and two streams sharing a sector.
+#[test]
+fn faults_outside_one_streams_chain_stay_fatal() {
+    let bytes = build(&[
+        (&["Small"], &pattern(3000, 3)),
+        (&["Large"], &pattern(5000, 4)),
+        (&["Other"], &pattern(5000, 5)),
+    ]);
+    // The root mini stream's chain cycles back from its second sector.
+    let root = directory_offsets(&bytes)[0];
+    let root_start = read_u32(&bytes, root + 116);
+    let root_chain = chain(&bytes, root_start, 2, false);
+    let mut root_cycle = bytes.clone();
+    let at = fat_offset(&root_cycle, root_chain[1]);
+    write_u32(&mut root_cycle, at, root_start);
+    assert!(OleFile::open(Cursor::new(root_cycle), OleFileLimits::default()).is_err());
+    // The directory chain cycles.
+    let directory = read_u32(&bytes, 0x30);
+    let mut directory_cycle = bytes.clone();
+    let at = fat_offset(&directory_cycle, directory);
+    write_u32(&mut directory_cycle, at, directory);
+    assert!(OleFile::open(Cursor::new(directory_cycle), OleFileLimits::default()).is_err());
+    // Two streams share their start sector.
+    let (_, large) = entry(&bytes, "Large");
+    let (_, other) = entry(&bytes, "Other");
+    let mut shared_start = bytes.clone();
+    let start = read_u32(&bytes, large + 116);
+    write_u32(&mut shared_start, other + 116, start);
+    assert!(OleFile::open(Cursor::new(shared_start), OleFileLimits::default()).is_err());
+}
+
+// --- A MiniFAT that nothing uses ---
+
+/// A header MiniFAT whose chain cannot be followed is ignored and recorded
+/// when nothing is stored in the mini stream; when a stream needs it, the
+/// broken chain stays fatal.
+#[test]
+fn a_broken_minifat_is_ignored_only_when_nothing_uses_the_mini_stream() {
+    // Only regular streams: point the declared one-sector MiniFAT at the
+    // first sector of an eight-sector stream, so its chain runs too long.
+    let bytes = build(&[
+        (&["Large"], &pattern(4096, 4)),
+        (&["Host"], &pattern(5000, 6)),
+    ]);
+    assert_eq!(read_u32(&bytes, 0x40), 0, "the fixture has no MiniFAT");
+    let (_, large) = entry(&bytes, "Large");
+    let large_start = read_u32(&bytes, large + 116);
+    let mut stale = bytes.clone();
+    write_u32(&mut stale, 0x3c, large_start);
+    write_u32(&mut stale, 0x40, 1);
+    assert_eq!(
+        recorded(&open_report(&stale)),
+        [(AllocationDefect::UnusedMiniFat.into(), large_start)]
+    );
+    assert_eq!(read_both(&stale, &["Large"]), pattern(4096, 4));
+    assert_eq!(read_both(&stale, &["Host"]), pattern(5000, 6));
+
+    // With a small stream the same broken MiniFAT stays fatal.
+    let small = build(&[(&["Small"], b"small"), (&["Large"], &pattern(4096, 4))]);
+    let (_, large) = entry(&small, "Large");
+    let large_start = read_u32(&small, large + 116);
+    let mut needed = small.clone();
+    write_u32(&mut needed, 0x3c, large_start);
+    assert!(OleFile::open(Cursor::new(needed), OleFileLimits::default()).is_err());
 }
 
 // --- Zero-size stream whose start sector is not ENDOFCHAIN ---
@@ -781,6 +960,37 @@ fn directory_entry_framing_stays_fatal() {
             "field {field} = {value}"
         );
     }
+}
+
+/// A classic Mac root entry holds "Root Entry" as 8-bit text with an odd
+/// name length. SID 0 is the root by position, so any length up to 64
+/// reads as the root and is recorded; an odd length elsewhere, or a root
+/// length past 64, stays fatal.
+#[test]
+fn an_odd_root_name_length_reads_as_the_root_and_is_recorded() {
+    let bytes = build(&[(&["Data"], b"payload")]);
+    let root = directory_offsets(&bytes)[0];
+    for length in [11u16, 0, 1, 63] {
+        let mut mac = bytes.clone();
+        mac[root..root + 64].fill(0);
+        mac[root..root + 10].copy_from_slice(b"Root Entry");
+        mac[root + 64..root + 66].copy_from_slice(&length.to_le_bytes());
+        assert_eq!(
+            recorded(&open_report(&mac)),
+            [(crate::DirectoryDefect::RootEntryFields.into(), 0)],
+            "length {length}"
+        );
+        assert_eq!(read_both(&mac, &["Data"]), b"payload");
+        let file = OleFile::open(Cursor::new(mac), OleFileLimits::default()).unwrap();
+        assert_eq!(file.root_entry().unwrap().name, "Root Entry");
+    }
+    let mut too_long = bytes.clone();
+    too_long[root + 64..root + 66].copy_from_slice(&66u16.to_le_bytes());
+    assert!(OleFile::open(Cursor::new(too_long), OleFileLimits::default()).is_err());
+    let (_, data) = entry(&bytes, "Data");
+    let mut odd_stream = bytes.clone();
+    odd_stream[data + 64..data + 66].copy_from_slice(&9u16.to_le_bytes());
+    assert!(OleFile::open(Cursor::new(odd_stream), OleFileLimits::default()).is_err());
 }
 
 #[test]

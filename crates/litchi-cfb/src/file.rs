@@ -2032,14 +2032,6 @@ impl<R: Read + Seek> OleFile<R> {
                         None => return Err(error),
                     },
                 };
-                // A mini sector past the root mini stream is a link out of
-                // range, confined to this stream.
-                if mini_scratch.sectors().iter().any(|&sector| {
-                    usize::try_from(sector).map_or(true, |index| index >= mini_sector_capacity)
-                }) {
-                    self.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
-                    continue;
-                }
                 if end == ChainEnd::Surplus {
                     Self::terminate_chain(&mut self.minifat, mini_scratch.sectors());
                     self.tolerance
