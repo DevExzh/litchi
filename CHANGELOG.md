@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- RTF `File::set("/metadata", ..)` and `litchi_rtf::Package::edit_info` write
+  the `\info` group by exact source splicing, and a paragraph text set on
+  Word-style RTF bodies splices the paragraph's own source segment.
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -141,6 +144,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF opens Word producer syntax it refused (starred `\pn`, per-section
+  `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
+  as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
+  and starred `\info` text.
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
