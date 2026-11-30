@@ -162,9 +162,10 @@ pub enum Defect {
     /// its run or paragraph keeps every other property. Recorded once per
     /// opcode.
     UnmappedSprm,
-    /// A Boolean operand was neither 0 nor 1, or a line-spacing multiple
-    /// flag (`LSPD.fMultLinespace`) was neither 0 nor 1. Word and
-    /// LibreOffice read any nonzero value as true, so it is lowered as 1.
+    /// A paragraph, section or table Boolean operand was neither 0 nor 1, or
+    /// a line-spacing multiple flag (`LSPD.fMultLinespace`) was neither 0
+    /// nor 1. Word and LibreOffice read any nonzero value as true, so it is
+    /// lowered as 1.
     /// Recorded once per opcode.
     BooleanOperand,
     /// A section's column SPRMs named columns the section does not have, or

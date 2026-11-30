@@ -372,35 +372,13 @@ pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
     changed
 }
 
-/// The Word 6 opcodes whose operand is a Boolean byte (not a character
-/// property toggle, which also takes 128 and 129).
+/// The Word 6 paragraph, section and table opcodes whose operand is a
+/// Boolean byte. Character flags are not listed: they are toggles, whose
+/// 128 and 129 mean "as the style" and "the opposite of the style".
 const fn is_boolean(opcode: u8) -> bool {
     matches!(
         opcode,
-        6 | 7
-            | 8
-            | 9
-            | 14
-            | 24
-            | 25
-            | 44
-            | 50
-            | 51
-            | 65
-            | 66
-            | 67
-            | 71
-            | 75
-            | 117
-            | 118
-            | 138
-            | 139
-            | 143
-            | 150
-            | 151
-            | 158
-            | 185
-            | 186
+        6 | 7 | 8 | 9 | 14 | 24 | 25 | 44 | 50 | 51 | 138 | 139 | 143 | 150 | 151 | 158 | 185 | 186
     )
 }
 
