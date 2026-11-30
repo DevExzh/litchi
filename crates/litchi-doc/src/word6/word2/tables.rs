@@ -1,0 +1,763 @@
+//! The Word for Windows 2.0 tables that differ from their Word 6 form: the
+//! stylesheet, the font table, the section table, the piece table and the
+//! formatted disk pages, each translated into the Word 6 layout.
+
+use std::collections::HashMap;
+
+use super::super::Defect;
+use super::super::fkp::{self, RUN_OVERHEAD, Run};
+use super::super::lower::{Budget, Report};
+use super::sprm::{self, StyleIndexes};
+use crate::package::{Error, Result};
+
+const PAGE: usize = 512;
+/// The Word 6 nil style index, the base of a style based on nothing.
+const NIL: u16 = 0x0FFF;
+/// An index no Word 6 style has, so a link to an undefined Word 2.0 style
+/// reads as broken.
+const MISSING: u16 = 0x0FFE;
+/// The Word 2.0 null style code.
+const NULL_STYLE: u8 = 222;
+
+/// The Word 6 `sti` of each Word 2.0 standard style code from 222 on, as
+/// LibreOffice's `GetCanonicalStiFromStc` maps them.
+const STANDARD_STI: [u16; 34] = [
+    0x0FFF, 39, 30, 26, 25, 24, 23, 22, 21, 20, 19, 16, 15, 14, 13, 12, 11, 10, 40, 33, 32, 31, 38,
+    29, 9, 8, 7, 6, 5, 4, 3, 2, 1, 28,
+];
+/// The `sti` of the standard character styles: footnote and annotation
+/// references and line numbers.
+const CHARACTER_STI: [u16; 3] = [38, 39, 40];
+/// One more than the highest `sti` a Word 2.0 style has.
+const MAX_STI: u16 = 41;
+
+/// The `sti` of Word 2.0 style code `stc`.
+const fn sti(stc: u8) -> u16 {
+    match stc {
+        0 => 0,
+        1..NULL_STYLE => 0x0FFE,
+        _ => STANDARD_STI[(stc - NULL_STYLE) as usize],
+    }
+}
+
+/// One Word 2.0 style.
+#[derive(Debug, Default)]
+struct Style {
+    name: Vec<u8>,
+    character: Vec<u8>,
+    /// The paragraph SPRMs, after the style code and the `PHE`.
+    paragraph: Option<Vec<u8>>,
+    next: u8,
+    base: u8,
+}
+
+/// The translated stylesheet and the Word 6 index of each style code.
+#[derive(Debug)]
+pub(super) struct Styles {
+    /// The Word 6 index text in each style code takes; an undefined code
+    /// reads as Normal.
+    pub(super) indexes: StyleIndexes,
+    /// The Word 2.0 style code of each Word 6 style index.
+    pub(super) codes: Vec<Option<u8>>,
+    /// The Word 6 `STSH`, or empty when the stylesheet cannot be read.
+    pub(super) stsh: Vec<u8>,
+}
+
+/// A little-endian word of `data` at `at`.
+fn word(data: &[u8], at: usize) -> Option<usize> {
+    data.get(at..at + 2)
+        .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
+}
+
+/// The entries of one `cb`-prefixed Word 2.0 stylesheet section starting
+/// at `offset`, each a length byte (0xFF for none) and that many bytes, and
+/// the offset after the section.
+fn entries(data: &[u8], offset: usize, limit: usize) -> Option<(Vec<Option<&[u8]>>, usize)> {
+    let size = word(data, offset)?;
+    let end = offset.checked_add(size)?;
+    let section = data.get(offset..end)?;
+    let mut entries = Vec::new();
+    let mut at = 2;
+    while at < section.len() && entries.len() < limit {
+        let len = section[at];
+        at += 1;
+        if len == 0xFF {
+            entries.push(None);
+            continue;
+        }
+        let bytes = section.get(at..at + usize::from(len))?;
+        entries.push(Some(bytes));
+        at += usize::from(len);
+    }
+    Some((entries, end))
+}
+
+/// Read and translate the Word 2.0 `STSH` at `location`. A stylesheet that
+/// cannot be read is recorded as [`Defect::Table`]; the document then reads
+/// with the Normal style alone.
+pub(super) fn stylesheet(
+    data: Option<&[u8]>,
+    location: u32,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Styles {
+    let mut styles: Vec<Option<Style>> = Vec::new();
+    if let Some(data) = data {
+        match parse_styles(data) {
+            Some(parsed) => styles = parsed,
+            None => report.record(Defect::Table, location),
+        }
+    }
+    // Normal, the nine headings at the Word 6 heading indexes, the other
+    // standard styles after Default Paragraph Font, then the user styles.
+    let mut indexes = [MISSING; 256];
+    indexes[0] = 0;
+    let defined = |stc: u8| styles.get(usize::from(stc)).is_some_and(Option::is_some);
+    for level in 1..=9u8 {
+        let stc = 255 - level;
+        if defined(stc) {
+            indexes[usize::from(stc)] = u16::from(level);
+        }
+    }
+    let mut next = 11u16;
+    let order = (NULL_STYLE + 1..=255).chain(1..NULL_STYLE);
+    for stc in order {
+        if defined(stc) && indexes[usize::from(stc)] == MISSING {
+            indexes[usize::from(stc)] = next;
+            next += 1;
+        }
+    }
+    let mut codes = vec![None; usize::from(next)];
+    for (stc, &istd) in indexes.iter().enumerate() {
+        if istd != MISSING {
+            codes[usize::from(istd)] = u8::try_from(stc).ok();
+        }
+    }
+    // Each style translates to at most twice its bytes and a fixed header.
+    let input: usize = styles
+        .iter()
+        .flatten()
+        .map(|style| {
+            style.name.len() + style.character.len() + style.paragraph.as_ref().map_or(0, Vec::len)
+        })
+        .sum();
+    if !budget.charge(input.saturating_mul(2) + usize::from(next) * 64) {
+        return Styles {
+            indexes: [0; 256],
+            codes,
+            stsh: Vec::new(),
+        };
+    }
+    let link = |stc: u8| -> u16 {
+        if stc == NULL_STYLE {
+            NIL
+        } else {
+            indexes[usize::from(stc)]
+        }
+    };
+    let text_indexes = indexes.map(|istd| if istd == MISSING { 0 } else { istd });
+    let mut stds: Vec<Vec<u8>> = vec![Vec::new(); usize::from(next)];
+    for (istd, code) in codes.iter().enumerate() {
+        let Some(stc) = *code else {
+            continue;
+        };
+        let Some(Some(style)) = styles.get(usize::from(stc)) else {
+            // Normal without a stylesheet entry.
+            if stc == 0 {
+                stds[istd] = std(0, 1, NIL, 0, &[], Some(&[]), &[]);
+            }
+            continue;
+        };
+        let mut paragraph = Vec::new();
+        if let Some(sprms) = &style.paragraph {
+            sprm::translate(sprms, &text_indexes, location, report, &mut paragraph);
+        }
+        let mut character = Vec::new();
+        if !style.character.is_empty() {
+            sprm::character(&style.character, location, report, &mut character);
+        }
+        let sti = sti(stc);
+        let is_character = CHARACTER_STI.contains(&sti) && style.paragraph.is_none();
+        let istd16 = u16::try_from(istd).unwrap_or(MISSING);
+        let base = if style.base == stc {
+            NIL
+        } else {
+            link(style.base)
+        };
+        let next_style = match link(style.next) {
+            MISSING | NIL => istd16,
+            next => next,
+        };
+        stds[istd] = std(
+            sti,
+            if is_character { 2 } else { 1 },
+            base,
+            next_style,
+            &style.name,
+            (!is_character).then_some(paragraph.as_slice()),
+            &character,
+        );
+    }
+    let mut stsh = Vec::new();
+    stsh.extend_from_slice(&14u16.to_le_bytes());
+    stsh.extend_from_slice(&next.to_le_bytes());
+    // cbSTDBaseInFile, flags, stiMaxWhenSaved, istdMaxFixedWhenSaved,
+    // nVerBuiltInNamesWhenSaved, ftcStandardChpStsh.
+    for value in [8u16, 0, MAX_STI, 11, 0, 0] {
+        stsh.extend_from_slice(&value.to_le_bytes());
+    }
+    for std in &stds {
+        stsh.extend_from_slice(&u16::try_from(std.len()).unwrap_or(0).to_le_bytes());
+        stsh.extend_from_slice(std);
+    }
+    Styles {
+        indexes: text_indexes,
+        codes,
+        stsh,
+    }
+}
+
+/// The styles of a Word 2.0 `STSH`, by style code, or `None` when its
+/// sections cannot be read.
+fn parse_styles(data: &[u8]) -> Option<Vec<Option<Style>>> {
+    let standard = word(data, 0)?;
+    let (names, at) = entries(data, 2, 256)?;
+    let count = names.len();
+    let (characters, at) = entries(data, at, count)?;
+    let (paragraphs, at) = entries(data, at, count)?;
+    let links = word(data, at)?.min(count);
+    let mut styles: Vec<Option<Style>> = Vec::new();
+    styles.resize_with(256, || None);
+    for (position, name) in names.iter().enumerate() {
+        let stc = (position + 256 - standard % 256) % 256;
+        // A name length of 0xFF marks an undefined style.
+        let Some(name) = name else {
+            continue;
+        };
+        let (next, base) = if position < links {
+            let at = at + 2 + position * 2;
+            (*data.get(at)?, *data.get(at + 1)?)
+        } else {
+            (u8::try_from(stc).ok()?, NULL_STYLE)
+        };
+        styles[stc] = Some(Style {
+            name: name.to_vec(),
+            character: characters
+                .get(position)
+                .copied()
+                .flatten()
+                .unwrap_or(&[])
+                .to_vec(),
+            paragraph: paragraphs
+                .get(position)
+                .copied()
+                .flatten()
+                .map(|papx| papx.get(7..).unwrap_or(&[]).to_vec()),
+            next,
+            base,
+        });
+    }
+    Some(styles)
+}
+
+/// One Word 6 `STD`: an 8-byte base, an 8-bit name and its terminator, and
+/// the word-aligned `UPX` groups (the paragraph group of a paragraph style
+/// starts with its own style index).
+fn std(
+    sti: u16,
+    kind: u16,
+    base: u16,
+    next: u16,
+    name: &[u8],
+    paragraph: Option<&[u8]>,
+    character: &[u8],
+) -> Vec<u8> {
+    let name = &name[..name.len().min(usize::from(u8::MAX))];
+    let groups = if paragraph.is_some() { 2 } else { 1 };
+    let mut std = Vec::new();
+    std.extend_from_slice(&sti.to_le_bytes());
+    std.extend_from_slice(&(kind | (base << 4)).to_le_bytes());
+    std.extend_from_slice(&(groups | (next << 4)).to_le_bytes());
+    std.extend_from_slice(&0u16.to_le_bytes());
+    std.push(u8::try_from(name.len()).unwrap_or(u8::MAX));
+    std.extend_from_slice(name);
+    std.push(0);
+    let group = |bytes: &[u8], std: &mut Vec<u8>| {
+        if std.len() % 2 == 1 {
+            std.push(0);
+        }
+        std.extend_from_slice(&u16::try_from(bytes.len()).unwrap_or(0).to_le_bytes());
+        std.extend_from_slice(bytes);
+    };
+    if let Some(paragraph) = paragraph {
+        let mut upx = Vec::with_capacity(paragraph.len() + 2);
+        upx.extend_from_slice(&0u16.to_le_bytes());
+        upx.extend_from_slice(paragraph);
+        group(&upx, &mut std);
+    }
+    group(character, &mut std);
+    std
+}
+
+/// Translate the Word 2.0 `SttbfFfn`, whose `FFN` holds a family byte, a
+/// character set and the name, into the Word 6 form with a normal weight
+/// and no alternate name. A font that does not fit is recorded as
+/// [`Defect::Table`] and left out with every later one.
+pub(super) fn fonts(data: &[u8], location: u32, report: &mut Report) -> Vec<u8> {
+    let mut out = vec![0, 0];
+    let total = word(data, 0).unwrap_or(0).min(data.len());
+    let mut offset = 2;
+    while offset < total {
+        let len = usize::from(data[offset]);
+        let Some(record) = data
+            .get(offset + 1..offset + 1 + len)
+            .filter(|record| record.len() >= 2)
+        else {
+            report.record(Defect::Table, location);
+            break;
+        };
+        let names = &record[2..];
+        let name = &names[..names
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(names.len())];
+        let name = &name[..name.len().min(249)];
+        if out.len() + 7 + name.len() > usize::from(u16::MAX) {
+            report.record(Defect::Table, location);
+            break;
+        }
+        out.push(u8::try_from(6 + name.len()).unwrap_or(u8::MAX));
+        out.push(record[0]);
+        out.extend_from_slice(&400u16.to_le_bytes());
+        out.push(record[1]);
+        out.push(0);
+        out.extend_from_slice(name);
+        out.push(0);
+        offset += 1 + len;
+    }
+    let total = u16::try_from(out.len()).unwrap_or(u16::MAX);
+    out[..2].copy_from_slice(&total.to_le_bytes());
+    out
+}
+
+/// The image the translated tables are appended to: the file's bytes
+/// followed by each translated table, with the file offset each came from.
+pub(super) struct Image {
+    pub(super) bytes: Vec<u8>,
+    /// The start, end and original file offset of each appended table.
+    pub(super) appended: Vec<(u32, u32, u32)>,
+}
+
+impl Image {
+    /// Append `table`, translated from the file offset `origin`, and return
+    /// its image offset, or `None` when the budget refuses it.
+    pub(super) fn append(&mut self, table: &[u8], origin: u32, budget: &mut Budget) -> Option<u32> {
+        let at = u32::try_from(self.bytes.len()).ok()?;
+        if !budget.extend(&mut self.bytes, table) {
+            return None;
+        }
+        let end = u32::try_from(self.bytes.len()).ok()?;
+        self.appended.push((at, end, origin));
+        Some(at)
+    }
+
+    /// The file offset image offset `at` was translated from.
+    pub(super) fn origin(&self, at: u32) -> u32 {
+        let index = self.appended.partition_point(|&(start, _, _)| start <= at);
+        match index.checked_sub(1).map(|index| self.appended[index]) {
+            Some((start, end, origin)) if at < end && start <= at => origin,
+            _ => at,
+        }
+    }
+}
+
+/// Translate the Word 2.0 `PlcfSed`, whose `SED` is six bytes and whose
+/// `SEPX` has a one-byte length, into the Word 6 form, appending each
+/// translated `SEPX` once to `image`. An inconsistent table is recorded as
+/// [`Defect::Table`] and reads as absent.
+pub(super) fn sections(
+    plc: &[u8],
+    file: &[u8],
+    location: u32,
+    styles: &StyleIndexes,
+    image: &mut Image,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Vec<u8> {
+    const WORD2_SED: usize = 6;
+    if plc.len() < 4 + WORD2_SED || (plc.len() - 4) % (4 + WORD2_SED) != 0 {
+        report.record(Defect::Table, location);
+        return Vec::new();
+    }
+    let count = (plc.len() - 4) / (4 + WORD2_SED);
+    if !budget.charge((count + 1) * 4 + count * (12 + 32)) {
+        return Vec::new();
+    }
+    let mut out = plc[..(count + 1) * 4].to_vec();
+    let mut translated: HashMap<u32, u32> = HashMap::with_capacity(count);
+    for index in 0..count {
+        let sed = &plc[(count + 1) * 4 + index * WORD2_SED..][..WORD2_SED];
+        let fc = u32::from_le_bytes([sed[2], sed[3], sed[4], sed[5]]);
+        let lowered = if fc == u32::MAX {
+            u32::MAX
+        } else if let Some(&known) = translated.get(&fc) {
+            known
+        } else {
+            let at = usize::try_from(fc).unwrap_or(usize::MAX);
+            let group = file
+                .get(at)
+                .and_then(|&len| file.get(at + 1..at + 1 + usize::from(len)));
+            let lowered = match group {
+                Some(group) => {
+                    if !budget.charge(group.len() * 2 + 4) {
+                        break;
+                    }
+                    let mut sprms = Vec::new();
+                    sprm::translate(group, styles, fc, report, &mut sprms);
+                    let mut sepx = u16::try_from(sprms.len())
+                        .unwrap_or(0)
+                        .to_le_bytes()
+                        .to_vec();
+                    sepx.extend_from_slice(&sprms);
+                    match image.append(&sepx, fc, budget) {
+                        Some(at) => at,
+                        None => break,
+                    }
+                },
+                None => {
+                    report.record(Defect::Table, fc);
+                    u32::MAX
+                },
+            };
+            translated.insert(fc, lowered);
+            lowered
+        };
+        out.extend_from_slice(&sed[..2]);
+        out.extend_from_slice(&lowered.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&u32::MAX.to_le_bytes());
+    }
+    out
+}
+
+/// Translate a Word 2.0 `CLX`, whose piece table has a two-byte length,
+/// into the Word 6 form, with every property group and piece modifier
+/// translated.
+///
+/// # Errors
+///
+/// Returns [`Error::Corrupted`] when the `CLX` cannot be read.
+pub(super) fn clx(
+    clx: &[u8],
+    styles: &StyleIndexes,
+    location: u32,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Result<Vec<u8>> {
+    let corrupted = |what: &str| Error::Corrupted(format!("Word 2.0 CLX {what}"));
+    if !budget.charge(clx.len().saturating_mul(3) + 16) {
+        return Ok(Vec::new());
+    }
+    let mut groups: Vec<Vec<u8>> = Vec::new();
+    let mut offset = 0;
+    while clx.get(offset) == Some(&0x01) {
+        let size = word(clx, offset + 1).ok_or_else(|| corrupted("property group is truncated"))?;
+        let group = clx
+            .get(offset + 3..offset + 3 + size)
+            .ok_or_else(|| corrupted("property group is truncated"))?;
+        let mut translated = Vec::new();
+        sprm::translate(group, styles, location, report, &mut translated);
+        groups.push(translated);
+        offset += 3 + size;
+    }
+    if clx.get(offset) != Some(&0x02) {
+        return Err(corrupted("has no piece descriptor table"));
+    }
+    let size = word(clx, offset + 1).ok_or_else(|| corrupted("piece table is truncated"))?;
+    let mut plc = clx
+        .get(offset + 3..offset + 3 + size)
+        .ok_or_else(|| corrupted("piece table is truncated"))?
+        .to_vec();
+    if plc.len() < 16 || (plc.len() - 4) % 12 != 0 {
+        return Err(corrupted("piece table has a partial entry"));
+    }
+    let count = (plc.len() - 4) / 12;
+    for index in 0..count {
+        let at = (count + 1) * 4 + index * 8 + 6;
+        let prm = u16::from_le_bytes([plc[at], plc[at + 1]]);
+        let lowered = if prm & 1 == 1 {
+            prm
+        } else if prm == 0 {
+            0
+        } else {
+            let mut sprms = Vec::new();
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the masked opcode and the high byte fit a byte"
+            )]
+            let single = [((prm >> 1) & 0x7F) as u8, (prm >> 8) as u8];
+            sprm::translate(&single, styles, location, report, &mut sprms);
+            match sprms.as_slice() {
+                [] => 0,
+                &[op, value] if op < 0x80 => (u16::from(op) << 1) | (u16::from(value) << 8),
+                _ => {
+                    let index = u16::try_from(groups.len()).unwrap_or(u16::MAX >> 1);
+                    groups.push(sprms);
+                    (index << 1) | 1
+                },
+            }
+        };
+        plc[at..at + 2].copy_from_slice(&lowered.to_le_bytes());
+    }
+    let mut out = Vec::new();
+    for group in &groups {
+        out.push(0x01);
+        out.extend_from_slice(&u16::try_from(group.len()).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(group);
+    }
+    out.push(0x02);
+    out.extend_from_slice(&u32::try_from(plc.len()).unwrap_or(0).to_le_bytes());
+    out.extend_from_slice(&plc);
+    Ok(out)
+}
+
+/// The kind of property a Word 2.0 formatted disk page holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Character,
+    Paragraph,
+}
+
+/// Read the runs of the Word 2.0 pages `pages` into Word 6 property groups.
+/// A Word 2.0 page has one-byte offsets for both kinds; a `PAPX` is a word
+/// count, a style code, a 6-byte `PHE` and the SPRMs. Each run is charged
+/// before it is kept; reading stops at the first refused charge.
+pub(super) fn runs(
+    pages: &[u32],
+    kind: Kind,
+    file: &[u8],
+    styles: &StyleIndexes,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Vec<Vec<Run>> {
+    let mut all = Vec::with_capacity(pages.len().min(file.len() / PAGE + 1));
+    for &pn in pages {
+        let start = usize::try_from(pn)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(PAGE);
+        let Some(page) = start.checked_add(PAGE).and_then(|end| file.get(start..end)) else {
+            report.record(
+                Defect::FormattedDiskPage,
+                u32::try_from(start).unwrap_or(u32::MAX),
+            );
+            all.push(Vec::new());
+            continue;
+        };
+        match page_runs(page, start, kind, styles, report, budget) {
+            Some(runs) => all.push(runs),
+            None => break,
+        }
+    }
+    all
+}
+
+fn page_runs(
+    page: &[u8],
+    page_offset: usize,
+    kind: Kind,
+    styles: &StyleIndexes,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Option<Vec<Run>> {
+    let offset = |at: usize| u32::try_from(page_offset + at).unwrap_or(u32::MAX);
+    let count = usize::from(page[PAGE - 1]);
+    let entries = (count + 1) * 4;
+    if entries + count > PAGE - 1 {
+        report.record(Defect::FormattedDiskPage, offset(0));
+        return Some(Vec::new());
+    }
+    let fc = |index: usize| {
+        u32::from_le_bytes([
+            page[index * 4],
+            page[index * 4 + 1],
+            page[index * 4 + 2],
+            page[index * 4 + 3],
+        ])
+    };
+    let mut runs = Vec::with_capacity(count);
+    for index in 0..count {
+        let (start, end) = (fc(index), fc(index + 1));
+        if end < start {
+            report.record(Defect::FormattedDiskPage, offset(0));
+            return Some(Vec::new());
+        }
+        let at = usize::from(page[entries + index]) * 2;
+        let location = offset(at);
+        let stored: &[u8] = if at == 0 {
+            &[]
+        } else {
+            let len = match kind {
+                Kind::Character => usize::from(page[at]),
+                Kind::Paragraph => usize::from(page[at]) * 2,
+            };
+            match page
+                .get(at + 1..at + 1 + len)
+                .filter(|_| at + 1 + len < PAGE)
+            {
+                Some(bytes) => bytes,
+                None => {
+                    report.record(Defect::FormattedDiskPage, location);
+                    &[]
+                },
+            }
+        };
+        // A translated group is at most twice its stored bytes and a
+        // picture location.
+        if !budget.charge(stored.len() * 2 + 8 + RUN_OVERHEAD) {
+            return None;
+        }
+        let mut grpprl = Vec::new();
+        let istd = match kind {
+            Kind::Character => {
+                if !stored.is_empty() {
+                    sprm::character(stored, location, report, &mut grpprl);
+                }
+                0
+            },
+            Kind::Paragraph => match stored.split_first() {
+                Some((&stc, rest)) => {
+                    sprm::translate(
+                        rest.get(6..).unwrap_or(&[]),
+                        styles,
+                        location,
+                        report,
+                        &mut grpprl,
+                    );
+                    styles[usize::from(stc)]
+                },
+                None => 0,
+            },
+        };
+        runs.push(Run {
+            start,
+            end,
+            istd,
+            grpprl,
+            location,
+        });
+    }
+    Some(runs)
+}
+
+/// The page numbers a Word 2.0 bin table lists, which has the Word 6 form.
+pub(super) fn pages(
+    table: Option<&[u8]>,
+    first_page: u16,
+    page_count: u16,
+    file: &[u8],
+    report: &mut Report,
+    location: u32,
+) -> Vec<u32> {
+    fkp::pages(table, first_page, page_count, file, report, location)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::SourceLimits;
+
+    fn word2_stsh() -> Vec<u8> {
+        // No standard styles before Normal; Normal (unnamed) and a user
+        // style "Quote" based on it that is italic and indented.
+        let mut names = vec![0];
+        names.push(5);
+        names.extend_from_slice(b"Quote");
+        let chpx = vec![0xFF, 1, 0x02];
+        let mut papx = vec![0xFF];
+        papx.push(10);
+        papx.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 17, 0xA0, 0x05]);
+        let mut stsh = 0u16.to_le_bytes().to_vec();
+        for section in [names, chpx, papx] {
+            stsh.extend_from_slice(&u16::try_from(section.len() + 2).unwrap().to_le_bytes());
+            stsh.extend_from_slice(&section);
+        }
+        stsh.extend_from_slice(&2u16.to_le_bytes());
+        stsh.extend_from_slice(&[0, 222, 1, 0]);
+        stsh
+    }
+
+    #[test]
+    fn a_word2_stylesheet_becomes_a_word6_stylesheet() {
+        let mut report = Report::default();
+        let mut budget = Budget::new(SourceLimits::default());
+        let styles = stylesheet(Some(&word2_stsh()), 0, &mut report, &mut budget);
+        assert_eq!(styles.indexes[0], 0);
+        assert_eq!(styles.indexes[1], 11);
+        assert_eq!(styles.codes[11], Some(1));
+        let parsed =
+            super::super::super::styles::Stylesheet::parse(Some(&styles.stsh), 0, &mut report);
+        assert!(!parsed.is_character_style(11));
+        let (tolerance, _) = report.into_parts();
+        assert!(tolerance.is_clean(), "{:?}", tolerance.defects());
+    }
+
+    #[test]
+    fn a_truncated_stylesheet_reads_as_normal_alone() {
+        let mut report = Report::default();
+        let mut budget = Budget::new(SourceLimits::default());
+        let stsh = word2_stsh();
+        let styles = stylesheet(Some(&stsh[..9]), 7, &mut report, &mut budget);
+        assert_eq!(styles.indexes, [0; 256]);
+        let (tolerance, _) = report.into_parts();
+        assert_eq!(tolerance.defects().len(), 1);
+    }
+
+    #[test]
+    fn word2_fonts_gain_the_word6_weight_and_alternate_fields() {
+        let mut data = vec![0, 0, 10, 0x10, 0];
+        data.extend_from_slice(b"Tms Rmn\0");
+        let total = u16::try_from(data.len()).unwrap();
+        data[..2].copy_from_slice(&total.to_le_bytes());
+        let mut report = Report::default();
+        let fonts = fonts(&data, 0, &mut report);
+        let mut expected = vec![0, 0, 13, 0x10, 0x90, 0x01, 0, 0];
+        expected.extend_from_slice(b"Tms Rmn\0");
+        let total = u16::try_from(expected.len()).unwrap();
+        expected[..2].copy_from_slice(&total.to_le_bytes());
+        assert_eq!(fonts, expected);
+    }
+
+    #[test]
+    fn section_groups_are_translated_once() {
+        let mut file = vec![0u8; 64];
+        // A SEPX at 40: a page start and a break code.
+        file[40..46].copy_from_slice(&[5, 136, 1, 0, 117, 2]);
+        let mut plc = Vec::new();
+        for cp in [0u32, 10, 20] {
+            plc.extend_from_slice(&cp.to_le_bytes());
+        }
+        for _ in 0..2 {
+            plc.extend_from_slice(&0u16.to_le_bytes());
+            plc.extend_from_slice(&40u32.to_le_bytes());
+        }
+        let mut image = Image {
+            bytes: file.clone(),
+            appended: Vec::new(),
+        };
+        let mut report = Report::default();
+        let mut budget = Budget::new(SourceLimits::default());
+        let lowered = sections(
+            &plc,
+            &file,
+            0,
+            &[0; 256],
+            &mut image,
+            &mut report,
+            &mut budget,
+        );
+        assert_eq!(image.appended.len(), 1);
+        assert_eq!(image.origin(image.appended[0].0), 40);
+        assert_eq!(lowered.len(), 12 + 2 * 12);
+        assert_eq!(&image.bytes[64..], [5, 0, 161, 1, 0, 142, 2]);
+    }
+}

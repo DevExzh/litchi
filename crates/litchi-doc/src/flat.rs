@@ -87,20 +87,18 @@ pub(crate) fn image(bytes: &[u8], limits: SourceLimits) -> Result<OleFile<Cursor
 ///
 /// # Errors
 ///
-/// Returns [`Error::UnsupportedVersion`] for a release this reader does not
-/// read yet.
+/// Returns the errors of the format's reader: [`Error::Corrupted`] for a
+/// FIB or piece table that cannot be read, [`Error::PasswordRequired`] or
+/// [`Error::UnsupportedEncryption`] for an encrypted document, and
+/// [`Error::Limit`] or [`Error::Allocation`] beyond `limits`.
 pub(crate) fn lower(
     kind: Kind,
     bytes: &[u8],
     has_password: bool,
     limits: SourceLimits,
 ) -> Result<crate::word6::Lowered> {
-    let _ = (bytes, has_password, limits);
     match kind {
-        Kind::Word2 => Err(Error::UnsupportedVersion {
-            nfib: 0x002D,
-            name: "Word 2.0",
-        }),
+        Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits),
     }
 }
 

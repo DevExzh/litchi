@@ -1,5 +1,8 @@
 //! The Word 6.0/95 File Information Block.
 //!
+//! A Word for Windows 2.0 FIB is translated into this form (see
+//! `super::word2`); its pairs then address the translated image.
+//!
 //! The fixed layout follows the Word 6.0 binary file format as LibreOffice's
 //! `WW8Fib` reads it for versions 6 and 7. Its `fc`/`lcb` pairs are the
 //! [MS-DOC] 2.5.6 `FibRgFcLcb97` pairs 0 through 61 in the same order, split
@@ -20,28 +23,28 @@ const FIRST_PAIRS: usize = 38;
 /// Offset of pair 38 (`fcPlcfdoaMom`).
 const SECOND_PAIRS_OFFSET: usize = 0x192;
 /// Pairs 38 through 61 follow the bin-table counts.
-const PAIR_COUNT: usize = 62;
+pub(super) const PAIR_COUNT: usize = 62;
 
 /// The Word 6.0/95 File Information Block at the start of `WordDocument`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fib {
-    nfib: u16,
-    version: Version,
-    product: u16,
-    lid: u16,
-    flags: u16,
-    key: u32,
-    chse: u16,
-    chse_tables: u16,
-    fc_min: u32,
-    fc_mac: u32,
-    cb_mac: u32,
-    ccp: [u32; 8],
-    pn_chp_first: u16,
-    pn_pap_first: u16,
-    cpn_bte_chp: u16,
-    cpn_bte_pap: u16,
-    pairs: [(u32, u32); PAIR_COUNT],
+    pub(super) nfib: u16,
+    pub(super) version: Version,
+    pub(super) product: u16,
+    pub(super) lid: u16,
+    pub(super) flags: u16,
+    pub(super) key: u32,
+    pub(super) chse: u16,
+    pub(super) chse_tables: u16,
+    pub(super) fc_min: u32,
+    pub(super) fc_mac: u32,
+    pub(super) cb_mac: u32,
+    pub(super) ccp: [u32; 8],
+    pub(super) pn_chp_first: u16,
+    pub(super) pn_pap_first: u16,
+    pub(super) cpn_bte_chp: u16,
+    pub(super) cpn_bte_pap: u16,
+    pub(super) pairs: [(u32, u32); PAIR_COUNT],
 }
 
 fn u16_at(data: &[u8], offset: usize) -> u16 {
