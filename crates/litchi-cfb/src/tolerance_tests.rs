@@ -657,6 +657,28 @@ fn meaningless_directory_entry_fields_are_ignored_and_recorded() {
         [(D::StorageAllocationFields.into(), store_sid)]
     );
     assert_eq!(read_both(&storage, &["Store", "Inner"]), b"inner");
+    // The storage reads with the zero allocation fields MS-CFB requires.
+    let file = OleFile::open(Cursor::new(storage), OleFileLimits::default()).unwrap();
+    let store = file.directory_entry_by_sid(store_sid).unwrap();
+    assert_eq!((store.start_sector, store.size), (0, 0));
+
+    // A stream carrying a CLSID, as producers that do not clear their
+    // directory buffers leave behind, with stale state bits and FILETIMEs
+    // (which stay available to source-preserving callers).
+    let mut stream_class = bytes.clone();
+    stream_class[data_entry + 80..data_entry + 96].fill(0xA5);
+    write_u32(&mut stream_class, data_entry + 96, 0x1A);
+    stream_class[data_entry + 100..data_entry + 108].fill(0x11);
+    assert_eq!(
+        recorded(&open_report(&stream_class)),
+        [(D::StreamClassId.into(), data_sid)]
+    );
+    assert_eq!(read_both(&stream_class, &["Data"]), data);
+    let file = OleFile::open(Cursor::new(stream_class), OleFileLimits::default()).unwrap();
+    let stream = file.directory_entry_by_sid(data_sid).unwrap();
+    assert!(stream.clsid.is_empty(), "{:?}", stream.clsid);
+    assert_eq!(stream.state_bits, 0x1A);
+    assert_eq!(stream.creation_time, 0x1111_1111_1111_1111);
 
     // A stream whose child link names another entry: never followed, so the
     // other entry keeps its one owner and no path runs through the stream.

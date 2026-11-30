@@ -249,8 +249,17 @@ pub enum DirectoryDefect {
     /// A storage entry carried a nonzero start sector or size.
     ///
     /// Storages own no allocation, so the fields are never read; LibreOffice
-    /// does not check them.
+    /// does not check them. The entry reads with a zero start sector and
+    /// size, the values MS-CFB 2.6.1 requires.
     StorageAllocationFields,
+    /// A stream entry carried a nonzero CLSID.
+    ///
+    /// MS-CFB 2.6.1 gives the CLSID to storages and requires all zeroes on a
+    /// stream; producers that do not clear their directory buffers leave
+    /// stale bytes there. No reader uses a stream's CLSID (POI and
+    /// LibreOffice read it only for storages), so the entry reads with an
+    /// empty CLSID and a rewrite writes all zeroes.
+    StreamClassId,
     /// A stream entry carried a child link.
     ///
     /// Streams have no children; the link is cleared in memory and never
@@ -288,6 +297,7 @@ impl DirectoryDefect {
             Self::StorageAllocationFields => {
                 "ignored the storage's start sector and size, which storages do not use"
             },
+            Self::StreamClassId => "read the stream's CLSID as all zeroes; streams have no class",
             Self::StreamChildLink => "ignored the stream's child link; streams have no children",
             Self::RootEntryFields => "accepted the root entry by position, as SID 0",
             Self::EmptyEntryResidue => "treated the unused entry as empty despite leftover bytes",
@@ -542,6 +552,7 @@ mod tests {
             Defect::from(DirectoryDefect::UnreachableEntry),
             Defect::from(DirectoryDefect::NodeColor),
             Defect::from(DirectoryDefect::StorageAllocationFields),
+            Defect::from(DirectoryDefect::StreamClassId),
             Defect::from(DirectoryDefect::StreamChildLink),
             Defect::from(DirectoryDefect::RootEntryFields),
             Defect::from(DirectoryDefect::EmptyEntryResidue),

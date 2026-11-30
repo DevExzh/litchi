@@ -2333,10 +2333,17 @@ impl<R: Read + Seek> OleFile<R> {
             {
                 tolerance.record(DirectoryDefect::StorageAllocationFields, sid);
             },
-            // A stream has no children; the link is never followed.
-            STGTY_STREAM if sid_child != NOSTREAM => {
-                tolerance.record(DirectoryDefect::StreamChildLink, sid);
-                sid_child = NOSTREAM;
+            STGTY_STREAM => {
+                // A stream has no children; the link is never followed.
+                if sid_child != NOSTREAM {
+                    tolerance.record(DirectoryDefect::StreamChildLink, sid);
+                    sid_child = NOSTREAM;
+                }
+                // MS-CFB 2.6.1 reserves the CLSID for storages; a stream's is
+                // read as all zeroes.
+                if raw.clsid != [0; 16] {
+                    tolerance.record(DirectoryDefect::StreamClassId, sid);
+                }
             },
             _ => {},
         }
@@ -2477,10 +2484,18 @@ impl<R: Read + Seek> OleFile<R> {
                     OleError::CorruptedFile("directory entry end offset overflow".to_string())
                 })?;
                 let mut entry = self.parse_directory_entry(&dir_data[offset..end], sid)?;
-                // A stream's child link is never followed; validation
-                // recorded any stale value.
+                // Fields MS-CFB 2.6.3 makes meaningful only for the other kind are
+                // read as their all-zero substitute; validation recorded any
+                // stale value. A stream's child link is never followed, its
+                // CLSID is empty, and a storage owns no allocation.
                 if entry.entry_type == STGTY_STREAM {
                     entry.sid_child = NOSTREAM;
+                    entry.clsid.clear();
+                } else if entry.entry_type == STGTY_STORAGE
+                    && (!matches!(entry.start_sector, 0 | ENDOFCHAIN) || entry.size != 0)
+                {
+                    entry.start_sector = 0;
+                    entry.size = 0;
                 }
 
                 // Extract child SIDs before moving entry
