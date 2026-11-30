@@ -1290,6 +1290,31 @@ mod damaged_containers {
         let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
         let entry = (minifat_sector + 1) * 512;
         bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+        // The container opens; only the host stream is unreadable.
+        let file = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes.clone()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        assert!(
+            file.tolerance_report()
+                .contains(litchi_cfb::AllocationDefect::UnreadableStream(
+                    litchi_cfb::StreamChainFault::Cycle
+                ))
+        );
+        bytes
+    }
+
+    /// A compound file holding `host` whose container fails validation: the
+    /// header declares a MiniFAT longer than its chain.
+    fn short_minifat(host: &str) -> Vec<u8> {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&[host], &[0x41; 100]).unwrap();
+        let mut output = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let mut bytes = output.into_inner();
+        let count = u32::from_le_bytes(bytes[0x40..0x44].try_into().unwrap());
+        bytes[0x40..0x44].copy_from_slice(&(count + 1).to_le_bytes());
         assert!(
             litchi_cfb::OleFile::open(
                 std::io::Cursor::new(bytes.clone()),
@@ -1302,11 +1327,21 @@ mod damaged_containers {
 
     #[test]
     fn a_damaged_container_with_a_host_stream_is_a_corrupt_file_of_that_format() {
-        for (host, format) in [
-            ("WordDocument", FileFormat::Doc),
-            ("Workbook", FileFormat::Xls),
+        for (host, format, bytes) in [
+            (
+                "WordDocument",
+                FileFormat::Doc,
+                mini_chain_cycle("WordDocument"),
+            ),
+            ("Workbook", FileFormat::Xls, mini_chain_cycle("Workbook")),
+            (
+                "WordDocument",
+                FileFormat::Doc,
+                short_minifat("WordDocument"),
+            ),
+            ("Workbook", FileFormat::Xls, short_minifat("Workbook")),
         ] {
-            let bytes = mini_chain_cycle(host);
+            let _ = host;
             assert_eq!(
                 crate::detect::detect_file_format_from_bytes(
                     &bytes,
@@ -1329,10 +1364,85 @@ mod damaged_containers {
 
     #[test]
     fn a_damaged_container_without_a_host_stream_is_not_an_office_file() {
-        let bytes = mini_chain_cycle("Other");
+        let bytes = short_minifat("Other");
         let error = crate::open_bytes(bytes).expect_err("damaged container");
         assert_eq!(error.code(), Code::UnsupportedFormat);
         assert_eq!(error.detected(), None);
         assert_eq!(error.format(), None);
+    }
+
+    /// The error and every source it wraps, joined.
+    fn error_chain(error: &crate::Error) -> String {
+        let mut text = error.to_string();
+        let mut source = std::error::Error::source(error);
+        while let Some(cause) = source {
+            text.push_str(" <- ");
+            text.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        text
+    }
+
+    /// A Word document whose `\u{1}CompObj` mini stream cycles, as in the
+    /// producers that leave an all-zero MiniFAT: the document opens with
+    /// the full text, the container defect is in its tolerance report, a
+    /// no-op save is byte-identical, and a rewrite that must re-serialize
+    /// the stream is refused, typed.
+    #[test]
+    fn a_doc_with_an_unreadable_compobj_opens_and_refuses_rewrites() {
+        let pristine = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
+        let mut bytes = pristine.clone();
+        // `\u{1}CompObj` is the 114-byte mini stream at mini sector 0.
+        let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+        let entry = (minifat_sector + 1) * 512;
+        assert_eq!(&bytes[entry..entry + 4], &1u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+
+        let file = crate::open_bytes(bytes.clone()).expect("the document opens");
+        let expected = crate::open_bytes(pristine).unwrap().text().unwrap();
+        assert_eq!(file.text().unwrap(), expected);
+        let report = file.tolerance_report().unwrap();
+        assert!(
+            report
+                .repairs()
+                .iter()
+                .any(|repair| repair.contains("broken sector chain unreadable")),
+            "{:?}",
+            report.repairs()
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let error = file
+            .set(
+                "/metadata",
+                crate::props! { crate::Key::wire("title") => "Edited" },
+            )
+            .expect_err("the rewrite needs the unreadable stream");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains("CompObj"),
+            "{}",
+            error_chain(&error)
+        );
+    }
+
+    /// A Word document whose `WordDocument` stream cycles cannot be read:
+    /// the open fails, typed, naming the stream.
+    #[test]
+    fn a_doc_with_an_unreadable_word_document_fails_typed() {
+        let mut bytes = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
+        // `WordDocument` starts at sector 0 and needs eleven sectors; link
+        // its first sector to itself.
+        let fat_sector = u32::from_le_bytes(bytes[0x4C..0x50].try_into().unwrap()) as usize;
+        let entry = (fat_sector + 1) * 512;
+        assert_eq!(&bytes[entry..entry + 4], &1u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+        let error = crate::open_bytes(bytes).expect_err("the host stream is unreadable");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert_eq!(error.format(), Some(FileFormat::Doc));
+        assert!(
+            error_chain(&error).contains("WordDocument"),
+            "{}",
+            error_chain(&error)
+        );
     }
 }
