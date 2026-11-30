@@ -957,7 +957,23 @@ impl Snapshot {
             // Outline-backed text lives in the live document: reopen so the
             // retained document structure is the published one.
             let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
-            if reopened.document.slides() != self.document.slides() {
+            // A text atom inserted into a slide-list body moves the later
+            // slides' `SlidePersistAtom` records within the list; their
+            // identities, flags and placeholder counts must not change.
+            let identities = |slides: &[document_structure::Slide]| {
+                slides
+                    .iter()
+                    .map(|slide| {
+                        (
+                            slide.persist_id(),
+                            slide.slide_id(),
+                            slide.flags(),
+                            slide.text_count(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if identities(reopened.document.slides()) != identities(self.document.slides()) {
                 return Err(PackageError::Corrupted(
                     "PPT outline text publication changed slide structure".into(),
                 )

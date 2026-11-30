@@ -426,6 +426,52 @@ impl TextSpecialInfoRuns {
         Ok(Some(rewritten))
     }
 
+    /// Collapses a special-information atom to its first run, covering a
+    /// replacement text of `new_text_length` units and its paragraph mark.
+    ///
+    /// A whole-text replacement takes the language of the text's first run,
+    /// as its formatting follows the first character run. The run's spelling
+    /// is marked unchecked and its grammar flag cleared, as in
+    /// [`Self::merge_spelling_runs`]; its smart-tag indices are dropped,
+    /// because a smart tag recognizes the replaced words. Only the first run
+    /// is read, so later runs whose coverage a producer miscounted do not
+    /// block the replacement.
+    ///
+    /// `None` means the first run cannot be read.
+    pub(crate) fn collapse_to_first_run_record(
+        record_bytes: &[u8],
+        new_text_length: usize,
+    ) -> Option<Vec<u8>> {
+        let (record, consumed) = Record::parse_strict(record_bytes, 0).ok()?;
+        if consumed != record_bytes.len()
+            || record.record_type_raw != TEXT_SPECIAL_INFO_TYPE
+            || record.version != 0
+            || record.instance != 0
+        {
+            return None;
+        }
+        let data = record_bytes.get(8..)?;
+        if read_u32(data.get(..4)?, 0) == 0 {
+            return None;
+        }
+        let (mut special_info, _) = TextSIException::parse_prefix(data.get(4..)?).ok()?;
+        if special_info.spelling.is_some() {
+            special_info.spelling = Some(SpellingFlags::from_bits(false, false));
+        }
+        special_info.grammar_error = special_info.grammar_error.map(|_| false);
+        special_info.smart_tag_indices.clear();
+        let count = u32::try_from(new_text_length).ok()?.checked_add(1)?;
+        Some(
+            Self {
+                runs: vec![TextSIRun {
+                    count,
+                    special_info,
+                }],
+            }
+            .to_bytes(),
+        )
+    }
+
     /// Merges runs that differ only in their spell-check state into one run
     /// over the replacement text.
     ///
@@ -563,6 +609,33 @@ impl MasterTextPropLevels {
             return Err(corrupted("MasterTextPropAtom has an invalid header"));
         }
         Self::parse(&record.data)
+    }
+
+    /// Collapses a master indent-level atom to its first run, covering a
+    /// replacement text of `new_text_length` units and its paragraph mark,
+    /// as the replacement takes its first paragraph's formatting.
+    ///
+    /// `None` means the record is not a readable `MasterTextPropAtom`.
+    pub(crate) fn collapse_to_first_run_record(
+        record_bytes: &[u8],
+        new_text_length: usize,
+    ) -> Option<Vec<u8>> {
+        let (record, consumed) = Record::parse_strict(record_bytes, 0).ok()?;
+        if consumed != record_bytes.len() {
+            return None;
+        }
+        let parsed = Self::parse_record(&record).ok()?;
+        let first = *parsed.runs.first()?;
+        let count = u32::try_from(new_text_length).ok()?.checked_add(1)?;
+        Some(
+            Self {
+                runs: vec![MasterTextPropRun {
+                    count,
+                    indent_level: first.indent_level,
+                }],
+            }
+            .to_bytes(),
+        )
     }
 
     /// Parse the `rgMasterTextPropRun` payload of a `MasterTextPropAtom`.

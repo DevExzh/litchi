@@ -345,6 +345,58 @@ impl StyleTextPropAtom {
         Ok(Some(data))
     }
 
+    /// Collapses a style atom to its first paragraph run and its first
+    /// character run, both covering a replacement text of
+    /// `new_text_length` units and its paragraph mark.
+    ///
+    /// A whole-text replacement takes the formatting of the text's first
+    /// paragraph and first character, as `PowerPoint` does when the selected
+    /// text is typed over. The two runs keep their exact exception bytes;
+    /// only their coverage counts change. The paragraph runs before the
+    /// character runs are skipped by their coverage of `old_text_length + 1`
+    /// units; a last paragraph run that covers more (a common producer
+    /// miscount) still ends the paragraph section.
+    ///
+    /// `None` means the first runs cannot be read or the collapsed atom would
+    /// not be valid under MS-PPT 2.9.44.
+    pub(crate) fn collapse_to_first_runs_record(
+        record_bytes: &[u8],
+        old_text_length: usize,
+        new_text_length: usize,
+    ) -> Option<Vec<u8>> {
+        let (record, consumed) = Record::parse_strict(record_bytes, 0).ok()?;
+        if consumed != record_bytes.len()
+            || record.record_type_raw != STYLE_TEXT_PROP_TYPE
+            || record.version != 0
+            || record.instance != 0
+        {
+            return None;
+        }
+        let data = record_bytes.get(8..)?;
+        let old_coverage = u32::try_from(old_text_length).ok()?.checked_add(1)?;
+        let new_coverage = u32::try_from(new_text_length).ok()?.checked_add(1)?;
+        let mut offset = 0usize;
+        let mut first_paragraph = None;
+        let mut paragraph_coverage = 0u32;
+        while paragraph_coverage < old_coverage {
+            let (run, run_len) = TextPFRun::parse_prefix(data.get(offset..)?).ok()?;
+            first_paragraph.get_or_insert(offset..offset + run_len);
+            paragraph_coverage = paragraph_coverage.saturating_add(run.count);
+            offset += run_len;
+        }
+        let (_, character_len) = TextCFRun::parse_prefix(data.get(offset..)?).ok()?;
+        let mut payload = data.get(first_paragraph?)?.to_vec();
+        let character_start = payload.len();
+        payload.extend_from_slice(data.get(offset..offset + character_len)?);
+        payload[0..4].copy_from_slice(&new_coverage.to_le_bytes());
+        payload[character_start..character_start + 4].copy_from_slice(&new_coverage.to_le_bytes());
+        Self::parse(&payload, new_text_length).ok()?;
+        let mut rewritten = record_bytes[..4].to_vec();
+        rewritten.extend_from_slice(&u32::try_from(payload.len()).ok()?.to_le_bytes());
+        rewritten.extend_from_slice(&payload);
+        Some(rewritten)
+    }
+
     /// Rewrites only the two coverage counts of a style atom that has one
     /// paragraph run and one character run (optionally followed by a
     /// one-character run for the paragraph mark, which stays exact).

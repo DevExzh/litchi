@@ -263,6 +263,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 kind: atom.kind,
                 before: &atom.payload,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -283,6 +284,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 kind: atom.kind,
                 before: &atom.payload,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -302,6 +304,7 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 kind: atom.kind,
                 before: &atom.payload,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -718,6 +721,7 @@ fn single_buffer_rewrites_match_the_per_record_rebuild() {
                         kind: atom.kind,
                         before: &atom.payload,
                         after: &after,
+                        change: super::BodyChange::Replace,
                     }];
                     let by_shape =
                         std::collections::BTreeMap::from([(shape_id, rewrites.to_vec())]);
