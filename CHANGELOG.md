@@ -148,6 +148,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: an `\info` group created by `File::set("/metadata", ..)` goes after
+  every header table, a paragraph text set never writes into a run that a
+  hidden character or paragraph style hides, and `\hsv` whitespace over its
+  limit is a typed limit error.
 - RTF opens Word producer syntax it refused (starred `\pn`, per-section
   `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
