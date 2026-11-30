@@ -661,6 +661,22 @@ fn corpus_presentations_report_nothing() {
     for path in &files {
         let presentation = match Reader::open(path).and_then(|mut package| package.presentation()) {
             Ok(presentation) => presentation,
+            // A PowerPoint 95 presentation has its own reader, whose report
+            // covers the container and the property sets.
+            Err(litchi_ppt::Error::UnsupportedVersion {
+                name: "PowerPoint 95",
+            }) => {
+                let presentation = litchi_ppt::powerpoint95::Presentation::open(path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert!(
+                    presentation.tolerance_report().is_clean(),
+                    "{}: {:?}",
+                    path.display(),
+                    presentation.tolerance_report()
+                );
+                opened += 1;
+                continue;
+            },
             // Encrypted presentations are out of scope (no password).
             Err(error) => {
                 let message = error.to_string().to_ascii_lowercase();
