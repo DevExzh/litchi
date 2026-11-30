@@ -371,6 +371,21 @@ fn a_cyclic_minifat_stays_fatal_even_when_nothing_uses_it() {
     write_u32(&mut cyclic, at, large_start);
     assert!(OleFile::open(Cursor::new(cyclic), OleFileLimits::default()).is_err());
 
+    // A one-sector MiniFAT whose only sector's FAT entry is FREESECT instead
+    // of ENDOFCHAIN is accepted: the declared count is reached.
+    let mut free_end = bytes.clone();
+    let appended = append_sector(&mut free_end, 0);
+    assert_eq!(
+        read_u32(&free_end, fat_offset(&free_end, appended)),
+        crate::consts::FREESECT
+    );
+    write_u32(&mut free_end, 0x3c, appended);
+    write_u32(&mut free_end, 0x40, 1);
+    assert_eq!(
+        recorded(&open_report(&free_end)),
+        [(AllocationDefect::UnusedMiniFat.into(), appended)]
+    );
+
     // An out-of-range link is accepted, like an over-long chain.
     let mut out_of_range = bytes.clone();
     write_u32(&mut out_of_range, 0x3c, 5000);

@@ -194,15 +194,16 @@ pub enum AllocationDefect {
     /// structure that claims a sector past the end of the FAT stays fatal.
     TrailingSectorsBeyondFat,
     /// The header declared a MiniFAT whose chain runs past its declared
-    /// sector count or leaves the FAT or the file, and nothing in the file is
-    /// stored in the mini stream.
+    /// sector count (or ends at that count with a marker other than
+    /// `ENDOFCHAIN`) or leaves the FAT or the file, and nothing in the file
+    /// is stored in the mini stream.
     ///
     /// MS-CFB 2.4 uses the MiniFAT only to locate streams smaller than the
-    /// mini-stream cutoff. LibreOffice (`StgIo`) and POI walk the MiniFAT
-    /// chain while loading: they follow it to its end whatever the declared
-    /// count says and stop at an out-of-range link, so both accept these two
-    /// faults, and both refuse a chain that revisits a sector, which stays
-    /// fatal here too. When the root entry's mini stream is empty and no
+    /// mini-stream cutoff. LibreOffice (`StgIo`) walks the MiniFAT chain
+    /// while loading: it follows it to its end whatever the declared count
+    /// says and stops at a marker or an out-of-range link, so it accepts
+    /// these faults; it refuses a chain that revisits a sector, as POI does,
+    /// which stays fatal here too. When the root entry's mini stream is empty and no
     /// stream is smaller than the cutoff, no read consults the MiniFAT: the
     /// chain (for example a stale start that points into another stream) is
     /// ignored and the MiniFAT is read as empty, which changes no stream's

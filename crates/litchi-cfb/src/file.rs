@@ -1768,12 +1768,13 @@ impl<R: Read + Seek> OleFile<R> {
     }
 
     /// Whether the declared MiniFAT chain runs past its declared sector
-    /// count or leaves the FAT or the file, without revisiting a sector.
+    /// count, ends at that count with a marker other than `ENDOFCHAIN`, or
+    /// leaves the FAT or the file, without revisiting a sector.
     ///
-    /// LibreOffice (`StgIo`) and POI both walk the MiniFAT chain while
-    /// loading: they stop at an out-of-range link and ignore the declared
-    /// count, but refuse a chain that revisits a sector. Only the faults
-    /// both accept qualify for [`AllocationDefect::UnusedMiniFat`].
+    /// LibreOffice (`StgIo`) walks the MiniFAT chain while loading: it stops
+    /// at any marker or out-of-range link and ignores the declared count,
+    /// but refuses a chain that revisits a sector, as POI does. Only those
+    /// accepted faults qualify for [`AllocationDefect::UnusedMiniFat`].
     fn minifat_chain_is_overlong_or_out_of_range(
         &self,
         start: u32,
@@ -1783,11 +1784,12 @@ impl<R: Read + Seek> OleFile<R> {
         let mut sector = start;
         let mut length = 0usize;
         loop {
-            if sector == ENDOFCHAIN {
-                return Ok(length > declared);
-            }
             if sector >= MAXREGSECT {
-                return Ok(false);
+                // The chain ends: it qualifies when it covers the declared
+                // count and either continues past it or ends there with a
+                // marker other than ENDOFCHAIN, which both readers treat as
+                // the end. A conformant chain never qualifies.
+                return Ok(length > declared || (length == declared && sector != ENDOFCHAIN));
             }
             let Some(index) = usize::try_from(sector)
                 .ok()
