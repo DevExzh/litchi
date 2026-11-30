@@ -762,41 +762,238 @@ fn a_source_refused_for_layout_reuse_still_lends_its_directory_identity() {
     assert_eq!(object[0].clsid, "22222222-2222-2222-2222-222222222222");
 }
 
-/// Supplied directory metadata stays authoritative: adopted values never
-/// replace what a caller set, including an implicit all-zero default.
-#[test]
-fn supplied_directory_metadata_overrides_the_adopted_identity() {
+/// A source with a nonzero identity on every directory field the writer
+/// adopts: root CLSID, state bits and FILETIMEs (a nonconforming root
+/// creation time included) and two storages with CLSIDs and metadata.
+fn identity_source() -> Vec<u8> {
     let mut source = OleWriter::new();
+    source.set_root_clsid([0x10; 16]);
+    source.set_root_state_bits(0x11);
+    source.set_root_creation_time_from_source(0x12);
+    source.set_root_modified_time(0x13);
     source.create_storage(&["Store"]).unwrap();
+    source.create_storage(&["Other"]).unwrap();
+    source.set_storage_clsid(&["Store"], [0x20; 16]).unwrap();
+    source.set_storage_clsid(&["Other"], [0x30; 16]).unwrap();
     source
-        .set_storage_metadata(&["Store"], 7, 0x11, 0x22)
+        .set_storage_metadata(&["Store"], 0x21, 0x22, 0x23)
         .unwrap();
-    source.set_root_modified_time(0x33);
+    source
+        .set_storage_metadata(&["Other"], 0x31, 0x32, 0x33)
+        .unwrap();
     source.create_stream(&["Store", "Data"], b"data").unwrap();
+    source.create_stream(&["Other", "More"], b"more").unwrap();
+    source.create_stream(&["Host"], &[0x5A; 5000]).unwrap();
     let mut buffer = Cursor::new(Vec::new());
     source.write_to(&mut buffer).unwrap();
-    let source = buffer.into_inner();
+    buffer.into_inner()
+}
 
+/// A from-scratch rebuild of [`identity_source`] that reproduces its shape,
+/// after `configure` has run on the adopting writer.
+fn rebuild_identity_source(configure: impl FnOnce(&mut OleWriter)) -> OleFile<Cursor<Vec<u8>>> {
     let mut rebuild = OleWriter::new();
     rebuild.set_sector_layout_policy(crate::SectorLayoutPolicy::Rewrite);
     rebuild
-        .adopt_source_layout(&source, OleFileLimits::default())
+        .adopt_source_layout(&identity_source(), OleFileLimits::default())
         .unwrap();
-    rebuild.set_root_modified_time(0);
     rebuild.create_storage(&["Store"]).unwrap();
+    rebuild.create_storage(&["Other"]).unwrap();
     rebuild.create_stream(&["Store", "Data"], b"data").unwrap();
+    rebuild.create_stream(&["Other", "More"], b"more").unwrap();
+    rebuild.create_stream(&["Host"], &[0x5A; 5000]).unwrap();
+    configure(&mut rebuild);
     let mut buffer = Cursor::new(Vec::new());
     rebuild.write_to(&mut buffer).unwrap();
+    OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap()
+}
 
-    let ole = OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap();
-    assert_eq!(ole.root_entry().unwrap().modified_time, 0);
-    let store = ole.list_directory_entries(&[]).unwrap();
+fn root_fields(ole: &OleFile<Cursor<Vec<u8>>>) -> (String, u32, u64, u64) {
+    let root = ole.root_entry().unwrap();
+    (
+        root.clsid.clone(),
+        root.state_bits,
+        root.creation_time,
+        root.modified_time,
+    )
+}
+
+fn entry_fields(ole: &OleFile<Cursor<Vec<u8>>>, path: &[&str]) -> (String, u32, u64, u64) {
+    let (name, parent) = path.split_last().unwrap();
+    let entries = ole.list_directory_entries(parent).unwrap();
+    let entry = entries.iter().find(|entry| entry.name == *name).unwrap();
+    (
+        entry.clsid.clone(),
+        entry.state_bits,
+        entry.creation_time,
+        entry.modified_time,
+    )
+}
+
+const ROOT_CLSID: &str = "10101010-1010-1010-1010-101010101010";
+const STORE_CLSID: &str = "20202020-2020-2020-2020-202020202020";
+const OTHER_CLSID: &str = "30303030-3030-3030-3030-303030303030";
+
+/// A derived file keeps every adopted value, the nonconforming root
+/// creation time included.
+#[test]
+fn a_derived_file_keeps_the_source_directory_identity() {
+    let ole = rebuild_identity_source(|_| {});
+    assert_eq!(root_fields(&ole), (ROOT_CLSID.into(), 0x11, 0x12, 0x13));
     assert_eq!(
-        (
-            store[0].state_bits,
-            store[0].creation_time,
-            store[0].modified_time
-        ),
-        (0, 0, 0)
+        entry_fields(&ole, &["Store"]),
+        (STORE_CLSID.into(), 0x21, 0x22, 0x23)
     );
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
+    );
+}
+
+/// One stream's metadata overrides adoption for that stream only: the root
+/// and every storage keep their adopted values.
+#[test]
+fn setting_one_stream_metadata_keeps_every_other_adopted_identity() {
+    let ole = rebuild_identity_source(|writer| {
+        writer
+            .set_stream_metadata(&["Store", "Data"], 0, 0, 0)
+            .unwrap();
+    });
+    assert_eq!(root_fields(&ole), (ROOT_CLSID.into(), 0x11, 0x12, 0x13));
+    assert_eq!(
+        entry_fields(&ole, &["Store"]),
+        (STORE_CLSID.into(), 0x21, 0x22, 0x23)
+    );
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
+    );
+    assert_eq!(
+        entry_fields(&ole, &["Store", "Data"]),
+        (String::new(), 0, 0, 0)
+    );
+}
+
+/// Values a caller sets win over the adopted identity for their own entry
+/// or root field, an explicit all-zero value included.
+#[test]
+fn supplied_directory_metadata_overrides_the_adopted_identity_per_entry() {
+    let ole = rebuild_identity_source(|writer| {
+        writer.set_root_modified_time(0);
+        writer.set_storage_metadata(&["Store"], 0, 0, 0).unwrap();
+        writer.set_storage_state_bits(&["Other"], 0x99).unwrap();
+    });
+    assert_eq!(root_fields(&ole), (ROOT_CLSID.into(), 0x11, 0x12, 0));
+    assert_eq!(
+        entry_fields(&ole, &["Store"]),
+        (STORE_CLSID.into(), 0, 0, 0)
+    );
+    // A per-field storage setter changes that field and keeps the adopted
+    // others.
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x99, 0x32, 0x33)
+    );
+}
+
+/// An explicit root-CLSID clear and a storage CLSID clear win over adoption.
+#[test]
+fn an_explicit_class_id_clear_wins_over_adoption() {
+    let ole = rebuild_identity_source(|writer| {
+        writer.set_root_clsid([0; 16]);
+        writer.set_storage_clsid(&["Store"], [0; 16]).unwrap();
+    });
+    assert_eq!(root_fields(&ole), (String::new(), 0x11, 0x12, 0x13));
+    assert_eq!(
+        entry_fields(&ole, &["Store"]),
+        (String::new(), 0x21, 0x22, 0x23)
+    );
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
+    );
+}
+
+/// A storage deleted and created again is a new entry: it adopts nothing.
+#[test]
+fn a_deleted_and_recreated_storage_has_no_adopted_identity() {
+    let ole = rebuild_identity_source(|writer| {
+        writer.delete_storage(&["Store"]).unwrap();
+        writer.create_storage(&["Store"]).unwrap();
+        writer.create_stream(&["Store", "Data"], b"data").unwrap();
+    });
+    assert_eq!(entry_fields(&ole, &["Store"]), (String::new(), 0, 0, 0));
+    assert_eq!(
+        entry_fields(&ole, &["Other"]),
+        (OTHER_CLSID.into(), 0x31, 0x32, 0x33)
+    );
+}
+
+/// Moving a storage carries its adopted identity to the new path.
+#[test]
+fn a_moved_storage_carries_its_adopted_identity() {
+    let ole = rebuild_identity_source(|writer| {
+        writer
+            .move_storage(&["Store"], &["Moved"], super::StorageMoveLimits::default())
+            .unwrap();
+    });
+    assert_eq!(
+        entry_fields(&ole, &["Moved"]),
+        (STORE_CLSID.into(), 0x21, 0x22, 0x23)
+    );
+    assert!(!ole.directory_exists(&["Store"]));
+}
+
+/// Entries added to a derived file with no source counterpart follow the
+/// specification: no CLSID and all-zero state bits and FILETIMEs.
+#[test]
+fn an_entry_added_to_a_derived_file_is_conformant() {
+    let ole = rebuild_identity_source(|writer| {
+        writer.create_storage(&["Added"]).unwrap();
+        writer.create_stream(&["Added", "Fresh"], b"fresh").unwrap();
+        writer.create_stream(&["New"], b"new").unwrap();
+    });
+    assert_eq!(entry_fields(&ole, &["Added"]), (String::new(), 0, 0, 0));
+    assert_eq!(
+        entry_fields(&ole, &["Added", "Fresh"]),
+        (String::new(), 0, 0, 0)
+    );
+    assert_eq!(entry_fields(&ole, &["New"]), (String::new(), 0, 0, 0));
+    assert_eq!(root_fields(&ole), (ROOT_CLSID.into(), 0x11, 0x12, 0x13));
+}
+
+/// A fresh file follows [MS-CFB] 2.6.1: a zero root creation time, and zero
+/// CLSID, state bits and FILETIMEs on streams and zero start and size on
+/// storages.
+#[test]
+fn a_fresh_file_writes_the_required_zero_fields() {
+    let mut writer = OleWriter::new();
+    writer.set_root_clsid([0x10; 16]);
+    writer.create_storage(&["Store"]).unwrap();
+    writer.create_stream(&["Store", "Data"], b"data").unwrap();
+    writer.create_stream(&["Host"], &[0x5A; 5000]).unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    writer.write_to(&mut buffer).unwrap();
+    let bytes = buffer.into_inner();
+    let ole = OleFile::open(Cursor::new(bytes.clone()), OleFileLimits::default()).unwrap();
+    assert!(ole.tolerance_report().is_clean());
+    assert_eq!(ole.root_entry().unwrap().creation_time, 0);
+    for path in [&["Store", "Data"][..], &["Host"]] {
+        assert_eq!(
+            entry_fields(&ole, path),
+            (String::new(), 0, 0, 0),
+            "{path:?}"
+        );
+    }
+    // The raw storage entry carries a zero start sector and size.
+    let store = ole
+        .list_directory_entries(&[])
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == "Store")
+        .unwrap();
+    let offset = directory_entry_offset(&bytes, "Store");
+    assert_eq!(&bytes[offset + 116..offset + 124], &[0; 8], "{store:?}");
+    assert_eq!(&bytes[offset + 124..offset + 128], &[0; 4]);
+    assert_eq!(&bytes[offset + 80..offset + 116], &[0; 36]);
 }

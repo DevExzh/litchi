@@ -292,6 +292,38 @@ pub(super) struct DirectoryMetadata {
 ///
 /// Provides methods to create and modify OLE2 structured storage files.
 /// All operations are buffered in memory until `save()` is called.
+///
+/// # Directory fields: fresh files, derived files and added entries
+///
+/// [MS-CFB] 2.6.1 requires several directory fields to be zero: the root
+/// creation time; a stream's CLSID, state bits and FILETIMEs; a storage's
+/// starting sector and size. Which values the writer publishes depends on
+/// where the file comes from:
+///
+/// - **A fresh file** (no source adopted) follows the specification. Every
+///   entry starts with the all-zero fields, streams have no CLSID API, and
+///   storages are always written with a zero start and size. Only an explicit
+///   source-replay setter ([`Self::set_root_creation_time_from_source`],
+///   [`Self::set_stream_metadata`], [`Self::create_stream_with_metadata`])
+///   can place a nonzero MUST-zero value, and fresh builders do not call them.
+/// - **A file derived from a source** ([`Self::adopt_source_layout`]) keeps
+///   the source's directory identity: the root CLSID, state bits and
+///   FILETIMEs (a nonzero root creation time included), and each storage's
+///   CLSID, state bits and FILETIMEs, under a reused layout and in a
+///   from-scratch serialization alike. Stream state bits and FILETIMEs
+///   survive only under a reused layout, which keeps the source's directory
+///   image; a from-scratch serialization writes them as zero unless the
+///   caller replays them.
+/// - **An entry added to a derived file** that has no source counterpart at
+///   the same path, or that was deleted and created again, adopts nothing
+///   and follows the specification like an entry of a fresh file.
+///
+/// A value the caller sets takes precedence entry by entry: a CLSID set for
+/// the root or a storage (an all-zero clear included), metadata set for one
+/// storage or stream, or one root field set through its setter replaces the
+/// adopted value of that entry or field only. Every other entry keeps its
+/// adopted identity. Moving a storage carries its adopted and set values to
+/// the new path.
 pub struct OleWriter {
     /// Sector size (512 or 4096 bytes)
     sector_size: usize,
@@ -317,30 +349,35 @@ pub struct OleWriter {
     source_layout: Option<Box<SourceLayout>>,
     /// What the most recent serialization did with that layout.
     last_sector_layout: Option<SectorLayoutReport>,
-    /// Non-default state and FILETIME values assigned to storages.
+    /// State and FILETIME values the caller assigned to storages, zeroes
+    /// included: an entry here overrides adoption for that storage.
     storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
-    /// Raw state and FILETIME fields retained for streams from a lossless
-    /// source edit. Fresh streams omit this entry and serialize all zeroes.
+    /// State and FILETIME values the caller assigned to streams, zeroes
+    /// included. A stream without an entry serializes all zeroes from
+    /// scratch and keeps the source's values under a reused layout.
     stream_metadata: HashMap<Vec<String>, DirectoryMetadata>,
-    /// Whether the caller supplied any directory state or FILETIME value.
-    ///
-    /// Supplied metadata makes the writer's model authoritative for every
-    /// entry, as the from-scratch serializer publishes it: an entry without a
-    /// supplied value is written with the all-zero default. A reused source
-    /// layout carries the source's directory values instead, so it is
-    /// declined whenever they differ from this model. A caller that supplies
-    /// none keeps the source's values under a reused layout.
-    directory_metadata_supplied: bool,
+    /// Which root fields the caller set; each one set overrides the adopted
+    /// value of that field only.
+    root_metadata_set: RootMetadataSet,
     /// The adopted source's root state bits and FILETIMEs.
     ///
-    /// Like every adopted value they only stand in for metadata the caller
-    /// does not supply: a from-scratch serialization publishes them while
-    /// [`Self::directory_metadata_supplied`] is false, which keeps the
-    /// source's directory identity when its layout cannot be reused.
+    /// Like every adopted value they only stand in for fields the caller does
+    /// not set: a from-scratch serialization publishes each unset root field
+    /// from here, which keeps the source's directory identity when its layout
+    /// cannot be reused.
     adopted_root_metadata: Option<DirectoryMetadata>,
     /// The adopted source's non-default storage state bits and FILETIMEs,
-    /// published under the same rule as [`Self::adopted_root_metadata`].
+    /// published for every storage without an entry in
+    /// [`Self::storage_metadata`].
     adopted_storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
+}
+
+/// The root directory fields a caller set explicitly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct RootMetadataSet {
+    state_bits: bool,
+    creation_time: bool,
+    modified_time: bool,
 }
 
 impl OleWriter {
@@ -391,7 +428,7 @@ impl OleWriter {
             last_sector_layout: None,
             storage_metadata: HashMap::new(),
             stream_metadata: HashMap::new(),
-            directory_metadata_supplied: false,
+            root_metadata_set: RootMetadataSet::default(),
             adopted_root_metadata: None,
             adopted_storage_metadata: HashMap::new(),
         };
@@ -457,9 +494,10 @@ impl OleWriter {
     /// Any source the parser opens, including one that needed read repairs
     /// and therefore lends no layout, lends its directory identity: the root
     /// and storage CLSIDs, and the root and storage state bits and FILETIMEs.
-    /// A from-scratch serialization publishes them for every root and storage
-    /// the writer still holds, unless the caller sets a CLSID or supplies any
-    /// directory metadata, which then stays authoritative.
+    /// A from-scratch serialization publishes them for every root field and
+    /// storage the writer still holds. A value the caller sets replaces the
+    /// adopted one for that entry only (for the root, that field only); see
+    /// the [`OleWriter`] documentation for the full precedence.
     ///
     /// # Errors
     ///
@@ -593,18 +631,19 @@ impl OleWriter {
         let root_class_id = self
             .root_clsid_set
             .then(|| self.entries.first().map_or([0u8; 16], |entry| entry.clsid));
-        let directory_metadata = self.directory_metadata_supplied.then(|| ModelMetadata {
-            root: self
-                .entries
-                .first()
-                .map_or_else(DirectoryMetadata::default, |root| DirectoryMetadata {
-                    state_bits: root.state_bits,
-                    creation_time: root.creation_time,
-                    modified_time: root.modified_time,
-                }),
+        let set = self.root_metadata_set;
+        let root = self.entries.first();
+        let directory_metadata = ModelMetadata {
+            root_state_bits: root.filter(|_| set.state_bits).map(|root| root.state_bits),
+            root_creation_time: root
+                .filter(|_| set.creation_time)
+                .map(|root| root.creation_time),
+            root_modified_time: root
+                .filter(|_| set.modified_time)
+                .map(|root| root.modified_time),
             storages: &self.storage_metadata,
             streams: &self.stream_metadata,
-        });
+        };
         plan_reuse(
             source,
             &ModelInputs {
@@ -653,7 +692,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.state_bits = state_bits;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.state_bits = true;
     }
 
     /// Sets the root storage's raw modification FILETIME.
@@ -661,7 +700,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.modified_time = modified_time;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.modified_time = true;
     }
 
     /// Sets the root storage's creation FILETIME for a fresh artifact.
@@ -682,7 +721,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.creation_time = 0;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.creation_time = true;
         Ok(())
     }
 
@@ -696,7 +735,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.creation_time = creation_time;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.creation_time = true;
     }
 
     /// Create a new stream at the specified path
@@ -797,8 +836,8 @@ impl OleWriter {
     /// path is admitted and the metadata is attached in one operation, so a
     /// caller replaying a package does not perform a second metadata lookup or
     /// canonicalization pass after creating each stream. It retains the exact
-    /// path matching behavior of [`Self::create_stream`]. Zero values are
-    /// deterministic and omit the metadata side table.
+    /// path matching behavior of [`Self::create_stream`]. The values, zeroes
+    /// included, are authoritative for this stream.
     ///
     /// # Errors
     ///
@@ -879,39 +918,26 @@ impl OleWriter {
             .iter()
             .position(|(candidate, _)| candidate == &owned_path)
         {
-            if metadata != DirectoryMetadata::default()
-                && !self.stream_metadata.contains_key(&owned_path)
-            {
-                self.stream_metadata
-                    .try_reserve(1)
-                    .map_err(|source| OleError::allocation("stream metadata table", source))?;
-            }
+            reserve_hash_map_entry(
+                &mut self.stream_metadata,
+                &owned_path,
+                1,
+                "stream metadata table",
+            )?;
             self.streams[position].1 = data;
-            if metadata == DirectoryMetadata::default() {
-                self.stream_metadata.remove(&owned_path);
-            } else {
-                self.stream_metadata.insert(owned_path, metadata);
-            }
-            self.directory_metadata_supplied = true;
+            self.stream_metadata.insert(owned_path, metadata);
             return Ok(());
         }
 
         self.streams
             .try_reserve(1)
             .map_err(|source| OleError::allocation("stream table", source))?;
-        let metadata_path = if metadata == DirectoryMetadata::default() {
-            None
-        } else {
-            self.stream_metadata
-                .try_reserve(1)
-                .map_err(|source| OleError::allocation("stream metadata table", source))?;
-            Some(try_clone_path(&owned_path, "stream metadata path")?)
-        };
+        self.stream_metadata
+            .try_reserve(1)
+            .map_err(|source| OleError::allocation("stream metadata table", source))?;
+        let metadata_path = try_clone_path(&owned_path, "stream metadata path")?;
         self.streams.push((owned_path, data));
-        if let Some(metadata_path) = metadata_path {
-            self.stream_metadata.insert(metadata_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        self.stream_metadata.insert(metadata_path, metadata);
         Ok(())
     }
 
@@ -1079,18 +1105,13 @@ impl OleWriter {
             creation_time,
             modified_time,
         };
-        if metadata == DirectoryMetadata::default() {
-            self.storage_metadata.remove(&owned_path);
-        } else {
-            reserve_hash_map_entry(
-                &mut self.storage_metadata,
-                &owned_path,
-                1,
-                "storage metadata table",
-            )?;
-            self.storage_metadata.insert(owned_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        reserve_hash_map_entry(
+            &mut self.storage_metadata,
+            &owned_path,
+            1,
+            "storage metadata table",
+        )?;
+        self.storage_metadata.insert(owned_path, metadata);
         Ok(())
     }
 
@@ -1157,18 +1178,13 @@ impl OleWriter {
             creation_time,
             modified_time,
         };
-        if metadata == DirectoryMetadata::default() {
-            self.stream_metadata.remove(&owned_path);
-        } else {
-            reserve_hash_map_entry(
-                &mut self.stream_metadata,
-                &owned_path,
-                1,
-                "stream metadata table",
-            )?;
-            self.stream_metadata.insert(owned_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        reserve_hash_map_entry(
+            &mut self.stream_metadata,
+            &owned_path,
+            1,
+            "stream metadata table",
+        )?;
+        self.stream_metadata.insert(owned_path, metadata);
         Ok(())
     }
 
@@ -1237,6 +1253,7 @@ impl OleWriter {
         Ok(self
             .storage_metadata
             .get(&owned_path)
+            .or_else(|| self.adopted_storage_metadata.get(&owned_path))
             .copied()
             .unwrap_or_default())
     }
@@ -1776,14 +1793,27 @@ impl OleWriter {
             directory.set_root_clsid(self.entries[0].clsid);
         }
         if let Some(root) = self.entries.first() {
-            let root_metadata = self
-                .adopted_root_metadata
-                .filter(|_| !self.directory_metadata_supplied)
-                .unwrap_or(DirectoryMetadata {
-                    state_bits: root.state_bits,
-                    creation_time: root.creation_time,
-                    modified_time: root.modified_time,
-                });
+            // Each root field the caller set wins; every other field keeps the
+            // adopted source's value, or the zero default without a source.
+            let set = self.root_metadata_set;
+            let adopted = self.adopted_root_metadata.unwrap_or_default();
+            let root_metadata = DirectoryMetadata {
+                state_bits: if set.state_bits {
+                    root.state_bits
+                } else {
+                    adopted.state_bits
+                },
+                creation_time: if set.creation_time {
+                    root.creation_time
+                } else {
+                    adopted.creation_time
+                },
+                modified_time: if set.modified_time {
+                    root.modified_time
+                } else {
+                    adopted.modified_time
+                },
+            };
             directory.set_root_state_bits(root_metadata.state_bits);
             // `OleWriter` can replay a captured source root explicitly. The
             // ordinary public setter only admits zero, while this publication
@@ -1874,8 +1904,10 @@ impl OleWriter {
                 metadata.modified_time,
             )?;
         }
-        if !self.directory_metadata_supplied {
-            for (storage_path, metadata) in &self.adopted_storage_metadata {
+        // A storage the caller gave metadata keeps it; every other storage
+        // keeps the adopted source's values.
+        for (storage_path, metadata) in &self.adopted_storage_metadata {
+            if !self.storage_metadata.contains_key(storage_path) {
                 if effective_storages.contains(storage_path) {
                     directory.set_storage_metadata(
                         storage_path,
