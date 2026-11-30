@@ -99,6 +99,7 @@ mod cp_range;
 pub mod builder;
 mod document;
 mod encryption;
+mod flat;
 pub mod footnote;
 pub mod header_footer;
 pub mod hyperlink;
@@ -169,6 +170,7 @@ pub use encryption::EncryptionProfile;
 pub use equation::{
     EQUATION_3_CLSID, EquationContent, EquationKind, MATH_TYPE_CLSID, MtefEquationObject,
 };
+pub use flat::is_flat_word_file;
 pub use footnote::{Endnote, Footnote};
 pub use header_footer::HeaderFooter;
 pub use hyperlink::Hyperlink;

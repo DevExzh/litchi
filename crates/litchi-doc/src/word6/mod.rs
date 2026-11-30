@@ -33,7 +33,7 @@ mod styles;
 mod text;
 
 pub use fib::Fib;
-pub(crate) use lower::lower;
+pub(crate) use lower::{Lowered, lower};
 
 impl crate::Package {
     /// The Word 6.0/95 release that wrote this package's document, or

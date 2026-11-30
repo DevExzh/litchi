@@ -18,7 +18,7 @@ use super::fkp::{self, Kind, Run};
 use super::sprm::{self, CharacterHints, PictureLocation, Targets};
 use super::styles::Stylesheet;
 use super::text::{self, Charset, Decoder, PieceTable};
-use super::{Defect, Omission, strings};
+use super::{Defect, Omission, Version, strings};
 use crate::leniency::ToleranceReport;
 use crate::package::{EncryptionKind, Error, Result, SourceLimitKind, SourceLimits};
 
@@ -37,9 +37,16 @@ const PIECE_DESCRIPTOR: usize = 12;
 /// bytes: the run and the growth of the page group that holds it.
 const RUN_OVERHEAD: usize = 2 * size_of::<fkp::Lowered>();
 
-/// The budget charge of a section property group per stored byte: the
-/// collected SPRMs, each an owned operand, and their lowered copy.
-const SECTION_GROUP_FACTOR: usize = 16;
+/// The budget charge of a section property group per stored byte. A
+/// zero-operand SPRM is one byte, so a byte can make one collected
+/// [`sprm::Owned`], twice over for the growth of the vector that holds it;
+/// its operand copies hold at most that byte, and the lowered group takes
+/// four bytes per SPRM.
+const SECTION_GROUP_FACTOR: usize = 2 * size_of::<sprm::Owned>() + 8;
+/// The budget charge of one section's entry in the map of lowered property
+/// groups: the entry and its control byte, three times over for the map's
+/// spare buckets.
+const SECTION_GROUP_ENTRY: usize = 3 * (size_of::<(u32, (u32, u8))>() + 1);
 
 /// The distinct lowered piece modifiers (`Prc` groups) and their `Prm`s.
 #[derive(Debug, Default)]
@@ -139,6 +146,8 @@ impl Report {
 /// A Word 6.0/95 document lowered to the Word 97 representation.
 #[derive(Debug)]
 pub(crate) struct Lowered {
+    /// The release that wrote the document.
+    pub(crate) version: Version,
     /// The Word 6 style index of each lowered style slot.
     pub(crate) style_indexes: Vec<Option<u16>>,
     pub(crate) word_document: Vec<u8>,
@@ -607,6 +616,7 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.write_fib(&mut word_document);
         Ok(Lowered {
+            version: self.fib.version(),
             style_indexes: self.styles.word6_indexes(),
             word_document,
             table: self.table,
@@ -1000,13 +1010,16 @@ impl<'s> Lowering<'s> {
             return Vec::new();
         }
         let count = (plc.len() - 4) / 16;
-        if !self.budget.charge(plc.len() + count) {
+        if !self
+            .budget
+            .charge(plc.len() + count.saturating_mul(1 + SECTION_GROUP_ENTRY))
+        {
             return Vec::new();
         }
         let mut lowered = plc.to_vec();
         let mut flags = Vec::with_capacity(count);
         // Sections may share one property group; each group lowers once.
-        let mut lowered_groups: HashMap<u32, (u32, u8)> = HashMap::new();
+        let mut lowered_groups: HashMap<u32, (u32, u8)> = HashMap::with_capacity(count);
         for index in 0..count {
             let sed = (count + 1) * 4 + index * 12;
             let fc_sepx =

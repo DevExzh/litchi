@@ -1001,7 +1001,7 @@ impl Package {
     }
 
     fn with_edit_profile(mut self, profile: EditProfile) -> Self {
-        self.edit_profile = Some(profile);
+        self.edit_profile = Some(std::sync::Arc::new(profile));
         self
     }
 
@@ -1020,7 +1020,7 @@ impl Package {
     /// (the defaults for a freshly opened package).
     pub(crate) fn retained_edit_options(&self) -> EditOptions {
         self.edit_profile
-            .as_ref()
+            .as_deref()
             .map(EditProfile::options)
             .unwrap_or_default()
     }
@@ -1037,7 +1037,7 @@ impl Package {
 
     /// `options` constrained by the edit profile this package retains.
     pub(crate) fn constrained_edit_options(&self, options: EditOptions) -> EditOptions {
-        match self.edit_profile.as_ref() {
+        match self.edit_profile.as_deref() {
             Some(profile) => profile.constrain_options(options),
             None => options,
         }
@@ -1053,7 +1053,7 @@ impl Package {
     pub fn apply(&self, patch: &Patch) -> Result<Commit> {
         self.refuse_read_only()?;
         let bytes = self.to_bytes().map_err(Error::Package)?;
-        let profile = self.edit_profile.clone().unwrap_or_else(|| {
+        let profile = self.edit_profile.as_deref().cloned().unwrap_or_else(|| {
             let mut profile = EditProfile::from_patch(&patch.inner);
             // A pristine package has no caller-granted edit capability.
             // Reuse the patch's numeric bounds so a wide explicit edit

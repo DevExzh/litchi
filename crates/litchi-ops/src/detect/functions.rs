@@ -252,6 +252,12 @@ pub fn detect_file_format_from_bytes_with_tail<T: ZipTail>(
         return Some(FileFormat::Rtf);
     }
 
+    // A Word-family file stored without a compound file.
+    #[cfg(feature = "doc")]
+    if !mask.is_ole2() && !mask.is_zip() && litchi_doc::is_flat_word_file(bytes) {
+        return Some(FileFormat::Doc);
+    }
+
     // Check RTF format (if matched)
     if mask.is_rtf()
         && limits.accepts_rtf_input_len(bytes.len() as u64)
@@ -462,6 +468,25 @@ pub fn detect_format_from_reader_with_tail<R: Read + Seek, T: ZipTail>(
             }
 
             return None;
+        }
+
+        // A Word-family file stored without a compound file; its FIB
+        // header is longer than the signature header.
+        #[cfg(feature = "doc")]
+        {
+            reader.seek(SeekFrom::Start(0)).ok()?;
+            let mut fib = [0u8; 32];
+            let mut fib_len = 0;
+            while fib_len < fib.len() {
+                let read = reader.read(&mut fib[fib_len..]).ok()?;
+                if read == 0 {
+                    break;
+                }
+                fib_len += read;
+            }
+            if litchi_doc::is_flat_word_file(&fib[..fib_len]) {
+                return Some(FileFormat::Doc);
+            }
         }
 
         #[cfg(feature = "rtf")]

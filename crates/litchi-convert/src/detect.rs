@@ -34,6 +34,11 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
     if bytes.starts_with(ZIP_SIGNATURE) {
         return detect_opc(bytes).map(Detection::Format);
     }
+    // A Word-family file stored without a compound file.
+    #[cfg(feature = "word")]
+    if litchi_doc::is_flat_word_file(bytes) {
+        return Some(Detection::Format(FileFormat::Doc));
+    }
     None
 }
 
@@ -137,6 +142,15 @@ mod tests {
         ] {
             assert_eq!(detect(&fixture(relative)), Some(format), "{relative}");
         }
+    }
+
+    #[cfg(feature = "word")]
+    #[test]
+    fn recognizes_a_flat_word_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/doc/883207.doc");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(detect(&bytes), Some(FileFormat::Doc));
     }
 
     #[test]

@@ -74,6 +74,10 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
 /// payload. The stream bytes are copied without interpreting or executing VBA.
 fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
+    // A file stored without a compound file has no `Macros` storage.
+    if package.is_flat_file() {
+        return Ok(None);
+    }
     let bytes = package.to_bytes().map_err(read_error)?;
     let reader = litchi_doc::raw::Reader::from_bytes(&bytes).map_err(read_error)?;
     let Some(storage) = reader.vba_project_storage() else {

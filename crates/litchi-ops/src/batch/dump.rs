@@ -151,6 +151,10 @@ impl File {
         if let File::Locked(locked) = self {
             return Err(locked.read_error());
         }
+        #[cfg(feature = "doc")]
+        if let Some(refusal) = crate::format::doc::flat_file_refusal(self, "dumping") {
+            return Err(refusal);
+        }
         let Some(plan) = plan(format) else {
             return Err(refused(self));
         };
