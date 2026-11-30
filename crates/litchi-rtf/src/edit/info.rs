@@ -240,7 +240,7 @@ impl InfoEdit {
     /// Stage a text member; `None` removes it.
     ///
     /// # Errors
-    /// Returns [`Error::InputTooLarge`] for text longer than the 64 KiB a
+    /// Returns [`Error::InfoTextTooLarge`] for text longer than the 64 KiB a
     /// reader decodes as one text run, and an invalid-value refusal for text
     /// holding control characters (line breaks, tabs), which the information
     /// group's `#PCDATA` does not keep.
@@ -248,7 +248,7 @@ impl InfoEdit {
         if let Some(text) = value {
             // The reader decodes one text token of at most this many bytes.
             if text.len() > crate::parser::MAX_TEXT_INTERMEDIATE_BYTES {
-                return Err(Error::InputTooLarge {
+                return Err(Error::InfoTextTooLarge {
                     observed: text.len(),
                     limit: crate::parser::MAX_TEXT_INTERMEDIATE_BYTES,
                 });
@@ -894,7 +894,7 @@ mod tests {
         let long = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES + 1);
         assert!(matches!(
             staged.set_text(InfoText::Title, Some(&long)),
-            Err(Error::InputTooLarge { .. })
+            Err(Error::InfoTextTooLarge { .. })
         ));
         let longest = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES);
         staged.set_text(InfoText::Title, Some(&longest)).unwrap();

@@ -1319,6 +1319,9 @@ pub enum Error {
 
     /// Replacement text exceeds the source snapshot's retained resource profile.
     InputTooLarge { observed: usize, limit: usize },
+    /// An information-group text member exceeds the bytes a reader decodes
+    /// as one text run.
+    InfoTextTooLarge { observed: usize, limit: usize },
     /// A span has its endpoints in reverse order.
     ReversedSpan { start: usize, end: usize },
     /// A span is outside the semantic body.
@@ -1513,6 +1516,10 @@ impl fmt::Display for Error {
             Self::InputTooLarge { observed, limit } => write!(
                 formatter,
                 "replacement body text exceeds the source limit: observed {observed}, limit {limit}"
+            ),
+            Self::InfoTextTooLarge { observed, limit } => write!(
+                formatter,
+                "RTF info text exceeds the text-run limit: observed {observed} bytes, limit {limit}"
             ),
             Self::ReversedSpan { start, end } => {
                 write!(formatter, "RTF text span {start}..{end} is reversed")

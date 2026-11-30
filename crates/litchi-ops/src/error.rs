@@ -2570,7 +2570,9 @@ impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
             Self::Refused(refusal) => refusal.kind().classify(),
-            Self::Limit { .. } | Self::InputTooLarge { .. } => Class::of(Code::LimitExceeded),
+            Self::Limit { .. } | Self::InputTooLarge { .. } | Self::InfoTextTooLarge { .. } => {
+                Class::of(Code::LimitExceeded)
+            },
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::EmptyParagraphBatch
             | Self::ParagraphBatchOutOfOrder { .. }

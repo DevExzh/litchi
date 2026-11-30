@@ -263,3 +263,17 @@ fn numbering_layout_values_are_a_range_check() {
         .is_err()
     );
 }
+
+#[test]
+fn an_overflowing_negative_binary_length_is_malformed_not_a_byte_count() {
+    let Err(error) = Tree::parse(
+        r"{\rtf1 A\bin-99999999999 x}",
+        litchi_rtf::read::OpenOptions::default(),
+    ) else {
+        panic!("a negative binary length opened");
+    };
+    assert!(
+        matches!(&error, litchi_rtf::Error::MalformedDocument(message) if message.contains("negative")),
+        "{error:?}"
+    );
+}
