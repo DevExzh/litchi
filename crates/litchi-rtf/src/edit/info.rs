@@ -555,14 +555,15 @@ struct InfoLayout {
     /// The members: their control word and full byte range (a group, or a
     /// bare numeric control word).
     members: Vec<(Range<usize>, Range<usize>)>,
-    /// Where a new information group goes: after the last header table.
+    /// Where a new information group goes: after the last header table, or
+    /// after the header's root controls when it has no table.
     insertion: usize,
 }
 
 /// Header destinations RTF 1.9.1 (`<File>`, `<header>`) places before the
 /// information group, and the default-formatting destinations Word writes
 /// among them.
-const HEADER_TABLES: [&[u8]; 15] = [
+const HEADER_TABLES: [&[u8]; 18] = [
     b"fonttbl",
     b"filetbl",
     b"colortbl",
@@ -578,6 +579,9 @@ const HEADER_TABLES: [&[u8]; 15] = [
     b"pgptbl",
     b"defchp",
     b"defpap",
+    b"expandedcolortbl",
+    b"pgdsctbl",
+    b"protusertbl",
 ];
 
 /// Root control words of the RTF 1.9.1 `<header>`: the character set, the
@@ -612,14 +616,23 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
             _ => return Err(malformed()),
         }
     }
-    let mut insertion = match scanner.next() {
+    // RTF 1.9.1 `<File>` is `<header> <document>`, and `<document>` opens
+    // with `<info>`: a new group goes after the last header table, before
+    // the document-formatting controls that follow it, or, without header
+    // tables, after the header's own root controls. Root control words never
+    // end the header (producers interleave `\paperw` or `\cocoartf` with
+    // the tables); body text or a destination that is not a header table
+    // does.
+    let mut header_control_end = match scanner.next() {
         Some((Item::Word { .. }, range)) => range.end,
         _ => return Err(malformed()),
     };
+    let mut last_table_end: Option<usize> = None;
     let mut depth = 1usize;
     let mut header_open = true;
     let mut group_start = None;
     let mut keyword = None;
+    let mut starred = false;
     let mut info: Option<(usize, Option<usize>)> = None;
     let mut members = Vec::new();
     let mut member_start = None;
@@ -631,6 +644,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     group_start = Some(range.start);
                     keyword = None;
+                    starred = false;
                 } else if depth == 3 && info.is_some_and(|(_, end)| end.is_none()) {
                     member_start = Some(range.start);
                     member_keyword = None;
@@ -647,10 +661,14 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
                     if info == Some((start, None)) {
                         info = Some((start, Some(range.end)));
+                        header_open = false;
                     } else if header_open && name.is_some_and(|name| HEADER_TABLES.contains(&name))
                     {
-                        insertion = range.end;
-                    } else {
+                        last_table_end = Some(range.end);
+                    } else if !starred {
+                        // A starred destination the header does not list
+                        // is skipped by readers that do not know it; any
+                        // other group is document content.
                         header_open = false;
                     }
                 }
@@ -672,20 +690,21 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     // A bare numeric member (`\version2`).
                     members.push((word.0..word.1, range));
                 }
-                // The header's root controls (`\ansi\ansicpg1252\deff0`)
-                // extend it; any other root control (`\paperw`, `\pard`)
-                // belongs to the document and ends it.
-                else if depth == 1 && header_open {
-                    if HEADER_CONTROLS.contains(&name) {
-                        insertion = range.end;
-                    } else {
-                        header_open = false;
-                    }
+                // Before any header table, the header's own root controls
+                // (`\ansi\ansicpg1252\deff0`) precede the new group.
+                else if depth == 1
+                    && header_open
+                    && last_table_end.is_none()
+                    && HEADER_CONTROLS.contains(&name)
+                {
+                    header_control_end = range.end;
                 }
             },
             Item::Other => {
                 let text = bytes.get(range.clone()).unwrap_or_default();
-                if depth == 1 && !text.iter().all(u8::is_ascii_whitespace) {
+                if depth == 2 && group_start.is_some() && keyword.is_none() && text == b"\\*" {
+                    starred = true;
+                } else if depth == 1 && !text.iter().all(u8::is_ascii_whitespace) {
                     header_open = false;
                 }
             },
@@ -699,7 +718,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     Ok(InfoLayout {
         group,
         members,
-        insertion,
+        insertion: last_table_end.unwrap_or(header_control_end),
     })
 }
 
@@ -844,6 +863,28 @@ mod tests {
             let mut staged = edit(source);
             staged.set_text(InfoText::Title, Some("T")).unwrap();
             assert_eq!(published(staged), expected);
+        }
+    }
+
+    /// The source with a title group spliced in at `marker`.
+    fn with_title_at(source: &str, marker: &str) -> String {
+        let at = source.find(marker).unwrap();
+        format!("{}{{\\info{{\\title T}}}}{}", &source[..at], &source[at..])
+    }
+
+    #[test]
+    fn places_a_new_group_after_every_producer_header_table() {
+        let wordpad = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\deflang1033{\\fonttbl{\\f0\\fnil\\fcharset0 Calibri;}}\r\n{\\*\\generator Riched20 10.0.19041}\\viewkind4\\uc1 \r\n\\pard\\sa200\\sl276\\slmult1\\f0\\fs22\\lang9 Body\\par\r\n}";
+        let word = "{\\rtf1\\adeflang1025\\ansi\\ansicpg1252\\uc1\\adeff0\\deff0\\stshfdbch0\\stshfloch31506\\stshfhich31506\\stshfbi0\\deflang1033\\deflangfe1033\\themelang1033\\themelangfe0\\themelangcs0{\\fonttbl{\\f0\\froman\\fcharset0\\fprq2 Times New Roman;}}{\\colortbl;\\red0\\green0\\blue0;}{\\*\\defchp \\fs22 }{\\*\\defpap \\ql }\\noqfpromote {\\stylesheet{\\ql Normal;}}{\\*\\rsidtbl \\rsid1}\\paperw12240\\paperh15840\\margl1800 \\pard Body\\par}";
+        let cocoa = "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2580\\cocoatextscaling0\\cocoaplatform0{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n{\\colortbl;\\red255\\green255\\blue255;}\n{\\*\\expandedcolortbl;;}\n\\paperw11900\\paperh16840\\margl1440\\margr1440\\vieww11520\\viewh8400\\viewkind0\n\\pard\\tx566\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf0 Body}";
+        for (source, marker) in [
+            (wordpad, "\\viewkind4"),
+            (word, "\\paperw12240"),
+            (cocoa, "\n\\paperw11900"),
+        ] {
+            let mut staged = edit(source);
+            staged.set_text(InfoText::Title, Some("T")).unwrap();
+            assert_eq!(published(staged), with_title_at(source, marker), "{source}");
         }
     }
 
