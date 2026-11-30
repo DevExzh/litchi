@@ -98,7 +98,7 @@ impl Presentation {
             if let Some(parsed_current_user) = current_user_data
                 .as_deref()
                 .map(|data| CurrentUser::parse(data, &source_limits))
-                .transpose()?
+                .and_then(Result::ok)
                 && parsed_current_user.is_encrypted()
             {
                 return Err(Error::UnsupportedEncryption(
@@ -298,7 +298,7 @@ impl Presentation {
             if let Some(parsed_current_user) = current_user_data
                 .as_deref()
                 .map(|data| CurrentUser::parse(data, &source_limits))
-                .transpose()?
+                .and_then(Result::ok)
                 && parsed_current_user.is_encrypted()
             {
                 return Err(Error::UnsupportedEncryption(

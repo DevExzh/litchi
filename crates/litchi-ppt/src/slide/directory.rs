@@ -398,9 +398,10 @@ pub(crate) fn locate_head_user_edit(
     limits: SourceLimits,
     report: &mut ToleranceReport,
 ) -> Result<u32> {
-    let defect = match current_user_data {
-        Some(data) => {
-            let current_user = CurrentUser::parse_with_limits(data, limits)?;
+    let defect = match current_user_data.map(|data| CurrentUser::parse_with_limits(data, limits)) {
+        Some(Err(error @ (Error::Limit { .. } | Error::ResourceLimit(_)))) => return Err(error),
+        Some(Err(_unreadable)) => PersistDefect::UnreadableCurrentUser,
+        Some(Ok(current_user)) => {
             if let Some(raw) = current_user.nonconforming_header() {
                 report.record(PersistDefect::CurrentUserHeader, u32::from(raw));
             }
@@ -422,6 +423,14 @@ pub(crate) fn locate_head_user_edit(
     let Some(recovered) = last_user_edit(document_data, limits)? else {
         return Err(match defect {
             PersistDefect::MissingCurrentUser => Error::StreamNotFound("Current User".to_string()),
+            // PowerPoint 95 and earlier write another Current User layout
+            // and no UserEditAtom; neither is a damaged 97-2003 file.
+            PersistDefect::UnreadableCurrentUser => Error::InvalidFormat(
+                "not a PowerPoint 97 or later presentation: the Current User stream is not a \
+                 CurrentUserAtom and the document stream has no UserEditAtom (PowerPoint 95 \
+                 and earlier formats are not supported)"
+                    .to_string(),
+            ),
             _ => {
                 Error::Corrupted("CurrentUser does not reference a valid UserEditAtom".to_string())
             },
@@ -1049,6 +1058,31 @@ mod tests {
                 )]
             );
         }
+
+        // A Current User stream that is too short, is not a
+        // CurrentUserAtom, or carries an unknown header token.
+        let mut wrong_type = current_user(edit_offset);
+        wrong_type[2..4].copy_from_slice(&0x0000_u16.to_le_bytes());
+        let mut wrong_token = current_user(edit_offset);
+        wrong_token[12..16].copy_from_slice(&0x1234_5678_u32.to_le_bytes());
+        for unreadable in [b"\x04\0\0\0USGS".to_vec(), wrong_type, wrong_token] {
+            let (head, defects) = locate(&stream, Some(&unreadable));
+            assert_eq!(head.unwrap(), edit_offset);
+            assert_eq!(
+                defects,
+                [(
+                    Defect::Persist(PersistDefect::UnreadableCurrentUser),
+                    edit_offset
+                )]
+            );
+        }
+        // Without any UserEditAtom the stream is not a PowerPoint 97 or later
+        // presentation.
+        let (head, _) = locate(b"", Some(b"\x04\0\0\0USGS"));
+        assert!(matches!(
+            head,
+            Err(Error::InvalidFormat(message)) if message.contains("PowerPoint 95")
+        ));
 
         // The last of several UserEditAtoms wins.
         let mut longer = stream.clone();
