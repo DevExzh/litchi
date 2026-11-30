@@ -535,7 +535,7 @@ fn a_palette_whose_length_contradicts_its_count_is_still_refused() {
 }
 
 // ---------------------------------------------------------------------------
-// Font scalar fields (opt-in: Leniency::TolerateFormattingDefects)
+// Font scalar fields (repaired under every policy)
 // ---------------------------------------------------------------------------
 
 /// The fixture with the physical-index-`nth` font's weight set to `weight`
@@ -557,24 +557,15 @@ fn open_eager(package: &[u8], leniency: Leniency) -> Result<Reader<Cursor<Vec<u8
 }
 
 #[test]
-fn invalid_font_scalars_stay_refused_by_default() {
-    let package = with_font_fields(3, 1200, 3);
-    for leniency in [Leniency::Strict, Leniency::TolerateSheetNameDefects] {
-        let Err(error) = open_eager(&package, leniency) else {
-            panic!("{leniency:?} must refuse");
-        };
-        assert!(error.contains("Font weight"), "{error}");
-    }
-}
-
-#[test]
-fn the_formatting_opt_in_repairs_invalid_font_scalars() {
+fn every_policy_repairs_invalid_font_scalars() {
     let package = with_font_fields(3, 1200, 3);
     for leniency in [
+        Leniency::Strict,
         Leniency::TolerateFormattingDefects,
+        Leniency::TolerateSheetNameDefects,
         Leniency::TolerateAllDefects,
     ] {
-        let workbook = open_eager(&package, leniency).expect("the opt-in repairs the font");
+        let workbook = open_eager(&package, leniency).expect("the font is repaired");
         let found = workbook
             .tolerance_report()
             .defects()
@@ -593,6 +584,24 @@ fn the_formatting_opt_in_repairs_invalid_font_scalars() {
     }
     // The source-backed open never reads Font records.
     assert!(SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).is_ok());
+}
+
+#[test]
+fn an_lfpitchandfamily_font_family_byte_is_repaired_by_default() {
+    // 0x20 is FF_SWISS in a Windows LOGFONT, the byte most producers that
+    // break bFamily write.
+    let mut stream = Stream::simple();
+    stream.payload_mut(FONT, 1)[11] = 0x20;
+    let workbook = open_eager(&stream.package(), Leniency::Strict).unwrap();
+    let entry = workbook.tolerance_report().defects()[0];
+    assert_eq!(
+        (entry.defect(), entry.ordinal(), entry.observed()),
+        (Defect::Formatting(FormattingDefect::FontFamily), 1, 0x20)
+    );
+    assert_eq!(
+        workbook.font(1).unwrap().family(),
+        litchi_xls::FontFamily::NotApplicable
+    );
 }
 
 #[test]

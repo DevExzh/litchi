@@ -560,7 +560,7 @@ mod real_world_tolerance_tests {
     }
 
     #[test]
-    fn a_lenient_policy_repairs_an_xfcrc_count_disagreement_only() {
+    fn every_policy_repairs_an_xfcrc_count_disagreement_only() {
         let mut records = vec![format_record(164, "yyyy-mm-dd")];
         records.extend(minimal_xf_records());
         let mut crc = [0u8; 20];
@@ -569,7 +569,7 @@ mod real_world_tolerance_tests {
         crc[14..16].copy_from_slice(&(MIN_XF_RECORDS as u16 + 1).to_le_bytes());
         records.push(record(XFCRC_RECORD, crc.to_vec()));
 
-        assert!(parse_globals_strict(&records).is_err());
+        assert!(parse_globals_strict(&records).is_ok());
 
         let mut tolerance = ToleranceLog::new(crate::leniency::Leniency::TolerateFormattingDefects);
         let refs = records

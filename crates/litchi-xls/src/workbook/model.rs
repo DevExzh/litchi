@@ -77,7 +77,7 @@ pub struct Reader<R: Read + Seek> {
     pub(super) xml_map: Option<crate::xml_map::MapInfo>,
     /// Defects repaired while opening. Always empty of opt-in
     /// [`FormattingDefect`] repairs in strict mode; the Excel-compatible
-    /// [`crate::CellFormatDefect`] repairs appear under every leniency.
+    /// repairs appear under every leniency.
     pub(super) tolerance: ToleranceReport,
 }
 
@@ -103,11 +103,11 @@ pub struct OpenOptions<'a> {
     password: Option<&'a str>,
     /// How non-structural formatting defects are treated.
     ///
-    /// Defaults to [`Leniency::Strict`], which rejects the cosmetic
-    /// [`crate::FormattingDefect`] deviations from MS-XLS. Set
-    /// [`Leniency::TolerateFormattingDefects`] to open the widespread
-    /// real-world workbooks whose cosmetic formatting metadata is
-    /// self-contradictory; everything repaired is then enumerable through
+    /// Defaults to [`Leniency::Strict`], which rejects the opt-in
+    /// [`crate::FormattingDefect`] deviations from MS-XLS (those
+    /// [`crate::FormattingDefect::applies_by_default`] excludes). Set
+    /// [`Leniency::TolerateFormattingDefects`] to repair them too;
+    /// everything repaired is enumerable through
     /// [`Reader::tolerance_report`]. Set
     /// [`Leniency::TolerateSheetNameDefects`] to keep worksheet names that
     /// break the MS-XLS naming rules (see [`crate::SheetNameDefect`]), or
@@ -247,7 +247,7 @@ impl<R: Read + Seek> Reader<R> {
     /// The Excel-compatible repairs ([`crate::CellFormatDefect`],
     /// [`crate::EncodingDefect`], ...) are applied and recorded under every
     /// policy, including [`Leniency::Strict`]; the opt-in
-    /// [`crate::FormattingDefect`] and [`crate::SheetNameDefect`] repairs
+    /// [`crate::FormattingDefect`] classes and [`crate::SheetNameDefect`] repairs
     /// appear only under the [`Leniency`] variant that enables them. See
     /// [`crate::Defect`] for the closed set of defects that can appear and
     /// the substitute value each one produced.

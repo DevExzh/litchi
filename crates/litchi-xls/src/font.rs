@@ -173,11 +173,11 @@ impl Font {
 
     /// Parse a `Font` record under an explicit leniency policy.
     ///
-    /// Under [`super::Leniency::TolerateFormattingDefects`] each scalar field
+    /// Under every [`super::Leniency`] variant each scalar field
     /// outside its MS-XLS 2.4.122 enumeration degrades to the substitute
     /// documented on its [`FormattingDefect`] variant (height and weight are
     /// clamped into range, an invalid color becomes automatic, an unknown
-    /// escapement `Normal`, underline `Single`, family `NotApplicable`,
+    /// escapement `Normal`, underline `None`, family its low nibble,
     /// charset `Default`), and an empty, over-long, or NUL-carrying name is
     /// kept as stored; every repair is recorded in `tolerance`. A payload whose
     /// length disagrees with `cch` stays a hard error, because that is a
@@ -267,7 +267,8 @@ impl Font {
                     u32::from(value),
                     || invalid(format!("Font underline {value:#04x} is invalid")),
                 )?;
-                FontUnderline::Single
+                // LibreOffice reads an undefined underline style as none.
+                FontUnderline::None
             },
         };
         let family = match data[11] {
@@ -288,7 +289,16 @@ impl Font {
                         ))
                     },
                 )?;
-                FontFamily::NotApplicable
+                // LibreOffice reads only the low nibble of an out-of-range
+                // value (0x22 reads as Swiss, 0x20 as unspecified).
+                match value & 0x0f {
+                    1 => FontFamily::Roman,
+                    2 => FontFamily::Swiss,
+                    3 => FontFamily::Modern,
+                    4 => FontFamily::Script,
+                    5 => FontFamily::Decorative,
+                    _ => FontFamily::NotApplicable,
+                }
             },
         };
         let charset = match data[12] {
@@ -433,9 +443,8 @@ pub(crate) fn validate_font_index(index: u16) -> Result<()> {
 
 /// Check the parsed font table: logical indices must follow the physical
 /// order (skipping the reserved index 4), and MS-XLS requires at least four
-/// fonts. A shorter table is indexed as read under
-/// [`super::Leniency::TolerateFormattingDefects`], recorded as
-/// [`FormattingDefect::FontCount`].
+/// fonts. A shorter table is indexed as read under every
+/// [`super::Leniency`] variant, recorded as [`FormattingDefect::FontCount`].
 pub(crate) fn validate_font_table(fonts: &[Font], tolerance: &mut ToleranceLog) -> Result<()> {
     if fonts.len() < 4 {
         let count = u32::try_from(fonts.len()).unwrap_or(u32::MAX);
@@ -475,8 +484,8 @@ mod tests {
     use super::*;
     use crate::leniency::Leniency;
 
-    /// Strict-mode shim: these tests exercise the default reject-everything
-    /// policy, which the production reader threads through a tolerance log.
+    /// Strict-mode shim: these tests exercise the default policy, which the
+    /// production reader threads through a tolerance log.
     fn parse_record(index: u16, data: &[u8]) -> Result<Font> {
         Font::parse_record(index, data, &mut ToleranceLog::new(Leniency::Strict))
     }
@@ -577,10 +586,9 @@ mod tests {
         let fonts = required_prefix();
         validate_font_table(&fonts, &mut strict()).unwrap();
 
-        assert!(validate_font_table(&fonts[..3], &mut strict()).is_err());
-        let mut lenient = ToleranceLog::new(Leniency::TolerateFormattingDefects);
-        validate_font_table(&fonts[..3], &mut lenient).unwrap();
-        let report = lenient.into_report();
+        let mut log = strict();
+        validate_font_table(&fonts[..3], &mut log).unwrap();
+        let report = log.into_report();
         assert_eq!(report.count(FormattingDefect::FontCount), 1);
         assert_eq!(report.defects()[0].observed(), 3);
 
@@ -592,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_scalar_fields() {
+    fn repairs_invalid_scalar_fields_by_default() {
         for (offset, bytes) in [
             (0, 19u16.to_le_bytes()),
             (4, 0x0042u16.to_le_bytes()),
@@ -601,18 +609,34 @@ mod tests {
         ] {
             let mut data = font_record(400, false, 0x7fff, "Arial");
             data[offset..offset + 2].copy_from_slice(&bytes);
-            assert!(parse_record(0, &data).is_err());
+            assert!(parse_record(0, &data).is_ok());
         }
 
-        for (offset, value) in [(10, 3), (11, 6), (12, 3), (12, 0xde)] {
+        // 0x20 is the FF_SWISS nibble of a Windows LOGFONT lfPitchAndFamily.
+        for (offset, value) in [(10, 3), (11, 6), (11, 0x20), (12, 3), (12, 0xde)] {
             let mut data = font_record(400, false, 0x7fff, "Arial");
             data[offset] = value;
-            assert!(parse_record(0, &data).is_err());
+            assert!(parse_record(0, &data).is_ok());
+        }
+        // The family reads as LibreOffice reads it, from the low nibble.
+        for (value, family) in [
+            (0x20, FontFamily::NotApplicable),
+            (0x22, FontFamily::Swiss),
+            (0x31, FontFamily::Roman),
+            (0x47, FontFamily::NotApplicable),
+        ] {
+            let mut data = font_record(400, false, 0x7fff, "Arial");
+            data[11] = value;
+            assert_eq!(
+                parse_record(0, &data).unwrap().family(),
+                family,
+                "{value:#04x}"
+            );
         }
     }
 
     #[test]
-    fn the_formatting_opt_in_repairs_each_invalid_scalar_field() {
+    fn every_policy_repairs_each_invalid_scalar_field() {
         let cases: [(usize, &[u8], FormattingDefect, u32); 9] = [
             (0, &19u16.to_le_bytes(), FormattingDefect::FontHeight, 19),
             (
@@ -639,12 +663,16 @@ mod tests {
             (12, &[3], FormattingDefect::FontCharset, 3),
             (12, &[0xde], FormattingDefect::FontCharset, 0xde),
         ];
-        for (offset, bytes, defect, observed) in cases {
+        for ((offset, bytes, defect, observed), leniency) in cases.into_iter().flat_map(|case| {
+            [
+                (case, Leniency::Strict),
+                (case, Leniency::TolerateFormattingDefects),
+            ]
+        }) {
             let mut data = font_record(400, false, 0x7fff, "Arial");
             data[offset..offset + bytes.len()].copy_from_slice(bytes);
-            assert!(parse_record(5, &data).is_err(), "{defect:?} strict");
 
-            let mut log = ToleranceLog::new(Leniency::TolerateFormattingDefects);
+            let mut log = ToleranceLog::new(leniency);
             let font = Font::parse_record(5, &data, &mut log).unwrap();
             let report = log.into_report();
             assert_eq!(report.total(), 1, "{defect:?}");
@@ -663,7 +691,7 @@ mod tests {
                     assert_eq!(font.escapement(), FontEscapement::Normal);
                 },
                 FormattingDefect::FontUnderline => {
-                    assert_eq!(font.underline(), FontUnderline::Single);
+                    assert_eq!(font.underline(), FontUnderline::None);
                 },
                 FormattingDefect::FontCharset => assert_eq!(font.charset(), FontCharset::Default),
                 _ => unreachable!(),
@@ -672,9 +700,9 @@ mod tests {
     }
 
     #[test]
-    fn the_formatting_opt_in_keeps_long_and_nul_carrying_names_verbatim() {
+    fn long_and_nul_carrying_names_are_kept_verbatim() {
         let long = "A".repeat(40);
-        let mut log = ToleranceLog::new(Leniency::TolerateFormattingDefects);
+        let mut log = ToleranceLog::new(Leniency::Strict);
         let font =
             Font::parse_record(0, &font_record(400, false, 0x7fff, &long), &mut log).unwrap();
         assert_eq!(font.name(), long);
@@ -689,11 +717,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_name_lengths_and_truncation() {
+    fn repairs_name_lengths_and_rejects_truncation() {
         let mut empty_name = font_record(400, false, 0x7fff, "A");
         empty_name[14] = 0;
-        assert!(parse_record(0, &empty_name).is_err());
+        empty_name.truncate(16);
+        assert_eq!(parse_record(0, &empty_name).unwrap().name(), "");
 
+        // A count that disagrees with the payload is a framing defect.
         let mut long_name = font_record(400, false, 0x7fff, "Arial");
         long_name[14] = 32;
         assert!(parse_record(0, &long_name).is_err());
@@ -702,7 +732,7 @@ mod tests {
         truncated.pop();
         assert!(parse_record(0, &truncated).is_err());
 
-        assert!(parse_record(0, &font_record(400, false, 0x7fff, "A\0B")).is_err());
+        assert!(parse_record(0, &font_record(400, false, 0x7fff, "A\0B")).is_ok());
     }
 
     #[test]

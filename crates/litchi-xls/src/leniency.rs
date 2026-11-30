@@ -27,13 +27,17 @@
 //! after them. (The source-backed owner reads no metadata stream, so its
 //! report never lists a property-set repair.)
 //!
+//! The `Font`, `XF` and `XFCRC` classes of [`FormattingDefect`] are
+//! Excel-compatible repairs too (see [`FormattingDefect::applies_by_default`]):
+//! LibreOffice and POI read those fields without validating them, and each
+//! substitute matches LibreOffice's reading or keeps the stored value.
+//!
 //! **Opt-in repairs** trade strictness for reach behind explicit [`Leniency`]
-//! variants. The defects enumerated by [`FormattingDefect`] — cosmetic
-//! formatting metadata that contradicts itself — are repaired with a
-//! documented substitute value only under
-//! [`Leniency::TolerateFormattingDefects`]; under [`Leniency::Strict`] they
-//! remain hard errors, because rejecting them is the only way to guarantee a
-//! caller never silently reads a value the file did not contain. Worksheet
+//! variants. A `Format` record whose character count overstates its payload
+//! ([`FormattingDefect::FormatStringOverrun`]) is read truncated only under
+//! [`Leniency::TolerateFormattingDefects`]; under [`Leniency::Strict`] it
+//! remains a hard error, because the truncated number-format code is a value
+//! the file did not contain. Worksheet
 //! names that break the MS-XLS naming rules ([`SheetNameDefect`]) are kept
 //! verbatim only under [`Leniency::TolerateSheetNameDefects`];
 //! [`Leniency::TolerateAllDefects`] enables both opt-in classes.
@@ -74,9 +78,11 @@ pub enum Leniency {
     /// The opt-in [`FormattingDefect`] and [`SheetNameDefect`] classes are
     /// hard errors; every Excel-compatible repair is still applied.
     ///
-    /// This is the default: the [`FormattingDefect`] classes are rejected,
-    /// while the [`CellFormatDefect`] repairs Excel itself applies are still
-    /// performed and recorded in the [`ToleranceReport`].
+    /// This is the default: the opt-in [`FormattingDefect`] classes are
+    /// rejected, while the [`CellFormatDefect`] repairs and the
+    /// [`FormattingDefect`] classes Excel itself applies (see
+    /// [`FormattingDefect::applies_by_default`]) are still performed and
+    /// recorded in the [`ToleranceReport`].
     #[default]
     Strict,
     /// Repair and record the cosmetic defects listed by [`FormattingDefect`].
@@ -89,7 +95,7 @@ pub enum Leniency {
     /// [`SheetNameDefect`].
     ///
     /// Each name is kept verbatim and the repair is recorded as a
-    /// [`ToleratedDefect`]; sheets stay addressable by index. The
+    /// [`ToleratedDefect`]; sheets stay addressable by index. The opt-in
     /// [`FormattingDefect`] classes are still rejected.
     TolerateSheetNameDefects,
     /// Repair and record every opt-in class: both the [`FormattingDefect`]
@@ -117,17 +123,23 @@ impl Leniency {
     }
 }
 
-/// The class of cosmetic formatting defect a lenient read is allowed to repair.
+/// The class of cosmetic formatting defect a read is allowed to repair.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// [`Leniency::TolerateFormattingDefects`] may change about a workbook.
+/// [`Leniency::TolerateFormattingDefects`] may change about a workbook. The
+/// classes [`FormattingDefect::applies_by_default`] names are repaired under
+/// every [`Leniency`] variant; the others only under that opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormattingDefect {
     /// `Font.bFamily` (MS-XLS 2.4.122) held a value outside `0..=5`.
     ///
-    /// Repaired to `NotApplicable`, the value MS-XLS assigns to a font whose
-    /// family is unspecified. `bFamily` is a substitution hint for absent
-    /// fonts; it never changes the glyphs a conforming reader selects.
+    /// Read from its low nibble, as LibreOffice reads it: a nibble of 1..=5
+    /// names that family (0x22 reads as Swiss) and any other reads as
+    /// `NotApplicable` (0x20, the byte most such producers write), the value
+    /// MS-XLS
+    /// assigns to a font whose family is unspecified. `bFamily` is a
+    /// substitution hint for absent fonts; it never changes the glyphs a
+    /// conforming reader selects.
     FontFamily,
     /// `Font.cch` was zero, so the record declared a nameless font.
     ///
@@ -167,8 +179,8 @@ pub enum FormattingDefect {
     FontEscapement,
     /// `Font.uls` was not one of the five defined underline styles.
     ///
-    /// Repaired to `Single`, keeping the record's claim that the text is
-    /// underlined.
+    /// Repaired to `None`: LibreOffice reads an undefined style as no
+    /// underline.
     FontUnderline,
     /// `Font.bCharSet` was outside the character-set enumeration.
     ///
@@ -191,6 +203,21 @@ pub enum FormattingDefect {
 }
 
 impl FormattingDefect {
+    /// Whether this class is repaired under every [`Leniency`] variant,
+    /// including [`Leniency::Strict`].
+    ///
+    /// True for every `Font`, `XF` and `XFCRC` class: LibreOffice and POI
+    /// read those fields without validating them, and each substitute
+    /// matches LibreOffice's reading (the low nibble of `bFamily`, no
+    /// underline for an undefined `uls`, automatic for an unknown colour,
+    /// `XFCRC` ignored) or keeps the stored value. False for
+    /// [`FormattingDefect::FormatStringOverrun`], whose repair truncates a
+    /// number-format code.
+    #[must_use]
+    pub fn applies_by_default(self) -> bool {
+        !matches!(self, FormattingDefect::FormatStringOverrun)
+    }
+
     /// The BIFF record type whose payload carried the defect.
     #[must_use]
     pub fn record_type(self) -> u16 {
@@ -1077,10 +1104,11 @@ const WEB_PUB_RECORD: u16 = 0x0801;
 /// One class of defect repaired while a workbook was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// a read may change about a workbook. Every class except the two opt-in
-/// ones is an Excel-compatible repair applied under every [`Leniency`]
-/// variant; [`Defect::Formatting`] classes require
-/// [`Leniency::TolerateFormattingDefects`] and [`Defect::SheetName`] classes
+/// a read may change about a workbook. Every class except the opt-in ones is
+/// an Excel-compatible repair applied under every [`Leniency`] variant; the
+/// [`Defect::Formatting`] classes [`FormattingDefect::applies_by_default`]
+/// excludes require [`Leniency::TolerateFormattingDefects`] and
+/// [`Defect::SheetName`] classes
 /// [`Leniency::TolerateSheetNameDefects`] (either is implied by
 /// [`Leniency::TolerateAllDefects`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1550,10 +1578,11 @@ impl ToleranceLog {
 
     /// Decide whether `defect` may be repaired, recording it if so.
     ///
-    /// Returns `Err(on_strict())` under [`Leniency::Strict`], so a caller
-    /// that propagates with `?` keeps byte-identical strict behaviour. Under
-    /// [`Leniency::TolerateFormattingDefects`] it returns `Ok(())` and the
-    /// caller substitutes the value documented on the `defect` variant.
+    /// Returns `Err(on_strict())` under [`Leniency::Strict`] for a class
+    /// [`FormattingDefect::applies_by_default`] excludes, so a caller that
+    /// propagates with `?` keeps byte-identical strict behaviour. Otherwise
+    /// it returns `Ok(())` and the caller substitutes the value documented on
+    /// the `defect` variant.
     pub(crate) fn tolerate(
         &mut self,
         defect: FormattingDefect,
@@ -1561,7 +1590,7 @@ impl ToleranceLog {
         observed: u32,
         on_strict: impl FnOnce() -> Error,
     ) -> Result<()> {
-        if !self.leniency.tolerates_formatting_defects() {
+        if !defect.applies_by_default() && !self.leniency.tolerates_formatting_defects() {
             return Err(on_strict());
         }
         self.report.record(defect, ordinal, observed);
@@ -1609,10 +1638,20 @@ mod tests {
     fn strict_mode_rejects_every_opt_in_defect_and_records_nothing() {
         let mut log = ToleranceLog::new(Leniency::Strict);
         let error = log
-            .tolerate(FormattingDefect::FontFamily, 3, 32, strict_error)
+            .tolerate(FormattingDefect::FormatStringOverrun, 3, 32, strict_error)
             .expect_err("strict mode must reject");
         assert!(error.to_string().contains("strict"));
         assert!(log.into_report().is_clean());
+    }
+
+    #[test]
+    fn strict_mode_applies_the_default_formatting_repairs() {
+        let mut log = ToleranceLog::new(Leniency::Strict);
+        log.tolerate(FormattingDefect::FontFamily, 3, 32, strict_error)
+            .expect("bFamily is repaired by default");
+        assert_eq!(log.into_report().count(FormattingDefect::FontFamily), 1);
+        assert!(FormattingDefect::ExtendedFormatCountMismatch.applies_by_default());
+        assert!(!FormattingDefect::FormatStringOverrun.applies_by_default());
     }
 
     #[test]

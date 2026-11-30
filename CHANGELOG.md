@@ -101,6 +101,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   styles are resolved by index, a name lookup prefers a style identifier and
   then the first style by index with that name, and each repair is recorded
   in the tolerance report.
+- `.xls` Font, XF and XFCRC formatting repairs (`FormattingDefect` classes
+  other than `FormatStringOverrun`) now apply under `Leniency::Strict` too and
+  are still recorded. Their substitutes follow LibreOffice: an out-of-range
+  font family reads from its low nibble and an undefined underline style as
+  no underline.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
