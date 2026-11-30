@@ -36,7 +36,10 @@ pub(super) fn validate_section(section: &Section) -> Result<(), OleError> {
 /// section): structure always; the section-wide rules (no dictionary, a
 /// `CodePage`) when the section differs from its source; and the typed rules
 /// for every property whose value differs from the source's.
-pub(super) fn validate_changes(section: &Section, source: Option<&Section>) -> Result<(), OleError> {
+pub(super) fn validate_changes(
+    section: &Section,
+    source: Option<&Section>,
+) -> Result<(), OleError> {
     validate_structure(section)?;
     if source.is_some_and(|source| source == section) {
         return Ok(());

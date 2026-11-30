@@ -477,3 +477,307 @@ fn unsupported_versions_and_section_counts_stay_errors() {
     count[24..28].copy_from_slice(&u32le(3));
     assert!(Stream::parse(&count).is_err());
 }
+
+// --- Real-world metadata streams: read, and set one property ---
+
+/// A compound file holding each `(name, bytes)` stream at the root.
+fn compound_file_with(streams: &[(Binding, &[u8])]) -> Vec<u8> {
+    let mut writer = OleWriter::new();
+    for (binding, bytes) in streams {
+        let name = binding.name();
+        writer.create_stream(&[name.as_str()], bytes).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+fn read_stream(file: &[u8], binding: Binding) -> Vec<u8> {
+    let mut ole = OleFile::open(Cursor::new(file), OleFileLimits::default()).unwrap();
+    let name = binding.name();
+    ole.open_stream(&[name.as_str()]).unwrap()
+}
+
+/// Sets the title the way the format crates' metadata transactions do.
+fn set_title(file: Vec<u8>, title: &str) -> Result<Vec<u8>, crate::Error> {
+    let mut editor = Edit::new(file, OleFileLimits::default())?;
+    let initial = SummaryProperties::from_editor(&editor)?;
+    let mut properties = initial.clone();
+    properties.set("Title", title)?;
+    properties.stage_changes(&initial, &mut editor)?;
+    editor.finish()
+}
+
+fn reread_summary(file: &[u8]) -> Section {
+    let stream = Stream::parse(&read_stream(file, Binding::SummaryInformation)).unwrap();
+    assert!(stream.tolerance_report().is_clean());
+    section_of(&stream).clone()
+}
+
+/// A `VT_CF` value: size, clipboard tag, then the tagged data.
+fn clipboard(tag: u32, data: &[u8]) -> Vec<u8> {
+    let mut body = u32le(u32::try_from(data.len() + 4).unwrap()).to_vec();
+    body.extend_from_slice(&u32le(tag));
+    body.extend_from_slice(data);
+    while body.len() % 4 != 0 {
+        body.push(0);
+    }
+    typed(VT_CF, &body)
+}
+
+/// Producers write values outside the typed PIDSI/PIDDSI profile: a
+/// Macintosh `PICT` thumbnail, `VT_LPWSTR` under a byte code page, a
+/// nonnumeric revision number, a negative count, and `TRUE` in a PIDDSI flag
+/// that must be `FALSE`. Setting the title keeps every one of them, and the
+/// untouched stream keeps its bytes.
+#[test]
+fn setting_the_title_preserves_values_outside_the_typed_profile() {
+    const PID_REVISION: u32 = 9;
+    const PID_PAGE_COUNT: u32 = 14;
+    const PID_THUMBNAIL: u32 = 17;
+    let mut pict = b"PICT".to_vec();
+    pict.extend_from_slice(&[0x11, 0x22, 0x33, 0x44, 0x55]);
+    let summary = summary_stream(&[
+        codepage_property(1252),
+        (PID_TITLE, lpstr(b"Old\0")),
+        (PID_SUBJECT, lpwstr(&[0x53, 0x75, 0x62, 0])),
+        (PID_REVISION, lpstr(b"1.0\0")),
+        (PID_PAGE_COUNT, typed(VT_I4, &u32le(u32::MAX))),
+        (PID_THUMBNAIL, clipboard(0xFFFF_FFFE, &pict)),
+    ]);
+    let true_flag = typed(VT_BOOL, &[0xff, 0xff, 0, 0]);
+    let document_summary = one_section_stream(
+        DOCUMENT_SUMMARY_INFORMATION_FMTID,
+        &[codepage_property(1252), (0x0B, true_flag)],
+    );
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &summary),
+        (Binding::DocumentSummaryInformation, &document_summary),
+    ]);
+
+    let source = section_of(&Stream::parse(&summary).unwrap()).clone();
+    let snapshot = summary_information::Snapshot::from_section(&source).unwrap();
+    assert_eq!(snapshot.thumbnail(), None);
+    assert_eq!(snapshot.revision_number(), Some("1.0"));
+
+    let edited = set_title(file, "New").unwrap();
+    let after = reread_summary(&edited);
+    assert_eq!(after.property(PID_TITLE), Some(&Value::Lpstr("New".into())));
+    for identifier in [PID_SUBJECT, PID_REVISION, PID_PAGE_COUNT, PID_THUMBNAIL] {
+        assert_eq!(after.property(identifier), source.property(identifier));
+    }
+    assert_eq!(
+        read_stream(&edited, Binding::DocumentSummaryInformation),
+        document_summary
+    );
+}
+
+/// A section without PID 1 is read as Windows-1252; a changed section gets
+/// that code page written, which leaves its strings' bytes unchanged.
+#[test]
+fn setting_the_title_adds_the_missing_codepage() {
+    let summary = summary_stream(&[(4, lpstr(b"Author\xe9\0"))]);
+    let file = compound_file_with(&[(Binding::SummaryInformation, &summary)]);
+    let edited = set_title(file, "Title").unwrap();
+    let after = reread_summary(&edited);
+    assert_eq!(after.page(), Some(CodePage::WINDOWS_1252));
+    assert_eq!(
+        after.property(4),
+        Some(&Value::Lpstr("Author\u{e9}".into()))
+    );
+    assert_eq!(
+        after.property(PID_TITLE),
+        Some(&Value::Lpstr("Title".into()))
+    );
+}
+
+#[test]
+fn all_zero_and_section_less_streams_read_as_empty_and_are_recorded() {
+    let zeros = vec![0u8; 4096];
+    let parsed = Stream::parse(&zeros).unwrap();
+    assert!(parsed.sections.is_empty());
+    assert_eq!(
+        recorded(parsed.tolerance_report()),
+        [(StreamDefect::EmptyStream.into(), 4096)]
+    );
+    assert!(parsed.tolerance_report().preserves_content());
+
+    // A bare 28-byte header that declares no section.
+    let mut header = summary_stream(&[codepage_property(1252)]);
+    header.truncate(28);
+    header[24..28].copy_from_slice(&u32le(0));
+    let parsed = Stream::parse(&header).unwrap();
+    assert!(parsed.sections.is_empty());
+    assert_eq!(
+        recorded(parsed.tolerance_report()),
+        [(StreamDefect::EmptyStream.into(), 28)]
+    );
+
+    // A nonzero stream that is not a property set stays an error.
+    assert!(Stream::parse(&[b'*'; 64]).is_err());
+
+    // Both read as absent metadata; setting the title writes a complete,
+    // conformant `SummaryInformation` stream in the empty one's place.
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &header),
+        (Binding::DocumentSummaryInformation, &zeros),
+    ]);
+    let mut ole = OleFile::open(Cursor::new(file.as_slice()), OleFileLimits::default()).unwrap();
+    let metadata = ole.get_metadata().unwrap();
+    assert_eq!(metadata.title, None);
+    let edited = set_title(file, "Title").unwrap();
+    let after = reread_summary(&edited);
+    assert_eq!(after.page(), Some(CodePage::WINDOWS_1252));
+    assert_eq!(
+        after.property(PID_TITLE),
+        Some(&Value::Lpstr("Title".into()))
+    );
+    assert_eq!(
+        read_stream(&edited, Binding::DocumentSummaryInformation),
+        zeros
+    );
+}
+
+/// A size field that stops short of the section's own values: the offsets
+/// still locate them inside the stream.
+#[test]
+fn section_size_short_of_its_values_is_extended_and_recorded() {
+    let properties = [codepage_property(1252), (PID_TITLE, lpstr(b"Sized\0"))];
+    let clean = summary_stream(&properties);
+    let expected = Stream::parse(&clean).unwrap();
+
+    // The size covers the header and descriptor table only.
+    let mut short = clean.clone();
+    short[48..52].copy_from_slice(&u32le(8 + 2 * 8));
+    let parsed = Stream::parse(&short).unwrap();
+    assert_eq!(
+        recorded(parsed.tolerance_report()),
+        [(StreamDefect::SectionSizeShort.into(), 0)]
+    );
+    assert_eq!(parsed, expected);
+    assert!(parsed.tolerance_report().preserves_content());
+    // A rewrite writes the true size.
+    assert_eq!(parsed.to_bytes().unwrap(), clean);
+
+    // An offset beyond the stream stays an error.
+    let mut outside = clean;
+    outside[48 + 12..48 + 16].copy_from_slice(&u32le(4096));
+    assert!(Stream::parse(&outside).is_err());
+}
+
+/// Some spreadsheet producers store a typed string under PID 0 in
+/// `SummaryInformation`. The bytes are kept opaque and written back as they
+/// were.
+#[test]
+fn a_pid_0_that_is_not_a_dictionary_is_kept_opaque() {
+    let stray = lpstr(b"\0");
+    let summary = summary_stream(&[
+        codepage_property(1252),
+        (PID_TITLE, lpstr(b"Old\0")),
+        (0, stray.clone()),
+    ]);
+    let parsed = Stream::parse(&summary).unwrap();
+    assert_eq!(
+        recorded(parsed.tolerance_report()),
+        [(PropertyDefect::OpaqueDictionary.into(), 0)]
+    );
+    assert!(parsed.tolerance_report().preserves_content());
+    let section = section_of(&parsed);
+    assert_eq!(section.named_properties().count(), 0);
+    assert_eq!(parsed.to_bytes().unwrap(), summary);
+
+    let mut named = section.clone();
+    assert!(
+        named
+            .add_named(5, "Name".into(), Value::Lpstr("x".into()))
+            .is_err()
+    );
+
+    let file = compound_file_with(&[(Binding::SummaryInformation, &summary)]);
+    let edited = set_title(file, "New").unwrap();
+    let raw = read_stream(&edited, Binding::SummaryInformation);
+    let reparsed = Stream::parse(&raw).unwrap();
+    assert_eq!(
+        recorded(reparsed.tolerance_report()),
+        [(PropertyDefect::OpaqueDictionary.into(), 0)]
+    );
+    assert_eq!(
+        section_of(&reparsed).opaque_dictionary.as_deref(),
+        Some(stray.as_slice())
+    );
+    assert_eq!(
+        section_of(&reparsed).property(PID_TITLE),
+        Some(&Value::Lpstr("New".into()))
+    );
+}
+
+/// Garbage after the `VT_I2` code page, inside its offset range, is padding.
+#[test]
+fn codepage_padding_is_ignored_and_recorded() {
+    let mut page = typed(VT_I2, &u16le(1252));
+    page.extend_from_slice(&[0xAB, 0xCD]);
+    let summary = summary_stream(&[(1, page), (PID_TITLE, lpstr(b"T\0"))]);
+    let parsed = Stream::parse(&summary).unwrap();
+    assert_eq!(
+        recorded(parsed.tolerance_report()),
+        [(PropertyDefect::NonZeroPadding.into(), 1)]
+    );
+    assert_eq!(section_of(&parsed).page(), Some(CodePage::WINDOWS_1252));
+}
+
+/// One unreadable metadata stream costs only its own fields: the metadata
+/// projection still reads the other stream, and the title can be set while
+/// the unreadable stream is left exactly as it was. Changing the
+/// unreadable stream itself is still refused.
+#[test]
+fn an_unreadable_stream_does_not_block_the_other_one() {
+    let summary = summary_stream(&[codepage_property(1252), (PID_TITLE, lpstr(b"Old\0"))]);
+    let junk = vec![b'*'; 4096];
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &summary),
+        (Binding::DocumentSummaryInformation, &junk),
+    ]);
+    let mut ole = OleFile::open(Cursor::new(file.as_slice()), OleFileLimits::default()).unwrap();
+    assert!(
+        ole.property_set(Binding::DocumentSummaryInformation)
+            .is_err()
+    );
+    assert_eq!(ole.get_metadata().unwrap().title.as_deref(), Some("Old"));
+
+    let edited = set_title(file.clone(), "New").unwrap();
+    assert_eq!(
+        reread_summary(&edited).property(PID_TITLE),
+        Some(&Value::Lpstr("New".into()))
+    );
+    assert_eq!(
+        read_stream(&edited, Binding::DocumentSummaryInformation),
+        junk
+    );
+
+    let mut editor = Edit::new(file, OleFileLimits::default()).unwrap();
+    let initial = SummaryProperties::from_editor(&editor).unwrap();
+    let mut properties = initial.clone();
+    properties.set("Company", "Company").unwrap();
+    assert!(properties.stage_changes(&initial, &mut editor).is_err());
+}
+
+/// A preserved `VT_LPWSTR` under a byte code page is kept, but an edit that
+/// changes the code page must not leave it there.
+#[test]
+fn a_code_page_change_rechecks_preserved_lpwstr_strings() {
+    let summary = summary_stream(&[codepage_property(1252), (PID_SUBJECT, lpwstr(&[0x53, 0]))]);
+    let source = section_of(&Stream::parse(&summary).unwrap()).clone();
+    let snapshot = summary_information::Snapshot::from_section(&source).unwrap();
+
+    let mut edit = snapshot.edit().unwrap();
+    edit.set_title("kept").unwrap();
+    assert!(edit.commit().is_ok());
+
+    let mut edit = snapshot.edit().unwrap();
+    edit.set_codepage(CodePage::new(1251).unwrap()).unwrap();
+    assert!(edit.commit().is_err());
+
+    let mut edit = snapshot.edit().unwrap();
+    edit.set_codepage(CodePage::Utf16Le).unwrap();
+    assert!(edit.commit().is_ok());
+}

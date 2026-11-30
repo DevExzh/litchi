@@ -316,9 +316,7 @@ impl Section {
     /// `DocumentSummaryInformation` section like an absent one.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.properties.is_empty()
-            && self.dictionary.is_empty()
-            && self.opaque_dictionary.is_none()
+        self.properties.is_empty() && self.dictionary.is_empty() && self.opaque_dictionary.is_none()
     }
 
     pub fn property_name(&self, identifier: u32) -> Option<&str> {

@@ -230,9 +230,7 @@ impl StreamDefect {
             Self::SectionSizeMismatch => {
                 "trusted the descriptor-implied section range, clamped to the stream"
             },
-            Self::SectionSizeShort => {
-                "extended the short section to its descriptor-implied range"
-            },
+            Self::SectionSizeShort => "extended the short section to its descriptor-implied range",
             Self::EmptyStream => "read the stream as a property set without sections",
         }
     }

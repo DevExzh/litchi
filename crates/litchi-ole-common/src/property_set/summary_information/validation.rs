@@ -40,7 +40,10 @@ pub(super) fn validate_section(section: &Section) -> Result<(), OleError> {
 /// `CodePage`) when the section differs from its source; and the typed rules
 /// for every property that differs from the source's value. A property kept
 /// unchanged from the source is preserved as it was read.
-pub(super) fn validate_changes(section: &Section, source: Option<&Section>) -> Result<(), OleError> {
+pub(super) fn validate_changes(
+    section: &Section,
+    source: Option<&Section>,
+) -> Result<(), OleError> {
     validate_structure(section)?;
     if source.is_some_and(|source| source == section) {
         return Ok(());
@@ -68,7 +71,9 @@ pub(super) fn validate_changes(section: &Section, source: Option<&Section>) -> R
             continue;
         };
         let changed = value_changed(identifier);
-        if (changed || page_changed) && matches!(value, Value::Lpwstr(_)) && page != CodePage::Utf16Le
+        if (changed || page_changed)
+            && matches!(value, Value::Lpwstr(_))
+            && page != CodePage::Utf16Le
         {
             return Err(invalid(
                 "LPWSTR SummaryInformation strings require CP_WINUNICODE",
