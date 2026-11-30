@@ -301,3 +301,59 @@ fn a_corrupt_equation_storage_fails_only_its_equation() {
         assert_eq!(equation_paths(&corrupt), [EQUATION]);
     }
 }
+
+/// A dual-format copy of a one-slide deck: its streams in
+/// `PP97_DUALSTORAGE` beside a root copy standing in for the PowerPoint 95
+/// presentation.
+#[cfg(feature = "equation")]
+fn dual_format_deck() -> Vec<u8> {
+    let mut builder = litchi_ppt::writer::Builder::new();
+    let slide = builder.add_slide().expect("slide");
+    builder
+        .add_textbox(slide, 10, 10, 200, 40, "Title")
+        .expect("title");
+    let mut single = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut builder, &mut single).expect("deck");
+    let single = single.into_inner();
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(single.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .expect("deck compound file");
+    let mut dual = litchi_cfb::OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = ole.open_stream(&names).expect("stream");
+        let mut nested = vec!["PP97_DUALSTORAGE"];
+        nested.extend_from_slice(&names);
+        dual.create_stream(&nested, &data).expect("dual stream");
+        dual.create_stream(&names, &data).expect("root stream");
+    }
+    dual.create_stream(&["Header"], &[0; 57]).expect("header");
+    let mut output = std::io::Cursor::new(Vec::new());
+    dual.write_to(&mut output).expect("dual compound file");
+    output.into_inner()
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_dual_format_presentation_gains_no_equation() {
+    let source = dual_format_deck();
+    for file in owners(&source) {
+        let error = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+        let mut chain = error.to_string();
+        let mut cause = std::error::Error::source(&error);
+        while let Some(current) = cause {
+            chain.push_str(&current.to_string());
+            cause = current.source();
+        }
+        assert!(chain.contains("dual-format"), "{chain}");
+        assert_eq!(file.to_bytes().unwrap(), source);
+    }
+}

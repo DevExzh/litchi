@@ -489,3 +489,73 @@ fn placeholder_queries_preserve_physical_shape_paths() {
         ));
     }
 }
+
+/// A compound file holding `streams`, as an older `PowerPoint` writes it.
+fn legacy_presentation(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = litchi_cfb::OleWriter::new();
+    for (name, data) in streams {
+        writer.create_stream(&[name], data).expect("legacy stream");
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).expect("legacy compound file");
+    output.into_inner()
+}
+
+fn assert_unsupported_version(bytes: Vec<u8>, name: &str) {
+    let directory = tempfile::tempdir().expect("legacy source directory");
+    let path = directory.path().join("legacy.ppt");
+    std::fs::write(&path, &bytes).expect("write legacy source");
+    for mode in [SourceMode::Eager, SourceMode::Auto] {
+        let options = OpenOptions::new().source_mode(mode);
+        let opened = [
+            litchi_ops::open_bytes_with(bytes.clone(), &options),
+            litchi_ops::open_with(&path, &options),
+        ];
+        for result in opened {
+            assert_unsupported_version_error(result, name);
+        }
+    }
+    assert_unsupported_version_error(litchi_ops::open_bytes(bytes), name);
+}
+
+fn assert_unsupported_version_error(result: litchi_ops::Result<File>, name: &str) {
+    let error = match result {
+        Ok(_) => panic!("{name} presentation opened"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), Code::UnsupportedFormat, "{error}");
+    let mut chain = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(current) = cause {
+        chain.push_str(&current.to_string());
+        cause = current.source();
+    }
+    assert!(chain.contains(name), "{chain}");
+    assert!(chain.contains("predate the PowerPoint 97"), "{chain}");
+}
+
+#[test]
+fn powerpoint_95_presentations_are_unsupported_versions() {
+    // PowerPoint 95 writes a length-prefixed user name as its Current User
+    // stream, `Header` and `PersistentStorage Directory` streams, and a
+    // document stream without any UserEditAtom.
+    let mut document = vec![0x03, 0, 0, 0, 0xFF, 0xFF, 0, 0];
+    document.extend_from_slice(&[0x5A; 120]);
+    let bytes = legacy_presentation(&[
+        ("Current User", b"\x04\0\0\0USGS"),
+        ("Header", &[0x11; 57]),
+        ("PersistentStorage Directory", &[0x22; 62]),
+        ("PowerPoint Document", &document),
+    ]);
+    assert_unsupported_version(bytes, "PowerPoint 95");
+}
+
+#[test]
+fn powerpoint_4_presentations_are_unsupported_versions() {
+    let bytes = legacy_presentation(&[
+        ("Current User", b"\x04USGS"),
+        ("Current ID", &[1, 0, 0, 0]),
+        ("PP40", &[0x33; 200]),
+    ]);
+    assert_unsupported_version(bytes, "PowerPoint 4.0");
+}

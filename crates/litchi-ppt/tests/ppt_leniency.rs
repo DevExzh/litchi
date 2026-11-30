@@ -642,10 +642,12 @@ fn corpus_ppt_files() -> Vec<std::path::PathBuf> {
 /// Corpus files whose metadata deviates from MS-OLEPS, with the property-set
 /// repairs they record: PowerPoint 7.0 wrote `VT_BOOL` user-defined
 /// properties as `0xFFFFFFFF`, filling the two padding bytes MS-OLEPS 2.15
-/// requires to be zero. Everything else in these decks conforms.
+/// requires to be zero, and the GovDocs1 deck carries nonzero padding as
+/// well. Everything else in these decks conforms.
 const CORPUS_PROPERTY_SET_DEVIATIONS: &[(&str, &[u32])] = &[
     ("slideshow/45543.ppt", &[8, 10]),
     ("litchi-changed/45543-transition-litchi.ppt", &[8, 10]),
+    ("govdocs1/ppt/213579.ppt", &[0]),
 ];
 
 /// Every unencrypted `.ppt` in `test-data` opens through the default path
@@ -1592,13 +1594,95 @@ fn current_user_header_and_size_deviations_are_read_and_recorded() {
     );
 
     // The record type still identifies the stream: a Current User atom of
-    // another type is refused.
-    let mut bytes = deck.bytes;
-    bytes[at + 2..at + 4].copy_from_slice(&0x0FF5u16.to_le_bytes());
-    assert!(
-        Reader::from_reader(Cursor::new(bytes))
-            .unwrap()
-            .presentation()
-            .is_err()
+    // another type is unreadable, and the live UserEditAtom is recovered by
+    // the document-stream scan instead.
+    let edit_offset = u32::from_le_bytes(deck.bytes[at + 16..at + 20].try_into().unwrap());
+    let deck = deck.patch_u16(at + 2, 0x0FF5);
+    deck.assert_opens(
+        &[0],
+        &[open_time(
+            PersistDefect::UnreadableCurrentUser,
+            edit_offset,
+            None,
+        )],
     );
+}
+
+#[test]
+fn a_length_prefixed_user_name_in_current_user_recovers_the_live_user_edit() {
+    let deck = Deck::new(2);
+    let pattern = [0x00, 0x00, 0xF6, 0x0F];
+    let at = deck
+        .bytes
+        .windows(16)
+        .position(|window| {
+            window.starts_with(&pattern) && window[12..16] == 0xE391_C05Fu32.to_le_bytes()
+        })
+        .expect("Current User atom");
+    let edit_offset = u32::from_le_bytes(deck.bytes[at + 16..at + 20].try_into().unwrap());
+    // A PowerPoint 95 style stream: a length-prefixed user name in place of
+    // the CurrentUserAtom, here in the same sector.
+    let deck = deck
+        .patch_u32(at, 4)
+        .patch_u32(at + 4, u32::from_le_bytes(*b"USGS"));
+    let deck = deck.patch_u32(at + 12, 0);
+    deck.assert_opens(
+        &[0, 1],
+        &[open_time(
+            PersistDefect::UnreadableCurrentUser,
+            edit_offset,
+            None,
+        )],
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Presentations of PowerPoint releases before PowerPoint 97.
+// ---------------------------------------------------------------------------
+
+fn legacy_compound_file(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = litchi_cfb::OleWriter::new();
+    for (name, data) in streams {
+        writer.create_stream(&[name], data).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn powerpoint_95_and_4_presentations_are_unsupported_versions() {
+    let powerpoint_95 = legacy_compound_file(&[
+        ("Current User", b"\x04\0\0\0USGS"),
+        ("Header", &[0x11; 57]),
+        ("PersistentStorage Directory", &[0x22; 62]),
+        ("PowerPoint Document", &[0x5A; 128]),
+    ]);
+    let powerpoint_4 =
+        legacy_compound_file(&[("Current User", b"\x04USGS"), ("PP40", &[0x33; 200])]);
+    for (bytes, expected) in [
+        (powerpoint_95, "PowerPoint 95"),
+        (powerpoint_4, "PowerPoint 4.0"),
+    ] {
+        let result =
+            Reader::from_reader(Cursor::new(bytes)).and_then(|mut package| package.presentation());
+        assert!(
+            matches!(
+                result,
+                Err(litchi_ppt::Error::UnsupportedVersion { name }) if name == expected
+            ),
+            "{expected}: {:?}",
+            result.err()
+        );
+    }
+    // Without the PowerPoint 95 streams, the same document stream stays a
+    // format error.
+    let damaged = legacy_compound_file(&[
+        ("Current User", b"\x04\0\0\0USGS"),
+        ("PowerPoint Document", &[0x5A; 128]),
+    ]);
+    assert!(matches!(
+        Reader::from_reader(Cursor::new(damaged)).and_then(|mut package| package.presentation()),
+        Err(litchi_ppt::Error::InvalidFormat(_))
+    ));
 }

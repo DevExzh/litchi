@@ -150,10 +150,59 @@ fn rejects_missing_duplicate_nonempty_and_nonterminal_end_records() {
     assert!(
         DocumentStructure::parse(&document(vec![
             document_atom(),
-            end,
+            custom_table_styles(&[]),
             opaque(0x7711, 0, 0, vec![1]),
+            end,
         ]))
         .is_err()
+    );
+}
+
+#[test]
+fn keeps_undocumented_records_after_the_end_atom() {
+    let end = end_document();
+    let trailing = opaque(0x041a, 0, 0, vec![1, 2, 3]);
+    let styles = custom_table_styles(&[]);
+    let parse = |children: Vec<Record>| {
+        DocumentStructure::parse(&document(children))
+            .unwrap()
+            .custom_table_styles
+    };
+    assert_eq!(
+        parse(vec![document_atom(), end.clone(), trailing.clone()]),
+        None
+    );
+    assert_eq!(
+        parse(vec![
+            document_atom(),
+            styles.clone(),
+            end.clone(),
+            trailing.clone()
+        ]),
+        Some(CustomTableStylesPlacement::BeforeEndDocument)
+    );
+    assert_eq!(
+        parse(vec![
+            document_atom(),
+            end.clone(),
+            trailing.clone(),
+            styles.clone()
+        ]),
+        Some(CustomTableStylesPlacement::AfterEndDocument)
+    );
+    let source = document(vec![document_atom(), end, trailing]);
+    let snapshot = Snapshot::from_record(source.clone(), &Limits::default()).unwrap();
+    let mut edit = snapshot.edit();
+    edit.insert_custom_table_styles(styles, CustomTableStylesPlacement::AfterEndDocument)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        commit.snapshot().structure().custom_table_styles,
+        Some(CustomTableStylesPlacement::AfterEndDocument)
+    );
+    assert_eq!(
+        commit.patch().inverse().apply(commit.snapshot()).unwrap(),
+        snapshot
     );
 }
 

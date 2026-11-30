@@ -226,7 +226,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "cell text follows the shape-text closure rules (a changed length refuses over several formatting runs or position-dependent records); tables inside groups and merged-away cells are refused",
+        reason: "cell text follows the shape-text closure rules (formatting runs follow the minimal edit of the text, and a changed length refuses where it would cut a field, bookmark or hyperlink range); tables inside groups and merged-away cells are refused",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -266,7 +266,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested-shape and rich-text edits",
-        reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: a changed text length refuses where interactions, field metacharacters or several formatting or language runs hold character positions; nested groups, new text bodies and rich-text formatting remain unsupported",
+        reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: formatting and language runs follow the minimal edit of the text, and a changed text length refuses where it would cut a field metacharacter, bookmark or interaction range; nested groups and rich-text formatting remain unsupported",
     },
     GapSpec {
         subject: Subject::OperationWire {

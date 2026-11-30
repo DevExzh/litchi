@@ -185,9 +185,10 @@ impl Transaction {
     /// Replace the text of one table cell.
     ///
     /// A legacy table is a group of cell shapes; the cell's shape text is
-    /// rewritten under the ordinary shape-text closure rules, so a changed
-    /// length refuses where the cell's text has several formatting runs or
-    /// other position-dependent records. Equal text is an exact no-op.
+    /// rewritten under the ordinary shape-text closure rules: formatting
+    /// runs follow the minimal edit of the text, and a changed length refuses
+    /// where it would cut a field, bookmark or interaction range. Equal text
+    /// is an exact no-op.
     ///
     /// # Errors
     ///

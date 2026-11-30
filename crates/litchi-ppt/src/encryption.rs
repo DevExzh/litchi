@@ -345,7 +345,14 @@ pub(super) fn decrypt_powerpoint_document(
     let Some(current_user_bytes) = current_user_data else {
         return Ok(None);
     };
-    let current_user = CurrentUser::parse_with_limits(current_user_bytes, limits)?;
+    let current_user = match CurrentUser::parse_with_limits(current_user_bytes, limits) {
+        Ok(current_user) => current_user,
+        Err(error @ (Error::Limit { .. } | Error::ResourceLimit(_))) => return Err(error),
+        // An unreadable stream declares no encryption; the open path
+        // recovers the live UserEditAtom and refuses one that names an
+        // encryption session (`PersistDefect::UnreadableCurrentUser`).
+        Err(_unreadable) => return Ok(None),
+    };
     let user_edit_offset = usize::try_from(current_user.current_edit_offset()).map_err(|_err| {
         Error::MalformedEncryptionHeader("current edit offset does not fit in memory".to_string())
     })?;

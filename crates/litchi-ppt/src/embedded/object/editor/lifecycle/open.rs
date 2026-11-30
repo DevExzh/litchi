@@ -1,6 +1,8 @@
 //! Package discovery and initial persisted-record state.
 
-use super::super::{Collection, EditState, Editor, Result, mapping, rewrite};
+use super::super::{
+    Collection, EditState, Editor, EntryMetadata, Result, SourceDirectory, mapping, rewrite,
+};
 use crate::package::{Error, SourceLimits};
 use litchi_cfb::OleFile;
 use litchi_ole_common::protection::is_protected_component;
@@ -17,8 +19,7 @@ pub(crate) fn inspect_live_document_from_ole<R: Read + Seek>(
     ole: &mut OleFile<R>,
 ) -> Result<(u32, Vec<u8>)> {
     let paths = ole.list_streams();
-    let document_path = find_stream(&paths, "PowerPoint Document")?;
-    let current_user_path = find_stream(&paths, "Current User")?;
+    let (document_path, current_user_path) = presentation_stream_paths(&paths)?;
     let document = ole.open_stream(&stream_refs(&document_path))?;
     let current_user = ole.open_stream(&stream_refs(&current_user_path))?;
     validate_current_user(&current_user)?;
@@ -105,10 +106,16 @@ fn open_with_limit(
     }
     let mut ole = OleFile::open(Cursor::new(bytes.clone()), cfb_limits)?;
     let signed = reject_unsupported_package(&ole, admit_signature)?;
+    // Every editor publishes through this owner, so it alone refuses a
+    // dual-format file: an edit of the `PP97_DUALSTORAGE` copy would leave
+    // the root `PowerPoint` 95 copy stale.
+    if ole.directory_exists(&["PP97_DUALSTORAGE"]) {
+        return Err(Error::DualFormat);
+    }
+    let directory = read_directory(&ole)?;
     let paths = ole.list_streams();
 
-    let document_path = find_stream(&paths, "PowerPoint Document")?;
-    let current_user_path = find_stream(&paths, "Current User")?;
+    let (document_path, current_user_path) = presentation_stream_paths(&paths)?;
     let document = ole.open_stream(&stream_refs(&document_path))?;
     let current_user = ole.open_stream(&stream_refs(&current_user_path))?;
     validate_current_user(&current_user)?;
@@ -153,7 +160,39 @@ fn open_with_limit(
         state: EditState::Unchanged,
         layout: litchi_cfb::SectorLayoutPolicy::default(),
         signed,
+        directory,
     })
+}
+
+/// The directory metadata of every entry of `ole`.
+pub(in crate::embedded::object::editor) fn read_directory<R: Read + Seek>(
+    ole: &OleFile<R>,
+) -> Result<SourceDirectory> {
+    let metadata = |entry: &litchi_cfb::DirectoryEntry| EntryMetadata {
+        state_bits: entry.state_bits,
+        creation_time: entry.creation_time,
+        modified_time: entry.modified_time,
+    };
+    let mut directory = SourceDirectory {
+        root: ole.root_entry().map(metadata).unwrap_or_default(),
+        ..SourceDirectory::default()
+    };
+    let mut pending = vec![Vec::<String>::new()];
+    while let Some(parent) = pending.pop() {
+        let parent_refs: Vec<_> = parent.iter().map(String::as_str).collect();
+        for entry in ole.list_directory_entries(&parent_refs)? {
+            let mut path = parent.clone();
+            path.push(entry.name.clone());
+            let path_refs: Vec<_> = path.iter().map(String::as_str).collect();
+            if ole.directory_exists(&path_refs) {
+                directory.storages.push((path.clone(), metadata(entry)));
+                pending.push(path);
+            } else {
+                directory.streams.push((path, metadata(entry)));
+            }
+        }
+    }
+    Ok(directory)
 }
 
 pub(crate) fn open_records(bytes: Arc<[u8]>, source_limits: SourceLimits) -> Result<Editor> {
@@ -219,12 +258,39 @@ fn is_signature_component(name: &str) -> bool {
     .any(|marker| name.eq_ignore_ascii_case(marker))
 }
 
-fn find_stream(paths: &[Vec<String>], name: &str) -> Result<Vec<String>> {
-    paths
-        .iter()
-        .find(|path| path.last().is_some_and(|value| value == name))
-        .cloned()
-        .ok_or_else(|| Error::StreamNotFound(name.into()))
+/// The presentation's document stream and its Current User stream, selected
+/// by exact path as the reader selects them.
+///
+/// A dual-format file's `PP97_DUALSTORAGE` copy wins, with the Current User
+/// stream of the same storage; otherwise the root streams, with the dual
+/// storage's Current User stream as the reader's fallback. A stream of the
+/// same name anywhere else (an embedded presentation's storage) is never
+/// chosen.
+fn presentation_stream_paths(paths: &[Vec<String>]) -> Result<(Vec<String>, Vec<String>)> {
+    const DUAL: &str = "PP97_DUALSTORAGE";
+    const DOCUMENT: &str = "PowerPoint Document";
+    const CURRENT_USER: &str = "Current User";
+    let candidates: [(&[&str], &[&[&str]]); 2] = [
+        (&[DUAL, DOCUMENT], &[&[DUAL, CURRENT_USER]]),
+        (&[DOCUMENT], &[&[CURRENT_USER], &[DUAL, CURRENT_USER]]),
+    ];
+    let exact = |wanted: &[&str]| {
+        paths
+            .iter()
+            .find(|path| path.iter().map(String::as_str).eq(wanted.iter().copied()))
+            .cloned()
+    };
+    for (document, current_users) in candidates {
+        let Some(document_path) = exact(document) else {
+            continue;
+        };
+        let current_user_path = current_users
+            .iter()
+            .find_map(|candidate| exact(candidate))
+            .ok_or_else(|| Error::StreamNotFound(CURRENT_USER.into()))?;
+        return Ok((document_path, current_user_path));
+    }
+    Err(Error::StreamNotFound(DOCUMENT.into()))
 }
 
 fn validate_current_user(current_user: &[u8]) -> Result<()> {

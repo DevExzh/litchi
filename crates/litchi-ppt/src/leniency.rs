@@ -76,9 +76,11 @@
 //!   opens with the remaining slides. A `SlideContainer` whose own length
 //!   overruns the stream stays fatal.
 //! - [`PersistDefect::MissingCurrentUser`],
-//!   [`PersistDefect::UnusableCurrentEditOffset`] — when the "Current User"
-//!   stream is missing or its edit offset does not land on a well-formed
-//!   `UserEditAtom`, the live `UserEditAtom` is recovered by scanning the
+//!   [`PersistDefect::UnusableCurrentEditOffset`],
+//!   [`PersistDefect::UnreadableCurrentUser`] — when the "Current User"
+//!   stream is missing or unreadable, or its edit offset does not land on a
+//!   well-formed `UserEditAtom`, the live `UserEditAtom` is recovered by
+//!   scanning the
 //!   document stream's top-level records for the last one, LibreOffice's
 //!   algorithm. A recovered atom that names an encryption session is
 //!   rejected rather than read as plaintext.
@@ -405,6 +407,14 @@ pub enum ShapeDefect {
     /// recorded too. The context is the atom's index field reinterpreted as
     /// unsigned, or `u32::MAX` for a malformed atom.
     UnresolvedOutlineTextRef,
+    /// A shape's text margin (`dxTextLeft`, `dyTextTop`, `dxTextRight` or
+    /// `dyTextBottom`) was outside the range MS-ODRAW 2.3.21.2 to 2.3.21.5
+    /// allow, 0 to 0x0132F540 EMUs; the margin is treated as absent, so the
+    /// MS-ODRAW default applies.
+    ///
+    /// Producers write small negative margins, which LibreOffice still
+    /// renders as written. The context is the property identifier.
+    OutOfRangeTextMargin,
 }
 
 impl ShapeDefect {
@@ -426,6 +436,9 @@ impl ShapeDefect {
             },
             Self::UnresolvedOutlineTextRef => {
                 "kept a shape whose outline text reference selects no readable slide-list text with empty text"
+            },
+            Self::OutOfRangeTextMargin => {
+                "treated a text margin outside the MS-ODRAW range as absent so its default applies"
             },
         }
     }
@@ -601,6 +614,14 @@ pub enum PersistDefect {
     /// by field offset, as POI reads it without consulting the field.
     /// The context is the raw `size`.
     CurrentUserSize,
+    /// The "Current User" stream was shorter than the 28-byte
+    /// `CurrentUserAtom` (MS-PPT 2.3.2), was not a `CurrentUserAtom`, or
+    /// carried an unknown header token; the live `UserEditAtom` was
+    /// recovered by the same scan as [`Self::MissingCurrentUser`], as
+    /// LibreOffice recovers it (`svdfppt.cxx`). A recovered atom that names
+    /// an encryption session is still refused. The context is the recovered
+    /// atom's stream offset.
+    UnreadableCurrentUser,
 }
 
 impl PersistDefect {
@@ -613,6 +634,9 @@ impl PersistDefect {
             },
             Self::UnusableCurrentEditOffset => {
                 "recovered the live UserEditAtom by scanning the document stream because the current edit offset is unusable"
+            },
+            Self::UnreadableCurrentUser => {
+                "recovered the live UserEditAtom by scanning the document stream because the Current User stream is unreadable"
             },
             Self::CurrentUserNameLength => {
                 "treated a Current User username with an invalid or truncated length as absent"
@@ -1113,6 +1137,7 @@ mod tests {
             Defect::from(PersistDefect::DuplicatePersistId),
             Defect::from(PersistDefect::CurrentUserHeader),
             Defect::from(PersistDefect::CurrentUserSize),
+            Defect::from(PersistDefect::UnreadableCurrentUser),
             Defect::from(SlideListDefect::SlideListVersion),
             Defect::from(SlideListDefect::DuplicateSlideList),
             Defect::from(SlideListDefect::UnreadableSlideListText),

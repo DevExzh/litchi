@@ -425,6 +425,34 @@ pub(crate) fn read_review(root: &Record, limits: Limits) -> Result<Review> {
     parse_payload(&blob.data, limits)
 }
 
+/// Whether the document's `___PPT10` review payload holds a `DiffTree10`
+/// record, read from the record headers alone. The scan stops at the first
+/// header that does not fit the payload.
+pub(crate) fn declares_diff_tree(root: &Record) -> Result<bool> {
+    let Some(path) = find_pp10_blob(root)? else {
+        return Ok(false);
+    };
+    let data = &record_at(root, &path)?.data;
+    let mut offset = 0usize;
+    while let Some(header) = offset
+        .checked_add(RECORD_HEADER_SIZE)
+        .and_then(|end| data.get(offset..end))
+    {
+        if u16::from_le_bytes([header[2], header[3]]) == RecordType::DiffTree10.as_u16() {
+            return Ok(true);
+        }
+        let length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+        let Some(next) = usize::try_from(length)
+            .ok()
+            .and_then(|length| offset.checked_add(RECORD_HEADER_SIZE)?.checked_add(length))
+        else {
+            break;
+        };
+        offset = next;
+    }
+    Ok(false)
+}
+
 /// Replace the inert PP10 payload represented by a review view.
 pub(crate) fn write_review(root: &mut Record, review: &Review, limits: Limits) -> Result<()> {
     let path = find_pp10_blob(root)?
