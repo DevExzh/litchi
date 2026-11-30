@@ -142,6 +142,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Compound files whose final sector is short now open.
+- Setting a DOC, XLS or PPT metadata property no longer fails over unrelated
+  property-set values producers write (thumbnails in other clipboard formats,
+  `VT_LPWSTR` under a byte code page, missing code pages, nonnumeric revision
+  numbers, `TRUE` PIDDSI flags): they are kept as read. All-zero and
+  section-less streams, short section sizes and a PID 0 that is not a
+  dictionary are read and recorded, and an unreadable metadata stream no
+  longer fails a document open.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
   BIFF requires a non-empty author, so it writes one neutral space and reports
