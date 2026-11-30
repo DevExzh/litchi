@@ -62,11 +62,12 @@ use super::super::consts::{
     STGTY_ROOT,
 };
 use super::super::directory_name::{MAX_DIRECTORY_NAME_CODE_UNITS, directory_name_data};
-use super::super::file::{OleError, OleFileLimits};
+use super::super::file::{OleError, OleFile, OleFileLimits};
 use super::difat::DifatBuilder;
 use super::directory::DirectoryBuilder;
 use super::fat::FatBuilder;
 use super::header::HeaderBuilder;
+use super::identity::SourceIdentity;
 use super::layout::{
     ModelInputs, ModelMetadata, Outcome, SectorLayoutFallback, SectorLayoutPolicy,
     SectorLayoutReport, SourceLayout, StreamInput, plan_reuse,
@@ -79,7 +80,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::Hash;
-use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
+use std::io::{self, Cursor, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -330,6 +331,16 @@ pub struct OleWriter {
     /// declined whenever they differ from this model. A caller that supplies
     /// none keeps the source's values under a reused layout.
     directory_metadata_supplied: bool,
+    /// The adopted source's root state bits and FILETIMEs.
+    ///
+    /// Like every adopted value they only stand in for metadata the caller
+    /// does not supply: a from-scratch serialization publishes them while
+    /// [`Self::directory_metadata_supplied`] is false, which keeps the
+    /// source's directory identity when its layout cannot be reused.
+    adopted_root_metadata: Option<DirectoryMetadata>,
+    /// The adopted source's non-default storage state bits and FILETIMEs,
+    /// published under the same rule as [`Self::adopted_root_metadata`].
+    adopted_storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
 }
 
 impl OleWriter {
@@ -381,6 +392,8 @@ impl OleWriter {
             storage_metadata: HashMap::new(),
             stream_metadata: HashMap::new(),
             directory_metadata_supplied: false,
+            adopted_root_metadata: None,
+            adopted_storage_metadata: HashMap::new(),
         };
 
         // Initialize with root entry
@@ -441,6 +454,13 @@ impl OleWriter {
     /// and the writer serializes from scratch: `false` is returned rather than
     /// an error, because the from-scratch path is always available.
     ///
+    /// Any source the parser opens, including one that needed read repairs
+    /// and therefore lends no layout, lends its directory identity: the root
+    /// and storage CLSIDs, and the root and storage state bits and FILETIMEs.
+    /// A from-scratch serialization publishes them for every root and storage
+    /// the writer still holds, unless the caller sets a CLSID or supplies any
+    /// directory metadata, which then stays authoritative.
+    ///
     /// # Errors
     ///
     /// Returns [`OleError::Allocation`] when the bounded metadata cannot be
@@ -451,38 +471,66 @@ impl OleWriter {
         limits: OleFileLimits,
     ) -> Result<bool, OleError> {
         self.source_layout = None;
-        match SourceLayout::parse(source, limits) {
+        self.adopted_root_metadata = None;
+        self.adopted_storage_metadata.clear();
+        let ole = match OleFile::open(Cursor::new(source), limits) {
+            Ok(ole) => ole,
+            Err(error @ OleError::Allocation { .. }) => return Err(error),
+            Err(_) => return Ok(false),
+        };
+        // Source adoption is also the preservation boundary for a
+        // from-scratch fallback: callers that only reproduce the directory
+        // shape keep the source's directory identity unless they explicitly
+        // set a replacement (including an all-zero clear). The identity is
+        // adopted even from a source whose layout cannot be reused.
+        match SourceIdentity::read(&ole) {
+            Ok(identity) => self.adopt_identity(identity)?,
+            Err(error @ OleError::Allocation { .. }) => return Err(error),
+            Err(_) => {},
+        }
+        match SourceLayout::from_opened(ole, source) {
             Ok(layout) => {
-                let layout = Box::new(layout);
-                // Source adoption is also the preservation boundary for a
-                // from-scratch fallback: callers that only reproduce the
-                // directory shape should retain source CLSIDs unless they
-                // explicitly set a replacement (including an all-zero clear).
-                if !self.root_clsid_set {
-                    if let Some(root) = self.entries.first_mut() {
-                        root.clsid = layout.root_class_id();
-                        self.root_clsid_set = true;
-                    }
-                }
-                for path in layout.storage_paths() {
-                    if self.storage_clsids.contains_key(path) {
-                        continue;
-                    }
-                    let class_id = layout.storage_class_id(path).unwrap_or([0; 16]);
-                    reserve_hash_map_entry(
-                        &mut self.storage_clsids,
-                        path,
-                        1,
-                        "source storage CLSID table",
-                    )?;
-                    self.storage_clsids.insert(path.clone(), class_id);
-                }
-                self.source_layout = Some(layout);
+                self.source_layout = Some(Box::new(layout));
                 Ok(true)
             },
             Err(error @ OleError::Allocation { .. }) => Err(error),
             Err(_) => Ok(false),
         }
+    }
+
+    fn adopt_identity(&mut self, identity: SourceIdentity) -> Result<(), OleError> {
+        if !self.root_clsid_set {
+            if let Some(root) = self.entries.first_mut() {
+                root.clsid = identity.root_class_id;
+                self.root_clsid_set = true;
+            }
+        }
+        if identity.root != DirectoryMetadata::default() {
+            self.adopted_root_metadata = Some(identity.root);
+        }
+        for storage in identity.storages {
+            if !self.storage_clsids.contains_key(&storage.path) {
+                reserve_hash_map_entry(
+                    &mut self.storage_clsids,
+                    &storage.path,
+                    1,
+                    "source storage CLSID table",
+                )?;
+                self.storage_clsids
+                    .insert(storage.path.clone(), storage.class_id);
+            }
+            if storage.metadata != DirectoryMetadata::default() {
+                reserve_hash_map_entry(
+                    &mut self.adopted_storage_metadata,
+                    &storage.path,
+                    1,
+                    "source storage metadata table",
+                )?;
+                self.adopted_storage_metadata
+                    .insert(storage.path, storage.metadata);
+            }
+        }
+        Ok(())
     }
 
     /// Whether an artifact has been adopted for layout reuse.
@@ -1234,6 +1282,8 @@ impl OleWriter {
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
         self.storage_metadata
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
+        self.adopted_storage_metadata
+            .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
         self.stream_metadata
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
 
@@ -1472,6 +1522,23 @@ impl OleWriter {
             }
         }
 
+        let mut adopted_metadata_moves = Vec::new();
+        adopted_metadata_moves
+            .try_reserve_exact(storage_moves.len())
+            .map_err(|error| OleError::allocation("adopted storage metadata move plan", error))?;
+        for path_move in &storage_moves {
+            if let Some(metadata) = self.adopted_storage_metadata.get(&path_move.old) {
+                adopted_metadata_moves.push(MetadataPathMove {
+                    old: try_clone_path(&path_move.old, "adopted storage metadata source path")?,
+                    new: try_clone_path(
+                        &path_move.new,
+                        "adopted storage metadata destination path",
+                    )?,
+                    metadata: *metadata,
+                });
+            }
+        }
+
         let mut stream_metadata_moves = Vec::new();
         stream_metadata_moves
             .try_reserve_exact(stream_descendants)
@@ -1550,6 +1617,16 @@ impl OleWriter {
         for path_move in metadata_moves {
             let replaced = self
                 .storage_metadata
+                .insert(path_move.new, path_move.metadata);
+            debug_assert!(replaced.is_none());
+        }
+        for path_move in &adopted_metadata_moves {
+            let removed = self.adopted_storage_metadata.remove(&path_move.old);
+            debug_assert_eq!(removed, Some(path_move.metadata));
+        }
+        for path_move in adopted_metadata_moves {
+            let replaced = self
+                .adopted_storage_metadata
                 .insert(path_move.new, path_move.metadata);
             debug_assert!(replaced.is_none());
         }
@@ -1699,12 +1776,20 @@ impl OleWriter {
             directory.set_root_clsid(self.entries[0].clsid);
         }
         if let Some(root) = self.entries.first() {
-            directory.set_root_state_bits(root.state_bits);
+            let root_metadata = self
+                .adopted_root_metadata
+                .filter(|_| !self.directory_metadata_supplied)
+                .unwrap_or(DirectoryMetadata {
+                    state_bits: root.state_bits,
+                    creation_time: root.creation_time,
+                    modified_time: root.modified_time,
+                });
+            directory.set_root_state_bits(root_metadata.state_bits);
             // `OleWriter` can replay a captured source root explicitly. The
             // ordinary public setter only admits zero, while this publication
             // path preserves the value selected by that source operation.
-            directory.set_root_creation_time_from_source(root.creation_time);
-            directory.set_root_modified_time(root.modified_time);
+            directory.set_root_creation_time_from_source(root_metadata.creation_time);
+            directory.set_root_modified_time(root_metadata.modified_time);
         }
 
         // Pre-create storages declared explicitly by the caller. `storages` and
@@ -1788,6 +1873,18 @@ impl OleWriter {
                 metadata.creation_time,
                 metadata.modified_time,
             )?;
+        }
+        if !self.directory_metadata_supplied {
+            for (storage_path, metadata) in &self.adopted_storage_metadata {
+                if effective_storages.contains(storage_path) {
+                    directory.set_storage_metadata(
+                        storage_path,
+                        metadata.state_bits,
+                        metadata.creation_time,
+                        metadata.modified_time,
+                    )?;
+                }
+            }
         }
 
         // Generate directory stream

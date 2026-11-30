@@ -670,3 +670,133 @@ fn adopted_storage_class_ids_reach_storages_created_by_stream_paths() {
     let nested = ole.list_directory_entries(&["ObjectPool"]).unwrap();
     assert_eq!(nested[0].clsid, "22222222-2222-2222-2222-222222222222");
 }
+
+/// The byte offset of the directory entry named `name` in a small image.
+fn directory_entry_offset(bytes: &[u8], name: &str) -> usize {
+    let mut encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    encoded.extend([0, 0]);
+    let length = u16::try_from(encoded.len()).unwrap().to_le_bytes();
+    (512..bytes.len() - 128)
+        .step_by(128)
+        .find(|&offset| {
+            bytes[offset..].starts_with(&encoded) && bytes[offset + 64..offset + 66] == length
+        })
+        .unwrap()
+}
+
+/// A source whose only defect is a stream CLSID cannot lend its layout,
+/// but a rebuild that writes only its streams and storages still keeps the
+/// root and storage class IDs, state bits and FILETIMEs.
+#[test]
+fn a_source_refused_for_layout_reuse_still_lends_its_directory_identity() {
+    const MODIFIED: u64 = 0x01D0_1234_5678_9ABC;
+    let word = [
+        0x06, 0x09, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
+    ];
+    let mut source = OleWriter::new();
+    source.set_root_clsid(word);
+    source.set_root_modified_time(MODIFIED);
+    source.create_stream(&["WordDocument"], b"host").unwrap();
+    source.create_storage(&["ObjectPool"]).unwrap();
+    source.create_storage(&["ObjectPool", "_1"]).unwrap();
+    source
+        .set_storage_clsid(&["ObjectPool", "_1"], [0x22; 16])
+        .unwrap();
+    source
+        .set_storage_metadata(&["ObjectPool"], 0x10, MODIFIED - 1, MODIFIED)
+        .unwrap();
+    source
+        .create_stream(&["ObjectPool", "_1", "Contents"], b"object")
+        .unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    source.write_to(&mut buffer).unwrap();
+    let mut source = buffer.into_inner();
+    let host = directory_entry_offset(&source, "WordDocument");
+    source[host + 80..host + 96].fill(0xA5);
+    assert!(
+        OleFile::open(Cursor::new(source.clone()), OleFileLimits::default())
+            .unwrap()
+            .tolerance_report()
+            .contains(crate::DirectoryDefect::StreamClassId)
+    );
+
+    let mut rebuild = OleWriter::new();
+    assert!(
+        !rebuild
+            .adopt_source_layout(&source, OleFileLimits::default())
+            .unwrap(),
+        "a repaired source lends no layout"
+    );
+    rebuild
+        .create_stream(&["WordDocument"], b"edited host")
+        .unwrap();
+    rebuild.create_storage(&["ObjectPool"]).unwrap();
+    rebuild.create_storage(&["ObjectPool", "_1"]).unwrap();
+    rebuild
+        .create_stream(&["ObjectPool", "_1", "Contents"], b"object")
+        .unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    rebuild.write_to(&mut buffer).unwrap();
+
+    let ole = OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap();
+    assert!(ole.tolerance_report().is_clean());
+    let root = ole.root_entry().unwrap();
+    assert_eq!(root.clsid, "00020906-0000-0000-C000-000000000046");
+    assert_eq!(root.modified_time, MODIFIED);
+    let roots = ole.list_directory_entries(&[]).unwrap();
+    let pool = roots
+        .iter()
+        .find(|entry| entry.name == "ObjectPool")
+        .unwrap();
+    assert_eq!(
+        (pool.state_bits, pool.creation_time, pool.modified_time),
+        (0x10, MODIFIED - 1, MODIFIED)
+    );
+    let host = roots
+        .iter()
+        .find(|entry| entry.name == "WordDocument")
+        .unwrap();
+    assert!(host.clsid.is_empty(), "the stream CLSID stays zero");
+    let object = ole.list_directory_entries(&["ObjectPool"]).unwrap();
+    assert_eq!(object[0].clsid, "22222222-2222-2222-2222-222222222222");
+}
+
+/// Supplied directory metadata stays authoritative: adopted values never
+/// replace what a caller set, including an implicit all-zero default.
+#[test]
+fn supplied_directory_metadata_overrides_the_adopted_identity() {
+    let mut source = OleWriter::new();
+    source.create_storage(&["Store"]).unwrap();
+    source
+        .set_storage_metadata(&["Store"], 7, 0x11, 0x22)
+        .unwrap();
+    source.set_root_modified_time(0x33);
+    source.create_stream(&["Store", "Data"], b"data").unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    source.write_to(&mut buffer).unwrap();
+    let source = buffer.into_inner();
+
+    let mut rebuild = OleWriter::new();
+    rebuild.set_sector_layout_policy(crate::SectorLayoutPolicy::Rewrite);
+    rebuild
+        .adopt_source_layout(&source, OleFileLimits::default())
+        .unwrap();
+    rebuild.set_root_modified_time(0);
+    rebuild.create_storage(&["Store"]).unwrap();
+    rebuild.create_stream(&["Store", "Data"], b"data").unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    rebuild.write_to(&mut buffer).unwrap();
+
+    let ole = OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap();
+    assert_eq!(ole.root_entry().unwrap().modified_time, 0);
+    let store = ole.list_directory_entries(&[]).unwrap();
+    assert_eq!(
+        (
+            store[0].state_bits,
+            store[0].creation_time,
+            store[0].modified_time
+        ),
+        (0, 0, 0)
+    );
+}
