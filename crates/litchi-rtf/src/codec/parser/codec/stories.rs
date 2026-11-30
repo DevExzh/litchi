@@ -26,19 +26,24 @@ fn effective_story_baseline(formatting: Formatting) -> StoryBaseline {
     }
 }
 
+/// Note the character baseline of text read into a header/footer, note, or
+/// shape-text paragraph.
+///
+/// The read model holds one baseline per such paragraph. When a later run
+/// differs, the first baseline is kept and `offset` is queued in `mixed` for
+/// a [`crate::leniency::DestinationDefect::MixedStoryBaseline`] record.
 fn observe_story_baseline(
     observed: &mut Option<StoryBaseline>,
     formatting: Formatting,
-    owner: &'static str,
-) -> crate::Result<()> {
+    mixed: &std::cell::RefCell<Vec<usize>>,
+    offset: usize,
+) {
     let baseline = effective_story_baseline(formatting);
-    if observed.is_some_and(|existing| existing != baseline) {
-        return Err(crate::Error::MalformedDocument(format!(
-            "RTF {owner} has mixed character baseline formatting that cannot be represented losslessly"
-        )));
+    match observed {
+        Some(existing) if *existing != baseline => mixed.borrow_mut().push(offset),
+        Some(_) => {},
+        None => *observed = Some(baseline),
     }
-    *observed = Some(baseline);
-    Ok(())
 }
 
 fn retain_story_baseline(
@@ -157,8 +162,9 @@ impl<'a> Parser<'a> {
                             .ok()
                             .unwrap_or(&default_state)
                             .formatting,
-                        "header/footer paragraph",
-                    )?;
+                        &self.mixed_story_baselines,
+                        self.token_offset(self.pos),
+                    );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset = self.current_hf_story_offset.saturating_add(1);
                     self.observe_header_footer_text(origin);
@@ -179,8 +185,9 @@ impl<'a> Parser<'a> {
                                 .ok()
                                 .unwrap_or(&default_state)
                                 .formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset =
@@ -203,8 +210,9 @@ impl<'a> Parser<'a> {
                                 .ok()
                                 .unwrap_or(&default_state)
                                 .formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(value.as_bytes());
                     self.current_hf_story_offset = self
@@ -248,8 +256,9 @@ impl<'a> Parser<'a> {
                                 .ok()
                                 .unwrap_or(&default_state)
                                 .formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset =
@@ -376,8 +385,9 @@ impl<'a> Parser<'a> {
                     observe_story_baseline(
                         paragraph_baseline,
                         self.current_state()?.formatting,
-                        "header/footer paragraph",
-                    )?;
+                        &self.mixed_story_baselines,
+                        self.token_offset(self.pos),
+                    );
                     text_buffer.push(b'\t');
                     self.current_hf_story_offset += 1;
                     self.observe_header_footer_text(origin);
@@ -433,8 +443,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             paragraph_baseline,
                             self.current_state()?.formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
@@ -451,8 +462,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             paragraph_baseline,
                             self.current_state()?.formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(value.as_bytes());
                     self.current_hf_story_offset += value.len();
@@ -481,8 +493,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             paragraph_baseline,
                             self.current_state()?.formatting,
-                            "header/footer paragraph",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     text_buffer.extend_from_slice(decoded.as_bytes());
                     self.current_hf_story_offset += decoded.len();
@@ -655,8 +668,9 @@ impl<'a> Parser<'a> {
                     observe_story_baseline(
                         &mut note_baseline,
                         self.current_state()?.formatting,
-                        "note",
-                    )?;
+                        &self.mixed_story_baselines,
+                        self.token_offset(self.pos),
+                    );
                     self.current_note_buffer.push(b'\t');
                 },
                 Token::Control(ControlWord::Par | ControlWord::Line) => {
@@ -678,8 +692,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             &mut note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());
@@ -691,8 +706,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             &mut note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer.extend_from_slice(value.as_bytes());
                 },
@@ -717,8 +733,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             &mut note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());
@@ -838,8 +855,9 @@ impl<'a> Parser<'a> {
                     observe_story_baseline(
                         note_baseline,
                         self.current_state()?.formatting,
-                        "note",
-                    )?;
+                        &self.mixed_story_baselines,
+                        self.token_offset(self.pos),
+                    );
                     self.current_note_buffer.push(b'\t');
                 },
                 Some(Token::Control(ControlWord::Par | ControlWord::Line)) => {
@@ -861,8 +879,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());
@@ -873,8 +892,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer.extend_from_slice(value.as_bytes());
                     self.pos += 1;
@@ -902,8 +922,9 @@ impl<'a> Parser<'a> {
                         observe_story_baseline(
                             note_baseline,
                             self.current_state()?.formatting,
-                            "note",
-                        )?;
+                            &self.mixed_story_baselines,
+                            self.token_offset(self.pos),
+                        );
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());

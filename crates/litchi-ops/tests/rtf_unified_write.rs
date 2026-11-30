@@ -381,8 +381,25 @@ fn paragraph_query() -> Query<'static> {
 }
 
 #[test]
-fn mixed_formatting_refusal_keeps_exact_input_and_native_cause() {
+fn mixed_formatting_text_set_splices_the_paragraph_and_keeps_the_input() {
+    // The replacement takes the first text's place and formatting; the
+    // formatting groups stay, emptied.
     let input = br"{\rtf1\ansi A{\b B}C}";
+    let source = open_bytes(input.as_slice()).unwrap();
+    let changed = source
+        .set(
+            "/body/p[1]",
+            props! {litchi_ops::Key::wire("text") => "replacement"},
+        )
+        .unwrap();
+    assert_eq!(
+        changed.to_bytes().unwrap(),
+        br"{\rtf1\ansi replacement{\b }}"
+    );
+    assert_eq!(source.to_bytes().unwrap(), input);
+
+    // A paragraph whose field would stay beside the text is refused.
+    let input = br"{\rtf1\ansi A{\field{\*\fldinst PAGE}{\fldrslt 1}}{\b B}C}";
     let source = open_bytes(input.as_slice()).unwrap();
     let error = source
         .set(

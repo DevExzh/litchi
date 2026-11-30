@@ -102,9 +102,19 @@ impl<'a> Parser<'a> {
                     }
                 }
                 if matches!(control, ControlWord::Par) {
-                    let state = self.current_state_mut()?;
-                    state.paragraph_content_started = false;
-                    state.paragraph_numbering_declared = false;
+                    // The paragraph mark ends the paragraph for every
+                    // enclosing group of the same story: Word writes
+                    // `{\fs28 text\par {\pntext ...}}\pard{\*\pn ...}`,
+                    // where the next paragraph's numbering follows the
+                    // group that ended the previous one.
+                    let destination = self.current_state()?.destination;
+                    for state in self.states.iter_mut().rev() {
+                        if state.destination != destination {
+                            break;
+                        }
+                        state.paragraph_content_started = false;
+                        state.paragraph_numbering_declared = false;
+                    }
                 }
             },
             ControlWord::Page(param) => {
@@ -807,9 +817,12 @@ impl<'a> Parser<'a> {
     pub(super) fn record_soft_break(&mut self, kind: crate::SoftBreakKind) -> crate::Result<()> {
         let state = self.current_state()?;
         if state.destination != Destination::DocumentBody || state.in_table {
-            return Err(crate::Error::MalformedDocument(
-                "RTF soft-break controls are supported only in the main body story".to_string(),
-            ));
+            // A soft break is a layout hint without text; the read model
+            // holds them for the main body only.
+            let offset = self.token_offset(self.pos.saturating_sub(1));
+            self.tolerance
+                .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+            return Ok(());
         }
         self.on_body_event(BodyEvent::SoftBreak);
         self.body_story_events.push(ParsedBodyStoryEvent::Resolved(
@@ -890,22 +903,25 @@ impl<'a> Parser<'a> {
         let Some(revision_type) = state.revision_type else {
             return Ok(());
         };
-        let id = state.revision_author_id.ok_or_else(|| {
-            crate::Error::MalformedDocument(
-                "RTF revision text is missing an author index".to_string(),
-            )
-        })?;
+        // Word 6 and 95 write `\revised` without `\revauthN`, often without
+        // a `\revtbl`; LibreOffice imports such a revision with an unknown
+        // author. The revision keeps author index 0 and the name the table
+        // lists for it, or an empty name.
+        let id = state.revision_author_id.unwrap_or(0);
         let index = usize::try_from(id).map_err(|_err| {
             crate::Error::MalformedDocument(
                 "RTF revision author index cannot be negative".to_string(),
             )
         })?;
-        let author = self.revision_authors.get(index).ok_or_else(|| {
-            crate::Error::MalformedDocument(
-                "RTF revision author index is outside revtbl".to_string(),
-            )
-        })?;
-        let author_name = author.name.clone();
+        let author_name = match self.revision_authors.get(index) {
+            Some(author) if state.revision_author_id.is_some() => author.name.clone(),
+            author => {
+                let offset = self.token_offset(self.pos.saturating_sub(1));
+                self.tolerance
+                    .record(crate::leniency::ReviewDefect::UnattributedRevision, offset);
+                author.map_or(Cow::Borrowed(""), |author| author.name.clone())
+            },
+        };
         let date = state
             .revision_date
             .map(|value| Cow::Owned(value.to_string()));
@@ -1079,16 +1095,11 @@ impl<'a> Parser<'a> {
             (state.in_table, state.table_nesting_level)
         };
         if in_table || table_nesting_level >= 2 {
-            let index = self
-                .revision_event_indices
-                .get(id)
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF revision event has no tracked text".to_string(),
-                    )
-                })?;
+            // A revision group without text has no revision to end; see
+            // `ReviewDefect::RevisionWithoutText`.
+            let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
+                return Ok(());
+            };
             let position = self.current_story_position()?;
             self.push_cell_story_event(
                 table_nesting_level,

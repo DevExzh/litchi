@@ -370,10 +370,24 @@ impl Parser<'_> {
                                     .to_string(),
                             ));
                         },
+                        // RTF 1.9.1 spells paragraph numbering `{\*\pn ...}`
+                        // (`<pnprops>`), the form Word writes; the unstarred
+                        // form is read the same way.
                         Some(Token::Control(ControlWord::LegacyParagraphNumbering(_))) => {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF pn destination must not be starred".to_string(),
-                            ));
+                            if self.legacy_paragraph_numbering_owner_is_table() {
+                                // Word numbers table paragraphs too; the read
+                                // model holds legacy numbering for body
+                                // paragraphs only.
+                                self.retain_open_uninterpretable_destination()?;
+                                return Ok(true);
+                            }
+                            let group = self.pos.saturating_sub(1);
+                            self.interpret_retainable_destination(group, |parser| {
+                                parser.pos += 1; // ignorable-destination marker
+                                parser.parse_legacy_paragraph_numbering()
+                            })?;
+                            self.states.pop();
+                            return Ok(true);
                         },
                         Some(Token::Control(
                             ControlWord::StyleSortMethod(_)
@@ -880,7 +894,11 @@ impl Parser<'_> {
                             return Ok(true);
                         },
                         Some(Token::Control(ControlWord::LegacySectionNumberingLevel(_))) => {
-                            self.parse_legacy_section_numbering_level()?;
+                            let group = self.pos.saturating_sub(1);
+                            self.interpret_retainable_destination(
+                                group,
+                                Self::parse_legacy_section_numbering_level,
+                            )?;
                             self.states.pop();
                             return Ok(true);
                         },
@@ -988,11 +1006,15 @@ impl Parser<'_> {
                             ));
                         },
                         Some(Token::Control(ControlWord::ShapePicture(parameter))) => {
-                            require_parameterless(*parameter, "shppict")?;
-                            self.parse_body_picture_compatibility(
-                                crate::PictureCompatibilityKind::ShapePicture,
-                                true,
-                            )?;
+                            let parameter = *parameter;
+                            let group = self.pos.saturating_sub(1);
+                            self.interpret_retainable_destination(group, |parser| {
+                                require_parameterless(parameter, "shppict")?;
+                                parser.parse_body_picture_compatibility(
+                                    crate::PictureCompatibilityKind::ShapePicture,
+                                    true,
+                                )
+                            })?;
                             self.states.pop();
                             return Ok(true);
                         },
@@ -1489,6 +1511,17 @@ impl Parser<'_> {
                         return Err(crate::Error::MalformedDocument(
                             "RTF embedded object count exceeds the safety limit".to_string(),
                         ));
+                    }
+                    let state = self.current_state()?;
+                    if state.destination != Destination::DocumentBody || state.in_table {
+                        // The read model holds embedded objects for the
+                        // non-table body only.
+                        let offset = self.token_offset(self.pos.saturating_sub(1));
+                        self.preserve_unknown_destination()?;
+                        self.tolerance
+                            .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+                        self.states.pop();
+                        return Ok(true);
                     }
                     let object = self.parse_object_destination()?;
                     let index = self.objects.len();

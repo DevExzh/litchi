@@ -51,13 +51,10 @@ impl RevisionSaveMetadata {
     /// # Errors
     /// Returns an error when the input is malformed or a configured limit is exceeded.
     pub fn set_root(&mut self, root: Option<u32>) -> crate::Result<()> {
+        // RTF 1.9.1 does not require `\rsidrootN` to be listed in
+        // `\rsidtbl`, and Word writes roots its table no longer lists.
         if let Some(root_id) = root {
             validate_id(root_id)?;
-            if !self.ids.is_empty() && !self.ids.contains(&root_id) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF revision root must occur in the revision-save table".to_string(),
-                ));
-            }
         }
         self.root = root;
         Ok(())
@@ -80,11 +77,6 @@ impl RevisionSaveMetadata {
         }
         if let Some(root) = self.root {
             validate_id(root)?;
-            if !self.ids.is_empty() && !seen.contains(&root) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF revision root must occur in the revision-save table".to_string(),
-                ));
-            }
         }
         Ok(())
     }

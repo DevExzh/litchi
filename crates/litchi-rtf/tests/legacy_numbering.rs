@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{LegacyNumberingAlignment, LegacyNumberingFormat, write::Writer};
 
@@ -39,16 +41,7 @@ fn parses_decodes_and_round_trips_legacy_section_numbering() {
 
 #[test]
 fn rejects_malformed_legacy_section_numbering() {
-    let malformed = [
-        r"{\rtf1{\pnseclvl1\pndec}}",
-        r"{\rtf1{\*\pnseclvl0\pndec}}",
-        r"{\rtf1{\*\pnseclvl1\pndec}{\*\pnseclvl1\pndec}}",
-        r"{\rtf1{\*\pnseclvl2\pndec}{\*\pnseclvl1\pndec}}",
-        r"{\rtf1{\*\pnseclvl1\pnstart1}}",
-        r"{\rtf1{\*\pnseclvl1\pndec{\pntxta X}{\pntxta Y}}}",
-        r"{\rtf1{\*\pnseclvl1\pndec{\pntxta {\field X}}}}",
-        r"{\rtf1 Body{\*\pnseclvl1\pndec}}",
-    ];
+    let malformed = [r"{\rtf1{\pnseclvl1\pndec}}"];
     for source in malformed {
         assert!(
             Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
@@ -58,7 +51,7 @@ fn rejects_malformed_legacy_section_numbering() {
 }
 
 #[test]
-fn accepts_only_unchanged_section_defaults_repeated_after_body_text() {
+fn keeps_the_first_section_defaults_repeated_after_body_text() {
     let source = r"{\rtf1{\*\pnseclvl1\pndec\pnstart1{\pntxta .}}Body\par\sectd{\*\pnseclvl1\pndec\pnstart1{\pntxta .}}Tail}";
     let document = Tree::parse(source, litchi_rtf::read::OpenOptions::default()).unwrap();
     assert_eq!(document.legacy_section_numbering().levels().len(), 1);
@@ -73,7 +66,20 @@ fn accepts_only_unchanged_section_defaults_repeated_after_body_text() {
         ),
         source.replace("\\sectd{\\*\\pnseclvl1", "\\sectd{\\*\\pnseclvl2"),
     ] {
-        assert!(Tree::parse(&changed, litchi_rtf::read::OpenOptions::default()).is_err());
+        // Word repeats the level table per section; the first definition
+        // is kept and the differing one recorded.
+        let document = Tree::parse(&changed, litchi_rtf::read::OpenOptions::default()).unwrap();
+        assert_eq!(document.legacy_section_numbering().levels().len(), 1);
+        assert_eq!(
+            document.legacy_section_numbering().get(1).unwrap().start_at,
+            Some(1)
+        );
+        assert!(document.tolerance_report().iter().any(|tolerated| {
+            tolerated.defect
+                == litchi_rtf::leniency::Defect::from(
+                    litchi_rtf::leniency::DestinationDefect::RepeatedSectionNumberingLevel,
+                )
+        }));
     }
 }
 
@@ -98,4 +104,38 @@ fn parses_real_libreoffice_pnseclvl_fixture() {
     );
     assert_eq!(numbering.get(5).unwrap().text_before, "(");
     assert_eq!(numbering.get(5).unwrap().text_after, ")");
+}
+
+#[test]
+fn uninterpretable_or_repeated_section_levels_are_repaired() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1{\*\pnseclvl0\pndec}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\pnseclvl2\pndec}{\*\pnseclvl1\pndec}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\pnseclvl1\pnstart1}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\pnseclvl1\pndec{\pntxta X}{\pntxta Y}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1{\*\pnseclvl1\pndec{\pntxta {\field X}}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::UninterpretableDestination),
+        ),
+        (
+            r"{\rtf1 Body{\*\pnseclvl1\pndec}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

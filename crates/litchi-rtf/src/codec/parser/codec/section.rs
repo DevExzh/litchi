@@ -443,6 +443,7 @@ impl Parser<'_> {
                 *flags |= page_geometry_mask(control);
             }
         }
+        let control_offset = self.token_offset(self.pos.saturating_sub(1));
         let section = self.sections.last_mut().ok_or_else(|| {
             crate::Error::ParserError("failed to create RTF section state".to_string())
         })?;
@@ -775,12 +776,16 @@ impl Parser<'_> {
             },
             ControlWord::LineNumberDistance(value) => {
                 let value = value.unwrap_or(360);
-                if !(0..=super::super::super::section::MAX_SECTION_LINE_DISTANCE).contains(&value) {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF line-number distance must be in 0..=31680 twips".to_string(),
-                    ));
+                if (0..=super::super::super::section::MAX_SECTION_LINE_DISTANCE).contains(&value) {
+                    properties.line_numbering.distance = Some(value);
+                } else {
+                    // Word writes `\linex-32767`; the distance is ignored and
+                    // the default applies.
+                    self.tolerance.record(
+                        crate::leniency::ParameterDefect::OutOfRangeValue,
+                        control_offset,
+                    );
                 }
-                properties.line_numbering.distance = Some(value);
             },
             ControlWord::LineNumberStart(value) => {
                 let value = value.unwrap_or(1);

@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- RTF `File::set("/metadata", ..)` and `litchi_rtf::Package::edit_info` write
+  the `\info` group by exact source splicing, and a paragraph text set on
+  Word-style RTF bodies splices the paragraph's own source segment.
 - `PropertySetReader::metadata_with_report`, `SharedPropertySetReader::metadata_with_report`
   and `SummaryProperties::tolerance_report` record a metadata stream that is
   not a readable property set (`StreamDefect::UnreadableSummaryInformation`,
@@ -145,6 +148,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF opens Word producer syntax it refused (starred `\pn`, per-section
+  `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
+  as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
+  and starred `\info` text.
 - Compound files whose final sector is short now open.
 - Compound files whose FAT sectors are not marked `FATSECT`, or that carry
   sectors past the end of the FAT, now open, with each repair recorded.

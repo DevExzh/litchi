@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{IndexPageReference, NavigationEntry, write::Writer};
 
@@ -90,7 +92,6 @@ fn rejects_conflicts_active_content_invalid_parameters_and_bad_structure() {
         "{\\rtf1{\\xe x\\bin4 abcd}}",
         r"{\rtf1{\tc\tcf64 bad}}",
         r"{\rtf1{\tc\tcl10 bad}}",
-        r"{\rtf1{\tc\tcl2\tcl3 bad}}",
     ] {
         assert!(
             Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
@@ -108,4 +109,14 @@ fn never_evaluates_generated_navigation_fields_or_bookmark_ranges() {
     assert_eq!(document.text(), "Body");
     assert_eq!(document.navigation_entries().len(), 1);
     assert_eq!(document.fields().len(), 1);
+}
+
+#[test]
+fn repeated_toc_level_applies_the_later_value() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    repair_support::assert_repaired(
+        r"{\rtf1{\tc\tcl2\tcl3 bad}}",
+        litchi_rtf::leniency::Defect::from(DestinationDefect::MisplacedEntryControl),
+    );
 }
