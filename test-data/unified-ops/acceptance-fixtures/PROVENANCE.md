@@ -28,13 +28,13 @@ files are covered by the repository's Apache-2.0 license.
 | File | Bytes | SHA-256 |
 |---|---:|---|
 | `modern-comments.pptx` | 10,725 | `2b1af0c58ef084017c981338ede7cc7931e198380df3485f952b02ad061f9bcb` |
-| `connectors.ppt` | 7,168 | `70d729c72c1c0ae4993763bc02bb5c0ae91bec94a2d545055f8624360802ce41` |
-| `elements.ppt` | 11,776 | `5545f28adafe489a18798460e730aa8b68d05e79d4459345282c9799adee8ab8` |
+| `connectors.ppt` | 7,168 | `3594d6f47f6e5c7b62ea0f8b781c64923a55a374258a90945bca1ac0e72f1ee8` |
+| `elements.ppt` | 11,776 | `901f254fc03cc29a9093aa7ffde5bcb4708290d2ff38586c8be86805b40f5643` |
 | `table.xlsb` | 5,806 | `1722f8502afc2e15ae6c302fc188d551404cfcde5edf22256ccc02007dfe67b9` |
 | `comments.odp` | 2,157 | `c80b5c8ee9f3c518246d461d27b2f212000ee3f5763511577c14254b0f960c1d` |
 | `layers.odg` | 908 | `118de79bef150787a5474aff373b4a0a8ab3980a3837192e25eaf458e8761d04` |
 | `frames.oth` | 1,639 | `3ba59ef90e5fab2ef93596e443302eaff52b6cf5e668c08fc9ad700fb3b0b665` |
-| `marks.doc` | 15,360 | `b2697f643b8aade5b675fbc0e0f7b380df3882aee92bb6cbe192cb907ce38ca0` |
+| `marks.doc` | 15,360 | `20469d4c96cde28e90fe828cd7b82dc916d99f72beeff0abc83a62d5b5c7f5be` |
 | `frames.odm` | 1,218 | `eb3c61eafbec73e700a464706f151ac939b5eb1389a77c724dd98f5fdb430504` |
 | `parts.odt` | 3,212 | `bef3e97a356fb8b1f4b1956d9bb42b0cee290baed5e27a1bf577d0cb208b3220` |
 | `parts.oth` | 3,219 | `a264abeefbdbda1d164e8261568e00c58d73c9a8e5df814e8a3816cec1b38725` |
