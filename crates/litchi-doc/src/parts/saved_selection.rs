@@ -6,6 +6,12 @@
 //! source-bound edits. The writer applies a checked byte patch to a
 //! caller-owned table stream; it does not apply the selection to a Word UI or
 //! rewrite an OLE package.
+//!
+//! `lcbWss` is the size of the whole FIB-selected record. Word 97 and Word
+//! 2002 write 44 bytes there: a `Selsf` followed by eight bytes of window
+//! state that MS-DOC does not describe and LibreOffice never reads. The
+//! leading 36 bytes are the `Selsf`; any bytes after them are kept verbatim
+//! and never interpreted.
 
 use super::super::package::{Error as PackageError, Result};
 use super::fib::FileInformationBlock;
@@ -16,20 +22,6 @@ pub const FIB_INDEX_WSS: usize = 30;
 /// Serialized size of one `Selsf` record.
 pub const SELSF_SIZE: usize = 36;
 const MAX_CP: i32 = i32::MAX;
-
-/// Failure classes used when a main-story splice cannot preserve the passive
-/// selection cache without guessing which interior CP should survive.
-#[derive(Debug)]
-pub(crate) enum SavedSelectionSpliceError {
-    /// The selected record or its context is malformed.
-    Invalid(PackageError),
-    /// No mapping is provable: a CP lies strictly inside replaced or removed
-    /// text, so the characters it was recorded between no longer exist, or
-    /// text is inserted at the first CP of a selection whose kind leaves the
-    /// side of the new text undefined (see
-    /// [`SavedSelection::side_of_insertion_at_first_cp`]).
-    Ambiguous,
-}
 
 /// The side of a pure insertion on which a recorded CP at the insertion point
 /// lands.
@@ -157,6 +149,9 @@ impl Eq for SavedSelection {}
 
 impl SavedSelection {
     /// Parse the optional `Selsf` selected by FIB index 30.
+    ///
+    /// The record is the leading 36 bytes of the `lcbWss` range; bytes after
+    /// them, such as the window state Word 97 appends, are not interpreted.
     pub fn parse(fib: &FileInformationBlock, table_stream: &[u8]) -> Result<Option<Self>> {
         let Some((offset, length)) = fib.get_table_pointer(FIB_INDEX_WSS) else {
             return Ok(None);
@@ -164,22 +159,8 @@ impl SavedSelection {
         if length == 0 {
             return Ok(None);
         }
-        let length = usize::try_from(length)
-            .map_err(|_| corrupted("Selsf length does not fit in memory"))?;
-        if length != SELSF_SIZE {
-            return Err(corrupted(format!(
-                "Selsf must be {SELSF_SIZE} bytes, got {length}"
-            )));
-        }
-        let start = usize::try_from(offset)
-            .map_err(|_| corrupted("Selsf offset does not fit in memory"))?;
-        let end = start
-            .checked_add(length)
-            .ok_or_else(|| corrupted("Selsf range overflows"))?;
-        let data = table_stream
-            .get(start..end)
-            .ok_or_else(|| corrupted("Selsf extends beyond the table stream"))?;
-        Self::parse_bytes(data).map(Some)
+        let (start, end) = record_range(offset, length, table_stream.len())?;
+        Self::parse_bytes(&table_stream[start..end]).map(Some)
     }
 
     /// Parse one complete 36-byte `Selsf` record.
@@ -386,64 +367,67 @@ impl SavedSelection {
         Ok(())
     }
 
-    /// Remap the three absolute main-story CPs across one text splice.
+    /// Map the record across one main-story text splice, the way an editor
+    /// maps a cursor, into a valid record for the new main story.
     ///
-    /// CPs before the replaced range remain fixed, CPs after it move by the
-    /// signed size delta, and the two exact range boundaries map to the
-    /// corresponding new boundaries. A CP at the point of a pure insertion is
-    /// the start boundary of an empty range and keeps its value, so the
-    /// inserted text follows the recorded position, except where text is
-    /// inserted at the first CP of a selected object, which moves after it
-    /// ([`Self::side_of_insertion_at_first_cp`]). An interior CP cannot be
-    /// mapped without selecting a semantic point inside replaced text, so the
-    /// operation is refused instead of retaining a stale coordinate.
+    /// A CP before the replaced range keeps its value, a CP inside it moves to
+    /// the start of the replacement, and a CP at or after its end shifts by
+    /// the size delta, so a CP at the end of the range lands at the end of
+    /// the new text. A CP at the point of a pure insertion keeps its value, so
+    /// the inserted text follows it, except where text is inserted at the
+    /// first CP of a selected object, which moves after it
+    /// ([`Self::side_of_insertion_at_first_cp`]). The mapping keeps the CPs in
+    /// order; should the mapped record still be invalid, it is replaced by an
+    /// insertion point at the start of the replacement. A table or text-block
+    /// selection whose range the edit intersects is replaced the same way,
+    /// because its CPs must stay row or line starts.
     pub(crate) fn remap_for_splice(
         &self,
         start: u32,
         end: u32,
         added: u32,
         new_ccp: u32,
-    ) -> std::result::Result<[u8; SELSF_SIZE], SavedSelectionSpliceError> {
+    ) -> Result<[u8; SELSF_SIZE]> {
+        // Whole table rows and text blocks must start and end at row or line
+        // starts (MS-DOC 2.9.244), which a CP moved inside an edit is not.
+        let intersects = start < self.cp_lim && end > self.cp_first
+            || start == end && self.cp_first < start && start < self.cp_lim;
+        if intersects && (self.is_table_selection() || self.is_block_selection()) {
+            return insertion_point_record(start.min(new_ccp));
+        }
         let side = if start == end && start == self.cp_first {
-            self.side_of_insertion_at_first_cp()?
+            self.side_of_insertion_at_first_cp()
         } else {
             InsertionSide::Before
         };
-        let cp_first = remap_splice_cp(self.cp_first, start, end, added, side)?;
-        let cp_lim = remap_splice_cp(self.cp_lim, start, end, added, side)?;
-        let cp_anchor = remap_splice_cp(self.cp_anchor, start, end, added, side)?;
+        let map = |cp| remap_splice_cp(cp, start, end, added, side);
+        let cp_first = map(self.cp_first)?;
+        let cp_lim = map(self.cp_lim)?;
+        let cp_anchor = map(self.cp_anchor)?;
         let cp_anchor_shrink = if self.is_block_selection() && !self.is_table_selection() {
-            let cp_anchor_shrink = u32::try_from(self.cp_anchor_shrink).map_err(|_| {
-                SavedSelectionSpliceError::Invalid(corrupted("Selsf cpAnchorShrink is negative"))
-            })?;
-            Some(remap_splice_cp(cp_anchor_shrink, start, end, added, side)?)
+            u32::try_from(self.cp_anchor_shrink)
+                .ok()
+                .map(map)
+                .transpose()?
         } else {
             None
         };
-        if cp_first > new_ccp || cp_lim > new_ccp || cp_anchor > new_ccp {
-            return Err(SavedSelectionSpliceError::Invalid(corrupted(
-                "remapped Selsf CP exceeds the new main story",
-            )));
-        }
-        if cp_anchor_shrink.is_some_and(|value| value > new_ccp) {
-            return Err(SavedSelectionSpliceError::Invalid(corrupted(
-                "remapped Selsf cpAnchorShrink exceeds the new main story",
-            )));
-        }
-        let cp_first = encode_cp_for_splice(cp_first)?;
-        let cp_lim = encode_cp_for_splice(cp_lim)?;
-        let cp_anchor = encode_cp_for_splice(cp_anchor)?;
-        let cp_anchor_shrink = cp_anchor_shrink.map(encode_cp_for_splice).transpose()?;
         let mut replacement = self.source;
-        replacement[4..8].copy_from_slice(&cp_first.to_le_bytes());
-        replacement[8..12].copy_from_slice(&cp_lim.to_le_bytes());
-        replacement[20..24].copy_from_slice(&cp_anchor.to_le_bytes());
+        replacement[4..8].copy_from_slice(&encode_cp(cp_first, "cpFirst")?.to_le_bytes());
+        replacement[8..12].copy_from_slice(&encode_cp(cp_lim, "cpLim")?.to_le_bytes());
+        replacement[20..24].copy_from_slice(&encode_cp(cp_anchor, "cpAnchor")?.to_le_bytes());
         if let Some(cp_anchor_shrink) = cp_anchor_shrink {
-            replacement[28..32].copy_from_slice(&cp_anchor_shrink.to_le_bytes());
+            replacement[28..32]
+                .copy_from_slice(&encode_cp(cp_anchor_shrink, "cpAnchorShrink")?.to_le_bytes());
         }
-        SavedSelection::parse_bytes(&replacement)
-            .map(|_| replacement)
-            .map_err(SavedSelectionSpliceError::Invalid)
+        let valid = SavedSelection::parse_bytes(&replacement)
+            .and_then(|selection| selection.validate_main_story_bound(new_ccp))
+            .is_ok();
+        if valid {
+            Ok(replacement)
+        } else {
+            insertion_point_record(start.min(new_ccp))
+        }
     }
 
     /// The side on which text inserted at `cpFirst` lands, by what MS-DOC
@@ -461,36 +445,30 @@ impl SavedSelection {
     ///   `PlcfSpa` CP with it, so every CP of the record at the insertion point
     ///   moves after the text ([`InsertionSide::After`]): the selection still
     ///   covers the object and none of the new text.
-    /// - A bullet or number (`fPrefix`, or `sty` `styPrefix`) has no character
-    ///   in the CP space. An empty record stays before the new text, which the
-    ///   list number precedes; for a non-empty record 2.9.244 gives `cpLim` no
-    ///   meaning, so the side of the new text is undefined and the insertion
-    ///   is refused.
-    /// - A record that claims an object and also a text frame, a list prefix,
-    ///   whole table cells or a text block needs opposite mappings for its
-    ///   claims, so the insertion is refused.
-    /// - Every other record keeps its CP ([`InsertionSide::Before`]): a
-    ///   character selection, which the new text joins as a replacement's
-    ///   text joins it when the replaced range starts there; an insertion
-    ///   point, which stays in front of the text; a text frame (`fFrame`),
-    ///   whose first paragraph the text joins, so the frame still starts at
-    ///   `cpFirst`; and whole table rows or a text block, whose `cpFirst` MUST
-    ///   remain the beginning of a row or a line (2.9.244), which it does.
-    fn side_of_insertion_at_first_cp(
-        &self,
-    ) -> std::result::Result<InsertionSide, SavedSelectionSpliceError> {
+    /// - Every other record keeps its CP ([`InsertionSide::Before`]), as a
+    ///   cursor at the insertion point does: a character selection, which the
+    ///   new text joins as a replacement's text joins it when the replaced
+    ///   range starts there; an insertion point, which stays in front of the
+    ///   text; a text frame (`fFrame`), whose first paragraph the text joins,
+    ///   so the frame still starts at `cpFirst`; whole table rows or a text
+    ///   block, whose `cpFirst` MUST remain the beginning of a row or a line
+    ///   (2.9.244), which it does; a bullet or number (`fPrefix`, or `sty`
+    ///   `styPrefix`), which has no character in the CP space; and a record
+    ///   that claims an object together with a text frame, a list prefix,
+    ///   whole table cells or a text block, whose claims disagree on the side.
+    fn side_of_insertion_at_first_cp(&self) -> InsertionSide {
         let object = self.is_graphics() || self.is_shape();
         let prefix = self.is_prefix() || self.style == SelectionStyle::Prefix;
-        if object {
-            if self.is_frame() || prefix || self.is_table_selection() || self.is_block_selection() {
-                return Err(SavedSelectionSpliceError::Ambiguous);
-            }
-            return Ok(InsertionSide::After);
+        if object
+            && !(self.is_frame()
+                || prefix
+                || self.is_table_selection()
+                || self.is_block_selection())
+        {
+            InsertionSide::After
+        } else {
+            InsertionSide::Before
         }
-        if prefix && self.cp_first < self.cp_lim {
-            return Err(SavedSelectionSpliceError::Ambiguous);
-        }
-        Ok(InsertionSide::Before)
     }
 
     /// Whether the selection was made from physical left to right.
@@ -989,14 +967,20 @@ pub(crate) fn table_range(
     fib: &FileInformationBlock,
     table_stream_len: usize,
 ) -> Result<(usize, usize)> {
-    let Some((offset, length)) = fib.get_table_pointer(FIB_INDEX_WSS) else {
-        return Err(corrupted("Selsf table pointer is unavailable"));
-    };
+    match fib.get_table_pointer(FIB_INDEX_WSS) {
+        Some((offset, length)) if length != 0 => record_range(offset, length, table_stream_len),
+        _ => Err(corrupted("Selsf table pointer is unavailable")),
+    }
+}
+
+/// The table-stream range of the `Selsf` at the start of the `lcbWss` bytes
+/// at `offset`. The whole `lcbWss` range must lie inside the table stream.
+fn record_range(offset: u32, length: u32, table_stream_len: usize) -> Result<(usize, usize)> {
     let length =
         usize::try_from(length).map_err(|_| corrupted("Selsf length does not fit in memory"))?;
-    if length != SELSF_SIZE {
+    if length < SELSF_SIZE {
         return Err(corrupted(format!(
-            "Selsf must be {SELSF_SIZE} bytes, got {length}"
+            "Selsf must be at least {SELSF_SIZE} bytes, got {length}"
         )));
     }
     let start =
@@ -1007,55 +991,62 @@ pub(crate) fn table_range(
     if end > table_stream_len {
         return Err(corrupted("Selsf extends beyond the table stream"));
     }
-    Ok((start, end))
+    Ok((start, start + SELSF_SIZE))
+}
+
+/// The `Selsf` bytes of a document, validated against its main story, for a
+/// reader that keeps only the record and not the table stream.
+///
+/// `Ok(None)` means the document records no selection. An error means the
+/// record cannot be located or is not a valid selection of the main story.
+pub(crate) fn validated_source(
+    fib: &FileInformationBlock,
+    table_stream: &[u8],
+    ccp_text: u32,
+) -> Result<Option<Vec<u8>>> {
+    let Some(selection) = SavedSelection::parse(fib, table_stream)? else {
+        return Ok(None);
+    };
+    selection.validate_main_story_bound(ccp_text)?;
+    Ok(Some(selection.to_bytes()))
+}
+
+/// A plain insertion point at `cp`.
+///
+/// Every other field takes its neutral value: a forward selection, no
+/// `fInsEnd`, a zero `blktblSel`, `sty` 0 (the type follows from the flags,
+/// MS-DOC 2.9.244) and zero table edges, which a non-table selection ignores.
+/// It replaces a record that a main-story edit cannot map to a valid one.
+pub(crate) fn insertion_point_record(cp: u32) -> Result<[u8; SELSF_SIZE]> {
+    let cp = encode_cp(cp, "insertion point")?;
+    let mut bytes = [0u8; SELSF_SIZE];
+    bytes[0..2].copy_from_slice(&(1u16 << 15).to_le_bytes());
+    bytes[2] = 1;
+    bytes[4..8].copy_from_slice(&cp.to_le_bytes());
+    bytes[8..12].copy_from_slice(&cp.to_le_bytes());
+    bytes[20..24].copy_from_slice(&cp.to_le_bytes());
+    bytes[28..32].copy_from_slice(&cp.to_le_bytes());
+    Ok(bytes)
 }
 
 /// Maps one `Selsf` CP across the replacement of `start..end` by `added`
-/// characters.
+/// characters, as a cursor moves.
 ///
-/// A CP at or before `start` keeps its value and a CP at or after `end` keeps
-/// its distance from the end, so every recorded position stays next to the
-/// character that bounded it. For a pure insertion (`start == end`) a CP at
-/// the insertion point lands on `side` of the new text: it keeps its value
-/// unless the record selects an object whose character the text is inserted
-/// in front of ([`SavedSelection::side_of_insertion_at_first_cp`]). Only a CP
-/// strictly inside replaced or removed text is ambiguous here, because the
-/// characters it pointed between no longer exist.
-fn remap_splice_cp(
-    cp: u32,
-    start: u32,
-    end: u32,
-    added: u32,
-    side: InsertionSide,
-) -> std::result::Result<u32, SavedSelectionSpliceError> {
+/// A CP at or before `start` keeps its value, a CP strictly inside the range
+/// moves to `start`, and a CP at or after `end` keeps its distance from the
+/// end. For a pure insertion (`start == end`) a CP at the insertion point
+/// lands on `side` of the new text.
+fn remap_splice_cp(cp: u32, start: u32, end: u32, added: u32, side: InsertionSide) -> Result<u32> {
     let follows_insertion = start == end && cp == start && side == InsertionSide::After;
     if cp <= start && !follows_insertion {
         return Ok(cp);
     }
-    if cp == end {
-        return start.checked_add(added).ok_or_else(|| {
-            SavedSelectionSpliceError::Invalid(corrupted("remapped Selsf CP overflows"))
-        });
-    }
     if cp < end {
-        return Err(SavedSelectionSpliceError::Ambiguous);
+        return Ok(start);
     }
-    let removed = end - start;
-    if added >= removed {
-        cp.checked_add(added - removed).ok_or_else(|| {
-            SavedSelectionSpliceError::Invalid(corrupted("remapped Selsf CP overflows"))
-        })
-    } else {
-        cp.checked_sub(removed - added).ok_or_else(|| {
-            SavedSelectionSpliceError::Invalid(corrupted("remapped Selsf CP underflows"))
-        })
-    }
-}
-
-fn encode_cp_for_splice(value: u32) -> std::result::Result<i32, SavedSelectionSpliceError> {
-    i32::try_from(value).map_err(|_| {
-        SavedSelectionSpliceError::Invalid(corrupted("remapped Selsf CP exceeds signed range"))
-    })
+    (cp - (end - start))
+        .checked_add(added)
+        .ok_or_else(|| corrupted("remapped Selsf CP overflows"))
 }
 
 fn nonnegative_cp(value: i32, field: &str) -> Result<u32> {
@@ -1288,9 +1279,15 @@ mod tests {
         let selection = SavedSelection::parse_bytes(&data).unwrap();
         assert!(selection.validate_main_story_bound(3).is_err());
         assert!(selection.validate_main_story_bound(8).is_ok());
-        let remapped = selection.remap_for_splice(4, 8, 2, 10).unwrap();
-        assert_eq!(i32::from_le_bytes(remapped[8..12].try_into().unwrap()), 6);
-        assert_eq!(i32::from_le_bytes(remapped[28..32].try_into().unwrap()), 4);
+        // An edit before the block shifts every active CP, cpAnchorShrink too.
+        let remapped = selection.remap_for_splice(1, 3, 1, 7).unwrap();
+        assert_eq!(i32::from_le_bytes(remapped[8..12].try_into().unwrap()), 7);
+        assert_eq!(i32::from_le_bytes(remapped[28..32].try_into().unwrap()), 3);
+        // An edit inside it leaves an insertion point at the edit start.
+        assert_eq!(
+            selection.remap_for_splice(4, 8, 2, 10).unwrap(),
+            insertion_point_record(4).unwrap()
+        );
     }
 
     fn remapped_cps(remapped: &[u8; SELSF_SIZE]) -> (i32, i32, i32) {
@@ -1362,19 +1359,63 @@ mod tests {
             (4, 8, 4)
         );
 
-        // A CP strictly inside replaced or removed text stays ambiguous.
-        assert!(matches!(
-            selection.remap_for_splice(3, 5, 1, 7),
-            Err(SavedSelectionSpliceError::Ambiguous)
-        ));
-        assert!(matches!(
-            selection.remap_for_splice(2, 6, 0, 4),
-            Err(SavedSelectionSpliceError::Ambiguous)
-        ));
-        assert!(matches!(
-            caret.remap_for_splice(3, 5, 4, 10),
-            Err(SavedSelectionSpliceError::Ambiguous)
-        ));
+        // A CP strictly inside replaced or removed text moves to the start of
+        // the replacement, as a cursor does; later CPs shift by the delta.
+        assert_eq!(
+            remapped_cps(&selection.remap_for_splice(3, 5, 1, 7).unwrap()),
+            (3, 7, 3)
+        );
+        assert_eq!(
+            remapped_cps(&selection.remap_for_splice(2, 6, 0, 4).unwrap()),
+            (2, 4, 2)
+        );
+        assert_eq!(
+            remapped_cps(&selection.remap_for_splice(5, 7, 3, 9).unwrap()),
+            (4, 9, 4)
+        );
+        assert_eq!(
+            remapped_cps(&caret.remap_for_splice(3, 5, 4, 10).unwrap()),
+            (3, 3, 3)
+        );
+    }
+
+    #[test]
+    fn a_mapping_that_leaves_an_invalid_record_resets_to_an_insertion_point() {
+        // An edit that intersects whole table rows or a text block cannot
+        // keep their row or line starts, so the record becomes an insertion
+        // point at the edit start; an edit before them only shifts them.
+        let mut rows = record(1 << 11);
+        rows[16..20].copy_from_slice(&0x0040_0000u32.to_le_bytes());
+        rows[32..34].copy_from_slice(&MIN_TABLE_EDGE.to_le_bytes());
+        rows[34..36].copy_from_slice(&MAX_TABLE_EDGE.to_le_bytes());
+        let rows = SavedSelection::parse_bytes(&rows).unwrap();
+        let block = SavedSelection::parse_bytes(&record(1 << 13)).unwrap();
+        for selection in [&rows, &block] {
+            assert_eq!(
+                selection.remap_for_splice(2, 6, 1, 7).unwrap(),
+                insertion_point_record(2).unwrap()
+            );
+            assert_eq!(
+                selection.remap_for_splice(6, 6, 3, 11).unwrap(),
+                insertion_point_record(6).unwrap()
+            );
+            assert_eq!(
+                remapped_cps(&selection.remap_for_splice(1, 3, 0, 6).unwrap()),
+                (2, 6, 2)
+            );
+        }
+
+        // A main story that ends before a mapped CP cannot hold the record.
+        let selection = SavedSelection::parse_bytes(&record(0)).unwrap();
+        let reset = selection.remap_for_splice(2, 3, 0, 5).unwrap();
+        assert_eq!(reset, insertion_point_record(2).unwrap());
+        let reset = SavedSelection::parse_bytes(&reset).unwrap();
+        assert!(reset.is_insertion_point());
+        assert_eq!(
+            (reset.cp_first(), reset.cp_lim(), reset.cp_anchor()),
+            (2, 2, 2)
+        );
+        assert!(reset.validate_main_story_bound(2).is_ok());
     }
 
     /// A record over the one character `[4, 5)` with `flags`.
@@ -1453,15 +1494,15 @@ mod tests {
     }
 
     #[test]
-    fn a_list_prefix_selection_refuses_text_at_its_first_cp_unless_it_is_empty() {
+    fn a_list_prefix_selection_keeps_its_first_cp_before_inserted_text() {
         let mut styled = one_character(0);
         styled[24..26].copy_from_slice(&(SelectionStyle::Prefix as u16).to_le_bytes());
         for data in [one_character(1 << 7), styled] {
             let prefix = SavedSelection::parse_bytes(&data).unwrap();
-            assert!(matches!(
-                prefix.remap_for_splice(4, 4, 3, 11),
-                Err(SavedSelectionSpliceError::Ambiguous)
-            ));
+            assert_eq!(
+                remapped_cps(&prefix.remap_for_splice(4, 4, 3, 11).unwrap()),
+                (4, 8, 4)
+            );
             // Elsewhere the ordinary mapping applies.
             assert_eq!(
                 remapped_cps(&prefix.remap_for_splice(3, 3, 3, 11).unwrap()),
@@ -1484,7 +1525,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_that_also_claims_a_frame_prefix_cells_or_block_is_refused_at_its_first_cp() {
+    fn an_object_that_also_claims_a_frame_prefix_cells_or_block_keeps_its_first_cp() {
         let mut cells = one_character(1 << 12 | 1 << 11);
         cells[16..20].copy_from_slice(&0x0040_0000u32.to_le_bytes());
         cells[32..34].copy_from_slice(&MIN_TABLE_EDGE.to_le_bytes());
@@ -1496,10 +1537,10 @@ mod tests {
             one_character(1 << 8 | 1 << 13),
         ] {
             let selection = SavedSelection::parse_bytes(&data).unwrap();
-            assert!(matches!(
-                selection.remap_for_splice(4, 4, 3, 11),
-                Err(SavedSelectionSpliceError::Ambiguous)
-            ));
+            assert_eq!(
+                remapped_cps(&selection.remap_for_splice(4, 4, 3, 11).unwrap()),
+                (4, 8, 4)
+            );
             assert_eq!(
                 remapped_cps(&selection.remap_for_splice(3, 3, 3, 11).unwrap()),
                 (7, 8, 7)

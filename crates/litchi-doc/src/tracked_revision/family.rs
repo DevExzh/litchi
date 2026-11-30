@@ -17,6 +17,7 @@ impl From<RecordError> for Error {
         match error {
             RecordError::Invalid(error) => Self::Package(error),
             RecordError::Conflict => Self::PatchConflict,
+            RecordError::Refused(refusal) => Self::Refused(refusal),
         }
     }
 }

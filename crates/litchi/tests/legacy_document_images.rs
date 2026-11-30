@@ -46,14 +46,27 @@ fn floating_pictures_are_merged_by_their_image_store_entry_only() {
 
 #[test]
 fn duplicated_style_names_do_not_hide_pictures() {
-    // The stylesheet repeats a style name, which strict reading rejects.
-    assert!(strict_open_fails("ole/doc/picture.doc"));
+    // The stylesheet repeats a style name: a default open repairs it and
+    // records the repair.
+    assert_eq!(duplicate_style_name_repairs("ole/doc/picture.doc"), 1);
     assert_eq!(kinds("ole/doc/picture.doc"), [Kind::Emf]);
 }
 
-fn strict_open_fails(path: &str) -> bool {
+fn duplicate_style_name_repairs(path: &str) -> usize {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data")
         .join(path);
-    litchi::doc::Package::open(path).is_err()
+    let package = litchi::doc::Package::open(path).expect("a default open repairs the names");
+    package
+        .document()
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|defect| {
+            defect.defect
+                == litchi::doc::Defect::Stylesheet(
+                    litchi::doc::StylesheetDefect::DuplicateStyleName,
+                )
+        })
+        .count()
 }

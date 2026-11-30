@@ -29,6 +29,8 @@ pub(super) const CLX: usize = 33;
 pub(super) const PLCFATNBKF: usize = 42;
 pub(super) const PLCFATNBKL: usize = 43;
 pub(super) const STTBFRMARK: usize = 51;
+/// `fcPlcfTch`/`lcbPlcfTch`, the deprecated table-character cache.
+pub(super) const PLCFTCH: usize = 93;
 pub(super) const MAX_PIECES: usize = 65_536;
 pub(super) const MAX_REVISIONS: usize = 65_536;
 pub(super) const MAX_AUTHORS: usize = i16::MAX as usize;
@@ -585,10 +587,16 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
             if entry.fc < fcs[index] || entry.end_fc > fcs[index + 1] {
                 return Err(corrupted("PAPX FKP overlaps its BTE range"));
             }
-            let grpprl = entry.grpprl.clone();
-            if grpprl.len() < 2 {
-                return Err(corrupted("PAPX style index is missing"));
-            }
+            // A paragraph whose BxPap.bOffset is 0 stores no PapxInFkp and has
+            // the default properties, style 0 (MS-DOC 2.9.23). A one-byte
+            // GrpPrlAndIstd holds only the low byte of its style index; the
+            // reader takes that byte as the index. Both are written back in
+            // full form only when their FKP page is rebuilt.
+            let grpprl = match entry.grpprl.as_slice() {
+                [] => vec![0, 0],
+                [istd] => vec![*istd, 0],
+                _ => entry.grpprl.clone(),
+            };
             let table_state = papx_table_state(&grpprl)?;
             output.push(PapxRun::new(
                 entry.fc,
@@ -737,11 +745,29 @@ pub(super) fn parse_bte(word: &[u8], table: &[u8], index: usize) -> Result<(Vec<
     Ok((fcs, pages))
 }
 
+/// The editor's error for a tracked insertion or text removal in a document
+/// whose CP-indexed tables include one the editor cannot shift (an unmodeled
+/// or malformed table): moving text would leave that table's positions
+/// stale. The tracked-revision family reports it as a typed refusal.
+pub(crate) const UNMODELED_TRACKED_TEXT: &str =
+    "tracked text edit has unmodeled CP-indexed dependencies";
+
+/// The editor's error for a piece table with property modifiers: an `RgPrc`
+/// before the `Pcdt`, or a `Pcd.prm` that is not zero (MS-DOC 2.9.38,
+/// 2.9.177). Fast-saved documents store formatting there, which the editor's
+/// FKP model does not keep in step with an edit; the body facade reports it
+/// as a typed refusal.
+pub(crate) const PROPERTY_MODIFIER_PIECES: &str =
+    "the piece table carries property modifiers, as a fast-saved document does";
+
 pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
     let (offset, length) = fib_pair(word, CLX)?;
     let data = slice(table, offset, length, "CLX")?;
+    if data.first() == Some(&1) {
+        return Err(corrupted(PROPERTY_MODIFIER_PIECES));
+    }
     if data.first() != Some(&2) {
-        return Err(corrupted("fast-save RgPrc CLX is unsupported"));
+        return Err(corrupted("CLX does not begin with an RgPrc or a Pcdt"));
     }
     let size = u32_at(data, 1)? as usize;
     if size + 5 != data.len() || size < 4 || !(size - 4).is_multiple_of(12) {
@@ -781,7 +807,7 @@ pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
             return Err(corrupted("piece text exceeds WordDocument"));
         }
         if p[6] != 0 || p[7] != 0 {
-            return Err(corrupted("piece PRMs are unsupported for safe mutation"));
+            return Err(corrupted(PROPERTY_MODIFIER_PIECES));
         }
         output.push(RawPiece {
             start,
@@ -1007,6 +1033,20 @@ pub(super) fn parse_cp_table(
         cps,
         records: data[(n + 1) * 4..].to_vec(),
     }))
+}
+
+/// The `PlcfTch` MS-DOC 2.8.29 says a writer SHOULD store to mark the cache
+/// undefined: CPs 0, `ccpText` and `ccpText + 2`, with a first `Tch` whose
+/// `fUnk` is 0 and a second whose `fUnk` is 1.
+pub(super) fn undefined_table_char_cache(ccp_text: u32) -> Result<CpTable> {
+    let end = ccp_text
+        .checked_add(2)
+        .ok_or_else(|| corrupted("PlcfTch CP overflows"))?;
+    Ok(CpTable {
+        index: PLCFTCH,
+        cps: vec![0, ccp_text, end],
+        records: [0u32.to_le_bytes(), 1u32.to_le_bytes()].concat(),
+    })
 }
 
 pub(super) fn read_units(

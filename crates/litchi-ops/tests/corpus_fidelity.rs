@@ -885,6 +885,19 @@ const OFFICE: &[&str] = &[
     "odm", "odf", "pages", "key", "numbers",
 ];
 
+/// Files that break [MS-DOC] 2.9.258 style-name rules and open by default:
+/// the stylesheet repairs apply under every leniency and keep the names.
+const STYLESHEET_REPAIRED: &[(&str, &str)] = &[
+    (
+        "ole/doc/duplicate-style-names.doc",
+        "one duplicated style name",
+    ),
+    ("ole/doc/footnote.doc", "one duplicated style name"),
+    ("ole/doc/lists-margins.doc", "one duplicated style name"),
+    ("ole/doc/picture.doc", "one duplicated style name"),
+    ("ole/doc/pictures_escher.doc", "one duplicated style name"),
+];
+
 /// Why an Office-extension file of the corpus does not open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refusal {
@@ -894,8 +907,6 @@ enum Refusal {
     Fuzzed,
     /// An older format version Litchi does not read (Word 6.0 and 95).
     Legacy,
-    /// Invalid input the reader opens under an opt-in leniency, checked here.
-    Lenient,
     /// Valid input the reader does not support yet (a follow-up).
     Gap,
 }
@@ -1014,36 +1025,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "a Word 95 document (nFib 0x0068)",
     ),
     (
-        "ole/doc/duplicate-style-names.doc",
-        "corrupt_file",
-        Refusal::Lenient,
-        "duplicate style names ([MS-DOC] 2.9 requires unique names); opens with Leniency::TolerateStylesheetDefects",
-    ),
-    (
-        "ole/doc/footnote.doc",
-        "corrupt_file",
-        Refusal::Lenient,
-        "duplicate style names; opens with Leniency::TolerateStylesheetDefects",
-    ),
-    (
-        "ole/doc/lists-margins.doc",
-        "corrupt_file",
-        Refusal::Lenient,
-        "duplicate style names; opens with Leniency::TolerateStylesheetDefects",
-    ),
-    (
-        "ole/doc/picture.doc",
-        "corrupt_file",
-        Refusal::Lenient,
-        "duplicate style names; opens with Leniency::TolerateStylesheetDefects",
-    ),
-    (
-        "ole/doc/pictures_escher.doc",
-        "corrupt_file",
-        Refusal::Lenient,
-        "duplicate style names; opens with Leniency::TolerateStylesheetDefects",
-    ),
-    (
         "ole/doc/word6-no-table-stream.doc",
         "unsupported_format",
         Refusal::Legacy,
@@ -1154,22 +1135,11 @@ fn open_empty_edit_save_is_byte_identical() {
     for (file, error) in &not_opened_files {
         let code = error.split(':').next().unwrap_or("");
         match NOT_OPENED.iter().find(|(listed, ..)| listed == file) {
-            Some((_, expected, class, _)) => {
+            Some((_, expected, _, _)) => {
                 if code != *expected {
                     triage.push(format!(
                         "{file}: refused {code}, expected {expected}: {error}"
                     ));
-                }
-                if *class == Refusal::Lenient {
-                    let options = litchi_ops::OpenOptions::new().doc(
-                        litchi_ops::DocOptions::new()
-                            .leniency(litchi_doc::Leniency::TolerateStylesheetDefects),
-                    );
-                    if let Err(error) =
-                        guarded(|| litchi_ops::open_with(test_data().join(file), &options))
-                    {
-                        triage.push(format!("{file}: does not open leniently: {error}"));
-                    }
                 }
             },
             None => triage.push(format!("{file}: not classified: {error}")),
@@ -1178,6 +1148,13 @@ fn open_empty_edit_save_is_byte_identical() {
     for (listed, ..) in NOT_OPENED {
         if !not_opened_files.iter().any(|(file, _)| file == listed) {
             triage.push(format!("{listed}: listed as not opening, but it opens"));
+        }
+    }
+    for (listed, _) in STYLESHEET_REPAIRED {
+        if !outcomes.iter().any(|(file, _)| file == listed) {
+            triage.push(format!(
+                "{listed}: listed as opening by default, but it does not"
+            ));
         }
     }
     let mut tsv = String::from(

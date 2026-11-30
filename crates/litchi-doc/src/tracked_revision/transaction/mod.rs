@@ -29,6 +29,26 @@ pub enum Error {
     Invalid(PackageError),
     /// A patch was applied to a snapshot other than its exact source.
     Conflict,
+    /// A well-formed request the editor refuses, classified by kind.
+    Refused(litchi_core::edit::Refusal),
+}
+
+/// The refusal for a tracked text edit the editor cannot carry through.
+const UNMODELED_TRACKED_TEXT_REFUSAL: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
+    litchi_core::edit::RefusalKind::UnsupportedContent,
+    "tracked text edit",
+    "the document has a CP-indexed table whose positions the editor cannot shift",
+);
+
+/// The transaction error for a failed editor operation: an edit refused for
+/// a table it cannot shift is a refusal, everything else invalid.
+fn editor_error(error: PackageError) -> Error {
+    match &error {
+        PackageError::Corrupted(message) if message == super::codec::UNMODELED_TRACKED_TEXT => {
+            Error::Refused(UNMODELED_TRACKED_TEXT_REFUSAL)
+        },
+        _ => Error::Invalid(error),
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -36,6 +56,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::Invalid(error) => error.fmt(formatter),
             Self::Conflict => formatter.write_str("tracked-revision transaction source conflict"),
+            Self::Refused(refusal) => refusal.fmt(formatter),
         }
     }
 }

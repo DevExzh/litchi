@@ -1108,7 +1108,24 @@ mod doc {
     #[test]
     fn doc_leniency_is_available_through_the_unified_facade() {
         let path = test_data("ole/doc/duplicate-style-names.doc");
-        assert!(crate::open(&path).is_err());
+        // The duplicated style name is repaired under the default leniency
+        // and recorded once, as a stylesheet defect.
+        let strict = crate::open(&path).expect("duplicate style names open by default");
+        let crate::ToleranceReport::Doc(report) = strict.tolerance_report().unwrap() else {
+            panic!("a DOC file reports a DOC tolerance report");
+        };
+        let stylesheet = report
+            .defects()
+            .iter()
+            .filter(|defect| matches!(defect.defect, litchi_doc::Defect::Stylesheet(_)))
+            .map(|defect| defect.defect)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            stylesheet,
+            [litchi_doc::Defect::Stylesheet(
+                litchi_doc::StylesheetDefect::DuplicateStyleName
+            )]
+        );
         let options = OpenOptions::new()
             .doc(DocOptions::new().leniency(litchi_doc::Leniency::TolerateStylesheetDefects));
         let from_path =
@@ -1118,6 +1135,7 @@ mod doc {
         let from_bytes = crate::open_bytes_with(std::fs::read(&path).unwrap(), &options)
             .expect("lenient DOC options reach the byte open");
         assert_eq!(from_bytes.text().unwrap(), text);
+        assert_eq!(strict.text().unwrap(), text);
     }
 
     #[test]
