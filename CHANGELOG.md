@@ -170,6 +170,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Compound files litchi writes pad their directory with unused entries that
+  carry `NOSTREAM` sibling and child IDs, and a storage or stream deleted and
+  created again in an edited file no longer keeps the old entry's class ID,
+  state bits or timestamps.
 - RTF opens Word producer syntax it refused (starred `\pn`, per-section
   `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
