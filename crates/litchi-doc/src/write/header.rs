@@ -8,7 +8,7 @@ pub(super) const PAGE: usize = 128;
 /// The header word that starts every such file.
 const IDENT: u16 = 0xBE31;
 /// The other header word the shared layout admits.
-const IDENT_OLE: u16 = 0xBE32;
+const IDENT_ALTERNATE: u16 = 0xBE32;
 /// The `wTool` word both programs write at offset 4.
 const TOOL: u16 = 0xAB00;
 
@@ -54,7 +54,7 @@ struct Frame {
 
 fn frame(prefix: &[u8]) -> Option<Frame> {
     let header = prefix.get(..RECOGNISED_LEN)?;
-    if !matches!(word(header, 0), IDENT | IDENT_OLE)
+    if !matches!(word(header, 0), IDENT | IDENT_ALTERNATE)
         || word(header, 2) != 0
         || word(header, 4) != TOOL
     {
