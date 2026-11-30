@@ -189,7 +189,12 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         },
         #[cfg(feature = "doc")]
         FileFormat::Doc => {
-            let bytes = file.to_bytes()?;
+            // Validation reads the source a read-only Word 6.0/95 document
+            // keeps; it publishes nothing.
+            let bytes = match file {
+                File::Doc(handle) => handle.source_bytes()?,
+                file => file.to_bytes()?,
+            };
             litchi_cfb::validate_source(
                 Arc::new(litchi_core::OwnedSource::new(bytes)),
                 litchi_cfb::SharedOleFileLimits::default(),

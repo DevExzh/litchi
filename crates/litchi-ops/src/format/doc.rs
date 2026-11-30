@@ -516,6 +516,12 @@ impl Doc {
     /// copy of the retained compound file.
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
         self.refuse_word6("saving")?;
+        self.source_bytes()
+    }
+
+    /// The exact retained source, for the read-only consumers (validation)
+    /// that [`Self::write_source_to`] also serves.
+    pub(crate) fn source_bytes(&self) -> Result<Vec<u8>> {
         let DocSource::Retained(package) = &self.0.source else {
             return Err(crate::Error::new(
                 crate::Code::UnsupportedCapability,
