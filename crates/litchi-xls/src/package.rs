@@ -527,6 +527,7 @@ impl Package {
         let crate::legacy::Lowered {
             mut book,
             mut report,
+            notes,
         } = lowered;
         book.properties = metadata.clone();
         let written = crate::writer::book::write(&book).map_err(|error| match error {
@@ -566,6 +567,7 @@ impl Package {
                     version,
                     bytes,
                     report,
+                    notes,
                 })),
             }),
         })
@@ -577,6 +579,15 @@ impl Package {
     #[must_use]
     pub fn legacy_version(&self) -> Option<crate::records::BiffVersion> {
         self.inner.legacy.as_ref().map(|legacy| legacy.version)
+    }
+
+    /// The notes of sheet `sheet` of an Excel 4.0 or Excel 5.0/95 package,
+    /// which its BIFF8 image does not hold; `None` for a later workbook.
+    pub(crate) fn legacy_notes(&self, sheet: usize) -> Option<&[crate::sheet_features::Note]> {
+        self.inner
+            .legacy
+            .as_ref()
+            .map(|legacy| legacy.notes.get(sheet).map_or(&[][..], Vec::as_slice))
     }
 
     /// Refuse `operation` on a read-only Excel 4.0 or Excel 5.0/95 package.

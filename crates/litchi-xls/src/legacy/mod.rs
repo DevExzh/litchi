@@ -110,6 +110,9 @@ pub(crate) struct LegacyOrigin {
     pub(crate) bytes: Vec<u8>,
     /// What the read repaired or did not carry into the workbook model.
     pub(crate) report: ToleranceReport,
+    /// The notes of each sheet. They have no author, which the BIFF8 image
+    /// cannot hold, so they are kept here instead of in that image.
+    pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
 }
 
 /// One class of content a pre-BIFF8 read repaired or did not carry, shared
@@ -413,10 +416,39 @@ pub(crate) fn encrypted(version: BiffVersion) -> Error {
     Error::UnsupportedEncryption(EncryptionKind::LegacyXor(version))
 }
 
-/// A legacy file lowered to a BIFF8 workbook description.
+/// A legacy file lowered to a BIFF8 workbook description, with the notes of
+/// each sheet kept apart.
 pub(crate) struct Lowered {
     pub(crate) book: Book,
     pub(crate) report: ToleranceReport,
+    pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
+}
+
+impl Lowered {
+    fn new(mut book: Book, report: ToleranceReport) -> Self {
+        let notes = book
+            .sheets
+            .iter_mut()
+            .map(|sheet| {
+                std::mem::take(&mut sheet.notes)
+                    .into_iter()
+                    .map(|note| crate::sheet_features::Note {
+                        row: u16::try_from(note.row).unwrap_or(u16::MAX),
+                        column: u16::try_from(note.column).unwrap_or(u16::MAX),
+                        author: None,
+                        text: note.text,
+                        visible: false,
+                        object_id: 0,
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            book,
+            report,
+            notes,
+        }
+    }
 }
 
 /// Read an Excel 5.0/95 `Book` stream.
@@ -426,20 +458,14 @@ pub(crate) fn lower_biff5(stream: &[u8], max_bytes: usize, has_vba: bool) -> Res
     if has_vba {
         reading.record(Class::VbaProject, 0, 1);
     }
-    Ok(Lowered {
-        book,
-        report: reading.into_report(),
-    })
+    Ok(Lowered::new(book, reading.into_report()))
 }
 
 /// Read an Excel 4.0 worksheet file.
 pub(crate) fn lower_biff4(bytes: &[u8], max_bytes: usize) -> Result<Lowered> {
     let mut reading = Reading::new(BiffVersion::Biff4, Budget::new(max_bytes));
     let book = sheet::read_single_worksheet(&mut reading, bytes)?;
-    Ok(Lowered {
-        book,
-        report: reading.into_report(),
-    })
+    Ok(Lowered::new(book, reading.into_report()))
 }
 
 /// Record the writer's decisions about content BIFF8 cannot hold, each as

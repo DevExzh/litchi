@@ -631,11 +631,20 @@ impl Xls {
         for (key, name, arg) in admit(&features::COMMENT_TABLE, Operation::Set, props)? {
             match key {
                 CommentKey::Ref => target = check_cell(name, &arg.text().unwrap_or_default())?,
-                CommentKey::Author => author = arg.text().unwrap_or_default(),
+                CommentKey::Author => author = Some(arg.text().unwrap_or_default()),
                 CommentKey::Text => text = arg.text().unwrap_or_default(),
                 CommentKey::AnchoredTo => {},
             }
         }
+        let author = author.ok_or_else(|| {
+            error(
+                Code::InvalidArgument,
+                format!(
+                    "the note at {} has no author; set an author to change it",
+                    note.reference.as_str()
+                ),
+            )
+        })?;
         let (commit, ()) = publish!(self, limits, |edit| {
             edit.set_note(sheet, cell, target, &author, &text)
                 .map_err(native)?;

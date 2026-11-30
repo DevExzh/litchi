@@ -569,3 +569,40 @@ fn truncated_streams_are_typed_errors() {
         assert!(Package::from_bytes(&bytes[..end]).is_err(), "{end}");
     }
 }
+
+#[test]
+fn notes_keep_their_text_without_an_author() {
+    // A note on B3 whose text continues in a second NOTE record.
+    let mut first = vec![2, 0, 1, 0];
+    first.extend_from_slice(&11_u16.to_le_bytes());
+    first.extend_from_slice(b"first ");
+    let mut part = vec![0xFF, 0xFF, 0, 0];
+    part.extend_from_slice(&5_u16.to_le_bytes());
+    part.extend_from_slice(b"part2");
+    let mut body = number(2, 1, 15, 1.0);
+    body.extend(record(0x001C, &first));
+    body.extend(record(0x001C, &part));
+    let package = open(&biff4_stream(&body));
+    let features = package
+        .sheet_features(0, crate::sheet_features::FeatureSet::NOTES)
+        .unwrap();
+    assert_eq!(
+        features.notes,
+        [crate::sheet_features::Note {
+            row: 2,
+            column: 1,
+            author: None,
+            text: "first part2".into(),
+            visible: false,
+            object_id: 0,
+        }]
+    );
+    let report = package.workbook().tolerance_report().unwrap();
+    assert!(
+        report
+            .defects()
+            .iter()
+            .all(|entry| entry.defect() != Defect::Biff4(biff4::Defect::Biff8Limit)),
+        "{report:?}"
+    );
+}

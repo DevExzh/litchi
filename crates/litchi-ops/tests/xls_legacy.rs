@@ -23,6 +23,37 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn record(kind: u16, payload: &[u8]) -> Vec<u8> {
+    let mut out = kind.to_le_bytes().to_vec();
+    out.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// An Excel 4.0 worksheet with a number in B3 and a note on it.
+fn worksheet_with_note() -> Vec<u8> {
+    let mut bytes = record(0x0409, &[0, 0, 0x10, 0, 0, 0]);
+    let mut number = vec![2, 0, 1, 0, 0, 0];
+    number.extend_from_slice(&1.5_f64.to_le_bytes());
+    bytes.extend(record(0x0203, &number));
+    let mut note = vec![2, 0, 1, 0];
+    note.extend_from_slice(&9_u16.to_le_bytes());
+    note.extend_from_slice(b"Checked.\n");
+    bytes.extend(record(0x001C, &note));
+    bytes.extend(record(0x000A, &[]));
+    bytes
+}
+
+fn note_prop(file: &litchi_ops::File, key: &str) -> Option<String> {
+    file.get("/sheet[1]/comment[1]")
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|prop| prop.key() == key)
+        .map(|prop| prop.value().to_string())
+}
+
 fn assert_read_only(error: &litchi_ops::Error, version: &str) {
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
     let message = error.message();
@@ -122,6 +153,26 @@ fn bare_biff_streams_other_than_excel4_worksheets_refuse_by_version() {
         let error = open_bytes(bytes).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedFormat, "{error}");
     }
+}
+
+#[test]
+fn legacy_notes_read_without_an_author() {
+    let file = open_bytes(worksheet_with_note()).unwrap();
+    assert_eq!(file.query("comment").unwrap().count(), 1);
+    assert_eq!(note_prop(&file, "ref").as_deref(), Some("B3"));
+    assert_eq!(note_prop(&file, "text").as_deref(), Some("Checked.\n"));
+    assert_eq!(note_prop(&file, "author"), None);
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn legacy_notes_convert_with_an_empty_author() {
+    let file = open_bytes(worksheet_with_note()).unwrap();
+    let converted = file.convert_to(FileFormat::Xlsx).unwrap();
+    let xlsx = open_bytes(converted.output).unwrap();
+    assert_eq!(xlsx.query("comment").unwrap().count(), 1);
+    assert_eq!(note_prop(&xlsx, "text").as_deref(), Some("Checked.\n"));
+    assert_eq!(note_prop(&xlsx, "author").as_deref(), Some(""));
 }
 
 #[cfg(feature = "conversion")]
