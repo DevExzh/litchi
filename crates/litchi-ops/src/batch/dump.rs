@@ -170,6 +170,10 @@ impl File {
 }
 
 fn refused(file: &File) -> Error {
+    #[cfg(feature = "ppt")]
+    if let Some(refusal) = crate::format::ppt::powerpoint95_refusal(file, "dumping") {
+        return refusal;
+    }
     let error = Error::new(
         Code::UnsupportedCapability,
         "dump is not available for this format",

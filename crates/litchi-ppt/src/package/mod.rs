@@ -5,6 +5,7 @@ pub(crate) mod model;
 mod owner;
 pub(crate) use model::Reader;
 pub use owner::Package;
+pub(crate) use owner::{exact_bytes, seal_ole_file};
 pub mod edit;
 pub mod metadata;
 #[cfg_attr(

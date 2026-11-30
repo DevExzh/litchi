@@ -1,0 +1,977 @@
+//! Read-only reader for `PowerPoint` 95 presentations.
+//!
+//! `PowerPoint` 95 (`PowerPoint` for Windows 7.0) saved presentations in a
+//! binary format that predates the one [MS-PPT] describes, and
+//! [`crate::Package`] refuses them with
+//! [`Error::UnsupportedVersion`]. This
+//! module reads their text: [`Presentation`] opens one and lists its slides
+//! in presentation order, each with the text of its placeholders and text
+//! boxes and of its notes page, and projects the OLE document properties.
+//! Formatting, pictures, embedded objects, drawings without text, masters
+//! and slide-show settings are not read. Nothing here writes: the exact
+//! source bytes are the only output ([`Presentation::to_bytes`]).
+//!
+//! No published specification describes the format, so this reader decodes
+//! only the structure every `PowerPoint` 95 file shares:
+//!
+//! - The compound file holds a root `PowerPoint Document` stream beside a
+//!   `Header` stream, which names the product and its version (major 7),
+//!   and a `PersistentStorage Directory` stream. A dual-format file, which
+//!   also holds a `PowerPoint` 97 copy in a `PP97_DUALSTORAGE` storage, is
+//!   read through [`crate::Package`] instead.
+//! - The document stream is one root record spanning the whole stream (see
+//!   the `records` module for the 16-byte record header). Its `Document`
+//!   record holds a `DocumentAtom` with the slide size, then the slide list:
+//!   a `List` with reference 10 whose count atom equals the number of its
+//!   `Slide` records, in presentation order.
+//! - A slide holds an optional notes page and one drawing: its shapes in
+//!   drawing order, groups nesting their own shapes. A placeholder's atom
+//!   names its placement (title, body, notes body, ...); a shape's bounds
+//!   atom gives its rectangle; a shape's text body holds its 8-bit
+//!   characters, decoded with the code page of the `SummaryInformation`
+//!   property set (Windows-1252 when there is none); a sequence that code
+//!   page cannot decode reads as U+FFFD and is recorded as
+//!   [`PowerPoint95Defect::MalformedText`].
+//! - A field (the slide number or the date) is kept as the `*` character
+//!   `PowerPoint` stores in its place; its value is not decoded.
+//!
+//! Any record that does not frame inside its container, a missing slide
+//! list or a slide count that disagrees with its list is
+//! [`Error::Corrupted`].
+//!
+//! ```rust,no_run
+//! let presentation = litchi_ppt::powerpoint95::Presentation::open("deck.ppt")?;
+//! assert_eq!(presentation.version().name(), "PowerPoint 95");
+//! for slide in presentation.slides() {
+//!     println!("{}: {}", slide.number(), slide.title().unwrap_or("(untitled)"));
+//! }
+//! # Ok::<(), litchi_ppt::Error>(())
+//! ```
+
+mod records;
+#[cfg(test)]
+mod tests;
+
+use std::io::{Cursor, Write};
+#[cfg(any(unix, windows))]
+use std::path::Path;
+use std::sync::Arc;
+
+use litchi_cfb::{OleFile, SharedOleFile};
+#[cfg(any(unix, windows))]
+use litchi_core::FileSource;
+use litchi_core::{Metadata, ReadAt, SourceVersion};
+use litchi_ole_common::property_set::SharedPropertySetReader as _;
+
+use crate::leniency::{PowerPoint95Defect, ToleranceReport};
+use crate::package::{Error, OpenOptions, Result, SourceBackedPackage};
+use records::{Record, Walk};
+
+/// The document stream.
+const DOCUMENT_STREAM: &[&str] = &["PowerPoint Document"];
+/// The stream naming the product and version.
+const HEADER_STREAM: &[&str] = &["Header"];
+/// The stream `PowerPoint` 95 writes beside its document stream.
+const PERSISTENT_STORAGE_DIRECTORY: &[&str] = &["PersistentStorage Directory"];
+/// The storage of a dual-format file's `PowerPoint` 97 copy.
+const DUAL_STORAGE: &[&str] = &["PP97_DUALSTORAGE"];
+/// The property-set stream whose code page the text is decoded with.
+const SUMMARY_INFORMATION: &[&str] = &["\u{5}SummaryInformation"];
+/// The product name the `Header` stream opens with.
+const HEADER_PRODUCT: &[u8] = b"Microsoft (R) PowerPoint (R) Windows";
+/// The offset of the major and minor version bytes in the `Header` stream.
+const HEADER_VERSION_OFFSET: usize = 0x27;
+
+/// The `PowerPoint` release that saved a presentation, from its `Header`
+/// stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Version {
+    major: u8,
+    minor: u8,
+}
+
+impl Version {
+    /// The major version: 7 for `PowerPoint` 95.
+    #[must_use]
+    pub const fn major(self) -> u8 {
+        self.major
+    }
+
+    /// The minor version.
+    #[must_use]
+    pub const fn minor(self) -> u8 {
+        self.minor
+    }
+
+    /// The release name, `"PowerPoint 95"`; `"PowerPoint 95 or earlier"`
+    /// for a header that names another major version.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        if self.major == 7 {
+            "PowerPoint 95"
+        } else {
+            "PowerPoint 95 or earlier"
+        }
+    }
+}
+
+/// What a shape's text is on its slide or notes page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TextRole {
+    /// A title or centred-title placeholder.
+    Title,
+    /// Any other placeholder: body, subtitle, object or notes body.
+    Body,
+    /// A shape that is not a placeholder, such as a text box.
+    TextBox,
+}
+
+/// A shape's rectangle in master units (576 per inch), measured from the
+/// centre of the slide; `left <= right` and `top <= bottom`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Bounds {
+    /// The left edge.
+    pub left: i32,
+    /// The top edge.
+    pub top: i32,
+    /// The right edge.
+    pub right: i32,
+    /// The bottom edge.
+    pub bottom: i32,
+}
+
+impl Bounds {
+    /// Whether the rectangle lies within a slide of `size`.
+    #[must_use]
+    pub fn is_within(&self, size: SlideSize) -> bool {
+        let half_width = i64::from(size.width) / 2;
+        let half_height = i64::from(size.height) / 2;
+        -half_width <= i64::from(self.left)
+            && i64::from(self.right) <= half_width
+            && -half_height <= i64::from(self.top)
+            && i64::from(self.bottom) <= half_height
+    }
+}
+
+/// The slide size, in master units (576 per inch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SlideSize {
+    /// The slide width.
+    pub width: i32,
+    /// The slide height.
+    pub height: i32,
+}
+
+/// The text of one shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShapeText {
+    role: TextRole,
+    placement: Option<u8>,
+    bounds: Option<Bounds>,
+    text: String,
+}
+
+impl ShapeText {
+    /// What the text is on its page.
+    #[must_use]
+    pub const fn role(&self) -> TextRole {
+        self.role
+    }
+
+    /// The placeholder's placement identifier, for a placeholder.
+    #[must_use]
+    pub const fn placement(&self) -> Option<u8> {
+        self.placement
+    }
+
+    /// The shape's rectangle, when the shape records one.
+    #[must_use]
+    pub const fn bounds(&self) -> Option<Bounds> {
+        self.bounds
+    }
+
+    /// The text: paragraphs separated by `\n`, a line break inside a
+    /// paragraph as `\u{b}` (vertical tab).
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The paragraphs of the text.
+    pub fn paragraphs(&self) -> impl Iterator<Item = &str> {
+        self.text.split('\n')
+    }
+}
+
+/// One slide, with the text of its shapes and of its notes page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slide {
+    number: usize,
+    texts: Vec<ShapeText>,
+    notes: Vec<ShapeText>,
+    shape_count: usize,
+}
+
+impl Slide {
+    /// The slide's one-based number in the presentation.
+    #[must_use]
+    pub const fn number(&self) -> usize {
+        self.number
+    }
+
+    /// The text of the slide's shapes, in drawing order, groups flattened.
+    /// Shapes without text are not listed.
+    #[must_use]
+    pub fn texts(&self) -> &[ShapeText] {
+        &self.texts
+    }
+
+    /// The text of the first title placeholder, if any.
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.texts
+            .iter()
+            .find(|text| text.role == TextRole::Title)
+            .map(ShapeText::text)
+    }
+
+    /// The text of the notes page's shapes, in drawing order; empty for a
+    /// slide without notes.
+    #[must_use]
+    pub fn notes(&self) -> &[ShapeText] {
+        &self.notes
+    }
+
+    /// The notes page's text as plain text, `None` when it has none.
+    #[must_use]
+    pub fn notes_text(&self) -> Option<String> {
+        let text = plain_text(&self.notes);
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The number of shapes on the slide, with or without text; a group
+    /// counts once, with each of its shapes.
+    #[must_use]
+    pub const fn shape_count(&self) -> usize {
+        self.shape_count
+    }
+
+    /// The slide's text as plain text: one line per paragraph or line,
+    /// shapes in drawing order.
+    #[must_use]
+    pub fn text(&self) -> String {
+        plain_text(&self.texts)
+    }
+}
+
+/// Join non-empty shape texts with line feeds, line breaks as line feeds.
+fn plain_text(texts: &[ShapeText]) -> String {
+    let mut out = String::new();
+    for text in texts.iter().filter(|text| !text.text.trim().is_empty()) {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.extend(text.text.chars().map(|character| {
+            if character == '\u{b}' {
+                '\n'
+            } else {
+                character
+            }
+        }));
+    }
+    out
+}
+
+struct Inner {
+    shared: Arc<SharedOleFile>,
+    expected_source: SourceVersion,
+    version: Version,
+    slide_size: SlideSize,
+    slides: Vec<Slide>,
+    pictures: usize,
+    embedded_objects: usize,
+    metadata: Metadata,
+    tolerance: ToleranceReport,
+}
+
+/// An opened `PowerPoint` 95 presentation; cloning shares it.
+#[derive(Clone)]
+pub struct Presentation {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Presentation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Presentation")
+            .field("version", &self.inner.version)
+            .field("slides", &self.inner.slides.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Presentation {
+    /// Open a presentation file under the default policies.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`]; also an I/O error for an unreadable file.
+    #[cfg(any(unix, windows))]
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_options(path, OpenOptions::default())
+    }
+
+    /// Open a presentation file under explicit policies.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    #[cfg(any(unix, windows))]
+    pub fn open_with_options(path: impl AsRef<Path>, options: OpenOptions<'_>) -> Result<Self> {
+        let source = FileSource::open(path).map_err(Error::Io)?;
+        Self::from_read_at_with_options(Arc::new(source), options)
+    }
+
+    /// Adopt a positional source under explicit policies.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`].
+    pub fn from_read_at_with_options(
+        source: Arc<dyn ReadAt>,
+        options: OpenOptions<'_>,
+    ) -> Result<Self> {
+        let package = SourceBackedPackage::from_read_at_with_options(source, options)?;
+        Self::from_shared(package.shared_ole_file_arc(), options)
+    }
+
+    /// Open a presentation from a copied byte slice under the default
+    /// policies.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        Self::from_bytes_with_options(bytes, OpenOptions::default())
+    }
+
+    /// Open a presentation from a copied byte slice under explicit policies.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`]; also [`Error::Limit`] for an input above the
+    /// selected input limit.
+    pub fn from_bytes_with_options(bytes: &[u8], options: OpenOptions<'_>) -> Result<Self> {
+        Self::from_bytes_if_powerpoint95(bytes, options)?.ok_or_else(|| {
+            Error::InvalidFormat("the file is not a PowerPoint 95 presentation".to_owned())
+        })
+    }
+
+    /// Read the presentation in `bytes` when it is a `PowerPoint` 95
+    /// presentation ([`Self::is_powerpoint95`]), and `None` when it is a
+    /// compound file holding something else.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_bytes_with_options`], except that a compound file
+    /// that is not a `PowerPoint` 95 presentation is `Ok(None)`.
+    pub fn from_bytes_if_powerpoint95(
+        bytes: &[u8],
+        options: OpenOptions<'_>,
+    ) -> Result<Option<Self>> {
+        let limits = options.source_limits_value();
+        if bytes.len() > limits.max_input_bytes() {
+            return Err(Error::Limit {
+                kind: crate::SourceLimitKind::InputBytes,
+                observed: bytes.len(),
+                maximum: limits.max_input_bytes(),
+            });
+        }
+        let mut owned = Vec::new();
+        owned
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| Error::AllocationFailed("PowerPoint 95 input"))?;
+        owned.extend_from_slice(bytes);
+        let ole = OleFile::open(Cursor::new(owned), litchi_cfb::OleFileLimits::default())?;
+        Ok(Self::from_ole_file_if_powerpoint95(ole, options)?.ok())
+    }
+
+    /// Adopt an already-parsed in-memory compound file under explicit
+    /// policies, without copying it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`].
+    pub fn from_ole_file(ole: OleFile<Cursor<Vec<u8>>>, options: OpenOptions<'_>) -> Result<Self> {
+        crate::package::preflight_ole_file(&ole, options.source_limits_value())?;
+        Self::from_shared(crate::package::seal_ole_file(ole)?, options)
+    }
+
+    /// Read the presentation `ole` holds when it is a `PowerPoint` 95
+    /// presentation, and hand `ole` back unchanged when it is not.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`], for a `PowerPoint` 95 presentation.
+    pub fn from_ole_file_if_powerpoint95(
+        mut ole: OleFile<Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
+        if !ole_is_powerpoint95(&mut ole) {
+            return Ok(Err(ole));
+        }
+        Self::from_ole_file(ole, options).map(Ok)
+    }
+
+    /// Whether `shared` holds a `PowerPoint` 95 presentation: a root
+    /// `PowerPoint Document` stream beside `Header` and `PersistentStorage
+    /// Directory` streams, no `PP97_DUALSTORAGE` storage, and a document
+    /// stream that opens with a root record spanning it.
+    #[must_use]
+    pub fn is_powerpoint95(shared: &SharedOleFile) -> bool {
+        let layout = [DOCUMENT_STREAM, HEADER_STREAM, PERSISTENT_STORAGE_DIRECTORY]
+            .iter()
+            .all(|path| shared.stream_len(path).is_ok())
+            && !(shared.exists(DUAL_STORAGE) && shared.stream_len(DUAL_STORAGE).is_err());
+        if !layout {
+            return false;
+        }
+        let Ok(length) = shared.stream_len(DOCUMENT_STREAM) else {
+            return false;
+        };
+        let mut header = [0_u8; records::HEADER_BYTES];
+        if length < header.len() as u64 {
+            return false;
+        }
+        shared
+            .read_stream_range(DOCUMENT_STREAM, 0, &mut header)
+            .is_ok()
+            && opens_with_root(&header, length)
+    }
+
+    /// Read the presentation of an already-indexed compound file under
+    /// explicit policies.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidFormat`] when `shared` does not hold a `PowerPoint` 95
+    /// presentation, [`Error::Corrupted`] for a document stream whose
+    /// records do not frame or whose slide list is missing or inconsistent,
+    /// [`Error::Limit`] when a stream, the record count or the nesting depth
+    /// exceeds the selected source limits, and the compound-file or
+    /// property-set error of a stream that cannot be read.
+    pub fn from_shared(shared: Arc<SharedOleFile>, options: OpenOptions<'_>) -> Result<Self> {
+        let limits = options.source_limits_value();
+        let expected_source = shared.source_version()?;
+        crate::package::preflight_shared_ole_file(&shared, limits)?;
+        if !Self::is_powerpoint95(&shared) {
+            return Err(Error::InvalidFormat(
+                "the file is not a PowerPoint 95 presentation".to_owned(),
+            ));
+        }
+        let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
+        let mut decoder = Decoder {
+            ansi: text_code_page(&shared),
+            report: ToleranceReport::default(),
+        };
+        let document = shared.open_stream(DOCUMENT_STREAM)?;
+        let mut walk = Walk::new(&document, limits);
+        let deck = read_deck(&mut walk, &mut decoder)?;
+        let mut tolerance = ToleranceReport::default();
+        tolerance.append_container(shared.tolerance_report());
+        tolerance.append(&decoder.report);
+        tolerance.append_property_sets(|path| shared.property_set_stream(path));
+        let metadata = shared.get_metadata().map(Metadata::from)?;
+        let embedded_objects = count_root_storages(&shared);
+        let observed = shared.source_version()?;
+        if observed != expected_source {
+            return Err(Error::Ole(litchi_cfb::OleError::SourceChanged {
+                expected: expected_source,
+                observed,
+            }));
+        }
+        Ok(Self {
+            inner: Arc::new(Inner {
+                shared,
+                expected_source,
+                version,
+                slide_size: deck.slide_size,
+                slides: deck.slides,
+                pictures: deck.pictures,
+                embedded_objects,
+                metadata,
+                tolerance,
+            }),
+        })
+    }
+
+    /// The release that saved the presentation.
+    #[must_use]
+    pub fn version(&self) -> Version {
+        self.inner.version
+    }
+
+    /// The slide size.
+    #[must_use]
+    pub fn slide_size(&self) -> SlideSize {
+        self.inner.slide_size
+    }
+
+    /// The slides, in presentation order.
+    #[must_use]
+    pub fn slides(&self) -> &[Slide] {
+        &self.inner.slides
+    }
+
+    /// The number of slides.
+    #[must_use]
+    pub fn slide_count(&self) -> usize {
+        self.inner.slides.len()
+    }
+
+    /// The number of pictures in the presentation's picture collection;
+    /// this reader does not read them.
+    #[must_use]
+    pub fn picture_count(&self) -> usize {
+        self.inner.pictures
+    }
+
+    /// The number of embedded or linked objects the file stores in their own
+    /// storages; this reader does not read them.
+    #[must_use]
+    pub fn embedded_object_count(&self) -> usize {
+        self.inner.embedded_objects
+    }
+
+    /// The OLE document properties, read at open.
+    #[must_use]
+    pub fn metadata(&self) -> &Metadata {
+        &self.inner.metadata
+    }
+
+    /// What the read repaired: the compound-file and property-set repairs.
+    #[must_use]
+    pub fn tolerance_report(&self) -> &ToleranceReport {
+        &self.inner.tolerance
+    }
+
+    /// The text of every slide, slides separated by a blank line, then the
+    /// text of every notes page in the same way.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        let pages = self
+            .inner
+            .slides
+            .iter()
+            .map(Slide::text)
+            .chain(self.inner.slides.iter().filter_map(Slide::notes_text));
+        for page in pages.filter(|page| !page.is_empty()) {
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(&page);
+        }
+        out
+    }
+
+    /// Check that the retained source has not changed since the open.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Ole`] when the positional source changed or cannot be read.
+    pub fn check_source(&self) -> Result<()> {
+        let observed = self.inner.shared.source_version()?;
+        if observed != self.inner.expected_source {
+            return Err(Error::Ole(litchi_cfb::OleError::SourceChanged {
+                expected: self.inner.expected_source,
+                observed,
+            }));
+        }
+        Ok(())
+    }
+
+    /// The retained compound file.
+    #[must_use]
+    pub fn shared_ole_file(&self) -> &SharedOleFile {
+        &self.inner.shared
+    }
+
+    /// The exact bytes the presentation was read from.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check_source`], and [`Error::AllocationFailed`] when the
+    /// copy cannot be allocated.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.check_source()?;
+        crate::package::exact_bytes(&self.inner.shared)
+    }
+
+    /// Write the exact bytes the presentation was read from to `sink`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::to_bytes`], and the sink's I/O error.
+    pub fn write_to<W: Write>(&self, sink: &mut W) -> Result<()> {
+        sink.write_all(&self.to_bytes()?).map_err(Error::Io)
+    }
+}
+
+/// Whether a parsed compound file holds a `PowerPoint` 95 presentation, as
+/// [`Presentation::is_powerpoint95`] decides it.
+fn ole_is_powerpoint95(ole: &mut OleFile<Cursor<Vec<u8>>>) -> bool {
+    let layout = [DOCUMENT_STREAM, HEADER_STREAM, PERSISTENT_STORAGE_DIRECTORY]
+        .iter()
+        .all(|path| ole.stream_len(path).is_ok())
+        && !ole.directory_exists(DUAL_STORAGE);
+    if !layout {
+        return false;
+    }
+    let Ok(length) = ole.stream_len(DOCUMENT_STREAM) else {
+        return false;
+    };
+    let mut header = [0_u8; records::HEADER_BYTES];
+    if length < header.len() as u64 {
+        return false;
+    }
+    ole.read_stream_range(DOCUMENT_STREAM, 0, &mut header)
+        .is_ok()
+        && opens_with_root(&header, length)
+}
+
+/// Whether `header` is the header of a root record spanning a stream of
+/// `length` bytes. A `PowerPoint` 97 document stream cannot pass: its first
+/// record is a `DocumentContainer` with an 8-byte header.
+fn opens_with_root(header: &[u8; records::HEADER_BYTES], length: u64) -> bool {
+    let field = |index: usize| {
+        let start = index * 4;
+        u32::from_le_bytes([
+            header[start],
+            header[start + 1],
+            header[start + 2],
+            header[start + 3],
+        ])
+    };
+    field(0) == records::ROOT
+        && field(1) == 0xFFFF
+        && u64::from(field(2)) + records::HEADER_BYTES as u64 == length
+}
+
+/// The version bytes of the `Header` stream.
+fn read_version(header: &[u8]) -> Result<Version> {
+    if !header.starts_with(HEADER_PRODUCT) {
+        return Err(Error::Corrupted(
+            "the PowerPoint 95 Header stream does not name the product".to_owned(),
+        ));
+    }
+    match header.get(HEADER_VERSION_OFFSET..HEADER_VERSION_OFFSET + 2) {
+        Some([major, minor]) => Ok(Version {
+            major: *major,
+            minor: *minor,
+        }),
+        _ => Err(Error::Corrupted(
+            "the PowerPoint 95 Header stream ends before its version".to_owned(),
+        )),
+    }
+}
+
+/// The code page of the `SummaryInformation` property set, Windows-1252
+/// when there is none or it is not an ANSI code page.
+fn text_code_page(shared: &SharedOleFile) -> litchi_codepage::Ansi {
+    shared
+        .property_set_stream(SUMMARY_INFORMATION)
+        .ok()
+        .and_then(|stream| {
+            litchi_ole_common::property_set::summary_information::Snapshot::from_stream(&stream)
+                .ok()
+        })
+        .and_then(|summary| summary.codepage())
+        .and_then(|page| litchi_codepage::Ansi::new(u32::from(page.id())))
+        .unwrap_or(litchi_codepage::Ansi::WINDOWS_1252)
+}
+
+/// The storages directly under the root: the embedded and linked objects.
+fn count_root_storages(shared: &SharedOleFile) -> usize {
+    let mut count = 0_usize;
+    let _ = shared.visit_directory_entry_refs::<_, litchi_cfb::OleError>(
+        &[],
+        shared.directory_entry_count(),
+        |entry| {
+            if entry.entry_type == litchi_cfb::consts::STGTY_STORAGE {
+                count += 1;
+            }
+            Ok(())
+        },
+    );
+    count
+}
+
+/// The text decoder of one read: the code page, and the repairs its
+/// decoding records.
+struct Decoder {
+    ansi: litchi_codepage::Ansi,
+    report: ToleranceReport,
+}
+
+impl Decoder {
+    /// Decode `bytes`, a malformed sequence as U+FFFD, recorded.
+    fn decode<'b>(&mut self, bytes: &'b [u8]) -> std::borrow::Cow<'b, str> {
+        let (text, malformed) = self.ansi.mbcs().recover(bytes);
+        if malformed {
+            self.report
+                .record(PowerPoint95Defect::MalformedText, self.ansi.id());
+        }
+        text
+    }
+}
+
+/// The decoded slides and the slide size.
+struct Deck {
+    slide_size: SlideSize,
+    slides: Vec<Slide>,
+    pictures: usize,
+}
+
+fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
+    let root = walk.root()?;
+    let top = walk.children(&root, 1)?;
+    let document = top
+        .iter()
+        .find(|record| record.record_type == records::DOCUMENT && record.is_container())
+        .ok_or_else(|| records::corrupt(0, "the root record holds no Document record"))?;
+    let children = walk.children(document, 2)?;
+    let slide_size = children
+        .iter()
+        .find(|record| record.record_type == records::DOCUMENT_ATOM)
+        .and_then(|atom| read_i32_pair(atom.payload))
+        .map(|(width, height)| SlideSize { width, height })
+        .ok_or_else(|| records::corrupt(document.offset, "the Document holds no DocumentAtom"))?;
+    let list = children
+        .iter()
+        .find(|record| {
+            record.record_type == records::LIST
+                && record.is_container()
+                && record.reference == records::SLIDE_LIST_REFERENCE
+        })
+        .ok_or_else(|| records::corrupt(document.offset, "the Document holds no slide list"))?;
+    let entries = walk.children(list, 3)?;
+    let declared = entries
+        .iter()
+        .find(|record| record.record_type == records::LIST_COUNT)
+        .and_then(|atom| atom.payload.get(..4))
+        .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        .ok_or_else(|| records::corrupt(list.offset, "the slide list holds no count"))?;
+    let mut slides = Vec::new();
+    for record in entries
+        .iter()
+        .filter(|record| record.record_type == records::SLIDE && record.is_container())
+    {
+        slides
+            .try_reserve(1)
+            .map_err(|_| Error::AllocationFailed("PowerPoint 95 slides"))?;
+        let number = slides.len() + 1;
+        slides.push(read_slide(walk, record, number, text)?);
+    }
+    if usize::try_from(declared).ok() != Some(slides.len()) {
+        return Err(records::corrupt(
+            list.offset,
+            "the slide list count does not match its slides",
+        ));
+    }
+    let mut pictures = 0_usize;
+    for environment in children
+        .iter()
+        .filter(|record| record.record_type == records::ENVIRONMENT)
+    {
+        for collection in walk.children(environment, 3)? {
+            if collection.record_type == records::PICTURE_COLLECTION {
+                pictures += walk
+                    .children(&collection, 4)?
+                    .iter()
+                    .filter(|record| record.record_type == records::PICTURE)
+                    .count();
+            }
+        }
+    }
+    Ok(Deck {
+        slide_size,
+        slides,
+        pictures,
+    })
+}
+
+fn read_slide<'a>(
+    walk: &mut Walk<'a>,
+    slide: &Record<'a>,
+    number: usize,
+    text: &mut Decoder,
+) -> Result<Slide> {
+    let children = walk.children(slide, 4)?;
+    let mut page = Page::default();
+    let mut notes = Page::default();
+    for child in &children {
+        match child.record_type {
+            records::DRAWING => page.read_drawing(walk, child, 5, text)?,
+            records::NOTES if child.is_container() => {
+                for notes_child in walk.children(child, 5)? {
+                    if notes_child.record_type == records::DRAWING {
+                        notes.read_drawing(walk, &notes_child, 6, text)?;
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(Slide {
+        number,
+        texts: page.texts,
+        notes: notes.texts,
+        shape_count: page.shapes,
+    })
+}
+
+/// The shapes of one slide or notes page.
+#[derive(Default)]
+struct Page {
+    texts: Vec<ShapeText>,
+    shapes: usize,
+}
+
+impl Page {
+    /// Read the shapes of a drawing, or of a group's shape list, at `depth`.
+    fn read_drawing<'a>(
+        &mut self,
+        walk: &mut Walk<'a>,
+        drawing: &Record<'a>,
+        depth: usize,
+        text: &mut Decoder,
+    ) -> Result<()> {
+        for shape in walk.children(drawing, depth)? {
+            match shape.record_type {
+                records::LIST_COUNT => {},
+                records::GROUP if shape.is_container() => {
+                    self.shapes += 1;
+                    for part in walk.children(&shape, depth + 1)? {
+                        if matches!(part.record_type, records::DRAWING | records::LIST) {
+                            self.read_drawing(walk, &part, depth + 2, text)?;
+                        }
+                    }
+                },
+                records::SHAPE | records::PLACEHOLDER if shape.is_container() => {
+                    self.shapes += 1;
+                    if let Some(shape_text) = read_shape_text(walk, &shape, depth + 1, text)? {
+                        self.texts
+                            .try_reserve(1)
+                            .map_err(|_| Error::AllocationFailed("PowerPoint 95 text"))?;
+                        self.texts.push(shape_text);
+                    }
+                },
+                _ => self.shapes += 1,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The text of a shape or placeholder, `None` when it holds none.
+fn read_shape_text<'a>(
+    walk: &mut Walk<'a>,
+    shape: &Record<'a>,
+    depth: usize,
+    text: &mut Decoder,
+) -> Result<Option<ShapeText>> {
+    let children = walk.children(shape, depth)?;
+    let Some(characters) = find_characters(walk, &children, depth + 1)? else {
+        return Ok(None);
+    };
+    let placement = (shape.record_type == records::PLACEHOLDER)
+        .then(|| {
+            children
+                .iter()
+                .find(|record| record.record_type == records::PLACEHOLDER_ATOM)
+                .and_then(|atom| atom.payload.first().copied())
+        })
+        .flatten();
+    let role = match (shape.record_type, placement) {
+        (records::PLACEHOLDER, Some(TITLE | CENTRE_TITLE)) => TextRole::Title,
+        (records::PLACEHOLDER, _) => TextRole::Body,
+        _ => TextRole::TextBox,
+    };
+    let bounds = children
+        .iter()
+        .find(|record| record.record_type == records::SHAPE_BOUNDS)
+        .and_then(|atom| read_bounds(atom.payload));
+    let decoded = text.decode(characters);
+    let text = decoded
+        .trim_end_matches(['\r', '\0'])
+        .chars()
+        .map(|character| if character == '\r' { '\n' } else { character })
+        .collect();
+    Ok(Some(ShapeText {
+        role,
+        placement,
+        bounds,
+        text,
+    }))
+}
+
+/// The title placement identifier on a slide.
+const TITLE: u8 = 12;
+/// The centred-title placement identifier on a title slide.
+const CENTRE_TITLE: u8 = 15;
+
+/// The characters of the text body among a shape's `children`.
+fn find_characters<'a>(
+    walk: &mut Walk<'a>,
+    children: &[Record<'a>],
+    depth: usize,
+) -> Result<Option<&'a [u8]>> {
+    let Some(text) = children
+        .iter()
+        .find(|record| record.record_type == records::TEXT && record.is_container())
+    else {
+        return Ok(None);
+    };
+    for body in walk.children(text, depth)? {
+        if !records::TEXT_BODIES.contains(&body.record_type) {
+            continue;
+        }
+        for runs in walk.children(&body, depth + 1)? {
+            if runs.record_type != records::TEXT_RUNS {
+                continue;
+            }
+            let characters = walk
+                .children(&runs, depth + 2)?
+                .into_iter()
+                .find(|record| record.record_type == records::TEXT_CHARS)
+                .map(|record| record.payload);
+            return Ok(characters);
+        }
+    }
+    Ok(None)
+}
+
+/// The rectangle of a shape-bounds atom, when its edges are ordered.
+fn read_bounds(payload: &[u8]) -> Option<Bounds> {
+    let field = |index: usize| {
+        let bytes = payload.get(index * 4..index * 4 + 4)?;
+        Some(i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    };
+    let bounds = Bounds {
+        left: field(3)?,
+        top: field(4)?,
+        right: field(5)?,
+        bottom: field(6)?,
+    };
+    (bounds.left <= bounds.right && bounds.top <= bounds.bottom).then_some(bounds)
+}
+
+fn read_i32_pair(payload: &[u8]) -> Option<(i32, i32)> {
+    let bytes = payload.get(..8)?;
+    Some((
+        i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+    ))
+}

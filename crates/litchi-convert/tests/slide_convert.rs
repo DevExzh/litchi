@@ -1005,3 +1005,79 @@ fn text_hyperlinks_survive_pptx_to_ppt_and_back() {
     let back = convert_ok(&ppt, FileFormat::Pptx, "navigation-review back").output;
     assert_eq!(links(&back), original);
 }
+
+fn powerpoint95_fixture(name: &str) -> Vec<u8> {
+    common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/ppt")
+            .join(name),
+    )
+}
+
+#[test]
+fn powerpoint95_text_reaches_pptx_slide_by_slide() {
+    for name in ["312138.ppt", "549571.ppt", "666436.ppt"] {
+        let bytes = powerpoint95_fixture(name);
+        let source = litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes).unwrap();
+        let converted = convert_ok(&bytes, FileFormat::Pptx, name);
+        let summary = summarize(&converted.output, FileFormat::Pptx);
+        assert_eq!(summary.slides.len(), source.slide_count(), "{name}");
+        for (slide, converted_slide) in source.slides().iter().zip(&summary.slides) {
+            assert_eq!(
+                common::normalize(&slide.text()),
+                converted_slide.text,
+                "{name} slide {}",
+                slide.number()
+            );
+            assert_eq!(
+                common::normalize(&slide.notes_text().unwrap_or_default()),
+                converted_slide.notes,
+                "{name} slide {}",
+                slide.number()
+            );
+            for (_, x, y, width, height) in &converted_slide.text_frames {
+                assert!(
+                    *x >= 0
+                        && *y >= 0
+                        && x + width <= summary.size.0
+                        && y + height <= summary.size.1,
+                    "{name} slide {}: frame {x} {y} {width} {height} off the page {:?}",
+                    slide.number(),
+                    summary.size
+                );
+            }
+        }
+        let report = &converted.report;
+        for category in [Category::CharacterFormatting, Category::MastersLayouts] {
+            assert!(
+                report.findings_in(category).next().is_some(),
+                "{name}: {report:?}"
+            );
+        }
+        assert!(report.converted(Category::Text) > 0, "{name}");
+        let refused = convert(
+            &bytes,
+            FileFormat::Pptx,
+            &Options::new().on_loss(OnLoss::Fail),
+        );
+        assert!(matches!(refused, Err(Error::LossRefused { .. })), "{name}");
+    }
+    let notes = convert_ok(
+        &powerpoint95_fixture("666436.ppt"),
+        FileFormat::Pptx,
+        "notes",
+    );
+    assert!(notes.report.converted(Category::SpeakerNotes) > 0);
+    let objects = convert_ok(
+        &powerpoint95_fixture("549571.ppt"),
+        FileFormat::Pptx,
+        "objects",
+    );
+    assert!(
+        objects
+            .report
+            .findings_in(Category::EmbeddedObjects)
+            .next()
+            .is_some()
+    );
+}

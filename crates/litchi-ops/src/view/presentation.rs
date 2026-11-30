@@ -121,6 +121,16 @@ fn ppt_slide(slide: &litchi_ppt::Slide<'_>) -> Result<Slide> {
     }))
 }
 
+/// A `PowerPoint` 95 slide: its text, number and shape count.
+#[cfg(feature = "ppt")]
+fn powerpoint95_slide(slide: &litchi_ppt::powerpoint95::Slide) -> Slide {
+    Slide::Ppt(PptSlide {
+        text: slide.text(),
+        slide_number: slide.number(),
+        shape_count: slide.shape_count(),
+    })
+}
+
 impl<'a> PresentationView<'a> {
     #[cfg(feature = "pptx")]
     pub(crate) fn pptx(handle: &'a Pptx) -> Self {
@@ -200,7 +210,17 @@ impl<'a> PresentationView<'a> {
             #[cfg(feature = "pptx")]
             Inner::Pptx(pptx) => Ok(pptx.slides()?.into_iter().map(pptx_slide).collect()),
             #[cfg(feature = "ppt")]
-            Inner::Ppt(ppt) => ppt.reader().slides()?.iter().map(ppt_slide).collect(),
+            Inner::Ppt(ppt) => match ppt.powerpoint95() {
+                Some(presentation) => {
+                    ppt.check_source()?;
+                    Ok(presentation
+                        .slides()
+                        .iter()
+                        .map(powerpoint95_slide)
+                        .collect())
+                },
+                None => ppt.reader()?.slides()?.iter().map(ppt_slide).collect(),
+            },
             #[cfg(feature = "odp")]
             Inner::Odp(odp) => Ok(odp.slides()?.into_iter().map(Slide::Odp).collect()),
             #[cfg(feature = "keynote")]
@@ -224,11 +244,17 @@ impl<'a> PresentationView<'a> {
             #[cfg(feature = "pptx")]
             Inner::Pptx(pptx) => Ok(pptx.slide(position)?.map(pptx_slide)),
             #[cfg(feature = "ppt")]
-            Inner::Ppt(ppt) => ppt
-                .reader()
-                .slide_at(position)?
-                .map(|slide| ppt_slide(&slide))
-                .transpose(),
+            Inner::Ppt(ppt) => match ppt.powerpoint95() {
+                Some(presentation) => {
+                    ppt.check_source()?;
+                    Ok(presentation.slides().get(position).map(powerpoint95_slide))
+                },
+                None => ppt
+                    .reader()?
+                    .slide_at(position)?
+                    .map(|slide| ppt_slide(&slide))
+                    .transpose(),
+            },
             #[cfg(feature = "odp")]
             Inner::Odp(odp) => Ok(odp.slide(position)?.map(Slide::Odp)),
             #[cfg(feature = "keynote")]
@@ -305,11 +331,11 @@ impl<'a> PresentationView<'a> {
     pub(crate) fn extract_text_for_markdown(&self) -> Result<Vec<(usize, String)>> {
         match self.0 {
             #[cfg(feature = "ppt")]
-            Inner::Ppt(ppt) => Ok(ppt.reader().extract_text_fast()?),
-            #[allow(
-                unreachable_patterns,
-                reason = "a build whose only presentation format is PPT always takes the fast path"
-            )]
+            Inner::Ppt(ppt) if ppt.powerpoint95().is_none() => {
+                Ok(ppt.reader()?.extract_text_fast()?)
+            },
+            // A PowerPoint 95 presentation and the other formats project
+            // their slides.
             _ => self
                 .slides()?
                 .iter()

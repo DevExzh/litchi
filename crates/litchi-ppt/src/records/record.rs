@@ -233,6 +233,19 @@ impl Record {
                 "PPT record at offset {offset} extends beyond its containing data"
             )));
         }
+        // A top-level length above the payload limit that also overruns the
+        // stream is a framing defect, not a resource request: no source limit
+        // the caller could raise would make the record readable. The
+        // top-level loop records what it skips; a child record keeps the
+        // limit error, since the child loop records nothing.
+        if depth == 0
+            && declared_data_size > available_data_size
+            && declared_data_size > budget.limits.max_record_payload_bytes
+        {
+            return Err(Error::Corrupted(format!(
+                "PPT record at offset {offset} declares {declared_data_size} payload bytes, beyond its containing data"
+            )));
+        }
         budget.charge_record(depth, declared_data_size)?;
 
         // Extract version and instance from the packed field
@@ -1487,8 +1500,11 @@ mod tests {
             let limits = SourceLimits::default();
             let owned_result = owned.parse_document(&bytes, &limits);
             let mut shared = RecordParser::new();
-            let shared_result =
-                shared.parse_shared_document_with_limits(&Arc::new(bytes.clone()), limits);
+            let shared_result = shared.parse_shared_document_with_limits(
+                &Arc::new(bytes.clone()),
+                limits,
+                &mut crate::leniency::ToleranceReport::default(),
+            );
             assert_eq!(
                 format!("{owned_result:?}"),
                 format!("{shared_result:?}"),
@@ -1529,7 +1545,11 @@ mod tests {
             };
             let owned = RecordParser::new().parse_document(&bytes, &limits).is_ok();
             let shared = RecordParser::new()
-                .parse_shared_document_with_limits(&Arc::new(bytes.clone()), limits)
+                .parse_shared_document_with_limits(
+                    &Arc::new(bytes.clone()),
+                    limits,
+                    &mut crate::leniency::ToleranceReport::default(),
+                )
                 .is_ok();
             assert_eq!(
                 owned, shared,
