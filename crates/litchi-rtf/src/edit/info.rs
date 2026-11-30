@@ -617,17 +617,19 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         }
     }
     // RTF 1.9.1 `<File>` is `<header> <document>`, and `<document>` opens
-    // with `<info>`: a new group goes after the last header table, before
-    // the document-formatting controls that follow it, or, without header
-    // tables, after the header's own root controls. Root control words never
-    // end the header (producers interleave `\paperw` or `\cocoartf` with
-    // the tables); body text or a destination that is not a header table
-    // does.
-    let mut header_control_end = match scanner.next() {
+    // with `<info>`: a new group goes after the last header table and the
+    // header controls (`\deflang1033`) directly after it, before the first
+    // document-formatting control; without header tables, after the
+    // header's own root controls. Root control words never end the header
+    // (producers interleave `\paperw` or `\cocoartf` with the tables); body
+    // text or a destination that is not a header table does.
+    let mut insertion = match scanner.next() {
         Some((Item::Word { .. }, range)) => range.end,
         _ => return Err(malformed()),
     };
-    let mut last_table_end: Option<usize> = None;
+    // Whether the header controls read since the last header table (or
+    // since `\rtfN`) still directly follow it.
+    let mut extending = true;
     let mut depth = 1usize;
     let mut header_open = true;
     let mut group_start = None;
@@ -664,7 +666,8 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                         header_open = false;
                     } else if header_open && name.is_some_and(|name| HEADER_TABLES.contains(&name))
                     {
-                        last_table_end = Some(range.end);
+                        insertion = range.end;
+                        extending = true;
                     } else if !starred {
                         // A starred destination the header does not list
                         // is skipped by readers that do not know it; any
@@ -690,14 +693,15 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     // A bare numeric member (`\version2`).
                     members.push((word.0..word.1, range));
                 }
-                // Before any header table, the header's own root controls
-                // (`\ansi\ansicpg1252\deff0`) precede the new group.
-                else if depth == 1
-                    && header_open
-                    && last_table_end.is_none()
-                    && HEADER_CONTROLS.contains(&name)
-                {
-                    header_control_end = range.end;
+                // Header controls (`\ansi\ansicpg1252\deff0`, `\deflang1033`)
+                // that directly follow `\rtfN` or a header table precede the
+                // new group; any other root control ends that run.
+                else if depth == 1 && header_open && extending {
+                    if HEADER_CONTROLS.contains(&name) {
+                        insertion = range.end;
+                    } else {
+                        extending = false;
+                    }
                 }
             },
             Item::Other => {
@@ -718,7 +722,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     Ok(InfoLayout {
         group,
         members,
-        insertion: last_table_end.unwrap_or(header_control_end),
+        insertion,
     })
 }
 
@@ -886,6 +890,26 @@ mod tests {
             staged.set_text(InfoText::Title, Some("T")).unwrap();
             assert_eq!(published(staged), with_title_at(source, marker), "{source}");
         }
+    }
+
+    #[test]
+    fn places_a_new_group_after_header_controls_that_follow_the_last_table() {
+        let source = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}\deflang1033\pard\plain Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}\deflang1033{\info{\title T}}\pard\plain Body\par}"
+        );
+        // A header control after a document-formatting control stays with
+        // the document.
+        let source = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\paperw12240\deflang1033\pard Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\info{\title T}}\paperw12240\deflang1033\pard Body\par}"
+        );
     }
 
     #[test]
