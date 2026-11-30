@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+mod info;
 mod layout_source;
 mod marks;
 mod picture_payload;
@@ -42,6 +43,7 @@ pub use composition::{
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
+pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].
@@ -14960,6 +14962,13 @@ impl Patch {
     > {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
+        if self.changes.len() == 0 && !self.is_noop() {
+            // An information-group edit changes the source without a body
+            // change the durable vocabulary describes.
+            return Err(litchi_core::patch::PatchError::InvalidText {
+                field: "RTF information-group patches are source-bound",
+            });
+        }
         if self
             .changes
             .iter()
