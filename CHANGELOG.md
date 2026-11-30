@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
+  the version, the slides in order with their title, body and text-box text
+  and their notes, and the document properties. `File` opens them read-only
+  (text, Markdown, metadata, the presentation view and the text view; node
+  reads and edits are refused with `unsupported_capability`, and an unedited
+  save writes the exact source), and conversion to PPTX carries each
+  slide's text, positions and notes with typed findings for the rest.
 - `litchi_doc::Error::UnsupportedStructure` with `litchi_doc::UnsupportedStructure`
   reports a well-formed DOC structure the source-backed editor does not carry
   through an edit.
@@ -210,6 +217,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   bodies that write `\pard\plain` before every paragraph accept it and
   untouched paragraphs keep their bytes and paragraph properties; a new `\info` group in a header without tables goes before the
   first `\pard`, `\plain` or `\sectd`.
+- PPT edits of dual-format presentations are refused with `Error::DualFormat`
+  on every write path, document-property sets included; a file holding only
+  a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
+  top-level record length that overruns the document stream is read as a
+  framing overrun instead of failing the open with a source limit. The skip
+  ends only at a record that fits the stream, and every skip and every
+  top-level record read cut short is reported (`RecordFramingDefect`).
+  PowerPoint 95 text its code page cannot decode reads as U+FFFD and is
+  reported (`PowerPoint95Defect::MalformedText`).
 - Legacy `.xls` files with common real-world metadata deviations (web
   publishing, page breaks, views, selections, panes, scenarios, protection,
   sheet identifiers, hyperlinks, cached formula strings) now open. Each value

@@ -113,6 +113,17 @@
 //!   `UserEditAtom` may carry any payload of at least 28 bytes, as the
 //!   mid-chain walk already allowed; `encryptSessionPersistIdRef` is
 //!   consulted only when 32 bytes are present.
+//! - [`RecordFramingDefect::UnframedBytes`] — bytes of the document
+//!   stream's top-level record sequence that do not frame as a record are
+//!   skipped, up to the next offset whose record header declares a length
+//!   that fits the rest of the stream and frames. Records that start inside
+//!   the skipped bytes are absent from the record tree; see the variant for
+//!   what that does and does not cost.
+//! - [`RecordFramingDefect::TruncatedRecord`] — a top-level record whose
+//!   declared length overruns the stream, within the record payload limit,
+//!   is read cut short at the end of the stream.
+//! - [`PowerPoint95Defect::MalformedText`] — `PowerPoint` 95 text its
+//!   code page cannot decode reads as U+FFFD.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
 //!   [`Leniency::TolerateUserEditChainDefects`] a `UserEdit` chain that
 //!   revisits an edit offset is cut at the repeat, keeping the newer
@@ -661,6 +672,87 @@ impl PersistDefect {
     }
 }
 
+/// A defect in the framing of the document stream's top-level record
+/// sequence ([MS-PPT] 2.3.1 `RecordHeader`).
+///
+/// The reader skips forward from the first offset that does not frame as a
+/// record to the next offset whose header declares a payload length that
+/// fits the rest of the stream and whose record frames, and records one
+/// entry for the skip. Applied under every [`Leniency`] variant; the context
+/// is the stream offset where the skip starts.
+///
+/// What is recovered: the records after the skip, and everything the
+/// persist directory locates outside the skipped bytes (slides, notes and,
+/// when it lies after the skip, the live `DocumentContainer` with its
+/// masters, embedded objects and routing slip). What is not: a record that
+/// starts inside the skipped bytes is absent from the record tree, so a
+/// reader that needs it reports it as missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RecordFramingDefect {
+    /// Top-level bytes that do not frame as a record were skipped.
+    UnframedBytes {
+        /// The record type of the header at the first skipped offset.
+        record_type: u16,
+        /// The payload length that header declares; it may overrun the
+        /// stream.
+        declared_length: u32,
+        /// The bytes skipped, from the first skipped offset to the next
+        /// record that frames, or to the end of the stream.
+        skipped_bytes: u32,
+    },
+    /// A top-level record whose declared payload length overruns the
+    /// stream, but stays within the record payload limit, was read cut short
+    /// at the end of the stream, as the last record of a truncated stream
+    /// is. Its payload and children are what the stream holds.
+    TruncatedRecord {
+        /// The record type.
+        record_type: u16,
+        /// The payload length the header declares.
+        declared_length: u32,
+        /// The payload bytes the stream holds and the reader read.
+        read_bytes: u32,
+    },
+}
+
+impl RecordFramingDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UnframedBytes { .. } => {
+                "skipped top-level document-stream bytes that do not frame as a record"
+            },
+            Self::TruncatedRecord { .. } => {
+                "read a top-level record whose declared length overruns the document stream cut short"
+            },
+        }
+    }
+}
+
+/// A defect of a `PowerPoint` 95 presentation, read by
+/// [`crate::powerpoint95::Presentation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PowerPoint95Defect {
+    /// A shape's text held a byte sequence its code page cannot decode;
+    /// the sequence reads as U+FFFD (REPLACEMENT CHARACTER), as Windows
+    /// decodes it. The context is the code page.
+    MalformedText,
+}
+
+impl PowerPoint95Defect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::MalformedText => {
+                "read a PowerPoint 95 text byte sequence its code page cannot decode as U+FFFD"
+            },
+        }
+    }
+}
+
 /// One class of defect repaired while a presentation was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of
@@ -683,6 +775,11 @@ pub enum Defect {
     /// A `UserEdit`-chain defect repaired only under
     /// [`Leniency::TolerateUserEditChainDefects`].
     UserEditChain(UserEditChainDefect),
+    /// A top-level record-framing defect of the document stream, repaired at
+    /// open time.
+    RecordFraming(RecordFramingDefect),
+    /// A defect of a `PowerPoint` 95 presentation, repaired at open time.
+    PowerPoint95(PowerPoint95Defect),
     /// A compound-file (CFB) repair the container reader applied while the
     /// presentation's OLE file was opened; see [`litchi_cfb::Defect`] for the
     /// closed set of container repairs and their substitutions. Applied under
@@ -707,6 +804,8 @@ impl Defect {
             Self::SlideList(defect) => defect.repair(),
             Self::Persist(defect) => defect.repair(),
             Self::UserEditChain(defect) => defect.repair(),
+            Self::RecordFraming(defect) => defect.repair(),
+            Self::PowerPoint95(defect) => defect.repair(),
             Self::Container(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
         }
@@ -740,6 +839,18 @@ impl From<SlideListDefect> for Defect {
 impl From<ShapeDefect> for Defect {
     fn from(defect: ShapeDefect) -> Self {
         Self::Shape(defect)
+    }
+}
+
+impl From<PowerPoint95Defect> for Defect {
+    fn from(defect: PowerPoint95Defect) -> Self {
+        Self::PowerPoint95(defect)
+    }
+}
+
+impl From<RecordFramingDefect> for Defect {
+    fn from(defect: RecordFramingDefect) -> Self {
+        Self::RecordFraming(defect)
     }
 }
 

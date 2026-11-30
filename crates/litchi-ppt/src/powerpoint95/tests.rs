@@ -1,0 +1,407 @@
+//! Synthetic `PowerPoint` 95 presentations built record by record.
+
+use super::{Presentation, TextRole};
+use crate::package::{Error, OpenOptions, SourceLimitKind, SourceLimits};
+
+const CONTAINER: u32 = 0xFFFF;
+
+fn record(record_type: u32, instance: u32, reference: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&record_type.to_le_bytes());
+    out.extend_from_slice(&instance.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&reference.to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+fn atom(record_type: u32, payload: &[u8]) -> Vec<u8> {
+    record(record_type, 0, 0, payload)
+}
+
+fn container(record_type: u32, reference: u32, children: &[Vec<u8>]) -> Vec<u8> {
+    record(record_type, CONTAINER, reference, &children.concat())
+}
+
+/// A shape with text: a placeholder of `placement`, or a text box.
+fn text_shape(placement: Option<u8>, bounds: [i32; 4], text: &[u8]) -> Vec<u8> {
+    let mut children = Vec::new();
+    if let Some(placement) = placement {
+        children.push(atom(3011, &[placement, 0, 0x12, 0, 0, 0, 0, 0]));
+    }
+    let mut anchor = vec![0_u8; 40];
+    for (index, edge) in bounds.iter().enumerate() {
+        anchor[12 + index * 4..16 + index * 4].copy_from_slice(&edge.to_le_bytes());
+    }
+    children.push(atom(3009, &anchor));
+    children.push(atom(3005, &[0; 56]));
+    let runs = container(
+        4064,
+        0,
+        &[
+            record(2030, 0, 53, text),
+            container(2028, 47, &[atom(2030, &[0; 44])]),
+            atom(4013, &[]),
+        ],
+    );
+    let body = container(4002, 0, &[atom(4003, &[0; 36]), atom(4021, &[0; 4]), runs]);
+    children.push(container(4001, 30, &[atom(4000, &[0; 16]), body]));
+    container(if placement.is_some() { 3010 } else { 3008 }, 19, &children)
+}
+
+fn line() -> Vec<u8> {
+    container(3014, 19, &[atom(3015, &[0; 16]), atom(3007, &[0; 2])])
+}
+
+fn group(shapes: &[Vec<u8>]) -> Vec<u8> {
+    container(3001, 0, &[atom(3002, &[0; 8]), container(3000, 20, shapes)])
+}
+
+fn slide(shapes: &[Vec<u8>], notes: Option<&[Vec<u8>]>) -> Vec<u8> {
+    let mut children = vec![atom(1007, &[0; 8]), atom(1005, &[0; 24])];
+    if let Some(notes) = notes {
+        children.push(container(
+            1008,
+            0,
+            &[atom(1009, &[0; 8]), container(3000, 20, notes)],
+        ));
+    }
+    children.push(atom(1015, &[0; 12]));
+    // The background shape sits beside the drawing.
+    children.push(container(3008, 28, &[atom(3009, &[0; 40])]));
+    children.push(container(3000, 20, shapes));
+    container(1006, 16, &children)
+}
+
+fn document_stream(slides: &[Vec<u8>], declared: u32) -> Vec<u8> {
+    let mut document_atom = vec![0_u8; 44];
+    document_atom[..4].copy_from_slice(&5760_i32.to_le_bytes());
+    document_atom[4..8].copy_from_slice(&4320_i32.to_le_bytes());
+    let mut list = vec![atom(2001, &declared.to_le_bytes())];
+    list.extend_from_slice(slides);
+    let document = container(
+        1000,
+        0,
+        &[
+            atom(1001, &document_atom),
+            container(
+                1010,
+                21,
+                &[container(
+                    2006,
+                    23,
+                    &[container(
+                        4028,
+                        0,
+                        &[container(
+                            4037,
+                            0,
+                            &[atom(4038, &[0; 4]), atom(4033, &[1, 0, 9, 0])],
+                        )],
+                    )],
+                )],
+            ),
+            container(2000, 10, &list),
+            container(2000, 11, &[atom(2001, &0_u32.to_le_bytes())]),
+            atom(1002, &[]),
+        ],
+    );
+    container(3, 0, &[document, atom(10, &[0; 8])])
+}
+
+fn header_stream() -> Vec<u8> {
+    let mut header = b"Microsoft (R) PowerPoint (R) Windows  \0".to_vec();
+    header.extend_from_slice(&[7, 0, 0, 0, 0xF0, 3, 0, 0]);
+    header.resize(57, 0);
+    header
+}
+
+fn compound_file(streams: &[(&[&str], &[u8])]) -> Vec<u8> {
+    let mut writer = litchi_cfb::OleWriter::new();
+    for (path, data) in streams {
+        writer.create_stream(path, data).unwrap();
+    }
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+fn presentation_file(document: &[u8]) -> Vec<u8> {
+    compound_file(&[
+        (&["PowerPoint Document"], document),
+        (&["Header"], &header_stream()),
+        (&["PersistentStorage Directory"], &[0; 62]),
+        (&["Current User"], b"\x04\0\0\0USER"),
+    ])
+}
+
+fn sample() -> Vec<u8> {
+    let first = slide(
+        &[
+            text_shape(Some(15), [-2448, -720, 2448, 0], b"Opening"),
+            text_shape(Some(16), [-2016, 288, 2016, 1392], b"Sub\x0btitle"),
+        ],
+        Some(&[
+            container(3010, 19, &[atom(3011, &[19, 0, 0x12, 0, 0, 0, 0, 0])]),
+            text_shape(Some(14), [-2000, 0, 2000, 2000], b"Speaker \x93notes\x94"),
+        ]),
+    );
+    let second = slide(
+        &[
+            text_shape(Some(12), [-2448, -1776, 2448, -1056], b"Agenda\r"),
+            line(),
+            text_shape(Some(13), [-2448, -912, 2448, 1680], b"One\rTwo\r"),
+            group(&[text_shape(None, [-100, 1700, 100, 1900], b"Grouped")]),
+            text_shape(None, [3000, 0, 3500, 100], b"Off page"),
+        ],
+        None,
+    );
+    presentation_file(&document_stream(&[first, second], 2))
+}
+
+#[test]
+fn slides_are_read_in_list_order_with_their_text_and_notes() {
+    let presentation = Presentation::from_bytes(&sample()).unwrap();
+    assert_eq!(presentation.version().major(), 7);
+    assert_eq!(presentation.version().name(), "PowerPoint 95");
+    assert_eq!(presentation.slide_size().width, 5760);
+    assert_eq!(presentation.slide_count(), 2);
+    assert_eq!(presentation.picture_count(), 1);
+    assert_eq!(presentation.embedded_object_count(), 0);
+
+    let first = &presentation.slides()[0];
+    assert_eq!(first.number(), 1);
+    assert_eq!(first.title(), Some("Opening"));
+    assert_eq!(first.texts()[1].role(), TextRole::Body);
+    assert_eq!(first.texts()[1].text(), "Sub\u{b}title");
+    assert_eq!(first.text(), "Opening\nSub\ntitle");
+    assert_eq!(first.notes().len(), 1);
+    assert_eq!(
+        first.notes_text().as_deref(),
+        Some("Speaker \u{201c}notes\u{201d}")
+    );
+    assert_eq!(first.shape_count(), 2);
+
+    let second = &presentation.slides()[1];
+    assert_eq!(second.title(), Some("Agenda"));
+    let roles: Vec<_> = second.texts().iter().map(|text| text.role()).collect();
+    assert_eq!(
+        roles,
+        [
+            TextRole::Title,
+            TextRole::Body,
+            TextRole::TextBox,
+            TextRole::TextBox
+        ]
+    );
+    assert_eq!(
+        second.texts()[1].paragraphs().collect::<Vec<_>>(),
+        ["One", "Two"]
+    );
+    assert_eq!(second.texts()[2].text(), "Grouped");
+    assert_eq!(second.notes_text(), None);
+    // The title, the line, the body, the group and its text box, the text box.
+    assert_eq!(second.shape_count(), 6);
+    let size = presentation.slide_size();
+    assert!(second.texts()[0].bounds().unwrap().is_within(size));
+    assert!(!second.texts()[3].bounds().unwrap().is_within(size));
+
+    assert_eq!(
+        presentation.text(),
+        "Opening\nSub\ntitle\n\nAgenda\nOne\nTwo\nGrouped\nOff page\n\nSpeaker \u{201c}notes\u{201d}"
+    );
+    assert!(presentation.tolerance_report().is_clean());
+}
+
+#[test]
+fn the_exact_source_is_the_only_output() {
+    let bytes = sample();
+    let presentation = Presentation::from_bytes(&bytes).unwrap();
+    assert_eq!(presentation.to_bytes().unwrap(), bytes);
+    let mut sink = Vec::new();
+    presentation.write_to(&mut sink).unwrap();
+    assert_eq!(sink, bytes);
+}
+
+#[test]
+fn the_native_package_still_names_the_version() {
+    let error = crate::Package::from_bytes(&sample()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::UnsupportedVersion {
+                name: "PowerPoint 95"
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_powerpoint_97_presentation_is_not_read_here() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ole/ppt/ppt_with_png.ppt");
+    let bytes = std::fs::read(path).unwrap();
+    let error = Presentation::from_bytes(&bytes).unwrap_err();
+    assert!(matches!(error, Error::InvalidFormat(_)), "{error}");
+    let ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    assert!(
+        Presentation::from_ole_file_if_powerpoint95(ole, OpenOptions::default())
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_dual_format_file_is_left_to_the_native_reader() {
+    let document = document_stream(&[], 0);
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_storage(&["PP97_DUALSTORAGE"]).unwrap();
+    for (path, data) in [
+        (&["PowerPoint Document"][..], &document[..]),
+        (&["Header"][..], &header_stream()[..]),
+        (&["PersistentStorage Directory"][..], &[0_u8; 62][..]),
+    ] {
+        writer.create_stream(path, data).unwrap();
+    }
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    let error = Presentation::from_bytes(&output.into_inner()).unwrap_err();
+    assert!(matches!(error, Error::InvalidFormat(_)), "{error}");
+}
+
+#[test]
+fn a_slide_count_that_disagrees_with_the_list_is_corrupt() {
+    let bytes = presentation_file(&document_stream(&[slide(&[], None)], 2));
+    let error = Presentation::from_bytes(&bytes).unwrap_err();
+    assert!(matches!(error, Error::Corrupted(_)), "{error}");
+}
+
+#[test]
+fn a_record_that_overruns_its_container_is_corrupt() {
+    let mut document = document_stream(&[slide(&[], None)], 1);
+    // The Document record's length now runs past the root record.
+    let document_length = 16 + 8;
+    let length = u32::from_le_bytes(
+        document[document_length..document_length + 4]
+            .try_into()
+            .unwrap(),
+    );
+    document[document_length..document_length + 4].copy_from_slice(&(length + 100).to_le_bytes());
+    let error = Presentation::from_bytes(&presentation_file(&document)).unwrap_err();
+    assert!(matches!(error, Error::Corrupted(_)), "{error}");
+}
+
+#[test]
+fn a_document_without_a_slide_list_is_corrupt() {
+    let document = container(
+        3,
+        0,
+        &[
+            container(1000, 0, &[atom(1001, &[0; 44])]),
+            atom(10, &[0; 8]),
+        ],
+    );
+    let error = Presentation::from_bytes(&presentation_file(&document)).unwrap_err();
+    assert!(matches!(error, Error::Corrupted(_)), "{error}");
+}
+
+#[test]
+fn record_counts_and_nesting_are_bounded() {
+    let limits = SourceLimits::builder()
+        .max_events(8)
+        .unwrap()
+        .build()
+        .unwrap();
+    let error =
+        Presentation::from_bytes_with_options(&sample(), OpenOptions::new().source_limits(limits))
+            .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Limit {
+                kind: SourceLimitKind::Events,
+                ..
+            }
+        ),
+        "{error}"
+    );
+
+    let mut nested = text_shape(None, [0, 0, 1, 1], b"deep");
+    for _ in 0..300 {
+        nested = group(&[nested]);
+    }
+    let bytes = presentation_file(&document_stream(&[slide(&[nested], None)], 1));
+    let error = Presentation::from_bytes(&bytes).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Limit {
+                kind: SourceLimitKind::Depth,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+/// A `SummaryInformation` property set holding only the code page.
+fn summary_information(code_page: i16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0xFFFE_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&[
+        0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10, 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3,
+        0xD9,
+    ]);
+    out.extend_from_slice(&48_u32.to_le_bytes());
+    out.extend_from_slice(&24_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&code_page.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn text_its_code_page_cannot_decode_is_replaced_and_recorded() {
+    let document = document_stream(
+        &[slide(
+            &[text_shape(Some(12), [0, 0, 1, 1], b"A\x81\x20B")],
+            None,
+        )],
+        1,
+    );
+    let bytes = compound_file(&[
+        (&["PowerPoint Document"], &document),
+        (&["Header"], &header_stream()),
+        (&["PersistentStorage Directory"], &[0; 62]),
+        (&["\u{5}SummaryInformation"], &summary_information(932)),
+    ]);
+    let presentation = Presentation::from_bytes(&bytes).unwrap();
+    let title = presentation.slides()[0].title().unwrap();
+    assert!(title.contains('\u{FFFD}'), "{title:?}");
+    let defects: Vec<_> = presentation
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|entry| {
+            entry.defect
+                == crate::leniency::Defect::PowerPoint95(
+                    crate::leniency::PowerPoint95Defect::MalformedText,
+                )
+        })
+        .collect();
+    assert_eq!(defects.len(), 1);
+    assert_eq!(defects[0].context, 932);
+}
