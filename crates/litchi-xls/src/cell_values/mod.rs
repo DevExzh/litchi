@@ -9056,8 +9056,21 @@ fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
                 )?;
             },
             FORMULA => {
-                pending_string_formula =
-                    parse_formula_entry(record.payload(), kind_offset, &mut entries)?;
+                // A recalculation placeholder followed by a String takes the
+                // String as its cached result, as the worksheet reader does
+                // (`formula_has_recalculation_placeholder`).
+                let string_result =
+                    crate::records::formula_has_recalculation_placeholder(record.payload())
+                        && records
+                            .clone()
+                            .next()
+                            .is_some_and(|next| next.is_ok_and(|next| next.kind().get() == STRING));
+                pending_string_formula = parse_formula_entry(
+                    record.payload(),
+                    kind_offset,
+                    string_result,
+                    &mut entries,
+                )?;
             },
             _ => {},
         }
@@ -9074,9 +9087,12 @@ struct PendingStringFormula {
     kind_offset: usize,
 }
 
+/// Parse one `Formula` cell; `string_result` reads its cached value as the
+/// `String` record that follows, whatever the stored cache says.
 fn parse_formula_entry(
     payload: &[u8],
     kind_offset: usize,
+    string_result: bool,
     entries: &mut Vec<Entry>,
 ) -> Result<Option<PendingStringFormula>> {
     if payload.len() < 22 {
@@ -9088,6 +9104,13 @@ fn parse_formula_entry(
     let (formula_tokens, formula_extra) = crate::formula_metadata::formula_payload_parts(payload)?;
     if !formula_extra.is_empty() {
         crate::formula_metadata::validate_formula_extra(formula_tokens, formula_extra)?;
+    }
+    if string_result {
+        return Ok(Some(PendingStringFormula {
+            reference: parse_reference(payload, FORMULA)?,
+            style: parse_style(payload, 4)?,
+            kind_offset,
+        }));
     }
     let cache = match crate::utils::parse_formula_value(&payload[6..14])? {
         crate::records::FormulaValue::Number(value) => {

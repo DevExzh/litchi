@@ -535,7 +535,7 @@ fn a_palette_whose_length_contradicts_its_count_is_still_refused() {
 }
 
 // ---------------------------------------------------------------------------
-// Font scalar fields (opt-in: Leniency::TolerateFormattingDefects)
+// Font scalar fields (repaired under every policy)
 // ---------------------------------------------------------------------------
 
 /// The fixture with the physical-index-`nth` font's weight set to `weight`
@@ -557,24 +557,15 @@ fn open_eager(package: &[u8], leniency: Leniency) -> Result<Reader<Cursor<Vec<u8
 }
 
 #[test]
-fn invalid_font_scalars_stay_refused_by_default() {
-    let package = with_font_fields(3, 1200, 3);
-    for leniency in [Leniency::Strict, Leniency::TolerateSheetNameDefects] {
-        let Err(error) = open_eager(&package, leniency) else {
-            panic!("{leniency:?} must refuse");
-        };
-        assert!(error.contains("Font weight"), "{error}");
-    }
-}
-
-#[test]
-fn the_formatting_opt_in_repairs_invalid_font_scalars() {
+fn every_policy_repairs_invalid_font_scalars() {
     let package = with_font_fields(3, 1200, 3);
     for leniency in [
+        Leniency::Strict,
         Leniency::TolerateFormattingDefects,
+        Leniency::TolerateSheetNameDefects,
         Leniency::TolerateAllDefects,
     ] {
-        let workbook = open_eager(&package, leniency).expect("the opt-in repairs the font");
+        let workbook = open_eager(&package, leniency).expect("the font is repaired");
         let found = workbook
             .tolerance_report()
             .defects()
@@ -593,6 +584,24 @@ fn the_formatting_opt_in_repairs_invalid_font_scalars() {
     }
     // The source-backed open never reads Font records.
     assert!(SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).is_ok());
+}
+
+#[test]
+fn an_lfpitchandfamily_font_family_byte_is_repaired_by_default() {
+    // 0x20 is FF_SWISS in a Windows LOGFONT, the byte most producers that
+    // break bFamily write.
+    let mut stream = Stream::simple();
+    stream.payload_mut(FONT, 1)[11] = 0x20;
+    let workbook = open_eager(&stream.package(), Leniency::Strict).unwrap();
+    let entry = workbook.tolerance_report().defects()[0];
+    assert_eq!(
+        (entry.defect(), entry.ordinal(), entry.observed()),
+        (Defect::Formatting(FormattingDefect::FontFamily), 1, 0x20)
+    );
+    assert_eq!(
+        workbook.font(1).unwrap().family(),
+        litchi_xls::FontFamily::NotApplicable
+    );
 }
 
 #[test]
@@ -1223,4 +1232,337 @@ fn a_stale_shared_formula_flag_is_ignored() {
     let worksheet = workbook.xls_worksheet(0).unwrap();
     assert!(worksheet.get_cell(1, 0).is_some());
     assert!(worksheet.formula_metadata_defects().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Real-world workbook and worksheet metadata deviations
+// ---------------------------------------------------------------------------
+
+const BOF: u16 = 0x0809;
+const EOF: u16 = 0x000A;
+const PROT4REV: u16 = 0x01AF;
+const PROT4REV_PASS: u16 = 0x01BC;
+const RR_TAB_ID: u16 = 0x013D;
+const ROW: u16 = 0x0208;
+const WEB_PUB: u16 = 0x0801;
+
+fn worksheet_defect(defect: litchi_xls::WorksheetDefect) -> Defect {
+    Defect::Worksheet(defect)
+}
+
+fn workbook_defect(defect: litchi_xls::WorkbookDefect) -> Defect {
+    Defect::Workbook(defect)
+}
+
+/// The cell the fixture holds, read through the eager workbook.
+fn assert_fixture_cell(workbook: &Reader<Cursor<Vec<u8>>>) {
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(0, 0)
+            .unwrap()
+            .value(),
+        &CellValue::Float(42.5)
+    );
+}
+
+/// An Excel 5.0/95 workbook (an 8-byte BIFF5 BOF) is refused as an
+/// unsupported version on both paths instead of being misread as BIFF8,
+/// while a 16-byte BIFF8 BOF that merely declares 0x0500 keeps reading.
+#[test]
+fn a_biff5_bof_is_refused_as_an_unsupported_version() {
+    let mut stream = Stream::simple();
+    let bof = stream.payload_mut(BOF, 0);
+    bof[0..2].copy_from_slice(&0x0500u16.to_le_bytes());
+    bof.truncate(8);
+    let (eager, source) = try_open_both(&stream.package(), Leniency::default());
+    let Err(eager) = eager else {
+        panic!("the eager open refuses BIFF5");
+    };
+    assert!(eager.contains("Unsupported BIFF version: 1280"), "{eager}");
+    assert!(source.is_err());
+
+    let mut stream = Stream::simple();
+    stream.payload_mut(BOF, 0)[0..2].copy_from_slice(&0x0500u16.to_le_bytes());
+    let workbook = Reader::new(Cursor::new(stream.package())).unwrap();
+    assert_fixture_cell(&workbook);
+}
+
+/// `Prot4Rev` without its `Prot4RevPass` reads as an unprotected revision
+/// log without a password.
+#[test]
+fn a_revision_flag_without_its_password_record_is_repaired() {
+    let mut stream = Stream::simple();
+    let index = stream.position(PROT4REV_PASS, 0);
+    stream.records.remove(index);
+    let offset = stream.offset_of_kind(PROT4REV, 0);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            workbook_defect(litchi_xls::WorkbookDefect::RevisionPasswordMissing),
+            offset,
+            0,
+        )],
+    );
+    assert!(!workbook.protection().revision_password().is_set());
+    assert_fixture_cell(&workbook);
+}
+
+/// A workbook without `RRTabId` reads with the sequential identifiers.
+#[test]
+fn a_missing_rr_tab_id_reads_as_sequential_identifiers() {
+    let mut stream = Stream::simple();
+    let index = stream.position(RR_TAB_ID, 0);
+    stream.records.remove(index);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            workbook_defect(litchi_xls::WorkbookDefect::SheetIdentifiers),
+            0,
+            0,
+        )],
+    );
+    assert_fixture_cell(&workbook);
+}
+
+/// A `WebPub` laid out as Excel writes it — padded strings, no trailing
+/// fields and `cb` two bytes short — is read without a repair.
+#[test]
+fn an_excel_written_web_pub_record_is_read() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&WEB_PUB.to_le_bytes());
+    payload.extend_from_slice(&[0; 10]);
+    payload.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0, 0, 0, 0]);
+    payload.extend_from_slice(&7u32.to_le_bytes());
+    let mut tail = Vec::new();
+    for text in ["C:\\p.htm", "Div_1", ""] {
+        tail.extend_from_slice(&u16::try_from(text.len()).unwrap().to_le_bytes());
+        tail.push(0);
+        tail.extend_from_slice(text.as_bytes());
+        if text.len() % 2 == 0 {
+            tail.push(0);
+        }
+    }
+    payload.extend_from_slice(&u32::try_from(tail.len() - 2).unwrap().to_le_bytes());
+    payload.extend_from_slice(&tail);
+    let mut stream = Stream::simple();
+    stream.insert_before(EOF, 0, Record::new(WEB_PUB, payload));
+    let workbook = Reader::new(Cursor::new(stream.package())).unwrap();
+    assert!(workbook.tolerance_report().is_clean());
+    let publication = &workbook.web_publications()[0];
+    assert_eq!(publication.file_destination, "C:\\p.htm");
+    assert_eq!(publication.div_id, "Div_1");
+}
+
+/// An empty ROW span stored at column 256 reads as an empty row.
+#[test]
+fn an_empty_row_span_at_column_256_is_repaired() {
+    let mut stream = Stream::simple();
+    let row = stream.payload_mut(ROW, 0);
+    row[2..4].copy_from_slice(&256u16.to_le_bytes());
+    row[4..6].copy_from_slice(&256u16.to_le_bytes());
+    // Producers also leave reserved3 zero; MS-XLS directs readers to ignore it.
+    row[13] = 0;
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::RowColumnSpan),
+            0,
+            256,
+        )],
+    );
+    assert_fixture_cell(&workbook);
+}
+
+/// A WINDOW2 that names an explicit gridline color while claiming the
+/// default one reads as the default color.
+#[test]
+fn a_window_gridline_color_disagreement_is_repaired() {
+    let mut stream = Stream::simple();
+    let window = stream.payload_mut(WINDOW2, 0);
+    let flags = u16::from_le_bytes([window[0], window[1]]) | 0x0020 | 0xf000;
+    window[0..2].copy_from_slice(&flags.to_le_bytes());
+    window[6..8].copy_from_slice(&8u16.to_le_bytes());
+    let offset = stream.offset_of_kind(WINDOW2, 0);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::GridlineColor),
+            offset,
+            8,
+        )],
+    );
+    let view = workbook.xls_worksheet(0).unwrap().worksheet_view().unwrap();
+    assert_eq!(view.gridline_color_index(), 64);
+    assert_fixture_cell(&workbook);
+}
+
+/// The writer's one-formula workbook with its Formula cached as `cache` and
+/// flagged `flags`, followed by a String "ok".
+fn formula_with_string(cache: f64, flags: u16) -> (Vec<u8>, u32) {
+    const STRING: u16 = 0x0207;
+    let mut stream = Stream::from_writer(|writer| {
+        let sheet = writer.add_worksheet("Sheet1").unwrap();
+        writer.write_formula(sheet, 2, 1, "1+1").unwrap();
+    });
+    let payload = stream.payload_mut(FORMULA, 0);
+    payload[6..14].copy_from_slice(&cache.to_le_bytes());
+    payload[14..16].copy_from_slice(&flags.to_le_bytes());
+    let formula = stream.position(FORMULA, 0);
+    stream
+        .records
+        .insert(formula + 1, Record::new(STRING, vec![2, 0, 0, b'o', b'k']));
+    let offset = stream.offset_of_kind(FORMULA, 0);
+    (stream.package(), offset)
+}
+
+/// A String right after a recalculation placeholder (cached 0.0 with
+/// recalculation requested) supplies the formula's cached string, on the
+/// eager reader and on the source-backed owner's cell lookup and text scan
+/// alike.
+#[test]
+fn a_string_after_a_recalculation_placeholder_is_its_cached_result() {
+    let (package, offset) = formula_with_string(0.0, 0x0002);
+    let workbook = assert_eager_repairs(
+        &package,
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::FormulaStringMismatch),
+            offset,
+            2,
+        )],
+    );
+    let worksheet = workbook.xls_worksheet(0).unwrap();
+    assert_eq!(
+        worksheet.get_cell(2, 1).unwrap().value(),
+        &CellValue::String("ok".to_owned())
+    );
+
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+    assert_eq!(
+        owner.cell_by_index(0, 2, 1).unwrap().unwrap().value(),
+        &CellValue::String("ok".to_owned())
+    );
+    assert!(owner.text().unwrap().contains("ok"));
+}
+
+/// A String after a Formula that caches a real number stays refused on both
+/// paths: [MS-XLS] 2.5.133 pairs a String only with the string marker.
+#[test]
+fn a_string_after_a_numeric_formula_result_stays_refused() {
+    for (cache, flags) in [(7.0, 0x0002), (0.0, 0x0000)] {
+        let (package, _) = formula_with_string(cache, flags);
+        let Err(eager) = Reader::new(Cursor::new(package.clone())) else {
+            panic!("the eager open refuses the stray String");
+        };
+        assert!(eager.to_string().contains("String record"), "{eager}");
+        let owner =
+            SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+        assert!(owner.text().is_err());
+    }
+}
+
+/// A metadata stream that is not a readable property set (here a
+/// big-endian byte-order mark) is read as absent and recorded on the eager
+/// open; the workbook itself is untouched.
+#[test]
+fn an_unreadable_property_set_is_read_as_absent_and_recorded() {
+    let mut summary = summary_information(false);
+    summary[0..2].copy_from_slice(&[0xFF, 0xFE]);
+    let mut writer = OleWriter::new();
+    writer
+        .create_stream(&["Workbook"], &Stream::simple().serialize())
+        .unwrap();
+    writer
+        .create_stream(&["\u{5}SummaryInformation"], &summary)
+        .unwrap();
+    writer
+        .create_stream(&["\u{5}DocumentSummaryInformation"], &summary[..48])
+        .unwrap();
+    let mut package = Vec::new();
+    writer.write_to(&mut Cursor::new(&mut package)).unwrap();
+    let workbook = assert_eager_repairs(
+        &package,
+        &[
+            (
+                Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                    litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation,
+                )),
+                0,
+                0,
+            ),
+            (
+                Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                    litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation,
+                )),
+                0,
+                0,
+            ),
+        ],
+    );
+    assert_fixture_cell(&workbook);
+}
+
+/// A recalculation placeholder whose String result continues in a CONTINUE
+/// record, among other cells, on a sheet the source-backed owner indexes.
+fn placeholder_among_cells() -> Vec<u8> {
+    const STRING: u16 = 0x0207;
+    const CONTINUE: u16 = 0x003C;
+    let mut stream = Stream::from_writer(|writer| {
+        let sheet = writer.add_worksheet("Sheet1").unwrap();
+        writer.write_number(sheet, 0, 0, 1.0).unwrap();
+        writer.write_number(sheet, 1, 0, 2.0).unwrap();
+        writer.write_formula(sheet, 2, 1, "1+1").unwrap();
+        writer.write_number(sheet, 3, 0, 4.0).unwrap();
+    });
+    let payload = stream.payload_mut(FORMULA, 0);
+    payload[6..14].copy_from_slice(&[0; 8]);
+    payload[14..16].copy_from_slice(&0x0002u16.to_le_bytes());
+    let formula = stream.position(FORMULA, 0);
+    stream
+        .records
+        .insert(formula + 1, Record::new(STRING, vec![4, 0, 0, b'o', b'k']));
+    stream
+        .records
+        .insert(formula + 2, Record::new(CONTINUE, vec![0, b'!', b'!']));
+    stream.package()
+}
+
+/// The source-backed owner answers repeated cell queries from a per-sheet
+/// index after the second one; a placeholder read through that index still
+/// takes its String result, CONTINUE included, as the eager reader does.
+#[test]
+fn indexed_cell_queries_read_a_placeholder_string_result() {
+    let package = placeholder_among_cells();
+    let workbook = Reader::new(Cursor::new(package.clone())).unwrap();
+    let expected = CellValue::String("ok!!".to_owned());
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(2, 1)
+            .unwrap()
+            .value(),
+        &expected
+    );
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+    for (row, column, value) in [
+        (0, 0, CellValue::Float(1.0)),
+        (1, 0, CellValue::Float(2.0)),
+        (3, 0, CellValue::Float(4.0)),
+        (2, 1, expected.clone()),
+        (2, 1, expected.clone()),
+        (1, 0, CellValue::Float(2.0)),
+    ] {
+        assert_eq!(
+            owner
+                .cell_by_index(0, row, column)
+                .unwrap()
+                .unwrap()
+                .value(),
+            &value,
+            "({row}, {column})"
+        );
+    }
+    assert!(owner.text().unwrap().contains("ok!!"));
 }

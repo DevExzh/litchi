@@ -4287,18 +4287,22 @@ fn a_query_refuses_a_malformed_record_it_is_not_looking_for() {
 
 /// The source-backed open takes its leniency policy through
 /// [`SourceBackedOptions`] exactly the way the eager open takes it through
-/// `OpenOptions`: the opt-in formatting defects stay rejected by default,
-/// open under `TolerateFormattingDefects`, and land in the owner's tolerance
-/// report either way.
+/// `OpenOptions`, and its formatting repairs land in the owner's tolerance
+/// report.
 #[test]
 fn an_open_with_options_threads_leniency_into_the_source_backed_open() {
     // `SharedFormulaTest.xls` carries an XFCRC count disagreement, the same
     // fixture `xls_leniency.rs` opens through the eager reader; the
-    // source-backed globals parse runs the same `Formatting` codec.
+    // source-backed globals parse runs the same `Formatting` codec. The
+    // repair applies by default too.
     let bytes = fixture("SharedFormulaTest.xls");
+    let default = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(bytes.clone())))
+        .expect("the default policy repairs the XFCRC count");
     assert!(
-        SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(bytes.clone()))).is_err(),
-        "the default policy must still reject the opt-in defect"
+        default
+            .tolerance_report()
+            .count(FormattingDefect::ExtendedFormatCountMismatch)
+            > 0
     );
 
     let owner = SourceBackedWorkbook::from_read_at_with_options(

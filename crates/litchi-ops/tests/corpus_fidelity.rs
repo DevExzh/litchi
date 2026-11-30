@@ -1079,12 +1079,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "an SST declaring 1,761 unique strings and 0 total",
     ),
     (
-        "poi/test-data/spreadsheet/SharedFormulaTest.xls",
-        "corrupt_file",
-        Refusal::Invalid,
-        "an XFCRC record declaring 72 XF records where 62 are present",
-    ),
-    (
         "rtf/binary-garbage-nested-groups.rtf",
         "unsupported_format",
         Refusal::Fuzzed,

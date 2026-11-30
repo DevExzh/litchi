@@ -1,6 +1,7 @@
 //! BIFF8 worksheet scenario manager and scenario records.
 
 use super::{Error, Result};
+use crate::leniency::{RecordRepairs, WorksheetDefect};
 
 pub(crate) const SCEN_MAN_RECORD_TYPE: u16 = 0x00AE;
 pub(crate) const SCENARIO_RECORD_TYPE: u16 = 0x00AF;
@@ -270,7 +271,12 @@ impl ScenarioCollector {
         }
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         if record_type == CONTINUE_RECORD_TYPE
             && let Some(pending) = self.pending_scenario.as_mut()
         {
@@ -293,7 +299,7 @@ impl ScenarioCollector {
                 if self.header.is_some() || self.scenario_slot_closed {
                     return invalid(record_type, "duplicate or out-of-order ScenMan record");
                 }
-                self.header = Some(parse_scen_man(data)?);
+                self.header = Some(parse_scen_man(data, repairs)?);
             },
             SCENARIO_RECORD_TYPE => {
                 let header = self.header.as_ref().ok_or_else(|| Error::InvalidRecord {
@@ -365,7 +371,7 @@ impl ScenarioCollector {
     }
 }
 
-fn parse_scen_man(data: &[u8]) -> Result<ScenarioManagerHeader> {
+fn parse_scen_man(data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<ScenarioManagerHeader> {
     if data.len() < 8 || !(data.len() - 8).is_multiple_of(8) {
         return invalid(SCEN_MAN_RECORD_TYPE, "ScenMan payload length is invalid");
     }
@@ -390,20 +396,23 @@ fn parse_scen_man(data: &[u8]) -> Result<ScenarioManagerHeader> {
             "ScenMan result range count does not match length",
         );
     }
-    let parse_index = |value: i16| -> Result<Option<usize>> {
+    // Excel writes isnCur 0 in a sheet without scenarios; an index outside
+    // the scenario list selects no scenario.
+    let mut parse_index = |value: i16| -> Option<usize> {
         if value == -1 {
-            return Ok(None);
+            return None;
         }
         if value < 0 || crate::utils::sign_extend_i16_to_usize(value) >= declared_count {
-            return invalid(
-                SCEN_MAN_RECORD_TYPE,
-                "selected scenario index is out of range",
+            repairs.record(
+                WorksheetDefect::ScenarioSelection,
+                u32::from(value.cast_unsigned()),
             );
+            return None;
         }
-        Ok(Some(crate::utils::sign_extend_i16_to_usize(value)))
+        Some(crate::utils::sign_extend_i16_to_usize(value))
     };
-    let current_scenario = parse_index(current)?;
-    let shown_scenario = parse_index(shown)?;
+    let current_scenario = parse_index(current);
+    let shown_scenario = parse_index(shown);
     let mut result_ranges =
         Vec::with_capacity(crate::utils::sign_extend_i16_to_usize(result_count));
     for chunk in data[8..].as_chunks::<8>().0.iter() {
@@ -609,6 +618,39 @@ fn invalid_data<T>(message: impl Into<String>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leniency::{Defect, ToleranceReport};
+
+    fn parse_scen_man(data: &[u8]) -> Result<ScenarioManagerHeader> {
+        super::parse_scen_man(
+            data,
+            &mut RecordRepairs::new(&mut ToleranceReport::default(), 0),
+        )
+    }
+
+    impl ScenarioCollector {
+        fn feed(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+            let mut report = ToleranceReport::default();
+            self.feed_record(record_type, data, &mut RecordRepairs::new(&mut report, 0))
+        }
+    }
+
+    #[test]
+    fn out_of_range_scenario_selection_reads_as_none() {
+        let mut report = ToleranceReport::default();
+        let manager = super::parse_scen_man(
+            &[0, 0, 0, 0, 0xFF, 0xFF, 0, 0],
+            &mut RecordRepairs::new(&mut report, 77),
+        )
+        .unwrap();
+        assert_eq!(manager.current_scenario, None);
+        assert_eq!(manager.shown_scenario, None);
+        let entry = report.defects()[0];
+        assert_eq!(
+            (entry.defect(), entry.ordinal(), entry.observed()),
+            (Defect::Worksheet(WorksheetDefect::ScenarioSelection), 77, 0)
+        );
+        assert_eq!(report.total(), 1);
+    }
 
     #[test]
     fn parses_empty_manager_fixture_shape() {
@@ -620,13 +662,9 @@ mod tests {
     #[test]
     fn rejects_bad_lengths_counts_flags_and_order() {
         assert!(parse_scen_man(&[0; 7]).is_err());
-        assert!(parse_scen_man(&[1, 0, 1, 0, 0xFF, 0xFF, 0, 0]).is_err());
+        assert!(parse_scen_man(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0]).is_err());
         let mut collector = ScenarioCollector::new();
-        assert!(
-            collector
-                .feed_record(SCENARIO_RECORD_TYPE, &[0; 8])
-                .is_err()
-        );
+        assert!(collector.feed(SCENARIO_RECORD_TYPE, &[0; 8]).is_err());
 
         let mut payload = vec![1, 0, 2, 0, 0, 0, 0];
         payload.extend_from_slice(&[0, 0, 0, 0]);
@@ -639,12 +677,8 @@ mod tests {
     fn rejects_partial_declared_collection() {
         let mut collector = ScenarioCollector::new();
         collector
-            .feed_record(SCEN_MAN_RECORD_TYPE, &[1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0])
+            .feed(SCEN_MAN_RECORD_TYPE, &[1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0])
             .unwrap();
-        assert!(
-            collector
-                .feed_record(DIMENSIONS_RECORD_TYPE, &[0; 14])
-                .is_err()
-        );
+        assert!(collector.feed(DIMENSIONS_RECORD_TYPE, &[0; 14]).is_err());
     }
 }

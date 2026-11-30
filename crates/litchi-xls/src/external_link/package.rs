@@ -490,11 +490,32 @@ impl ExternalLinkCollector {
             return invalid(XCT_RECORD_TYPE, "XCT CRN count absolute value overflows");
         }
         let sheet_index = usize::from(read_u16(data, 2));
-        let SupportingBook::ExternalWorkbook(book) = &mut self.books[book_index] else {
-            return invalid(
-                XCT_RECORD_TYPE,
-                "XCT cache requires an external-workbook SupBook",
-            );
+        let book = match &mut self.books[book_index] {
+            SupportingBook::ExternalWorkbook(book) => book,
+            // MS-XLS 2.4.271: an unused supporting link keeps one placeholder
+            // sheet per XTI slot, and Excel writes an empty XCT cache for each
+            // of them. Nothing may consume that cache, so it is read and
+            // discarded.
+            SupportingBook::Unused { sheet_names } => {
+                if sheet_index >= sheet_names.len() {
+                    return invalid(
+                        XCT_RECORD_TYPE,
+                        "XCT sheet index exceeds SupBook sheet count",
+                    );
+                }
+                self.pending = Some(PendingCache {
+                    book: book_index,
+                    sheet: sheet_index,
+                    remaining: usize::from(declared.unsigned_abs()),
+                });
+                return Ok(());
+            },
+            _ => {
+                return invalid(
+                    XCT_RECORD_TYPE,
+                    "XCT cache requires an external-workbook or unused SupBook",
+                );
+            },
         };
         let sheet = book
             .sheets
@@ -539,10 +560,9 @@ impl ExternalLinkCollector {
                 "external cached cell count exceeds resource bound",
             );
         }
-        let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] else {
-            unreachable!()
-        };
-        book.sheets[pending.sheet].cache_rows.push(row);
+        if let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] {
+            book.sheets[pending.sheet].cache_rows.push(row);
+        }
         pending.remaining -= 1;
         Ok(())
     }
