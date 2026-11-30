@@ -34,8 +34,12 @@ const PAGE: usize = 512;
 /// position and `Pcd`.
 const PIECE_DESCRIPTOR: usize = 12;
 /// The budget charge of one lowered formatting run beyond its property
-/// bytes: its file positions, style and page entry.
-const RUN_OVERHEAD: usize = 24;
+/// bytes: the run and the growth of the page group that holds it.
+const RUN_OVERHEAD: usize = 2 * size_of::<fkp::Lowered>();
+
+/// The budget charge of a section property group per stored byte: the
+/// collected SPRMs, each an owned operand, and their lowered copy.
+const SECTION_GROUP_FACTOR: usize = 16;
 
 /// The distinct lowered piece modifiers (`Prc` groups) and their `Prm`s.
 #[derive(Debug, Default)]
@@ -841,7 +845,9 @@ impl<'s> Lowering<'s> {
                     .iter()
                     .rev()
                     .find(|sprm| sprm.opcode == 25)
-                    .is_some_and(|sprm| sprm.operand.first().is_some_and(|&value| value != 0));
+                    .and_then(|sprm| sprm.operand.first())
+                    .and_then(|&value| sprm::boolean_value(25, value))
+                    .unwrap_or(false);
                 (run.end, row_end)
             })
             .collect();
@@ -993,6 +999,9 @@ impl<'s> Lowering<'s> {
             return Vec::new();
         }
         let count = (plc.len() - 4) / 16;
+        if !self.budget.charge(plc.len() + count) {
+            return Vec::new();
+        }
         let mut lowered = plc.to_vec();
         let mut flags = Vec::with_capacity(count);
         // Sections may share one property group; each group lowers once.
@@ -1014,6 +1023,14 @@ impl<'s> Lowering<'s> {
                     .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])));
                 match size.and_then(|size| self.source.get(at + 2..at + 2 + size)) {
                     Some(grpprl) => {
+                        // Groups at different offsets may share bytes, so
+                        // each one is charged before it is collected.
+                        if !self
+                            .budget
+                            .charge(grpprl.len().saturating_mul(SECTION_GROUP_FACTOR))
+                        {
+                            break;
+                        }
                         let (mut mapping, report, _) = self.mapping();
                         let mut sprms = sprm::collect(grpprl, fc_sepx, report);
                         if sprm::repair_columns(&mut sprms) {
@@ -1028,11 +1045,12 @@ impl<'s> Lowering<'s> {
                         let sepx = sprm::lower(&sprms, &mut mapping, fc_sepx, report);
                         let at = offset_u32(word_document.len());
                         let size = u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes();
-                        if self.budget.reserve(word_document, 2 + sepx.len()) {
-                            new_fc = at;
-                            word_document.extend_from_slice(&size);
-                            word_document.extend_from_slice(&sepx);
+                        if !self.budget.reserve(word_document, 2 + sepx.len()) {
+                            break;
                         }
+                        new_fc = at;
+                        word_document.extend_from_slice(&size);
+                        word_document.extend_from_slice(&sepx);
                     },
                     None => self.report.record(Defect::Table, fc_sepx),
                 }

@@ -398,17 +398,23 @@ pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
     changed
 }
 
-/// How LibreOffice's Word 6 reader interprets a Boolean paragraph or
-/// section byte.
+/// How a Word 6 Boolean paragraph, table or section byte reads, following
+/// LibreOffice's Word 6 reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
-    /// Only the low bit counts (`Read_KeepLines`, `Read_KeepParas`,
-    /// `Read_BreakBefore`, `Read_WidowControl`).
+    /// Only the low bit counts: keep lines (7), keep with next (8), page
+    /// break before (9) and widow control (51), as `Read_KeepLines`,
+    /// `Read_KeepParas`, `Read_BreakBefore` and `Read_WidowControl` read
+    /// them.
     LowBit,
-    /// Only the value 1 is true (`Read_TabRowEnd`).
+    /// Only the value 1 is true: the table row end (25), as
+    /// `Read_TabRowEnd` reads it.
     One,
-    /// Any nonzero value is true (line numbering, hyphenation and the
-    /// section flags).
+    /// Any nonzero value is true: side by side (6), no line numbering (14),
+    /// in table (24), no automatic hyphenation (44), locked (50), the
+    /// section flags (138, 139, 143, 150, 151, 158), can't split (185) and
+    /// table header (186). LibreOffice treats in table and table header as
+    /// true when present and ignores side by side, locked and can't split.
     Nonzero,
 }
 
@@ -419,8 +425,19 @@ const fn boolean_reading(opcode: u8) -> Option<Reading> {
     Some(match opcode {
         7 | 8 | 9 | 51 => Reading::LowBit,
         25 => Reading::One,
-        14 | 44 | 138 | 139 | 143 | 150 | 151 | 158 => Reading::Nonzero,
+        6 | 14 | 24 | 44 | 50 | 138 | 139 | 143 | 150 | 151 | 158 | 185 | 186 => Reading::Nonzero,
         _ => return None,
+    })
+}
+
+/// The value Boolean opcode `opcode` takes for the stored byte `value`, or
+/// `None` when the opcode is not a Boolean.
+pub(super) const fn boolean_value(opcode: u8, value: u8) -> Option<bool> {
+    Some(match boolean_reading(opcode) {
+        Some(Reading::LowBit) => value & 1 == 1,
+        Some(Reading::One) => value == 1,
+        Some(Reading::Nonzero) => value != 0,
+        None => return None,
     })
 }
 
@@ -502,15 +519,13 @@ pub(super) fn lower(
         let normalised;
         let normalised_spacing;
         let stored = sprm.operand.first().copied();
-        let operand = if let (Some(reading), Some(value)) = (boolean_reading(sprm.opcode), stored)
-            && value > 1
+        let operand = if let (Some(value), Some(stored)) = (
+            stored.and_then(|stored| boolean_value(sprm.opcode, stored)),
+            stored,
+        ) && stored > 1
         {
             report.record_once(Defect::BooleanOperand, sprm.opcode);
-            normalised = [u8::from(match reading {
-                Reading::LowBit => value & 1 == 1,
-                Reading::One => false,
-                Reading::Nonzero => true,
-            })];
+            normalised = [u8::from(value)];
             &normalised[..]
         } else if sprm.opcode == 20
             && sprm.operand.len() == 4

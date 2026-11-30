@@ -1049,6 +1049,49 @@ fn oversized_column_sections_repair_in_linear_time() {
     );
 }
 
+#[test]
+fn non_canonical_table_and_paragraph_flags_keep_their_properties() {
+    // In-table (24) and table-header (186) bytes of 2 read as true; side by
+    // side (6), locked (50) and can't split (185) bytes of 2 lower as 1, so
+    // no paragraph falls back to default properties.
+    let mut definition = vec![190, 0, 0, 2];
+    for boundary in [0i16, 1440, 2880] {
+        definition.extend_from_slice(&boundary.to_le_bytes());
+    }
+    definition.extend_from_slice(&[0; 20]);
+    let cb = u16::try_from(definition.len() - 3 + 1).unwrap();
+    definition[1..3].copy_from_slice(&cb.to_le_bytes());
+    let mut row_end = vec![24, 2, 25, 1, 186, 2, 185, 2];
+    row_end.extend_from_slice(&definition);
+    let package = Word6::new()
+        .paragraph(b"Before\r", 0, &[6, 2, 50, 2])
+        .paragraph(b"A\x07", 0, &[24, 2])
+        .paragraph(b"B\x07", 0, &[24, 2])
+        .paragraph(b"\x07", 0, &row_end)
+        .paragraph(b"After\r", 0, &[])
+        .open();
+    let document = package.document();
+    let tables = document.tables().unwrap();
+    assert_eq!(tables.len(), 1);
+    let cells = tables[0].rows().unwrap()[0].cells().unwrap();
+    assert_eq!(cells.len(), 2);
+    let operands = document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|defect| defect.defect == litchi_doc::Defect::Word6(Defect::BooleanOperand))
+        .map(|defect| defect.context)
+        .collect::<Vec<_>>();
+    for opcode in [6, 24, 50, 185, 186] {
+        assert!(operands.contains(&opcode), "{opcode} in {operands:?}");
+    }
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
+}
+
 fn fixture(name: &str) -> Package {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/govdocs1/doc")

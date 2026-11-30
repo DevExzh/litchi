@@ -55,11 +55,15 @@ pub(super) fn pages(
         let pn_start = (entries + 1) * 4;
         // Each page covers its own range of the text, so Word never lists a
         // page twice; a repeated page number is skipped.
-        let mut listed = std::collections::HashSet::with_capacity(entries);
+        // Page numbers are 16-bit, so a fixed 65,536-bit set marks them.
+        let mut listed = vec![0u64; 1 << 10];
         for index in 0..entries {
             let at = pn_start + index * 2;
-            let page = u32::from(u16::from_le_bytes([table[at], table[at + 1]]));
-            if listed.insert(page) {
+            let number = u16::from_le_bytes([table[at], table[at + 1]]);
+            let (word, bit) = (usize::from(number >> 6), 1u64 << (number & 63));
+            let page = u32::from(number);
+            if listed[word] & bit == 0 {
+                listed[word] |= bit;
                 pages.push(page);
             } else {
                 report.record(
@@ -84,9 +88,15 @@ pub(super) fn pages(
     pages
 }
 
-/// The budget charge of one read run beyond its property bytes: the run,
-/// and the copies the lowering makes of it while decoding and packing.
-pub(super) const RUN_OVERHEAD: usize = 64;
+/// The budget charge of one read run beyond its property bytes: the run
+/// itself, its flattened copy for text decoding (character runs) or for the
+/// style and row-end lookups (paragraph runs), each twice over for the
+/// growth of the collections that hold them.
+pub(super) const RUN_OVERHEAD: usize = 2
+    * (size_of::<Run>()
+        + size_of::<(u32, u32, super::sprm::CharacterHints)>()
+        + size_of::<(u32, u32, u16)>()
+        + size_of::<(u32, bool)>());
 
 /// Read the runs of every listed page, in page order. Each run is charged
 /// to `budget` before it is kept; reading stops at the first refused charge.
@@ -390,8 +400,8 @@ mod tests {
     fn runs_are_charged_before_they_are_copied() {
         let stream = stream(50);
         let mut report = Report::default();
-        // 50 runs cost 50 * (8 + 64) bytes; 1,000 bytes stop the reading
-        // after 13 of them, before the rest are copied.
+        // 50 runs cost 50 * (8 + RUN_OVERHEAD) bytes; 1,000 bytes stop the
+        // reading after a few of them, before the rest are copied.
         let mut small = budget(1_000);
         let partial = runs(&[1], Kind::Character, &stream, &mut report, &mut small);
         assert!(partial[0].len() < 50);
