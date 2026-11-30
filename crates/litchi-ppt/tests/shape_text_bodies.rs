@@ -436,3 +436,40 @@ fn an_embedded_presentation_storage_is_left_untouched() {
     assert!(native.slide_hidden(Position::new(1)).unwrap());
     assert!(!native.slide_hidden(Position::new(0)).unwrap());
 }
+
+#[test]
+fn replacements_keep_leading_and_trailing_whitespace() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_textbox(slide, 10, 10, 200, 40, "Plain Latin text")
+        .unwrap();
+    let source = encode(writer);
+    for text in [
+        // Through the TextBytesAtom to TextCharsAtom rewrite.
+        " First point\rSecond point中",
+        // A same-length replacement ending in a paragraph mark.
+        "Plain Latin te\r",
+        "  spaced  ",
+    ] {
+        let package = Package::from_bytes(&source).unwrap();
+        let mut edit = package.edit().unwrap();
+        edit.set_shape_text(target(0), text).unwrap();
+        let published =
+            Package::from_bytes(&edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+        assert_eq!(runs(&published, 0).text(), text);
+    }
+    // A slide-list body placeholder of a PowerPoint 2007 deck.
+    let deck = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/poi/test-data/slideshow/headers_footers_2007.ppt"),
+    )
+    .unwrap();
+    let text = " First point\r Second point\r Third point中";
+    let package = Package::from_bytes(&deck).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_shape_text(target(1), text).unwrap();
+    let published =
+        Package::from_bytes(&edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    assert_eq!(runs(&published, 1).text(), text);
+}
