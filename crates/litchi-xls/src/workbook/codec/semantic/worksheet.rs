@@ -423,7 +423,11 @@ impl<R: Read + Seek> Reader<R> {
                 continue;
             }
             let record_position = region.base_position + record.offset() as u64;
-            sheet_layout_collector.feed_record(record.kind().get(), record.payload())?;
+            sheet_layout_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             comment_collector.feed_record(record.kind().get(), record.payload())?;
             hyperlink_collector.feed_record(record.kind().get(), record.payload())?;
             layout_collector.feed_record(

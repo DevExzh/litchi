@@ -1,6 +1,7 @@
 //! BIFF8 worksheet default dimensions and outline workspace metadata.
 
 use crate::error::{Error, Result};
+use crate::leniency::{RecordRepairs, WorksheetDefect};
 
 pub(crate) const GUTS_RECORD_TYPE: u16 = 0x0080;
 pub(crate) const WSBOOL_RECORD_TYPE: u16 = 0x0081;
@@ -154,7 +155,12 @@ impl Collector {
         }
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         if record_type == DIMENSIONS_RECORD_TYPE {
             self.dimensions_seen = true;
             return Ok(());
@@ -169,14 +175,15 @@ impl Collector {
         if self.seen[rank as usize] {
             return invalid(record_type, "duplicate worksheet layout record");
         }
-        if self.last_rank.is_some_and(|previous| rank < previous) {
-            return invalid(record_type, "worksheet layout record is out of BIFF8 order");
-        }
-        if record_type == DEF_COL_WIDTH_RECORD_TYPE && self.dimensions_seen {
-            return invalid(record_type, "DefColWidth must precede Dimensions");
+        // Each layout record is an independent setting; one out of the
+        // MS-XLS 2.1.7.20.5 order is read where it stands.
+        if self.last_rank.is_some_and(|previous| rank < previous)
+            || (record_type == DEF_COL_WIDTH_RECORD_TYPE && self.dimensions_seen)
+        {
+            repairs.record(WorksheetDefect::LayoutRecordOrder, u32::from(record_type));
         }
         self.seen[rank as usize] = true;
-        self.last_rank = Some(rank);
+        self.last_rank = Some(self.last_rank.map_or(rank, |previous| previous.max(rank)));
 
         match record_type {
             GUTS_RECORD_TYPE => self.parse_guts(data)?,
@@ -300,48 +307,73 @@ fn invalid<T>(record_type: u16, message: impl Into<String>) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leniency::{Defect, ToleranceReport};
+
+    impl Collector {
+        fn feed(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+            let mut report = ToleranceReport::default();
+            self.feed_record(record_type, data, &mut RecordRepairs::new(&mut report, 0))
+        }
+    }
 
     #[test]
     fn rejects_malformed_layout_records() {
         let mut collector = Collector::new();
         assert!(
             collector
-                .feed_record(DEFAULT_ROW_HEIGHT_RECORD_TYPE, &[0, 0, 1])
+                .feed(DEFAULT_ROW_HEIGHT_RECORD_TYPE, &[0, 0, 1])
                 .is_err()
         );
 
         let mut collector = Collector::new();
         assert!(
             collector
-                .feed_record(GUTS_RECORD_TYPE, &[0, 0, 0, 0, 1, 0, 0, 0])
+                .feed(GUTS_RECORD_TYPE, &[0, 0, 0, 0, 1, 0, 0, 0])
                 .is_err()
         );
 
         let mut collector = Collector::new();
         assert!(
             collector
-                .feed_record(WSBOOL_RECORD_TYPE, &0x0002u16.to_le_bytes())
+                .feed(WSBOOL_RECORD_TYPE, &0x0002u16.to_le_bytes())
                 .is_err()
         );
 
         let mut collector = Collector::new();
         assert!(
             collector
-                .feed_record(DEF_COL_WIDTH_RECORD_TYPE, &256u16.to_le_bytes())
+                .feed(DEF_COL_WIDTH_RECORD_TYPE, &256u16.to_le_bytes())
                 .is_err()
         );
     }
 
     #[test]
-    fn rejects_duplicates_and_out_of_order_records() {
+    fn rejects_duplicates_and_reads_out_of_order_records_where_they_stand() {
         let mut collector = Collector::new();
         collector
-            .feed_record(WSBOOL_RECORD_TYPE, &0x00c1u16.to_le_bytes())
+            .feed(WSBOOL_RECORD_TYPE, &0x00c1u16.to_le_bytes())
             .unwrap();
-        assert!(collector.feed_record(GUTS_RECORD_TYPE, &[0; 8]).is_err());
+        let mut report = ToleranceReport::default();
+        collector
+            .feed_record(
+                GUTS_RECORD_TYPE,
+                &[0; 8],
+                &mut RecordRepairs::new(&mut report, 33),
+            )
+            .unwrap();
+        let entry = report.defects()[0];
+        assert_eq!(
+            (entry.defect(), entry.ordinal(), entry.observed()),
+            (
+                Defect::Worksheet(WorksheetDefect::LayoutRecordOrder),
+                33,
+                u32::from(GUTS_RECORD_TYPE)
+            )
+        );
+        assert!(collector.feed(GUTS_RECORD_TYPE, &[0; 8]).is_err());
 
         let mut collector = Collector::new();
-        collector.feed_record(GUTS_RECORD_TYPE, &[0; 8]).unwrap();
-        assert!(collector.feed_record(GUTS_RECORD_TYPE, &[0; 8]).is_err());
+        collector.feed(GUTS_RECORD_TYPE, &[0; 8]).unwrap();
+        assert!(collector.feed(GUTS_RECORD_TYPE, &[0; 8]).is_err());
     }
 }

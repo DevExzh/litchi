@@ -373,6 +373,18 @@ pub enum CellFormatDefect {
     /// The redundant summary is discarded; the `XF` records themselves are
     /// the data.
     XfcrcCount,
+    /// A cell `XF`'s `ixfParent` (MS-XLS 2.4.353) named an XF index past the
+    /// table or a cell XF rather than a style XF.
+    ///
+    /// The cell XF inherits from the Normal style XF 0 instead, the style
+    /// LibreOffice falls back to.
+    ParentStyle,
+    /// An `XFExt` record (MS-XLS 2.4.355) extended an XF index past the XF
+    /// table.
+    ///
+    /// The extension formats no cell and is dropped from the formatting
+    /// model; its record bytes are kept.
+    XfExtReference,
 }
 
 impl CellFormatDefect {
@@ -392,7 +404,9 @@ impl CellFormatDefect {
             | CellFormatDefect::ColorIndex
             | CellFormatDefect::NumberFormatReference
             | CellFormatDefect::StylePrefix
-            | CellFormatDefect::FontReference => Some(super::number_format::XF_RECORD),
+            | CellFormatDefect::FontReference
+            | CellFormatDefect::ParentStyle => Some(super::number_format::XF_RECORD),
+            CellFormatDefect::XfExtReference => Some(super::xf_ext::XF_EXT_RECORD_TYPE),
             CellFormatDefect::DxfNumberFormatReference => {
                 Some(super::differential_format::DXF_RECORD_TYPE)
             },
@@ -437,6 +451,8 @@ impl CellFormatDefect {
             CellFormatDefect::FontReference => "XF font index is reserved or out of range",
             CellFormatDefect::XfcrcReserved => "XFCRC header or reserved fields are nonzero",
             CellFormatDefect::XfcrcCount => "XFCRC count is outside 16..=4050",
+            CellFormatDefect::ParentStyle => "Cell XF parent is not a style XF",
+            CellFormatDefect::XfExtReference => "XFExt extends an XF past the XF table",
         }
     }
 }
@@ -763,6 +779,22 @@ pub enum WorksheetDefect {
     /// `Window2` record in the Workbook stream; the observed value is the
     /// active row, with the active column in bits 16..24.
     SelectionActiveCell,
+    /// A worksheet layout record (`Guts`, `DefaultRowHeight`, `WsBool` or
+    /// `DefColWidth`) appeared after one MS-XLS 2.1.7.20.5 orders behind it,
+    /// or `DefColWidth` followed `Dimensions`.
+    ///
+    /// Each record is an independent setting and is read where it stands.
+    /// The ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is its record type, while
+    /// [`WorksheetDefect::record_type`] names `Guts`, the block's first
+    /// record.
+    LayoutRecordOrder,
+    /// A `ColInfo` record (MS-XLS 2.4.53) stood outside the COLUMNS
+    /// collection that `DefColWidth` opens.
+    ///
+    /// The record still describes its columns and is read where it stands.
+    /// The ordinal is its first column; the observed value its last column.
+    ColumnInfoOrder,
 }
 
 impl WorksheetDefect {
@@ -783,6 +815,8 @@ impl WorksheetDefect {
             WorksheetDefect::GridlineColor => WINDOW2_RECORD,
             WorksheetDefect::PaneColumn => PANE_RECORD,
             WorksheetDefect::SelectionActiveCell => SELECTION_RECORD,
+            WorksheetDefect::LayoutRecordOrder => GUTS_RECORD,
+            WorksheetDefect::ColumnInfoOrder => COLINFO_RECORD,
         }
     }
 
@@ -818,6 +852,10 @@ impl WorksheetDefect {
             WorksheetDefect::SelectionActiveCell => {
                 "SELECTION active cell lies outside its active range"
             },
+            WorksheetDefect::LayoutRecordOrder => "Worksheet layout record is out of BIFF8 order",
+            WorksheetDefect::ColumnInfoOrder => {
+                "COLINFO stands outside the DefColWidth COLUMNS collection"
+            },
         }
     }
 }
@@ -840,6 +878,10 @@ const SETUP_RECORD: u16 = 0x00A1;
 const PANE_RECORD: u16 = 0x0041;
 /// `Selection` (MS-XLS 2.4.248).
 const SELECTION_RECORD: u16 = 0x001D;
+/// `Guts` (MS-XLS 2.4.134), the first worksheet layout record.
+const GUTS_RECORD: u16 = 0x0080;
+/// `ColInfo` (MS-XLS 2.4.53).
+const COLINFO_RECORD: u16 = 0x007D;
 
 /// The class of workbook-globals defect the reader repairs the way Excel,
 /// LibreOffice and Apache POI repair it.
@@ -1125,7 +1167,8 @@ impl ToleratedDefect {
     /// index, for [`CellFormatDefect::FormatIdentifier`] the `Format`
     /// record's ordinal, and for [`CellFormatDefect::XfcrcReserved`] and
     /// [`CellFormatDefect::XfcrcCount`] the `XFCRC` record's byte offset in
-    /// the Workbook stream. For the other [`CellFormatDefect`] classes it is
+    /// the Workbook stream. For [`CellFormatDefect::XfExtReference`] it is the
+    /// extended XF index. For the other [`CellFormatDefect`] classes it is
     /// the `XF` index.
     /// For [`EncodingDefect::UnsupportedCodePage`] it is the byte offset of
     /// the `CODEPAGE` record within the Workbook stream. For
@@ -1173,7 +1216,9 @@ impl ToleratedDefect {
     /// index; for [`CellFormatDefect::StylePrefix`] the XF's flags word; for
     /// [`CellFormatDefect::XfcrcReserved`] the number of nonzero reserved
     /// bytes (zero when only the header type was wrong); for
-    /// [`CellFormatDefect::XfcrcCount`] the declared `cxfs`.
+    /// [`CellFormatDefect::XfcrcCount`] the declared `cxfs`; for
+    /// [`CellFormatDefect::ParentStyle`] the stored `ixfParent`; for
+    /// [`CellFormatDefect::XfExtReference`] the number of XF records.
     /// For [`EncodingDefect::UnsupportedCodePage`] it is the raw `cv` code
     /// page identifier; for [`EncodingDefect::LabelSurrogate`] the cell's
     /// zero-based column; for [`EncodingDefect::FontNameSurrogate`],

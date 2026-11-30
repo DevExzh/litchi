@@ -216,7 +216,11 @@ impl Formatting {
                 format.number_format_id = GENERAL_FORMAT_ID;
             }
         }
-        for (index, format) in extended_formats.iter().enumerate() {
+        let style_slots = extended_formats
+            .iter()
+            .map(|format| matches!(format.kind, ExtendedFormatKind::Style))
+            .collect::<Vec<_>>();
+        for (index, format) in extended_formats.iter_mut().enumerate() {
             if index < 15 && !matches!(format.kind, ExtendedFormatKind::Style) {
                 return Err(invalid(
                     XF_RECORD,
@@ -226,36 +230,39 @@ impl Formatting {
             if index == 15 && !format.is_cell_format() {
                 return Err(invalid(XF_RECORD, "mandatory XF slot 15 is not a cell XF"));
             }
-            if let ExtendedFormatKind::Cell { parent_style_xf } = format.kind {
-                let parent = extended_formats
-                    .get(parent_style_xf as usize)
-                    .ok_or_else(|| {
-                        invalid(
-                            XF_RECORD,
-                            format!("XF {index} has out-of-range parent {parent_style_xf}"),
-                        )
-                    })?;
-                if !matches!(parent.kind, ExtendedFormatKind::Style) {
-                    return Err(invalid(
-                        XF_RECORD,
-                        format!("XF {index} parent {parent_style_xf} is not a style XF"),
-                    ));
-                }
+            // MS-XLS 2.4.353 makes ixfParent name a style XF. A cell XF whose
+            // parent is out of range (producers write 0xFFF, the style-XF
+            // marker) or another cell XF inherits from the Normal style XF 0,
+            // the style LibreOffice falls back to.
+            if let ExtendedFormatKind::Cell { parent_style_xf } = format.kind
+                && !style_slots
+                    .get(usize::from(parent_style_xf))
+                    .copied()
+                    .unwrap_or(false)
+            {
+                tolerance.report_mut().record(
+                    CellFormatDefect::ParentStyle,
+                    u32::from(format.index),
+                    u32::from(parent_style_xf),
+                );
+                format.kind = ExtendedFormatKind::Cell { parent_style_xf: 0 };
             }
         }
 
-        for extension in &xf_extensions {
-            if usize::from(extension.xf_index()) >= extended_formats.len() {
-                return Err(invalid(
-                    crate::xf_ext::XF_EXT_RECORD_TYPE,
-                    format!(
-                        "XFExt references XF index {} but only {} XF records exist",
-                        extension.xf_index(),
-                        extended_formats.len()
-                    ),
-                ));
+        // An XFExt that names an XF past the table extends no format; it is
+        // dropped.
+        let xf_count = extended_formats.len();
+        xf_extensions.retain(|extension| {
+            let exists = usize::from(extension.xf_index()) < xf_count;
+            if !exists {
+                tolerance.report_mut().record(
+                    CellFormatDefect::XfExtReference,
+                    u32::from(extension.xf_index()),
+                    u32::try_from(xf_count).unwrap_or(u32::MAX),
+                );
             }
-        }
+            exists
+        });
 
         for (dxf_index, dxf) in (0_u32..).zip(differential_formats.iter_mut()) {
             for id in dxf.number_format_ids_mut() {
