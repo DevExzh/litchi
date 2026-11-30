@@ -1,7 +1,12 @@
 use super::model::{
-    Error, OpenOptions, Package, Reader, Result, SourceLimitKind, SourceLimits,
+    Error, OpenOptions, Package, PackageMetadata, Reader, Result, SourceLimitKind, SourceLimits,
     preflight_declared_streams,
 };
+
+/// The property-set stream names [MS-OLEPS] 2.25 gives the summary
+/// information sets.
+const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
+const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
 use crate::document::Document;
 use crate::leniency::Leniency;
 use litchi_cfb::{OleError, OleFile, OleFileLimits, SharedOleFile, SharedOleFileLimits};
@@ -567,9 +572,21 @@ impl Package {
     }
 
     /// Return the typed package metadata projected at open.
-    #[must_use]
-    pub fn metadata(&self) -> &litchi_core::Metadata {
-        self.metadata.as_ref()
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Ole`] with [`OleError::CorruptedFile`] naming the
+    /// stream when `\u{5}SummaryInformation` or
+    /// `\u{5}DocumentSummaryInformation` is in the container but cannot be
+    /// read (its sector chain is broken). Empty metadata is never returned
+    /// for such a document.
+    pub fn metadata(&self) -> Result<&litchi_core::Metadata> {
+        match self.metadata.as_ref() {
+            PackageMetadata::Read(metadata) => Ok(metadata.as_ref()),
+            PackageMetadata::Unreadable(message) => {
+                Err(Error::Ole(OleError::CorruptedFile(message.clone())))
+            },
+        }
     }
 
     /// Source limits retained by this immutable package.
@@ -738,7 +755,23 @@ impl Package {
                 u64::try_from(source_limits.max_input_bytes()).unwrap_or(u64::MAX),
             )?,
         )?);
-        let metadata = shared.get_metadata().map(Into::into).map_err(Error::from)?;
+        // A property-set stream left unreadable by its container (its own
+        // sector chain is broken) does not stop the open: LibreOffice opens
+        // such a document, and the body never needs the stream. The metadata
+        // accessor reports the stream instead of returning empty metadata.
+        let unreadable = [SUMMARY_INFORMATION, DOCUMENT_SUMMARY_INFORMATION]
+            .into_iter()
+            .find_map(|name| shared.check_stream_readable(&[name]).err());
+        let metadata = match unreadable {
+            Some(OleError::CorruptedFile(message)) => PackageMetadata::Unreadable(message),
+            Some(error) => return Err(Error::Ole(error)),
+            None => PackageMetadata::Read(Box::new(
+                shared
+                    .get_metadata()
+                    .map(litchi_core::Metadata::from)
+                    .map_err(Error::from)?,
+            )),
+        };
         Ok(Self {
             shared,
             document,

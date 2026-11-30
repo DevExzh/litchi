@@ -1445,4 +1445,97 @@ mod damaged_containers {
             error_chain(&error)
         );
     }
+
+    /// Turns the first FAT link of the regular stream `name` back to its own
+    /// sector, so the stream's chain cycles and the container leaves it
+    /// unreadable.
+    fn break_regular_stream(bytes: &mut [u8], name: &str) {
+        let file = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes.to_vec()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let entry = file
+            .list_directory_entries(&[])
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .unwrap();
+        assert!(
+            !entry.is_minifat && entry.size > 512,
+            "{name} needs several sectors"
+        );
+        let start = usize::try_from(entry.start_sector).unwrap();
+        let difat = 0x4C + (start / 128) * 4;
+        let fat_sector = u32::from_le_bytes(bytes[difat..difat + 4].try_into().unwrap()) as usize;
+        let link = (fat_sector + 1) * 512 + (start % 128) * 4;
+        bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
+    }
+
+    /// A Word document whose only damage is one property-set stream opens:
+    /// its text reads, the container defect is reported, a metadata query
+    /// fails typed naming the stream instead of returning empty metadata,
+    /// metadata writes are refused, and a no-op save keeps the bytes.
+    #[test]
+    fn a_doc_with_an_unreadable_property_set_opens_and_its_metadata_fails_typed() {
+        let pristine = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
+        let expected = crate::open_bytes(pristine.clone()).unwrap().text().unwrap();
+        for name in ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"] {
+            let mut bytes = pristine.clone();
+            break_regular_stream(&mut bytes, name);
+            let file = crate::open_bytes(bytes.clone()).expect("the document opens");
+            assert_eq!(file.text().unwrap(), expected, "{name}");
+            let report = file.tolerance_report().unwrap();
+            assert!(
+                report
+                    .repairs()
+                    .iter()
+                    .any(|repair| repair.contains("broken sector chain unreadable")),
+                "{name}: {:?}",
+                report.repairs()
+            );
+            let error = file.metadata().expect_err("the metadata cannot be read");
+            assert_eq!(error.code(), Code::CorruptFile, "{name}: {error:?}");
+            assert_eq!(error.format(), Some(FileFormat::Doc));
+            assert!(
+                error_chain(&error).contains(&format!("{name:?}")),
+                "{}",
+                error_chain(&error)
+            );
+            let error = file
+                .set(
+                    "/metadata",
+                    crate::props! { crate::Key::wire("title") => "Edited" },
+                )
+                .expect_err("the metadata write needs the stream");
+            assert_eq!(error.code(), Code::CorruptFile, "{name}: {error:?}");
+            assert_eq!(file.to_bytes().unwrap(), bytes, "{name}");
+        }
+    }
+
+    /// A PowerPoint text edit over a file with an unreadable stream reports
+    /// the corruption naming the stream, not a capability refusal.
+    #[test]
+    fn a_ppt_text_edit_with_an_unreadable_stream_reports_the_stream() {
+        let mut bytes = std::fs::read(super::super::test_data(
+            "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+        ))
+        .unwrap();
+        let name = "\u{5}DocumentSummaryInformation";
+        break_regular_stream(&mut bytes, name);
+        let file = crate::open_bytes(bytes).expect("the presentation opens");
+        assert!(file.text().is_ok());
+        let error = file
+            .set(
+                "/slide[1]/shape[1]",
+                crate::props! { crate::Key::wire("text") => "Edited" },
+            )
+            .expect_err("the rewrite needs the unreadable stream");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains(&format!("{name:?}")),
+            "{}",
+            error_chain(&error)
+        );
+    }
 }

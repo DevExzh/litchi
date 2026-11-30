@@ -220,7 +220,7 @@ fn native_hyperlink_property_edits_require_resolved_fields_and_preserve_body_str
         let after = save(commit.package());
         let output = after.to_bytes().unwrap();
         assert_eq!(
-            after.metadata().title.as_deref(),
+            after.metadata().unwrap().title.as_deref(),
             Some("Earlier staged metadata")
         );
         let reread = links(&after);
@@ -317,7 +317,7 @@ fn native_summary_properties_keep_mac_codepage_dates_templates_and_saved_counts(
     ] {
         let bytes = native(name);
         let p = Package::from_bytes(&bytes).unwrap();
-        let m = p.metadata();
+        let m = p.metadata().unwrap();
         let review = name == FILES[2];
         assert_eq!(
             m.author.as_deref(),
@@ -357,7 +357,7 @@ fn native_metadata_crud_preserves_reserved_hyperlinks_macros_and_staged_changes(
     for name in FILES {
         let bytes = native(name);
         let p = Package::from_bytes(&bytes).unwrap();
-        let original = p.metadata().clone();
+        let original = p.metadata().unwrap().clone();
         let old_section = p
             .property_sets()
             .unwrap()
@@ -393,13 +393,16 @@ fn native_metadata_crud_preserves_reserved_hyperlinks_macros_and_staged_changes(
         let output = after.to_bytes().unwrap();
         assert_non_properties(&bytes, &output);
         assert_eq!(
-            after.metadata().title.as_deref(),
+            after.metadata().unwrap().title.as_deref(),
             Some("Native property review")
         );
-        assert_eq!(after.metadata().company.as_deref(), Some("Fixture review"));
-        assert_eq!(after.metadata().author, original.author);
-        assert_eq!(after.metadata().created, original.created);
-        assert_eq!(after.metadata().codepage, Some(10000));
+        assert_eq!(
+            after.metadata().unwrap().company.as_deref(),
+            Some("Fixture review")
+        );
+        assert_eq!(after.metadata().unwrap().author, original.author);
+        assert_eq!(after.metadata().unwrap().created, original.created);
+        assert_eq!(after.metadata().unwrap().codepage, Some(10000));
         let section = after
             .property_sets()
             .unwrap()
@@ -447,7 +450,7 @@ fn native_metadata_crud_preserves_reserved_hyperlinks_macros_and_staged_changes(
         assert!(props.remove("NativeUnicode").unwrap());
         let removed = e.commit().unwrap();
         let absent = save(removed.package());
-        assert_eq!(absent.metadata().title, None);
+        assert_eq!(absent.metadata().unwrap().title, None);
         assert_non_properties(&output, &absent.to_bytes().unwrap());
         assert_eq!(
             absent
@@ -559,7 +562,7 @@ fn native_associated_string_tables_round_trip_without_conflating_summary_templat
             if review { "native;word;review;003" } else { "" }
         );
         assert_eq!(strings.template_path(), "");
-        assert!(!p.metadata().template.as_ref().unwrap().is_empty());
+        assert!(!p.metadata().unwrap().template.as_ref().unwrap().is_empty());
         assert_eq!(strings.iter().len(), 18);
         assert_eq!(strings.to_bytes().unwrap(), table(&p, 32));
         assert_eq!(

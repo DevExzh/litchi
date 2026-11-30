@@ -801,7 +801,7 @@ pub(crate) struct EditProfile {
 pub struct Package {
     pub(super) shared: Arc<SharedOleFile>,
     pub(super) document: Document,
-    pub(super) metadata: Arc<litchi_core::Metadata>,
+    pub(super) metadata: Arc<PackageMetadata>,
     pub(super) source_limits: SourceLimits,
     pub(super) leniency: crate::leniency::Leniency,
     pub(super) edit_profile: Option<EditProfile>,
@@ -813,6 +813,18 @@ pub struct Package {
     /// the document is not encrypted. A body snapshot of these bytes then
     /// needs no second parse to pass the same reader gate.
     pub(super) strict_document: bool,
+}
+
+/// The property-set metadata projected at open, or why it cannot be read.
+#[derive(Debug)]
+pub(super) enum PackageMetadata {
+    /// The `\u{5}SummaryInformation` and `\u{5}DocumentSummaryInformation`
+    /// projection.
+    Read(Box<litchi_core::Metadata>),
+    /// One of those streams is in the container but cannot be read: the
+    /// container error's message, returned by [`Package::metadata`] instead
+    /// of empty metadata.
+    Unreadable(String),
 }
 
 /// See [`Package::body_source`]; one entry, replaced by an edit under other
