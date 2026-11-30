@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::Verb;
-use litchi_ops::{Code, File, ToleranceReport, open, open_bytes, props};
+use litchi_ops::{Code, ToleranceReport, open, open_bytes, props};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -133,7 +133,7 @@ fn word6_documents_convert_to_docx() {
         let file = open(fixture(name)).unwrap();
         let converted = file.convert_to(FileFormat::Docx).unwrap();
         let docx = open_bytes(converted.output).unwrap();
-        assert!(matches!(docx, File::Docx(_)), "{name}");
+        assert!(matches!(docx, litchi_ops::File::Docx(_)), "{name}");
         let source: String = file.text().unwrap().split_whitespace().take(5).collect();
         let target: String = docx.text().unwrap().split_whitespace().take(5).collect();
         assert_eq!(source, target, "{name}");
