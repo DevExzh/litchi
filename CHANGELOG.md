@@ -142,6 +142,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Compound files whose final sector is short now open.
+- Compound files whose FAT sectors are not marked `FATSECT`, that carry
+  sectors past the end of the FAT, or whose directory entries hold a stream
+  CLSID or a storage allocation now open, with each repair recorded; metadata
+  and object edits keep empty and nested storages instead of failing with
+  "CFB storage path ... does not exist".
+- A damaged compound file whose directory names a DOC, XLS or PPT host stream
+  is reported as a corrupt file of that format, not as an unrecognized file.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
   BIFF requires a non-empty author, so it writes one neutral space and reports
