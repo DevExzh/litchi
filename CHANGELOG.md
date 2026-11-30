@@ -146,6 +146,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Compound files whose final sector is short now open.
+- Compound files whose FAT sectors are not marked `FATSECT`, or that carry
+  sectors past the end of the FAT, now open, with each repair recorded.
+  Edits of files whose directory entries hold a stream CLSID or a storage
+  allocation no longer fail, and metadata and object edits keep empty and
+  nested storages and their class IDs and timestamps instead of failing with
+  "CFB storage path ... does not exist".
+- A damaged compound file whose directory names a DOC, XLS or PPT host stream
+  is reported as a corrupt file of that format, not as an unrecognized file.
 - Setting a DOC, XLS or PPT metadata property no longer fails over unrelated
   property-set values producers write (thumbnails in other clipboard formats,
   `VT_LPWSTR` under a byte code page, missing code pages, nonnumeric revision
