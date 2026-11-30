@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use super::codepage::CodePage;
 use super::header::{Header, PAGE};
 use super::pages::{self, Run};
-use super::properties::{Character, Division, Paragraph, Unread, running_head};
+use super::properties::{Character, Division, Paragraph, Tab, Unread, running_head};
 use super::tables::{self, Footnote, Summary};
 use super::{Defect, Omission, Version};
 use crate::leniency::ToleranceReport;
@@ -255,6 +255,10 @@ impl Story {
     /// Append `unit` with format `format`, extending the last run when it
     /// has the same format.
     fn push(&mut self, unit: u16, format: u32, budget: &mut Budget) {
+        // The text may grow to twice its length before it is complete.
+        if !budget.charge(2 * size_of::<u16>()) {
+            return;
+        }
         let at = self.len();
         match self.characters.last_mut() {
             Some(run) if run.2 == format && run.1 == at => run.1 += 1,
@@ -408,7 +412,7 @@ impl<'s> Lowering<'s> {
             Some(code_page) => code_page,
             None => {
                 self.report.record(Defect::CodePage, 0x7E);
-                CodePage::Us
+                CodePage::Multilingual
             },
         };
         let text_bytes = usize::try_from(text_len).unwrap_or(usize::MAX);
@@ -431,7 +435,9 @@ impl<'s> Lowering<'s> {
             text_end,
             &mut self.report,
             &mut self.budget,
-            |bytes, _, location| {
+            |bytes, budget, location| {
+                // Each stored tab stop is four bytes and decodes to one.
+                budget.charge(bytes.len().saturating_sub(22) / 4 * size_of::<Tab>());
                 let (paragraph, resorted) = Paragraph::parse(bytes, &mut unread);
                 if resorted {
                     sorted_tabs.get_or_insert(location);
@@ -616,7 +622,10 @@ impl<'s> Lowering<'s> {
     ) -> (Story, Vec<Section>) {
         let mut main = Story::default();
         let mut pending = Story::default();
-        let mut sections = Vec::with_capacity(divisions.len());
+        let mut sections = Vec::new();
+        if !self.budget.reserve_items(&mut sections, divisions.len()) {
+            return (main, sections);
+        }
         let mut references = footnotes.iter().map(|note| note.reference).peekable();
         let mut start = 0u32;
         for (index, division) in divisions.iter().enumerate() {

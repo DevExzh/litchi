@@ -12,7 +12,8 @@
 //! parses the text, its character and paragraph formatting, its divisions,
 //! running heads and footnotes, and presents them through the same
 //! [`crate::Document`] model as a Word 97 document. Text is decoded with the
-//! document's MS-DOS code page (437 or 850).
+//! document's MS-DOS code page: 437 or 850 as its header names, and 850,
+//! as LibreOffice reads them, for the earlier files whose header names none.
 //!
 //! The format is read-only. Everything the reader cannot carry into the
 //! document model is listed, never dropped silently: each entry appears in
@@ -133,7 +134,7 @@ pub enum Defect {
     /// missing right or bottom margin reads as zero.
     PageGeometry,
     /// A header naming a code page other than 437 and 850. The text is
-    /// decoded as code page 437, the code page Word for MS-DOS defaults to.
+    /// decoded as code page 850, as for a header that names none.
     CodePage,
     /// A summary sheet whose string offsets do not fit its page, or whose
     /// layout is not the Word for MS-DOS one. The document reads without
@@ -161,7 +162,7 @@ impl Defect {
             Self::DivisionTable => "read an inconsistent division table as one default division",
             Self::DivisionProperties => "read division properties outside the file as defaults",
             Self::PageGeometry => "read a text area larger than its page with zero margins",
-            Self::CodePage => "decoded text of an unknown code page as code page 437",
+            Self::CodePage => "decoded text of an unknown code page as code page 850",
             Self::Summary => "read an unreadable summary sheet as absent",
             Self::TabStops => "sorted the tab stops and dropped repeated positions",
             Self::SpecialCharacter => "read an unknown special character as its glyph",

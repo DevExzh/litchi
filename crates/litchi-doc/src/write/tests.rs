@@ -334,6 +334,68 @@ fn the_text_budget_is_charged_before_lowering() {
     }
 }
 
+fn limited(bytes: usize) -> SourceLimits {
+    SourceLimits::builder()
+        .max_aggregate_bytes(bytes)
+        .unwrap()
+        .build()
+        .unwrap()
+}
+
+fn assert_limited(bytes: &[u8], limits: SourceLimits) {
+    match lower(bytes, limits) {
+        Err(crate::package::Error::Limit { .. }) => {},
+        other => panic!("expected a limit error, got {other:?}"),
+    }
+}
+
+/// The budget a plain document of `len` text bytes stays within, with room
+/// for its tables.
+fn plain_budget(len: usize) -> SourceLimits {
+    let limits = limited(len * 16 + 64 * 1024);
+    let plain = File::plain(&vec![b'a'; len]).build();
+    lower(&plain, limits).expect("the plain document fits its budget");
+    limits
+}
+
+#[test]
+fn formatting_runs_are_charged_before_they_are_read() {
+    let len = 4000;
+    let limits = plain_budget(len);
+    let mut file = File::plain(&vec![b'a'; len]);
+    let base = PAGE as u32;
+    let len_u32 = u32::try_from(len).unwrap();
+    file.characters = (1..=len_u32)
+        .map(|end| (base + end, Some(vec![0, u8::try_from(end % 2).unwrap()])))
+        .collect();
+    assert_limited(&file.build(), limits);
+}
+
+#[test]
+fn division_tables_are_charged_before_they_are_read() {
+    let len = 4000;
+    let limits = plain_budget(len);
+    let mut file = File::plain(&vec![b'a'; len]);
+    let len_u32 = u32::try_from(len).unwrap();
+    file.divisions = (1..=len_u32).map(|end| (end, None)).collect();
+    assert_limited(&file.build(), limits);
+}
+
+#[test]
+fn footnote_tables_are_charged_before_they_are_read() {
+    let len = 8000;
+    let limits = plain_budget(len);
+    let mut text = vec![b'a'; len / 2];
+    text.extend(std::iter::repeat_n(b"\x05\r\n".as_slice(), len / 6).flatten());
+    let mut file = File::plain(&text);
+    let half = u32::try_from(len / 2).unwrap();
+    let total = u32::try_from(text.len()).unwrap();
+    let notes = u32::try_from(len / 6).unwrap();
+    file.footnotes = (0..notes).map(|index| (index, half + index * 3)).collect();
+    file.footnotes.push((total, total));
+    assert_limited(&file.build(), limits);
+}
+
 #[test]
 fn windows_write_is_refused() {
     let mut bytes = File::plain(b"Text\r\n").build();

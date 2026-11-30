@@ -122,8 +122,8 @@ impl Header {
         self.text_end - PAGE as u32
     }
 
-    /// The MS-DOS code page the header names, or 0 when it names none (as
-    /// Word for MS-DOS releases before the field existed write).
+    /// The MS-DOS code page the header names at offset 0x7E, or 0 when it
+    /// names none.
     #[must_use]
     pub const fn code_page(&self) -> u16 {
         self.code_page

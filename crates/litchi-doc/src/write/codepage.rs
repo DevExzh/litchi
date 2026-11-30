@@ -7,9 +7,10 @@
 /// The code pages a Word for MS-DOS header names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CodePage {
-    /// IBM PC United States, the code page Word for MS-DOS defaults to.
+    /// IBM PC United States.
     Us,
-    /// IBM PC Multilingual Latin 1.
+    /// IBM PC Multilingual Latin 1, also read for a header that names no
+    /// code page, as LibreOffice reads such files.
     Multilingual,
 }
 
@@ -18,8 +19,8 @@ impl CodePage {
     /// 0 (no code page named), 437 and 850.
     pub(super) const fn from_id(id: u16) -> Option<Self> {
         match id {
-            0 | 437 => Some(Self::Us),
-            850 => Some(Self::Multilingual),
+            437 => Some(Self::Us),
+            0 | 850 => Some(Self::Multilingual),
             _ => None,
         }
     }
@@ -101,7 +102,7 @@ mod tests {
         assert_eq!(CodePage::Multilingual.decode(0xE9), 'Ú');
         assert_eq!(CodePage::Us.decode(0xFF), '\u{a0}');
         assert_eq!(CodePage::Us.decode(0x1A), '→');
-        assert_eq!(CodePage::from_id(0), Some(CodePage::Us));
+        assert_eq!(CodePage::from_id(0), Some(CodePage::Multilingual));
         assert_eq!(CodePage::from_id(1252), None);
     }
 }

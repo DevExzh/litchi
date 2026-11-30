@@ -24,7 +24,8 @@ const FOD: usize = 6;
 const COUNT: usize = PAGE - 1;
 
 /// Read the runs of the formatting pages `pages`, covering the text from
-/// byte 128 to `text_end` in order. Text no run covers reads with
+/// byte 128 to `text_end` in order. `decode` reads one stored property
+/// group and charges what it allocates. Text no run covers reads with
 /// `P::default()`; a run that overlaps the one before it is cut to start
 /// after it, and every page is read once.
 pub(super) fn runs<P: Default + Clone>(
@@ -33,7 +34,7 @@ pub(super) fn runs<P: Default + Clone>(
     text_end: u32,
     report: &mut Report,
     budget: &mut Budget,
-    mut decode: impl FnMut(&[u8], &mut Report, u32) -> P,
+    mut decode: impl FnMut(&[u8], &mut Budget, u32) -> P,
 ) -> Vec<Run<P>> {
     let mut runs: Vec<Run<P>> = Vec::new();
     let mut cursor = PAGE as u32;
@@ -75,7 +76,7 @@ pub(super) fn runs<P: Default + Clone>(
                 P::default()
             } else {
                 match group(page, usize::from(offset)) {
-                    Some(bytes) => decode(bytes, report, location),
+                    Some(bytes) => decode(bytes, budget, location),
                     None => {
                         report.record(Defect::FormattedDiskPage, location);
                         P::default()
