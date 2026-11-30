@@ -40,7 +40,19 @@ pub(super) fn validate_section(section: &Section, version: u16) -> Result<(), Ol
         )));
     }
     if section.properties.len() > MAX_PROPERTY_COUNT {
-        return Err(invalid("Property count exceeds safety limit"));
+        return Err(OleError::LimitExceeded {
+            resource: "property-set section properties",
+            observed: u64::try_from(section.properties.len()).unwrap_or(u64::MAX),
+            maximum: u64::try_from(MAX_PROPERTY_COUNT).unwrap_or(u64::MAX),
+        });
+    }
+    if let Some(opaque) = &section.opaque_dictionary
+        && section.codepage.unwrap_or(CodePage::WINDOWS_1252) != opaque.codepage
+    {
+        return Err(invalid(format!(
+            "PID 0 is kept as unreadable bytes in code page {}; the section's code page cannot change",
+            opaque.codepage.id()
+        )));
     }
     let effective_codepage = section.codepage.map_or(DEFAULT_CODEPAGE, CodePage::id);
     for identifier in section.properties.keys() {

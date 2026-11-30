@@ -1,8 +1,8 @@
 //! Section and stream structure validation and serialization.
 
 use super::super::super::model::{
-    CodePage, DEFAULT_CODEPAGE, Guid, PID_CODEPAGE, PID_DICTIONARY, Section, Stream,
-    UNICODE_CODEPAGE, Value, align4_len, checked_add, checked_mul, checked_u32, invalid,
+    CodePage, DEFAULT_CODEPAGE, Guid, OpaqueDictionary, PID_CODEPAGE, PID_DICTIONARY, Section,
+    Stream, UNICODE_CODEPAGE, Value, align4_len, checked_add, checked_mul, checked_u32, invalid,
     try_clone_vec, try_hash_map_with_capacity, try_hash_set_with_capacity, try_vec_with_capacity,
     valid_named_property_identifier, valid_property_identifier,
 };
@@ -17,7 +17,7 @@ use super::wire::{
     append_u32, checked_range, decode_ansi_lossy, decode_utf16_lossy, encoded_ansi_len, pad4,
     read_guid, read_u16, read_u32, reserve_bytes, utf16_text_end,
 };
-use super::{Repairs, parse_typed_property, parse_typed_property_for_property};
+use super::{Repairs, parse_typed_property_for_property};
 use crate::leniency::{PropertyDefect, StreamDefect, StringDefect, ToleranceReport};
 use litchi_cfb::OleError;
 use litchi_cfb::consts::VT_I2;
@@ -37,7 +37,17 @@ pub(super) fn parse_non_simple_stream(data: &[u8]) -> Result<Stream, OleError> {
 }
 
 fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, OleError> {
-    if data.len() < PROPERTY_SET_HEADER_SIZE + SECTION_DESCRIPTOR_SIZE {
+    // A stream of zeros is a placeholder that was never written; it holds
+    // no property set rather than a corrupt one.
+    if data.iter().all(|byte| *byte == 0) {
+        return Ok(empty_stream(
+            data.len(),
+            Stream::VERSION_0,
+            0,
+            Guid::from_bytes([0; 16]),
+        ));
+    }
+    if data.len() < PROPERTY_SET_HEADER_SIZE {
         return Err(invalid("Property Set stream is too short"));
     }
     if read_u16(data, 0, "byte order")? != 0xfffe {
@@ -53,6 +63,18 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
     let class_identifier = read_guid(data, 8, "class identifier")?;
     let section_count = usize::try_from(read_u32(data, 24, "section count")?)
         .map_err(|_conversion_error| invalid("Property Set section count is too large"))?;
+    if section_count == 0 {
+        // Some converters write a bare header that declares no section.
+        return Ok(empty_stream(
+            data.len(),
+            version,
+            system_identifier,
+            class_identifier,
+        ));
+    }
+    if data.len() < PROPERTY_SET_HEADER_SIZE + SECTION_DESCRIPTOR_SIZE {
+        return Err(invalid("Property Set stream is too short"));
+    }
     if !(1..=2).contains(&section_count) {
         return Err(invalid(format!(
             "Property Set section count {section_count} is outside 1..=2"
@@ -101,25 +123,29 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
     let mut starts = try_vec_with_capacity(descriptors.len(), "property-set section ranges")?;
     starts.extend(descriptors.iter().map(|(_, start, _)| *start));
     starts.sort_unstable();
-    for (index, (_, start, end)) in descriptors.iter_mut().enumerate() {
+    let mut sections = try_vec_with_capacity(section_count, "property-set sections")?;
+    for (index, (format_identifier, start, end)) in descriptors.into_iter().enumerate() {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
         let implied_end = starts
             .iter()
             .copied()
-            .find(|other| *other > *start)
+            .find(|other| *other > start)
             .unwrap_or(data.len());
-        if *end > implied_end {
-            *end = implied_end;
-            tolerance.record(
-                StreamDefect::SectionSizeMismatch,
-                u32::try_from(index).unwrap_or(u32::MAX),
-            );
+        let mut end = end;
+        if end > implied_end {
+            end = implied_end;
+            tolerance.record(StreamDefect::SectionSizeMismatch, index);
         }
-    }
-
-    let mut sections = try_vec_with_capacity(section_count, "property-set sections")?;
-    for (format_identifier, start, end) in descriptors {
+        let implied = &data[start..implied_end];
+        let extent = section_extent(implied, end - start);
+        if extent > end - start {
+            // A size field that stops short of the section's own property
+            // table or values is wrong; the offsets locate the values, as
+            // LibreOffice reads them.
+            tolerance.record(StreamDefect::SectionSizeShort, index);
+        }
         sections.push(parse_section(
-            &data[start..end],
+            &implied[..extent],
             format_identifier,
             version,
             allow_indirect,
@@ -133,6 +159,61 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
         sections,
         tolerance,
     })
+}
+
+/// A parsed stream that holds no section, recorded as
+/// [`StreamDefect::EmptyStream`].
+fn empty_stream(
+    length: usize,
+    version: u16,
+    system_identifier: u32,
+    class_identifier: Guid,
+) -> Stream {
+    let mut tolerance = ToleranceReport::default();
+    tolerance.record(
+        StreamDefect::EmptyStream,
+        u32::try_from(length).unwrap_or(u32::MAX),
+    );
+    Stream {
+        version,
+        system_identifier,
+        class_identifier,
+        sections: Vec::new(),
+        tolerance,
+    }
+}
+
+/// The byte length a section is parsed over: its declared size, or the
+/// whole descriptor-implied range when the size ends before the property
+/// table or a property offset that the implied range still holds.
+fn section_extent(implied: &[u8], declared: usize) -> usize {
+    let short = || -> Option<bool> {
+        if declared < SECTION_HEADER_SIZE {
+            return Some(true);
+        }
+        let count = usize::try_from(read_u32(implied, 4, "property count").ok()?).ok()?;
+        let table_end = count
+            .checked_mul(PROPERTY_DESCRIPTOR_SIZE)?
+            .checked_add(SECTION_HEADER_SIZE)?;
+        if table_end > implied.len() {
+            return None;
+        }
+        if table_end > declared {
+            return Some(true);
+        }
+        Some((0..count).any(|index| {
+            let field = SECTION_HEADER_SIZE + index * PROPERTY_DESCRIPTOR_SIZE + 4;
+            read_u32(implied, field, "property offset")
+                .ok()
+                .and_then(|offset| usize::try_from(offset).ok())
+                .is_some_and(|offset| offset >= declared && offset < implied.len())
+        }))
+    };
+    if short().unwrap_or(false) {
+        implied.len()
+    } else {
+        declared
+    }
 }
 
 pub(super) fn serialize_stream(stream: &Stream) -> Result<Vec<u8>, OleError> {
@@ -221,42 +302,40 @@ fn serialize_stream_impl(
     Ok(out.into_bytes())
 }
 
-fn serialization_order(
-    property_order: &[u32],
-    properties: &HashMap<u32, Value>,
-    dictionary: &HashMap<u32, String>,
-) -> Result<Vec<u32>, OleError> {
-    let mut order = try_clone_vec(property_order, "property order")?;
+fn serialization_order(section: &Section) -> Result<Vec<u32>, OleError> {
+    let properties = &section.properties;
+    let has_dictionary = !section.dictionary.is_empty() || section.opaque_dictionary.is_some();
+    let mut order = try_clone_vec(&section.property_order, "property order")?;
     order
-        .try_reserve(properties.len())
+        .try_reserve(properties.len().saturating_add(1))
         .map_err(|source| allocation("property order", source))?;
-    if !dictionary.is_empty() && !order.contains(&PID_DICTIONARY) {
+    // Membership is tracked in a set, so building the order stays linear in
+    // the property count.
+    let mut present = try_hash_set_with_capacity(
+        order.len().saturating_add(properties.len()),
+        "property order set",
+    )?;
+    present.extend(order.iter().copied());
+    if has_dictionary && present.insert(PID_DICTIONARY) {
         order.insert(0, PID_DICTIONARY);
     }
     for id in properties.keys() {
-        if !order.contains(id) {
+        if present.insert(*id) {
             order.push(*id);
         }
     }
-    order.retain(|id| {
-        *id == PID_DICTIONARY && !dictionary.is_empty() || properties.contains_key(id)
-    });
+    order.retain(|id| *id == PID_DICTIONARY && has_dictionary || properties.contains_key(id));
     let mut order_ids = try_hash_set_with_capacity(order.len(), "property order set")?;
     for identifier in order.iter().copied() {
-        order_ids.insert(identifier);
-    }
-    if order_ids.len() != order.len() {
-        return Err(invalid("Duplicate property order identifier"));
+        if !order_ids.insert(identifier) {
+            return Err(invalid("Duplicate property order identifier"));
+        }
     }
     Ok(order)
 }
 
 fn serialize_section(section: &Section, maximum: Option<u64>) -> Result<Vec<u8>, OleError> {
-    let order = serialization_order(
-        &section.property_order,
-        &section.properties,
-        &section.dictionary,
-    )?;
+    let order = serialization_order(section)?;
     let table_end = checked_add(
         SECTION_HEADER_SIZE,
         checked_mul(
@@ -389,6 +468,10 @@ fn serialize_dictionary(
     maximum: Option<u64>,
 ) -> Result<Vec<u8>, OleError> {
     let mut out = ByteWriter::new(4, maximum, "serialized property dictionary")?;
+    if let Some(opaque) = &section.opaque_dictionary {
+        append_bytes(&mut out, &opaque.bytes, "serialized property dictionary")?;
+        return Ok(out.into_bytes());
+    }
     append_dictionary(&mut out, section, codepage)?;
     Ok(out.into_bytes())
 }
@@ -402,11 +485,7 @@ fn serialized_stream_len(stream: &Stream, descriptor_end: usize) -> Result<usize
 }
 
 fn serialized_section_len(section: &Section) -> Result<usize, OleError> {
-    let order = serialization_order(
-        &section.property_order,
-        &section.properties,
-        &section.dictionary,
-    )?;
+    let order = serialization_order(section)?;
     let table_end = checked_add(
         SECTION_HEADER_SIZE,
         checked_mul(
@@ -488,6 +567,9 @@ where
 }
 
 fn serialized_dictionary_len(section: &Section, codepage: u16) -> Result<usize, OleError> {
+    if let Some(opaque) = &section.opaque_dictionary {
+        return Ok(opaque.bytes.len());
+    }
     let mut out = CountingWriter::new();
     append_dictionary(&mut out, section, codepage)?;
     Ok(out.len())
@@ -528,17 +610,21 @@ fn parse_section(
     read_u32(data, 0, "section size")?;
     let property_count = usize::try_from(read_u32(data, 4, "property count")?)
         .map_err(|_conversion_error| invalid("Property count is too large"))?;
-    if property_count > MAX_PROPERTY_COUNT {
-        return Err(invalid(format!(
-            "Property count {property_count} exceeds the safety limit"
-        )));
-    }
+    // A count whose table does not fit the section is a grammar error, not
+    // a resource limit: only a table that is really present can exceed the
+    // safety ceiling.
     let table_end = property_count
         .checked_mul(PROPERTY_DESCRIPTOR_SIZE)
         .and_then(|size| SECTION_HEADER_SIZE.checked_add(size))
         .ok_or_else(|| invalid("Property table size overflow"))?;
     if table_end > data.len() {
         return Err(invalid("Property table exceeds its section"));
+    }
+    if property_count > MAX_PROPERTY_COUNT {
+        return Err(property_count_limit(
+            "property-set section properties",
+            property_count,
+        ));
     }
 
     let mut identifiers = try_hash_set_with_capacity(property_count, "property identifiers")?;
@@ -597,7 +683,9 @@ fn parse_section(
             {
                 return Err(invalid("PID 1 must be a VT_I2 codepage"));
             }
-            let value = parse_typed_property(bytes, DEFAULT_CODEPAGE, offset)?;
+            let (value, repairs) =
+                parse_typed_property_for_property(bytes, DEFAULT_CODEPAGE, offset, PID_CODEPAGE)?;
+            repairs.record(tolerance, PID_CODEPAGE);
             let Value::I2(signed) = value else {
                 return Err(invalid("PID 1 must contain a VT_I2 codepage"));
             };
@@ -621,11 +709,26 @@ fn parse_section(
     };
     let effective_codepage = codepage.unwrap_or(CodePage::WINDOWS_1252).id();
 
+    let mut opaque_dictionary = None;
     let (dictionary, dictionary_order) = match property_slice(PID_DICTIONARY)? {
-        Some((offset, bytes)) => {
-            let (dictionary, order, repairs) = parse_dictionary(bytes, effective_codepage, offset)?;
-            repairs.record(tolerance, PID_DICTIONARY);
-            (dictionary, order)
+        Some((offset, bytes)) => match parse_dictionary(bytes, effective_codepage, offset) {
+            Ok((dictionary, order, repairs)) => {
+                repairs.record(tolerance, PID_DICTIONARY);
+                (dictionary, order)
+            },
+            // Producers that store a typed value under PID 0 are read as
+            // POI reads them, without names, and the bytes are kept as they
+            // are so a rewrite does not lose them. The safety limit is a
+            // `LimitExceeded` error and stays fatal.
+            Err(OleError::InvalidFormat(_)) => {
+                opaque_dictionary = Some(OpaqueDictionary {
+                    bytes: try_clone_vec(bytes, "opaque property dictionary")?,
+                    codepage: codepage.unwrap_or(CodePage::WINDOWS_1252),
+                });
+                tolerance.record(PropertyDefect::OpaqueDictionary, PID_DICTIONARY);
+                (HashMap::new(), Vec::new())
+            },
+            Err(error) => return Err(error),
         },
         None => (HashMap::new(), Vec::new()),
     };
@@ -660,16 +763,15 @@ fn parse_section(
             // One malformed value no longer costs every other property in
             // the section: as POI resolves properties independently and Word
             // shows the readable ones, the property is dropped and recorded.
-            // Only grammar failures degrade;
-            // allocation failures and resource limits stay fatal.
+            // Only grammar failures degrade, and the per-value element-count
+            // and nesting guards are grammar failures here: that value is
+            // dropped and the stream becomes unrewritable. Allocation
+            // failures propagate unchanged and stay fatal, as do the
+            // section and dictionary ceilings checked above.
             Err(OleError::InvalidFormat(_)) => {
                 tolerance.record(PropertyDefect::MalformedValue, *identifier);
             },
-            Err(error) => {
-                return Err(invalid(format!(
-                    "Property {identifier} at section offset {start} is invalid: {error}"
-                )));
-            },
+            Err(error) => return Err(error),
         }
     }
     let mut dictionary = dictionary;
@@ -695,9 +797,20 @@ fn parse_section(
         properties,
         property_order,
         dictionary_order,
+        opaque_dictionary,
     };
     validate_section(&section, version)?;
     Ok(section)
+}
+
+/// The typed resource-limit error for a section or dictionary count above
+/// [`MAX_PROPERTY_COUNT`]; unlike a grammar error it is never read past.
+fn property_count_limit(resource: &'static str, observed: usize) -> OleError {
+    OleError::LimitExceeded {
+        resource,
+        observed: u64::try_from(observed).unwrap_or(u64::MAX),
+        maximum: u64::try_from(MAX_PROPERTY_COUNT).unwrap_or(u64::MAX),
+    }
 }
 
 fn parse_dictionary(
@@ -708,13 +821,16 @@ fn parse_dictionary(
     let mut reader = ValueReader::new(data, property_offset);
     let count = usize::try_from(reader.read_u32("dictionary count")?)
         .map_err(|_conversion_error| invalid("Dictionary count is too large"))?;
-    if count > MAX_PROPERTY_COUNT {
-        return Err(invalid(format!(
-            "Dictionary count {count} exceeds the safety limit"
-        )));
-    }
+    // As for the property table, a count the bytes cannot hold is a grammar
+    // error before it is a resource limit.
     if count > reader.remaining_len() / 8 {
         return Err(invalid("Dictionary count exceeds its property range"));
+    }
+    if count > MAX_PROPERTY_COUNT {
+        return Err(property_count_limit(
+            "property-set dictionary entries",
+            count,
+        ));
     }
     let mut dictionary = try_hash_map_with_capacity(count, "property dictionary")?;
     let mut order = try_vec_with_capacity(count, "dictionary order")?;

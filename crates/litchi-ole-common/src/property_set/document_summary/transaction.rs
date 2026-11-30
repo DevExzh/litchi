@@ -11,7 +11,7 @@ use super::model::{
     PARAGRAPH_COUNT, PRESENTATION_FORMAT, SCALE, SHARED_DOCUMENT, SLIDE_COUNT, Snapshot, VERSION,
     Version,
 };
-use super::validation::validate_section;
+use super::validation::validate_changes;
 use crate::vba_signature;
 use litchi_cfb::OleError;
 
@@ -34,15 +34,23 @@ impl<'source> Edit<'source> {
         })
     }
 
-    /// Publishes the draft after rechecking the complete PIDDSI invariant set.
+    /// Publishes the draft after checking the PIDDSI rules for what changed.
+    ///
+    /// Every property the edit added or changed must satisfy its typed
+    /// rule; properties kept from the source are preserved as they were
+    /// read. A changed section without a `CodePage` gets the Windows-1252
+    /// one its strings were read with, which leaves their bytes unchanged.
     ///
     /// # Errors
     ///
-    /// Returns an error if the draft no longer satisfies the typed Document
-    /// Summary Information invariants.
-    pub fn commit(self) -> Result<Commit<'source>, OleError> {
-        validate_section(&self.section)?;
+    /// Returns an error if a changed property, or the changed section as a
+    /// whole, breaks a Document Summary Information invariant.
+    pub fn commit(mut self) -> Result<Commit<'source>, OleError> {
         let changed = self.source != &self.section;
+        if changed && self.section.page().is_none() {
+            self.section.set_page(CodePage::WINDOWS_1252);
+        }
+        validate_changes(&self.section, Some(self.source))?;
         Ok(Commit {
             patch: Patch {
                 source: self.source,
@@ -68,8 +76,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_category(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(CATEGORY, value, "category")
     }
@@ -78,8 +85,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_presentation_format(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(PRESENTATION_FORMAT, value, "presentation format")
     }
@@ -191,8 +197,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_manager(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(MANAGER, value, "manager")
     }
@@ -201,8 +206,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_company(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(COMPANY, value, "company")
     }
@@ -257,8 +261,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_content_type(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(CONTENT_TYPE, value, "content type")
     }
@@ -267,8 +270,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_content_status(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(CONTENT_STATUS, value, "content status")
     }
@@ -277,8 +279,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_language(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(LANGUAGE, value, "language")
     }
@@ -287,8 +288,7 @@ impl<'source> Edit<'source> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the text violates the typed string constraints or
-    /// the section has no code page.
+    /// Returns an error if the text violates the typed string constraints.
     pub fn set_document_version(&mut self, value: &str) -> Result<(), OleError> {
         self.set_string(DOCUMENT_VERSION, value, "document version")
     }
@@ -343,10 +343,11 @@ impl<'source> Edit<'source> {
     fn set_string(&mut self, identifier: u32, value: &str, field: &str) -> Result<(), OleError> {
         validate_text(value, field)?;
         let text = try_clone_string(value, "PIDDSI string")?;
+        // A section without PID 1 was read as Windows-1252; the commit
+        // records that page.
         let property_value = match self.section.page() {
             Some(CodePage::Utf16Le) => Value::Lpwstr(text),
-            Some(CodePage::Mbcs(_)) => Value::Lpstr(text),
-            None => return Err(invalid("Document Summary Information has no CodePage")),
+            Some(CodePage::Mbcs(_)) | None => Value::Lpstr(text),
         };
         self.set_value(identifier, property_value)
     }
