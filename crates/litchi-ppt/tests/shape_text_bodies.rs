@@ -321,8 +321,10 @@ fn nested_storages_are_republished_with_their_metadata() {
     );
 }
 
-#[test]
-fn a_dual_format_presentation_is_not_edited() {
+/// A dual-format copy of a one-slide deck: its streams in
+/// `PP97_DUALSTORAGE`, a root copy standing in for the PowerPoint 95
+/// presentation, and a PowerPoint 95 `Header` stream.
+fn dual_format_deck() -> Vec<u8> {
     use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();
@@ -340,28 +342,69 @@ fn a_dual_format_presentation_is_not_edited() {
         let mut nested = vec!["PP97_DUALSTORAGE"];
         nested.extend_from_slice(&names);
         dual.create_stream(&nested, &data).unwrap();
-        // The root copy stands in for the PowerPoint 95 presentation.
         dual.create_stream(&names, &data).unwrap();
     }
     dual.create_stream(&["Header"], &[0; 57]).unwrap();
     let mut output = std::io::Cursor::new(Vec::new());
     dual.write_to(&mut output).unwrap();
-    let package = Package::from_bytes(&output.into_inner()).unwrap();
+    output.into_inner()
+}
+
+/// Whether `error` or one of its sources is the dual-format refusal.
+fn is_dual_format_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source = Some(error);
+    while let Some(current) = source {
+        if matches!(
+            current.downcast_ref::<slide_order::Error>(),
+            Some(slide_order::Error::Refused(
+                slide_order::Refusal::DualFormatSource
+            ))
+        ) || matches!(
+            current.downcast_ref::<litchi_ppt::Error>(),
+            Some(litchi_ppt::Error::DualFormat)
+        ) {
+            return true;
+        }
+        source = current.source();
+    }
+    false
+}
+
+#[test]
+fn a_dual_format_presentation_is_not_edited() {
+    let package = Package::from_bytes(&dual_format_deck()).unwrap();
     assert_eq!(texts(&package), ["Title"]);
     let mut edit = package.edit().unwrap();
     let error = edit.set_shape_text(target(0), "LitchiMarker").unwrap_err();
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
-    let mut unsupported = false;
-    while let Some(current) = source {
-        unsupported |= matches!(
-            current.downcast_ref::<slide_order::Error>(),
-            Some(slide_order::Error::Refused(
-                slide_order::Refusal::UnsupportedSource
-            ))
-        );
-        source = current.source();
-    }
-    assert!(unsupported, "{error}");
+    assert!(is_dual_format_refusal(&error), "{error}");
+    let mut edit = package.edit().unwrap();
+    let error = edit.set_slide_hidden(Position::new(0), true).unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+    // The embedded-object and equation editors share the same gate.
+    let objects = package.edit_objects().unwrap();
+    let error = objects.objects().unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_dual_format_presentation_gains_no_equation() {
+    let package = Package::from_bytes(&dual_format_deck()).unwrap();
+    let error = package
+        .edit_equations()
+        .and_then(|mut edit| {
+            edit.add(
+                Position::new(0),
+                576,
+                1152,
+                24.0,
+                litchi_ppt::equation::Source::Latex("x"),
+                &litchi_equation::Limits::DEFAULT,
+            )?;
+            edit.commit()
+        })
+        .unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
 }
 
 /// `source` with storages `AObj` and `Object1`, each holding copies of the
@@ -498,4 +541,134 @@ fn libreoffice_paragraph_runs_follow_a_length_change() {
             "A replacement of another length"
         );
     }
+}
+
+/// A one-slide text deck without a `Pictures` stream, with the nested
+/// storages of [`with_nested_storages`].
+fn nested_deck_without_pictures() -> Vec<u8> {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 200, 40, "Title").unwrap();
+    let source = with_nested_storages(&encode(writer));
+    let ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(source.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    assert!(!ole.exists(&["Pictures"]));
+    source
+}
+
+/// Checks that `published` keeps the nested storages of `source` and gained
+/// a root `Pictures` stream.
+fn assert_pictures_created_beside_nested_storages(source: &[u8], published: &[u8]) {
+    assert_eq!(storages(published), storages(source));
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(published),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        ole.open_stream(&["MsoDataStore", "Item"]).unwrap(),
+        b"<custom-xml/>"
+    );
+    assert!(!ole.open_stream(&["Pictures"]).unwrap().is_empty());
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_is_added_beside_nested_storages() {
+    let source = nested_deck_without_pictures();
+    let package = Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit_equations().unwrap();
+    edit.add(
+        Position::new(0),
+        576,
+        1152,
+        24.0,
+        litchi_ppt::equation::Source::Latex(r"E=mc^{2}"),
+        &litchi_equation::Limits::DEFAULT,
+    )
+    .unwrap();
+    let published = edit.commit().unwrap().package().to_bytes().unwrap();
+    assert_pictures_created_beside_nested_storages(&source, &published);
+}
+
+#[test]
+fn a_slide_with_a_picture_is_transferred_beside_nested_storages() {
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_picture_as(
+            slide,
+            20,
+            30,
+            200,
+            120,
+            png,
+            litchi_ppt::writer::PictureKind::Png,
+        )
+        .unwrap();
+    let donor = Package::from_bytes(&encode(writer)).unwrap();
+    // A receiver whose removed second slide frees drawing identifiers for
+    // the transferred shapes, then given the nested storages.
+    let mut writer = Builder::new();
+    let live = writer.add_slide().unwrap();
+    writer
+        .add_textbox(live, 10, 10, 100, 30, "receiver")
+        .unwrap();
+    let orphan = writer.add_slide().unwrap();
+    for offset in [0, 30, 60, 90] {
+        writer
+            .add_rectangle(orphan, 10 + offset, 20, 20, 20)
+            .unwrap();
+    }
+    let built = Package::from_bytes(&encode(writer)).unwrap();
+    let mut remove = built.edit().unwrap();
+    remove.remove_slide(Position::new(1)).unwrap();
+    let source = with_nested_storages(&remove.commit().unwrap().package().to_bytes().unwrap());
+    assert!(
+        litchi_cfb::OleFile::open(
+            std::io::Cursor::new(source.as_slice()),
+            litchi_cfb::OleFileLimits::default()
+        )
+        .unwrap()
+        .open_stream(&["Pictures"])
+        .is_err()
+    );
+    let receiver = Package::from_bytes(&source).unwrap();
+    let chain = |error: &dyn std::error::Error| {
+        let mut chain = error.to_string();
+        let mut cause = error.source();
+        while let Some(current) = cause {
+            chain.push_str(" <- ");
+            chain.push_str(&current.to_string());
+            cause = current.source();
+        }
+        chain
+    };
+    let plan = receiver
+        .plan_transfer_from(&donor, Position::new(0))
+        .unwrap_or_else(|error| panic!("{}", chain(&error)));
+    let mut edit = receiver.edit().unwrap();
+    edit.insert_transfer(Position::new(1), &plan)
+        .unwrap_or_else(|error| panic!("{}", chain(&error)));
+    let published = edit
+        .commit()
+        .unwrap_or_else(|error| panic!("{}", chain(&error)))
+        .package()
+        .to_bytes()
+        .unwrap();
+    assert_pictures_created_beside_nested_storages(&source, &published);
+    assert_eq!(
+        Package::from_bytes(&published)
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .slides()
+            .unwrap()
+            .len(),
+        2
+    );
 }

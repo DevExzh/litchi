@@ -249,6 +249,10 @@ pub enum Refusal {
     /// incremental publisher cannot preserve faithfully. Signed sources have
     /// the more precise [`Refusal::Signed`] policy below.
     UnsupportedSource,
+    /// The file is dual-format: the presentation `PowerPoint` 97 and later
+    /// read sits in a `PP97_DUALSTORAGE` storage beside a `PowerPoint` 95
+    /// copy that an edit cannot update.
+    DualFormatSource,
     /// The CFB carries a digital-signature component.  Read-only planning and
     /// exact no-op transactions remain valid, but any changed publication
     /// would invalidate the signature and is refused before a lower-level
@@ -313,6 +317,9 @@ impl fmt::Display for Refusal {
             ),
             Self::Signed => formatter.write_str(
                 "PPT signed source cannot be changed through the safe slide-order transaction",
+            ),
+            Self::DualFormatSource => formatter.write_str(
+                "PPT dual-format source keeps a PowerPoint 95 copy that an edit cannot update",
             ),
             Self::RepairedUserEditChain => formatter
                 .write_str("PPT source contains a repaired UserEdit chain and is read-only"),
@@ -405,6 +412,7 @@ impl Refusal {
             | Self::UnsupportedPatch { .. }
             | Self::JoinConflict { .. } => RefusalKind::UnsupportedOperation,
             Self::UnsupportedSource
+            | Self::DualFormatSource
             | Self::RepairedUserEditChain
             | Self::ReviewHistoryDependency
             | Self::UnsupportedSlideDependency { .. }
@@ -1327,16 +1335,18 @@ impl Snapshot {
         if self.has_review_history {
             return Err(Error::Refused(Refusal::ReviewHistoryDependency));
         }
-        require_single_presentation_copy(self.bytes())
-            .and_then(|()| {
-                crate::embedded::object::Editor::open_records_arc_with_limit(
-                    self.shared_bytes(),
-                    self.limits.max_package_bytes,
-                    self.limits,
-                )
-                .map(|_editor| ())
-            })
-            .map_err(|_error| Error::Refused(Refusal::UnsupportedSource))
+        // The record editor republishes nested storages with their exact
+        // streams and directory metadata and refuses a dual-format file.
+        crate::embedded::object::Editor::open_records_arc_with_limit(
+            self.shared_bytes(),
+            self.limits.max_package_bytes,
+            self.limits,
+        )
+        .map(|_editor| ())
+        .map_err(|error| match error {
+            PackageError::DualFormat => Error::Refused(Refusal::DualFormatSource),
+            _ => Error::Refused(Refusal::UnsupportedSource),
+        })
     }
 
     fn require_position(&self, position: Position) -> Result<()> {
@@ -1426,21 +1436,6 @@ impl ShapeTextReplacement {
     pub fn text(&self) -> &str {
         &self.text
     }
-}
-
-/// Refuses a dual-format file, whose `PP97_DUALSTORAGE` storage holds the
-/// presentation that `PowerPoint` 97 and later read beside a `PowerPoint` 95
-/// copy in the root storage: an edit of the newer copy would leave the
-/// older one stale. Other nested storages are republished with their exact
-/// streams and directory metadata.
-fn require_single_presentation_copy(source: &[u8]) -> crate::package::Result<()> {
-    let ole = litchi_cfb::OleFile::open(Cursor::new(source), litchi_cfb::OleFileLimits::default())?;
-    if ole.directory_exists(&["PP97_DUALSTORAGE"]) {
-        return Err(PackageError::InvalidFormat(
-            "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update".into(),
-        ));
-    }
-    Ok(())
 }
 
 /// Flattens an aggregate shape-text plan only after all finite admission
@@ -6941,26 +6936,20 @@ fn append_raw_record(
     Ok(())
 }
 
+/// The root `Pictures` stream of an editable presentation, which keeps its
+/// streams in the root storage (the record editor refuses dual-format
+/// files); empty when there is none. A `Pictures` stream of an embedded
+/// presentation's storage is never read.
 fn picture_stream(snapshot: &Snapshot) -> Result<Vec<u8>> {
     let mut ole = litchi_cfb::OleFile::open(
         Cursor::new(snapshot.bytes()),
         litchi_cfb::OleFileLimits::default(),
     )
     .map_err(PackageError::from)?;
-    let paths = ole
-        .list_streams()
-        .into_iter()
-        .filter(|path| path.last().is_some_and(|name| name == "Pictures"))
-        .collect::<Vec<_>>();
-    match paths.as_slice() {
-        [] => Ok(Vec::new()),
-        [path] => {
-            let refs = path.iter().map(String::as_str).collect::<Vec<_>>();
-            Ok(ole.open_stream(&refs).map_err(PackageError::from)?)
-        },
-        _ => Err(
-            PackageError::Corrupted("PPT package contains multiple Pictures streams".into()).into(),
-        ),
+    match ole.open_stream(&["Pictures"]) {
+        Ok(pictures) => Ok(pictures),
+        Err(litchi_cfb::OleError::StreamNotFound) => Ok(Vec::new()),
+        Err(error) => Err(PackageError::from(error).into()),
     }
 }
 

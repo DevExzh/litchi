@@ -106,6 +106,12 @@ fn open_with_limit(
     }
     let mut ole = OleFile::open(Cursor::new(bytes.clone()), cfb_limits)?;
     let signed = reject_unsupported_package(&ole, admit_signature)?;
+    // Every editor publishes through this owner, so it alone refuses a
+    // dual-format file: an edit of the `PP97_DUALSTORAGE` copy would leave
+    // the root `PowerPoint` 95 copy stale.
+    if ole.directory_exists(&["PP97_DUALSTORAGE"]) {
+        return Err(Error::DualFormat);
+    }
     let directory = read_directory(&ole)?;
     let paths = ole.list_streams();
 

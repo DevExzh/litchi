@@ -229,15 +229,52 @@ fn replay_directory_metadata(writer: &mut OleWriter, directory: &SourceDirectory
     Ok(())
 }
 
+/// Whether `published` keeps every root, storage and stream entry of
+/// `source` at the same path with the same metadata. An entry the editor
+/// created (a `Pictures` stream it added, say) may follow; it must be a
+/// stream with the default metadata MS-CFB 2.6.3 gives a new stream: no
+/// state bits and zero timestamps.
+fn keeps_source_directory(source: &SourceDirectory, published: &SourceDirectory) -> bool {
+    use std::collections::BTreeMap;
+    let storages = published
+        .storages
+        .iter()
+        .cloned()
+        .collect::<BTreeMap<_, _>>();
+    let streams = published
+        .streams
+        .iter()
+        .cloned()
+        .collect::<BTreeMap<_, _>>();
+    let created = super::super::EntryMetadata::default();
+    published.root == source.root
+        && storages.len() == source.storages.len()
+        && source
+            .storages
+            .iter()
+            .all(|(path, metadata)| storages.get(path) == Some(metadata))
+        && source
+            .streams
+            .iter()
+            .all(|(path, metadata)| streams.get(path) == Some(metadata))
+        && streams.iter().all(|(path, metadata)| {
+            *metadata == created
+                || source
+                    .streams
+                    .iter()
+                    .any(|(source_path, _)| source_path == path)
+        })
+}
+
 fn validate_rewrite(editor: &Editor, bytes: Vec<u8>) -> Result<Vec<u8>> {
     let mut reopen = OleFile::open(Cursor::new(bytes.as_slice()), editor.cfb_limits)?;
-    if !editor.directory.storages.is_empty()
-        && super::super::lifecycle::open::read_directory(&reopen)?.sorted()
-            != editor.directory.clone().sorted()
-    {
-        return Err(Error::Corrupted(
-            "PPT publication did not keep the source's storage directory metadata".into(),
-        ));
+    if !editor.directory.storages.is_empty() {
+        let published = super::super::lifecycle::open::read_directory(&reopen)?;
+        if !keeps_source_directory(&editor.directory, &published) {
+            return Err(Error::Corrupted(
+                "PPT publication did not keep the source's storage directory metadata".into(),
+            ));
+        }
     }
     let document = reopen.open_stream(&stream_refs(&editor.document_path))?;
     let current_user = reopen.open_stream(&stream_refs(&editor.current_user_path))?;

@@ -726,6 +726,11 @@ pub enum Error {
         /// Human-readable name of the originating `PowerPoint` release.
         name: &'static str,
     },
+    /// A dual-format file keeps the presentation `PowerPoint` 97 and later
+    /// read in a `PP97_DUALSTORAGE` storage beside a `PowerPoint` 95 copy
+    /// in the root storage. Editing the newer copy would leave the older one
+    /// stale, so the file is read but never published.
+    DualFormat,
 }
 
 impl std::fmt::Debug for Error {
@@ -800,6 +805,7 @@ impl std::fmt::Debug for Error {
                 .debug_struct("Error::UnsupportedVersion")
                 .field("name", name)
                 .finish(),
+            Self::DualFormat => formatter.write_str("Error::DualFormat"),
         }
     }
 }
@@ -904,6 +910,9 @@ impl std::fmt::Display for Error {
                 f,
                 "{name} presentations predate the PowerPoint 97 binary format and are not supported"
             ),
+            Error::DualFormat => f.write_str(
+                "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update",
+            ),
         }
     }
 }
@@ -932,7 +941,8 @@ impl std::error::Error for Error {
             | Self::UnsupportedEncryption(_)
             | Self::MalformedEncryptionHeader(_)
             | Self::EncryptionPolicy
-            | Self::UnsupportedVersion { .. } => None,
+            | Self::UnsupportedVersion { .. }
+            | Self::DualFormat => None,
         }
     }
 }
@@ -1079,6 +1089,9 @@ impl From<Error> for litchi_core::Error {
             Error::UnsupportedVersion { name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} presentations predate the PowerPoint 97 binary format and are not supported"
             )),
+            Error::DualFormat => litchi_core::Error::Unsupported(
+                "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update".into(),
+            ),
         }
     }
 }
