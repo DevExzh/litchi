@@ -18,7 +18,7 @@ use super::fkp::{self, Kind, Run};
 use super::sprm::{self, CharacterHints, Targets};
 use super::styles::Stylesheet;
 use super::text::{self, Charset, Decoder, PieceTable};
-use super::{Defect, Omission, Version, strings};
+use super::{Defect, Omission, strings};
 use crate::leniency::ToleranceReport;
 use crate::package::{EncryptionKind, Error, Result, SourceLimitKind, SourceLimits};
 
@@ -69,12 +69,22 @@ mod pointer {
 }
 
 /// The repairs and omissions found while lowering.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Report {
     tolerance: ToleranceReport,
     /// Opcodes already recorded as unknown and as unmapped.
     seen: [[bool; 256]; 2],
     omissions: Vec<Omission>,
+}
+
+impl Default for Report {
+    fn default() -> Self {
+        Self {
+            tolerance: ToleranceReport::default(),
+            seen: [[false; 256]; 2],
+            omissions: Vec::new(),
+        }
+    }
 }
 
 impl Report {
@@ -104,7 +114,6 @@ impl Report {
 /// A Word 6.0/95 document lowered to the Word 97 representation.
 #[derive(Debug)]
 pub(crate) struct Lowered {
-    pub(crate) version: Version,
     pub(crate) word_document: Vec<u8>,
     pub(crate) table: Vec<u8>,
     pub(crate) data: Option<Vec<u8>>,
@@ -310,21 +319,23 @@ impl<'s> Lowering<'s> {
 
         let (chp_first, chp_count) = self.fib.character_pages();
         let (pap_first, pap_count) = self.fib.paragraph_pages();
+        let chp_location = self.location(pointer::PLCFBTE_CHPX);
         let chp_pages = fkp::pages(
             self.word6_table(pointer::PLCFBTE_CHPX),
             chp_first,
             chp_count,
             self.source,
             &mut self.report,
-            self.location(pointer::PLCFBTE_CHPX),
+            chp_location,
         );
+        let pap_location = self.location(pointer::PLCFBTE_PAPX);
         let pap_pages = fkp::pages(
             self.word6_table(pointer::PLCFBTE_PAPX),
             pap_first,
             pap_count,
             self.source,
             &mut self.report,
-            self.location(pointer::PLCFBTE_PAPX),
+            pap_location,
         );
         let chp_runs = fkp::runs(&chp_pages, Kind::Character, self.source, &mut self.report);
         let pap_runs = fkp::runs(&pap_pages, Kind::Paragraph, self.source, &mut self.report);
@@ -335,7 +346,7 @@ impl<'s> Lowering<'s> {
 
         self.lower_pages(&chp_runs, Kind::Character, pointer::PLCFBTE_CHPX, &mut word_document);
         self.lower_pages(&pap_runs, Kind::Paragraph, pointer::PLCFBTE_PAPX, &mut word_document);
-        self.lower_pieces(&pieces);
+        self.lower_pieces(&pieces, &pap_runs);
         let header_flags = self.lower_sections(&mut word_document);
         self.lower_headers(&header_flags);
         let stylesheet = {
@@ -370,7 +381,6 @@ impl<'s> Lowering<'s> {
         }
         self.write_fib(&mut word_document);
         Ok(Lowered {
-            version: self.fib.version(),
             word_document,
             table: self.table,
             data: self.data,
@@ -571,9 +581,28 @@ impl<'s> Lowering<'s> {
 
     /// Lower the piece table to a Word 97 CLX of Unicode pieces whose
     /// modifiers all name lowered `Prc` groups.
-    fn lower_pieces(&mut self, pieces: &PieceTable) {
+    ///
+    /// A fast save can leave table properties in a piece modifier. They
+    /// apply only to the row-end paragraphs of the piece, so such a piece is
+    /// split at its paragraph ends and the table properties are kept only on
+    /// the parts that end a table row, where Word 97 expects them.
+    fn lower_pieces(&mut self, pieces: &PieceTable, pap_runs: &[Vec<Run>]) {
+        let mut row_ends: Vec<(u32, bool)> = pap_runs
+            .iter()
+            .flatten()
+            .map(|run| {
+                let sprms = sprm::collect(&run.grpprl, run.location, &mut Report::default());
+                let row_end = sprms
+                    .iter()
+                    .rev()
+                    .find(|sprm| sprm.opcode == 25)
+                    .is_some_and(|sprm| sprm.operand.first().is_some_and(|&value| value != 0));
+                (run.end, row_end)
+            })
+            .collect();
+        row_ends.sort_unstable();
         let mut groups: Vec<Vec<u8>> = Vec::new();
-        let mut descriptors = Vec::with_capacity(pieces.pieces.len());
+        let mut descriptors: Vec<(u32, u32, u16, u16)> = Vec::with_capacity(pieces.pieces.len());
         for piece in &pieces.pieces {
             let location = piece.fc;
             let word6 = if piece.prm == 0 {
@@ -583,20 +612,38 @@ impl<'s> Lowering<'s> {
             } else {
                 pieces.groups.get(usize::from(piece.prm >> 1)).cloned()
             };
-            let prm = word6.map_or(0, |grpprl| {
-                let (mut mapping, report, _) = self.mapping();
-                let sprms = sprm::collect(&grpprl, location, report);
-                let lowered = sprm::lower(&sprms, &mut mapping, location, report);
-                if lowered.is_empty() {
-                    return 0;
-                }
-                let index = groups.iter().position(|group| *group == lowered).unwrap_or_else(|| {
-                    groups.push(lowered);
-                    groups.len() - 1
-                });
-                u16::try_from(index).map_or(0, |index| (index << 1) | 1)
+            let sprms = word6.map_or_else(Vec::new, |grpprl| {
+                sprm::collect(&grpprl, location, &mut self.report)
             });
-            descriptors.push((piece, prm));
+            let flags = piece.flags & 0x0007;
+            let full = self.piece_modifier(&sprms, location, &mut groups);
+            if !sprms.iter().any(|sprm| sprm::is_table_opcode(sprm.opcode)) {
+                descriptors.push((piece.cp_start, piece.fc, flags, full));
+                continue;
+            }
+            let without_table: Vec<_> = sprms
+                .iter()
+                .filter(|sprm| !sprm::is_table_opcode(sprm.opcode))
+                .cloned()
+                .collect();
+            let reduced = self.piece_modifier(&without_table, location, &mut groups);
+            let end = piece.fc + piece.len();
+            let first = row_ends.partition_point(|&(fc, _)| fc <= piece.fc);
+            let mut start = piece.fc;
+            for &(mark_end, row_end) in &row_ends[first..] {
+                if mark_end >= end {
+                    break;
+                }
+                let prm = if row_end { full } else { reduced };
+                descriptors.push((piece.cp_start + (start - piece.fc), start, flags, prm));
+                start = mark_end;
+            }
+            let last_row_end = row_ends
+                .binary_search_by_key(&end, |&(fc, _)| fc)
+                .ok()
+                .is_some_and(|index| row_ends[index].1);
+            let prm = if last_row_end { full } else { reduced };
+            descriptors.push((piece.cp_start + (start - piece.fc), start, flags, prm));
         }
         let mut clx = Vec::new();
         for group in &groups {
@@ -607,16 +654,37 @@ impl<'s> Lowering<'s> {
         clx.push(0x02);
         let plc_len = descriptors.len() * 12 + 4;
         clx.extend_from_slice(&offset_u32(plc_len).to_le_bytes());
-        for (piece, _) in &descriptors {
-            clx.extend_from_slice(&piece.cp_start.to_le_bytes());
+        for (cp, ..) in &descriptors {
+            clx.extend_from_slice(&cp.to_le_bytes());
         }
         clx.extend_from_slice(&pieces.character_count().to_le_bytes());
-        for (piece, prm) in &descriptors {
-            clx.extend_from_slice(&(piece.flags & 0x0007).to_le_bytes());
-            clx.extend_from_slice(&position(piece.fc).to_le_bytes());
+        for (_, fc, flags, prm) in &descriptors {
+            clx.extend_from_slice(&flags.to_le_bytes());
+            clx.extend_from_slice(&position(*fc).to_le_bytes());
             clx.extend_from_slice(&prm.to_le_bytes());
         }
         self.put(pointer::CLX, &clx);
+    }
+
+    /// The Word 97 `Prm` naming the lowered form of `sprms`, adding the
+    /// group to `groups` unless an equal one is listed; 0 when nothing is
+    /// left to apply.
+    fn piece_modifier(
+        &mut self,
+        sprms: &[sprm::Owned],
+        location: u32,
+        groups: &mut Vec<Vec<u8>>,
+    ) -> u16 {
+        let (mut mapping, report, _) = self.mapping();
+        let lowered = sprm::lower(sprms, &mut mapping, location, report);
+        if lowered.is_empty() {
+            return 0;
+        }
+        let index = groups.iter().position(|group| *group == lowered).unwrap_or_else(|| {
+            groups.push(lowered);
+            groups.len() - 1
+        });
+        u16::try_from(index).map_or(0, |index| (index << 1) | 1)
     }
 
     /// Lower the section table and each section's properties, returning

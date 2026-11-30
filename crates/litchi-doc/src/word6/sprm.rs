@@ -48,6 +48,12 @@ enum Lowering {
     Symbol,
     /// `sprmCHpsNew50`, a two-byte font size behind a length byte.
     FontSize,
+    /// `sprmPChgTabsPapx` and `sprmPChgTabs`, with their tab positions put
+    /// in ascending order.
+    TabChanges,
+    /// `sprmPWHeightAbs`, whose Word 6 "at least zero" value means an
+    /// automatic height.
+    FrameHeight,
     /// `sprmTDefTable`/`sprmTDefTable10`, with each Word 6 cell widened.
     TableDefinition,
     /// `sprmTTableBorders`: six Word 6 borders.
@@ -67,7 +73,7 @@ enum Lowering {
 /// does not define it.
 const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
     use Lowering::{
-        Border, CellBorders, Consumed, Font, FontSize, LegacyBorder, Omitted, Picture, Plain,
+        Border, CellBorders, Consumed, Font, FontSize, FrameHeight, LegacyBorder, TabChanges, Omitted, Picture, Plain,
         Same, SameVariable, Style, Symbol, TableBorders, TableDefinition, Unmapped,
     };
     use Operand::{Fixed, Tabs, Variable, Wide};
@@ -88,7 +94,7 @@ const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
         12 => (Variable, Omitted(Omission::AutoNumbering)),
         13 => (one, Omitted(Omission::AutoNumbering)),
         14 => (one, Same(0x240C)),
-        15 => (Variable, SameVariable(0xC60D)),
+        15 => (Variable, TabChanges),
         16 => (two, Same(0x840E)),
         17 => (two, Same(0x840F)),
         18 => (two, Same(0x4610)),
@@ -96,7 +102,7 @@ const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
         20 => (Fixed(4), Same(0x6412)),
         21 => (two, Same(0xA413)),
         22 => (two, Same(0xA414)),
-        23 => (Tabs, SameVariable(0xC615)),
+        23 => (Tabs, TabChanges),
         24 => (one, Same(0x2416)),
         25 => (one, Same(0x2417)),
         26 => (two, Same(0x8418)),
@@ -118,7 +124,7 @@ const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
         42 => (two, Border(0x6428)),
         43 => (two, Border(0x6629)),
         44 => (one, Same(0x242A)),
-        45 => (two, Same(0x442B)),
+        45 => (two, FrameHeight),
         46 => (two, Same(0x442C)),
         47 => (two, Same(0x442D)),
         48 => (two, Same(0x842E)),
@@ -320,7 +326,7 @@ pub(super) struct Owned {
 }
 
 /// The decoding hints a character property group carries.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct CharacterHints {
     /// `sprmCFtc`: the run's font.
     pub(super) font: Option<u16>,
@@ -442,6 +448,33 @@ pub(super) fn lower(
                     report.record_once(Defect::UnmappedSprm, sprm.opcode);
                 }
             },
+            Lowering::TabChanges if sprm.length_prefix == [255] => {
+                // The self-sizing sprmPChgTabs form is copied as stored.
+                out.extend_from_slice(&0xC615u16.to_le_bytes());
+                out.extend_from_slice(&sprm.length_prefix);
+                out.extend_from_slice(operand);
+            },
+            Lowering::TabChanges => {
+                let closes = sprm.opcode == 23;
+                match tab_changes(operand, closes) {
+                    Some((sorted, reordered)) => {
+                        if reordered {
+                            report.record_once(Defect::TabStops, sprm.opcode);
+                        }
+                        let op: u16 = if closes { 0xC615 } else { 0xC60D };
+                        out.extend_from_slice(&op.to_le_bytes());
+                        out.push(u8::try_from(sorted.len()).unwrap_or(u8::MAX));
+                        out.extend_from_slice(&sorted);
+                    },
+                    None => report.record(Defect::TruncatedSprm, location),
+                }
+            },
+            Lowering::FrameHeight => {
+                if let Some(height) = word(operand) {
+                    let height = if height == 0x8000 { 0 } else { height };
+                    put(&mut out, 0x442B, &height.to_le_bytes());
+                }
+            },
             Lowering::TableDefinition => table_definition(&mut out, operand, location, report),
             Lowering::TableBorders => {
                 let mut borders = Vec::with_capacity(24);
@@ -489,13 +522,88 @@ fn dword(operand: &[u8]) -> Option<u32> {
     }
 }
 
+/// A `sprmPChgTabsPapx` operand ([MS-DOC] 2.9.200 `PChgTabsPapxOperand`),
+/// or with `closes` a `sprmPChgTabs` operand (2.9.198 `PChgTabsOperand`,
+/// whose deletions carry a close range each), with the deleted and added
+/// positions in ascending order and each listed once, as Word 97 requires.
+/// Word 6 writes them in the order they were set; a tab stop is identified
+/// by its position, so a repeated position keeps its last definition. The
+/// flag says whether anything moved.
+fn tab_changes(operand: &[u8], closes: bool) -> Option<(Vec<u8>, bool)> {
+    let deleted = usize::from(*operand.first()?);
+    let del_width = if closes { 4 } else { 2 };
+    let del_end = 1 + deleted * del_width;
+    let added = usize::from(*operand.get(del_end)?);
+    let add_start = del_end + 1;
+    let tbd_start = add_start + added * 2;
+    if operand.len() < tbd_start + added {
+        return None;
+    }
+    let word = |at: usize| [operand[at], operand[at + 1]];
+    let mut deletions: Vec<(i16, [u8; 2])> = (0..deleted)
+        .map(|index| {
+            let position = i16::from_le_bytes(word(1 + index * 2));
+            let close = if closes {
+                word(1 + deleted * 2 + index * 2)
+            } else {
+                [0, 0]
+            };
+            (position, close)
+        })
+        .collect();
+    let mut additions: Vec<(i16, u8)> = (0..added)
+        .map(|index| {
+            (
+                i16::from_le_bytes(word(add_start + index * 2)),
+                operand[tbd_start + index],
+            )
+        })
+        .collect();
+    let original = (deletions.clone(), additions.clone());
+    deletions.sort_by_key(|tab| tab.0);
+    deletions.dedup_by_key(|tab| tab.0);
+    // A stable sort keeps a repeated position's definitions in order, so
+    // reversing before the dedup keeps the last one.
+    additions.sort_by_key(|tab| tab.0);
+    additions.reverse();
+    additions.dedup_by_key(|tab| tab.0);
+    additions.reverse();
+    let reordered = original != (deletions.clone(), additions.clone());
+    let mut out = Vec::with_capacity(operand.len());
+    out.push(u8::try_from(deletions.len()).ok()?);
+    for (position, _) in &deletions {
+        out.extend_from_slice(&position.to_le_bytes());
+    }
+    if closes {
+        for (_, close) in &deletions {
+            out.extend_from_slice(close);
+        }
+    }
+    out.push(u8::try_from(additions.len()).ok()?);
+    for (position, _) in &additions {
+        out.extend_from_slice(&position.to_le_bytes());
+    }
+    out.extend(additions.iter().map(|tab| tab.1));
+    Some((out, reordered))
+}
+
+/// Whether a Word 6 opcode is a table property (`sprmTJc` through the
+/// last table opcode).
+pub(super) const fn is_table_opcode(opcode: u8) -> bool {
+    opcode >= 182
+}
+
 /// A Word 6 `BRC` widened to a [MS-DOC] 2.9.21 `Brc80`, the way
 /// LibreOffice's `WW8_BRC(const WW8_BRCVer6&)` converts it: a line width of
 /// 6 or 7 names the dotted or dashed style, and widths in 0.75 pt units
 /// become eighths of a point.
 pub(super) fn border(brc: u16) -> [u8; 4] {
-    if brc == 0 {
-        return [0; 4];
+    match brc {
+        0 => return [0; 4],
+        // The nil border, which leaves the inherited border in place, is
+        // the Word 97 nil Brc80.
+        0xFFFF => return [0xFF; 4],
+        _ => {},
     }
     let [low, high] = brc.to_le_bytes();
     let mut width = low & 0x07;
@@ -506,6 +614,11 @@ pub(super) fn border(brc: u16) -> [u8; 4] {
     if width > 5 {
         kind = width;
         width = 1;
+    } else if kind == 2 {
+        // Word 6's "thick" type has no Brc80 counterpart; it is a single
+        // line twice as wide.
+        kind = 1;
+        width *= 2;
     }
     [
         width * 6,
@@ -566,7 +679,15 @@ fn table_definition(out: &mut Vec<u8>, operand: &[u8], location: u32, report: &m
     data.extend_from_slice(boundaries);
     for index in 0..cells.min(stored) {
         let tc = &operand[boundaries_end + index * 10..boundaries_end + index * 10 + 10];
-        let flags = u16::from(tc[0] & 0x03);
+        // Word 6 sets bit 0 on the first cell of a merged range and bit 1 on
+        // the cells merged into it; TC80.horzMerge is 2 and 1 respectively.
+        let flags: u16 = if tc[0] & 0x01 != 0 {
+            2
+        } else if tc[0] & 0x02 != 0 {
+            1
+        } else {
+            0
+        };
         data.extend_from_slice(&flags.to_le_bytes());
         data.extend_from_slice(&0u16.to_le_bytes());
         for side in tc[2..].chunks_exact(2) {

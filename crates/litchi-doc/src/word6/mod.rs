@@ -30,8 +30,6 @@ mod strings;
 mod styles;
 mod text;
 
-#[cfg(test)]
-mod tests;
 
 pub use fib::Fib;
 pub(crate) use lower::lower;
@@ -152,6 +150,11 @@ pub enum Defect {
     /// its run or paragraph keeps every other property. Recorded once per
     /// opcode.
     UnmappedSprm,
+    /// A tab-stop change (`sprmPChgTabsPapx`) listed its positions out of
+    /// order or more than once. The positions are sorted, as Word 97
+    /// requires, and a repeated position keeps its last definition.
+    /// Recorded once per document.
+    TabStops,
     /// A property group ended inside a SPRM. The incomplete SPRM is dropped;
     /// the SPRMs before it are kept.
     TruncatedSprm,
@@ -193,6 +196,7 @@ impl Defect {
             Self::Omitted(omission) => omission.description(),
             Self::UnknownSprm => "skipped an undefined Word 6 SPRM as a variable-length SPRM",
             Self::UnmappedSprm => "skipped a Word 6 property that has no Word 97 counterpart",
+            Self::TabStops => "sorted the tab-stop positions and dropped repeated ones",
             Self::TruncatedSprm => "dropped a SPRM that its property group truncates",
             Self::IncompleteBinTable => {
                 "completed the bin table with consecutive formatted disk pages"

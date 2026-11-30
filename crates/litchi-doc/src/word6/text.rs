@@ -245,7 +245,8 @@ fn build(charset: Charset) -> [u16; 256] {
                 Charset::Page(page) => {
                     let codec = litchi_codepage::Page::new(page)
                         .unwrap_or(litchi_codepage::Page::WINDOWS_1252);
-                    let text = codec.decode_lossy(&[value]);
+                    let byte = [value];
+                    let text = codec.decode_lossy(&byte);
                     let mut units = text.encode_utf16();
                     match (units.next(), units.next()) {
                         (Some(unit), None) => unit,
