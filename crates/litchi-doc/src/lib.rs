@@ -179,7 +179,7 @@ pub use leniency::{
 pub use package::{
     Commit, DeferredError, DeferredErrorKind, Diagnostics, Edit, EditOptions, EncryptionKind,
     Error, LimitKind, OpenOptions, Package, Password, Patch, Result, SourceLimitKind, SourceLimits,
-    SourceLimitsBuilder,
+    SourceLimitsBuilder, UnsupportedStructure,
 };
 pub use paragraph::{Paragraph, Run};
 pub use parts::associated_strings::{AssociatedStringSlot, DocumentAssociatedStrings};

@@ -616,6 +616,38 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
     Ok(output)
 }
 
+/// One PAPX FKP page that gives the text at `fc..fc_end` the PAPX run
+/// covering `mark_fc`, the mark of the paragraph the text belongs to.
+/// `None` when the PAPX bin table does not parse or no run covers the mark;
+/// the caller then leaves the text without PAPX coverage, as before.
+pub(crate) fn appended_text_papx_page(
+    word: &[u8],
+    table: &[u8],
+    mark_fc: u32,
+    fc: u32,
+    fc_end: u32,
+) -> Result<Option<Vec<u8>>> {
+    let Ok(runs) = parse_papx(word, table) else {
+        return Ok(None);
+    };
+    let Some(run) = runs
+        .iter()
+        .find(|run| run.start <= mark_fc && mark_fc < run.end)
+    else {
+        return Ok(None);
+    };
+    let mut run = run.clone();
+    run.start = fc;
+    run.end = fc_end;
+    let mut pages = build_papx_pages(std::slice::from_ref(&run))?;
+    if pages.len() != 1 {
+        return Err(corrupted(
+            "appended text PAPX unexpectedly spans multiple FKPs",
+        ));
+    }
+    Ok(pages.pop().map(|page| page.bytes))
+}
+
 pub(super) struct BuiltPapxPage {
     pub(super) start: u32,
     pub(super) end: u32,
@@ -745,26 +777,13 @@ pub(super) fn parse_bte(word: &[u8], table: &[u8], index: usize) -> Result<(Vec<
     Ok((fcs, pages))
 }
 
-/// The editor's error for a tracked insertion or text removal in a document
-/// whose CP-indexed tables include one the editor cannot shift (an unmodeled
-/// or malformed table): moving text would leave that table's positions
-/// stale. The tracked-revision family reports it as a typed refusal.
-pub(crate) const UNMODELED_TRACKED_TEXT: &str =
-    "tracked text edit has unmodeled CP-indexed dependencies";
-
-/// The editor's error for a piece table with property modifiers: an `RgPrc`
-/// before the `Pcdt`, or a `Pcd.prm` that is not zero (MS-DOC 2.9.38,
-/// 2.9.177). Fast-saved documents store formatting there, which the editor's
-/// FKP model does not keep in step with an edit; the body facade reports it
-/// as a typed refusal.
-pub(crate) const PROPERTY_MODIFIER_PIECES: &str =
-    "the piece table carries property modifiers, as a fast-saved document does";
-
 pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
     let (offset, length) = fib_pair(word, CLX)?;
     let data = slice(table, offset, length, "CLX")?;
     if data.first() == Some(&1) {
-        return Err(corrupted(PROPERTY_MODIFIER_PIECES));
+        return Err(PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::PropertyModifiers,
+        ));
     }
     if data.first() != Some(&2) {
         return Err(corrupted("CLX does not begin with an RgPrc or a Pcdt"));
@@ -807,7 +826,9 @@ pub(super) fn parse_clx(word: &[u8], table: &[u8]) -> Result<Vec<RawPiece>> {
             return Err(corrupted("piece text exceeds WordDocument"));
         }
         if p[6] != 0 || p[7] != 0 {
-            return Err(corrupted(PROPERTY_MODIFIER_PIECES));
+            return Err(PackageError::UnsupportedStructure(
+                crate::package::UnsupportedStructure::PropertyModifiers,
+            ));
         }
         output.push(RawPiece {
             start,

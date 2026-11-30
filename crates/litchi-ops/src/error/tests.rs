@@ -1474,6 +1474,28 @@ fn wildcard_xlsb_raw_errors_are_corrupt_file() {
 
 #[cfg(feature = "doc")]
 #[test]
+fn doc_unsupported_structures_are_unsupported_capabilities_that_name_the_structure() {
+    for (structure, reason) in [
+        (
+            litchi_doc::UnsupportedStructure::PropertyModifiers,
+            "property modifiers",
+        ),
+        (
+            litchi_doc::UnsupportedStructure::UnshiftableCpTable,
+            "CP-indexed table",
+        ),
+    ] {
+        let error = assert_code(
+            litchi_doc::Error::UnsupportedStructure(structure),
+            Code::UnsupportedCapability,
+        );
+        assert!(error.message().contains(reason), "{}", error.message());
+        assert!(error.suggestion().is_none());
+    }
+}
+
+#[cfg(feature = "doc")]
+#[test]
 fn wildcard_doc_errors_are_corrupt_file() {
     let error = assert_code(
         litchi_doc::Error::Corrupted("bad".into()),

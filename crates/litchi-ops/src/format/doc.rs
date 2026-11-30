@@ -640,7 +640,7 @@ mod tests {
     use super::*;
     use crate::detect::{DetectedFormat, detect_format_smart};
     use crate::{Code, DocOptions};
-    use litchi_doc::{Leniency, raw::Reader};
+    use litchi_doc::raw::Reader;
     use litchi_ole_common::property_set::PropertySetReader;
     use std::path::PathBuf;
 
@@ -774,16 +774,24 @@ mod tests {
 
     #[test]
     fn doc_options_reach_the_reader() {
-        let options = OpenOptions::default()
-            .doc(DocOptions::new().leniency(Leniency::TolerateStylesheetDefects));
+        // A source limit below the fixture's size is enforced at open, so the
+        // DOC options reach the reader; the default limits open the file.
         let name = "duplicate-style-names.doc";
-        let mut package = Reader::from_reader(Cursor::new(fixture(name))).unwrap();
-        let document = package
-            .document_with_options(
-                litchi_doc::OpenOptions::default().leniency(Leniency::TolerateStylesheetDefects),
-            )
+        let size = fixture(name).len();
+        let limits = litchi_doc::SourceLimits::builder()
+            .max_input_bytes(size - 1)
+            .unwrap()
+            .build()
             .unwrap();
-        let doc = open_path(name, &options).unwrap();
+        let options = OpenOptions::default().doc(DocOptions::new().source_limits(limits));
+        let error = match open_path(name, &options) {
+            Ok(_) => panic!("a source limit below the file size must refuse the open"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), Code::LimitExceeded);
+        let doc = open_path(name, &OpenOptions::default()).unwrap();
+        let mut package = Reader::from_reader(Cursor::new(fixture(name))).unwrap();
+        let document = package.document().unwrap();
         assert_eq!(doc.text().unwrap(), document.text().unwrap());
         assert_eq!(
             &doc.tolerance_report().unwrap(),
