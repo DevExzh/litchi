@@ -63,6 +63,9 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
         File::Xlsx(handle) => {
             handle.write_to_with_xml_attribute_limit(&mut sink, options.limits.max_xml_attributes)
         },
+        // A Word 6.0/95 document cannot be saved, but its source converts.
+        #[cfg(feature = "doc")]
+        File::Doc(handle) => handle.write_source_to(&mut sink).map(|_| ()),
         _ => file.write_to(&mut sink).map(|_| ()),
     };
     match result {

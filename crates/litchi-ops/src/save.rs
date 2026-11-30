@@ -545,6 +545,7 @@ fn save_doc(
     destination: &Path,
     options: &SaveOptions,
 ) -> Result<u64> {
+    handle.refuse_word6("saving")?;
     handle.check_source()?;
     validate_doc_destination(destination)?;
     let overwrite = match options.overwrite {

@@ -105,6 +105,8 @@ pub enum Omission {
     CommentRanges,
     /// Glossary (AutoText) entries of a template.
     Glossary,
+    /// Keyboard, menu and toolbar customizations (`Cmds`).
+    Customizations,
     /// A text box story's positioning table (`PlcftxbxTxt`). The text box
     /// text stays in the document text.
     TextBoxes,
@@ -121,6 +123,7 @@ impl Omission {
             Self::Macros => "WordBasic macros are not read",
             Self::CommentRanges => "comment ranges are not read; comments keep their position",
             Self::Glossary => "glossary (AutoText) entries are not read",
+            Self::Customizations => "keyboard, menu and toolbar customizations are not read",
             Self::TextBoxes => "text box positions are not read; their text is kept",
         }
     }

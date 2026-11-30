@@ -400,8 +400,11 @@ impl<'s> Lowering<'s> {
         let language = self.language_charset();
         let mut charsets = Vec::with_capacity(fonts.len());
         let mut decoded = Vec::with_capacity(fonts.len());
+        let mut double_byte = false;
         for font in fonts {
-            charsets.push(text::font_charset(font.charset, text, location, &mut self.report));
+            let mut font_report = Report::default();
+            charsets.push(text::font_charset(font.charset, text, location, &mut font_report));
+            double_byte |= !font_report.tolerance.is_clean();
             // LibreOffice decodes Word 6 font names in the font's own
             // character set, with Symbol fonts read as Windows-1252.
             let charset = match text::font_charset(font.charset, text, location, &mut Report::default()) {
@@ -414,6 +417,9 @@ impl<'s> Lowering<'s> {
                 .as_ref()
                 .map(|alternate| strings::decode(alternate, charset, &mut self.decoder));
             decoded.push((font, name, alternate));
+        }
+        if double_byte {
+            self.report.record(Defect::FontCharacterSet, location);
         }
         let table = strings::font_table(&decoded, &mut self.report, location);
         self.put(pointer::STTBF_FFN, &table);
@@ -877,7 +883,7 @@ impl<'s> Lowering<'s> {
             (pointer::PLCFDOA_MOM, Omission::DrawingObjects),
             (pointer::PLCFDOA_HDR, Omission::DrawingObjects),
             (pointer::PLCMCR, Omission::Macros),
-            (pointer::CMDS, Omission::Macros),
+            (pointer::CMDS, Omission::Customizations),
             (pointer::STTBF_GLSY, Omission::Glossary),
             (pointer::PLCFTXBX_TXT, Omission::TextBoxes),
             (pointer::PLCFHDRTXBX_TXT, Omission::TextBoxes),

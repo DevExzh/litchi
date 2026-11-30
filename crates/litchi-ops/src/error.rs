@@ -1833,7 +1833,9 @@ impl Classify for litchi_doc::Error {
                 Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION)
             },
             Self::UnsupportedEncryption(_) => Class::of(Code::UnsupportedCapability),
-            Self::UnsupportedVersion { .. } => Class::of(Code::UnsupportedFormat),
+            Self::UnsupportedVersion { .. } | Self::UnsupportedLegacyDocument { .. } => {
+                Class::of(Code::UnsupportedFormat)
+            },
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => match error {
