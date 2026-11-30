@@ -966,12 +966,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "a \\datafield with an odd number of hexadecimal digits",
     ),
     (
-        "libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569-2.rtf",
-        "corrupt_file",
-        Refusal::Invalid,
-        "a revision root outside the revision-save table",
-    ),
-    (
         "libreoffice-core/sw/qa/extras/rtfimport/data/fdo53556.rtf",
         "corrupt_file",
         Refusal::Invalid,

@@ -751,21 +751,34 @@ mod doc {
 /// pictures, bookmarks, notes or annotations.
 #[cfg(feature = "rtf")]
 mod rtf {
-    use litchi_ops::Code;
+    use litchi_ops::{Code, props};
 
-    use super::support::{open, refused};
+    use super::support::{count, open, refused, reopen, text};
 
     #[test]
     fn structured_bodies_are_refused() {
-        for name in [
-            "rtf/hyperlink.rtf",
-            "rtf/watermark.rtf",
-            "rtf/repeated-deftab.rtf",
-        ] {
+        for name in ["rtf/hyperlink.rtf", "rtf/repeated-deftab.rtf"] {
             let file = open(name);
             let error = refused(&file, "/body/p[1]", "Replaced");
             assert_eq!(error.code(), Code::UnsupportedCapability, "{name}: {error}");
         }
+    }
+
+    #[test]
+    fn a_producer_paragraph_beside_header_shapes_is_set() {
+        // The watermark is a header shape; the body paragraph's segment is
+        // spliced and the header is kept byte for byte.
+        let file = open("rtf/watermark.rtf");
+        let headers = count(&file, "header");
+        let changed = file
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "Replaced" },
+            )
+            .unwrap();
+        let reopened = reopen(&changed);
+        assert_eq!(text(&reopened, "/body/p[1]"), "Replaced");
+        assert_eq!(count(&reopened, "header"), headers);
     }
 }
 

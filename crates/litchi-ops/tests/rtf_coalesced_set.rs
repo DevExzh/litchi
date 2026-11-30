@@ -258,10 +258,12 @@ fn ordered_direct_paragraph_format_sets_share_one_publication() {
 }
 
 #[test]
-fn paragraph_format_then_text_preserves_native_failure_boundary() {
+fn paragraph_format_then_text_compose_in_one_edit() {
+    // The alignment leaves a mixed-format body; the text set then splices
+    // the second paragraph's source segment.
     let source = eager(INPUT);
     let before = source.to_bytes().unwrap();
-    let error = source
+    let commit = source
         .edit(|edit| {
             edit.set(
                 "/body/p[1]",
@@ -272,9 +274,19 @@ fn paragraph_format_then_text_preserves_native_failure_boundary() {
                 props! {litchi_ops::Key::wire("text") => "text after format"},
             )
         })
-        .expect_err("native paragraph format/text closure");
-    assert_eq!(error.item(), Some(1));
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+        .expect("paragraph format then text");
+    assert_eq!(property(commit.file(), "/body/p[1]", "align"), "right");
+    assert_eq!(
+        commit
+            .file()
+            .get("/body/p[2]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "text after format"
+    );
     assert_eq!(source.to_bytes().unwrap(), before);
 }
 

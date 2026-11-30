@@ -79,16 +79,17 @@ fn reads_eight_bit_transports_and_delimits_control_words() {
 }
 
 #[test]
-fn keeps_a_field_beside_the_replaced_text() {
-    // Field results are not paragraph text in the read model; the field
-    // stays where it was.
+fn refuses_a_paragraph_with_a_field() {
+    // The field's result would stay visible beside the new text.
     let source = br"{\rtf1\pard {\b x}{\field{\*\fldinst PAGE}{\fldrslt 1}}\par \pard Next\par}";
-    let edited = replace_first(source, "Changed").unwrap();
+    let error = replace_first(source, "Changed").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
     assert_eq!(
-        edited.to_bytes().unwrap(),
-        br"{\rtf1\pard {\b Changed}{\field{\*\fldinst PAGE}{\fldrslt 1}}\par \pard Next\par}"
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
     );
-    assert_eq!(edited.raw().fields().len(), 1);
 }
 
 #[test]

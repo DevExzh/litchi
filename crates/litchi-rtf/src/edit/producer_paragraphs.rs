@@ -436,6 +436,36 @@ fn encode_body_text(text: &str, output: &mut String) {
     }
 }
 
+/// Whether the group whose `{` precedes `after` shows content of its own
+/// in the paragraph: a field result, a picture, an object, a shape or
+/// drawing, or a note or comment anchor.
+fn holds_visible_content(after: &[u8]) -> bool {
+    let after = after.trim_ascii_start();
+    let Some(rest) = after.strip_prefix(b"\\") else {
+        return false;
+    };
+    let rest = rest.strip_prefix(b"*\\").unwrap_or(rest);
+    let word: Vec<u8> = rest
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphabetic())
+        .copied()
+        .collect();
+    matches!(
+        word.as_slice(),
+        b"field"
+            | b"pict"
+            | b"object"
+            | b"shp"
+            | b"shpgrp"
+            | b"shppict"
+            | b"nonshppict"
+            | b"do"
+            | b"footnote"
+            | b"annotation"
+            | b"atnid"
+    )
+}
+
 /// Replace the visible text of the paragraph segment `range` with `text`.
 ///
 /// `input` is the cut view of `bytes`: the same bytes, or the same length
@@ -460,6 +490,7 @@ fn replace_segment_text(
     let mut insertion_previous = None;
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start < range.start {
+            previous = Some((index, span.clone()));
             continue;
         }
         if span.end > range.end {
@@ -469,6 +500,11 @@ fn replace_segment_text(
         match token {
             Token::OpenBrace => {
                 let after = bytes.get(span.end..).unwrap_or_default();
+                if !inside_kept && holds_visible_content(after) {
+                    return Err(Error::unsupported_source(
+                        "the paragraph holds a field, picture, object, shape or note that the text replacement would leave in place",
+                    ));
+                }
                 let trimmed = after.trim_ascii_start();
                 kept.push(
                     inside_kept
