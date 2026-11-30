@@ -318,14 +318,20 @@ impl FontDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DestinationDefect {
-    /// A starred destination this reader knows held contents or sat in a
-    /// place its grammar does not allow.
+    /// A starred destination held contents or sat in a place its grammar
+    /// does not allow.
     ///
     /// RTF 1.9.1 marks with `\*` the destinations a reader may skip, and a
-    /// reader that does not interpret one ignores the whole group. The group
-    /// is retained as inert opaque syntax, exactly like an unknown starred
-    /// destination, so its bytes survive a save; its content is not part of
-    /// the read model.
+    /// reader that does not interpret one ignores the whole group. This
+    /// repair covers the destinations whose content the read model can do
+    /// without: Word's legacy paragraph and section numbering
+    /// (`{\*\pn ...}`, `{\*\pnseclvlN ...}`), which the `\pntext` and
+    /// `\listtext` text accompanies, the `{\*\shppict ...}` picture wrapper,
+    /// and destinations the reader does not know, as well as navigation
+    /// entries' nested starred groups. The group is retained as inert opaque
+    /// syntax, exactly like an unknown starred destination, so its bytes
+    /// survive a save; its content is not part of the read model. Every
+    /// other destination keeps its strict reading.
     UninterpretableDestination,
     /// A section-numbering level (`{\*\pnseclvlN ...}`) was defined again.
     ///

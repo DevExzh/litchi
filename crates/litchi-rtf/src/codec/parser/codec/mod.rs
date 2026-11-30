@@ -48,17 +48,41 @@ pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> usize {
 }
 
 /// Whether the group opening at `start` is a starred destination
-/// (`{\*\dest ...}`).
-fn is_starred_group(tokens: &[Token<'_>], start: usize) -> bool {
+/// (`{\*\dest ...}`) the reader may retain as inert syntax when it cannot
+/// interpret it.
+///
+/// Only destinations whose content the read model can do without qualify:
+/// Word's legacy paragraph and section numbering (`\pn`, `\pnseclvlN`),
+/// which readers that interpret `\listtext` and list tables may skip, the
+/// `\shppict` picture wrapper, whose `\nonshppict` sibling or shape
+/// carries the same picture, and destinations the reader does not know.
+/// Every other destination keeps its strict reading, and so does a group
+/// holding a `\passwordhash`, which must never be skipped.
+fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
     start != 0
         && matches!(tokens.get(start), Some(Token::OpenBrace))
         && matches!(
             tokens.get(start + 1),
             Some(Token::Control(ControlWord::IgnorableDestination))
         )
+        && matches!(
+            tokens.get(start + 2),
+            Some(Token::Control(
+                ControlWord::LegacyParagraphNumbering(_)
+                    | ControlWord::LegacySectionNumberingLevel(_)
+                    | ControlWord::ShapePicture(_)
+                    | ControlWord::Unknown(..)
+            ))
+        )
+        && !tokens
+            .get(start..group_end(tokens, start))
+            .unwrap_or_default()
+            .iter()
+            .any(|token| matches!(token, Token::Control(ControlWord::PasswordHash)))
 }
 
-/// The starred groups a parse failure at token `failure` may lie in,
+/// The retainable starred groups a parse failure at token `failure` may lie
+/// in (see [`is_retainable_destination`]),
 /// innermost first: a group opening at the failing token, the group that
 /// closed just before it (destination parsers validate after consuming the
 /// closing brace), and then every group still open there.
@@ -82,15 +106,15 @@ pub(crate) fn uninterpretable_group_candidates(
         }
     }
     let mut candidates = Vec::new();
-    if is_starred_group(tokens, end) {
+    if is_retainable_destination(tokens, end) {
         candidates.push(end);
     }
-    candidates.extend(closed_before.filter(|&start| is_starred_group(tokens, start)));
+    candidates.extend(closed_before.filter(|&start| is_retainable_destination(tokens, start)));
     candidates.extend(
         open.iter()
             .rev()
             .copied()
-            .filter(|&start| is_starred_group(tokens, start)),
+            .filter(|&start| is_retainable_destination(tokens, start)),
     );
     candidates
 }
