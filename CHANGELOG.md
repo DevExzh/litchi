@@ -109,6 +109,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
+  naming the stream, when a summary-information stream cannot be read.
 - `OleWriter` directory metadata set for one entry (or one root field) now
   replaces the value adopted from a source for that entry only; every other
   entry keeps its adopted class ID, state bits and timestamps.
@@ -215,8 +217,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Compound files LibreOffice opens no longer fail to open in litchi when one
   stream's own sector chain cycles or points outside the file: the stream is
   recorded as unreadable, reading it fails with a typed error naming it, and
-  rewrites that need it are refused. A broken MiniFAT that no stream uses
-  and a classic Mac root entry name are repaired and recorded.
+  rewrites that need it are refused. A DOC whose summary-information stream
+  is unreadable opens and reports the stream when its metadata is queried. An
+  over-long or out-of-range MiniFAT chain that no stream uses and a classic
+  Mac root entry name are repaired and recorded.
 - PPT edits of dual-format presentations are refused with `Error::DualFormat`
   on every write path, document-property sets included; a file holding only
   a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
