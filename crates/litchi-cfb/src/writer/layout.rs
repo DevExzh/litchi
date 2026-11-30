@@ -27,7 +27,7 @@ use super::super::consts::{
 };
 use super::super::file::{CandidateBytes, OleError, OleFile, OleFileLimits};
 use super::core::DirectoryMetadata;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 #[cfg(test)]
@@ -124,13 +124,13 @@ pub enum SectorLayoutFallback {
     DirectoryShapeChanged,
     /// A class identifier the caller set differs from the adopted source's.
     ClassIdChanged,
-    /// The caller supplied directory state bits or FILETIMEs, and at least
-    /// one entry's values differ from the adopted source's.
+    /// The caller set directory state bits or FILETIMEs for an entry (or a
+    /// root field) that differ from the adopted source's.
     ///
-    /// Supplied metadata is authoritative for every entry, including the
-    /// all-zero default of an entry the caller did not set. The reused
+    /// A value the caller set is authoritative for that entry or root field
+    /// only; entries left unset keep the source's values. The reused
     /// directory image carries the source's values, so the writer serializes
-    /// from scratch to publish the model's values exactly.
+    /// from scratch to publish the set values exactly.
     DirectoryMetadataChanged,
     /// The adopted source declares DIFAT sectors.
     ///
@@ -1313,19 +1313,27 @@ pub(super) struct ModelInputs<'a> {
     /// `None` preserves the source root CLSID; `Some([0; 16])` explicitly
     /// clears it while `Some(nonzero)` requests the supplied identifier.
     pub(super) root_class_id: Option<[u8; 16]>,
-    /// The caller-supplied directory state bits and FILETIMEs, or `None` when
-    /// the caller supplied none and the source's values survive.
-    pub(super) directory_metadata: Option<ModelMetadata<'a>>,
+    /// The caller-supplied directory state bits and FILETIMEs.
+    pub(super) directory_metadata: ModelMetadata<'a>,
 }
 
-/// The writer's authoritative directory metadata.
+/// The directory metadata the caller set, entry by entry.
 ///
-/// An entry absent from a table has the all-zero default, exactly as the
-/// from-scratch serializer writes it.
+/// A set value is authoritative for its entry (or root field) only. An
+/// entry or root field the caller did not set keeps the source's value
+/// under a reused layout, which is the value the writer adopted from that
+/// source.
 pub(super) struct ModelMetadata<'a> {
-    pub(super) root: DirectoryMetadata,
+    pub(super) root_state_bits: Option<u32>,
+    pub(super) root_creation_time: Option<u64>,
+    pub(super) root_modified_time: Option<u64>,
     pub(super) storages: &'a HashMap<Vec<String>, DirectoryMetadata>,
     pub(super) streams: &'a HashMap<Vec<String>, DirectoryMetadata>,
+    /// Storage paths whose source entry was deleted: an entry there without
+    /// a set value is a new one, with all-zero metadata.
+    pub(super) fresh_storages: &'a HashSet<Vec<String>>,
+    /// Stream paths whose source entry was deleted, under the same rule.
+    pub(super) fresh_streams: &'a HashSet<Vec<String>>,
 }
 
 struct SectorPool {
@@ -1482,36 +1490,50 @@ pub(super) fn plan_reuse(
             return Ok(Outcome::Declined(SectorLayoutFallback::ClassIdChanged));
         }
     }
-    // Supplied directory metadata is authoritative for every entry, and the
-    // reused directory image carries the source's values. Emit it only when
-    // every entry already holds the model's values; any difference declines
-    // to the from-scratch serializer, which publishes the model exactly.
-    if let Some(metadata) = &model.directory_metadata {
-        let declined = Ok(Outcome::Declined(
-            SectorLayoutFallback::DirectoryMetadataChanged,
-        ));
-        if entry_metadata(&source.directory_image, 0)? != metadata.root {
+    // A value the caller set is authoritative for its entry, and the reused
+    // directory image carries the source's values. Emit it only when every
+    // set value is already there; any difference declines to the
+    // from-scratch serializer, which publishes the model exactly. Entries
+    // the caller left unset keep the source's values either way.
+    let metadata = &model.directory_metadata;
+    let declined = Ok(Outcome::Declined(
+        SectorLayoutFallback::DirectoryMetadataChanged,
+    ));
+    let root = entry_metadata(&source.directory_image, 0)?;
+    if metadata
+        .root_state_bits
+        .is_some_and(|value| value != root.state_bits)
+        || metadata
+            .root_creation_time
+            .is_some_and(|value| value != root.creation_time)
+        || metadata
+            .root_modified_time
+            .is_some_and(|value| value != root.modified_time)
+    {
+        return declined;
+    }
+    for (path, sid) in &source.storage_paths {
+        let wanted = metadata.storages.get(path.as_slice()).copied().or_else(|| {
+            (model.storages.contains(path) && metadata.fresh_storages.contains(path))
+                .then(DirectoryMetadata::default)
+        });
+        if let Some(wanted) = wanted
+            && entry_metadata(&source.directory_image, *sid)? != wanted
+        {
             return declined;
         }
-        for (path, sid) in &source.storage_paths {
-            let wanted = metadata
-                .storages
-                .get(path.as_slice())
-                .copied()
-                .unwrap_or_default();
-            if entry_metadata(&source.directory_image, *sid)? != wanted {
-                return declined;
-            }
-        }
-        for (index, stream) in model.streams.iter().enumerate() {
-            let wanted = metadata
-                .streams
-                .get(stream.path)
-                .copied()
-                .unwrap_or_default();
-            if entry_metadata(&source.directory_image, stream_sid[index])? != wanted {
-                return declined;
-            }
+    }
+    for (index, stream) in model.streams.iter().enumerate() {
+        let wanted = metadata.streams.get(stream.path).copied().or_else(|| {
+            metadata
+                .fresh_streams
+                .contains(stream.path)
+                .then(DirectoryMetadata::default)
+        });
+        if let Some(wanted) = wanted
+            && entry_metadata(&source.directory_image, stream_sid[index])? != wanted
+        {
+            return declined;
         }
     }
 

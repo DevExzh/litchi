@@ -106,6 +106,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `OleWriter` directory metadata set for one entry (or one root field) now
+  replaces the value adopted from a source for that entry only; every other
+  entry keeps its adopted class ID, state bits and timestamps.
 - PPT shape-text refusals for metacharacter fields, bookmarks and
   interaction ranges are now `Refusal::TextRangeDependency { record }`,
   naming the record, instead of `Refusal::DependencyClosure`, and a
@@ -201,6 +204,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Compound files litchi writes pad their directory with unused entries that
+  carry `NOSTREAM` sibling and child IDs, and a storage or stream deleted and
+  created again in an edited file no longer keeps the old entry's class ID,
+  state bits or timestamps.
 - RTF opens Word producer syntax it refused (starred `\pn`, per-section
   `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics

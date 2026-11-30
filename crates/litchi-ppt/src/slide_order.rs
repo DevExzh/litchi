@@ -10293,6 +10293,8 @@ mod tests {
             net_zero,
         );
 
+        // Fresh output writes NOSTREAM sibling and child IDs in its unused
+        // directory entries, which the authored fixture's digests include.
         let authored = || Snapshot::from_bytes(authored_fixture()).unwrap();
         let target = crate::text_edit::Target::new(Position::new(0), Position::new(0));
 
@@ -10304,15 +10306,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "719cc3c9e888d8f26e050d26c499fe8607f793192af977f337d01b1495af4b7d",
+                "72dfced4332b14ad6c9e3531c5f7d7701529b8695a0b2e704a0a602b19b2b967",
                 9_216,
             ),
             (
-                "ca74b8104062c56283053b080911a3e4e91dbeb7c175b86c8edae49976f0aad6",
+                "fd14b56d148ef74dfc251bb1ddc0d49bcd854323c428fde7a86c319d0ef5a821",
                 989,
             ),
             (
-                "d3b26915f3a722280b2759d2f8729215fc0a942235c11c7ade9556f62f66674f",
+                "d55d111fde7c9b2078a126c5400053720ce91be37e94e122abe869e775a5576a",
                 989,
             ),
         );
@@ -10326,15 +10328,15 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "c024ea35d572a5d83ddb009041c0c26fc949038efba2dbc051a473daa12b3b0d",
+                "0986964e83f682de496e53766aa7c37e74588be1e1706ae15f37905db68def20",
                 9_216,
             ),
             (
-                "c25870460dfc2b979fb643d8fb737f7263f394c1acaff777993cc435b820cac7",
+                "fa6909113fa7215284fccbd23bb3e8aa072fb0ea9f3ce3657e953000641a2f89",
                 2_046,
             ),
             (
-                "76e51674df051c182a4353dd44a27aafeff53949211b1a555c290918a65ca8fe",
+                "f3a428201d05cac321f43dfaebc1b989e581d45847c3d869592404b06094e399",
                 2_046,
             ),
         );
@@ -10352,15 +10354,15 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "fc73e8a5aed23674f7f0f2abb107dd2b2facd010845ed6c68eed7f750470c204",
+                "ece0302df4fdcfa9c3665372c4142d2f2b3196c8a7ae2be8faa2dc014449f91b",
                 9_728,
             ),
             (
-                "37cced31a154e508262ab213bc97b1be0a1b1925b1d8a8970b4d681a1b50d366",
+                "f91278c4351d62ca53c5988fb3f29262ed82590296f3cd2f9cd99ac9d19fa49e",
                 1_543,
             ),
             (
-                "5c880f90a56401a573f312b1aca6e2267c6825c4789b7f83a15cb44001d52c00",
+                "44cf82d7153015e22f81eb143810744559397c80e276b4625a4b018f0bec9e1a",
                 1_543,
             ),
         );
