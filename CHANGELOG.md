@@ -141,6 +141,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Legacy `.xls` files with common real-world metadata deviations (web
+  publishing, page breaks, views, selections, panes, scenarios, protection,
+  sheet identifiers, hyperlinks, cached formula strings) now open; each repair
+  is listed in the workbook's tolerance report, and Excel 5.0/95 workbooks are
+  refused as an unsupported format instead of a corrupt file.
 - Compound files whose final sector is short now open.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
