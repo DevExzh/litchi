@@ -614,6 +614,47 @@ fn a_stale_table_character_cache_is_marked_undefined_once_text_moves() {
     assert_eq!(cache.terminal_cp(), ccp + 5);
 }
 
+/// A valid `PlcfTch` in the undefined form is no defect; a length-changing
+/// edit shifts its CPs with the text and keeps its records.
+#[test]
+fn a_valid_table_character_cache_is_shifted_not_rewritten() {
+    let ccp = RevisionEditor::open(base_doc(), Limits::default())
+        .unwrap()
+        .main_story_cp_len();
+    let records = [0u32.to_le_bytes(), 1u32.to_le_bytes(), 7u32.to_le_bytes()].concat();
+    let valid = plc(&[0, 3, ccp, ccp + 2], &records);
+    let source = base_doc_with_table(93, &valid);
+    let document = reopened_document(source.clone());
+    assert!(document.tolerance_report().is_clean());
+    assert!(document.table_character_cache().unwrap().is_some());
+
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add_text(
+            5,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    let document = reopened_document(editor.finish().unwrap());
+    assert!(document.tolerance_report().is_clean());
+    let cache = document.table_character_cache().unwrap().unwrap();
+    let entries = cache
+        .entries()
+        .iter()
+        .map(|entry| entry.start_cp())
+        .collect::<Vec<_>>();
+    assert_eq!(entries, [0, 3, ccp + 3]);
+    assert_eq!(cache.terminal_cp(), ccp + 5);
+    let unknown = cache
+        .entries()
+        .iter()
+        .map(|entry| entry.info().is_unknown())
+        .collect::<Vec<_>>();
+    assert_eq!(unknown, [false, true, true]);
+}
+
 /// A modeled CP table that does not parse no longer blocks the editor; it
 /// keeps its bytes and only a length-changing edit is refused.
 #[test]
