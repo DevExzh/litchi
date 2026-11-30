@@ -170,8 +170,9 @@ pub struct Capabilities {
     pptx_shape_remove: Option<bool>,
     coverage: Coverage,
     ordinary_output_protected: bool,
-    /// For a file report, why the opened document refuses edits and saves
-    /// although its format is editable: a Word 6.0/95 `.doc` is read-only.
+    /// For a file report, why the opened document refuses edits although its
+    /// format is editable: a Word 6.0/95 `.doc` is read-only (a save
+    /// publishes its untouched source).
     read_only: Option<&'static str>,
 }
 
@@ -731,7 +732,7 @@ impl Capabilities {
             return SIGNED.support();
         }
         if let Some(reason) = self.read_only
-            && (verb.is_edit() || verb == Verb::Save)
+            && verb.is_edit()
         {
             return Refusal {
                 code: Code::UnsupportedCapability,
@@ -1415,7 +1416,7 @@ fn retains_source(file: &File) -> Option<bool> {
     }
 }
 
-/// Why an opened document of an editable format refuses edits and saves.
+/// Why an opened document of an editable format refuses edits.
 fn read_only(file: &File) -> Option<&'static str> {
     match file {
         #[cfg(feature = "doc")]

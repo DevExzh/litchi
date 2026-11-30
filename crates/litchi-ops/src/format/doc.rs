@@ -152,9 +152,10 @@ impl Doc {
         self.0.reader.word_version()
     }
 
-    /// Refuse `action` (an edit or a save) on a Word 6.0/95 document, which
-    /// is read-only: the reader presents it through the Word 97 model, but no
-    /// writer produces the older format.
+    /// Refuse `action` on a Word 6.0/95 document, which is read-only: the
+    /// reader presents it through the Word 97 model, but no writer produces
+    /// the older format. A save that publishes the untouched source is
+    /// allowed; every change and every rewrite is refused.
     pub(crate) fn refuse_word6(&self, action: &str) -> Result<()> {
         let Some(version) = self.word_version() else {
             return Ok(());
@@ -484,15 +485,10 @@ impl Doc {
 
     /// Publish the exact compound source, preserving signatures until an
     /// explicitly authorized unsigned handle is written.
+    ///
+    /// A Word 6.0/95 document publishes its untouched source too; removing
+    /// its signature would rewrite the container, so that is refused.
     pub(crate) fn write_to<W: Write>(&self, sink: &mut W) -> Result<u64> {
-        self.refuse_word6("saving")?;
-        self.write_source_to(sink)
-    }
-
-    /// Stream the exact retained source to a converter. Unlike
-    /// [`Self::write_to`] this also serves a read-only Word 6.0/95 document,
-    /// which conversion reads but never writes back in its own format.
-    pub(crate) fn write_source_to<W: Write>(&self, sink: &mut W) -> Result<u64> {
         let DocSource::Retained(package) = &self.0.source else {
             return Err(crate::Error::new(
                 crate::Code::UnsupportedCapability,
@@ -501,6 +497,7 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         if self.0.signature() == Signature::RemovalAuthorized {
+            self.refuse_word6("removing the signature")?;
             let bytes = signature::unsign_compound_file(
                 package.to_bytes()?,
                 litchi_sign::cfb::Format::Doc,
@@ -515,13 +512,6 @@ impl Doc {
     /// [`Self::write_to`] into an owned buffer: the leaf's single sized
     /// copy of the retained compound file.
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
-        self.refuse_word6("saving")?;
-        self.source_bytes()
-    }
-
-    /// The exact retained source, for the read-only consumers (validation)
-    /// that [`Self::write_source_to`] also serves.
-    pub(crate) fn source_bytes(&self) -> Result<Vec<u8>> {
         let DocSource::Retained(package) = &self.0.source else {
             return Err(crate::Error::new(
                 crate::Code::UnsupportedCapability,
@@ -530,6 +520,7 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         if self.0.signature() == Signature::RemovalAuthorized {
+            self.refuse_word6("removing the signature")?;
             return signature::unsign_compound_file(
                 package.to_bytes()?,
                 litchi_sign::cfb::Format::Doc,

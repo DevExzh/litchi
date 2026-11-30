@@ -1,6 +1,6 @@
 //! Word 6.0 and Word 95 documents through the unified API: they open as
-//! DOC, read like any other DOC, refuse every edit and save by name, and
-//! convert to DOCX.
+//! DOC, read like any other DOC, refuse every edit by name, save their
+//! untouched source byte for byte, and convert to DOCX.
 #![cfg(feature = "doc")]
 
 use std::path::PathBuf;
@@ -71,7 +71,7 @@ fn word6_documents_open_as_doc_and_read() {
             "{name}: the Word 6 lowering findings reach the unified report"
         );
         let capabilities = file.capabilities();
-        for verb in [Verb::Set, Verb::Add, Verb::Remove, Verb::Save] {
+        for verb in [Verb::Set, Verb::Add, Verb::Remove] {
             assert!(
                 !matches!(
                     capabilities.verb(verb),
@@ -80,6 +80,13 @@ fn word6_documents_open_as_doc_and_read() {
                 "{name}: {verb:?} is refused"
             );
         }
+        assert!(
+            matches!(
+                capabilities.verb(Verb::Save),
+                litchi_ops::capabilities::Support::Supported
+            ),
+            "{name}: a no-op save is offered"
+        );
     }
     let tables = open(fixture("387660.doc"))
         .unwrap()
@@ -92,15 +99,17 @@ fn word6_documents_open_as_doc_and_read() {
 }
 
 #[test]
-fn word6_edits_and_saves_refuse_by_version() {
+fn word6_edits_refuse_by_version_and_saves_keep_the_source() {
+    let original = std::fs::read(fixture("894533.doc")).unwrap();
     let file = open(fixture("894533.doc")).unwrap();
     let directory = tempfile::tempdir().unwrap();
-    assert_read_only(&file.to_bytes().unwrap_err(), "Word 6.0");
-    assert_read_only(&file.write_to(Vec::new()).unwrap_err(), "Word 6.0");
-    assert_read_only(
-        &file.save_as(directory.path().join("copy.doc")).unwrap_err(),
-        "Word 6.0",
-    );
+    assert_eq!(file.to_bytes().unwrap(), original);
+    let mut written = Vec::new();
+    file.write_to(&mut written).unwrap();
+    assert_eq!(written, original);
+    let copy = directory.path().join("copy.doc");
+    file.save_as(&copy).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
     assert_read_only(
         &file
             .set(
@@ -120,10 +129,20 @@ fn word6_edits_and_saves_refuse_by_version() {
         "Word 6.0",
     );
     assert_read_only(&file.remove("/body/p[1]").unwrap_err(), "Word 6.0");
-    assert!(!directory.path().join("copy.doc").exists());
+    assert_eq!(std::fs::read(fixture("894533.doc")).unwrap(), original);
 
-    let word95 = open_bytes(std::fs::read(fixture("381233.doc")).unwrap()).unwrap();
-    assert_read_only(&word95.to_bytes().unwrap_err(), "Word 95");
+    let bytes = std::fs::read(fixture("381233.doc")).unwrap();
+    let word95 = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(word95.to_bytes().unwrap(), bytes);
+    assert_read_only(
+        &word95
+            .set(
+                "/body/p[1]",
+                props! { litchi_ops::Key::wire("text") => "changed" },
+            )
+            .unwrap_err(),
+        "Word 95",
+    );
 }
 
 #[cfg(feature = "conversion")]
@@ -131,6 +150,8 @@ fn word6_edits_and_saves_refuse_by_version() {
 fn word6_documents_convert_to_docx() {
     for name in ["387660.doc", "894533.doc", "532241.doc", "381233.doc"] {
         let file = open(fixture(name)).unwrap();
+        // Conversion back to DOC would re-serialize the document.
+        assert_read_only(&file.convert_to(FileFormat::Doc).unwrap_err(), "Word");
         let converted = file.convert_to(FileFormat::Docx).unwrap();
         let docx = open_bytes(converted.output).unwrap();
         assert!(matches!(docx, litchi_ops::File::Docx(_)), "{name}");

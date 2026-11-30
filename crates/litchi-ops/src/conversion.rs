@@ -63,9 +63,6 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
         File::Xlsx(handle) => {
             handle.write_to_with_xml_attribute_limit(&mut sink, options.limits.max_xml_attributes)
         },
-        // A Word 6.0/95 document cannot be saved, but its source converts.
-        #[cfg(feature = "doc")]
-        File::Doc(handle) => handle.write_source_to(&mut sink).map(|_| ()),
         _ => file.write_to(&mut sink).map(|_| ()),
     };
     match result {
@@ -153,6 +150,15 @@ impl File {
                         "the signed document must be explicitly unsigned before conversion",
                     )
                 }));
+        }
+        // A Word 6.0/95 source converts to DOCX only: any other target would
+        // re-serialize it as a DOC or another format the refusal does not
+        // cover.
+        #[cfg(feature = "doc")]
+        if let Self::Doc(handle) = self
+            && target != FileFormat::Docx
+        {
+            handle.refuse_word6(&format!("converting to {target:?}"))?;
         }
         let input = snapshot_bytes(self, options)?;
         // The snapshot sink owns the shared input-byte charge.  The direct
