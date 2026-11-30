@@ -18,6 +18,7 @@ mod directory_name;
 mod file;
 pub mod leniency;
 mod overlay;
+mod root_scan;
 mod shared;
 mod shared_bulk;
 mod splice;
@@ -36,6 +37,7 @@ pub use overlay::{
     OverlayOperationShape, OverlaySourceMode, PublishReport, SameLengthStreamOverlay,
     ValidatedOverlayPlan,
 };
+pub use root_scan::scan_root_stream_names;
 pub use shared::{
     BufferedOleStreamCursor, SharedOleFile, SharedOleFileLimits, SharedOleStreamCursor,
     StreamChainCheckpoint, StreamChainHint,

@@ -76,6 +76,59 @@ fn host(cfb: &impl Cfb) -> Host {
     }
 }
 
+/// The root stream names of a compound file whose container failed
+/// validation, from a bounded scan of its directory.
+struct ScannedRoot(Vec<String>);
+
+impl Cfb for ScannedRoot {
+    fn has(&self, path: &[&str]) -> bool {
+        matches!(path, [name] if self.0.iter().any(|found| litchi_cfb::directory_names_equal(found, name)))
+    }
+
+    fn read(&mut self, _path: &[&str], _offset: u64, _output: &mut [u8]) -> bool {
+        false
+    }
+}
+
+/// The error for a compound file whose container failed validation.
+///
+/// When its directory still names a legacy host stream, the failure is the
+/// typed container error of that format; any other container stays "not a
+/// recognized Office file", as the facade's detectors report it.
+fn container_failure(
+    error: OleError,
+    source: &mut (impl std::io::Read + std::io::Seek),
+    limits: litchi_cfb::OleFileLimits,
+    ooxml_hint: Option<FileFormat>,
+) -> Error {
+    if matches!(error, OleError::NotOleFile | OleError::Io(_)) {
+        return container_error(error, None, ooxml_hint);
+    }
+    let format = litchi_cfb::scan_root_stream_names(source, limits)
+        .ok()
+        .and_then(|names| match host(&ScannedRoot(names)) {
+            Host::Doc => Some(FileFormat::Doc),
+            Host::Ppt => Some(FileFormat::Ppt),
+            Host::Xls => Some(FileFormat::Xls),
+            Host::EncryptedOoxml | Host::Unknown => None,
+        });
+    container_error(error, format, ooxml_hint)
+}
+
+fn container_error(
+    error: OleError,
+    format: Option<FileFormat>,
+    ooxml_hint: Option<FileFormat>,
+) -> Error {
+    match format {
+        Some(format) if ooxml_hint.is_none() => Error::from(error).with_format(format),
+        _ if soft(&error) => check_ooxml_hint(ooxml_hint, None)
+            .err()
+            .unwrap_or_else(|| Error::unsupported_format(None)),
+        _ => error.into(),
+    }
+}
+
 /// Whether the container carries a legacy or XML digital signature
 /// (`_signatures`, `_xmlsignatures`). Nothing is verified.
 fn signed(cfb: &impl Cfb) -> bool {
@@ -243,13 +296,11 @@ pub(super) fn open_bytes(
     ooxml_hint: Option<FileFormat>,
 ) -> Result<File> {
     let limits = ole_limits(options)?;
-    let mut ole = match OleFile::open(Cursor::new(bytes), limits) {
+    let mut ole = match OleFile::open_keeping_reader(Cursor::new(bytes), limits) {
         Ok(ole) => ole,
-        Err(error) if soft(&error) => {
-            check_ooxml_hint(ooxml_hint, None)?;
-            return Err(Error::unsupported_format(None));
+        Err((error, mut source)) => {
+            return Err(container_failure(error, &mut source, limits, ooxml_hint));
         },
-        Err(error) => return Err(error.into()),
     };
     let host = host(&ole);
     check_ooxml_hint(ooxml_hint, Some(host))?;
@@ -373,8 +424,16 @@ pub(super) fn open_path(
         Ok(shared) => shared,
         Err(error) if soft(&error) => {
             ensure_path_source_current(source.as_ref(), version)?;
-            check_ooxml_hint(ooxml_hint, None)?;
-            return Err(Error::unsupported_format(None));
+            // The failure path reads the source once more, within the same
+            // input ceiling, to name the format of a damaged container.
+            let bytes = super::read_whole_source(source.as_ref(), version, ceiling)?;
+            let limits = ole_limits(options)?;
+            return Err(container_failure(
+                error,
+                &mut Cursor::new(bytes),
+                limits,
+                ooxml_hint,
+            ));
         },
         Err(error) => return Err(error.into()),
     };

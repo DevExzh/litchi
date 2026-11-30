@@ -433,6 +433,230 @@ impl MiniStreamEnd {
     }
 }
 
+/// The header fields an open has validated, before any table is loaded.
+struct HeaderPlan {
+    header: [u8; 512],
+    file_size: u64,
+    dll_version: u16,
+    sector_size: usize,
+    mini_sector_size: usize,
+    mini_stream_cutoff: u32,
+    num_dir_sectors: u32,
+    first_dir_sector: u32,
+    num_fat_sectors: u32,
+    first_minifat_sector: u32,
+    num_minifat_sectors: u32,
+    first_difat_sector: u32,
+    num_difat_sectors: u32,
+    reserved_header_bytes: bool,
+    header_repairs: SmallVec<[(HeaderDefect, u32); 2]>,
+    physical_sector_count: usize,
+}
+
+impl HeaderPlan {
+    /// Reads and validates the header. The source length is checked
+    /// immediately after the reader reports it, before any CFB metadata can
+    /// cause an allocation or index traversal.
+    fn read<R: Read + Seek>(reader: &mut R, limits: OleFileLimits) -> Result<Self, OleError> {
+        // Get file size
+        let file_size = reader.seek(SeekFrom::End(0))?;
+        if file_size > limits.max_input_bytes() {
+            return Err(OleError::LimitExceeded {
+                resource: "input bytes",
+                observed: file_size,
+                maximum: limits.max_input_bytes(),
+            });
+        }
+        reader.seek(SeekFrom::Start(0))?;
+
+        // Check minimum size
+        if file_size < MINIMAL_OLEFILE_SIZE as u64 {
+            return Err(OleError::NotOleFile);
+        }
+
+        // Read and validate header (512 bytes)
+        let mut header = [0u8; 512];
+        reader.read_exact(&mut header)?;
+
+        // Validate magic bytes
+        if &header[0..8] != MAGIC {
+            return Err(OleError::NotOleFile);
+        }
+
+        // Parse header fields (little-endian)
+        let dll_version = read_u16_le(&header[0x1A..0x1C], "DLL version")?;
+        let byte_order = read_u16_le(&header[0x1C..0x1E], "byte order")?;
+        let sector_shift = read_u16_le(&header[0x1E..0x20], "sector shift")?;
+        let mini_sector_shift = read_u16_le(&header[0x20..0x22], "mini sector shift")?;
+        let num_dir_sectors = read_u32_le(&header[0x28..0x2C], "directory sector count")?;
+        let first_dir_sector = read_u32_le(&header[0x30..0x34], "directory start sector")?;
+        let num_fat_sectors = read_u32_le(&header[0x2C..0x30], "FAT sector count")?;
+        let mini_stream_cutoff = read_u32_le(&header[0x38..0x3C], "mini-stream cutoff")?;
+        let first_minifat_sector = read_u32_le(&header[0x3C..0x40], "MiniFAT start sector")?;
+        let num_minifat_sectors = read_u32_le(&header[0x40..0x44], "MiniFAT sector count")?;
+        let first_difat_sector = read_u32_le(&header[0x44..0x48], "DIFAT start sector")?;
+        let num_difat_sectors = read_u32_le(&header[0x48..0x4C], "DIFAT sector count")?;
+
+        // Validate byte order (must be little-endian)
+        if byte_order != 0xFFFE {
+            return Err(OleError::InvalidFormat("Invalid byte order".to_string()));
+        }
+        // MS-CFB 2.2 asks producers to zero these six bytes; they carry no
+        // semantics and POI, LibreOffice, and ole32 never read them. Ignore
+        // and record.
+        let reserved_header_bytes = header[0x22..0x28] != [0; 6];
+
+        // Validate shifts before using them. Untrusted shift counts must never reach `<<`.
+        let expected_sector_shift = match dll_version {
+            3 => 9,
+            4 => 12,
+            _ => {
+                return Err(OleError::InvalidFormat(format!(
+                    "Unsupported CFB major version {dll_version}"
+                )));
+            },
+        };
+        // A larger caller budget admits v4 sources, but cannot relax the
+        // version-3 compatibility limit in MS-CFB 2.9. Check before indexing.
+        if dll_version == 3 && file_size > TWO_GIB_BYTES {
+            return Err(OleError::InvalidFormat(
+                "Version 3 CFB input cannot exceed 2 GiB".to_string(),
+            ));
+        }
+        if sector_shift != expected_sector_shift {
+            return Err(OleError::InvalidFormat(format!(
+                "Invalid sector shift {sector_shift} for CFB version {dll_version}"
+            )));
+        }
+        if (dll_version == 3 && num_dir_sectors != 0) || (dll_version == 4 && num_dir_sectors == 0)
+        {
+            return Err(OleError::InvalidFormat(format!(
+                "Invalid directory-sector count {num_dir_sectors} for CFB version {dll_version}"
+            )));
+        }
+        if mini_sector_shift != 6 {
+            return Err(OleError::InvalidFormat(format!(
+                "Invalid mini sector shift {mini_sector_shift}"
+            )));
+        }
+        if mini_stream_cutoff != 4096 {
+            return Err(OleError::InvalidFormat(format!(
+                "Invalid mini stream cutoff {mini_stream_cutoff}"
+            )));
+        }
+        let sector_size = 1usize << sector_shift;
+        let mini_sector_size = 1usize << mini_sector_shift;
+        if file_size < sector_size as u64 {
+            return Err(OleError::InvalidFormat(
+                "File is smaller than its CFB header sector".to_string(),
+            ));
+        }
+        // MS-CFB does not require the file length to be a whole number of
+        // sectors, and real documents are routinely stored truncated at the end
+        // of their last used sector. A short final sector is therefore accepted
+        // and reads as zeroes past the end of the file; a sector that starts at
+        // or beyond the end is still rejected.
+        // MS-CFB 2.2 defines each table's start sector and count separately.
+        // The count is authoritative: with a zero count
+        // the start is ignored, as POI (`HeaderBlock`) never reads it and
+        // zero-initializing writers store 0 there; a MiniFAT with a nonzero
+        // count but a special start marker (ENDOFCHAIN or FREESECT, which
+        // LibreOffice accepts as known specials) is read as absent. Both are
+        // recorded below. A DIFAT with a nonzero count and no start sector
+        // still fails: its FAT sector locations would be missing.
+        let mut header_repairs: SmallVec<[(HeaderDefect, u32); 2]> = SmallVec::new();
+        let (first_minifat_sector, num_minifat_sectors) = if num_minifat_sectors == 0 {
+            if first_minifat_sector != ENDOFCHAIN {
+                header_repairs.push((HeaderDefect::MiniFatStartCount, first_minifat_sector));
+            }
+            (ENDOFCHAIN, 0)
+        } else if matches!(first_minifat_sector, ENDOFCHAIN | FREESECT) {
+            header_repairs.push((HeaderDefect::MiniFatStartCount, first_minifat_sector));
+            (ENDOFCHAIN, 0)
+        } else {
+            (first_minifat_sector, num_minifat_sectors)
+        };
+        let first_difat_sector = if num_difat_sectors == 0 && first_difat_sector != ENDOFCHAIN {
+            header_repairs.push((HeaderDefect::DifatStartCount, first_difat_sector));
+            ENDOFCHAIN
+        } else {
+            first_difat_sector
+        };
+        if num_difat_sectors != 0 && first_difat_sector == ENDOFCHAIN {
+            return Err(OleError::InvalidFormat(
+                "DIFAT start sector and sector count disagree".to_string(),
+            ));
+        }
+        if first_dir_sector >= MAXREGSECT {
+            return Err(OleError::InvalidFormat(
+                "Directory starts at an invalid sector".to_string(),
+            ));
+        }
+        // Every sector that starts before the end of the file is physical,
+        // including a short final one; see the file-length note above.
+        let physical_sector_count = usize::try_from((file_size - 1) / sector_size as u64)
+            .map_err(|_err| OleError::InvalidFormat("Too many physical sectors".to_string()))?;
+
+        // Validate all count metadata that can otherwise size an allocation or
+        // traversal before installing the physical-sector index. The checks
+        // remain duplicated in the table loaders as defense in depth for
+        // crate-private future callers.
+        let physical_sector_count_u64 = u64::try_from(physical_sector_count)
+            .map_err(|_err| OleError::InvalidFormat("Too many physical sectors".to_string()))?;
+        if u64::from(num_fat_sectors) > physical_sector_count_u64 {
+            return Err(OleError::CorruptedFile(
+                "Declared FAT sector count exceeds the physical file".to_string(),
+            ));
+        }
+        if u64::from(num_difat_sectors) > physical_sector_count_u64 {
+            return Err(OleError::CorruptedFile(
+                "Declared DIFAT sector count exceeds the physical file".to_string(),
+            ));
+        }
+        if u64::from(num_minifat_sectors) > physical_sector_count_u64 {
+            return Err(OleError::CorruptedFile(
+                "Declared MiniFAT sector count exceeds the physical file".to_string(),
+            ));
+        }
+        if dll_version == 4 && u64::from(num_dir_sectors) > physical_sector_count_u64 {
+            return Err(OleError::CorruptedFile(
+                "Declared directory sector count exceeds the physical file".to_string(),
+            ));
+        }
+        let allocation_table_bytes = checked_allocation_table_bytes(
+            sector_size,
+            num_fat_sectors,
+            num_difat_sectors,
+            num_minifat_sectors,
+        )?;
+        if allocation_table_bytes > limits.max_allocation_table_bytes() {
+            return Err(OleError::LimitExceeded {
+                resource: "allocation table bytes",
+                observed: allocation_table_bytes,
+                maximum: limits.max_allocation_table_bytes(),
+            });
+        }
+        Ok(Self {
+            header,
+            file_size,
+            dll_version,
+            sector_size,
+            mini_sector_size,
+            mini_stream_cutoff,
+            num_dir_sectors,
+            first_dir_sector,
+            num_fat_sectors,
+            first_minifat_sector,
+            num_minifat_sectors,
+            first_difat_sector,
+            num_difat_sectors,
+            reserved_header_bytes,
+            header_repairs,
+            physical_sector_count,
+        })
+    }
+}
+
 /// Main OLE file parser structure
 ///
 /// This struct represents an OLE2 structured storage file and provides
@@ -1044,201 +1268,48 @@ impl<R: Read + Seek> OleFile<R> {
     /// valid OLE compound file (bad magic, truncated header, corrupt FAT).
     /// The source length is checked immediately after the reader reports it,
     /// before any CFB metadata can cause an allocation or index traversal.
-    pub fn open(mut reader: R, limits: OleFileLimits) -> Result<Self, OleError> {
-        // Get file size
-        let file_size = reader.seek(SeekFrom::End(0))?;
-        if file_size > limits.max_input_bytes() {
-            return Err(OleError::LimitExceeded {
-                resource: "input bytes",
-                observed: file_size,
-                maximum: limits.max_input_bytes(),
-            });
-        }
-        reader.seek(SeekFrom::Start(0))?;
+    pub fn open(reader: R, limits: OleFileLimits) -> Result<Self, OleError> {
+        Self::open_keeping_reader(reader, limits).map_err(|(error, _reader)| error)
+    }
 
-        // Check minimum size
-        if file_size < MINIMAL_OLEFILE_SIZE as u64 {
-            return Err(OleError::NotOleFile);
-        }
-
-        // Read and validate header (512 bytes)
-        let mut header = [0u8; 512];
-        reader.read_exact(&mut header)?;
-
-        // Validate magic bytes
-        if &header[0..8] != MAGIC {
-            return Err(OleError::NotOleFile);
-        }
-
-        // Parse header fields (little-endian)
-        let dll_version = read_u16_le(&header[0x1A..0x1C], "DLL version")?;
-        let byte_order = read_u16_le(&header[0x1C..0x1E], "byte order")?;
-        let sector_shift = read_u16_le(&header[0x1E..0x20], "sector shift")?;
-        let mini_sector_shift = read_u16_le(&header[0x20..0x22], "mini sector shift")?;
-        let num_dir_sectors = read_u32_le(&header[0x28..0x2C], "directory sector count")?;
-        let first_dir_sector = read_u32_le(&header[0x30..0x34], "directory start sector")?;
-        let num_fat_sectors = read_u32_le(&header[0x2C..0x30], "FAT sector count")?;
-        let mini_stream_cutoff = read_u32_le(&header[0x38..0x3C], "mini-stream cutoff")?;
-        let first_minifat_sector = read_u32_le(&header[0x3C..0x40], "MiniFAT start sector")?;
-        let num_minifat_sectors = read_u32_le(&header[0x40..0x44], "MiniFAT sector count")?;
-        let first_difat_sector = read_u32_le(&header[0x44..0x48], "DIFAT start sector")?;
-        let num_difat_sectors = read_u32_le(&header[0x48..0x4C], "DIFAT sector count")?;
-
-        // Validate byte order (must be little-endian)
-        if byte_order != 0xFFFE {
-            return Err(OleError::InvalidFormat("Invalid byte order".to_string()));
-        }
-        // MS-CFB 2.2 asks producers to zero these six bytes; they carry no
-        // semantics and POI, LibreOffice, and ole32 never read them. Ignore
-        // and record.
-        let reserved_header_bytes = header[0x22..0x28] != [0; 6];
-
-        // Validate shifts before using them. Untrusted shift counts must never reach `<<`.
-        let expected_sector_shift = match dll_version {
-            3 => 9,
-            4 => 12,
-            _ => {
-                return Err(OleError::InvalidFormat(format!(
-                    "Unsupported CFB major version {dll_version}"
-                )));
-            },
+    /// Opens like [`Self::open`], but hands the reader back with the error
+    /// when the open fails.
+    ///
+    /// A caller that owns its only copy of the source (an in-memory cursor,
+    /// say) can still inspect a rejected file afterwards, for example with
+    /// [`crate::scan_root_stream_names`] to name the format whose container
+    /// failed validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::open`], each paired with the
+    /// reader.
+    pub fn open_keeping_reader(
+        mut reader: R,
+        limits: OleFileLimits,
+    ) -> Result<Self, (OleError, R)> {
+        let plan = match HeaderPlan::read(&mut reader, limits) {
+            Ok(plan) => plan,
+            Err(error) => return Err((error, reader)),
         };
-        // A larger caller budget admits v4 sources, but cannot relax the
-        // version-3 compatibility limit in MS-CFB 2.9. Check before indexing.
-        if dll_version == 3 && file_size > TWO_GIB_BYTES {
-            return Err(OleError::InvalidFormat(
-                "Version 3 CFB input cannot exceed 2 GiB".to_string(),
-            ));
-        }
-        if sector_shift != expected_sector_shift {
-            return Err(OleError::InvalidFormat(format!(
-                "Invalid sector shift {sector_shift} for CFB version {dll_version}"
-            )));
-        }
-        if (dll_version == 3 && num_dir_sectors != 0) || (dll_version == 4 && num_dir_sectors == 0)
-        {
-            return Err(OleError::InvalidFormat(format!(
-                "Invalid directory-sector count {num_dir_sectors} for CFB version {dll_version}"
-            )));
-        }
-        if mini_sector_shift != 6 {
-            return Err(OleError::InvalidFormat(format!(
-                "Invalid mini sector shift {mini_sector_shift}"
-            )));
-        }
-        if mini_stream_cutoff != 4096 {
-            return Err(OleError::InvalidFormat(format!(
-                "Invalid mini stream cutoff {mini_stream_cutoff}"
-            )));
-        }
-        let sector_size = 1usize << sector_shift;
-        let mini_sector_size = 1usize << mini_sector_shift;
-        if file_size < sector_size as u64 {
-            return Err(OleError::InvalidFormat(
-                "File is smaller than its CFB header sector".to_string(),
-            ));
-        }
-        // MS-CFB does not require the file length to be a whole number of
-        // sectors, and real documents are routinely stored truncated at the end
-        // of their last used sector. A short final sector is therefore accepted
-        // and reads as zeroes past the end of the file; a sector that starts at
-        // or beyond the end is still rejected.
-        // MS-CFB 2.2 defines each table's start sector and count separately.
-        // The count is authoritative: with a zero count
-        // the start is ignored, as POI (`HeaderBlock`) never reads it and
-        // zero-initializing writers store 0 there; a MiniFAT with a nonzero
-        // count but a special start marker (ENDOFCHAIN or FREESECT, which
-        // LibreOffice accepts as known specials) is read as absent. Both are
-        // recorded below. A DIFAT with a nonzero count and no start sector
-        // still fails: its FAT sector locations would be missing.
-        let mut header_repairs: SmallVec<[(HeaderDefect, u32); 2]> = SmallVec::new();
-        let (first_minifat_sector, num_minifat_sectors) = if num_minifat_sectors == 0 {
-            if first_minifat_sector != ENDOFCHAIN {
-                header_repairs.push((HeaderDefect::MiniFatStartCount, first_minifat_sector));
-            }
-            (ENDOFCHAIN, 0)
-        } else if matches!(first_minifat_sector, ENDOFCHAIN | FREESECT) {
-            header_repairs.push((HeaderDefect::MiniFatStartCount, first_minifat_sector));
-            (ENDOFCHAIN, 0)
-        } else {
-            (first_minifat_sector, num_minifat_sectors)
-        };
-        let first_difat_sector = if num_difat_sectors == 0 && first_difat_sector != ENDOFCHAIN {
-            header_repairs.push((HeaderDefect::DifatStartCount, first_difat_sector));
-            ENDOFCHAIN
-        } else {
-            first_difat_sector
-        };
-        if num_difat_sectors != 0 && first_difat_sector == ENDOFCHAIN {
-            return Err(OleError::InvalidFormat(
-                "DIFAT start sector and sector count disagree".to_string(),
-            ));
-        }
-        if first_dir_sector >= MAXREGSECT {
-            return Err(OleError::InvalidFormat(
-                "Directory starts at an invalid sector".to_string(),
-            ));
-        }
-        // Every sector that starts before the end of the file is physical,
-        // including a short final one; see the file-length note above.
-        let physical_sector_count = usize::try_from((file_size - 1) / sector_size as u64)
-            .map_err(|_err| OleError::InvalidFormat("Too many physical sectors".to_string()))?;
-
-        // Validate all count metadata that can otherwise size an allocation or
-        // traversal before installing the physical-sector index. The checks
-        // remain duplicated in the table loaders as defense in depth for
-        // crate-private future callers.
-        let physical_sector_count_u64 = u64::try_from(physical_sector_count)
-            .map_err(|_err| OleError::InvalidFormat("Too many physical sectors".to_string()))?;
-        if u64::from(num_fat_sectors) > physical_sector_count_u64 {
-            return Err(OleError::CorruptedFile(
-                "Declared FAT sector count exceeds the physical file".to_string(),
-            ));
-        }
-        if u64::from(num_difat_sectors) > physical_sector_count_u64 {
-            return Err(OleError::CorruptedFile(
-                "Declared DIFAT sector count exceeds the physical file".to_string(),
-            ));
-        }
-        if u64::from(num_minifat_sectors) > physical_sector_count_u64 {
-            return Err(OleError::CorruptedFile(
-                "Declared MiniFAT sector count exceeds the physical file".to_string(),
-            ));
-        }
-        if dll_version == 4 && u64::from(num_dir_sectors) > physical_sector_count_u64 {
-            return Err(OleError::CorruptedFile(
-                "Declared directory sector count exceeds the physical file".to_string(),
-            ));
-        }
-        let allocation_table_bytes = checked_allocation_table_bytes(
-            sector_size,
-            num_fat_sectors,
-            num_difat_sectors,
-            num_minifat_sectors,
-        )?;
-        if allocation_table_bytes > limits.max_allocation_table_bytes() {
-            return Err(OleError::LimitExceeded {
-                resource: "allocation table bytes",
-                observed: allocation_table_bytes,
-                maximum: limits.max_allocation_table_bytes(),
-            });
-        }
-        let sector_roles = try_filled_vec(
-            physical_sector_count,
+        let sector_roles = match try_filled_vec(
+            plan.physical_sector_count,
             PhysicalSectorRole::Unclaimed,
             "physical sector roles",
-        )?;
-
+        ) {
+            Ok(roles) => roles,
+            Err(error) => return Err((error, reader)),
+        };
         let mut ole = OleFile {
             reader,
-            file_size,
-            sector_size,
-            mini_sector_size,
-            mini_stream_cutoff,
+            file_size: plan.file_size,
+            sector_size: plan.sector_size,
+            mini_sector_size: plan.mini_sector_size,
+            mini_stream_cutoff: plan.mini_stream_cutoff,
             fat: Vec::new(),
             minifat: Vec::new(),
             root_chain: Vec::new(),
-            first_dir_sector,
+            first_dir_sector: plan.first_dir_sector,
             root: None,
             dir_entries: Vec::new(),
             dir_name_data: Vec::new(),
@@ -1248,36 +1319,47 @@ impl<R: Read + Seek> OleFile<R> {
             tolerance: ToleranceReport::default(),
             misordered_siblings: false,
         };
-        if reserved_header_bytes {
-            ole.tolerance.record(HeaderDefect::ReservedBytes, 0);
+        match ole.load_tables(&plan, limits) {
+            Ok(()) => Ok(ole),
+            Err(error) => Err((error, ole.reader)),
         }
-        for (defect, start) in header_repairs {
-            ole.tolerance.record(defect, start);
+    }
+
+    /// Loads and validates the allocation tables, directory and stream
+    /// chains the accepted header describes.
+    fn load_tables(&mut self, plan: &HeaderPlan, limits: OleFileLimits) -> Result<(), OleError> {
+        if plan.reserved_header_bytes {
+            self.tolerance.record(HeaderDefect::ReservedBytes, 0);
+        }
+        for &(defect, start) in &plan.header_repairs {
+            self.tolerance.record(defect, start);
         }
 
         // Load FAT (File Allocation Table)
-        ole.load_fat(
-            &header,
-            num_fat_sectors,
-            first_difat_sector,
-            num_difat_sectors,
+        self.load_fat(
+            &plan.header,
+            plan.num_fat_sectors,
+            plan.first_difat_sector,
+            plan.num_difat_sectors,
         )?;
-        ole.validate_range_lock_sector(first_dir_sector, first_minifat_sector, first_difat_sector)?;
+        self.validate_range_lock_sector(
+            plan.first_dir_sector,
+            plan.first_minifat_sector,
+            plan.first_difat_sector,
+        )?;
 
         // Load directory
-        ole.load_directory(
-            (dll_version == 4).then_some(num_dir_sectors),
+        self.load_directory(
+            (plan.dll_version == 4).then_some(plan.num_dir_sectors),
             limits.max_directory_bytes(),
         )?;
 
         // Load MiniFAT if needed
-        if num_minifat_sectors > 0 {
-            ole.load_minifat(first_minifat_sector, num_minifat_sectors)?;
+        if plan.num_minifat_sectors > 0 {
+            self.load_minifat(plan.first_minifat_sector, plan.num_minifat_sectors)?;
         }
-        ole.validate_stream_allocations()?;
-        ole.validate_physical_sector_layout()?;
-
-        Ok(ole)
+        self.validate_stream_allocations()?;
+        self.validate_physical_sector_layout()
     }
 
     pub fn file_size(&self) -> u64 {
