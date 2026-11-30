@@ -392,45 +392,66 @@ impl<'a> Parser<'a> {
         let mut level = 1u8;
         let mut saw_table = false;
         let mut saw_level = false;
+        // `\tcfN` and `\tclN` read inside nested formatting groups, which
+        // Word writes as `{\tc {\b Heading \tcl2}}`.
+        let outer_nested_controls = self.nested_entry_controls.replace(Vec::new());
         loop {
-            match self.tokens.get(self.pos) {
+            let entry_control = match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
                     break;
                 },
-                Some(Token::Control(ControlWord::TableOfContentsTable(value))) => {
-                    if !text.is_empty() || saw_table {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF tcf must occur once before TOC-entry text".to_string(),
-                        ));
-                    }
-                    table_id = u8::try_from(*value).map_err(|_err| {
-                        crate::Error::MalformedDocument(
-                            "RTF tcf parameter is out of range".to_string(),
-                        )
-                    })?;
-                    saw_table = true;
-                    self.pos += 1;
+                Some(Token::Control(
+                    control @ (ControlWord::TableOfContentsTable(_)
+                    | ControlWord::TableOfContentsLevel(_)),
+                )) => Some((*control, false)),
+                Some(Token::OpenBrace) => {
+                    self.parse_navigation_text_group(&mut text, true, 1)?;
+                    None
                 },
-                Some(Token::Control(ControlWord::TableOfContentsLevel(value))) => {
-                    if !text.is_empty() || saw_level {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF tcl must occur once before TOC-entry text".to_string(),
-                        ));
-                    }
-                    level = u8::try_from(*value).map_err(|_err| {
-                        crate::Error::MalformedDocument(
-                            "RTF tcl parameter is out of range".to_string(),
-                        )
-                    })?;
-                    saw_level = true;
-                    self.pos += 1;
+                Some(_) => {
+                    self.parse_navigation_text_token(&mut text, true, 1)?;
+                    None
                 },
-                Some(Token::OpenBrace) => self.parse_navigation_text_group(&mut text, true, 1)?,
-                Some(_) => self.parse_navigation_text_token(&mut text, true, 1)?,
                 None => return Err(crate::Error::UnexpectedEof),
+            };
+            let nested = std::mem::take(self.nested_entry_controls.get_or_insert_with(Vec::new));
+            let controls = nested
+                .into_iter()
+                .map(|(control, offset)| (control, offset, true))
+                .chain(entry_control.map(|(control, _)| {
+                    let offset = self.token_offset(self.pos);
+                    self.pos += 1;
+                    (control, offset, false)
+                }));
+            for (control, offset, nested) in controls.collect::<Vec<_>>() {
+                let (seen, value) = match control {
+                    ControlWord::TableOfContentsTable(value) => (&mut saw_table, value),
+                    ControlWord::TableOfContentsLevel(value) => (&mut saw_level, value),
+                    _ => continue,
+                };
+                // RTF 1.9.1 places each control once before the entry text.
+                let misplaced = nested || *seen || !text.is_empty();
+                *seen = true;
+                let value = u8::try_from(value).map_err(|_err| {
+                    crate::Error::MalformedDocument(
+                        "RTF tcf or tcl parameter is out of range".to_string(),
+                    )
+                })?;
+                if matches!(control, ControlWord::TableOfContentsTable(_)) {
+                    table_id = value;
+                } else {
+                    level = value;
+                }
+                if misplaced {
+                    self.tolerance.record(
+                        crate::leniency::DestinationDefect::MisplacedEntryControl,
+                        offset,
+                    );
+                }
             }
         }
+        self.nested_entry_controls = outer_nested_controls;
         let mut entry = TableOfContentsEntry::new(position, Cow::Owned(text))?;
         entry.table_id = table_id;
         entry.level = level;
@@ -526,6 +547,18 @@ impl<'a> Parser<'a> {
                 let decoded = control_symbol_text(control).unwrap_or_default().to_string();
                 self.pos += 1;
                 Some(decoded)
+            },
+            Some(Token::Control(
+                control @ (ControlWord::TableOfContentsTable(_)
+                | ControlWord::TableOfContentsLevel(_)),
+            )) if self.nested_entry_controls.is_some() => {
+                let control = *control;
+                let offset = self.token_offset(self.pos);
+                self.pos += 1;
+                if let Some(controls) = self.nested_entry_controls.as_mut() {
+                    controls.push((control, offset));
+                }
+                None
             },
             Some(Token::Control(control)) => {
                 if Self::forbidden_navigation_control(control) {

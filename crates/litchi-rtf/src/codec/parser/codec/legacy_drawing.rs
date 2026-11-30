@@ -207,6 +207,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn record_legacy_text_box_nested_destination(&mut self) {
+        let offset = self.token_offset(self.pos);
+        self.tolerance.record(
+            crate::leniency::DestinationDefect::LegacyTextBoxNestedDestination,
+            offset,
+        );
+    }
+
     pub(super) fn parse_legacy_text_box_text(
         &mut self,
         builder: &mut LegacyTextBoxBuilder,
@@ -269,21 +277,27 @@ impl<'a> Parser<'a> {
                         );
                         continue;
                     }
-                    if matches!(
-                        self.tokens.get(self.pos + 1),
-                        Some(Token::Control(ControlWord::IgnorableDestination))
-                    ) || matches!(
-                        self.tokens.get(self.pos + 1),
+                    // The text box holds plain text: a field or object
+                    // contributes its result text, and a picture or starred
+                    // destination (a field instruction, object data) is
+                    // skipped, as a reader that does not interpret it would.
+                    match self.tokens.get(self.pos + 1) {
                         Some(Token::Control(
-                            ControlWord::Field
-                                | ControlWord::Object
-                                | ControlWord::Picture
-                                | ControlWord::FormField
-                        ))
-                    ) {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF legacy text box contains an active nested destination".to_string(),
-                        ));
+                            ControlWord::IgnorableDestination
+                            | ControlWord::Picture
+                            | ControlWord::FormField,
+                        )) => {
+                            self.record_legacy_text_box_nested_destination();
+                            self.skip_group()?;
+                            continue;
+                        },
+                        Some(Token::Control(ControlWord::Field | ControlWord::Object)) => {
+                            self.record_legacy_text_box_nested_destination();
+                            depth += 1;
+                            self.pos += 2;
+                            continue;
+                        },
+                        _ => {},
                     }
                     depth += 1;
                     self.pos += 1;

@@ -370,10 +370,14 @@ impl Parser<'_> {
                                     .to_string(),
                             ));
                         },
+                        // RTF 1.9.1 spells paragraph numbering `{\*\pn ...}`
+                        // (`<pnprops>`), the form Word writes; the unstarred
+                        // form is read the same way.
                         Some(Token::Control(ControlWord::LegacyParagraphNumbering(_))) => {
-                            return Err(crate::Error::MalformedDocument(
-                                "RTF pn destination must not be starred".to_string(),
-                            ));
+                            self.pos += 1; // ignorable-destination marker
+                            self.parse_legacy_paragraph_numbering()?;
+                            self.states.pop();
+                            return Ok(true);
                         },
                         Some(Token::Control(
                             ControlWord::StyleSortMethod(_)

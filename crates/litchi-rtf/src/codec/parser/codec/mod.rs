@@ -28,6 +28,73 @@ const BODY_BLOCK_RESERVE_SOURCE_MULTIPLIER: usize = 24;
 const MAX_BODY_BLOCK_RESERVE_BYTES: usize = 16 * 1_048_576;
 const MIN_BODY_BLOCK_RESERVE_SOURCE_BYTES: usize = 64 * 1_024;
 
+/// The token index just past the group that opens at `start`, or the end of
+/// the stream for an unclosed group.
+pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            },
+            Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
+        }
+    }
+    tokens.len()
+}
+
+/// Whether the group opening at `start` is a starred destination
+/// (`{\*\dest ...}`).
+fn is_starred_group(tokens: &[Token<'_>], start: usize) -> bool {
+    start != 0
+        && matches!(tokens.get(start), Some(Token::OpenBrace))
+        && matches!(
+            tokens.get(start + 1),
+            Some(Token::Control(ControlWord::IgnorableDestination))
+        )
+}
+
+/// The starred groups a parse failure at token `failure` may lie in,
+/// innermost first: a group opening at the failing token, the group that
+/// closed just before it (destination parsers validate after consuming the
+/// closing brace), and then every group still open there.
+pub(crate) fn uninterpretable_group_candidates(
+    tokens: &[Token<'_>],
+    failure: usize,
+) -> Vec<usize> {
+    let end = failure.min(tokens.len());
+    let mut open = Vec::new();
+    let mut closed_before = None;
+    for (index, token) in tokens.iter().enumerate().take(end) {
+        match token {
+            Token::OpenBrace => open.push(index),
+            Token::CloseBrace => {
+                let start = open.pop();
+                if index + 1 == end {
+                    closed_before = start;
+                }
+            },
+            Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
+        }
+    }
+    let mut candidates = Vec::new();
+    if is_starred_group(tokens, end) {
+        candidates.push(end);
+    }
+    candidates.extend(closed_before.filter(|&start| is_starred_group(tokens, start)));
+    candidates.extend(
+        open.iter()
+            .rev()
+            .copied()
+            .filter(|&start| is_starred_group(tokens, start)),
+    );
+    candidates
+}
+
 fn initial_body_block_capacity(
     source_len: Option<usize>,
     potential_blocks: usize,
@@ -1568,6 +1635,12 @@ pub(crate) struct Parser<'a> {
     parse_provenance: crate::validation::ParseProvenance,
     /// Repairs applied while tokenizing and parsing, in discovery order.
     tolerance: crate::leniency::ToleranceReport,
+    /// Sorted token indices of the starred groups read as inert opaque
+    /// destinations; see [`Parser::with_uninterpretable_groups`].
+    uninterpretable_groups: Vec<usize>,
+    /// While a table-of-contents entry is read, the `\tcfN` and `\tclN`
+    /// controls found in its nested groups, with their source offsets.
+    nested_entry_controls: Option<Vec<(ControlWord<'a>, usize)>>,
     /// Offset of the `\fcharset` control of each font whose charset has no
     /// code-page mapping, so its first use can be recorded.
     unmapped_charset_fonts: HashMap<FontRef, usize>,

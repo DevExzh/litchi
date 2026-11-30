@@ -327,6 +327,7 @@ impl<'a> Parser<'a> {
                     .to_string(),
             ));
         }
+        let group_offset = self.token_offset(self.pos.saturating_sub(1));
         self.pos += 1; // ignorable-destination marker
         let level_index = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::LegacySectionNumberingLevel(value))) => {
@@ -374,18 +375,27 @@ impl<'a> Parser<'a> {
                     level.font_ref = font_ref;
                     level.text_before = Cow::Owned(text_before);
                     level.text_after = Cow::Owned(text_after);
-                    if body_started {
-                        // Native Word repeats unchanged section defaults after
-                        // drawing groups. Accept only exact typed duplicates:
-                        // a differing late definition needs section ownership
-                        // that the document-level defaults do not represent.
-                        if self.legacy_section_numbering.get(level_index) == Some(&level) {
-                            return Ok(());
+                    if let Some(retained) = self.legacy_section_numbering.get(level_index) {
+                        // Word repeats the level table after each `\sectd`
+                        // (and after drawing groups). The model holds one
+                        // document-wide definition per level, so an exact
+                        // duplicate is inert and a differing one is reported.
+                        if retained != &level {
+                            self.tolerance.record(
+                                crate::leniency::DestinationDefect::RepeatedSectionNumberingLevel,
+                                group_offset,
+                            );
                         }
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF late pnseclvl differs from the retained section defaults"
-                                .to_string(),
-                        ));
+                        return Ok(());
+                    }
+                    if body_started {
+                        // A level first defined by a later section has no
+                        // document-wide default to extend.
+                        self.tolerance.record(
+                            crate::leniency::DestinationDefect::RepeatedSectionNumberingLevel,
+                            group_offset,
+                        );
+                        return Ok(());
                     }
                     return self.legacy_section_numbering.add(level);
                 },

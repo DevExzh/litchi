@@ -51,9 +51,28 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Retain the starred group opening at `group_start` as an inert opaque
+    /// destination; the parser stands just past its opening brace.
+    fn retain_uninterpretable_destination(&mut self, group_start: usize) -> crate::Result<()> {
+        let state = self.current_state()?.clone();
+        self.states.push(state);
+        self.preserve_unknown_destination()?;
+        self.states.pop();
+        let offset = self.token_offset(group_start);
+        self.tolerance.record(
+            crate::leniency::DestinationDefect::UninterpretableDestination,
+            offset,
+        );
+        Ok(())
+    }
+
     /// Parse a group (content between braces).
     pub(super) fn parse_group(&mut self) -> crate::Result<()> {
         self.expect_token(&Token::OpenBrace)?;
+        let group_start = self.pos.saturating_sub(1);
+        if self.uninterpretable_groups.binary_search(&group_start).is_ok() {
+            return self.retain_uninterpretable_destination(group_start);
+        }
 
         // Perform this before destination dispatch.  Field, object, picture,
         // note, header/footer, and unknown-destination parsers all have

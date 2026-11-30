@@ -16,6 +16,17 @@ impl<'a> Parser<'a> {
         Self::new_inner(tokens, Some(token_spans), Some(source), arena, limits)
     }
 
+    /// Read the starred groups opening at these token indices as inert opaque
+    /// destinations instead of interpreting them.
+    ///
+    /// `groups` must be sorted. The document reader selects them after a
+    /// previous parse of the same tokens failed inside the group; see
+    /// [`crate::leniency::DestinationDefect::UninterpretableDestination`].
+    pub(crate) fn with_uninterpretable_groups(mut self, groups: Vec<usize>) -> Self {
+        self.uninterpretable_groups = groups;
+        self
+    }
+
     /// Seed the parser's report with the repairs the lexer already applied,
     /// so the document reports both phases in discovery order.
     pub(crate) fn with_tolerance_report(
@@ -44,6 +55,8 @@ impl<'a> Parser<'a> {
                 document_valid: false,
             },
             tolerance: crate::leniency::ToleranceReport::default(),
+            uninterpretable_groups: Vec::new(),
+            nested_entry_controls: None,
             unmapped_charset_fonts: HashMap::new(),
             unmapped_charset_uses: RefCell::new(Vec::new()),
             opaque_nodes: Vec::new(),
@@ -263,7 +276,18 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse the token stream into a document.
-    pub(crate) fn parse(mut self) -> crate::Result<ParsedDocument<'a>> {
+    #[cfg(test)]
+    pub(crate) fn parse(self) -> crate::Result<ParsedDocument<'a>> {
+        self.parse_reporting_failure(&mut None)
+    }
+
+    /// Parse the token stream into a document; on failure, `failure` holds
+    /// the index of the token being read when the error was raised, or
+    /// `None` when the error came from whole-document validation.
+    pub(crate) fn parse_reporting_failure(
+        mut self,
+        failure: &mut Option<usize>,
+    ) -> crate::Result<ParsedDocument<'a>> {
         // Validate document structure
         #[derive(Clone, Copy)]
         struct NoteGuardContext {
@@ -304,7 +328,20 @@ impl<'a> Parser<'a> {
         let mut body_block_reservation_eligible = self
             .source
             .is_some_and(|source| source.len() >= MIN_BODY_BLOCK_RESERVE_SOURCE_BYTES);
+        let mut uninterpretable = self.uninterpretable_groups.iter().copied().peekable();
+        let mut skip_until = 0usize;
         for (index, token) in self.tokens.iter().enumerate() {
+            if index < skip_until {
+                continue;
+            }
+            if uninterpretable.peek() == Some(&index) {
+                uninterpretable.next();
+                skip_until = super::group_end(self.tokens, index);
+                if contexts.len() == 1 && ordinary_body_start.is_some() {
+                    ordinary_body_cacheable = false;
+                }
+                continue;
+            }
             match token {
                 Token::OpenBrace => {
                     if contexts.len() == 1 && ordinary_body_start.is_some() {
@@ -483,6 +520,7 @@ impl<'a> Parser<'a> {
                     | ControlWord::FootnoteNumbering(_)
                     | ControlWord::EndnoteNumbering(_),
                 ) if contexts.len() != 1 => {
+                    *failure = Some(index);
                     return Err(crate::Error::MalformedDocument(
                         "RTF note options must be root document-format controls".to_string(),
                     ));
@@ -502,6 +540,7 @@ impl<'a> Parser<'a> {
                             || context.inert_section_format
                     }) =>
                 {
+                    *failure = Some(index);
                     return Err(crate::Error::MalformedDocument(
                         "RTF section note options must be root controls or visible field-result formatting"
                             .to_string(),
@@ -535,7 +574,10 @@ impl<'a> Parser<'a> {
         }
 
         // Parse document content
-        self.parse_group()?;
+        if let Err(error) = self.parse_group() {
+            *failure = Some(self.pos);
+            return Err(error);
+        }
         while let Some(token) = self.tokens.get(self.pos) {
             match token {
                 // Some producer fixtures terminate the transport with NUL

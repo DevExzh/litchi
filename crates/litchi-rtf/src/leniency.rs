@@ -265,6 +265,71 @@ impl FontDefect {
     }
 }
 
+/// A destination the reader could not interpret as RTF 1.9.1 describes it.
+///
+/// This enumeration is closed by design. RTF 1.9.1 tells a reader to skip a
+/// `{\*\dest ...}` group it does not support, and Word and LibreOffice also
+/// read past destinations whose contents or placement deviate from the
+/// grammar. Each variant names the substitute applied; the recorded
+/// [`ToleratedDefect::offset`] is the byte offset of the group's opening
+/// brace or of the control word the deviation starts at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DestinationDefect {
+    /// A starred destination this reader knows held contents or sat in a
+    /// place its grammar does not allow.
+    ///
+    /// RTF 1.9.1 marks with `\*` the destinations a reader may skip, and a
+    /// reader that does not interpret one ignores the whole group. The group
+    /// is retained as inert opaque syntax, exactly like an unknown starred
+    /// destination, so its bytes survive a save; its content is not part of
+    /// the read model.
+    UninterpretableDestination,
+    /// A section-numbering level (`{\*\pnseclvlN ...}`) was defined again.
+    ///
+    /// RTF 1.9.1 lists `\pnseclvlN` among the section-formatting
+    /// properties, and Word repeats the whole level table after each
+    /// `\sectd`. The read model holds one document-wide definition per
+    /// level: the first definition is kept and the repeat is ignored.
+    RepeatedSectionNumberingLevel,
+    /// A table-of-contents entry carried its `\tcfN` or `\tclN` after the
+    /// entry text or inside a nested formatting group, or more than once.
+    ///
+    /// The RTF 1.9.1 grammar places both controls once before the entry
+    /// text, but Word writes `{\tc {\b Heading \tcl2}}`. The controls are
+    /// applied wherever they occur in the entry; a repeated one replaces the
+    /// earlier value, as every later RTF property control does.
+    MisplacedEntryControl,
+    /// A legacy text box (`\dptxbxtext`) contained a field, object,
+    /// picture, or starred destination.
+    ///
+    /// The text box is read as plain text: a field or object contributes
+    /// its result text, and a picture or starred destination is skipped, as
+    /// a reader that does not interpret them would.
+    LegacyTextBoxNestedDestination,
+}
+
+impl DestinationDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UninterpretableDestination => {
+                "retained the uninterpretable starred destination as inert opaque syntax"
+            },
+            Self::RepeatedSectionNumberingLevel => {
+                "kept the first section-numbering level definition and ignored the repeat"
+            },
+            Self::MisplacedEntryControl => {
+                "applied the misplaced table-of-contents entry control where it occurred"
+            },
+            Self::LegacyTextBoxNestedDestination => {
+                "read the text box's nested field or object result as plain text and skipped other nested destinations"
+            },
+        }
+    }
+}
+
 /// One class of defect repaired while a document was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
@@ -280,6 +345,8 @@ pub enum Defect {
     Unicode(UnicodeDefect),
     /// A font charset or code page replaced by the document code page.
     Font(FontDefect),
+    /// A destination read past or reinterpreted.
+    Destination(DestinationDefect),
 }
 
 impl Defect {
@@ -291,6 +358,7 @@ impl Defect {
             Self::Parameter(defect) => defect.repair(),
             Self::Unicode(defect) => defect.repair(),
             Self::Font(defect) => defect.repair(),
+            Self::Destination(defect) => defect.repair(),
         }
     }
 }
@@ -316,6 +384,12 @@ impl From<UnicodeDefect> for Defect {
 impl From<FontDefect> for Defect {
     fn from(defect: FontDefect) -> Self {
         Self::Font(defect)
+    }
+}
+
+impl From<DestinationDefect> for Defect {
+    fn from(defect: DestinationDefect) -> Self {
+        Self::Destination(defect)
     }
 }
 
@@ -572,6 +646,10 @@ mod tests {
             Defect::from(FontDefect::UnsupportedCharset),
             Defect::from(FontDefect::UnsupportedCodePage),
             Defect::from(FontDefect::UnmappedCharset),
+            Defect::from(DestinationDefect::UninterpretableDestination),
+            Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
+            Defect::from(DestinationDefect::MisplacedEntryControl),
+            Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

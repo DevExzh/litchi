@@ -11,4 +11,5 @@ mod tests;
 pub(crate) use codec::RtfEncoding as SourceTextEncoding;
 pub(crate) use codec::{
     MAX_GROUP_NESTING_DEPTH, MAX_OBJECT_DATA_BYTES, MAX_OBJECTS, MAX_PICTURE_DATA_BYTES, Parser,
+    uninterpretable_group_candidates,
 };

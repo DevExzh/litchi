@@ -372,6 +372,23 @@ pub struct Tree<'a> {
     revision_authors: Vec<super::super::annotation::RevisionAuthor<'a>>,
 }
 
+/// Most starred destinations one open retains as inert opaque syntax after
+/// failing to interpret them. Each retention costs one more parse of the
+/// token stream, so the bound keeps a hostile document's open time linear.
+const MAX_UNINTERPRETABLE_DESTINATIONS: usize = 32;
+
+/// Whether `error` reports destination content the parser could not
+/// interpret, as opposed to a resource limit, an allocation failure, or a
+/// truncated stream, which stay hard errors.
+fn is_destination_interpretation_error(error: &crate::Error) -> bool {
+    match error {
+        crate::Error::MalformedDocument(message) => {
+            !message.contains("safety limit") && !message.contains("nesting depth")
+        },
+        _ => false,
+    }
+}
+
 impl<'a> Tree<'a> {
     /// Parse an RTF document from a string.
     ///
@@ -566,10 +583,38 @@ impl<'a> Tree<'a> {
         let (tokens, token_spans) = lexer.tokenize_with_spans()?;
         let lexer_report = lexer.take_tolerance_report();
 
-        // Parser phase
-        let parser = Parser::new_with_source(&tokens, &token_spans, input, &arena, limits)
-            .with_tolerance_report(lexer_report);
-        let parsed = parser.parse()?;
+        // Parser phase. A failure inside a starred destination is retried
+        // with that destination retained as inert opaque syntax, the reading
+        // RTF 1.9.1 prescribes for a `{\*\dest ...}` group a reader does not
+        // support; see `DestinationDefect::UninterpretableDestination`.
+        let mut uninterpretable = Vec::new();
+        let mut attempts = 0usize;
+        let parsed = loop {
+            let parser = Parser::new_with_source(&tokens, &token_spans, input, &arena, limits)
+                .with_tolerance_report(lexer_report.clone())
+                .with_uninterpretable_groups(uninterpretable.clone());
+            let mut failure = None;
+            let error = match parser.parse_reporting_failure(&mut failure) {
+                Ok(parsed) => break parsed,
+                Err(error) => error,
+            };
+            let candidate = failure
+                .filter(|_| {
+                    attempts < MAX_UNINTERPRETABLE_DESTINATIONS
+                        && is_destination_interpretation_error(&error)
+                })
+                .and_then(|index| {
+                    super::super::parser::uninterpretable_group_candidates(&tokens, index)
+                        .into_iter()
+                        .find(|group| uninterpretable.binary_search(group).is_err())
+                });
+            let Some(group) = candidate else {
+                return Err(error);
+            };
+            let slot = uninterpretable.binary_search(&group).unwrap_or_else(|slot| slot);
+            uninterpretable.insert(slot, group);
+            attempts += 1;
+        };
         let tolerance_report = parsed.tolerance_report;
         let ordinary_body_source_span = retain_ordinary_body_source_span
             .then_some(parsed.ordinary_body_source_span)
