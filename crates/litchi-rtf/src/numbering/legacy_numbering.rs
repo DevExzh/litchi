@@ -7,11 +7,11 @@ pub(crate) const MAX_LEGACY_NUMBERING_LEVELS: usize = 9;
 pub(crate) const MAX_LEGACY_NUMBERING_TEXT_BYTES: usize = 4_096;
 /// Largest magnitude of a `\pnseclvl` indent or spacing, in twips.
 ///
-/// This bounds the value's domain, not a resource: a level outside it is
-/// malformed content. Inside a starred `{\*\pnseclvlN ...}` group the
-/// level is retained as inert syntax
-/// ([`crate::leniency::DestinationDefect::UninterpretableDestination`]);
-/// anywhere else it is refused.
+/// RTF 1.9.1 gives these values no range; this is the range the reader
+/// supports, not a resource limit. A value outside it is refused: inside a
+/// starred `{\*\pnseclvlN ...}` group the level is then retained as inert
+/// syntax ([`crate::leniency::DestinationDefect::UninterpretableDestination`]),
+/// and anywhere else the document is refused.
 const MAX_LEGACY_NUMBERING_TWIPS: i32 = 10_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +79,7 @@ impl LegacySectionNumberingLevel<'_> {
             .any(|value| value.unsigned_abs() > MAX_LEGACY_NUMBERING_TWIPS as u32)
         {
             return Err(crate::Error::MalformedDocument(
-                "RTF pnseclvl indent or spacing is outside -10000000..=10000000 twips".to_string(),
+                "RTF pnseclvl indent or spacing is outside the supported -10000000..=10000000 twips".to_string(),
             ));
         }
         let longest = self.text_before.len().max(self.text_after.len());

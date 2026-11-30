@@ -6,11 +6,11 @@ pub const MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS: usize = 65_536;
 pub const MAX_LEGACY_PARAGRAPH_NUMBERING_TEXT_BYTES: usize = 4_096;
 /// Largest magnitude of a `\pn` indent or spacing, in twips.
 ///
-/// This bounds the value's domain, not a resource: a record outside it is
-/// malformed content. Inside a starred `{\*\pn ...}` group the record is
-/// retained as inert syntax
-/// ([`crate::leniency::DestinationDefect::UninterpretableDestination`]);
-/// an unstarred `{\pn ...}` group is refused.
+/// RTF 1.9.1 gives these values no range; this is the range the reader
+/// supports, not a resource limit. A value outside it is refused: inside a
+/// starred `{\*\pn ...}` group the record is then retained as inert syntax
+/// ([`crate::leniency::DestinationDefect::UninterpretableDestination`]), and
+/// an unstarred `{\pn ...}` group refuses the document.
 const MAX_LAYOUT_TWIPS: i32 = 10_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,7 +192,8 @@ impl LegacyParagraphNumbering<'_> {
             .any(|value| value.unsigned_abs() > MAX_LAYOUT_TWIPS as u32)
         {
             return Err(crate::Error::MalformedDocument(
-                "RTF pn indent or spacing is outside -10000000..=10000000 twips".to_string(),
+                "RTF pn indent or spacing is outside the supported -10000000..=10000000 twips"
+                    .to_string(),
             ));
         }
         if self.font_size == Some(0) {
