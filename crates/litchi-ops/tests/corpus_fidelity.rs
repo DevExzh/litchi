@@ -887,15 +887,33 @@ const OFFICE: &[&str] = &[
 
 /// Files that break [MS-DOC] 2.9.258 style-name rules and open by default:
 /// the stylesheet repairs apply under every leniency and keep the names.
-const STYLESHEET_REPAIRED: &[(&str, &str)] = &[
+/// Each entry names the repair the open records and how often.
+const STYLESHEET_REPAIRED: &[(&str, litchi_doc::StylesheetDefect, usize)] = &[
     (
         "ole/doc/duplicate-style-names.doc",
-        "one duplicated style name",
+        litchi_doc::StylesheetDefect::DuplicateStyleName,
+        1,
     ),
-    ("ole/doc/footnote.doc", "one duplicated style name"),
-    ("ole/doc/lists-margins.doc", "one duplicated style name"),
-    ("ole/doc/picture.doc", "one duplicated style name"),
-    ("ole/doc/pictures_escher.doc", "one duplicated style name"),
+    (
+        "ole/doc/footnote.doc",
+        litchi_doc::StylesheetDefect::DuplicateStyleName,
+        1,
+    ),
+    (
+        "ole/doc/lists-margins.doc",
+        litchi_doc::StylesheetDefect::DuplicateStyleName,
+        1,
+    ),
+    (
+        "ole/doc/picture.doc",
+        litchi_doc::StylesheetDefect::DuplicateStyleName,
+        1,
+    ),
+    (
+        "ole/doc/pictures_escher.doc",
+        litchi_doc::StylesheetDefect::DuplicateStyleName,
+        1,
+    ),
 ];
 
 /// Why an Office-extension file of the corpus does not open.
@@ -1150,10 +1168,30 @@ fn open_empty_edit_save_is_byte_identical() {
             triage.push(format!("{listed}: listed as not opening, but it opens"));
         }
     }
-    for (listed, _) in STYLESHEET_REPAIRED {
+    for (listed, defect, expected) in STYLESHEET_REPAIRED {
         if !outcomes.iter().any(|(file, _)| file == listed) {
             triage.push(format!(
                 "{listed}: listed as opening by default, but it does not"
+            ));
+            continue;
+        }
+        let recorded = match guarded(|| open(test_data().join(listed)))
+            .and_then(|file| guarded(|| file.tolerance_report()))
+        {
+            Ok(litchi_ops::ToleranceReport::Doc(report)) => report
+                .defects()
+                .iter()
+                .filter(|entry| entry.defect == litchi_doc::Defect::Stylesheet(*defect))
+                .count(),
+            Ok(_) => 0,
+            Err(error) => {
+                triage.push(format!("{listed}: tolerance report failed: {error}"));
+                continue;
+            },
+        };
+        if recorded != *expected {
+            triage.push(format!(
+                "{listed}: recorded {recorded} {defect:?} repairs, expected {expected}"
             ));
         }
     }
