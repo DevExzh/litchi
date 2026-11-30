@@ -429,7 +429,11 @@ impl<R: Read + Seek> Reader<R> {
                 &mut RecordRepairs::new(tolerance, record_position),
             )?;
             comment_collector.feed_record(record.kind().get(), record.payload())?;
-            hyperlink_collector.feed_record(record.kind().get(), record.payload())?;
+            hyperlink_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             layout_collector.feed_record(
                 record.kind().get(),
                 record.payload(),

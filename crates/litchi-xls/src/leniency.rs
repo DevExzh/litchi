@@ -816,6 +816,14 @@ pub enum WorksheetDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is its length.
     HeaderFooterTruncated,
+    /// An `HLink` record (MS-XLS 2.4.140) held a `HyperlinkString`
+    /// ([MS-OSHARED] 2.3.7.9) whose terminator slot was not NUL.
+    ///
+    /// The slot is read as the terminator and the text is the units before
+    /// it; LibreOffice skips the display name these producers write. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the first stored terminator unit.
+    HyperlinkStringTerminator,
 }
 
 impl WorksheetDefect {
@@ -841,6 +849,7 @@ impl WorksheetDefect {
             WorksheetDefect::SaveRecalcValue => SAVE_RECALC_RECORD,
             WorksheetDefect::ProtectionWithoutProtect => PROTECT_RECORD,
             WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
+            WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
         }
     }
 
@@ -885,6 +894,7 @@ impl WorksheetDefect {
                 "Sheet protection details exist without Protect"
             },
             WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
+            WorksheetDefect::HyperlinkStringTerminator => "HLink string terminator is not NUL",
         }
     }
 }
@@ -917,6 +927,8 @@ const SAVE_RECALC_RECORD: u16 = 0x005F;
 const PROTECT_RECORD: u16 = 0x0012;
 /// `HeaderFooter` (MS-XLS 2.4.137).
 const HEADER_FOOTER_RECORD: u16 = 0x089C;
+/// `HLink` (MS-XLS 2.4.140).
+const HLINK_RECORD: u16 = 0x01B8;
 
 /// The class of workbook-globals defect the reader repairs the way Excel,
 /// LibreOffice and Apache POI repair it.
