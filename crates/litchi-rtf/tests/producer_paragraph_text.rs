@@ -151,3 +151,26 @@ fn never_writes_the_replacement_into_a_tracked_insertion() {
         litchi_rtf::edit::RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn skips_runs_a_hidden_style_hides() {
+    // The character style sets `\v`: the replacement goes to the next run.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\*\cs10\additive\v HiddenStyle;}}\pard{\cs10 styled}Visible\par \pard Next\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\*\cs10\additive\v HiddenStyle;}}\pard{\cs10 }New text\par \pard Next\par}"
+    );
+
+    // A paragraph style that sets `\v` leaves no visible place.
+    let source =
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\v Hidden;}}\pard\s1 styled\par \pard\s0 Next\par}";
+    let error = replace_first(source, "New text").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+}
