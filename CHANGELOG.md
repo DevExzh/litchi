@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Word 6.0 and Word 95 `.doc` documents open through `litchi_doc::Package` and
+  `litchi::open` and read like any DOC (text, paragraphs, runs, styles, tables,
+  sections, headers, notes, comments, fields, metafile pictures), with
+  `Document::word_version`, `Document::word6_omissions` and
+  `Defect::Word6` report entries; they are read-only, so edits and saves return
+  `unsupported_capability`, and `File::export` converts them to DOCX.
 - `litchi_doc` reports the new repairs as `StyleDefect` variants
   (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
   `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
