@@ -1538,4 +1538,46 @@ mod damaged_containers {
             error_chain(&error)
         );
     }
+
+    /// A Word 95 document (read-only) whose `\u{5}SummaryInformation` mini
+    /// stream cycles still opens with the container defect recorded; its
+    /// text reads, its metadata query fails typed naming the stream, and an
+    /// edit stays refused.
+    #[test]
+    fn a_word95_document_with_an_unreadable_property_set_opens_read_only() {
+        let pristine =
+            std::fs::read(super::super::test_data("poi/test-data/hpsf/TestMickey.doc")).unwrap();
+        let expected = crate::open_bytes(pristine.clone()).unwrap().text().unwrap();
+        let mut bytes = pristine;
+        // `\u{5}SummaryInformation` is the 488-byte mini stream at mini
+        // sector 2; link that sector to itself.
+        let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+        let entry = (minifat_sector + 1) * 512 + 2 * 4;
+        assert_eq!(&bytes[entry..entry + 4], &3u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&2u32.to_le_bytes());
+        let file = crate::open_bytes(bytes.clone()).expect("the document opens read-only");
+        assert_eq!(file.text().unwrap(), expected);
+        assert!(
+            file.tolerance_report()
+                .unwrap()
+                .repairs()
+                .iter()
+                .any(|repair| repair.contains("broken sector chain unreadable"))
+        );
+        let error = file.metadata().expect_err("the metadata cannot be read");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains(&format!("{:?}", "\u{5}SummaryInformation")),
+            "{}",
+            error_chain(&error)
+        );
+        assert!(
+            file.set(
+                "/metadata",
+                crate::props! { crate::Key::wire("title") => "Edited" }
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
 }
