@@ -528,6 +528,17 @@ fn libreoffice_paragraph_runs_follow_a_length_change() {
     .unwrap();
     for slide in [1, 8] {
         let package = Package::from_bytes(&deck).unwrap();
+        // The run reader frames the same runs.
+        let presentation = package.presentation().unwrap();
+        let read = presentation.slide_at(slide).unwrap().unwrap();
+        let id = read.shapes().unwrap()[1].id();
+        let body = read.shape_text_runs(id).unwrap().expect("text body");
+        assert_eq!(
+            body.runs().iter().map(|run| run.length).sum::<usize>(),
+            body.text().encode_utf16().count() + 1
+        );
+        drop(read);
+        drop(presentation);
         let shape = Target::new(Position::new(slide), Position::new(1));
         let mut edit = package.edit().unwrap();
         edit.set_shape_text(shape, "A replacement of another length")

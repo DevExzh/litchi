@@ -209,63 +209,13 @@ fn with_payload(record: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
     Some(rewritten)
 }
 
-/// Formatting runs: each run's coverage count and its raw bytes, count
-/// included.
-type Runs<'a> = Vec<(u32, &'a [u8])>;
-
-/// The paragraph and character runs of a `StyleTextPropAtom` payload that
-/// cover `coverage` positions, framed by their masks as the reader frames
-/// them (`crate::text_prop::parse_style_text_prop_atom_with_report`), and the
-/// byte length they span. Exception values are not validated: reserved or
-/// forbidden mask bits that other producers set (LibreOffice writes paragraph
-/// runs with the indent masks MS-PPT 2.9.45 reserves for master styles) are
-/// copied with their bytes. The paragraph runs end where they cover
-/// `coverage`, also when a producer miscounted the last one; a short last
-/// character run is extended over the remaining positions.
-fn frame_style_runs(payload: &[u8], coverage: usize) -> Option<(Runs<'_>, Runs<'_>, usize)> {
-    let read_u32 = |offset: usize| {
-        payload
-            .get(offset..)?
-            .first_chunk::<4>()
-            .map(|bytes| u32::from_le_bytes(*bytes))
-    };
-    let mut offset = 0usize;
-    let mut paragraphs = Vec::new();
-    let mut covered = 0usize;
-    while covered < coverage {
-        let count = read_u32(offset).filter(|count| *count != 0)?;
-        let mask = read_u32(offset.checked_add(6)?)?;
-        let length = crate::text_prop::paragraph_property_size(payload, offset + 10, mask)
-            .ok()?
-            .checked_add(10)?;
-        paragraphs.push((count, payload.get(offset..offset.checked_add(length)?)?));
-        covered = covered.saturating_add(usize::try_from(count).ok()?);
-        offset += length;
-    }
-    let mut characters = Vec::new();
-    covered = 0;
-    while covered < coverage && offset < payload.len() {
-        let count = read_u32(offset).filter(|count| *count != 0)?;
-        let mask = read_u32(offset.checked_add(4)?)?;
-        let length = crate::text_prop::character_property_size(mask).checked_add(8)?;
-        characters.push((count, payload.get(offset..offset.checked_add(length)?)?));
-        covered = covered.saturating_add(usize::try_from(count).ok()?);
-        offset += length;
-    }
-    if covered < coverage {
-        let (count, _) = characters.last_mut()?;
-        *count = count.checked_add(u32::try_from(coverage - covered).ok()?)?;
-    }
-    Some((paragraphs, characters, offset))
-}
-
 /// A `StyleTextPropAtom` (MS-PPT 2.9.44) with its paragraph and character
 /// runs remapped. The rewritten atom covers the new text and its paragraph
 /// mark exactly and frames to its full length.
 fn remap_style(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
     let payload = drawing_payload(record).ok()?;
     let limit = change.old_len.checked_add(1)?;
-    let (paragraphs, characters, _) = frame_style_runs(payload, limit)?;
+    let (paragraphs, characters, _) = crate::StyleTextPropAtom::frame_runs(payload, limit)?;
     let mut rewritten = run_bytes(&change.remap_runs(&paragraphs, limit, true)?)?;
     rewritten.extend_from_slice(&run_bytes(&change.remap_runs(
         &characters,
@@ -273,7 +223,8 @@ fn remap_style(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
         false,
     )?)?);
     let new_coverage = change.new_len().checked_add(1)?;
-    let (new_paragraphs, new_characters, framed) = frame_style_runs(&rewritten, new_coverage)?;
+    let (new_paragraphs, new_characters, framed) =
+        crate::StyleTextPropAtom::frame_runs(&rewritten, new_coverage)?;
     let exact = |runs: &[(u32, &[u8])]| {
         runs.iter().try_fold(0usize, |total, (count, _)| {
             total.checked_add(usize::try_from(*count).ok()?)
