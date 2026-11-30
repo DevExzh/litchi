@@ -16,7 +16,7 @@ prost = { workspace = true }
 ryu = { workspace = true }
 
 [build-dependencies]
-buffa-build = "=0.9.1"
+buffa-build = "=0.9.2"
 prost-build = { workspace = true }
 sha2 = { workspace = true }
 
