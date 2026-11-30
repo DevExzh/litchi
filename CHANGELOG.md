@@ -79,6 +79,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `OleWriter` directory metadata set for one entry (or one root field) now
+  replaces the value adopted from a source for that entry only; every other
+  entry keeps its adopted class ID, state bits and timestamps.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
