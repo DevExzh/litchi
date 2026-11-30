@@ -520,3 +520,25 @@ fn reads_unpadded_strings_an_older_writer_emitted_and_reports_them() {
     assert_eq!(edited.title, "New");
     assert_eq!(edited.div_id, "Div_12");
 }
+
+/// A padded record with a nonzero pad byte and a two-byte frtRgb, whose cb
+/// covers the whole tail, keeps its padded reading: its pad slots are not
+/// all nonzero, so it cannot be the unpadded form an older writer emitted.
+#[test]
+fn a_padded_record_with_a_nonzero_pad_and_frt_rgb_keeps_its_padded_reading() {
+    let mut tail = Vec::new();
+    tail.extend_from_slice(&[2, 0, 0, b'a', b'b', 0x05]); // "ab" and pad 0x05
+    tail.extend_from_slice(&[0, 0, 0, 0]); // empty stDivId and its pad
+    tail.extend_from_slice(&[0, 0, 0, 0]); // empty stTitle and its pad
+    tail.extend_from_slice(&[0, 0]); // frtRgb
+    tail.extend_from_slice(&[0, 0]); // unused3
+    let mut payload = WebPubBuilder::new(0x01).build()[..28].to_vec();
+    payload[24..28].copy_from_slice(&(tail.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&tail);
+    let (parsed, unpadded) = WebPub::parse_reporting(&payload).unwrap();
+    assert!(!unpadded);
+    assert_eq!(parsed.file_destination, "ab");
+    assert_eq!(parsed.div_id, "");
+    assert_eq!(parsed.title, "");
+    assert_eq!(parsed.reserved, [0, 0]);
+}

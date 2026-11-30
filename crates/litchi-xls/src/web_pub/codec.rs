@@ -49,16 +49,19 @@ struct WebPubStrings {
 }
 
 /// Parse the string fields after the fixed part, with or without the
-/// MS-XLS 2.5.278 pad bytes.
+/// MS-XLS 2.5.278 pad bytes, collecting each pad byte read into `pad_slots`
+/// (also when a later field fails).
 fn parse_web_pub_strings(
     data: &[u8],
     source: WebSourceType,
     padded: bool,
+    pad_slots: &mut Vec<u8>,
 ) -> Result<WebPubStrings> {
     let mut offset = FIXED_LEN;
-    let field = |offset: &mut usize| -> Result<(String, Range<usize>)> {
+    let mut field = |offset: &mut usize| -> Result<(String, Range<usize>)> {
         let start = *offset;
-        let (text, used) = parse_web_pub_string(&data[*offset..], padded)?;
+        let (text, used, pad) = parse_web_pub_string(&data[*offset..], padded)?;
+        pad_slots.extend(pad);
         *offset += used;
         Ok((text, start..*offset))
     };
@@ -164,17 +167,24 @@ impl WebPub {
 
         // MS-XLS 2.5.278 pads each WebPubString whose option byte and
         // characters have an odd length. Records this crate wrote before it
-        // emitted the pad lack it; they store cb as the whole tail and end
-        // with the two unused3 bytes. Such a record is read unpadded only
-        // when the padded reading does not end there and the unpadded one
-        // does, so a record that needs no pad reads the same either way.
-        let mut strings = parse_web_pub_strings(data, source, true);
+        // emitted the pad lack it; they store cb as the whole tail, carry no
+        // frtRgb, and end with two zero unused3 bytes. Such a record is read
+        // unpadded only when the padded reading does not end there, the
+        // unpadded one does, and every pad slot the padded reading met held
+        // a nonzero byte: in an unpadded record those slots land on the
+        // character count of the next string, while a padded record's pads
+        // are zero. A record that needs no pad reads the same either way.
+        let mut pad_slots = Vec::new();
+        let mut strings = parse_web_pub_strings(data, source, true, &mut pad_slots);
         let mut padded = true;
         let ends_before_unused =
             |parsed: &WebPubStrings| parsed.end + TRAILING_UNUSED_LEN == data.len();
         if declared_size == Some(tail_size)
+            && data.ends_with(&[0; TRAILING_UNUSED_LEN])
+            && !pad_slots.is_empty()
+            && pad_slots.iter().all(|&pad| pad != 0)
             && !strings.as_ref().is_ok_and(ends_before_unused)
-            && let Ok(unpadded) = parse_web_pub_strings(data, source, false)
+            && let Ok(unpadded) = parse_web_pub_strings(data, source, false, &mut Vec::new())
             && ends_before_unused(&unpadded)
         {
             strings = Ok(unpadded);
@@ -505,9 +515,9 @@ fn web_pub_string_layout(text: &str) -> Result<(bool, usize)> {
 
 /// Parse a `WebPubString` (MS-XLS 2.5.278): a 2-byte character count
 /// followed by an `XLUnicodeStringNoCch` and, when that field's length is
-/// odd, one ignored pad byte. Returns the string and the number of bytes
-/// consumed, the pad included.
-fn parse_web_pub_string(data: &[u8], padded: bool) -> Result<(String, usize)> {
+/// odd, one ignored pad byte. Returns the string, the number of bytes
+/// consumed (the pad included), and the pad byte when one was read.
+fn parse_web_pub_string(data: &[u8], padded: bool) -> Result<(String, usize, Option<u8>)> {
     if data.len() < 3 {
         return Err(Error::InvalidLength {
             expected: 3,
@@ -543,5 +553,6 @@ fn parse_web_pub_string(data: &[u8], padded: bool) -> Result<(String, usize)> {
     } else {
         bytes.iter().map(|&byte| char::from(byte)).collect()
     };
-    Ok((text, 3 + byte_len + pad))
+    let pad_byte = (pad == 1).then(|| data[3 + byte_len]);
+    Ok((text, 3 + byte_len + pad, pad_byte))
 }
