@@ -48,6 +48,8 @@ struct Word6 {
     /// List the whole text this many times in a piece table of pieces that
     /// all share the same bytes.
     repeated_pieces: Option<usize>,
+    /// List the CHPX page this many times in its bin table.
+    chp_listings: usize,
     /// Add two user styles (indexes 12 and 13) based on each other, the
     /// second named like style 11.
     style_cycle: bool,
@@ -74,6 +76,7 @@ impl Word6 {
             picture: None,
             repeated_pieces: None,
             style_cycle: false,
+            chp_listings: 1,
         }
     }
 
@@ -335,7 +338,15 @@ impl Word6 {
             table
         };
         if !self.short_bin_table {
-            put(&mut stream, 12, &bin(chp_bounds, chp_page));
+            let mut table = Vec::new();
+            for _ in 0..self.chp_listings {
+                table.extend_from_slice(&u32::try_from(chp_bounds.0).unwrap().to_le_bytes());
+            }
+            table.extend_from_slice(&u32::try_from(chp_bounds.1).unwrap().to_le_bytes());
+            for _ in 0..self.chp_listings {
+                table.extend_from_slice(&u16::try_from(chp_page).unwrap().to_le_bytes());
+            }
+            put(&mut stream, 12, &table);
         }
         put(&mut stream, 13, &bin(pap_bounds, pap_page));
         // Section properties and the section table.
@@ -770,7 +781,7 @@ fn far_east_and_extended_character_word6_documents_are_refused_by_name() {
 
 #[test]
 fn word_1_and_2_fibs_in_a_compound_file_are_refused_by_name() {
-    for (nfib, name) in [(0x0021u16, "Word 1.0"), (0x0045, "Word 2.0")] {
+    for (nfib, name) in [(0x0021u16, "Word 1.0"), (0x002D, "Word 2.0")] {
         let bytes = Word6 {
             nfib,
             ..Word6::new()
@@ -930,7 +941,8 @@ fn lowered_pictures_are_charged_before_they_are_copied() {
 #[test]
 fn inconsistent_section_columns_and_operands_are_repaired_and_recorded() {
     // One column marked unequal with a width for a second column, a widow
-    // control byte of 0x30, and a row whose second boundary falls back.
+    // control byte of 0x30 (whose low bit is clear, so LibreOffice reads it
+    // as off), and a row whose second boundary falls back.
     let mut definition = vec![190, 0, 0, 2];
     for boundary in [0i16, 1440, 720] {
         definition.extend_from_slice(&boundary.to_le_bytes());
@@ -951,7 +963,7 @@ fn inconsistent_section_columns_and_operands_are_repaired_and_recorded() {
     .open();
     let document = package.document();
     assert_eq!(document.sections().len(), 1);
-    assert!(document.paragraphs().unwrap()[0].properties().widow_control);
+    assert!(!document.paragraphs().unwrap()[0].properties().widow_control);
     assert_eq!(document.tables().unwrap().len(), 1);
     let defects = word6_defects(&package);
     for expected in [
@@ -990,6 +1002,51 @@ fn style_inheritance_cycles_are_cut_and_recorded() {
         .map(|defect| defect.context)
         .collect();
     assert_eq!(duplicates, [13]);
+}
+
+#[test]
+fn a_formatted_disk_page_listed_twice_is_read_once() {
+    // The bin table lists the one character page 500 times.
+    let package = Word6 {
+        chp_listings: 500,
+        ..Word6::new()
+    }
+    .paragraph(b"Bold\r", 0, &[])
+    .run(0, 4, &[85, 1])
+    .open();
+    let document = package.document();
+    let runs = document.paragraphs().unwrap()[0].runs().unwrap();
+    assert_eq!(runs[0].bold(), Some(true));
+    let repeats = word6_defects(&package)
+        .into_iter()
+        .filter(|defect| *defect == Defect::FormattedDiskPage)
+        .count();
+    assert_eq!(repeats, 499);
+}
+
+#[test]
+fn oversized_column_sections_repair_in_linear_time() {
+    // 65,536 unequal columns, with a width for every byte-sized index:
+    // more columns than a section can have, so the count is reduced to 44
+    // and, lacking spacings, the columns become evenly spaced.
+    let mut section = vec![144, 0xFF, 0xFF, 138, 0];
+    for index in 0..=255u8 {
+        section.extend_from_slice(&[136, index, 0x40, 0x06]);
+    }
+    let package = Word6 {
+        section,
+        ..Word6::new()
+    }
+    .paragraph(b"Body\r", 0, &[])
+    .open();
+    let document = package.document();
+    assert_eq!(document.sections().len(), 1);
+    assert!(word6_defects(&package).contains(&Defect::SectionColumns));
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
 }
 
 fn fixture(name: &str) -> Package {

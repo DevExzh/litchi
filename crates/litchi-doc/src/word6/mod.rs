@@ -162,10 +162,12 @@ pub enum Defect {
     /// its run or paragraph keeps every other property. Recorded once per
     /// opcode.
     UnmappedSprm,
-    /// A paragraph, section or table Boolean operand was neither 0 nor 1, or
-    /// a line-spacing multiple flag (`LSPD.fMultLinespace`) was neither 0
-    /// nor 1. Word and LibreOffice read any nonzero value as true, so it is
-    /// lowered as 1.
+    /// A paragraph or section Boolean byte, or a line-spacing multiple flag
+    /// (`LSPD.fMultLinespace`), was neither 0 nor 1. It is lowered as the
+    /// value LibreOffice's Word 6 reader gives it: the low bit for keep
+    /// lines, keep with next, page break before and widow control; true only
+    /// for 1 for the row end and the multiple flag; true for any nonzero
+    /// value for line numbering, hyphenation and the section flags.
     /// Recorded once per opcode.
     BooleanOperand,
     /// A section's column SPRMs named columns the section does not have, or
@@ -231,7 +233,7 @@ impl Defect {
             Self::Omitted(omission) => omission.description(),
             Self::UnknownSprm => "skipped an undefined Word 6 SPRM as a variable-length SPRM",
             Self::UnmappedSprm => "skipped a Word 6 property that has no Word 97 counterpart",
-            Self::BooleanOperand => "read the non-0/1 Boolean operand as true",
+            Self::BooleanOperand => "read the non-0/1 Boolean operand as Word 6 readers do",
             Self::SectionColumns => "dropped the inconsistent column entries of the section",
             Self::TableBoundary => "raised each decreasing cell boundary to the one before it",
             Self::TabStops => "sorted the tab-stop positions and dropped repeated ones",

@@ -52,7 +52,7 @@ fn native_doc_derivatives_reject_older_fib_profiles_even_with_modern_table_strea
         assert_eq!(native.document().fib().version(), 0x00c1);
         for (version, expected_name) in [
             (0x0021, Some("Word 1.0")),
-            (0x0045, Some("Word 2.0")),
+            (0x002D, Some("Word 2.0")),
             (0x0065, None),
             (0x0067, None),
             (0x0068, None),

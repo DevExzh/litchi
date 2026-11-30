@@ -8,7 +8,7 @@
 //! consecutive pages, as LibreOffice's `WW8PLCF::GeneratePLCF` does.
 
 use super::Defect;
-use super::lower::Report;
+use super::lower::{Budget, Report};
 
 const PAGE: usize = 512;
 /// Word 6 `BX`: a one-byte word offset and a 6-byte `PHE`.
@@ -53,9 +53,24 @@ pub(super) fn pages(
     {
         let entries = (table.len() - 4) / 6;
         let pn_start = (entries + 1) * 4;
+        // Each page covers its own range of the text, so Word never lists a
+        // page twice; a repeated page number is skipped.
+        let mut listed = std::collections::HashSet::with_capacity(entries);
         for index in 0..entries {
             let at = pn_start + index * 2;
-            pages.push(u32::from(u16::from_le_bytes([table[at], table[at + 1]])));
+            let page = u32::from(u16::from_le_bytes([table[at], table[at + 1]]));
+            if listed.insert(page) {
+                pages.push(page);
+            } else {
+                report.record(
+                    Defect::FormattedDiskPage,
+                    offset_u32(
+                        usize::try_from(page)
+                            .unwrap_or(usize::MAX)
+                            .saturating_mul(PAGE),
+                    ),
+                );
+            }
         }
     }
     let wanted = usize::from(page_count);
@@ -69,35 +84,59 @@ pub(super) fn pages(
     pages
 }
 
-/// Read the runs of every listed page, in page order.
+/// The budget charge of one read run beyond its property bytes: the run,
+/// and the copies the lowering makes of it while decoding and packing.
+pub(super) const RUN_OVERHEAD: usize = 64;
+
+/// Read the runs of every listed page, in page order. Each run is charged
+/// to `budget` before it is kept; reading stops at the first refused charge.
 pub(super) fn runs(
     pages: &[u32],
     kind: Kind,
     word_document: &[u8],
     report: &mut Report,
+    budget: &mut Budget,
 ) -> Vec<Vec<Run>> {
-    pages
-        .iter()
-        .map(|&pn| {
-            let start = usize::try_from(pn)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(PAGE);
-            let Some(page) = start
-                .checked_add(PAGE)
-                .and_then(|end| word_document.get(start..end))
-            else {
-                report.record(
-                    Defect::FormattedDiskPage,
-                    u32::try_from(start).unwrap_or(u32::MAX),
-                );
-                return Vec::new();
-            };
-            page_runs(page, start, kind, report)
-        })
-        .collect()
+    let mut all = Vec::new();
+    for &pn in pages {
+        let page = page_runs_at(pn, kind, word_document, report, budget);
+        let exhausted = page.is_none();
+        all.push(page.unwrap_or_default());
+        if exhausted {
+            break;
+        }
+    }
+    all
 }
 
-fn page_runs(page: &[u8], page_offset: usize, kind: Kind, report: &mut Report) -> Vec<Run> {
+/// The runs of page `pn`, or `None` when the budget refused one of them.
+fn page_runs_at(
+    pn: u32,
+    kind: Kind,
+    word_document: &[u8],
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Option<Vec<Run>> {
+    let start = usize::try_from(pn)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(PAGE);
+    let Some(page) = start
+        .checked_add(PAGE)
+        .and_then(|end| word_document.get(start..end))
+    else {
+        report.record(Defect::FormattedDiskPage, offset_u32(start));
+        return Some(Vec::new());
+    };
+    page_runs(page, start, kind, report, budget)
+}
+
+fn page_runs(
+    page: &[u8],
+    page_offset: usize,
+    kind: Kind,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Option<Vec<Run>> {
     let count = usize::from(page[PAGE - 1]);
     let entry_size = match kind {
         Kind::Character => 1,
@@ -106,7 +145,7 @@ fn page_runs(page: &[u8], page_offset: usize, kind: Kind, report: &mut Report) -
     let entries_start = (count + 1) * 4;
     if entries_start + count * entry_size > PAGE - 1 {
         report.record(Defect::FormattedDiskPage, offset_u32(page_offset));
-        return Vec::new();
+        return Some(Vec::new());
     }
     let fc = |index: usize| {
         u32::from_le_bytes([
@@ -121,22 +160,22 @@ fn page_runs(page: &[u8], page_offset: usize, kind: Kind, report: &mut Report) -
         let (start, end) = (fc(index), fc(index + 1));
         if end < start {
             report.record(Defect::FormattedDiskPage, offset_u32(page_offset));
-            return Vec::new();
+            return Some(Vec::new());
         }
         let word_offset = usize::from(page[entries_start + index * entry_size]) * 2;
         let location = offset_u32(page_offset + word_offset);
-        let (istd, grpprl) = if word_offset == 0 {
-            (0, Vec::new())
+        let (istd, grpprl): (u16, &[u8]) = if word_offset == 0 {
+            (0, &[])
         } else {
             match kind {
                 Kind::Character => {
                     let len = usize::from(page[word_offset]);
                     let body = word_offset + 1;
                     match page.get(body..body + len).filter(|_| body + len < PAGE) {
-                        Some(grpprl) => (0, grpprl.to_vec()),
+                        Some(grpprl) => (0, grpprl),
                         None => {
                             report.record(Defect::FormattedDiskPage, location);
-                            (0, Vec::new())
+                            (0, &[])
                         },
                     }
                 },
@@ -147,24 +186,27 @@ fn page_runs(page: &[u8], page_offset: usize, kind: Kind, report: &mut Report) -
                         .get(body..body + len)
                         .filter(|_| len >= 2 && body + len < PAGE)
                     {
-                        Some(papx) => (u16::from_le_bytes([papx[0], papx[1]]), papx[2..].to_vec()),
+                        Some(papx) => (u16::from_le_bytes([papx[0], papx[1]]), &papx[2..]),
                         None => {
                             report.record(Defect::FormattedDiskPage, location);
-                            (0, Vec::new())
+                            (0, &[])
                         },
                     }
                 },
             }
         };
+        if !budget.charge(grpprl.len() + RUN_OVERHEAD) {
+            return None;
+        }
         runs.push(Run {
             start,
             end,
             istd,
-            grpprl,
+            grpprl: grpprl.to_vec(),
             location,
         });
     }
-    runs
+    Some(runs)
 }
 
 fn offset_u32(offset: usize) -> u32 {
@@ -208,11 +250,11 @@ impl Pages {
     }
 }
 
-/// Pack lowered runs into Word 97 pages. `groups` keeps the Word 6
-/// pagination: a group never shares a page with the next one, so every
-/// page covers a contiguous file-position range exactly as its source page
-/// did.
-pub(super) fn pack(groups: &[Vec<Lowered>], kind: Kind) -> Pages {
+/// Pack lowered runs into Word 97 pages, each charged to `budget`.
+/// `groups` keeps the Word 6 pagination: a group never shares a page with
+/// the next one, so every page covers a contiguous file-position range
+/// exactly as its source page did.
+pub(super) fn pack(groups: &[Vec<Lowered>], kind: Kind, budget: &mut Budget) -> Pages {
     let mut pages = Pages::default();
     for group in groups {
         let mut start = 0;
@@ -225,6 +267,12 @@ pub(super) fn pack(groups: &[Vec<Lowered>], kind: Kind) -> Pages {
             // paragraph group into the Data stream before packing.
             let count = count.max(1);
             let slice = &group[start..start + count];
+            // A page and its bin-table entry are charged before the page is
+            // built; on a refused charge the pages so far are returned and
+            // the lowering reports the limit.
+            if !budget.charge(PAGE + 8) {
+                return pages;
+            }
             pages.pages.push(build(slice, kind));
             pages.ranges.push((slice[0].start, slice[count - 1].end));
             start += count;
@@ -301,4 +349,89 @@ fn build(runs: &[Lowered], kind: Kind) -> [u8; PAGE] {
         }
     }
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::{Error, SourceLimits};
+
+    /// A Word 6 CHPX page of `count` runs, each with an 8-byte property
+    /// group, placed as page 1 of a two-page stream.
+    fn stream(count: usize) -> Vec<u8> {
+        let mut stream = vec![0u8; 2 * PAGE];
+        let page = &mut stream[PAGE..];
+        for index in 0..=count {
+            let fc = u32::try_from(0x300 + index).unwrap();
+            page[index * 4..index * 4 + 4].copy_from_slice(&fc.to_le_bytes());
+        }
+        page[PAGE - 1] = u8::try_from(count).unwrap();
+        // Every run names the same property group near the page end.
+        let group = PAGE - 12;
+        page[group] = 8;
+        page[group + 1..group + 9].copy_from_slice(&[85, 1, 86, 1, 87, 1, 88, 1]);
+        for index in 0..count {
+            page[(count + 1) * 4 + index] = u8::try_from(group / 2).unwrap();
+        }
+        stream
+    }
+
+    fn budget(bytes: usize) -> Budget {
+        Budget::new(
+            SourceLimits::builder()
+                .max_aggregate_bytes(bytes)
+                .unwrap()
+                .build()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn runs_are_charged_before_they_are_copied() {
+        let stream = stream(50);
+        let mut report = Report::default();
+        // 50 runs cost 50 * (8 + 64) bytes; 1,000 bytes stop the reading
+        // after 13 of them, before the rest are copied.
+        let mut small = budget(1_000);
+        let partial = runs(&[1], Kind::Character, &stream, &mut report, &mut small);
+        assert!(partial[0].len() < 50);
+        assert!(matches!(small.check(), Err(Error::Limit { .. })));
+
+        let mut ample = budget(1 << 20);
+        let all = runs(&[1], Kind::Character, &stream, &mut report, &mut ample);
+        assert_eq!(all[0].len(), 50);
+        assert!(ample.check().is_ok());
+    }
+
+    #[test]
+    fn pages_are_charged_before_they_are_built() {
+        let group: Vec<Lowered> = (0..10u32)
+            .map(|index| Lowered {
+                start: index,
+                end: index + 1,
+                istd: 0,
+                grpprl: vec![0x35, 0x08, 0x01],
+            })
+            .collect();
+        let groups = vec![group.clone(), group];
+        let mut small = budget(600);
+        let pages = pack(&groups, Kind::Character, &mut small);
+        assert_eq!(pages.pages.len(), 1);
+        assert!(matches!(small.check(), Err(Error::Limit { .. })));
+    }
+
+    #[test]
+    fn a_page_listed_twice_is_read_once() {
+        // One bin-table entry pair naming page 1 three times.
+        let mut table = Vec::new();
+        for fc in [0x300u32, 0x310, 0x320, 0x330] {
+            table.extend_from_slice(&fc.to_le_bytes());
+        }
+        for _ in 0..3 {
+            table.extend_from_slice(&1u16.to_le_bytes());
+        }
+        let mut report = Report::default();
+        let pages = pages(Some(&table), 0, 0, &stream(1), &mut report, 0);
+        assert_eq!(pages, [1]);
+    }
 }

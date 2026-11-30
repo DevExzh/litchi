@@ -329,20 +329,38 @@ pub(super) struct Owned {
     length_prefix: Vec<u8>,
 }
 
+/// The most columns a section has ([MS-DOC] 2.6.4 `sprmSCcolumns`).
+const MAX_COLUMNS: usize = 44;
+
 /// Make a section's column SPRMs consistent the way Word lays the section
-/// out: a column width or spacing for a column the section does not have is
-/// dropped, and a section of unequal columns that is missing a width or
-/// spacing, or has a single column, has evenly spaced columns. Returns
-/// whether anything changed.
+/// out: a column count above 44 is reduced to 44, a column width or spacing
+/// for a column the section does not have is dropped, and a section of
+/// unequal columns that is missing a width or spacing, or has a single
+/// column, has evenly spaced columns. Returns whether anything changed.
 pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
-    let last = |opcode: u8| sprms.iter().rev().find(|sprm| sprm.opcode == opcode);
-    let columns = last(144)
-        .and_then(|sprm| word(&sprm.operand))
-        .map_or(1, |count| usize::from(count) + 1);
-    let even = last(138).is_none_or(|sprm| sprm.operand.first() != Some(&0));
-    let before = sprms.len();
+    let mut changed = false;
+    let mut columns = 1usize;
+    let mut even = true;
+    for sprm in sprms.iter_mut() {
+        match sprm.opcode {
+            144 => {
+                if let Some(count) = word(&sprm.operand) {
+                    columns = usize::from(count) + 1;
+                    if columns > MAX_COLUMNS {
+                        let reduced = u16::try_from(MAX_COLUMNS - 1).unwrap_or(0);
+                        sprm.operand = reduced.to_le_bytes().to_vec();
+                        columns = MAX_COLUMNS;
+                        changed = true;
+                    }
+                }
+            },
+            138 => even = sprm.operand.first() != Some(&0),
+            _ => {},
+        }
+    }
     // sprmSDxaColWidth (136) and sprmSDxaColSpacing (137) name their
     // column in the first operand byte.
+    let before = sprms.len();
     sprms.retain(|sprm| match sprm.opcode {
         136 => sprm
             .operand
@@ -354,16 +372,24 @@ pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
             .is_some_and(|&index| usize::from(index) + 1 < columns),
         _ => true,
     });
-    let mut changed = sprms.len() != before;
+    changed |= sprms.len() != before;
     if !even {
-        let has = |opcode: u8, index: usize| {
-            sprms
-                .iter()
-                .any(|sprm| sprm.opcode == opcode && sprm.operand.first() == Some(&(index as u8)))
-        };
+        let mut widths = [false; MAX_COLUMNS];
+        let mut spacings = [false; MAX_COLUMNS];
+        for sprm in sprms.iter() {
+            let Some(&index) = sprm.operand.first() else {
+                continue;
+            };
+            let index = usize::from(index);
+            match sprm.opcode {
+                136 if index < MAX_COLUMNS => widths[index] = true,
+                137 if index < MAX_COLUMNS => spacings[index] = true,
+                _ => {},
+            }
+        }
         let complete = columns > 1
-            && (0..columns).all(|index| has(136, index))
-            && (0..columns - 1).all(|index| has(137, index));
+            && widths[..columns].iter().all(|&present| present)
+            && spacings[..columns - 1].iter().all(|&present| present);
         if !complete {
             sprms.retain(|sprm| !matches!(sprm.opcode, 136..=138));
             changed = true;
@@ -372,14 +398,30 @@ pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
     changed
 }
 
-/// The Word 6 paragraph, section and table opcodes whose operand is a
-/// Boolean byte. Character flags are not listed: they are toggles, whose
-/// 128 and 129 mean "as the style" and "the opposite of the style".
-const fn is_boolean(opcode: u8) -> bool {
-    matches!(
-        opcode,
-        6 | 7 | 8 | 9 | 14 | 24 | 25 | 44 | 50 | 51 | 138 | 139 | 143 | 150 | 151 | 158 | 185 | 186
-    )
+/// How LibreOffice's Word 6 reader interprets a Boolean paragraph or
+/// section byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Only the low bit counts (`Read_KeepLines`, `Read_KeepParas`,
+    /// `Read_BreakBefore`, `Read_WidowControl`).
+    LowBit,
+    /// Only the value 1 is true (`Read_TabRowEnd`).
+    One,
+    /// Any nonzero value is true (line numbering, hyphenation and the
+    /// section flags).
+    Nonzero,
+}
+
+/// The reading of a Word 6 Boolean opcode. Character flags are not listed:
+/// they are toggles, whose 128 and 129 mean "as the style" and "the
+/// opposite of the style".
+const fn boolean_reading(opcode: u8) -> Option<Reading> {
+    Some(match opcode {
+        7 | 8 | 9 | 51 => Reading::LowBit,
+        25 => Reading::One,
+        14 | 44 | 138 | 139 | 143 | 150 | 151 | 158 => Reading::Nonzero,
+        _ => return None,
+    })
 }
 
 /// The decoding hints a character property group carries.
@@ -459,27 +501,33 @@ pub(super) fn lower(
         };
         let normalised;
         let normalised_spacing;
-        let operand =
-            if is_boolean(sprm.opcode) && sprm.operand.first().is_some_and(|&value| value > 1) {
-                // Word and LibreOffice read any nonzero Boolean byte as true.
-                report.record_once(Defect::BooleanOperand, sprm.opcode);
-                normalised = [1u8];
-                &normalised[..]
-            } else if sprm.opcode == 20
-                && sprm.operand.len() == 4
-                && sprm.operand[2..] != [0, 0]
-                && sprm.operand[2..] != [1, 0]
-            {
-                // LSPD.fMultLinespace: any nonzero value selects a multiple.
-                report.record_once(Defect::BooleanOperand, sprm.opcode);
-                let mut spacing = [0u8; 4];
-                spacing[..2].copy_from_slice(&sprm.operand[..2]);
-                spacing[2] = 1;
-                normalised_spacing = spacing;
-                &normalised_spacing[..]
-            } else {
-                sprm.operand.as_slice()
-            };
+        let stored = sprm.operand.first().copied();
+        let operand = if let (Some(reading), Some(value)) = (boolean_reading(sprm.opcode), stored)
+            && value > 1
+        {
+            report.record_once(Defect::BooleanOperand, sprm.opcode);
+            normalised = [u8::from(match reading {
+                Reading::LowBit => value & 1 == 1,
+                Reading::One => false,
+                Reading::Nonzero => true,
+            })];
+            &normalised[..]
+        } else if sprm.opcode == 20
+            && sprm.operand.len() == 4
+            && sprm.operand[2..] != [0, 0]
+            && sprm.operand[2..] != [1, 0]
+        {
+            // LSPD.fMultLinespace: only 1 selects a multiple
+            // (`Read_LineSpace`); any other value is an exact or minimum
+            // spacing.
+            report.record_once(Defect::BooleanOperand, sprm.opcode);
+            let mut spacing = [0u8; 4];
+            spacing[..2].copy_from_slice(&sprm.operand[..2]);
+            normalised_spacing = spacing;
+            &normalised_spacing[..]
+        } else {
+            sprm.operand.as_slice()
+        };
         match lowering {
             Lowering::Same(op) => {
                 put(&mut out, op, operand);

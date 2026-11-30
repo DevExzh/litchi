@@ -183,14 +183,14 @@ pub(crate) fn lower(source: &[u8], has_password: bool, limits: SourceLimits) -> 
 /// decodes the lowered text. A refused charge allocates nothing and is
 /// reported once the current step ends.
 #[derive(Debug)]
-struct Budget {
+pub(super) struct Budget {
     used: u64,
     maximum: u64,
     failure: Option<Error>,
 }
 
 impl Budget {
-    fn new(limits: SourceLimits) -> Self {
+    pub(super) fn new(limits: SourceLimits) -> Self {
         Self {
             used: 0,
             maximum: u64::try_from(limits.max_aggregate_bytes()).unwrap_or(u64::MAX),
@@ -199,7 +199,7 @@ impl Budget {
     }
 
     /// Charge `bytes`, or record the limit failure and return `false`.
-    fn charge(&mut self, bytes: usize) -> bool {
+    pub(super) fn charge(&mut self, bytes: usize) -> bool {
         if self.failure.is_some() {
             return false;
         }
@@ -253,7 +253,7 @@ impl Budget {
     }
 
     /// The failure a refused charge recorded, if any.
-    fn check(&mut self) -> Result<()> {
+    pub(super) fn check(&mut self) -> Result<()> {
         self.failure.take().map_or(Ok(()), Err)
     }
 }
@@ -529,8 +529,21 @@ impl<'s> Lowering<'s> {
             &mut self.report,
             pap_location,
         );
-        let chp_runs = fkp::runs(&chp_pages, Kind::Character, self.source, &mut self.report);
-        let pap_runs = fkp::runs(&pap_pages, Kind::Paragraph, self.source, &mut self.report);
+        let chp_runs = fkp::runs(
+            &chp_pages,
+            Kind::Character,
+            self.source,
+            &mut self.report,
+            &mut self.budget,
+        );
+        let pap_runs = fkp::runs(
+            &pap_pages,
+            Kind::Paragraph,
+            self.source,
+            &mut self.report,
+            &mut self.budget,
+        );
+        self.budget.check()?;
 
         let fonts = self.lower_fonts();
         let image_len = self
@@ -772,7 +785,7 @@ impl<'s> Lowering<'s> {
             }
             groups.push(group);
         }
-        let pages = fkp::pack(&groups, kind);
+        let pages = fkp::pack(&groups, kind, &mut self.budget);
         if pages.pages.is_empty() {
             return;
         }
@@ -982,13 +995,18 @@ impl<'s> Lowering<'s> {
         let count = (plc.len() - 4) / 16;
         let mut lowered = plc.to_vec();
         let mut flags = Vec::with_capacity(count);
+        // Sections may share one property group; each group lowers once.
+        let mut lowered_groups: HashMap<u32, (u32, u8)> = HashMap::new();
         for index in 0..count {
             let sed = (count + 1) * 4 + index * 12;
             let fc_sepx =
                 u32::from_le_bytes([plc[sed + 2], plc[sed + 3], plc[sed + 4], plc[sed + 5]]);
             let mut header_flags = 0;
             let mut new_fc = u32::MAX;
-            if fc_sepx != u32::MAX {
+            if let Some(&(known_fc, known_flags)) = lowered_groups.get(&fc_sepx) {
+                new_fc = known_fc;
+                header_flags = known_flags;
+            } else if fc_sepx != u32::MAX {
                 let at = fc_sepx as usize;
                 let size = self
                     .source
@@ -1018,6 +1036,7 @@ impl<'s> Lowering<'s> {
                     },
                     None => self.report.record(Defect::Table, fc_sepx),
                 }
+                lowered_groups.insert(fc_sepx, (new_fc, header_flags));
             }
             lowered[sed + 2..sed + 6].copy_from_slice(&new_fc.to_le_bytes());
             flags.push(header_flags);
