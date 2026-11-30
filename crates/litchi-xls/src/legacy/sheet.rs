@@ -136,6 +136,7 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     }
     reading.end_substream();
     let mut book = Book::default();
+    let mut names = SheetNames::default();
     let mut lowered_index = Vec::new();
     lowered_index
         .try_reserve_exact(catalog.len())
@@ -149,7 +150,8 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             },
         };
         lowered_index.push(sheet.as_ref().map(|_| book.sheets.len()));
-        if let Some(sheet) = sheet {
+        if let Some(mut sheet) = sheet {
+            sheet.name = names.admit(reading, &sheet.name, entry.offset)?;
             reserve_one(&mut reading.budget, &mut book.sheets, "reading worksheets")?;
             book.sheets.push(sheet);
         }
@@ -158,6 +160,62 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     book.active_sheet = tab(globals.active_tab);
     book.first_visible_sheet = tab(globals.first_tab);
     finish_book(reading, book, tables, &globals)
+}
+
+/// The sheet names given so far, by their caseless identity.
+#[derive(Default)]
+struct SheetNames {
+    keys: std::collections::HashSet<String>,
+}
+
+impl SheetNames {
+    /// A unique name a later Excel version accepts for `name`: forbidden
+    /// characters become `_`, edge apostrophes are dropped, an empty name
+    /// becomes `Sheet` and a repeated one gains a ` (n)` suffix, all within
+    /// 31 UTF-16 code units. A changed name is recorded as
+    /// [`Class::SheetName`].
+    fn admit(&mut self, reading: &mut Reading, name: &str, offset: usize) -> Result<String> {
+        let units = crate::records::SHEET_NAME_UNITS;
+        let mut base: String = name
+            .chars()
+            .map(|character| {
+                if crate::records::is_forbidden_sheet_name_character(character) {
+                    '_'
+                } else {
+                    character
+                }
+            })
+            .collect();
+        base = base.trim_matches('\'').to_owned();
+        if base.is_empty() {
+            base = "Sheet".to_owned();
+        }
+        let mut candidate = truncate(&base, units);
+        let mut ordinal = 1_usize;
+        while self.keys.contains(&crate::sheet_name::key(&candidate)) {
+            ordinal += 1;
+            let suffix = format!(" ({ordinal})");
+            let room = units.saturating_sub(suffix.encode_utf16().count());
+            candidate = format!("{}{suffix}", truncate(&base, room));
+        }
+        if candidate != name {
+            reading.record(Class::SheetName, offset, 1);
+        }
+        reading.budget.charge(candidate.len().saturating_mul(2))?;
+        self.keys.insert(crate::sheet_name::key(&candidate));
+        Ok(candidate)
+    }
+}
+
+/// The longest prefix of `text` within `units` UTF-16 code units.
+fn truncate(text: &str, units: usize) -> String {
+    let mut used = 0;
+    text.chars()
+        .take_while(|character| {
+            used += character.len_utf16();
+            used <= units
+        })
+        .collect()
 }
 
 /// The worksheet a `BOUNDSHEET` entry points at, or `None` (recorded) when
@@ -943,6 +1001,9 @@ fn breaks(
     for entry in data[2..2 + count * 2].chunks_exact(2) {
         target.push(u32::from(u16::from_le_bytes([entry[0], entry[1]])));
     }
+    // Excel lists breaks in ascending order once each.
+    target.sort_unstable();
+    target.dedup();
     Ok(())
 }
 

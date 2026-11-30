@@ -131,6 +131,7 @@ pub(crate) enum Class {
     Biff8Limit,
     SheetContent,
     SheetPosition,
+    SheetName,
     VbaProject,
 }
 
@@ -153,6 +154,7 @@ impl Class {
             Self::Biff8Limit => Defect::Biff8Limit,
             Self::SheetContent => Defect::SheetContent,
             Self::SheetPosition => Defect::SheetPosition,
+            Self::SheetName => Defect::SheetName,
             Self::VbaProject => Defect::VbaProject,
         }
     }
@@ -175,7 +177,9 @@ impl Class {
             Self::MalformedRecord => Defect::MalformedRecord,
             Self::TrailingData => Defect::TrailingData,
             Self::Biff8Limit => Defect::Biff8Limit,
-            Self::SheetContent | Self::SheetPosition | Self::VbaProject => return None,
+            Self::SheetContent | Self::SheetPosition | Self::SheetName | Self::VbaProject => {
+                return None;
+            },
         })
     }
 }

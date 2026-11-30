@@ -83,6 +83,12 @@ pub enum Defect {
     /// than a `BOF`; the sheet is not read. The ordinal is the `BOUNDSHEET`
     /// record.
     SheetPosition,
+    /// A sheet name later Excel versions do not accept (a character of
+    /// `: \ * ? / [ ]`, an edge apostrophe, an empty or a repeated name)
+    /// was repaired: each such character became `_`, edge apostrophes were
+    /// dropped, an empty name became `Sheet` and a repeated one gained a
+    /// ` (n)` suffix. The ordinal is the sheet's `BOUNDSHEET` record.
+    SheetName,
     /// The Visual Basic project stored beside the workbook is not read. The
     /// ordinal is zero.
     VbaProject,
@@ -112,6 +118,7 @@ impl Defect {
             Self::Biff8Limit => "content beyond a workbook-model limit was shortened or left out",
             Self::SheetContent => "a chart, macro, dialog or module sheet is not read",
             Self::SheetPosition => "a BOUNDSHEET position does not point at a sheet",
+            Self::SheetName => "a sheet name later Excel versions do not accept was repaired",
             Self::VbaProject => "the Visual Basic project is not read",
         }
     }

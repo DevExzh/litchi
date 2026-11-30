@@ -1648,7 +1648,11 @@ impl<'a> Writer<'a> {
         let protection = &sheet.protection;
         if protection.protected {
             records.push(0x0012, &1_u16.to_le_bytes());
-            records.push(0x0063, &u16::from(protection.objects).to_le_bytes());
+            // OBJPROTECT can only say that objects are protected
+            // ([MS-XLS] 2.4.188); it is left out when they are not.
+            if protection.objects {
+                records.push(0x0063, &1_u16.to_le_bytes());
+            }
             records.push(0x00DD, &u16::from(protection.scenarios).to_le_bytes());
             if let Some(hash) = protection.password_hash.filter(|hash| *hash != 0) {
                 records.push(0x0013, &hash.to_le_bytes());
