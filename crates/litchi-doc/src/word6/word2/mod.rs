@@ -14,6 +14,7 @@
 
 mod sprm;
 mod tables;
+mod text;
 
 use super::Version;
 use super::fib::{Fib, PAIR_COUNT};
@@ -154,6 +155,15 @@ pub(crate) fn lower(file: &[u8], has_password: bool, limits: SourceLimits) -> Re
             &mut budget,
         );
     }
+    if let Some(plc) = fib.table(file, pointer::PLCFBKF) {
+        let starts = tables::bookmark_starts(
+            plc,
+            location(&fib, pointer::PLCFBKF),
+            &mut report,
+            &mut budget,
+        );
+        replace(&mut fib, pointer::PLCFBKF, &starts, &mut image, &mut budget);
+    }
     budget.check()?;
     // Word 2.0 reads a piece table only for a fast-saved document, as
     // LibreOffice does for versions before Word 97.
@@ -170,6 +180,8 @@ pub(crate) fn lower(file: &[u8], has_password: bool, limits: SourceLimits) -> Re
         },
         _ => fib.pairs[pointer::CLX] = (0, 0),
     }
+    budget.check()?;
+    text::normalise_marks(&mut fib, &mut image, &mut budget)?;
     budget.check()?;
 
     let mut runs = FormattingRuns::default();

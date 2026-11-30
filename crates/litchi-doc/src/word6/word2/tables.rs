@@ -440,6 +440,32 @@ pub(super) fn sections(
     out
 }
 
+/// Translate the Word 2.0 `PlcfBkf`, whose `BKF` is the two-byte index of
+/// the bookmark's end, into the Word 6 form, whose `BKF` adds two bytes of
+/// column flags; an inconsistent table is recorded as [`Defect::Table`] and
+/// reads as absent.
+pub(super) fn bookmark_starts(
+    plc: &[u8],
+    location: u32,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Vec<u8> {
+    if plc.len() < 4 || (plc.len() - 4) % 6 != 0 {
+        report.record(Defect::Table, location);
+        return Vec::new();
+    }
+    let count = (plc.len() - 4) / 6;
+    if !budget.charge((count + 1) * 4 + count * 4) {
+        return Vec::new();
+    }
+    let mut out = plc[..(count + 1) * 4].to_vec();
+    for bkf in plc[(count + 1) * 4..].chunks_exact(2) {
+        out.extend_from_slice(bkf);
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out
+}
+
 /// Translate a Word 2.0 `CLX`, whose piece table has a two-byte length,
 /// into the Word 6 form, with every property group and piece modifier
 /// translated.
@@ -649,7 +675,13 @@ fn page_runs(
     Some(runs)
 }
 
-/// The page numbers a Word 2.0 bin table lists, which has the Word 6 form.
+/// The pages of a Word 2.0 bin table. Word 2.0 lists only the first page
+/// and counts the pages in the FIB (`cpnBte`); they follow it, so the count
+/// is read from the first listed page, or from `first_page` when none is
+/// listed (Word 2.0 may leave `pnChpFirst` at zero). Only a bin table that
+/// lists more than one page but fewer than the count is recorded, as
+/// [`Defect::IncompleteBinTable`]; pages past the end of the file are
+/// recorded as [`Defect::FormattedDiskPage`].
 pub(super) fn pages(
     table: Option<&[u8]>,
     first_page: u16,
@@ -658,7 +690,24 @@ pub(super) fn pages(
     report: &mut Report,
     location: u32,
 ) -> Vec<u32> {
-    fkp::pages(table, first_page, page_count, file, report, location)
+    let listed = fkp::pages(table, 0, 0, file, report, location);
+    let wanted = usize::from(page_count);
+    if listed.len() >= wanted {
+        return listed;
+    }
+    if listed.len() > 1 {
+        report.record(Defect::IncompleteBinTable, location);
+    }
+    let start = listed.first().copied().unwrap_or(u32::from(first_page));
+    let end = start + u32::from(page_count);
+    let available = u32::try_from(file.len() / PAGE).unwrap_or(u32::MAX);
+    if end > available {
+        report.record(
+            Defect::FormattedDiskPage,
+            available.saturating_mul(u32::try_from(PAGE).unwrap_or(u32::MAX)),
+        );
+    }
+    (start..end.min(available)).collect()
 }
 
 #[cfg(test)]

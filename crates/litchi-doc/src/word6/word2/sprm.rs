@@ -16,7 +16,7 @@ enum Frame {
     Fixed(usize),
     /// A one-byte length and that many bytes.
     Variable,
-    /// A two-byte length and that many bytes.
+    /// A two-byte count, one more than the operand length, and the operand.
     Wide,
 }
 
@@ -138,11 +138,14 @@ pub(super) fn translate(
         let (prefix, len) = match frame {
             Frame::Fixed(size) => (0, Some(size)),
             Frame::Variable => (1, grpprl.get(body).map(|&len| usize::from(len))),
+            // The stored count is the operand length plus one, as for
+            // Word 6 (LibreOffice's `L_VAR2`).
             Frame::Wide => (
                 2,
                 grpprl
                     .get(body..body + 2)
-                    .map(|len| usize::from(u16::from_le_bytes([len[0], len[1]]))),
+                    .map(|len| usize::from(u16::from_le_bytes([len[0], len[1]])))
+                    .map(|count| count.saturating_sub(1)),
             ),
         };
         let Some(end) = len

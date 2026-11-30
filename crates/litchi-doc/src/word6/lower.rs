@@ -69,6 +69,9 @@ pub(super) mod pointer {
     pub(in crate::word6) const PLCFBTE_PAPX: usize = 13;
     pub(in crate::word6) const STTBF_FFN: usize = 15;
     pub(in crate::word6) const PLCFFLD_MOM: usize = 16;
+    pub(in crate::word6) const PLCFFLD_HDR: usize = 17;
+    pub(in crate::word6) const PLCFFLD_FTN: usize = 18;
+    pub(in crate::word6) const PLCFFLD_ATN: usize = 19;
     pub(in crate::word6) const PLCFFLD_MCR: usize = 20;
     pub(in crate::word6) const STTBF_BKMK: usize = 21;
     pub(in crate::word6) const PLCFBKF: usize = 22;
