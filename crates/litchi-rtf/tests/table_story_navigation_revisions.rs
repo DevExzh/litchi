@@ -209,10 +209,8 @@ fn atomic_outer_and_nested_mutation_round_trips() {
 fn table_revisions_without_an_author_are_kept() {
     use litchi_rtf::leniency::ReviewDefect;
 
-    for (source, defect) in [(
+    repair_support::assert_repaired(
         r"{\rtf1\trowd\cellx1000{\intbl{\revised x}\cell}\row}",
         litchi_rtf::leniency::Defect::from(ReviewDefect::UnattributedRevision),
-    )] {
-        repair_support::assert_repaired(source, defect);
-    }
+    );
 }

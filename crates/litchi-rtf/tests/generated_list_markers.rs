@@ -122,10 +122,8 @@ fn parses_modern_and_legacy_bundled_libreoffice_markers() {
 fn coincident_list_markers_keep_the_first() {
     use litchi_rtf::leniency::DestinationDefect;
 
-    for (source, defect) in [(
+    repair_support::assert_repaired(
         r"{\rtf1{\listtext x}{\listtext y}Body}",
         litchi_rtf::leniency::Defect::from(DestinationDefect::CoincidentListMarker),
-    )] {
-        repair_support::assert_repaired(source, defect);
-    }
+    );
 }

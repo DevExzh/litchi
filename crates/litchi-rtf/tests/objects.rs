@@ -329,10 +329,8 @@ fn rejects_misplaced_object_time_destinations() {
 fn table_objects_are_retained_as_opaque_syntax() {
     use litchi_rtf::leniency::DestinationDefect;
 
-    for (source, defect) in [(
+    repair_support::assert_repaired(
         r"{\rtf1\intbl{\object\objemb{\*\objdata 00}}}",
         litchi_rtf::leniency::Defect::from(DestinationDefect::UnplacedMarkup),
-    )] {
-        repair_support::assert_repaired(source, defect);
-    }
+    );
 }

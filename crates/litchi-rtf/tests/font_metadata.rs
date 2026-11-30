@@ -130,12 +130,10 @@ fn parses_real_libreoffice_font_metadata_fixture() {
 fn undefined_font_pitch_keeps_the_default_pitch() {
     use litchi_rtf::leniency::FontDefect;
 
-    for (source, defect) in [(
+    repair_support::assert_repaired(
         r"{\rtf1{\fonttbl{\f0\fnil\fprq3 Arial;}}}",
         litchi_rtf::leniency::Defect::from(FontDefect::InvalidPitch),
-    )] {
-        repair_support::assert_repaired(source, defect);
-    }
+    );
 }
 
 #[test]

@@ -115,10 +115,8 @@ fn never_evaluates_generated_navigation_fields_or_bookmark_ranges() {
 fn repeated_toc_level_applies_the_later_value() {
     use litchi_rtf::leniency::DestinationDefect;
 
-    for (source, defect) in [(
+    repair_support::assert_repaired(
         r"{\rtf1{\tc\tcl2\tcl3 bad}}",
         litchi_rtf::leniency::Defect::from(DestinationDefect::MisplacedEntryControl),
-    )] {
-        repair_support::assert_repaired(source, defect);
-    }
+    );
 }
