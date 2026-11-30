@@ -51,26 +51,32 @@ fn native_doc_derivatives_reject_older_fib_profiles_even_with_modern_table_strea
         let native = Package::from_bytes(&original).unwrap();
         assert_eq!(native.document().fib().version(), 0x00c1);
         for (version, expected_name) in [
-            (0x0021, "Word 1.0"),
-            (0x0045, "Word 2.0"),
-            (0x0065, "Word 6.0"),
-            (0x0067, "Word 95 (7.0)"),
-            (0x0068, "Word 95 (7.0)"),
+            (0x0021, Some("Word 1.0")),
+            (0x002D, Some("Word 2.0")),
+            (0x0065, None),
+            (0x0067, None),
+            (0x0068, None),
         ] {
             let bytes = derivative(&original, version);
             for leniency in [Leniency::Strict, Leniency::TolerateStylesheetDefects] {
-                match Package::from_bytes_with_options(
-                    &bytes,
-                    OpenOptions::default().leniency(leniency),
+                match (
+                    Package::from_bytes_with_options(
+                        &bytes,
+                        OpenOptions::default().leniency(leniency),
+                    ),
+                    expected_name,
                 ) {
-                    Err(litchi_doc::Error::UnsupportedVersion { nfib, name }) => {
+                    (Err(litchi_doc::Error::UnsupportedVersion { nfib, name }), Some(expected)) => {
                         assert_eq!(nfib, version);
-                        assert_eq!(name, expected_name);
+                        assert_eq!(name, expected);
                     },
-                    Err(e) => {
-                        panic!("{name}, {version:#06x}: expected UnsupportedVersion, got {e:?}")
+                    // A Word 6.0/95 nFib names the Word 6 FIB layout, which
+                    // a Word 97 FIB does not have.
+                    (Err(litchi_doc::Error::Corrupted(_)), None) => {},
+                    (Err(e), _) => {
+                        panic!("{name}, {version:#06x}: unexpected error {e:?}")
                     },
-                    Ok(_) => panic!("{name}: older profile was admitted"),
+                    (Ok(_), _) => panic!("{name}: older profile was admitted"),
                 }
             }
             assert!(matches!(

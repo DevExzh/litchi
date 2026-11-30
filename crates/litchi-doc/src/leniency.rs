@@ -994,6 +994,10 @@ pub enum Defect {
     PropertySet(litchi_ole_common::leniency::Defect),
     /// An embedded equation that could not be decoded.
     Equation(EquationDefect),
+    /// A Word 6.0/95 deviation the reader repaired, or a Word 6.0/95
+    /// feature the document model does not carry; see
+    /// [`crate::word6::Defect`].
+    Word6(crate::word6::Defect),
 }
 
 impl Defect {
@@ -1017,7 +1021,14 @@ impl Defect {
             Self::Chp(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
+            Self::Word6(defect) => defect.repair(),
         }
+    }
+}
+
+impl From<crate::word6::Defect> for Defect {
+    fn from(defect: crate::word6::Defect) -> Self {
+        Self::Word6(defect)
     }
 }
 
@@ -1123,8 +1134,10 @@ pub struct ToleratedDefect {
     /// Which defect class was repaired.
     pub defect: Defect,
     /// Where the defect was found: the style index within the stylesheet for
-    /// a [`Defect::Stylesheet`], the SPRM opcode for a [`Defect::Sprm`], the
-    /// offending 16-bit Stshif word for a [`Defect::Stshif`], and the FIB
+    /// a [`Defect::Stylesheet`] (for a Word 6.0/95 document, its Word 6
+    /// style index, as for a [`Defect::Style`]), the SPRM opcode for a
+    /// [`Defect::Sprm`], the offending 16-bit Stshif word for a
+    /// [`Defect::Stshif`], and the FIB
     /// `rgFcLcb` pointer index for a [`Defect::AuxiliaryTable`] (the style
     /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`]), and
     /// the style index (`istd`) for a [`Defect::Style`], and the comment
@@ -1141,8 +1154,10 @@ pub struct ToleratedDefect {
     /// [`Defect::Chp`], and the property-set context (a property identifier,
     /// stored field value, or section index — see
     /// [`litchi_ole_common::leniency::ToleratedDefect::context`]) for a
-    /// [`Defect::PropertySet`], and the `ObjectPool` storage id for a
-    /// [`Defect::Equation`].
+    /// [`Defect::PropertySet`], the `ObjectPool` storage id for a
+    /// [`Defect::Equation`], and the original `WordDocument` offset or
+    /// Word 6 SPRM opcode for a [`Defect::Word6`] (see
+    /// [`crate::word6::Defect`]).
     ///
     /// The field is 32 bits wide so container, property-set and equation
     /// contexts are carried exactly; every other DOC-level context fits in
@@ -1204,6 +1219,16 @@ impl ToleranceReport {
             });
         } else {
             self.unrecorded = self.unrecorded.saturating_add(1);
+        }
+    }
+
+    /// Replace the style-index context of every [`Defect::Stylesheet`] and
+    /// [`Defect::Style`] entry with `map(context)`.
+    pub(crate) fn map_style_contexts(&mut self, map: impl Fn(u32) -> u32) {
+        for tolerated in &mut self.defects {
+            if matches!(tolerated.defect, Defect::Stylesheet(_) | Defect::Style(_)) {
+                tolerated.context = map(tolerated.context);
+            }
         }
     }
 

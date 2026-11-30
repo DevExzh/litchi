@@ -156,7 +156,7 @@ impl FileInformationBlock {
     ///
     /// Common values:
     /// - 0x0065 (101): Word 6.0
-    /// - 0x0067 (103): Word 95 (7.0)
+    /// - 0x0068 (104): Word 95
     /// - 0x00C1 (193): Word 97 through Word 2003
     /// - 0x0101 (257): Word 2007
     /// - 0x0112 (274): Word 2010+
@@ -174,11 +174,12 @@ impl FileInformationBlock {
     pub fn version_name(&self) -> &'static str {
         match self.nfib {
             0x0021 => "Word 1.0",
-            0x0045 => "Word 2.0",
-            0x0065 => "Word 6.0",
-            // LibreOffice treats every nFib through 104 as Word 95 or earlier
-            // (sw/source/filter/ww8/ww8scan.cxx), and both 103 and 104 occur.
-            0x0067 | 0x0068 => "Word 95 (7.0)",
+            // Word for Windows 2.0 files carry nFib 45 (0x2D).
+            0x002D => "Word 2.0",
+            nfib @ 0x0065..=0x0069 => match crate::word6::Version::from_nfib(nfib) {
+                Some(version) => version.name(),
+                None => "Unknown",
+            },
             0x00C1 => "Word 97",
             0x00D9 => "Word 2000",
             0x0101 => "Word 2002/2003",

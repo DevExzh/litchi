@@ -332,6 +332,7 @@ impl Package {
     /// Returns [`Error::Encrypted`] for an encrypted document, and an error
     /// when the property streams cannot be read or are invalid.
     pub fn edit_metadata(&self) -> Result<Edit> {
+        self.refuse_read_only()?;
         Edit::new(self, self.retained_edit_options())
     }
 
@@ -342,6 +343,7 @@ impl Package {
     ///
     /// As [`Package::edit_metadata`].
     pub fn edit_metadata_with_options(&self, options: super::EditOptions) -> Result<Edit> {
+        self.refuse_read_only()?;
         Edit::new(self, self.constrained_edit_options(options))
     }
 

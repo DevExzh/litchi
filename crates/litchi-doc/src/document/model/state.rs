@@ -260,6 +260,11 @@ pub(in crate::document) struct DocumentState {
     /// Memoized per-story element indexes, a weighted clean-value cache; see
     /// [`Document::story_blocks`].
     pub(in crate::document) story_indexes: super::semantic::stories::StoryIndexCache,
+    /// The Word 6.0/95 release that wrote a lowered document, or `None` for
+    /// a Word 97 or later document.
+    pub(in crate::document) word_version: Option<crate::word6::Version>,
+    /// The Word 6.0/95 features the lowering could not carry.
+    pub(in crate::document) word6_omissions: Box<[crate::word6::Omission]>,
 }
 
 /// An owned, read-only semantic projection of a legacy Word document.

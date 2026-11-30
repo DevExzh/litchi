@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Word 6.0 and Word 95 `.doc` documents open through `litchi_doc::Package` and
+  `litchi::open` and read like any DOC (text, paragraphs, runs, styles, tables,
+  sections, headers, notes, comments, fields, metafile pictures), with
+  `Document::word_version`, `Document::word6_omissions` and
+  `Defect::Word6` report entries. They are read-only: the unified API returns
+  `unsupported_capability` for an edit, a save writes the original bytes
+  unchanged, and `File::export` converts them to DOCX; a `litchi_doc` edit
+  returns the new `Error::ReadOnly`. Far East and 16-bit-character Word 6.0/95
+  documents are refused with the new `Error::UnsupportedLegacyDocument`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only
@@ -111,6 +120,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
   naming the stream, when a summary-information stream cannot be read.
+- `litchi_doc::Error::UnsupportedVersion`, now raised only for Word 1.x/2.x
+  and pre-release FIBs, says which releases are read instead of "predate the
+  Word 97 binary format".
 - `OleWriter` directory metadata set for one entry (or one root field) now
   replaces the value adopted from a source for that entry only; every other
   entry keeps its adopted class ID, state bits and timestamps.
@@ -221,6 +233,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   is unreadable opens and reports the stream when its metadata is queried. An
   over-long or out-of-range MiniFAT chain that no stream uses and a classic
   Mac root entry name are repaired and recorded.
+- RTF: a text set on several paragraphs, an alignment set, or a text and
+  alignment set splices each paragraph's own source segment, so producer
+  bodies that write `\pard\plain` before every paragraph accept it and
+  untouched paragraphs keep their bytes and paragraph properties; a new
+  `\info` group in a header without tables goes before the first `\pard`,
+  `\plain` or `\sectd`.
 - PPT edits of dual-format presentations are refused with `Error::DualFormat`
   on every write path, document-property sets included; a file holding only
   a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a

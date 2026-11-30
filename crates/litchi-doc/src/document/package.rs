@@ -89,58 +89,29 @@ impl Document {
         // Parse the File Information Block (FIB) from the start of WordDocument
         let mut fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
 
-        // Reject an older layout before consulting any modern table pointer.
-        // A stray/retained Table stream does not make a Word 6/95 FIB readable
-        // as Word 97. MS-DOC's Word 97 shell-template value 00C0 is the known
-        // exception, also admitted by the positional source owner.
-        if fib.version() < WORD_97_NFIB && fib.version() != 0x00c0 {
-            return Err(PackageError::UnsupportedVersion {
-                nfib: fib.version(),
-                name: fib.version_name(),
-            });
-        }
-
-        // Determine which table stream to use (0Table or 1Table)
-        let table_stream_name = if fib.which_table_stream() {
-            "1Table"
-        } else {
-            "0Table"
-        };
-
-        // Every admitted modern layout requires the selected table stream.
-        let _table_stream_size = locate_stream(
-            ole,
-            &[table_stream_name],
-            source_limits.max_entry_bytes(),
-            table_stream_name,
-        )?
-        .ok_or_else(|| PackageError::StreamNotFound(table_stream_name.to_string()))?;
-
-        let data_stream_present =
-            locate_stream(ole, &["Data"], source_limits.max_entry_bytes(), "Data")?;
-
-        let mut table_stream = ole.open_stream(&[table_stream_name])?;
-        // According to Apache POI, pictures are stored in Data, not WordDocument.
-        let mut data_stream = data_stream_present
-            .map(|_| ole.open_stream(&["Data"]))
-            .transpose()?;
-
-        if fib.is_encrypted() {
-            // Decryption rewrites the stream in place, so it works on a private
-            // copy that then replaces the shared one.
-            let mut decrypted = word_document.as_ref().clone();
-            decrypt_document_streams(
-                &fib,
-                &mut decrypted,
-                &mut table_stream,
-                data_stream.as_deref_mut(),
-                options.credential(),
+        // Word 6.0/95 keep every table inside WordDocument and use the older
+        // FIB, SPRM and text encodings; they are lowered into the Word 97
+        // representation the rest of this reader consumes. The package keeps
+        // the original bytes.
+        let word6 = crate::word6::Version::from_nfib(fib.version());
+        let mut word6_tolerance = None;
+        let mut word6_styles = None;
+        let mut word6_omissions = Vec::new();
+        let (table_stream, data_stream) = if word6.is_some() {
+            let lowered = crate::word6::lower(
+                &word_document,
+                options.credential().is_some(),
+                source_limits,
             )?;
-            word_document = Arc::new(decrypted);
-            // FibBase is clear, but the rest of the FIB was encrypted and must be
-            // reparsed before any offsets or character counts are consulted.
+            word_document = Arc::new(lowered.word_document);
             fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
-        }
+            word6_tolerance = Some(lowered.tolerance);
+            word6_styles = Some(lowered.style_indexes);
+            word6_omissions = lowered.omissions;
+            (lowered.table, lowered.data)
+        } else {
+            Self::open_word97_streams(ole, &mut fib, &mut word_document, &options)?
+        };
 
         // Create text extractor
         let text_extractor = TextExtractor::new(&fib, &word_document, &table_stream)?;
@@ -156,6 +127,10 @@ impl Document {
         // Container repairs come first: the compound-file reader applied
         // them while the OLE file was opened, before any DOC stream was read.
         tolerance.append_container(ole.tolerance_report());
+        // Then what lowering a Word 6.0/95 document repaired or omitted.
+        if let Some(lowered) = &word6_tolerance {
+            tolerance.append(lowered);
+        }
 
         // Parse fields table to identify embedded equations and hyperlinks
         let fields_table = auxiliary_or_absent(
@@ -371,8 +346,8 @@ impl Document {
         // Parse list/numbering tables
         let list_tables = ListTables::parse(&fib, &table_stream).ok();
 
-        // Word 97+ files are required to carry a stylesheet. Older Word files use
-        // a different FIB and stylesheet representation that is not interpreted here.
+        // Word 97+ files are required to carry a stylesheet; a lowered
+        // Word 6.0/95 document carries the lowered one.
         let mut stylesheet = (fib.version() >= 0x00C1)
             .then(|| StyleSheet::parse_with_leniency(&fib, &table_stream, options.leniency_value()))
             .transpose()?;
@@ -413,7 +388,21 @@ impl Document {
         // embedded equations that could not be decoded, then the
         // property-set repairs of the document metadata streams.
         if let Some(parsed) = &stylesheet {
-            tolerance.append(parsed.tolerance_report());
+            match &word6_styles {
+                // A Word 6.0/95 stylesheet's repairs name the style by its
+                // Word 6 index, not by the slot the lowering gave it.
+                Some(indexes) => {
+                    let mut report = parsed.tolerance_report().clone();
+                    report.map_style_contexts(|slot| {
+                        usize::try_from(slot)
+                            .ok()
+                            .and_then(|slot| indexes.get(slot).copied().flatten())
+                            .map_or(slot, u32::from)
+                    });
+                    tolerance.append(&report);
+                },
+                None => tolerance.append(parsed.tolerance_report()),
+            }
         }
         if let Some(table) = &piece_table {
             tolerance.append(table.tolerance_report());
@@ -554,7 +543,74 @@ impl Document {
             font_table_source,
             font_table: std::sync::OnceLock::new(),
             story_indexes: super::model::StoryIndexCache::new(),
+            word_version: word6,
+            word6_omissions: word6_omissions.into_boxed_slice(),
         }))
+    }
+
+    /// Open the table and Data streams a Word 97 or later FIB selects,
+    /// decrypting them (and `word_document`) when the document is encrypted.
+    fn open_word97_streams<R: Read + Seek>(
+        ole: &mut OleFile<R>,
+        fib: &mut FileInformationBlock,
+        word_document: &mut Arc<Vec<u8>>,
+        options: &OpenOptions,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+        let source_limits = options.source_limits_value();
+        // Reject an older layout before consulting any modern table pointer.
+        // A stray/retained Table stream does not make a Word 6/95 FIB readable
+        // as Word 97. MS-DOC's Word 97 shell-template value 00C0 is the known
+        // exception, also admitted by the positional source owner.
+        if fib.version() < WORD_97_NFIB && fib.version() != 0x00c0 {
+            return Err(PackageError::UnsupportedVersion {
+                nfib: fib.version(),
+                name: fib.version_name(),
+            });
+        }
+
+        // Determine which table stream to use (0Table or 1Table)
+        let table_stream_name = if fib.which_table_stream() {
+            "1Table"
+        } else {
+            "0Table"
+        };
+
+        // Every admitted modern layout requires the selected table stream.
+        let _table_stream_size = locate_stream(
+            ole,
+            &[table_stream_name],
+            source_limits.max_entry_bytes(),
+            table_stream_name,
+        )?
+        .ok_or_else(|| PackageError::StreamNotFound(table_stream_name.to_string()))?;
+
+        let data_stream_present =
+            locate_stream(ole, &["Data"], source_limits.max_entry_bytes(), "Data")?;
+
+        let mut table_stream = ole.open_stream(&[table_stream_name])?;
+        // According to Apache POI, pictures are stored in Data, not WordDocument.
+        let mut data_stream = data_stream_present
+            .map(|_| ole.open_stream(&["Data"]))
+            .transpose()?;
+
+        if fib.is_encrypted() {
+            // Decryption rewrites the stream in place, so it works on a private
+            // copy that then replaces the shared one.
+            let mut decrypted = word_document.as_ref().clone();
+            decrypt_document_streams(
+                fib,
+                &mut decrypted,
+                &mut table_stream,
+                data_stream.as_deref_mut(),
+                options.credential(),
+            )?;
+            *word_document = Arc::new(decrypted);
+            // FibBase is clear, but the rest of the FIB was encrypted and must be
+            // reparsed before any offsets or character counts are consulted.
+            *fib = FileInformationBlock::parse_shared(Arc::clone(word_document), 0)?;
+        }
+
+        Ok((table_stream, data_stream))
     }
 }
 
