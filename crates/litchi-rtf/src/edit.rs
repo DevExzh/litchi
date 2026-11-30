@@ -5160,6 +5160,29 @@ impl Edit {
         if !self.marks.is_empty() {
             return self.commit_marks();
         }
+        // A batch of paragraph texts, with or without alignments, splices
+        // each paragraph's own segment so untouched paragraphs keep their
+        // bytes; the whole-body rewrite runs only when a splice refuses.
+        if let Some(texts) = self.paragraph_splice_batch() {
+            return match self.commit_paragraph_splices(&texts) {
+                Err(Error::Refused(splice))
+                    if matches!(
+                        splice.kind(),
+                        RefusalKind::UnsupportedContent | RefusalKind::UnsupportedOperation
+                    ) =>
+                {
+                    match self.commit_staged() {
+                        Err(Error::Refused(plain))
+                            if plain.kind() == RefusalKind::UnsupportedContent =>
+                        {
+                            Err(Error::Refused(splice))
+                        },
+                        result => result,
+                    }
+                },
+                result => result,
+            };
+        }
         // The plain-body paths keep their behaviour and cost; a paragraph
         // insertion, removal, move or swap they refuse falls back to exact
         // source splicing of producer paragraphs, whose typed refusal names the
@@ -5219,6 +5242,92 @@ impl Edit {
             },
             _ => self.commit_staged(),
         }
+    }
+
+    /// The indices of the text operations of a staged batch that per-
+    /// paragraph splices can publish: two or more single-line paragraph
+    /// texts, or paragraph texts with alignments, and nothing else.
+    fn paragraph_splice_batch(&self) -> Option<Vec<usize>> {
+        let mut texts = Vec::new();
+        let mut alignments = 0usize;
+        for (index, operation) in self.operations.iter().enumerate() {
+            match operation {
+                Operation::Text {
+                    after,
+                    raw_structure: None,
+                    ..
+                } if !after.contains('\n') => texts.push(index),
+                Operation::Alignment { .. } => alignments += 1,
+                _ => return None,
+            }
+        }
+        let changes_text = texts.iter().any(|&index| {
+            matches!(
+                self.operations.get(index),
+                Some(Operation::Text { before, after, .. }) if before != after
+            )
+        });
+        (changes_text
+            && self.paragraph_batch_len == Some(texts.len())
+            && (texts.len() > 1 || alignments > 0))
+            .then_some(texts)
+    }
+
+    /// Publish a paragraph text batch, then its alignments, as one commit:
+    /// each text is spliced into its own paragraph segment of the snapshot
+    /// before it, and the alignments are applied to the result.
+    fn commit_paragraph_splices(&self, texts: &[usize]) -> Result<Commit, Error> {
+        let mut current = self.source.clone();
+        let mut projected = Vec::with_capacity(texts.len());
+        let mut shift = 0_isize;
+        for &index in texts {
+            let Some(Operation::Text {
+                span,
+                before,
+                after,
+                ..
+            }) = self.operations.get(index)
+            else {
+                return Err(Error::Internal("paragraph splice batch lost a text"));
+            };
+            let start = span
+                .start
+                .checked_add_signed(shift)
+                .ok_or(Error::Internal("paragraph splice batch offset overflow"))?;
+            projected.push((index, TextSpan::new(start, start + after.len())?));
+            shift += after.len().cast_signed() - before.len().cast_signed();
+            if before == after {
+                continue;
+            }
+            let position = producer_paragraphs::paragraph_at(&self.source, *span)?;
+            let paragraph_span = paragraph_span_at(&current, position)?;
+            let operation = Operation::Text {
+                span: paragraph_span,
+                before: before.clone(),
+                after: after.clone(),
+                structural: before.contains('\n'),
+                raw_structure: None,
+            };
+            current = producer_paragraphs::commit_text(current, &operation)?.into_package();
+        }
+        for operation in &self.operations {
+            if let Operation::Alignment {
+                position,
+                before,
+                after,
+            } = operation
+                && before != after
+            {
+                current = producer_paragraphs::commit_alignment(current, *position, *after)?;
+            }
+        }
+        let delta = semantic_changes_with_replacement(&self.operations, &projected, current.text());
+        Ok(Commit::new(
+            self.source.clone(),
+            current,
+            self.operations.len(),
+            delta,
+        ))
     }
 
     fn commit_staged(self) -> Result<Commit, Error> {
@@ -5938,10 +6047,17 @@ impl Edit {
             plan.span.clone()
         } else {
             let span = retained_or_located_body_source_span(&self.source, source_bytes)?;
-            // A text rewrite writes plain text back. A property rewrite
-            // writes back the formatting the read model holds, which misses
-            // a control that only undoes a style's formatting.
-            if !property_operation || styles_format_characters(&self.source) {
+            // A text rewrite writes plain text back, and so does a text and
+            // alignment rewrite (the per-paragraph splices handle that batch
+            // first). A character-property rewrite writes back the
+            // formatting the read model holds, which misses a control that
+            // only undoes a style's formatting.
+            let text_and_alignment = replacement != self.source.text()
+                && self
+                    .operations
+                    .iter()
+                    .any(|operation| matches!(operation, Operation::Alignment { .. }));
+            if !property_operation || text_and_alignment || styles_format_characters(&self.source) {
                 ensure_body_span_is_plain_text(&self.source, source_bytes, &span)?;
             }
             span
@@ -12244,6 +12360,22 @@ fn project_base_position_from_changes(
 }
 
 #[inline(never)]
+/// The text span of body paragraph `position` in `source`.
+fn paragraph_span_at(source: &Package, position: usize) -> Result<TextSpan, Error> {
+    let mut start = 0usize;
+    for (index, paragraph) in source.body().paragraphs().enumerate() {
+        let end = start.saturating_add(paragraph.len());
+        if index == position {
+            return TextSpan::new(start, end);
+        }
+        start = end.saturating_add(1);
+    }
+    Err(Error::ParagraphOutOfRange {
+        position,
+        count: source.paragraph_count(),
+    })
+}
+
 /// Whether a stylesheet style sets character formatting, so that a body
 /// control can undo it without the read model seeing a difference.
 fn styles_format_characters(source: &Package) -> bool {
