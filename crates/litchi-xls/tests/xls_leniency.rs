@@ -1,8 +1,10 @@
 //! End-to-end coverage for [`OpenOptions::leniency`].
 //!
-//! Every case opens a real third-party workbook twice: once strictly, proving
-//! the defect is still rejected by default, and once leniently, proving the
-//! workbook opens *and* that the repair is enumerable rather than silent.
+//! Every case opens a real third-party workbook under the default policy and
+//! under [`Leniency::TolerateFormattingDefects`], proving the workbook opens
+//! *and* that the repair is enumerable rather than silent. The `Font`, `XF`
+//! and `XFCRC` formatting classes these fixtures carry are applied by
+//! default (see [`FormattingDefect::applies_by_default`]).
 
 use std::path::PathBuf;
 
@@ -24,35 +26,18 @@ fn lenient_options() -> OpenOptions<'static> {
     OpenOptions::new().leniency(Leniency::TolerateFormattingDefects)
 }
 
-fn open_lenient(path: PathBuf) -> Reader<std::fs::File> {
-    let file = std::fs::File::open(&path).expect("fixture is readable");
-    Reader::new_with_options(file, lenient_options())
-        .expect("a lenient open tolerates cosmetic formatting defects")
+fn open_with(path: &PathBuf, options: OpenOptions<'_>) -> Reader<std::fs::File> {
+    let file = std::fs::File::open(path).expect("fixture is readable");
+    Reader::new_with_options(file, options).expect("the formatting defect is repaired")
 }
 
-fn strict_error(path: PathBuf) -> String {
-    let file = std::fs::File::open(&path).expect("fixture is readable");
-    match Reader::new(file) {
-        Ok(_) => panic!("a strict open must still reject {}", path.display()),
-        Err(error) => error.to_string(),
-    }
-}
-
-/// Assert that `path` is rejected by default, opens leniently, and reports
-/// exactly `defect` as the reason. Returns the first recorded entry.
-fn assert_repaired(
-    path: PathBuf,
-    defect: FormattingDefect,
-    strict_needle: &str,
-) -> litchi_xls::ToleratedDefect {
-    let message = strict_error(path.clone());
-    assert!(
-        message.contains(strict_needle),
-        "unexpected strict error for {}: {message}",
-        path.display()
-    );
-
-    let workbook = open_lenient(path);
+/// Assert that `path` opens under both policies with the same report, which
+/// lists exactly `defect`. Returns the first recorded entry.
+fn assert_repaired(path: PathBuf, defect: FormattingDefect) -> litchi_xls::ToleratedDefect {
+    assert!(defect.applies_by_default());
+    let default = open_with(&path, OpenOptions::default());
+    let workbook = open_with(&path, lenient_options());
+    assert_eq!(default.tolerance_report(), workbook.tolerance_report());
     let report = workbook.tolerance_report();
     assert!(!report.is_clean());
     assert_eq!(report.unrecorded(), 0);
@@ -72,43 +57,36 @@ fn assert_repaired(
 }
 
 #[test]
-fn strict_open_is_the_default_for_every_tolerable_defect() {
-    // `Reader::new` and a default-constructed options value must agree,
-    // and both must reject what a lenient open would repair.
+fn reader_new_applies_the_default_policy() {
+    // `Reader::new` and a default-constructed options value must agree.
     let path = poi_fixture("29942.xls");
-    let explicit = std::fs::File::open(&path).expect("fixture is readable");
-    assert!(Reader::new_with_options(explicit, OpenOptions::default()).is_err());
-    assert!(strict_error(path).contains("Font family"));
+    let implicit = Reader::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let explicit = open_with(&path, OpenOptions::default());
+    assert_eq!(implicit.tolerance_report(), explicit.tolerance_report());
 }
 
 #[test]
-fn lenient_open_repairs_an_out_of_range_font_family() {
-    let entry = assert_repaired(
-        poi_fixture("29942.xls"),
-        FormattingDefect::FontFamily,
-        "Font family",
-    );
+fn an_out_of_range_font_family_is_repaired() {
+    let entry = assert_repaired(poi_fixture("29942.xls"), FormattingDefect::FontFamily);
     // The repair substitutes `NotApplicable`; the offending byte survives in
     // the report so a caller can tell exactly what the file claimed.
     assert!(entry.observed() > 5);
 }
 
 #[test]
-fn lenient_open_repairs_an_empty_font_name() {
+fn an_empty_font_name_is_repaired() {
     let entry = assert_repaired(
         libreoffice_fixture("tdf170189.xls"),
         FormattingDefect::FontNameEmpty,
-        "Font name has 0 characters",
     );
     assert_eq!(entry.observed(), 0);
 }
 
 #[test]
-fn lenient_open_repairs_an_xfcrc_count_disagreement() {
+fn an_xfcrc_count_disagreement_is_repaired() {
     let entry = assert_repaired(
         poi_fixture("SharedFormulaTest.xls"),
         FormattingDefect::ExtendedFormatCountMismatch,
-        "XFCRC declares",
     );
     // `ordinal` is the number of XF records actually parsed, `observed` the
     // count XFCRC claimed; the two must disagree or there was no defect.

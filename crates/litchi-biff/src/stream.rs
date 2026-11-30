@@ -9,8 +9,9 @@ use crate::{Error, Limits, Resource, Result};
 /// Each successful item borrows the original header and payload. The iterator
 /// stops after its first malformed frame and is fused thereafter. An empty
 /// input is a valid empty collection; a non-empty input must end on a complete
-/// frame boundary.
-#[derive(Debug)]
+/// frame boundary. A clone continues from the same position independently,
+/// so a caller can look ahead without consuming a frame.
+#[derive(Debug, Clone)]
 pub struct Records<'a> {
     bytes: &'a [u8],
     offset: usize,

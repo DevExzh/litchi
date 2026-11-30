@@ -3450,3 +3450,117 @@ const _: () = {
     assert_send_sync::<crate::SourceBackedWorkbook>();
     assert_send_sync::<Reader<Cursor<Vec<u8>>>>();
 };
+
+/// The worksheet records of `package()` with its Formula turned into the
+/// recalculation placeholder producers write (cached 0.0, option flags
+/// 0x0002) and followed by a String "a".
+fn placeholder_formula_with_string() -> Vec<(u16, Vec<u8>)> {
+    let mut records = matrix_records(&package());
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    records[formula].1[6..14].copy_from_slice(&[0; 8]);
+    records[formula].1[14..16].copy_from_slice(&0x0002u16.to_le_bytes());
+    records.insert(formula + 1, (STRING, vec![1, 0, 0, b'a']));
+    records
+}
+
+/// The editing snapshot reads a recalculation placeholder's String as its
+/// cached result, as the worksheet reader does; a String after any other
+/// numeric Formula stays refused.
+#[test]
+fn a_placeholder_formula_reads_its_string_in_the_editing_snapshot() {
+    let records = placeholder_formula_with_string();
+    let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default())
+        .expect("the placeholder's String is its result");
+    let worksheet = source.worksheet("Sheet1".into()).unwrap().unwrap();
+    let cell = worksheet
+        .cell(Reference::new(8, 0).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cell.value(),
+        &Value::FormulaCache(FormulaCache::String("a".to_owned()))
+    );
+
+    // Replacing the formula cell is refused by this editor...
+    let mut edit = source.edit();
+    let refusal = edit
+        .set_value(
+            "Sheet1".into(),
+            Reference::new(8, 0).unwrap(),
+            Value::Text("replaced".to_owned()),
+        )
+        .expect_err("formula cells are not replaced in place");
+    assert!(
+        refusal
+            .to_string()
+            .contains("Formula storage accepts only cached formula results"),
+        "{refusal}"
+    );
+    // ...while editing another cell keeps the String and reopens with it.
+    let mut edit = source.edit();
+    edit.set_number(0usize.into(), Reference::new(3, 2).unwrap(), 9.25)
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let reopened = Reader::new(Cursor::new(commit.package().bytes().to_vec())).unwrap();
+    assert_eq!(
+        reopened
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(8, 0)
+            .unwrap()
+            .value(),
+        &CellValue::String("a".to_owned())
+    );
+
+    let mut records = matrix_records(&package());
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    records[formula].1[6..14].copy_from_slice(&7.0f64.to_le_bytes());
+    records.insert(formula + 1, (STRING, vec![1, 0, 0, b'a']));
+    assert!(Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default()).is_err());
+}
+
+/// A column edit over 11-byte ColInfo records (older producers write one
+/// byte of the trailing unused field) keeps the untouched ranges' bytes and
+/// writes the changed ranges as full 12-byte records.
+#[test]
+fn column_edits_accept_eleven_byte_col_info_records() {
+    const COL_INFO: u16 = 0x007d;
+    let mut builder = crate::Builder::new();
+    let sheet = builder.add_worksheet("Sheet1").unwrap();
+    builder.write_number(sheet, 0, 0, 1.0).unwrap();
+    for column in [1, 3] {
+        builder
+            .set_column_width(sheet, crate::writer::Column::new(column).unwrap(), 20.0)
+            .unwrap();
+    }
+    let mut records = matrix_records(&builder.build().unwrap().to_bytes().unwrap());
+    let mut shortened = 0;
+    for (kind, payload) in &mut records {
+        if *kind == COL_INFO {
+            assert_eq!(payload.len(), 12);
+            payload.truncate(11);
+            shortened += 1;
+        }
+    }
+    assert_eq!(shortened, 2);
+    let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default())
+        .expect("11-byte ColInfo records open");
+    let mut edit = source.edit();
+    edit.set_column_width(Selector::Position(Position::new(0)), 3, 3_000)
+        .unwrap();
+    let target = edit.commit().unwrap().into_parts().0;
+    let col_infos = matrix_records(target.bytes())
+        .into_iter()
+        .filter(|(kind, _)| *kind == COL_INFO)
+        .map(|(_, payload)| payload)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        col_infos.iter().map(Vec::len).collect::<Vec<_>>(),
+        [11, 12],
+        "the untouched range keeps its bytes, the changed one is complete"
+    );
+    let reopened = Reader::new(Cursor::new(target.bytes().to_vec())).unwrap();
+    let worksheet = reopened.xls_worksheet(0).unwrap();
+    assert_eq!(worksheet.column_layout(3).unwrap().width_256ths(), 3_000);
+    assert!(worksheet.column_layout(1).is_some());
+}

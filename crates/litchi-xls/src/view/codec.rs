@@ -3,6 +3,7 @@
 use super::model::{Pane, PaneType, Range, Selection, View, invalid};
 use super::{PANE_RECORD_TYPE, SCL_RECORD_TYPE, SELECTION_RECORD_TYPE, WINDOW2_RECORD_TYPE};
 use crate::error::Result;
+use crate::leniency::WorksheetDefect;
 
 const PLV_RECORD_TYPE: u16 = 0x088b;
 
@@ -38,22 +39,29 @@ pub(super) fn parse_zoom_percent(value: u16, record_type: u16, name: &str) -> Re
     }
 }
 
-/// A WINDOW2 zoom field outside `0` and `10..=400`, read as the default
-/// zoom. `[MS-XLS]` 2.4.346 notes \<144\> and \<145\> say Excel truncates
+/// One repaired deviation of a `WINDOW` production record, recorded by the
+/// caller against the carrying record's byte offset.
+///
+/// A WINDOW2 zoom field outside `0` and `10..=400` reads as the default
+/// zoom: `[MS-XLS]` 2.4.346 notes \<144\> and \<145\> say Excel truncates
 /// both fields into a byte when saving, and the page-break zoom is undefined
 /// while page-break preview has an SCL, so a reader cannot rely on the
 /// range; LibreOffice and Apache POI read any value. The record bytes are
 /// kept as written.
-pub(crate) struct ZoomDefect {
-    pub(crate) raw: u16,
+pub(crate) struct ViewDefect {
+    pub(crate) defect: WorksheetDefect,
+    /// The carrying record's offset as passed to
+    /// [`ViewCollector::feed_record_at`].
+    pub(crate) offset: u32,
+    pub(crate) raw: u32,
 }
 
 /// Reads a WINDOW2 zoom field, keeping an out-of-range value as a defect.
-fn window_zoom(value: u16, defects: &mut Vec<ZoomDefect>) -> Option<u16> {
+fn window_zoom(value: u16, defects: &mut Vec<(WorksheetDefect, u32)>) -> Option<u16> {
     match parse_zoom_percent(value, WINDOW2_RECORD_TYPE, "zoom") {
         Ok(percent) => percent,
         Err(_) => {
-            defects.push(ZoomDefect { raw: value });
+            defects.push((WorksheetDefect::ZoomLevel, u32::from(value)));
             None
         },
     }
@@ -64,25 +72,29 @@ pub(super) fn parse_window2(data: &[u8]) -> Result<View> {
     parse_window2_reporting(data, &mut Vec::new())
 }
 
-pub(super) fn parse_window2_reporting(data: &[u8], defects: &mut Vec<ZoomDefect>) -> Result<View> {
-    if data.len() != 18 {
+/// Reads a WINDOW2 record, pushing each repaired deviation with its raw
+/// value.
+pub(super) fn parse_window2_reporting(
+    data: &[u8],
+    defects: &mut Vec<(WorksheetDefect, u32)>,
+) -> Result<View> {
+    // A worksheet WINDOW2 is 18 bytes; some producers write the 10-byte
+    // chart-sheet form, without the zoom and trailing fields. LibreOffice
+    // and POI read it, and the absent zooms are the default zoom.
+    if !matches!(data.len(), 10 | 18) {
         return Err(invalid(
             WINDOW2_RECORD_TYPE,
             format!("WINDOW2 payload must be 18 bytes, found {}", data.len()),
         ));
     }
-    let flags = read_u16(data, 0, WINDOW2_RECORD_TYPE, "WINDOW2.flags")?;
+    // MS-XLS 2.4.346: reserved1 (the top four flag bits), reserved2 and
+    // reserved3 "MUST be ignored"; the flags keep only defined bits.
+    let flags = read_u16(data, 0, WINDOW2_RECORD_TYPE, "WINDOW2.flags")? & 0x0fff;
     let first_visible_row = read_u16(data, 2, WINDOW2_RECORD_TYPE, "WINDOW2.first_visible_row")?;
     let first_visible_column =
         read_u16(data, 4, WINDOW2_RECORD_TYPE, "WINDOW2.first_visible_column")?;
     let gridline_color_index =
         read_u16(data, 6, WINDOW2_RECORD_TYPE, "WINDOW2.gridline_color_index")?;
-    if flags & 0xf000 != 0 {
-        return Err(invalid(
-            WINDOW2_RECORD_TYPE,
-            "WINDOW2 reserved flag bits must be zero",
-        ));
-    }
     if first_visible_column > 255 {
         return Err(invalid(
             WINDOW2_RECORD_TYPE,
@@ -101,20 +113,18 @@ pub(super) fn parse_window2_reporting(data: &[u8], defects: &mut Vec<ZoomDefect>
             "WINDOW2 sentinel visible origins cannot be frozen",
         ));
     }
-    let uses_default_color = flags & 0x0020 != 0;
-    if gridline_color_index > 64 || (gridline_color_index == 64) != uses_default_color {
-        return Err(invalid(
-            WINDOW2_RECORD_TYPE,
-            "WINDOW2 gridline color and default-color flag disagree",
-        ));
-    }
-    if read_u16(data, 8, WINDOW2_RECORD_TYPE, "WINDOW2.reserved1")? != 0
-        || read_u16(data, 16, WINDOW2_RECORD_TYPE, "WINDOW2.reserved2")? != 0
+    let mut flags = flags;
+    let mut gridline_color_index = gridline_color_index;
+    let uses_default_color = flags & DEFAULT_GRIDLINE_COLOR != 0;
+    if gridline_color_index > DEFAULT_GRIDLINE_ICV
+        || (gridline_color_index == DEFAULT_GRIDLINE_ICV) != uses_default_color
     {
-        return Err(invalid(
-            WINDOW2_RECORD_TYPE,
-            "WINDOW2 reserved fields must be zero",
+        defects.push((
+            WorksheetDefect::GridlineColor,
+            u32::from(gridline_color_index),
         ));
+        flags |= DEFAULT_GRIDLINE_COLOR;
+        gridline_color_index = DEFAULT_GRIDLINE_ICV;
     }
 
     Ok(View {
@@ -122,19 +132,30 @@ pub(super) fn parse_window2_reporting(data: &[u8], defects: &mut Vec<ZoomDefect>
         first_visible_row,
         first_visible_column: crate::utils::truncate_u16_to_u8(first_visible_column),
         gridline_color_index,
-        page_break_zoom_percent: window_zoom(
-            read_u16(data, 10, WINDOW2_RECORD_TYPE, "WINDOW2.page_break_zoom")?,
-            defects,
-        ),
-        normal_zoom_percent: window_zoom(
-            read_u16(data, 12, WINDOW2_RECORD_TYPE, "WINDOW2.normal_zoom")?,
-            defects,
-        ),
+        page_break_zoom_percent: match data.len() {
+            18 => window_zoom(
+                read_u16(data, 10, WINDOW2_RECORD_TYPE, "WINDOW2.page_break_zoom")?,
+                defects,
+            ),
+            _ => None,
+        },
+        normal_zoom_percent: match data.len() {
+            18 => window_zoom(
+                read_u16(data, 12, WINDOW2_RECORD_TYPE, "WINDOW2.normal_zoom")?,
+                defects,
+            ),
+            _ => None,
+        },
         zoom_fraction: None,
         pane: None,
         selections: Vec::new(),
     })
 }
+
+/// `fDefaultHdr`: the gridlines use the window's default color.
+const DEFAULT_GRIDLINE_COLOR: u16 = 0x0020;
+/// The `icvHdr` value that goes with `fDefaultHdr`.
+const DEFAULT_GRIDLINE_ICV: u16 = 64;
 
 pub(super) fn parse_scl(data: &[u8]) -> Result<(u16, u16)> {
     if data.len() != 4 {
@@ -169,7 +190,17 @@ pub(super) fn parse_scl(data: &[u8]) -> Result<(u16, u16)> {
     ))
 }
 
+#[cfg(test)]
 pub(super) fn parse_pane(data: &[u8], frozen: bool) -> Result<Pane> {
+    parse_pane_reporting(data, frozen, &mut Vec::new())
+}
+
+/// Reads a PANE record, pushing each repaired deviation with its raw value.
+pub(super) fn parse_pane_reporting(
+    data: &[u8],
+    frozen: bool,
+    defects: &mut Vec<(WorksheetDefect, u32)>,
+) -> Result<Pane> {
     if data.len() != 10 {
         return Err(invalid(
             PANE_RECORD_TYPE,
@@ -178,7 +209,7 @@ pub(super) fn parse_pane(data: &[u8], frozen: bool) -> Result<Pane> {
     }
     let horizontal_split = read_u16(data, 0, PANE_RECORD_TYPE, "PANE.horizontal_split")?;
     let vertical_split = read_u16(data, 2, PANE_RECORD_TYPE, "PANE.vertical_split")?;
-    let right_pane_left_column =
+    let mut right_pane_left_column =
         read_u16(data, 6, PANE_RECORD_TYPE, "PANE.right_pane_left_column")?;
     if (frozen && horizontal_split > 255)
         || (!frozen && (horizontal_split > 32767 || vertical_split > 32767))
@@ -189,14 +220,15 @@ pub(super) fn parse_pane(data: &[u8], frozen: bool) -> Result<Pane> {
         ));
     }
     if right_pane_left_column > 255 {
-        return Err(invalid(
-            PANE_RECORD_TYPE,
-            "PANE right-pane column exceeds 255",
+        // Producers store 16384 when there is no vertical split; without
+        // one the right pane starts at column 0.
+        defects.push((
+            WorksheetDefect::PaneColumn,
+            u32::from(right_pane_left_column),
         ));
+        right_pane_left_column = if horizontal_split == 0 { 0 } else { 255 };
     }
-    if read_u8(data, 9, PANE_RECORD_TYPE, "PANE.reserved")? != 0 {
-        return Err(invalid(PANE_RECORD_TYPE, "PANE reserved byte must be zero"));
-    }
+    // The trailing reserved byte "MUST be ignored" (MS-XLS 2.4.189).
     Ok(Pane {
         horizontal_split,
         vertical_split,
@@ -241,7 +273,9 @@ pub(super) fn parse_selection(data: &[u8]) -> Result<Selection> {
             "SELECTION active range index must be nonnegative",
         ));
     }
-    if range_count > 1369 || data.len() != 9 + range_count * 6 {
+    // Ranges are read by count, as LibreOffice and POI read them; padding
+    // some producers leave after the last range is ignored.
+    if range_count > 1369 || data.len() < 9 + range_count * 6 {
         return Err(invalid(
             SELECTION_RECORD_TYPE,
             "SELECTION range count does not match its payload",
@@ -249,7 +283,7 @@ pub(super) fn parse_selection(data: &[u8]) -> Result<Selection> {
     }
     let mut ranges = Vec::with_capacity(range_count);
     let range_data = data
-        .get(9..)
+        .get(9..9 + range_count * 6)
         .ok_or_else(|| invalid(SELECTION_RECORD_TYPE, "truncated SELECTION ranges"))?;
     for chunk in range_data.as_chunks::<6>().0.iter() {
         let range = Range {
@@ -304,7 +338,10 @@ pub(crate) struct ViewCollector {
     views: Vec<View>,
     current: Option<View>,
     phase: ViewPhase,
-    zoom_defects: Vec<ZoomDefect>,
+    /// Repaired deviations not yet taken by the caller.
+    defects: Vec<ViewDefect>,
+    /// Byte offset of the current view's WINDOW2 record.
+    window_offset: u32,
 }
 
 impl ViewCollector {
@@ -313,13 +350,25 @@ impl ViewCollector {
             views: Vec::new(),
             current: None,
             phase: ViewPhase::Start,
-            zoom_defects: Vec::new(),
+            defects: Vec::new(),
+            window_offset: 0,
         }
+    }
+
+    fn push_defects(&mut self, offset: u32, found: Vec<(WorksheetDefect, u32)>) {
+        self.defects
+            .extend(found.into_iter().map(|(defect, raw)| ViewDefect {
+                defect,
+                offset,
+                raw,
+            }));
     }
 
     fn finish_current(&mut self) -> Result<()> {
         if let Some(view) = self.current.take() {
-            view.validate_selection_groups()?;
+            let mut found = Vec::new();
+            view.validate_selection_groups(&mut found)?;
+            self.push_defects(self.window_offset, found);
             if let Some(pane) = view.pane.as_ref() {
                 if pane.horizontal_split == 0 && pane.vertical_split == 0 {
                     return Err(invalid(PANE_RECORD_TYPE, "PANE does not split either axis"));
@@ -350,10 +399,25 @@ impl ViewCollector {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+        self.feed_record_at(record_type, data, 0)
+    }
+
+    /// Feed one worksheet record found at byte `offset` of the Workbook
+    /// stream.
+    pub(crate) fn feed_record_at(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        offset: u32,
+    ) -> Result<()> {
         if record_type == WINDOW2_RECORD_TYPE {
             self.finish_current()?;
-            self.current = Some(parse_window2_reporting(data, &mut self.zoom_defects)?);
+            let mut found = Vec::new();
+            self.current = Some(parse_window2_reporting(data, &mut found)?);
+            self.window_offset = offset;
+            self.push_defects(offset, found);
             return Ok(());
         }
         let Some(view) = self.current.as_mut() else {
@@ -373,8 +437,14 @@ impl ViewCollector {
                     ViewPhase::Start | ViewPhase::PageLayout | ViewPhase::Zoom
                 ) =>
             {
-                view.pane = Some(parse_pane(data, view.has_frozen_panes())?);
+                let mut found = Vec::new();
+                view.pane = Some(parse_pane_reporting(
+                    data,
+                    view.has_frozen_panes(),
+                    &mut found,
+                )?);
                 self.phase = ViewPhase::Pane;
+                self.push_defects(offset, found);
             },
             SELECTION_RECORD_TYPE => {
                 let selection = parse_selection(data)?;
@@ -403,14 +473,21 @@ impl ViewCollector {
         Ok(())
     }
 
-    /// The out-of-range zoom values read since the last call, in record
-    /// order; the caller records them as tolerated defects.
-    pub(crate) fn take_zoom_defects(&mut self) -> impl Iterator<Item = ZoomDefect> + '_ {
-        self.zoom_defects.drain(..)
+    /// The deviations repaired since the last call, in record order; the
+    /// caller records them as tolerated defects.
+    pub(crate) fn take_defects(&mut self) -> impl Iterator<Item = ViewDefect> + '_ {
+        self.defects.drain(..)
     }
 
-    pub(crate) fn finish(mut self) -> Result<Vec<View>> {
+    #[cfg(test)]
+    pub(crate) fn finish(self) -> Result<Vec<View>> {
+        self.finish_reporting().map(|(views, _)| views)
+    }
+
+    /// The parsed views and the deviations repaired since the last
+    /// [`Self::take_defects`].
+    pub(crate) fn finish_reporting(mut self) -> Result<(Vec<View>, Vec<ViewDefect>)> {
         self.finish_current()?;
-        Ok(self.views)
+        Ok((self.views, self.defects))
     }
 }

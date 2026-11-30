@@ -77,6 +77,23 @@ impl BofRecord {
             substream_type,
         })
     }
+
+    /// Refuse a workbook-globals BOF written in a pre-BIFF8 layout.
+    ///
+    /// A BIFF8 BOF is always 16 bytes ([MS-XLS] 2.4.21); Excel 5.0/95 wrote
+    /// an 8-byte BIFF5 BOF, and BIFF2-BIFF4 shorter ones still. Such a
+    /// stream stores strings, formats and cells in the older layouts this
+    /// BIFF8 reader does not decode, so it is refused as an unsupported
+    /// version rather than misread as corrupt BIFF8. A 16-byte BOF is read as
+    /// BIFF8 whatever version it declares.
+    pub(crate) fn reject_pre_biff8_layout(payload: &[u8]) -> Result<()> {
+        const BIFF8_BOF_LENGTH: usize = 16;
+        let version = binary::read_u16_le_at(payload, 0)?;
+        if version != BiffVersion::Biff8 as u16 && payload.len() < BIFF8_BOF_LENGTH {
+            return Err(Error::UnsupportedBiffVersion(version));
+        }
+        Ok(())
+    }
 }
 
 /// Dimensions record (worksheet bounds)
@@ -2858,6 +2875,24 @@ pub enum FormulaValue {
     Error(u8),
     /// BIFF FormulaValue byte1=03: a saved blank string, not an absent cache.
     Empty,
+}
+
+/// Whether a `Formula` payload stores the recalculation placeholder some
+/// producers write in front of a `String` record that holds the result.
+///
+/// [MS-XLS] 2.5.133 has a `String` follow a `Formula` only when the cached
+/// value is the string marker (`byte1` 0x00, `fExprO` 0xFFFF). The producers
+/// observed in real workbooks instead cache the number 0.0 (eight zero
+/// bytes), request recalculation in the option flags (bit 0x0001
+/// `fAlwaysCalc`, or bit 0x0002 that those producers set), and write the
+/// formula's text result in the `String` that follows. Excel recalculates
+/// such a formula on load and LibreOffice then shows that text, so a reader
+/// takes the `String` as the cached result only in exactly this form; Apache
+/// POI notes that Excel ignores an extra `String` after any other `Formula`.
+pub(crate) fn formula_has_recalculation_placeholder(payload: &[u8]) -> bool {
+    payload.len() >= 16
+        && payload[6..14] == [0; 8]
+        && u16::from_le_bytes([payload[14], payload[15]]) & 0x0003 != 0
 }
 
 impl CellRecord {

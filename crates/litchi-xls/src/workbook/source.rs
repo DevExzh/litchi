@@ -3667,6 +3667,9 @@ fn scan_text_sheet(
         sheet_chain,
     )?;
     let mut pending_formula = None;
+    // A recalculation placeholder waits one record: a following STRING is
+    // its cached result (`formula_has_recalculation_placeholder`).
+    let mut placeholder_formula: Option<CellRecord> = None;
     let mut first = true;
 
     loop {
@@ -3681,6 +3684,23 @@ fn scan_text_sheet(
             let payload = scan.read_payload(&frame)?;
             validate_worksheet_bof(payload)?;
             continue;
+        }
+        if let Some(mut formula) = placeholder_formula.take() {
+            if frame.kind == STRING {
+                if let CellRecord::Formula { value, .. } = &mut formula {
+                    *value = FormulaValue::StringPending;
+                }
+                pending_formula = Some(formula);
+            } else {
+                collect_source_cell(
+                    &formula,
+                    owner,
+                    &mut collected,
+                    execution,
+                    cell_budget,
+                    strings,
+                )?;
+            }
         }
         if frame.kind == EOF {
             if frame.payload_len != 0 {
@@ -3771,6 +3791,7 @@ fn scan_text_sheet(
             },
             0x0006 => {
                 let payload = scan.read_payload(&frame)?;
+                let placeholder = crate::records::formula_has_recalculation_placeholder(payload);
                 let cell = CellRecord::parse(frame.kind, payload, &owner.encoding)
                     .map_err(SourceBackedError::Parse)?;
                 if matches!(
@@ -3781,6 +3802,8 @@ fn scan_text_sheet(
                     }
                 ) {
                     pending_formula = Some(cell);
+                } else if placeholder {
+                    placeholder_formula = Some(cell);
                 } else {
                     collect_source_cell(
                         &cell,
@@ -4332,6 +4355,9 @@ fn scan_worksheet_from<S: CellSink>(
         .collect::<Vec<_>>();
     let mut strings = SharedStringResolver::new(owner, &refs);
     let mut pending_formula = None;
+    // A recalculation placeholder waits one record: a following STRING is
+    // its cached result (`formula_has_recalculation_placeholder`).
+    let mut placeholder_formula: Option<(CellRecord, CellOccurrence)> = None;
     let context = ScanContext {
         owner,
         formatting: &owner.formatting,
@@ -4356,7 +4382,7 @@ fn scan_worksheet_from<S: CellSink>(
     sink.started(&sheet_chain);
     let mut first = resume.is_none();
     loop {
-        if pending_formula.is_none() && sink.stop() {
+        if pending_formula.is_none() && placeholder_formula.is_none() && sink.stop() {
             finish_scan(owner, execution)?;
             return Ok(Some(ScanResume {
                 position: scan.position,
@@ -4376,6 +4402,18 @@ fn scan_worksheet_from<S: CellSink>(
             let payload = scan.read_payload(&frame)?;
             validate_worksheet_bof(payload)?;
             continue;
+        }
+        if let Some((mut formula, occurrence)) = placeholder_formula.take() {
+            if frame.kind == STRING {
+                if let CellRecord::Formula { value, .. } = &mut formula {
+                    *value = FormulaValue::StringPending;
+                }
+            }
+            if frame.kind == STRING && sink.defers_string_formula(&formula) {
+                pending_formula = Some((formula, occurrence));
+            } else {
+                sink.accept(&formula, occurrence, &context, &mut strings)?;
+            }
         }
         if frame.kind == EOF {
             if frame.payload_len != 0 {
@@ -4456,8 +4494,28 @@ fn scan_worksheet_from<S: CellSink>(
                     )?;
                     continue;
                 }
+                let placeholder = crate::records::formula_has_recalculation_placeholder(payload);
                 let cell = CellRecord::parse(frame.kind, payload, &owner.encoding)
                     .map_err(SourceBackedError::Parse)?;
+                if placeholder
+                    && !matches!(
+                        cell,
+                        CellRecord::Formula {
+                            value: FormulaValue::StringPending,
+                            ..
+                        }
+                    )
+                {
+                    placeholder_formula = Some((
+                        cell,
+                        CellOccurrence {
+                            stream_offset: frame_offset,
+                            kind: frame.kind,
+                            ordinal: 0,
+                        },
+                    ));
+                    continue;
+                }
                 if matches!(
                     cell,
                     CellRecord::Formula {
@@ -4760,6 +4818,8 @@ fn replay_indexed_slot(
     strings: &mut SharedStringResolver<'_>,
 ) -> Result<Option<SelectedCell>> {
     let (kind, payload) = read_indexed_frame(cursor, upper_bound)?;
+    let placeholder =
+        kind == 0x0006 && crate::records::formula_has_recalculation_placeholder(&payload);
     if kind != slot.kind {
         return Err(SourceBackedError::InvalidData(
             "worksheet index frame kind changed".into(),
@@ -4789,12 +4849,12 @@ fn replay_indexed_slot(
         },
     };
 
-    if let CellRecord::Formula {
+    let string_payload = if let CellRecord::Formula {
         value: FormulaValue::StringPending,
         ..
     } = &record
     {
-        let string_payload = loop {
+        Some(loop {
             if let Some(context) = execution {
                 context.check().map_err(SourceBackedError::from)?;
             }
@@ -4817,7 +4877,21 @@ fn replay_indexed_slot(
                     "string-valued FORMULA is not followed by STRING".into(),
                 ));
             }
-        };
+        })
+    } else if placeholder {
+        // A recalculation placeholder takes a directly following STRING as
+        // its cached result (`formula_has_recalculation_placeholder`), as the
+        // worksheet scan and the eager reader do. The cursor is this slot's
+        // own, so reading one frame past a placeholder without one is inert.
+        if let Some(context) = execution {
+            context.check().map_err(SourceBackedError::from)?;
+        }
+        let (next_kind, next_payload) = read_indexed_frame(cursor, upper_bound)?;
+        (next_kind == STRING).then_some(next_payload)
+    } else {
+        None
+    };
+    if let Some(string_payload) = string_payload {
         let mut continues = Vec::new();
         let text = loop {
             match crate::utils::decode_string_record(&string_payload, &continues)

@@ -399,9 +399,15 @@ pub(super) fn read(
     }
     if select.contains(FeatureSet::HYPERLINKS) {
         let mut collector = crate::hyperlinks::HyperlinkCollector::new(*limits);
+        // The workbook open already recorded the repairs these records need.
+        let mut repairs = crate::leniency::ToleranceReport::default();
         for (_, record) in layout.tail() {
             if record.kind != stream::BOF {
-                collector.feed_record(record.kind, record.payload(stream_bytes))?;
+                collector.feed_record(
+                    record.kind,
+                    record.payload(stream_bytes),
+                    &mut crate::leniency::RecordRepairs::new(&mut repairs, 0),
+                )?;
             }
         }
         out.hyperlinks = collector.finish();

@@ -3,7 +3,7 @@
 use super::super::WorkbookGlobalsSink;
 use crate::defined_names::{DefinedNameSlot, LBL_RECORD_TYPE, NAME_CMT_RECORD_TYPE};
 use crate::error::{Error, Result};
-use crate::leniency::EncodingDefect;
+use crate::leniency::{EncodingDefect, RecordRepairs};
 use crate::number_format::{DateSystem, Formatting};
 use crate::protection;
 use crate::records::{BofRecord, BoundSheetRecord, Encoding, SharedStringTable};
@@ -36,6 +36,11 @@ impl<R: Read + Seek> Reader<R> {
             if is_globals_eof {
                 break;
             }
+        }
+        if let Some(first) = records.first()
+            && first.kind().get() == 0x0809
+        {
+            BofRecord::reject_pre_biff8_layout(first.payload())?;
         }
 
         self.formatting = Arc::new(Formatting::parse_globals(&records, tolerance)?);
@@ -74,14 +79,30 @@ impl<R: Read + Seek> Reader<R> {
                         .to_string(),
                 });
             }
-            protection_collector.feed_record(record.kind().get(), record.payload())?;
-            calculation_collector.feed_record(record.kind().get(), record.payload())?;
+            protection_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                record_offset(record),
+            )?;
+            calculation_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
             vba_collector.feed_record(record.kind().get(), record.payload())?;
-            environment_collector.feed_record(record.kind().get(), record.payload())?;
+            environment_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
             write_access_collector.feed_record(record.kind().get(), record.payload());
             table_styles_collector.feed_record(record.kind().get(), record.payload())?;
             shared_string_index_collector.feed_record(record.kind().get(), record.payload());
-            workbook_view_collector.feed_record(record.kind().get(), record.payload())?;
+            workbook_view_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
             function_group_collector.feed_record(record.kind().get(), record.payload())?;
             external_link_collector.feed_record(record.kind().get(), record.payload())?;
 
@@ -153,8 +174,16 @@ impl<R: Read + Seek> Reader<R> {
                     );
                 },
                 crate::web_pub::WEB_PUB_RECORD_TYPE => {
-                    self.web_publications
-                        .push(crate::web_pub::WebPub::parse(record.payload())?);
+                    let (publication, unpadded) =
+                        crate::web_pub::WebPub::parse_reporting(record.payload())?;
+                    if unpadded {
+                        tolerance.report_mut().record(
+                            crate::leniency::WorkbookDefect::WebPubStringPadding,
+                            record_offset(record),
+                            0,
+                        );
+                    }
+                    self.web_publications.push(publication);
                 },
                 crate::mdx_metadata::MDT_INFO_RECORD_TYPE
                 | crate::mdx_metadata::MDX_STR_RECORD_TYPE
@@ -334,7 +363,7 @@ impl<R: Read + Seek> Reader<R> {
                 0x000A => {
                     // EOF - End of workbook globals
                     crate::font::validate_font_table(&self.fonts, tolerance)?;
-                    self.protection = protection_collector.finish()?;
+                    self.protection = protection_collector.finish(tolerance.report_mut())?;
                     self.calculation = calculation_collector.finish();
                     self.vba_metadata = vba_collector.finish();
                     self.environment = environment_collector.finish()?;
@@ -342,7 +371,8 @@ impl<R: Read + Seek> Reader<R> {
                     self.table_styles = table_styles_collector
                         .finish(self.formatting.differential_formats().len())?;
                     self.shared_string_index = shared_string_index_collector.finish();
-                    self.workbook_view = workbook_view_collector.finish(bound_sheets.len())?;
+                    self.workbook_view = workbook_view_collector
+                        .finish(bound_sheets.len(), tolerance.report_mut())?;
                     self.function_groups = function_group_collector.finish()?;
                     let extended_count=self.function_groups.as_ref().map_or(0,|groups|groups.extended_categories().len());for slot in defined_name_slots.iter(){slot.validate_extended_category(extended_count)?;}
                     self.external_links = external_link_collector.finish(bound_sheets.len())?;
