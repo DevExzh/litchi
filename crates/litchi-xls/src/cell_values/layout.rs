@@ -221,7 +221,10 @@ pub(super) fn new_row_record(row: u16, after: RowState) -> Result<Vec<u8>> {
 }
 
 /// One decoded `ColInfo` range.  The undecoded tail (`ixfe`, outline and
-/// reserved bits) is retained exactly when a range is split.
+/// reserved bits) is retained exactly when a range is split.  The reader
+/// accepts the 11-byte record older producers write (one byte of the
+/// trailing unused field); an untouched range keeps it, and a changed or
+/// split range is written with the full 12-byte payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ColInfo {
     first: u16,
@@ -234,7 +237,7 @@ struct ColInfo {
 
 impl ColInfo {
     fn decode(record: &[u8]) -> Result<Self> {
-        if record.len() < 16 {
+        if record.len() < 15 {
             return Err(Error::InvalidRecord {
                 record_type: COL_INFO,
                 message: "ColInfo record is truncated".into(),
@@ -281,7 +284,13 @@ impl ColInfo {
             width: state.width,
             xf: self.xf,
             flags,
-            reserved: self.reserved.clone(),
+            reserved: {
+                let mut reserved = self.reserved.clone();
+                if reserved.len() < 2 {
+                    reserved.resize(2, 0);
+                }
+                reserved
+            },
         }
     }
 
