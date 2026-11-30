@@ -205,6 +205,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Compound files LibreOffice opens no longer fail to open in litchi when one
+  stream's own sector chain cycles or points outside the file: the stream is
+  recorded as unreadable, reading it fails with a typed error naming it, and
+  rewrites that need it are refused. A broken MiniFAT that no stream uses
+  and a classic Mac root entry name are repaired and recorded.
 - Legacy `.xls` files with common real-world metadata deviations (web
   publishing, page breaks, views, selections, panes, scenarios, protection,
   sheet identifiers, hyperlinks, cached formula strings) now open. Each value
