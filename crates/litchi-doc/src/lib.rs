@@ -151,6 +151,8 @@ pub mod equation;
 pub use parts::annotation_bookmarks;
 /// Word 6.0 and Word 95 documents, read through the same document model.
 pub mod word6;
+/// Word for MS-DOS documents, read through the same document model.
+pub mod write;
 /// DOC file writing
 pub mod writer;
 

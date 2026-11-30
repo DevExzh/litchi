@@ -998,6 +998,10 @@ pub enum Defect {
     /// feature the document model does not carry; see
     /// [`crate::word6::Defect`].
     Word6(crate::word6::Defect),
+    /// A Word for MS-DOS deviation the reader repaired, or Word for MS-DOS
+    /// formatting the document model does not carry; see
+    /// [`crate::write::Defect`].
+    Write(crate::write::Defect),
 }
 
 impl Defect {
@@ -1022,7 +1026,14 @@ impl Defect {
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
+            Self::Write(defect) => defect.repair(),
         }
+    }
+}
+
+impl From<crate::write::Defect> for Defect {
+    fn from(defect: crate::write::Defect) -> Self {
+        Self::Write(defect)
     }
 }
 
