@@ -233,6 +233,16 @@ impl Record {
                 "PPT record at offset {offset} extends beyond its containing data"
             )));
         }
+        // A length above the payload limit that also overruns the containing
+        // data is a framing defect, not a resource request: no source limit
+        // the caller could raise would make the record readable.
+        if declared_data_size > available_data_size
+            && declared_data_size > budget.limits.max_record_payload_bytes
+        {
+            return Err(Error::Corrupted(format!(
+                "PPT record at offset {offset} declares {declared_data_size} payload bytes, beyond its containing data"
+            )));
+        }
         budget.charge_record(depth, declared_data_size)?;
 
         // Extract version and instance from the packed field
