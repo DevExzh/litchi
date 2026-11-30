@@ -1,7 +1,7 @@
 //! Ordered workbook and worksheet calculation-block assembly.
 
 use crate::error::Result;
-use crate::leniency::{RecordRepairs, WorkbookDefect};
+use crate::leniency::{RecordRepairs, WorkbookDefect, WorksheetDefect};
 
 use super::codec::{
     parse_bool16, parse_bool32, read_u16, read_u32, require_future_record_header, require_length,
@@ -144,7 +144,12 @@ impl WorksheetCalculationCollector {
         }
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         let rank = match record_type {
             UNCALCED_RECORD_TYPE => 0,
             CALC_MODE_RECORD_TYPE => 1,
@@ -221,7 +226,13 @@ impl WorksheetCalculationCollector {
             },
             CALC_SAVE_RECALC_RECORD_TYPE => {
                 reject_option_duplicate(record_type, &self.recalculate_before_save)?;
-                self.recalculate_before_save = Some(parse_bool16(record_type, data)?);
+                require_length(record_type, data, 2)?;
+                // LibreOffice reads any nonzero fSaveRecalc as set.
+                let value = read_u16(data, 0);
+                if value > 1 {
+                    repairs.record(WorksheetDefect::SaveRecalcValue, u32::from(value));
+                }
+                self.recalculate_before_save = Some(value != 0);
             },
             _ => unreachable!(),
         }

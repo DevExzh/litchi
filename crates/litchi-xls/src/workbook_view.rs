@@ -277,7 +277,7 @@ impl WorkbookViewCollector {
         let sheet_ids = if sheet_count <= MAX_RR_TAB_IDS {
             match self.sheet_ids {
                 Some(stored) if stored.valid && stored.ids.len() == sheet_count => stored.ids,
-                // MS-XLS 2.4.219 makes RRTabId a producer obligation; the
+                // MS-XLS 2.4.241 makes RRTabId a producer obligation; the
                 // identifiers only key the revision log. Missing or unusable
                 // ones are read as the identifiers a new workbook carries.
                 stored => {
@@ -358,13 +358,8 @@ fn parse_window1(data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<Workboo
     };
     let width_twips = extent(read_i16(data, 4));
     let height_twips = extent(read_i16(data, 6));
-    let flags = read_u16(data, 8);
-    if flags & 0xff80 != 0 {
-        return invalid(
-            WINDOW1_RECORD_TYPE,
-            "Window1 reserved flag bits must be zero",
-        );
-    }
+    // MS-XLS 2.4.345: the nine reserved flag bits "MUST be ignored".
+    let flags = read_u16(data, 8) & 0x007f;
     if flags & 0x0004 != 0 && flags & 0x0001 == 0 {
         return invalid(WINDOW1_RECORD_TYPE, "Window1 fVeryHidden requires fHidden");
     }
@@ -498,7 +493,7 @@ mod tests {
     fn rejects_malformed_window_and_order() {
         let mut reserved = valid_window();
         reserved[9] = 0x80;
-        assert!(parse_window1(&reserved).is_err());
+        assert!(parse_window1(&reserved).is_ok());
         let mut very_hidden_without_hidden = valid_window();
         very_hidden_without_hidden[8] |= 0x04;
         assert!(parse_window1(&very_hidden_without_hidden).is_err());

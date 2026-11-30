@@ -2,7 +2,7 @@
 //!
 //! Verifiers exposed here are inert legacy metadata, not encryption keys.
 
-use crate::leniency::{ToleranceReport, WorkbookDefect};
+use crate::leniency::{ToleranceReport, WorkbookDefect, WorksheetDefect};
 use crate::{Error, Result};
 
 pub const PROTECT_TYPE: u16 = 0x0012;
@@ -365,6 +365,8 @@ pub(crate) struct SheetProtectionCollector {
     object: bool,
     scenario: bool,
     password: bool,
+    /// Byte offset of the first OBJPROTECT, SCENPROTECT or PASSWORD record.
+    metadata_offset: Option<u32>,
 }
 
 impl SheetProtectionCollector {
@@ -372,7 +374,15 @@ impl SheetProtectionCollector {
         Self::default()
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    /// Feed one worksheet record found at byte `offset` of the Workbook
+    /// stream.
+    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8], offset: u32) -> Result<()> {
+        if matches!(
+            record_type,
+            OBJECTPROTECT_TYPE | SCENPROTECT_TYPE | PASSWORD_TYPE
+        ) {
+            self.metadata_offset.get_or_insert(offset);
+        }
         match record_type {
             PROTECT_TYPE => {
                 if self.protect {
@@ -426,12 +436,16 @@ impl SheetProtectionCollector {
         Ok(())
     }
 
-    pub(crate) fn finish(&self) -> Result<SheetProtection> {
+    pub(crate) fn finish(&self, tolerance: &mut ToleranceReport) -> Result<SheetProtection> {
         if !self.protect && (self.object || self.scenario || self.password) {
-            return Err(Error::InvalidRecord {
-                record_type: PROTECT_TYPE,
-                message: "sheet protection metadata exists without PROTECT".into(),
-            });
+            // Without PROTECT the sheet is unprotected and the protection
+            // details describe nothing.
+            tolerance.record(
+                WorksheetDefect::ProtectionWithoutProtect,
+                self.metadata_offset.unwrap_or(0),
+                0,
+            );
+            return Ok(SheetProtection::default());
         }
         Ok(self.value.clone())
     }
@@ -509,10 +523,21 @@ mod tests {
     #[test]
     fn sheet_password_is_nonzero_and_scoped() {
         let mut value = SheetProtectionCollector::new();
-        value.feed_record(PASSWORD_TYPE, &[1, 0]).unwrap();
-        assert!(value.finish().is_err());
+        value.feed_record(PASSWORD_TYPE, &[1, 0], 50).unwrap();
+        let mut report = ToleranceReport::default();
+        let protection = value.finish(&mut report).unwrap();
+        assert!(!protection.is_protected());
+        assert!(protection.password().is_none());
+        let entry = report.defects()[0];
+        assert_eq!(
+            (entry.defect(), entry.ordinal()),
+            (
+                crate::leniency::Defect::Worksheet(WorksheetDefect::ProtectionWithoutProtect),
+                50
+            )
+        );
         let mut value = SheetProtectionCollector::new();
-        value.feed_record(PROTECT_TYPE, &[1, 0]).unwrap();
-        assert!(value.feed_record(PASSWORD_TYPE, &[0, 0]).is_err());
+        value.feed_record(PROTECT_TYPE, &[1, 0], 0).unwrap();
+        assert!(value.feed_record(PASSWORD_TYPE, &[0, 0], 6).is_err());
     }
 }

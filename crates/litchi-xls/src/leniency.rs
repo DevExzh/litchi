@@ -734,14 +734,14 @@ pub enum WorksheetDefect {
     /// byte offset in the Workbook stream; the observed value is the
     /// zero-based index of the first break out of order.
     HorizontalPageBreakOrder,
-    /// The breaks of a `VerticalPageBreaks` record (MS-XLS 2.4.350) were not
+    /// The breaks of a `VerticalPageBreaks` record (MS-XLS 2.4.343) were not
     /// sorted or overlapped.
     ///
     /// The breaks are kept in stored order. The ordinal is the record's
     /// byte offset in the Workbook stream; the observed value is the
     /// zero-based index of the first break out of order.
     VerticalPageBreakOrder,
-    /// A `ScenMan` record (MS-XLS 2.4.244) selected or showed a scenario
+    /// A `ScenMan` record (MS-XLS 2.4.246) selected or showed a scenario
     /// index outside its scenario list.
     ///
     /// The selection reads as no scenario. Excel writes `isnCur` 0 in a
@@ -795,6 +795,27 @@ pub enum WorksheetDefect {
     /// The record still describes its columns and is read where it stands.
     /// The ordinal is its first column; the observed value its last column.
     ColumnInfoOrder,
+    /// A `CalcSaveRecalc` record (MS-XLS 2.4.37) stored a value other than
+    /// 0 or 1.
+    ///
+    /// Read as set, as LibreOffice reads any nonzero value. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value
+    /// is the stored value.
+    SaveRecalcValue,
+    /// A worksheet carried `ObjProtect`, `ScenarioProtect` or `Password`
+    /// without the `Protect` record that enables protection.
+    ///
+    /// The sheet reads as unprotected, the details dropped: without
+    /// `Protect` they protect nothing. The ordinal is the byte offset of the
+    /// first such record in the Workbook stream; the observed value is zero.
+    ProtectionWithoutProtect,
+    /// A `HeaderFooter` record (MS-XLS 2.4.137) was shorter than its 38-byte
+    /// fixed part.
+    ///
+    /// The record carries no decodable text and is read as absent. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is its length.
+    HeaderFooterTruncated,
 }
 
 impl WorksheetDefect {
@@ -817,6 +838,9 @@ impl WorksheetDefect {
             WorksheetDefect::SelectionActiveCell => SELECTION_RECORD,
             WorksheetDefect::LayoutRecordOrder => GUTS_RECORD,
             WorksheetDefect::ColumnInfoOrder => COLINFO_RECORD,
+            WorksheetDefect::SaveRecalcValue => SAVE_RECALC_RECORD,
+            WorksheetDefect::ProtectionWithoutProtect => PROTECT_RECORD,
+            WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
         }
     }
 
@@ -856,6 +880,11 @@ impl WorksheetDefect {
             WorksheetDefect::ColumnInfoOrder => {
                 "COLINFO stands outside the DefColWidth COLUMNS collection"
             },
+            WorksheetDefect::SaveRecalcValue => "CalcSaveRecalc is neither 0 nor 1",
+            WorksheetDefect::ProtectionWithoutProtect => {
+                "Sheet protection details exist without Protect"
+            },
+            WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
         }
     }
 }
@@ -868,9 +897,9 @@ const FORMULA_RECORD: u16 = 0x0006;
 const ROW_RECORD: u16 = 0x0208;
 /// `HorizontalPageBreaks` (MS-XLS 2.4.142).
 const HORIZONTAL_PAGE_BREAKS_RECORD: u16 = 0x001B;
-/// `VerticalPageBreaks` (MS-XLS 2.4.350).
+/// `VerticalPageBreaks` (MS-XLS 2.4.343).
 const VERTICAL_PAGE_BREAKS_RECORD: u16 = 0x001A;
-/// `ScenMan` (MS-XLS 2.4.244).
+/// `ScenMan` (MS-XLS 2.4.246).
 const SCEN_MAN_RECORD: u16 = 0x00AE;
 /// `Setup` (MS-XLS 2.4.257).
 const SETUP_RECORD: u16 = 0x00A1;
@@ -882,6 +911,12 @@ const SELECTION_RECORD: u16 = 0x001D;
 const GUTS_RECORD: u16 = 0x0080;
 /// `ColInfo` (MS-XLS 2.4.53).
 const COLINFO_RECORD: u16 = 0x007D;
+/// `CalcSaveRecalc` (MS-XLS 2.4.37).
+const SAVE_RECALC_RECORD: u16 = 0x005F;
+/// `Protect` (MS-XLS 2.4.207), the record the sheet lacked.
+const PROTECT_RECORD: u16 = 0x0012;
+/// `HeaderFooter` (MS-XLS 2.4.137).
+const HEADER_FOOTER_RECORD: u16 = 0x089C;
 
 /// The class of workbook-globals defect the reader repairs the way Excel,
 /// LibreOffice and Apache POI repair it.
@@ -895,7 +930,7 @@ const COLINFO_RECORD: u16 = 0x007D;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WorkbookDefect {
-    /// A `Prot4Rev` record (MS-XLS 2.4.207) had no `Prot4RevPass`.
+    /// A `Prot4Rev` record (MS-XLS 2.4.205) had no `Prot4RevPass`.
     ///
     /// The revision password reads as absent (a zero verifier), the value
     /// `Prot4RevPass` stores for an unprotected revision log. The observed
@@ -913,7 +948,7 @@ pub enum WorkbookDefect {
     /// The two envelope flags are cleared: without an envelope they describe
     /// nothing. The observed value is the stored flag word.
     BookBoolEnvelope,
-    /// The `RRTabId` record (MS-XLS 2.4.219) was missing, repeated an
+    /// The `RRTabId` record (MS-XLS 2.4.241) was missing, repeated an
     /// identifier, stored the 0xFFFF sentinel, or disagreed with the number
     /// of `BoundSheet8` records.
     ///
@@ -930,7 +965,7 @@ pub enum WorkbookDefect {
     WindowSize,
     /// A workbook environment record (`Template`, `DSF`, `Excel9File`,
     /// `Backup`, `HideObj`, `RefreshAll`, `BookBool`, `UsesELFs` or
-    /// `Country`) appeared before one MS-XLS 2.1.7.20.4 orders ahead of it.
+    /// `Country`) appeared before one MS-XLS 2.1.7.20.3 orders ahead of it.
     ///
     /// Each record is an independent setting and is read where it stands.
     /// The observed value is the out-of-order record's type.
@@ -971,13 +1006,13 @@ impl WorkbookDefect {
     }
 }
 
-/// `Prot4Rev` (MS-XLS 2.4.207).
+/// `Prot4Rev` (MS-XLS 2.4.205).
 const PROT4REV_RECORD: u16 = 0x01AF;
 /// `RecalcId` (MS-XLS 2.4.215).
 const RECALC_ID_RECORD: u16 = 0x01C1;
 /// `BookBool` (MS-XLS 2.4.22).
 const BOOK_BOOL_RECORD: u16 = 0x00DA;
-/// `RRTabId` (MS-XLS 2.4.219).
+/// `RRTabId` (MS-XLS 2.4.241).
 const RR_TAB_ID_RECORD: u16 = 0x013D;
 /// `Window1` (MS-XLS 2.4.345).
 const WINDOW1_RECORD: u16 = 0x003D;

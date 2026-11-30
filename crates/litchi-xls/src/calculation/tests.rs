@@ -20,6 +20,41 @@ impl WorkbookCalculationCollector {
     }
 }
 
+impl WorksheetCalculationCollector {
+    fn feed(&mut self, record_type: u16, data: &[u8]) -> crate::error::Result<()> {
+        let mut report = crate::leniency::ToleranceReport::default();
+        self.feed_record(
+            record_type,
+            data,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
+    }
+}
+
+#[test]
+fn a_nonzero_save_recalc_reads_as_set() {
+    let mut sheet = WorksheetCalculationCollector::new();
+    complete_sheet_without_save_recalc(&mut sheet);
+    let mut report = crate::leniency::ToleranceReport::default();
+    sheet
+        .feed_record(
+            CALC_SAVE_RECALC_RECORD_TYPE,
+            &771u16.to_le_bytes(),
+            &mut crate::leniency::RecordRepairs::new(&mut report, 64),
+        )
+        .unwrap();
+    assert!(sheet.finish().unwrap().recalculate_before_save());
+    let entry = report.defects()[0];
+    assert_eq!(
+        (entry.defect(), entry.ordinal(), entry.observed()),
+        (
+            crate::leniency::Defect::Worksheet(crate::leniency::WorksheetDefect::SaveRecalcValue),
+            64,
+            771
+        )
+    );
+}
+
 #[test]
 fn recalc_id_with_a_wrong_header_keeps_its_build() {
     let mut globals = WorkbookCalculationCollector::new();
@@ -48,41 +83,45 @@ fn recalc_id_with_a_wrong_header_keeps_its_build() {
     );
 }
 
+fn complete_sheet_without_save_recalc(collector: &mut WorksheetCalculationCollector) {
+    collector
+        .feed(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+        .unwrap();
+    collector
+        .feed(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
+        .unwrap();
+    collector
+        .feed(CALC_REF_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+        .unwrap();
+    collector
+        .feed(CALC_ITER_RECORD_TYPE, &0u16.to_le_bytes())
+        .unwrap();
+    collector
+        .feed(CALC_DELTA_RECORD_TYPE, &0.001f64.to_le_bytes())
+        .unwrap();
+}
+
 fn complete_sheet(collector: &mut WorksheetCalculationCollector) {
+    complete_sheet_without_save_recalc(collector);
     collector
-        .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
-        .unwrap();
-    collector
-        .feed_record(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
-        .unwrap();
-    collector
-        .feed_record(CALC_REF_MODE_RECORD_TYPE, &1u16.to_le_bytes())
-        .unwrap();
-    collector
-        .feed_record(CALC_ITER_RECORD_TYPE, &0u16.to_le_bytes())
-        .unwrap();
-    collector
-        .feed_record(CALC_DELTA_RECORD_TYPE, &0.001f64.to_le_bytes())
-        .unwrap();
-    collector
-        .feed_record(CALC_SAVE_RECALC_RECORD_TYPE, &1u16.to_le_bytes())
+        .feed(CALC_SAVE_RECALC_RECORD_TYPE, &1u16.to_le_bytes())
         .unwrap();
 }
 
 #[test]
 fn rejects_malformed_lengths_values_and_reserved_fields() {
     let mut sheet = WorksheetCalculationCollector::new();
-    assert!(sheet.feed_record(CALC_MODE_RECORD_TYPE, &[1]).is_err());
+    assert!(sheet.feed(CALC_MODE_RECORD_TYPE, &[1]).is_err());
     let mut sheet = WorksheetCalculationCollector::new();
     assert!(
         sheet
-            .feed_record(CALC_ITER_RECORD_TYPE, &2u16.to_le_bytes())
+            .feed(CALC_ITER_RECORD_TYPE, &2u16.to_le_bytes())
             .is_err()
     );
     let mut sheet = WorksheetCalculationCollector::new();
     assert!(
         sheet
-            .feed_record(UNCALCED_RECORD_TYPE, &1u16.to_le_bytes())
+            .feed(UNCALCED_RECORD_TYPE, &1u16.to_le_bytes())
             .is_err()
     );
     let mut globals = WorkbookCalculationCollector::new();
@@ -113,25 +152,25 @@ fn rejects_malformed_lengths_values_and_reserved_fields() {
 fn rejects_duplicate_out_of_order_and_incomplete_blocks() {
     let mut duplicate = WorksheetCalculationCollector::new();
     duplicate
-        .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+        .feed(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
         .unwrap();
     assert!(
         duplicate
-            .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+            .feed(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
             .is_err()
     );
     let mut order = WorksheetCalculationCollector::new();
     order
-        .feed_record(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
+        .feed(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
         .unwrap();
     assert!(
         order
-            .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+            .feed(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
             .is_err()
     );
     let mut incomplete = WorksheetCalculationCollector::new();
     incomplete
-        .feed_record(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+        .feed(CALC_MODE_RECORD_TYPE, &1u16.to_le_bytes())
         .unwrap();
     assert!(incomplete.finish().is_err());
 }
@@ -140,7 +179,7 @@ fn rejects_duplicate_out_of_order_and_incomplete_blocks() {
 fn parses_complete_blocks_and_global_future_records() {
     let mut sheet = WorksheetCalculationCollector::new();
     sheet
-        .feed_record(UNCALCED_RECORD_TYPE, &0u16.to_le_bytes())
+        .feed(UNCALCED_RECORD_TYPE, &0u16.to_le_bytes())
         .unwrap();
     complete_sheet(&mut sheet);
     assert!(sheet.finish().unwrap().formulas_pending_recalculation());
@@ -178,19 +217,19 @@ fn parses_complete_blocks_and_global_future_records() {
 fn accepts_libreoffice_block_without_calc_mode() {
     let mut sheet = WorksheetCalculationCollector::new();
     sheet
-        .feed_record(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
+        .feed(CALC_COUNT_RECORD_TYPE, &100u16.to_le_bytes())
         .unwrap();
     sheet
-        .feed_record(CALC_REF_MODE_RECORD_TYPE, &1u16.to_le_bytes())
+        .feed(CALC_REF_MODE_RECORD_TYPE, &1u16.to_le_bytes())
         .unwrap();
     sheet
-        .feed_record(CALC_ITER_RECORD_TYPE, &0u16.to_le_bytes())
+        .feed(CALC_ITER_RECORD_TYPE, &0u16.to_le_bytes())
         .unwrap();
     sheet
-        .feed_record(CALC_DELTA_RECORD_TYPE, &0.001f64.to_le_bytes())
+        .feed(CALC_DELTA_RECORD_TYPE, &0.001f64.to_le_bytes())
         .unwrap();
     sheet
-        .feed_record(CALC_SAVE_RECALC_RECORD_TYPE, &1u16.to_le_bytes())
+        .feed(CALC_SAVE_RECALC_RECORD_TYPE, &1u16.to_le_bytes())
         .unwrap();
     let calculation = sheet.finish().unwrap();
     assert_eq!(calculation.mode(), Mode::Automatic);

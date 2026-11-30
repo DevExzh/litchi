@@ -1038,6 +1038,21 @@ impl PageSetupCollector {
                 self.page.bottom_margin_inches = Some(parse_margin(data, record_type)?);
             },
             HEADER_FOOTER_RECORD_TYPE => {
+                if data.len() < HEADER_FOOTER_FIXED_LEN {
+                    // A future record too short for its fixed part carries no
+                    // decodable header or footer; it is read as absent.
+                    repairs.record(
+                        WorksheetDefect::HeaderFooterTruncated,
+                        u32::try_from(data.len()).unwrap_or(u32::MAX),
+                    );
+                    return Ok(());
+                }
+                // MS-XLS 2.4.137: a nonzero guidSView keys the record to a
+                // custom view, which Excel writes after the views; only the
+                // sheet's own record (all-zero GUID) is primary.
+                if data[12..28] != [0; 16] {
+                    return Ok(());
+                }
                 if self.page.header_footer.is_some() {
                     return Err(Self::duplicate(record_type));
                 }

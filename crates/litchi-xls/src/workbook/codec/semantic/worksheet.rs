@@ -449,13 +449,21 @@ impl<R: Read + Seek> Reader<R> {
                 record.payload(),
                 &mut RecordRepairs::new(tolerance, record_position),
             )?;
-            protection_collector.feed_record(record.kind().get(), record.payload())?;
+            protection_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                u32::try_from(record_position).unwrap_or(u32::MAX),
+            )?;
             conditional_format_collector.feed_record(
                 record.kind().get(),
                 record.payload(),
                 formula_context,
             )?;
-            calculation_collector.feed_record(record.kind().get(), record.payload())?;
+            calculation_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             scenario_collector.feed_record(
                 record.kind().get(),
                 record.payload(),
@@ -603,7 +611,7 @@ impl<R: Read + Seek> Reader<R> {
                     *remaining -= 1;
                 }
                 0x000A => { // EOF - End of worksheet
-                    *worksheet.protection_mut()? = protection_collector.finish()?;
+                    *worksheet.protection_mut()? = protection_collector.finish(tolerance)?;
                     break;
                 }
                 crate::sheet_ext::SHEET_EXT_RECORD_TYPE => { // SheetExt
