@@ -589,16 +589,16 @@ fn word_2002_shapes_are_classified_by_their_protection_fields() {
         EditProtection::Unrecognized
     );
 
-    // The counted FIB must still describe the generation 2.5.14 selects.
+    // The pointer count, not nFib or cswNew, selects the generation.
     assert_eq!(
         classify_bytes(&counted_fib(0x0101, 0x6C, 0, 0, 610), &libreoffice),
-        EditProtection::Unknown,
+        EditProtection::None,
         "cbRgFcLcb of another generation"
     );
     assert_eq!(
         classify_bytes(&counted_fib(0x00C1, 0x88, 5, 0x0101, 610), &libreoffice),
-        EditProtection::Unknown,
-        "nonzero cswNew that is wrong for nFibNew"
+        EditProtection::None,
+        "cswNew that 2.5.1 does not list for nFibNew"
     );
     let mut truncated_nfib_new = counted_fib(0x00C1, 0x88, 2, 0x0101, 594);
     truncated_nfib_new.truncate(truncated_nfib_new.len() - 3);
@@ -617,36 +617,85 @@ fn word_2002_shapes_are_classified_by_their_protection_fields() {
     assert!(allow.authorize(EditProtection::Unknown).is_err());
 }
 
-/// Appendix A note <11>: `FibBase.nFib` 0x00C0 (the shell's empty document)
-/// and 0x00C2 (the BiDi build of Word 97) are read as 0x00C1.
+/// `FibBase.nFib` and `nFibNew` do not select the protection generation:
+/// Appendix A note <11> values (0x00C0, 0x00C2), values 2.5.1 does not list
+/// and a count of another generation are all classified by the DOP that the
+/// pointer count locates.
 #[test]
-fn note_11_reads_shell_and_bidi_nfib_values_as_word_97() {
+fn nfib_values_do_not_select_the_protection_generation() {
     let word97 = DocumentProperties::word97_writer_bytes(false, false, false);
     assert_eq!(word97.len(), 500);
-    for nfib in [0x00C0, 0x00C1, 0x00C2] {
-        assert_eq!(
-            classify_bytes(&counted_fib(nfib, 0x5D, 0, 0, 500), &word97),
-            EditProtection::None,
-            "nFib 0x{nfib:04X}"
-        );
-        assert_eq!(
-            classify_bytes(&counted_fib(nfib, 0x88, 0, 0, 500), &word97),
-            EditProtection::Unknown,
-            "nFib 0x{nfib:04X} with a Word 2002 pointer count"
-        );
+    for nfib in [
+        0x00C0, 0x00C1, 0x00C2, 0x00BF, 0x00C3, 0x00D8, 0x0100, 0x0113,
+    ] {
+        for count in [0x5D, 0x88] {
+            assert_eq!(
+                classify_bytes(&counted_fib(nfib, count, 0, 0, 500), &word97),
+                EditProtection::None,
+                "nFib 0x{nfib:04X} with {count:#x} pointers"
+            );
+        }
     }
-    for nfib in [0x00BF, 0x00C3, 0x00D8, 0x0100, 0x0113] {
-        assert_eq!(
-            classify_bytes(&counted_fib(nfib, 0x5D, 0, 0, 500), &word97),
-            EditProtection::Unknown,
-            "unknown nFib 0x{nfib:04X}"
-        );
-    }
-    // A nonzero cswNew supersedes FibBase.nFib, and note <11> does not make
-    // 0x00C0 a valid nFibNew.
     assert_eq!(
         classify_bytes(&counted_fib(0x00C1, 0x5D, 2, 0x00C0, 500), &word97),
+        EditProtection::None
+    );
+    // A pointer array shorter than Word 97's cannot locate the protection
+    // tables.
+    assert_eq!(
+        classify_bytes(&counted_fib(0x00C1, 0x5C, 0, 0, 500), &word97),
         EditProtection::Unknown
+    );
+}
+
+/// FIB shapes real producers write that MS-DOC 2.5.1 does not list are
+/// classified by their DOP: unprotected ones are editable, and a DOP lock or
+/// an enforced Dop2003 restriction keeps them protected.
+#[test]
+fn real_world_fib_shapes_are_classified_by_their_dop() {
+    let mut locked = DocumentProperties::word97_writer_bytes(false, false, false);
+    locked.resize(594, 0);
+    let unlocked = locked.clone();
+    locked[7] |= 0x02;
+    locked[78..82].copy_from_slice(&0x2812_DDC1u32.to_le_bytes());
+    let mut modern = valid_modern_dop();
+    modern.truncate(674);
+    for (fib, length, label) in [
+        (
+            counted_fib(0x00C1, 0x88, 4, 0x0101, 594),
+            594,
+            "cswNew 4, nFibNew 0x0101",
+        ),
+        (
+            counted_fib(0x00C1, 0x6C, 4, 0x00C3, 544),
+            544,
+            "cswNew 4, nFibNew 0x00C3",
+        ),
+        (
+            counted_fib(0x00C1, 0xA3, 2, 0x010C, 594),
+            594,
+            "cbRgFcLcb 0xA3",
+        ),
+    ] {
+        assert_eq!(
+            classify_bytes(&fib, &unlocked[..length]),
+            EditProtection::None,
+            "{label}"
+        );
+        assert_eq!(
+            classify_bytes(&fib, &locked[..length]),
+            EditProtection::Document,
+            "{label} locked"
+        );
+    }
+    let word2007_count = counted_fib(0x00C1, 0xB7, 7, 0x010C, 674);
+    assert_eq!(
+        classify_bytes(&word2007_count, &modern),
+        EditProtection::None
+    );
+    assert_eq!(
+        classify_bytes(&word2007_count, &enforced(modern.clone(), 2)),
+        EditProtection::Document
     );
 }
 
@@ -777,7 +826,7 @@ fn dop_protection_fields_decide_the_document_verdict() {
 }
 
 #[test]
-fn rejects_wrong_fixed_fib_counts_and_generation_csw_new() {
+fn rejects_wrong_fixed_fib_counts_and_a_truncated_csw_new() {
     let dop = valid_modern_dop();
     let mut wrong_csw = fib_bytes(10);
     wrong_csw[32..34].copy_from_slice(&0x000du16.to_le_bytes());
@@ -799,8 +848,20 @@ fn rejects_wrong_fixed_fib_counts_and_generation_csw_new() {
     wrong_csw_new[pointer_end..pointer_end + 2].copy_from_slice(&2u16.to_le_bytes());
     set_pointer(&mut wrong_csw_new, 31, 0, dop.len() as u32);
     let wrong_csw_new = FileInformationBlock::parse(&wrong_csw_new).unwrap();
+    // A cswNew of another generation still leaves a complete FibRgCswNew, and
+    // the 183-pointer count selects Word 2007's DOP rules.
     assert_eq!(
         classify(&wrong_csw_new, &dop).unwrap(),
+        EditProtection::None
+    );
+
+    // A FibRgCswNew that runs past the FIB cannot be located.
+    let mut runaway_csw_new = fib_bytes(10);
+    runaway_csw_new[pointer_end..pointer_end + 2].copy_from_slice(&0x7FFFu16.to_le_bytes());
+    set_pointer(&mut runaway_csw_new, 31, 0, dop.len() as u32);
+    let runaway_csw_new = FileInformationBlock::parse(&runaway_csw_new).unwrap();
+    assert_eq!(
+        classify(&runaway_csw_new, &dop).unwrap(),
         EditProtection::Unknown
     );
 }

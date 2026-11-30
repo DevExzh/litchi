@@ -12,11 +12,6 @@ const DOP_POINTER: usize = 31;
 const FIB_CSW: usize = 32;
 const FIB_CSLW: usize = 62;
 const WORD97_NFIB: u16 = 0x00C1;
-/// `FibBase.nFib` of the empty document that Word 97 through Word 2003 install
-/// for the shell's "New Word Document" command (MS-DOC Appendix A note <11>).
-const WORD97_SHELL_TEMPLATE_NFIB: u16 = 0x00C0;
-/// `FibBase.nFib` written by the BiDi build of Word 97 (note <11>).
-const WORD97_BIDI_NFIB: u16 = 0x00C2;
 const WORD2000_NFIB: u16 = 0x00D9;
 const WORD2002_NFIB: u16 = 0x0101;
 const WORD2003_NFIB: u16 = 0x010C;
@@ -374,7 +369,7 @@ fn declares_range_protection(fib: &FileInformationBlock) -> bool {
 fn document_protected(dop: &[u8], effective_nfib: u16) -> Result<bool> {
     if !dop_holds_generation_protection_fields(effective_nfib, dop.len()) {
         return Err(PackageError::Corrupted(format!(
-            "DOP length {} cannot hold the protection fields of effective nFib 0x{effective_nfib:04X}",
+            "DOP length {} cannot hold the protection fields of FIB generation 0x{effective_nfib:04X}",
             dop.len()
         )));
     }
@@ -454,23 +449,23 @@ fn dop_restricts_editing(dop: &[u8]) -> Result<bool> {
 }
 
 /// Validates the counted FIB shape needed to interpret protection pointers
-/// and returns the effective `nFib`.
+/// and returns the FIB generation whose protection fields the DOP must hold.
 ///
-/// MS-DOC 2.5.14 takes `nFib` from `FibRgCswNew.nFibNew` when `cswNew` is
-/// nonzero and from `FibBase.nFib` otherwise, and Appendix A note <11> tells
-/// readers to treat a `FibBase.nFib` of 0x00C0 or 0x00C2 as 0x00C1.
-/// `cbRgFcLcb` must equal the count 2.5.1 assigns to that generation, because
-/// it bounds the pointer array that locates the DOP and the range-protection
-/// tables. The parser deliberately keeps unknown trailing bytes, so this check
-/// is performed at the policy boundary before any protection pointer is
-/// treated as absent.
+/// `cbRgFcLcb` bounds the pointer array that locates the DOP and the
+/// range-protection tables, and a pair past it is not a pointer for Word
+/// either, so the generation is the one whose `FibRgFcLcb` (MS-DOC 2.5.1) the
+/// count covers: 0x5D Word 97, 0x6C Word 2000, 0x88 Word 2002, 0xA4 Word
+/// 2003, 0xB7 Word 2007, and the newest of them a count reaches. Real
+/// producers pair those counts with `cswNew`/`nFibNew` values 2.5.1 does not
+/// list (a `cswNew` of 4 with `nFibNew` 0x00C3 or 0x0101, or of 7 with
+/// 0x010C, in thousands of files that Word opens), and `FibRgCswNew` carries
+/// no protection data, so `nFib`, `cswNew` and `nFibNew` do not decide the
+/// generation. The editor never rewrites the FIB layout, so it preserves
+/// every such shape byte for byte.
 ///
-/// A nonzero `cswNew` must be the count 2.5.1 assigns to its `nFibNew`, which
-/// must be present. A zero `cswNew` is accepted for every
-/// generation although 2.5.1 asks for 2 or 5 from Word 2000 on: LibreOffice
-/// writes `nFib` 0x0101 with a zero `cswNew`, `FibRgCswNew` carries no
-/// protection data, and `cbRgFcLcb` must still match the generation that
-/// 2.5.14 selects.
+/// The fixed `csw` and `cslw` counts, a pointer array that reaches at least
+/// the Word 97 count, and a complete `FibRgCswNew` remain required: without
+/// them the DOP and range-protection pointers cannot be located.
 fn validate_fib_shape(fib: &FileInformationBlock) -> Result<u16> {
     let count = fib
         .table_pointer_count()
@@ -486,40 +481,6 @@ fn validate_fib_shape(fib: &FileInformationBlock) -> Result<u16> {
         return Err(PackageError::Corrupted("FIB cslw is not 0x0016".into()));
     }
     let csw_new = read_u16(raw, pointer_end, "FIB cswNew")?;
-    let effective_nfib = if csw_new == 0 {
-        match fib.version() {
-            WORD97_SHELL_TEMPLATE_NFIB | WORD97_BIDI_NFIB => WORD97_NFIB,
-            nfib => nfib,
-        }
-    } else {
-        // nFibNew is the first short in FibRgCswNew.  A nonzero cswNew with no
-        // complete nFibNew is malformed even if the counted pointer array is
-        // otherwise present.
-        read_u16(
-            raw,
-            pointer_end
-                .checked_add(2)
-                .ok_or_else(|| PackageError::Corrupted("FIB nFibNew offset overflows".into()))?,
-            "FIB nFibNew",
-        )?
-    };
-    let (expected, expected_csw_new) = match effective_nfib {
-        WORD97_NFIB => (0x005D, 0),
-        WORD2000_NFIB => (0x006C, 2),
-        WORD2002_NFIB => (0x0088, 2),
-        WORD2003_NFIB => (0x00A4, 2),
-        WORD2007_NFIB => (0x00B7, 5),
-        _ => {
-            return Err(PackageError::Corrupted(format!(
-                "unsupported effective FIB version 0x{effective_nfib:04X}"
-            )));
-        },
-    };
-    if csw_new != 0 && csw_new != expected_csw_new {
-        return Err(PackageError::Corrupted(format!(
-            "FIB cswNew {csw_new} does not match effective nFib 0x{effective_nfib:04X} ({expected_csw_new})"
-        )));
-    }
     let csw_bytes = usize::from(csw_new)
         .checked_mul(2)
         .ok_or_else(|| PackageError::Corrupted("FIB cswNew byte count overflows".into()))?;
@@ -530,12 +491,18 @@ fn validate_fib_shape(fib: &FileInformationBlock) -> Result<u16> {
                 .ok_or_else(|| PackageError::Corrupted("FIB FibRgCswNew range overflows".into()))?,
     )
     .ok_or_else(|| PackageError::Corrupted("FIB FibRgCswNew is truncated".into()))?;
-    if count != expected {
-        return Err(PackageError::Corrupted(format!(
-            "FIB cbRgFcLcb {count} does not match effective nFib 0x{effective_nfib:04X} ({expected})"
-        )));
-    }
-    Ok(effective_nfib)
+    Ok(match count {
+        0x00B7.. => WORD2007_NFIB,
+        0x00A4.. => WORD2003_NFIB,
+        0x0088.. => WORD2002_NFIB,
+        0x006C.. => WORD2000_NFIB,
+        0x005D.. => WORD97_NFIB,
+        _ => {
+            return Err(PackageError::Corrupted(format!(
+                "FIB cbRgFcLcb {count} is shorter than the Word 97 pointer array"
+            )));
+        },
+    })
 }
 
 /// Returns whether a DOP of `length` bytes holds every protection field the

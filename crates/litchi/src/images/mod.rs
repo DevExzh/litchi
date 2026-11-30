@@ -78,7 +78,8 @@ pub const MAX_DOC_IMAGE_BYTES: u64 = 1 << 30;
 /// OfficeArt shape, including each picture inside an anchored group), however
 /// many shapes show it. Picture frames that store no picture, such as linked
 /// pictures saved without their data, are skipped. The document is read with
-/// [`litchi_doc::Leniency::TolerateStylesheetDefects`].
+/// the default options, whose recorded repairs include duplicated and empty
+/// style names.
 ///
 /// # Errors
 ///
@@ -87,11 +88,7 @@ pub const MAX_DOC_IMAGE_BYTES: u64 = 1 << 30;
 /// data exceeds [`MAX_DOC_IMAGE_BYTES`] in total.
 #[cfg(feature = "doc")]
 pub fn doc(path: impl AsRef<std::path::Path>) -> Result<Vec<File<'static>>> {
-    // Style names only label styles; a duplicated one, which Word opens
-    // without complaint, cannot change where a picture is stored.
-    let options = litchi_doc::OpenOptions::default()
-        .leniency(litchi_doc::Leniency::TolerateStylesheetDefects);
-    let package = litchi_doc::Package::open_with_options(path, options).map_err(Error::from)?;
+    let package = litchi_doc::Package::open(path).map_err(Error::from)?;
     let max_files = usize::try_from(art::Limits::default().max_files).unwrap_or(usize::MAX);
     doc_images(&package.document(), max_files, MAX_DOC_IMAGE_BYTES)
 }
@@ -202,9 +199,7 @@ mod tests {
     fn floating_pictures(max_files: usize, max_bytes: u64) -> Result<Vec<File<'static>>> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/ole/doc/FloatingPictures.doc");
-        let options = litchi_doc::OpenOptions::default()
-            .leniency(litchi_doc::Leniency::TolerateStylesheetDefects);
-        let package = litchi_doc::Package::open_with_options(path, options).map_err(Error::from)?;
+        let package = litchi_doc::Package::open(path).map_err(Error::from)?;
         doc_images(&package.document(), max_files, max_bytes)
     }
 

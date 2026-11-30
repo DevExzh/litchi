@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Error::UnsupportedStructure` with `litchi_doc::UnsupportedStructure`
+  reports a well-formed DOC structure the source-backed editor does not carry
+  through an edit.
 - `litchi_doc` reports the new repairs as `StyleDefect` variants
   (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
   `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
@@ -215,6 +218,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   recorded as `WorkbookDefect::WebPubStringPadding`.
 - An `.xls` HeaderFooter record keyed to a custom view (a nonzero
   `guidSView`) is no longer read as the sheet's own header and footer.
+- DOC text edits give the text they write the paragraph properties of the
+  paragraph it joins, so LibreOffice keeps the paragraph, list and table
+  structure of an edited file.
+- DOC files whose FIB pairs a Word pointer count with a `cswNew` or `nFibNew`
+  value MS-DOC does not list are no longer reported as protected: protection
+  is read from the DOP and the range-protection tables.
 - RTF: an `\info` group created by `File::set("/metadata", ..)` goes after
   every header table, a paragraph text set never writes into a run that a
   hidden character or paragraph style hides, and `\hsv` whitespace over its

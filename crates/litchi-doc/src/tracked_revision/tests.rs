@@ -807,3 +807,195 @@ fn piece_property_modifiers_are_refused_as_unsupported_content() {
         );
     }
 }
+
+/// Text the editor appends to `WordDocument` gets PAPX FKP entries with the
+/// properties of the paragraph it was written into, as Word writes them;
+/// LibreOffice otherwise drops paragraph and list properties on import.
+#[test]
+fn appended_text_is_covered_by_its_paragraphs_papx() {
+    use crate::body_text::Snapshot;
+    use litchi_core::Position;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/govdocs1/doc/161786.doc");
+    let real = std::fs::read(path).unwrap();
+    let mut writer = Builder::new();
+    for text in ["First paragraph", "Second paragraph", "Third paragraph"] {
+        writer.add_paragraph(text).unwrap();
+    }
+    let mut synthetic = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut synthetic).unwrap();
+    // An empty paragraph before a table: text written into it takes the
+    // paragraph's properties, not those of the table cell that follows.
+    let mut writer = Builder::new();
+    writer.add_paragraph("").unwrap();
+    let table = writer.add_table(1, 1).unwrap();
+    writer.set_table_cell_text(table, 0, 0, "cell").unwrap();
+    let mut before_table = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut before_table).unwrap();
+    for source in [synthetic.into_inner(), before_table.into_inner(), real] {
+        let before = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
+        assert_eq!(before.papx_coverage_gaps().unwrap(), (0, 0));
+
+        // A length-changing and a same-length replacement of the first
+        // paragraph.
+        let first = Snapshot::open(source.clone(), Limits::default())
+            .unwrap()
+            .paragraphs(crate::body_text::Projection::All)
+            .unwrap()[0]
+            .text()
+            .encode_utf16()
+            .count();
+        let same_length = (first > 0).then(|| "x".repeat(first));
+        for text in std::iter::once("Replaced first paragraph".to_string()).chain(same_length) {
+            let snapshot = Snapshot::open(source.clone(), Limits::default()).unwrap();
+            let mut edit = snapshot.edit().unwrap();
+            edit.replace_paragraph(Position::new(0), &text).unwrap();
+            let output = edit.commit().unwrap().package().bytes().to_vec();
+            let after = RevisionEditor::open(output, Limits::default()).unwrap();
+            assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0), "{text}");
+        }
+
+        // A tracked insertion is covered the same way.
+        let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+        editor
+            .add_text(
+                1,
+                "new",
+                RevisionKind::Insertion,
+                RevisionMetadata::new("Rev1"),
+            )
+            .unwrap();
+        let after = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
+        assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+    }
+}
+
+/// A paragraph ends at a section mark (0x000C that closes a `PlcfSed`
+/// section, MS-DOC 2.4.2): text inserted into it takes its own PAPX, not the
+/// next paragraph's. A page break (0x000C inside a section) ends nothing.
+#[test]
+fn text_inserted_before_a_section_mark_takes_its_own_paragraphs_papx() {
+    let centered = ParagraphFormatting {
+        alignment: Some(1),
+        ..Default::default()
+    };
+    let mut writer = Builder::new();
+    writer.add_paragraph("one").unwrap();
+    writer.add_section_break_at_cp(4).unwrap();
+    writer
+        .add_paragraph_with_format("two", CharacterFormatting::default(), centered.clone())
+        .unwrap();
+    writer.add_paragraph("pa\u{c}ge").unwrap();
+    writer
+        .add_paragraph_with_format("tail", CharacterFormatting::default(), centered)
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    // The writer ends a section with a paragraph mark; Word writes a section
+    // mark there, so turn the mark that closes the first section into one.
+    let mut package = open_object(output.into_inner(), Targets::default(), Limits::default());
+    let word_path = ["WordDocument".to_string()];
+    let mut word = package.stream(&word_path).unwrap().to_vec();
+    let needle = "one\r"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let at = word
+        .windows(needle.len())
+        .position(|window| window == needle.as_slice())
+        .unwrap();
+    word[at + 6] = 0x0C;
+    package.put_stream(&word_path, word).unwrap();
+    let source = crate::package::object_edit_bytes(&package).unwrap();
+
+    let editor = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
+    let text = editor.main_story_text().unwrap();
+    let units = text.encode_utf16().collect::<Vec<_>>();
+    assert_eq!(
+        units[3], 0x000C,
+        "the builder writes a section mark: {text:?}"
+    );
+    let (one, section_mark) = editor.papx_and_end_at(3).unwrap();
+    assert!(section_mark);
+    let (two, _) = editor.papx_and_end_at(7).unwrap();
+    assert_ne!(one, two);
+    let page_break = units
+        .iter()
+        .enumerate()
+        .skip(4)
+        .find(|(_, unit)| **unit == 0x000C)
+        .map(|(cp, _)| u32::try_from(cp).unwrap())
+        .expect("page break");
+    let (page, ends) = editor.papx_and_end_at(page_break).unwrap();
+    assert!(!ends, "a page break inside a section ends no paragraph");
+
+    // A tracked insertion into the first paragraph, and one before the page
+    // break, keep the properties of the paragraph they join.
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add_text(
+            1,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    editor
+        .add_text(
+            page_break + 3,
+            "more",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    let after = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
+    assert_eq!(after.papx_and_end_at(1).unwrap().0, one);
+    assert_eq!(after.papx_and_end_at(page_break + 3).unwrap().0, page);
+    assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+}
+
+/// Run insertions (a hyperlink field and an equation object) give the text
+/// they write the PAPX of the paragraph they join.
+#[test]
+fn inserted_runs_are_covered_by_their_paragraphs_papx() {
+    use litchi_core::Position;
+
+    let mut writer = Builder::new();
+    writer.add_paragraph("First paragraph").unwrap();
+    writer.add_paragraph("Second paragraph").unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    let source = crate::Package::from_bytes(&output.into_inner()).unwrap();
+
+    let mut edit = source.edit().unwrap();
+    edit.insert_hyperlink(
+        Position::new(1),
+        3,
+        &crate::body_text::HyperlinkInsert {
+            instruction: r#"HYPERLINK "http://example.com/""#.to_string(),
+            text: "link".to_string(),
+        },
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let after = RevisionEditor::open(bytes, Limits::default()).unwrap();
+    assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+
+    #[cfg(feature = "equation")]
+    {
+        let (content, _) = crate::EquationContent::from_latex(
+            "x^2",
+            &litchi_equation::MtefTarget::MathType,
+            12.0,
+            &litchi_equation::Limits::DEFAULT,
+        )
+        .unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.insert_equation(Position::new(0), 5, crate::EquationKind::MathType, &content)
+            .unwrap();
+        let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+        let after = RevisionEditor::open(bytes, Limits::default()).unwrap();
+        assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+    }
+}
