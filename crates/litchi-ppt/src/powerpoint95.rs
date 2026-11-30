@@ -3,7 +3,7 @@
 //! `PowerPoint` 95 (`PowerPoint` for Windows 7.0) saved presentations in a
 //! binary format that predates the one [MS-PPT] describes, and
 //! [`crate::Package`] refuses them with
-//! [`Error::UnsupportedVersion`](crate::Error::UnsupportedVersion). This
+//! [`Error::UnsupportedVersion`]. This
 //! module reads their text: [`Presentation`] opens one and lists its slides
 //! in presentation order, each with the text of its placeholders and text
 //! boxes and of its notes page, and projects the OLE document properties.
@@ -33,7 +33,7 @@
 //!
 //! Any record that does not frame inside its container, a missing slide
 //! list or a slide count that disagrees with its list is
-//! [`Error::Corrupted`](crate::Error::Corrupted).
+//! [`Error::Corrupted`].
 //!
 //! ```rust,no_run
 //! let presentation = litchi_ppt::powerpoint95::Presentation::open("deck.ppt")?;
