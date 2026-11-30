@@ -5160,9 +5160,9 @@ impl Edit {
         if !self.marks.is_empty() {
             return self.commit_marks();
         }
-        // A batch of paragraph texts, with or without alignments, splices
-        // each paragraph's own segment so untouched paragraphs keep their
-        // bytes; the whole-body rewrite runs only when a splice refuses.
+        // A batch of paragraph texts and alignments splices each paragraph's
+        // own segment so untouched paragraphs keep their bytes; the
+        // whole-body rewrite runs only when a splice refuses.
         if let Some(texts) = self.paragraph_splice_batch() {
             return match self.commit_paragraph_splices(&texts) {
                 Err(Error::Refused(splice))
@@ -5245,37 +5245,38 @@ impl Edit {
     }
 
     /// The indices of the text operations of a staged batch that per-
-    /// paragraph splices can publish: two or more single-line paragraph
-    /// texts, or paragraph texts with alignments, and nothing else.
+    /// paragraph splices can publish: paragraph alignments, single-line
+    /// paragraph texts from one batch, or both, and nothing else. A lone
+    /// text keeps its own splice-first path.
     fn paragraph_splice_batch(&self) -> Option<Vec<usize>> {
         let mut texts = Vec::new();
         let mut alignments = 0usize;
+        let mut changes = false;
         for (index, operation) in self.operations.iter().enumerate() {
             match operation {
                 Operation::Text {
+                    before,
                     after,
                     raw_structure: None,
                     ..
-                } if !after.contains('\n') => texts.push(index),
-                Operation::Alignment { .. } => alignments += 1,
+                } if !after.contains('\n') => {
+                    changes |= before != after;
+                    texts.push(index);
+                },
+                Operation::Alignment { before, after, .. } => {
+                    changes |= before != after;
+                    alignments += 1;
+                },
                 _ => return None,
             }
         }
-        let changes_text = texts.iter().any(|&index| {
-            matches!(
-                self.operations.get(index),
-                Some(Operation::Text { before, after, .. }) if before != after
-            )
-        });
-        (changes_text
-            && self.paragraph_batch_len == Some(texts.len())
-            && (texts.len() > 1 || alignments > 0))
-            .then_some(texts)
+        let one_text_batch = texts.is_empty() || self.paragraph_batch_len == Some(texts.len());
+        (changes && one_text_batch && (texts.len() > 1 || alignments > 0)).then_some(texts)
     }
 
-    /// Publish a paragraph text batch, then its alignments, as one commit:
-    /// each text is spliced into its own paragraph segment of the snapshot
-    /// before it, and the alignments are applied to the result.
+    /// Publish a paragraph text and alignment batch as one commit: each text
+    /// is spliced into its own paragraph segment of the snapshot before it,
+    /// then each alignment control is set in its own paragraph segment.
     fn commit_paragraph_splices(&self, texts: &[usize]) -> Result<Commit, Error> {
         let mut current = self.source.clone();
         let mut projected = Vec::with_capacity(texts.len());

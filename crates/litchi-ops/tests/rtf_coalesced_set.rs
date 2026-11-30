@@ -291,6 +291,41 @@ fn paragraph_format_then_text_compose_in_one_edit() {
 }
 
 #[test]
+fn text_and_alignment_on_different_paragraphs_keep_untouched_paragraph_bytes() {
+    // Each set splices its own paragraph's segment, so the untouched third
+    // paragraph keeps `\nowidctlpar\hyphpar0`.
+    const PRODUCER: &[u8] = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}";
+    each_owner(PRODUCER, |source| {
+        let commit = source
+            .edit(|edit| {
+                edit.set(
+                    "/body/p[1]",
+                    props! {litchi_ops::Key::wire("text") => "One"},
+                )?;
+                edit.set(
+                    "/body/p[2]",
+                    props! {litchi_ops::Key::wire("align") => "center"},
+                )
+            })
+            .expect("text and alignment on different paragraphs");
+        assert_eq!(
+            commit.file().to_bytes().unwrap(),
+            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+        );
+        let aligned = source
+            .set(
+                "/body/p[2]",
+                props! {litchi_ops::Key::wire("align") => "center"},
+            )
+            .expect("alignment only");
+        assert_eq!(
+            aligned.to_bytes().unwrap(),
+            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+        );
+    });
+}
+
+#[test]
 fn ordered_direct_run_text_and_format_sets_share_one_publication() {
     each_owner(RICH_INPUT, |source| {
         let before = source.to_bytes().expect("source bytes");
