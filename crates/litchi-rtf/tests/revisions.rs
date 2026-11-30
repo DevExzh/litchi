@@ -128,7 +128,6 @@ fn malformed_revision_grammar_is_rejected() {
         r"{\rtf1{\*\revtbl{A;}}{\revised\deleted\revauth0\revdttm1 x}}",
         r"{\rtf1{\*\revtbl{A;}}\revauth0 x}",
         r"{\rtf1{\*\revtbl{A;}}{\revised\revauthdel0\revdttm1 x}}",
-        r"{\rtf1{\*\revtbl{A;}}{\revised\revauth0\revdttm1}}",
         r"{\rtf1{\*\revtbl{A;}}{\revised\revauth0\revdttm1{\field x}}}",
         r"{\rtf1{\*\revtbl{A;}}{\deleted\revauthdel0\revdttmdel1\bin3 abc}}",
     ];
@@ -199,13 +198,19 @@ fn handles_bundled_libreoffice_revision_fixtures() {
 }
 
 #[test]
-fn revisions_without_a_listed_author_are_kept() {
+fn revisions_without_a_listed_author_or_text_are_kept() {
     use litchi_rtf::leniency::ReviewDefect;
 
-    for (source, defect) in [(
-        r"{\rtf1{\revised\revauth0\revdttm1 x}}",
-        litchi_rtf::leniency::Defect::from(ReviewDefect::UnattributedRevision),
-    )] {
+    for (source, defect) in [
+        (
+            r"{\rtf1{\revised\revauth0\revdttm1 x}}",
+            litchi_rtf::leniency::Defect::from(ReviewDefect::UnattributedRevision),
+        ),
+        (
+            r"{\rtf1{\*\revtbl{A;}}{\revised\revauth0\revdttm1}}",
+            litchi_rtf::leniency::Defect::from(ReviewDefect::RevisionWithoutText),
+        ),
+    ] {
         repair_support::assert_repaired(source, defect);
     }
 }
