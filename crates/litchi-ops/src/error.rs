@@ -1020,6 +1020,13 @@ const LOCKED_SUGGESTION: &str =
     feature = "encryption"
 ))]
 const WRONG_PASSWORD_SUGGESTION: &str = "check the password and try again";
+#[cfg(feature = "rtf")]
+const RTF_HSV_LIMIT_SUGGESTION: &str = "the `\\hsv` theme colour holds more whitespace than the fixed RTF reader bound, which no open option raises";
+#[cfg(feature = "rtf")]
+const RTF_FIXED_LIMIT_SUGGESTION: &str = "the document exceeds a fixed bound of the RTF reader, named in the error, which no open option raises";
+#[cfg(feature = "rtf")]
+const RTF_INFO_TEXT_SUGGESTION: &str =
+    "shorten the value to at most 64 KiB, the most an RTF reader decodes as one text run";
 const SIGNED_SUGGESTION: &str = "remove the signature explicitly with `Signed::unsign()` before editing; the first write then publishes the document without it";
 const IWORK_SUGGESTION: &str =
     "open Apple iWork packages in a build with the `pages`, `keynote` and `numbers` cargo features";
@@ -2562,6 +2569,18 @@ impl Classify for litchi_rtf::Error {
         match self {
             Self::Io(_) => Class::of(Code::IoError),
             Self::Source(error) => error.classify(),
+            // A fixed reader bound: no open option raises it.
+            Self::LimitExceeded { resource, .. }
+                if *resource == litchi_rtf::shape::HSV_WHITESPACE_RESOURCE =>
+            {
+                Class::suggest(Code::LimitExceeded, RTF_HSV_LIMIT_SUGGESTION)
+            },
+            // Every other resource-named bound is fixed in the reader.
+            Self::LimitExceeded { resource, .. }
+                if *resource != litchi_rtf::transport::COMPRESSED_OUTPUT_RESOURCE =>
+            {
+                Class::suggest(Code::LimitExceeded, RTF_FIXED_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } | Self::LimitExceeded { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::AllocationFailed { .. } => Class::of(Code::InternalError),
@@ -2579,6 +2598,10 @@ impl Classify for litchi_rtf::edit::Error {
         match self {
             Self::Refused(refusal) => refusal.kind().classify(),
             Self::Limit { .. } | Self::InputTooLarge { .. } => Class::of(Code::LimitExceeded),
+            // A fixed reader bound: the text must be shorter.
+            Self::InfoTextTooLarge { .. } => {
+                Class::suggest(Code::LimitExceeded, RTF_INFO_TEXT_SUGGESTION)
+            },
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::EmptyParagraphBatch
             | Self::ParagraphBatchOutOfOrder { .. }

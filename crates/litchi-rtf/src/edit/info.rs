@@ -240,7 +240,7 @@ impl InfoEdit {
     /// Stage a text member; `None` removes it.
     ///
     /// # Errors
-    /// Returns [`Error::InputTooLarge`] for text longer than the 64 KiB a
+    /// Returns [`Error::InfoTextTooLarge`] for text longer than the 64 KiB a
     /// reader decodes as one text run, and an invalid-value refusal for text
     /// holding control characters (line breaks, tabs), which the information
     /// group's `#PCDATA` does not keep.
@@ -248,7 +248,7 @@ impl InfoEdit {
         if let Some(text) = value {
             // The reader decodes one text token of at most this many bytes.
             if text.len() > crate::parser::MAX_TEXT_INTERMEDIATE_BYTES {
-                return Err(Error::InputTooLarge {
+                return Err(Error::InfoTextTooLarge {
                     observed: text.len(),
                     limit: crate::parser::MAX_TEXT_INTERMEDIATE_BYTES,
                 });
@@ -555,14 +555,15 @@ struct InfoLayout {
     /// The members: their control word and full byte range (a group, or a
     /// bare numeric control word).
     members: Vec<(Range<usize>, Range<usize>)>,
-    /// Where a new information group goes: after the last header table.
+    /// Where a new information group goes: after the last header table, or
+    /// after the header's root controls when it has no table.
     insertion: usize,
 }
 
 /// Header destinations RTF 1.9.1 (`<File>`, `<header>`) places before the
 /// information group, and the default-formatting destinations Word writes
 /// among them.
-const HEADER_TABLES: [&[u8]; 15] = [
+const HEADER_TABLES: [&[u8]; 18] = [
     b"fonttbl",
     b"filetbl",
     b"colortbl",
@@ -578,6 +579,9 @@ const HEADER_TABLES: [&[u8]; 15] = [
     b"pgptbl",
     b"defchp",
     b"defpap",
+    b"expandedcolortbl",
+    b"pgdsctbl",
+    b"protusertbl",
 ];
 
 /// Root control words of the RTF 1.9.1 `<header>`: the character set, the
@@ -612,14 +616,28 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
             _ => return Err(malformed()),
         }
     }
+    // RTF 1.9.1 `<File>` is `<header> <document>`, and `<document>` opens
+    // with `<info>`: a new group goes after the last header table and the
+    // header controls (`\deflang1033`) directly after it, before the first
+    // document-formatting control; without header tables, after the last of
+    // the header's own root controls, which may follow document properties. Root control words never end the header
+    // (producers interleave `\paperw` or `\cocoartf` with the tables); body
+    // text or a destination that is not a header table does.
     let mut insertion = match scanner.next() {
         Some((Item::Word { .. }, range)) => range.end,
         _ => return Err(malformed()),
     };
+    // Whether the header controls read since the last header table still
+    // directly follow it. Before the first table, RTF 1.9.1 lets document
+    // properties occur among the header's own controls, so every header
+    // control there extends the header.
+    let mut extending = true;
+    let mut seen_table = false;
     let mut depth = 1usize;
     let mut header_open = true;
     let mut group_start = None;
     let mut keyword = None;
+    let mut starred = false;
     let mut info: Option<(usize, Option<usize>)> = None;
     let mut members = Vec::new();
     let mut member_start = None;
@@ -631,6 +649,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     group_start = Some(range.start);
                     keyword = None;
+                    starred = false;
                 } else if depth == 3 && info.is_some_and(|(_, end)| end.is_none()) {
                     member_start = Some(range.start);
                     member_keyword = None;
@@ -647,10 +666,16 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
                     if info == Some((start, None)) {
                         info = Some((start, Some(range.end)));
+                        header_open = false;
                     } else if header_open && name.is_some_and(|name| HEADER_TABLES.contains(&name))
                     {
                         insertion = range.end;
-                    } else {
+                        extending = true;
+                        seen_table = true;
+                    } else if !starred {
+                        // A starred destination the header does not list
+                        // is skipped by readers that do not know it; any
+                        // other group is document content.
                         header_open = false;
                     }
                 }
@@ -672,20 +697,22 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     // A bare numeric member (`\version2`).
                     members.push((word.0..word.1, range));
                 }
-                // The header's root controls (`\ansi\ansicpg1252\deff0`)
-                // extend it; any other root control (`\paperw`, `\pard`)
-                // belongs to the document and ends it.
-                else if depth == 1 && header_open {
+                // Header controls (`\ansi\ansicpg1252\deff0`, `\deflang1033`)
+                // that directly follow `\rtfN` or a header table precede the
+                // new group; any other root control ends that run.
+                else if depth == 1 && header_open && extending {
                     if HEADER_CONTROLS.contains(&name) {
                         insertion = range.end;
-                    } else {
-                        header_open = false;
+                    } else if seen_table {
+                        extending = false;
                     }
                 }
             },
             Item::Other => {
                 let text = bytes.get(range.clone()).unwrap_or_default();
-                if depth == 1 && !text.iter().all(u8::is_ascii_whitespace) {
+                if depth == 2 && group_start.is_some() && keyword.is_none() && text == b"\\*" {
+                    starred = true;
+                } else if depth == 1 && !text.iter().all(u8::is_ascii_whitespace) {
                     header_open = false;
                 }
             },
@@ -847,13 +874,66 @@ mod tests {
         }
     }
 
+    /// The source with a title group spliced in at `marker`.
+    fn with_title_at(source: &str, marker: &str) -> String {
+        let at = source.find(marker).unwrap();
+        format!("{}{{\\info{{\\title T}}}}{}", &source[..at], &source[at..])
+    }
+
+    #[test]
+    fn places_a_new_group_after_every_producer_header_table() {
+        let wordpad = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\\deflang1033{\\fonttbl{\\f0\\fnil\\fcharset0 Calibri;}}\r\n{\\*\\generator Riched20 10.0.19041}\\viewkind4\\uc1 \r\n\\pard\\sa200\\sl276\\slmult1\\f0\\fs22\\lang9 Body\\par\r\n}";
+        let word = "{\\rtf1\\adeflang1025\\ansi\\ansicpg1252\\uc1\\adeff0\\deff0\\stshfdbch0\\stshfloch31506\\stshfhich31506\\stshfbi0\\deflang1033\\deflangfe1033\\themelang1033\\themelangfe0\\themelangcs0{\\fonttbl{\\f0\\froman\\fcharset0\\fprq2 Times New Roman;}}{\\colortbl;\\red0\\green0\\blue0;}{\\*\\defchp \\fs22 }{\\*\\defpap \\ql }\\noqfpromote {\\stylesheet{\\ql Normal;}}{\\*\\rsidtbl \\rsid1}\\paperw12240\\paperh15840\\margl1800 \\pard Body\\par}";
+        let cocoa = "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2580\\cocoatextscaling0\\cocoaplatform0{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n{\\colortbl;\\red255\\green255\\blue255;}\n{\\*\\expandedcolortbl;;}\n\\paperw11900\\paperh16840\\margl1440\\margr1440\\vieww11520\\viewh8400\\viewkind0\n\\pard\\tx566\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf0 Body}";
+        for (source, marker) in [
+            (wordpad, "\\viewkind4"),
+            (word, "\\paperw12240"),
+            (cocoa, "\n\\paperw11900"),
+        ] {
+            let mut staged = edit(source);
+            staged.set_text(InfoText::Title, Some("T")).unwrap();
+            assert_eq!(published(staged), with_title_at(source, marker), "{source}");
+        }
+    }
+
+    #[test]
+    fn places_a_new_group_after_header_controls_that_follow_the_last_table() {
+        let source = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}\deflang1033\pard\plain Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}\deflang1033{\info{\title T}}\pard\plain Body\par}"
+        );
+        // A header control after a document-formatting control stays with
+        // the document.
+        let source = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\paperw12240\deflang1033\pard Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\info{\title T}}\paperw12240\deflang1033\pard Body\par}"
+        );
+    }
+
+    #[test]
+    fn places_a_new_group_after_header_controls_among_document_properties_without_tables() {
+        let source = r"{\rtf1\ansi\paperw12240\deff0\deflang1033 \pard Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi\paperw12240\deff0\deflang1033 {\info{\title T}}\pard Body\par}"
+        );
+    }
+
     #[test]
     fn refuses_text_longer_than_one_reader_text_run() {
         let mut staged = edit(r"{\rtf1 Body}");
         let long = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES + 1);
         assert!(matches!(
             staged.set_text(InfoText::Title, Some(&long)),
-            Err(Error::InputTooLarge { .. })
+            Err(Error::InfoTextTooLarge { .. })
         ));
         let longest = "x".repeat(crate::parser::MAX_TEXT_INTERMEDIATE_BYTES);
         staged.set_text(InfoText::Title, Some(&longest)).unwrap();

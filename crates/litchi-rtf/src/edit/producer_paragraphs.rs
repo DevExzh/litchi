@@ -399,7 +399,14 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
             });
         match attempt {
             Ok(snapshot) => {
-                let delta = semantic_changes(std::slice::from_ref(operation), &[]);
+                // The replaced text keeps its start; the change records it
+                // for durable patches as the whole-body rewrite does.
+                let after_span = super::TextSpan::new(span.start, span.start + after.len())?;
+                let delta = super::semantic_changes_with_replacement(
+                    std::slice::from_ref(operation),
+                    &[(0, after_span)],
+                    snapshot.text(),
+                );
                 return Ok(Commit::new(source, snapshot, 1, delta));
             },
             Err(error) => {
@@ -411,6 +418,52 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
         "the paragraph has no visible text or paragraph mark to replace",
     )))
 }
+
+/// Whether any text run of `paragraph`, read from `candidate`, is hidden.
+///
+/// A run is hidden by its own `\v`, or by the `\v` of its character style
+/// (`\csN`) or of its paragraph's style (`\sN`, style 0 when none is named,
+/// the default paragraph style `\pard` resets to; RTF 1.9.1, "Style
+/// Sheet"), inherited through `\sbasedonN`. A paragraph style that hides is
+/// taken to hide every run, even one with `\v0`, which the read model does
+/// not tell apart from no control.
+pub(super) fn paragraph_hides_text(
+    candidate: &Package,
+    paragraph: crate::api::story::Paragraph<'_>,
+) -> bool {
+    let stylesheet = candidate.model().stylesheet();
+    let style_hides = |style_type: crate::StyleType, id: Option<u16>| {
+        let mut next = id.and_then(|id| stylesheet.get_typed(style_type, id));
+        for _ in 0..MAX_STYLE_INHERITANCE {
+            let Some(style) = next else {
+                return false;
+            };
+            if style.formatting.hidden {
+                return true;
+            }
+            next = style
+                .based_on
+                .and_then(|id| stylesheet.get_typed(style_type, id));
+        }
+        // A chain this long is refused rather than followed further.
+        true
+    };
+    let paragraph_hidden = style_hides(
+        crate::StyleType::Paragraph,
+        paragraph.format().raw().paragraph_style.or(Some(0)),
+    );
+    paragraph.runs().any(|run| {
+        let format = run.format().raw();
+        !run.text().is_empty()
+            && (format.hidden
+                || paragraph_hidden
+                || style_hides(crate::StyleType::Character, format.character_style))
+    })
+}
+
+/// Most `\sbasedonN` links followed when resolving whether a style hides
+/// text.
+const MAX_STYLE_INHERITANCE: usize = 32;
 
 /// Most text-run placements one paragraph text replacement tries; each costs
 /// one reparse of the candidate.
@@ -436,10 +489,7 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
             "the paragraph's text is held by a field, note or other destination the replacement cannot change",
         ));
     }
-    if paragraph
-        .runs()
-        .any(|run| run.format().raw().hidden && !run.text().is_empty())
-    {
+    if paragraph_hides_text(candidate, paragraph) {
         return Err(Error::unsupported_source(
             "the paragraph has no visible text run to take the replacement",
         ));

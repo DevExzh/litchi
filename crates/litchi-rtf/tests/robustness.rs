@@ -264,8 +264,10 @@ fn deep_nesting_beyond_limits_fails_typed() {
     assert!(Tree::parse(&xml, litchi_rtf::read::OpenOptions::default()).is_err());
 }
 
+/// Parameters beyond 32 bits are recorded repairs: zero for value controls,
+/// U+FFFD for `\uN`, and the same 32 bits for unsigned identifiers.
 #[test]
-fn parameters_beyond_32_bits_become_zero() {
+fn parameters_beyond_32_bits_are_repaired() {
     use litchi_rtf::leniency::ParameterDefect;
 
     for (source, defect) in [
@@ -284,4 +286,11 @@ fn parameters_beyond_32_bits_become_zero() {
     ] {
         repair_support::assert_repaired(source, defect);
     }
+    let text = Tree::parse(
+        r"{\rtf1\uc0\u999999999999 x}",
+        litchi_rtf::read::OpenOptions::default(),
+    )
+    .unwrap()
+    .text();
+    assert_eq!(text, "\u{fffd}x");
 }

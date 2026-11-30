@@ -141,8 +141,9 @@ pub mod write {
 /// Bounded Outlook/MAPI compressed-RTF transport codec.
 pub mod transport {
     pub use crate::codec::compressed::{
-        CompressionLimits, DEFAULT_MAX_COMPRESSED_RTF_BYTES, DEFAULT_MAX_DECOMPRESSED_RTF_BYTES,
-        DecompressionLimits, compress, decompress, is_compressed_rtf,
+        COMPRESSED_OUTPUT_RESOURCE, CompressionLimits, DEFAULT_MAX_COMPRESSED_RTF_BYTES,
+        DEFAULT_MAX_DECOMPRESSED_RTF_BYTES, DecompressionLimits, compress, decompress,
+        is_compressed_rtf,
     };
 }
 
