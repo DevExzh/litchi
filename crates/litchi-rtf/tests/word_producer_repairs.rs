@@ -194,3 +194,43 @@ fn soft_breaks_outside_the_body_are_ignored() {
     assert_eq!(document.text(), "Body");
     assert!(records(&document, DestinationDefect::UnplacedMarkup));
 }
+
+#[test]
+fn an_overflowing_binary_length_is_a_typed_limit() {
+    // The payload must never be read as RTF syntax.
+    for source in [
+        r"{\rtf1 A\bin99999999999 {}}}B\par}",
+        r"{\rtf1 A\bin4294967295 x}",
+    ] {
+        assert!(
+            matches!(
+                Tree::parse(source, litchi_rtf::read::OpenOptions::default()),
+                Err(litchi_rtf::Error::Limit {
+                    kind: litchi_rtf::SourceLimitKind::BinaryBytes,
+                    ..
+                })
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_overflowing_unicode_escape_reads_as_the_replacement_character() {
+    let document = parse(r"{\rtf1\uc0\u999999999999 x}");
+    assert_eq!(document.text(), "\u{fffd}x");
+    assert!(records(&document, ParameterDefect::OverflowingParameter));
+}
+
+#[test]
+fn numbering_holding_protection_syntax_is_never_retained() {
+    for source in [
+        r"{\rtf1{\*\pn\pnlvlbody\pndec\pnucrm{\*\password 1234}}X}",
+        r"{\rtf1{\*\pn\pnlvlbody\pndec\pnucrm{\*\protusertbl {A;}}}X}",
+    ] {
+        assert!(
+            Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
+            "{source}"
+        );
+    }
+}

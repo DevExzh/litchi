@@ -189,7 +189,10 @@ pub enum ParameterDefect {
     ///
     /// LibreOffice's tokenizer converts the digits with `o3tl::toInt32`,
     /// which yields zero on overflow, and keeps reading. Zero is
-    /// substituted.
+    /// substituted; an overflowing `\uN` (any value beyond the signed
+    /// 32-bit range) names no character and reads as U+FFFD. An overflowing
+    /// `\binN` length is not repaired: it exceeds the binary payload limit
+    /// and is a [`crate::SourceLimitKind::BinaryBytes`] limit error.
     OverflowingParameter,
     /// A value control's parameter lay outside the range the control
     /// defines, or the value had no meaning in its context (a table width
@@ -282,7 +285,7 @@ pub enum FontDefect {
     /// used; a font that is declared but never decodes text conforms.
     UnmappedCharset,
     /// `\fprqN` carried a pitch other than the 0, 1, and 2 RTF 1.9.1
-    /// defines (Word writes `\fprq3`). LibreOffice ignores an undefined
+    /// ("Font Table") defines (Word writes `\fprq3`). LibreOffice ignores an undefined
     /// pitch; the font keeps the default pitch.
     InvalidPitch,
     /// A font-table name held bytes its code page leaves undefined. Word and
@@ -313,7 +316,8 @@ impl FontDefect {
 
 /// A destination the reader could not interpret as RTF 1.9.1 describes it.
 ///
-/// This enumeration is closed by design. RTF 1.9.1 tells a reader to skip a
+/// This enumeration is closed by design. RTF 1.9.1 ("Destinations") tells a
+/// reader to skip a
 /// `{\*\dest ...}` group it does not support, and Word and LibreOffice also
 /// read past destinations whose contents or placement deviate from the
 /// grammar. Each variant names the substitute applied; the recorded
@@ -325,7 +329,8 @@ pub enum DestinationDefect {
     /// A starred destination held contents or sat in a place its grammar
     /// does not allow.
     ///
-    /// RTF 1.9.1 marks with `\*` the destinations a reader may skip, and a
+    /// RTF 1.9.1 ("Destinations") marks with `\*` the destinations a reader
+    /// may skip, and a
     /// reader that does not interpret one ignores the whole group. This
     /// repair covers the destinations whose content the read model can do
     /// without: Word's legacy paragraph and section numbering
@@ -337,17 +342,22 @@ pub enum DestinationDefect {
     /// survive a save; its content is not part of the read model. Every
     /// other destination keeps its strict reading.
     UninterpretableDestination,
-    /// A section-numbering level (`{\*\pnseclvlN ...}`) was defined again.
+    /// A section-numbering level (`{\*\pnseclvlN ...}`) was defined again,
+    /// or defined for the first time after the body text started.
     ///
-    /// RTF 1.9.1 lists `\pnseclvlN` among the section-formatting
-    /// properties, and Word repeats the whole level table after each
-    /// `\sectd`. The read model holds one document-wide definition per
-    /// level: the first definition is kept and the repeat is ignored.
+    /// RTF 1.9.1 ("Section Formatting") lists `\pnseclvlN` among
+    /// the section-formatting properties, and Word repeats the whole level
+    /// table after each `\sectd`. The read model holds one document-wide
+    /// definition per level, taken from the document header: the first
+    /// definition is kept and a repeat is ignored, and a level a later
+    /// section defines first has no document-wide default to extend and is
+    /// ignored too.
     RepeatedSectionNumberingLevel,
     /// A table-of-contents entry carried its `\tcfN` or `\tclN` after the
     /// entry text or inside a nested formatting group, or more than once.
     ///
-    /// The RTF 1.9.1 grammar places both controls once before the entry
+    /// The RTF 1.9.1 grammar ("Table of Contents Entries") places both
+    /// controls once before the entry
     /// text, but Word writes `{\tc {\b Heading \tcl2}}`. The controls are
     /// applied wherever they occur in the entry; a repeated one replaces the
     /// earlier value, as every later RTF property control does.
@@ -362,14 +372,16 @@ pub enum DestinationDefect {
     /// A legacy drawing primitive carried property controls before its
     /// `\dpxN \dpyN \dpxsizeN \dpysizeN` geometry.
     ///
-    /// RTF 1.9.1 orders a primitive `<dpsimpledpk> <dphead> <dpprops>`,
+    /// RTF 1.9.1 ("Drawing Objects") orders a primitive
+    /// `<dpsimpledpk> <dphead> <dpprops>`,
     /// while Word writes `\dpline` points, then line properties, then the
     /// geometry. The properties are applied to the primitive either way.
     DrawingPropertiesBeforeGeometry,
     /// A destination carried a control word its grammar does not list
     /// (Word writes `\ilvlN` and `\lsN` inside `{\*\pn ...}`).
     ///
-    /// RTF 1.9.1 tells readers to ignore control words they do not
+    /// RTF 1.9.1 ("Conventions of an RTF Reader") tells readers to ignore
+    /// control words they do not
     /// understand; the control is ignored and the rest of the destination
     /// read.
     IgnoredControl,
@@ -377,7 +389,8 @@ pub enum DestinationDefect {
     /// fell at the same body position as the previous marker of its kind,
     /// as the markers of paragraphs inside one table row do.
     ///
-    /// RTF 1.9.1 tells readers that interpret paragraph numbering to ignore
+    /// RTF 1.9.1 ("Bullets and Numbering") tells readers that interpret
+    /// paragraph numbering to ignore
     /// these groups. The read model keeps one marker per body position: the
     /// first is kept and the later one ignored; neither is document text.
     CoincidentListMarker,
@@ -456,6 +469,8 @@ pub enum ReviewDefect {
     /// Revised text carried no `\revauthN`, or one the `\revtbl` does not
     /// list.
     ///
+    /// RTF 1.9.1 ("Track Changes (Revision Mark) Properties") defines
+    /// `\revauthN` as an index into the `\revtbl` and gives no default.
     /// Word 6 and Word 95 write `\revised` without an author, often without
     /// a revision table; LibreOffice imports such a revision with an unknown
     /// author. The revision keeps author index 0 when none was given, and

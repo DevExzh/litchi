@@ -84,7 +84,37 @@ impl<'a> Lexer<'a> {
         let word = self.source_range(start, self.pos)?;
 
         // Parse optional numeric parameter
-        let param = self.parse_numeric_parameter(start.saturating_sub(1))?;
+        let (param, overflow) = self.parse_numeric_parameter()?;
+        let param = match overflow {
+            None => param,
+            // An overflowing `\binN` length always exceeds the binary
+            // payload limit; it must never be read as a short payload.
+            Some(_) if word == "bin" => {
+                let observed = self
+                    .source_range(start + word.len(), self.pos)?
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .unwrap_or(usize::MAX);
+                return Err(crate::Error::Limit {
+                    kind: crate::SourceLimitKind::BinaryBytes,
+                    observed,
+                    maximum: self.binary_destination_limit(),
+                });
+            },
+            // An overflowing `\uN` names no character: U+FFFD.
+            Some(_) if word == "u" => {
+                self.tolerance.record(
+                    crate::leniency::ParameterDefect::OverflowingParameter,
+                    start.saturating_sub(1),
+                );
+                Some(i32::from(0xFFFD_u16))
+            },
+            Some(defect) => {
+                self.tolerance.record(defect, start.saturating_sub(1));
+                param
+            },
+        };
 
         // Skip optional space delimiter after control word
         if self.pos < self.input.len() && self.current_char()? == ' ' {
@@ -133,18 +163,21 @@ impl<'a> Lexer<'a> {
 
     /// Parse numeric parameter after control word.
     ///
-    /// A parameter outside the signed 32-bit range is repaired rather than
-    /// rejected; see [`crate::leniency::ParameterDefect::UnsignedParameter`]
-    /// and [`crate::leniency::ParameterDefect::OverflowingParameter`].
-    /// `control_offset` locates the control word's backslash.
-    fn parse_numeric_parameter(&mut self, control_offset: usize) -> crate::Result<Option<i32>> {
+    /// A parameter outside the signed 32-bit range is returned repaired,
+    /// with the repair the caller records or refuses: a value that fits 32
+    /// unsigned bits keeps its bits
+    /// ([`crate::leniency::ParameterDefect::UnsignedParameter`]); any other
+    /// becomes zero ([`crate::leniency::ParameterDefect::OverflowingParameter`]).
+    fn parse_numeric_parameter(
+        &mut self,
+    ) -> crate::Result<(Option<i32>, Option<crate::leniency::ParameterDefect>)> {
         if self.pos >= self.input.len() {
-            return Ok(None);
+            return Ok((None, None));
         }
 
         let ch = self.current_char()?;
         if !ch.is_ascii_digit() && ch != '-' {
-            return Ok(None);
+            return Ok((None, None));
         }
 
         let start = self.pos;
@@ -158,7 +191,7 @@ impl<'a> Lexer<'a> {
 
         let num_str = self.source_range(start, self.pos)?;
         let overflowing = match num_str.parse::<i32>() {
-            Ok(num) => return Ok(Some(num)),
+            Ok(num) => return Ok((Some(num), None)),
             Err(error) => match error.kind() {
                 std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow => {
                     num_str.parse::<u32>().ok()
@@ -166,14 +199,15 @@ impl<'a> Lexer<'a> {
                 _ => return Err(error.into()),
             },
         };
-        let (defect, value) = match overflowing {
+        Ok(match overflowing {
             Some(unsigned) => (
-                crate::leniency::ParameterDefect::UnsignedParameter,
-                unsigned.cast_signed(),
+                Some(unsigned.cast_signed()),
+                Some(crate::leniency::ParameterDefect::UnsignedParameter),
             ),
-            None => (crate::leniency::ParameterDefect::OverflowingParameter, 0),
-        };
-        self.tolerance.record(defect, control_offset);
-        Ok(Some(value))
+            None => (
+                Some(0),
+                Some(crate::leniency::ParameterDefect::OverflowingParameter),
+            ),
+        })
     }
 }
