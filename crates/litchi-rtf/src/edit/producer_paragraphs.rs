@@ -399,7 +399,14 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
             });
         match attempt {
             Ok(snapshot) => {
-                let delta = semantic_changes(std::slice::from_ref(operation), &[]);
+                // The replaced text keeps its start; the change records it
+                // for durable patches as the whole-body rewrite does.
+                let after_span = super::TextSpan::new(span.start, span.start + after.len())?;
+                let delta = super::semantic_changes_with_replacement(
+                    std::slice::from_ref(operation),
+                    &[(0, after_span)],
+                    snapshot.text(),
+                );
                 return Ok(Commit::new(source, snapshot, 1, delta));
             },
             Err(error) => {
