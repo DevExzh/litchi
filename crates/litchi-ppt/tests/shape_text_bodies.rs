@@ -473,3 +473,29 @@ fn replacements_keep_leading_and_trailing_whitespace() {
         Package::from_bytes(&edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
     assert_eq!(runs(&published, 1).text(), text);
 }
+
+#[test]
+fn libreoffice_paragraph_runs_follow_a_length_change() {
+    // LibreOffice writes paragraph runs whose masks set the indent fields
+    // MS-PPT 2.9.45 keeps for master styles; their bytes are copied.
+    let deck = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/office-interop/libreoffice-resaved/45543-transition-litchi.ppt"),
+    )
+    .unwrap();
+    for slide in [1, 8] {
+        let package = Package::from_bytes(&deck).unwrap();
+        let shape = Target::new(Position::new(slide), Position::new(1));
+        let mut edit = package.edit().unwrap();
+        edit.set_shape_text(shape, "A replacement of another length")
+            .unwrap();
+        let published =
+            Package::from_bytes(&edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+        let presentation = published.presentation().unwrap();
+        let read = presentation.slide_at(slide).unwrap().unwrap();
+        assert_eq!(
+            read.shapes().unwrap()[1].text().unwrap(),
+            "A replacement of another length"
+        );
+    }
+}
