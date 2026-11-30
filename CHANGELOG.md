@@ -224,6 +224,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: a text set on several paragraphs, an alignment set, or a text and
+  alignment set splices each paragraph's own source segment, so producer
+  bodies that write `\pard\plain` before every paragraph accept it and
+  untouched paragraphs keep their bytes and paragraph properties; a new
+  `\info` group in a header without tables goes before the first `\pard`,
+  `\plain` or `\sectd`.
 - PPT edits of dual-format presentations are refused with `Error::DualFormat`
   on every write path, document-property sets included; a file holding only
   a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
