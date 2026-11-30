@@ -198,7 +198,15 @@ enum Value {
     Number(u32),
 }
 
-/// A staged edit of the document information; see the [module](self) docs.
+/// A staged edit of the document information (`\info`), started by
+/// [`Package::edit_info`].
+///
+/// A commit rewrites only the members whose value changes and keeps every
+/// other source byte, including `\info` members the reader does not
+/// interpret. A member set while absent is appended to the group, and a
+/// document without an information group gets one after its last header
+/// table, where RTF 1.9.1 places it. The candidate must read back with
+/// exactly the staged information and an unchanged body.
 ///
 /// A later value for the same member replaces an earlier one; `None`
 /// removes the member.

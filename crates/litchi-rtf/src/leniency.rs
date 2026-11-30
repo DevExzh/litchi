@@ -195,12 +195,14 @@ pub enum ParameterDefect {
     /// defines, or the value had no meaning in its context (a table width
     /// value without its `\...ftsWidthN` unit).
     ///
-    /// Word writes such values (negative `\blipupiN`, percentage widths
-    /// above 100%, `\ilvl12`), and LibreOffice reads past them. A value
-    /// with a bounded range is clamped to its nearest bound; a value with no
-    /// meaningful nearest bound is ignored, leaving the property at its
-    /// inherited value. Each control's documentation in the read model
-    /// names which applies.
+    /// Word writes such values, and LibreOffice reads past them. Table
+    /// preferred and invisible widths (`\trwWidthN`, `\clwWidthN` and their
+    /// relatives) are clamped into their unit's range (0 to 5000 fiftieths
+    /// of a percent, or 0 to 31680 twips), and a width value without its
+    /// unit or with a null or auto unit is dropped. `\blipupiN` outside
+    /// 1..=65535, `\ilvlN` outside 0..=8, `\linexN` outside 0..=31680 and a
+    /// repeated or negative grouped `\info` statistic (`{\nofpagesN}`) are
+    /// ignored, leaving the property at its inherited value.
     OutOfRangeValue,
 }
 
