@@ -30,6 +30,19 @@ const TEXT_BASE: usize = 1024;
 /// `FibRgFcLcb97` has 93 pairs ([MS-DOC] 2.5.6).
 const WORD97_PAIRS: usize = 93;
 const PAGE: usize = 512;
+/// The budget charge of one lowered piece descriptor: its character
+/// position and `Pcd`.
+const PIECE_DESCRIPTOR: usize = 12;
+/// The budget charge of one lowered formatting run beyond its property
+/// bytes: its file positions, style and page entry.
+const RUN_OVERHEAD: usize = 24;
+
+/// The distinct lowered piece modifiers (`Prc` groups) and their `Prm`s.
+#[derive(Debug, Default)]
+struct PieceGroups {
+    list: Vec<Vec<u8>>,
+    index: HashMap<Vec<u8>, u16>,
+}
 
 /// Pointer indexes shared by the Word 6 and Word 97 `FibRgFcLcb` arrays.
 mod pointer {
@@ -122,6 +135,8 @@ impl Report {
 /// A Word 6.0/95 document lowered to the Word 97 representation.
 #[derive(Debug)]
 pub(crate) struct Lowered {
+    /// The Word 6 style index of each lowered style slot.
+    pub(crate) style_indexes: Vec<Option<u16>>,
     pub(crate) word_document: Vec<u8>,
     pub(crate) table: Vec<u8>,
     pub(crate) data: Option<Vec<u8>>,
@@ -148,44 +163,99 @@ pub(crate) fn lower(source: &[u8], has_password: bool, limits: SourceLimits) -> 
             Error::PasswordRequired
         });
     }
-    if fib.is_far_east() || text::is_far_east_language(fib.language_id()) {
+    if fib.is_far_east() {
         return Err(Error::UnsupportedLegacyDocument {
             nfib: fib.nfib(),
             kind: "Far East (double-byte) Word 6.0/95 documents",
         });
     }
-    let image_len = TEXT_BASE
-        .checked_add(
-            source
-                .len()
-                .checked_mul(2)
-                .ok_or_else(|| too_large(limits, u64::MAX))?,
-        )
-        .ok_or_else(|| too_large(limits, u64::MAX))?;
-    if image_len > limits.max_aggregate_bytes() {
-        return Err(too_large(limits, image_len as u64));
+    if fib.has_extended_characters() {
+        return Err(Error::UnsupportedLegacyDocument {
+            nfib: fib.nfib(),
+            kind: "Word 6.0/95 documents with 16-bit (extended) characters",
+        });
     }
-    Lowering::new(source, fib).run(image_len, limits)
+    Lowering::new(source, fib, Budget::new(limits)).run()
 }
 
-fn too_large(limits: SourceLimits, observed: u64) -> Error {
-    Error::Limit {
-        kind: SourceLimitKind::AggregateBytes,
-        observed,
-        maximum: u64::try_from(limits.max_aggregate_bytes()).unwrap_or(u64::MAX),
-    }
+/// The bytes the lowering may allocate: the aggregate source limit, charged
+/// before every allocation the lowering makes and before the document reader
+/// decodes the lowered text. A refused charge allocates nothing and is
+/// reported once the current step ends.
+#[derive(Debug)]
+struct Budget {
+    used: u64,
+    maximum: u64,
+    failure: Option<Error>,
 }
 
-fn zeroed(len: usize) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(len)
-        .map_err(|source| Error::Allocation {
-            resource: "lowered Word 6 stream",
-            source,
-        })?;
-    bytes.resize(len, 0);
-    Ok(bytes)
+impl Budget {
+    fn new(limits: SourceLimits) -> Self {
+        Self {
+            used: 0,
+            maximum: u64::try_from(limits.max_aggregate_bytes()).unwrap_or(u64::MAX),
+            failure: None,
+        }
+    }
+
+    /// Charge `bytes`, or record the limit failure and return `false`.
+    fn charge(&mut self, bytes: usize) -> bool {
+        if self.failure.is_some() {
+            return false;
+        }
+        let used = self
+            .used
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if used > self.maximum {
+            self.failure = Some(Error::Limit {
+                kind: SourceLimitKind::AggregateBytes,
+                observed: used,
+                maximum: self.maximum,
+            });
+            return false;
+        }
+        self.used = used;
+        true
+    }
+
+    /// Charge and reserve `additional` more bytes in `buffer`.
+    fn reserve(&mut self, buffer: &mut Vec<u8>, additional: usize) -> bool {
+        if !self.charge(additional) {
+            return false;
+        }
+        if let Err(source) = buffer.try_reserve(additional) {
+            self.failure = Some(Error::Allocation {
+                resource: "lowered Word 6 stream",
+                source,
+            });
+            return false;
+        }
+        true
+    }
+
+    /// Append `bytes` to `buffer` once they are charged and reserved.
+    fn extend(&mut self, buffer: &mut Vec<u8>, bytes: &[u8]) -> bool {
+        if !self.reserve(buffer, bytes.len()) {
+            return false;
+        }
+        buffer.extend_from_slice(bytes);
+        true
+    }
+
+    /// A zero-filled buffer of `len` bytes, charged and reserved.
+    fn zeroed(&mut self, len: usize) -> Option<Vec<u8>> {
+        let mut buffer = Vec::new();
+        if !self.reserve(&mut buffer, len) {
+            return None;
+        }
+        buffer.resize(len, 0);
+        Some(buffer)
+    }
+
+    /// The failure a refused charge recorded, if any.
+    fn check(&mut self) -> Result<()> {
+        self.failure.take().map_or(Ok(()), Err)
+    }
 }
 
 /// The Word 97 file position of Word 6 file position `fc`.
@@ -205,10 +275,37 @@ struct Lowering<'s> {
     decoder: Decoder,
     /// The lowered `Data` stream, created on first use.
     data: Option<Vec<u8>>,
-    pictures: HashMap<u32, PictureLocation>,
+    pictures: Pictures,
+    budget: Budget,
     /// The Word 97 pointer pairs of the lowered table stream.
     pointers: [(u32, u32); WORD97_PAIRS],
     table: Vec<u8>,
+}
+
+/// The pictures lowered so far, by Word 6 location and by source range.
+#[derive(Debug, Default)]
+struct Pictures {
+    by_location: HashMap<u32, PictureLocation>,
+    /// Each lowered picture's source byte range (start to end) and its
+    /// lowered location. The ranges never overlap, so every source byte is
+    /// copied at most once.
+    ranges: std::collections::BTreeMap<usize, (usize, u32)>,
+}
+
+impl Pictures {
+    /// The lowered location of the picture stored at `range`, `Some(None)`
+    /// when the range overlaps another picture's without being the same, or
+    /// `None` when the range is new.
+    fn find(&self, range: std::ops::Range<usize>) -> Option<Option<u32>> {
+        if let Some(&(end, at)) = self.ranges.get(&range.start) {
+            return Some((end == range.end).then_some(at));
+        }
+        let before = self.ranges.range(..range.start).next_back();
+        let after = self.ranges.range(range.start..).next();
+        let overlaps = before.is_some_and(|(_, &(end, _))| end > range.start)
+            || after.is_some_and(|(&start, _)| start < range.end);
+        overlaps.then_some(None)
+    }
 }
 
 /// The lowering's mapping of style indexes and pictures.
@@ -216,7 +313,22 @@ struct Mapping<'a> {
     source: &'a [u8],
     styles: &'a Stylesheet,
     data: &'a mut Option<Vec<u8>>,
-    pictures: &'a mut HashMap<u32, PictureLocation>,
+    pictures: &'a mut Pictures,
+    budget: &'a mut Budget,
+}
+
+/// The lowered `Data` stream: a zero-filled prefix as long as the source,
+/// so that embedded-object locations keep naming nothing, then the lowered
+/// pictures and oversized paragraph property groups.
+fn lowered_data<'d>(
+    data: &'d mut Option<Vec<u8>>,
+    budget: &mut Budget,
+    prefix: usize,
+) -> Option<&'d mut Vec<u8>> {
+    if data.is_none() {
+        *data = Some(budget.zeroed(prefix)?);
+    }
+    data.as_mut()
 }
 
 impl Targets for Mapping<'_> {
@@ -225,15 +337,35 @@ impl Targets for Mapping<'_> {
     }
 
     fn picture(&mut self, fc_pic: u32) -> PictureLocation {
-        if let Some(&known) = self.pictures.get(&fc_pic) {
+        if let Some(&known) = self.pictures.by_location.get(&fc_pic) {
             return known;
         }
-        let location = match lower_picture(self.source, fc_pic) {
-            Ok(picture) => {
-                let data = self.data.get_or_insert_with(|| vec![0; self.source.len()]);
-                let at = offset_u32(data.len());
-                data.extend_from_slice(&picture);
-                PictureLocation::Lowered(at)
+        let location = match picture(self.source, fc_pic) {
+            Ok(picture) => match self.pictures.find(picture.range.clone()) {
+                Some(Some(at)) => PictureLocation::Lowered(at),
+                // Pictures never share bytes; an overlapping one is not
+                // copied a second time.
+                Some(None) => PictureLocation::Unsupported,
+                None => {
+                    let range = picture.range.clone();
+                    let picf = picture.header(self.source);
+                    let payload = &self.source[picture.payload.clone()];
+                    let len = picf.len() + payload.len();
+                    match lowered_data(self.data, self.budget, self.source.len()) {
+                        Some(data) => {
+                            if self.budget.reserve(data, len) {
+                                let at = offset_u32(data.len());
+                                data.extend_from_slice(&picf);
+                                data.extend_from_slice(payload);
+                                self.pictures.ranges.insert(range.start, (range.end, at));
+                                PictureLocation::Lowered(at)
+                            } else {
+                                PictureLocation::Unsupported
+                            }
+                        },
+                        None => PictureLocation::Unsupported,
+                    }
+                },
             },
             Err(true) => PictureLocation::Unsupported,
             Err(false) => PictureLocation::Absent(if (fc_pic as usize) < self.source.len() {
@@ -242,55 +374,75 @@ impl Targets for Mapping<'_> {
                 u32::MAX
             }),
         };
-        self.pictures.insert(fc_pic, location);
+        self.pictures.by_location.insert(fc_pic, location);
         location
     }
 }
 
-/// A Word 6 picture (`PIC`, a 0x3A-byte header followed by the picture)
-/// rewritten as a Word 97 [MS-DOC] 2.9.192 `PICF` in the Windows
-/// METAFILEPICT form: the 68-byte header and the same metafile. Only
-/// metafiles (mapping modes 1 through 8 with a WMF header) are carried;
-/// `Err(true)` marks a picture in another form and `Err(false)` a location
-/// with no readable picture header.
-fn lower_picture(source: &[u8], fc_pic: u32) -> std::result::Result<Vec<u8>, bool> {
+/// A Word 6 picture (`PIC`): a 0x3A-byte header followed by the picture.
+struct Picture {
+    /// The whole stored picture, header included.
+    range: std::ops::Range<usize>,
+    /// The metafile after the header.
+    payload: std::ops::Range<usize>,
+}
+
+/// The Word 6 picture at `fc_pic`. Only metafiles (mapping modes 1 through
+/// 8 with a WMF header) are carried; `Err(true)` marks a picture in another
+/// form and `Err(false)` a location with no readable picture header.
+fn picture(source: &[u8], fc_pic: u32) -> std::result::Result<Picture, bool> {
     let base = usize::try_from(fc_pic).map_err(|_| false)?;
     let header = base
         .checked_add(0x3A)
         .and_then(|end| source.get(base..end))
         .ok_or(false)?;
-    let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
     let lcb = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let cb_header = usize::from(word(4));
-    let mm = word(6);
-    let payload = (cb_header >= 0x3A && lcb >= cb_header)
-        .then(|| source.get(base + cb_header..base.checked_add(lcb)?))
-        .flatten()
+    let cb_header = usize::from(u16::from_le_bytes([header[4], header[5]]));
+    let mm = u16::from_le_bytes([header[6], header[7]]);
+    let end = base
+        .checked_add(lcb)
+        .filter(|&end| end <= source.len())
         .ok_or(false)?;
+    if cb_header < 0x3A || lcb < cb_header {
+        return Err(false);
+    }
+    let payload = &source[base + cb_header..end];
     let is_wmf = payload.len() >= 18
         && matches!(u16::from_le_bytes([payload[0], payload[1]]), 1 | 2)
         && u16::from_le_bytes([payload[2], payload[3]]) == 9;
-    if !(1..=8).contains(&mm) || !is_wmf {
+    if !(1..=8).contains(&mm) || !is_wmf || u32::try_from(68 + payload.len()).is_err() {
         return Err(true);
     }
-    let total = u32::try_from(68 + payload.len()).map_err(|_| true)?;
-    let mut picf = vec![0u8; 68];
-    picf[0..4].copy_from_slice(&total.to_le_bytes());
-    picf[4..6].copy_from_slice(&0x44u16.to_le_bytes());
-    // mfpf: mm, xExt, yExt (hMF is not carried).
-    picf[6..12].copy_from_slice(&header[6..12]);
-    // dxaGoal, dyaGoal, mx, my.
-    picf[28..36].copy_from_slice(&header[0x1C..0x24]);
-    for (side, at) in [0x2E, 0x30, 0x32, 0x34].into_iter().enumerate() {
-        let brc = sprm::border(word(at));
-        picf[46 + side * 4..50 + side * 4].copy_from_slice(&brc);
+    Ok(Picture {
+        range: base..end,
+        payload: base + cb_header..end,
+    })
+}
+
+impl Picture {
+    /// The Word 97 [MS-DOC] 2.9.192 `PICF` header, in the Windows
+    /// METAFILEPICT form, that precedes the same metafile.
+    fn header(&self, source: &[u8]) -> [u8; 68] {
+        let header = &source[self.range.start..self.range.start + 0x3A];
+        let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
+        let total = u32::try_from(68 + self.payload.len()).unwrap_or(u32::MAX);
+        let mut picf = [0u8; 68];
+        picf[0..4].copy_from_slice(&total.to_le_bytes());
+        picf[4..6].copy_from_slice(&0x44u16.to_le_bytes());
+        // mfpf: mm, xExt, yExt (hMF is not carried).
+        picf[6..12].copy_from_slice(&header[6..12]);
+        // dxaGoal, dyaGoal, mx, my.
+        picf[28..36].copy_from_slice(&header[0x1C..0x24]);
+        for (side, at) in [0x2E, 0x30, 0x32, 0x34].into_iter().enumerate() {
+            let brc = sprm::border(word(at));
+            picf[46 + side * 4..50 + side * 4].copy_from_slice(&brc);
+        }
+        picf
     }
-    picf.extend_from_slice(payload);
-    Ok(picf)
 }
 
 impl<'s> Lowering<'s> {
-    fn new(source: &'s [u8], fib: Fib) -> Self {
+    fn new(source: &'s [u8], fib: Fib, budget: Budget) -> Self {
         Self {
             source,
             fib,
@@ -298,7 +450,8 @@ impl<'s> Lowering<'s> {
             styles: Stylesheet::default(),
             decoder: Decoder::default(),
             data: None,
-            pictures: HashMap::new(),
+            pictures: Pictures::default(),
+            budget,
             pointers: [(0, 0); WORD97_PAIRS],
             table: Vec::new(),
         }
@@ -319,6 +472,7 @@ impl<'s> Lowering<'s> {
                 styles: &self.styles,
                 data: &mut self.data,
                 pictures: &mut self.pictures,
+                budget: &mut self.budget,
             },
             &mut self.report,
             &mut self.decoder,
@@ -331,8 +485,9 @@ impl<'s> Lowering<'s> {
             return;
         }
         let at = offset_u32(self.table.len());
-        self.table.extend_from_slice(bytes);
-        self.pointers[index] = (at, offset_u32(bytes.len()));
+        if self.budget.extend(&mut self.table, bytes) {
+            self.pointers[index] = (at, offset_u32(bytes.len()));
+        }
     }
 
     /// Copy a table whose Word 6 and Word 97 layouts agree.
@@ -342,8 +497,14 @@ impl<'s> Lowering<'s> {
         }
     }
 
-    fn run(mut self, image_len: usize, limits: SourceLimits) -> Result<Lowered> {
+    fn run(mut self) -> Result<Lowered> {
         let pieces = PieceTable::parse(&self.fib, self.source)?;
+        // The document reader decodes every lowered character into UTF-16
+        // and UTF-8 text; fast-saved pieces may repeat bytes, so this is
+        // charged by character count, not by stream length.
+        let characters = usize::try_from(pieces.character_count()).unwrap_or(usize::MAX);
+        self.budget.charge(characters.saturating_mul(4));
+        self.budget.check()?;
         let location = self.location(pointer::STSHF);
         self.styles =
             Stylesheet::parse(self.word6_table(pointer::STSHF), location, &mut self.report);
@@ -372,7 +533,14 @@ impl<'s> Lowering<'s> {
         let pap_runs = fkp::runs(&pap_pages, Kind::Paragraph, self.source, &mut self.report);
 
         let fonts = self.lower_fonts();
-        let mut word_document = zeroed(image_len)?;
+        let image_len = self
+            .source
+            .len()
+            .checked_mul(2)
+            .and_then(|len| len.checked_add(TEXT_BASE))
+            .unwrap_or(usize::MAX);
+        let mut word_document = self.budget.zeroed(image_len).unwrap_or_default();
+        self.budget.check()?;
         self.decode_text(&pieces, &chp_runs, &pap_runs, &fonts, &mut word_document);
 
         self.lower_pages(
@@ -387,7 +555,9 @@ impl<'s> Lowering<'s> {
             pointer::PLCFBTE_PAPX,
             &mut word_document,
         );
+        self.budget.check()?;
         self.lower_pieces(&pieces, &pap_runs);
+        self.budget.check()?;
         let header_flags = self.lower_sections(&mut word_document);
         self.lower_headers(&header_flags);
         let stylesheet = {
@@ -416,12 +586,10 @@ impl<'s> Lowering<'s> {
         self.lower_revision_authors();
         self.note_omissions();
 
-        let total = word_document.len() + self.table.len() + self.data.as_ref().map_or(0, Vec::len);
-        if total > limits.max_aggregate_bytes() {
-            return Err(too_large(limits, total as u64));
-        }
+        self.budget.check()?;
         self.write_fib(&mut word_document);
         Ok(Lowered {
+            style_indexes: self.styles.word6_indexes(),
             word_document,
             table: self.table,
             data: self.data,
@@ -513,7 +681,6 @@ impl<'s> Lowering<'s> {
 
         let language = self.language_charset();
         let mut cache: HashMap<(CharacterHints, u16), Charset> = HashMap::new();
-        let mut style_fonts: HashMap<u16, Option<u16>> = HashMap::new();
         for piece in &pieces.pieces {
             let mut fc = piece.fc;
             let end = piece.fc + piece.len();
@@ -540,18 +707,14 @@ impl<'s> Lowering<'s> {
                     if let Some(chse) = hints.character_set {
                         return text::run_charset(chse, language);
                     }
-                    let mut font_of = |istd: u16| {
-                        *style_fonts
-                            .entry(istd)
-                            .or_insert_with(|| self.styles.font(istd, &mut Report::default()))
-                    };
+                    let font_of = |istd: u16| self.styles.font(istd);
                     let font = hints
                         .font
                         .or_else(|| {
                             hints
                                 .style
                                 .filter(|&style| self.styles.is_character_style(style))
-                                .and_then(&mut font_of)
+                                .and_then(font_of)
                         })
                         .or_else(|| font_of(istd))
                         .unwrap_or(self.styles.default_font());
@@ -593,6 +756,9 @@ impl<'s> Lowering<'s> {
                     grpprl = fit(&grpprl, 255);
                     report.record(Defect::TruncatedSprm, run.location);
                 }
+                if !self.budget.charge(grpprl.len() + RUN_OVERHEAD) {
+                    return;
+                }
                 let mut lowered = fkp::Lowered {
                     start: position(run.start),
                     end: position(run.end),
@@ -611,6 +777,12 @@ impl<'s> Lowering<'s> {
             return;
         }
         let first = word_document.len().next_multiple_of(PAGE);
+        if !self.budget.reserve(
+            word_document,
+            first - word_document.len() + pages.pages.len() * PAGE,
+        ) {
+            return;
+        }
         word_document.resize(first, 0);
         for page in &pages.pages {
             word_document.extend_from_slice(page);
@@ -622,10 +794,14 @@ impl<'s> Lowering<'s> {
     /// Move a paragraph property group into the `Data` stream behind
     /// `sprmPHugePapx` ([MS-DOC] 2.6.2).
     fn huge_paragraph(&mut self, grpprl: &[u8]) -> Vec<u8> {
-        let source_len = self.source.len();
-        let data = self.data.get_or_insert_with(|| vec![0; source_len]);
-        let at = offset_u32(data.len());
         let size = u16::try_from(grpprl.len()).unwrap_or(u16::MAX);
+        let Some(data) = lowered_data(&mut self.data, &mut self.budget, self.source.len()) else {
+            return Vec::new();
+        };
+        if !self.budget.reserve(data, 2 + usize::from(size)) {
+            return Vec::new();
+        }
+        let at = offset_u32(data.len());
         data.extend_from_slice(&size.to_le_bytes());
         data.extend_from_slice(&grpprl[..usize::from(size)]);
         let mut reference = 0x6646u16.to_le_bytes().to_vec();
@@ -639,7 +815,9 @@ impl<'s> Lowering<'s> {
     /// A fast save can leave table properties in a piece modifier. They
     /// apply only to the row-end paragraphs of the piece, so such a piece is
     /// split at its paragraph ends and the table properties are kept only on
-    /// the parts that end a table row, where Word 97 expects them.
+    /// the parts that end a table row, where Word 97 expects them. Fast-saved
+    /// pieces may share bytes, so the splits are capped at one per piece and
+    /// paragraph; a piece past the cap keeps its whole modifier unsplit.
     fn lower_pieces(&mut self, pieces: &PieceTable, pap_runs: &[Vec<Run>]) {
         let mut row_ends: Vec<(u32, bool)> = pap_runs
             .iter()
@@ -655,42 +833,46 @@ impl<'s> Lowering<'s> {
             })
             .collect();
         row_ends.sort_unstable();
-        let mut groups: Vec<Vec<u8>> = Vec::new();
-        let mut descriptors: Vec<(u32, u32, u16, u16)> = Vec::with_capacity(pieces.pieces.len());
+        let mut split_allowance = pieces.pieces.len().saturating_add(row_ends.len());
+        let mut groups = PieceGroups::default();
+        // Each distinct Word 6 modifier lowers once: (whole, without table
+        // properties, carries table properties).
+        let mut modifiers: HashMap<u16, (u16, u16, bool)> = HashMap::new();
+        let mut descriptors: Vec<(u32, u32, u16, u16)> = Vec::new();
+        let mut split_capped = false;
         for piece in &pieces.pieces {
-            let location = piece.fc;
-            let word6 = if piece.prm == 0 {
-                None
-            } else if piece.prm & 1 == 0 {
-                Some(vec![
-                    ((piece.prm & 0x00FE) >> 1) as u8,
-                    (piece.prm >> 8) as u8,
-                ])
-            } else {
-                pieces.groups.get(usize::from(piece.prm >> 1)).cloned()
+            let (full, reduced, has_table) = match modifiers.get(&piece.prm) {
+                Some(&known) => known,
+                None => {
+                    let lowered = self.lower_modifier(pieces, piece, &mut groups);
+                    modifiers.insert(piece.prm, lowered);
+                    lowered
+                },
             };
-            let sprms = word6.map_or_else(Vec::new, |grpprl| {
-                sprm::collect(&grpprl, location, &mut self.report)
-            });
             let flags = piece.flags & 0x0007;
-            let full = self.piece_modifier(&sprms, location, &mut groups);
-            if !sprms.iter().any(|sprm| sprm::is_table_opcode(sprm.opcode)) {
+            let end = piece.fc + piece.len();
+            let first = row_ends.partition_point(|&(fc, _)| fc <= piece.fc);
+            let splits = row_ends[first..].partition_point(|&(fc, _)| fc < end);
+            if !has_table || splits > split_allowance {
+                if has_table && !std::mem::replace(&mut split_capped, true) {
+                    let location = self.location(pointer::CLX);
+                    self.report.record(Defect::PieceSplit, location);
+                }
+                if !self.budget.charge(PIECE_DESCRIPTOR) {
+                    return;
+                }
                 descriptors.push((piece.cp_start, piece.fc, flags, full));
                 continue;
             }
-            let without_table: Vec<_> = sprms
-                .iter()
-                .filter(|sprm| !sprm::is_table_opcode(sprm.opcode))
-                .cloned()
-                .collect();
-            let reduced = self.piece_modifier(&without_table, location, &mut groups);
-            let end = piece.fc + piece.len();
-            let first = row_ends.partition_point(|&(fc, _)| fc <= piece.fc);
+            split_allowance -= splits;
+            if !self
+                .budget
+                .charge(PIECE_DESCRIPTOR.saturating_mul(splits + 1))
+            {
+                return;
+            }
             let mut start = piece.fc;
-            for &(mark_end, row_end) in &row_ends[first..] {
-                if mark_end >= end {
-                    break;
-                }
+            for &(mark_end, row_end) in &row_ends[first..first + splits] {
                 let prm = if row_end { full } else { reduced };
                 descriptors.push((piece.cp_start + (start - piece.fc), start, flags, prm));
                 start = mark_end;
@@ -703,7 +885,7 @@ impl<'s> Lowering<'s> {
             descriptors.push((piece.cp_start + (start - piece.fc), start, flags, prm));
         }
         let mut clx = Vec::new();
-        for group in &groups {
+        for group in &groups.list {
             clx.push(0x01);
             clx.extend_from_slice(&u16::try_from(group.len()).unwrap_or(0).to_le_bytes());
             clx.extend_from_slice(group);
@@ -723,6 +905,41 @@ impl<'s> Lowering<'s> {
         self.put(pointer::CLX, &clx);
     }
 
+    /// The lowered modifiers of `piece`: the whole modifier, the modifier
+    /// without its table properties, and whether it has any.
+    fn lower_modifier(
+        &mut self,
+        pieces: &PieceTable,
+        piece: &text::Piece,
+        groups: &mut PieceGroups,
+    ) -> (u16, u16, bool) {
+        let location = piece.fc;
+        let word6 = if piece.prm == 0 {
+            None
+        } else if piece.prm & 1 == 0 {
+            Some(vec![
+                ((piece.prm & 0x00FE) >> 1) as u8,
+                (piece.prm >> 8) as u8,
+            ])
+        } else {
+            pieces.groups.get(usize::from(piece.prm >> 1)).cloned()
+        };
+        let sprms = word6.map_or_else(Vec::new, |grpprl| {
+            sprm::collect(&grpprl, location, &mut self.report)
+        });
+        let full = self.piece_modifier(&sprms, location, groups);
+        if !sprms.iter().any(|sprm| sprm::is_table_opcode(sprm.opcode)) {
+            return (full, full, false);
+        }
+        let without_table: Vec<_> = sprms
+            .iter()
+            .filter(|sprm| !sprm::is_table_opcode(sprm.opcode))
+            .cloned()
+            .collect();
+        let reduced = self.piece_modifier(&without_table, location, groups);
+        (full, reduced, true)
+    }
+
     /// The Word 97 `Prm` naming the lowered form of `sprms`, adding the
     /// group to `groups` unless an equal one is listed; 0 when nothing is
     /// left to apply.
@@ -730,21 +947,25 @@ impl<'s> Lowering<'s> {
         &mut self,
         sprms: &[sprm::Owned],
         location: u32,
-        groups: &mut Vec<Vec<u8>>,
+        groups: &mut PieceGroups,
     ) -> u16 {
         let (mut mapping, report, _) = self.mapping();
         let lowered = sprm::lower(sprms, &mut mapping, location, report);
         if lowered.is_empty() {
             return 0;
         }
-        let index = groups
-            .iter()
-            .position(|group| *group == lowered)
-            .unwrap_or_else(|| {
-                groups.push(lowered);
-                groups.len() - 1
-            });
-        u16::try_from(index).map_or(0, |index| (index << 1) | 1)
+        if let Some(&index) = groups.index.get(&lowered) {
+            return index;
+        }
+        if !self.budget.charge(lowered.len().saturating_mul(2) + 3) {
+            return 0;
+        }
+        let Ok(index) = u16::try_from(groups.list.len()).map(|index| (index << 1) | 1) else {
+            return 0;
+        };
+        groups.index.insert(lowered.clone(), index);
+        groups.list.push(lowered);
+        index
     }
 
     /// Lower the section table and each section's properties, returning
@@ -776,7 +997,10 @@ impl<'s> Lowering<'s> {
                 match size.and_then(|size| self.source.get(at + 2..at + 2 + size)) {
                     Some(grpprl) => {
                         let (mut mapping, report, _) = self.mapping();
-                        let sprms = sprm::collect(grpprl, fc_sepx, report);
+                        let mut sprms = sprm::collect(grpprl, fc_sepx, report);
+                        if sprm::repair_columns(&mut sprms) {
+                            report.record(Defect::SectionColumns, fc_sepx);
+                        }
                         header_flags = sprms
                             .iter()
                             .rev()
@@ -784,11 +1008,13 @@ impl<'s> Lowering<'s> {
                             .and_then(|sprm| sprm.operand.first().copied())
                             .unwrap_or(0);
                         let sepx = sprm::lower(&sprms, &mut mapping, fc_sepx, report);
-                        new_fc = offset_u32(word_document.len());
-                        word_document.extend_from_slice(
-                            &u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes(),
-                        );
-                        word_document.extend_from_slice(&sepx);
+                        let at = offset_u32(word_document.len());
+                        let size = u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes();
+                        if self.budget.reserve(word_document, 2 + sepx.len()) {
+                            new_fc = at;
+                            word_document.extend_from_slice(&size);
+                            word_document.extend_from_slice(&sepx);
+                        }
                     },
                     None => self.report.record(Defect::Table, fc_sepx),
                 }
@@ -1014,7 +1240,12 @@ impl<'s> Lowering<'s> {
             (pointer::PLCFHDRTXBX_TXT, Omission::TextBoxes),
             (pointer::STTBF_ATN_BKMK, Omission::CommentRanges),
         ] {
-            if self.word6_table(index).is_some() {
+            // An empty customization table is the two-byte header alone.
+            let minimum = if index == pointer::CMDS { 3 } else { 1 };
+            if self
+                .word6_table(index)
+                .is_some_and(|table| table.len() >= minimum)
+            {
                 let location = self.location(index);
                 self.report.omit(omission, location);
             }

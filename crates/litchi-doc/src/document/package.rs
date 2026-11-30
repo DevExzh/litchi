@@ -95,6 +95,7 @@ impl Document {
         // the original bytes.
         let word6 = crate::word6::Version::from_nfib(fib.version());
         let mut word6_tolerance = None;
+        let mut word6_styles = None;
         let mut word6_omissions = Vec::new();
         let (table_stream, data_stream) = if word6.is_some() {
             let lowered = crate::word6::lower(
@@ -105,6 +106,7 @@ impl Document {
             word_document = Arc::new(lowered.word_document);
             fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
             word6_tolerance = Some(lowered.tolerance);
+            word6_styles = Some(lowered.style_indexes);
             word6_omissions = lowered.omissions;
             (lowered.table, lowered.data)
         } else {
@@ -386,7 +388,21 @@ impl Document {
         // embedded equations that could not be decoded, then the
         // property-set repairs of the document metadata streams.
         if let Some(parsed) = &stylesheet {
-            tolerance.append(parsed.tolerance_report());
+            match &word6_styles {
+                // A Word 6.0/95 stylesheet's repairs name the style by its
+                // Word 6 index, not by the slot the lowering gave it.
+                Some(indexes) => {
+                    let mut report = parsed.tolerance_report().clone();
+                    report.map_style_contexts(|slot| {
+                        usize::try_from(slot)
+                            .ok()
+                            .and_then(|slot| indexes.get(slot).copied().flatten())
+                            .map_or(slot, u32::from)
+                    });
+                    tolerance.append(&report);
+                },
+                None => tolerance.append(parsed.tolerance_report()),
+            }
         }
         if let Some(table) = &piece_table {
             tolerance.append(table.tolerance_report());

@@ -56,6 +56,8 @@ pub(super) struct Stylesheet {
     max_sti: u16,
     /// The Word 97 slot of each Word 6 style index.
     slots: Vec<Option<u16>>,
+    /// The font each Word 6 style resolves to through its base styles.
+    fonts: Vec<Option<u16>>,
 }
 
 fn word(data: &[u8], at: usize) -> Option<u16> {
@@ -93,6 +95,7 @@ impl Stylesheet {
             });
         }
         sheet.repair_links(report);
+        sheet.resolve_fonts(report);
         sheet.assign_slots();
         sheet
     }
@@ -136,6 +139,7 @@ impl Stylesheet {
             default_font,
             max_sti,
             slots: Vec::new(),
+            fonts: Vec::new(),
         })
     }
 
@@ -215,28 +219,85 @@ impl Stylesheet {
                 }
             }
         }
+        // Break inheritance cycles in one pass: walk each unvisited chain,
+        // and a base that leads back onto the chain being walked is cut.
+        const UNVISITED: u8 = 0;
+        const ON_CHAIN: u8 = 1;
+        const DONE: u8 = 2;
+        let mut state = vec![UNVISITED; self.styles.len()];
+        let mut chain = Vec::new();
         for index in 0..self.styles.len() {
-            let mut seen = Vec::new();
-            let mut current = u16::try_from(index).unwrap_or(NIL);
-            while let Some(style) = self
-                .styles
-                .get(usize::from(current))
-                .and_then(Option::as_ref)
-            {
-                if seen.contains(&current) {
-                    report.record(Defect::StyleLink, style.location);
-                    if let Some(style) = &mut self.styles[usize::from(current)] {
+            let mut current = index;
+            while state[current] == UNVISITED {
+                let Some(style) = &self.styles[current] else {
+                    break;
+                };
+                state[current] = ON_CHAIN;
+                chain.push(current);
+                let base = usize::from(style.base);
+                if style.base == NIL || base >= state.len() {
+                    break;
+                }
+                if state[base] == ON_CHAIN {
+                    if let Some(style) = &mut self.styles[current] {
+                        report.record(Defect::StyleLink, style.location);
                         style.base = NIL;
                     }
                     break;
                 }
-                seen.push(current);
-                if style.base == NIL {
-                    break;
-                }
-                current = style.base;
+                current = base;
             }
+            for &walked in &chain {
+                state[walked] = DONE;
+            }
+            chain.clear();
         }
+    }
+
+    /// Resolve every style's font through its base styles, each style once.
+    fn resolve_fonts(&mut self, report: &mut Report) {
+        let own: Vec<Option<u16>> = self
+            .styles
+            .iter()
+            .map(|style| {
+                style.as_ref().and_then(|style| {
+                    sprm::CharacterHints::of(&sprm::collect(
+                        &style.character,
+                        style.location,
+                        report,
+                    ))
+                    .font
+                })
+            })
+            .collect();
+        let mut resolved: Vec<Option<Option<u16>>> = vec![None; self.styles.len()];
+        let mut chain = Vec::new();
+        for index in 0..self.styles.len() {
+            // The chains are acyclic once `repair_links` has run.
+            let mut current = index;
+            let found = loop {
+                if let Some(font) = resolved[current] {
+                    break font;
+                }
+                let Some(style) = &self.styles[current] else {
+                    break None;
+                };
+                chain.push(current);
+                if own[current].is_some() {
+                    break own[current];
+                }
+                let base = usize::from(style.base);
+                if style.base == NIL || base >= self.styles.len() {
+                    break None;
+                }
+                current = base;
+            };
+            for &walked in &chain {
+                resolved[walked] = Some(own[walked].or(found));
+            }
+            chain.clear();
+        }
+        self.fonts = resolved.into_iter().map(Option::flatten).collect();
     }
 
     fn assign_slots(&mut self) {
@@ -270,27 +331,30 @@ impl Stylesheet {
             .unwrap_or(0)
     }
 
+    /// The Word 6 style index of each Word 97 slot, for the slots that hold
+    /// a style.
+    pub(super) fn word6_indexes(&self) -> Vec<Option<u16>> {
+        let mut indexes = Vec::new();
+        for (istd, slot) in self.slots.iter().enumerate() {
+            if let Some(slot) = slot {
+                let slot = usize::from(*slot);
+                if indexes.len() <= slot {
+                    indexes.resize(slot + 1, None);
+                }
+                indexes[slot] = u16::try_from(istd).ok();
+            }
+        }
+        indexes
+    }
+
     /// The stylesheet's default font (`rgftcStandardChpStsh[0]`).
     pub(super) const fn default_font(&self) -> u16 {
         self.default_font
     }
 
     /// The font style `istd` gives its text, through its base styles.
-    pub(super) fn font(&self, istd: u16, report: &mut Report) -> Option<u16> {
-        let mut current = istd;
-        for _ in 0..self.styles.len() {
-            let style = self.styles.get(usize::from(current))?.as_ref()?;
-            let hints =
-                sprm::CharacterHints::of(&sprm::collect(&style.character, style.location, report));
-            if hints.font.is_some() {
-                return hints.font;
-            }
-            if style.base == NIL {
-                return None;
-            }
-            current = style.base;
-        }
-        None
+    pub(super) fn font(&self, istd: u16) -> Option<u16> {
+        self.fonts.get(usize::from(istd)).copied().flatten()
     }
 
     /// Whether `istd` names a character style.

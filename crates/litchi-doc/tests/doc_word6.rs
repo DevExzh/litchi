@@ -42,7 +42,20 @@ struct Word6 {
     fast_saved: Option<u16>,
     /// Leave the CHPX bin table one page short of `cpnBteChp`.
     short_bin_table: bool,
+    /// Store a Word 6 metafile picture with this many payload bytes after
+    /// the text; run SPRMs name it with the location [`PICTURE`].
+    picture: Option<usize>,
+    /// List the whole text this many times in a piece table of pieces that
+    /// all share the same bytes.
+    repeated_pieces: Option<usize>,
+    /// Add two user styles (indexes 12 and 13) based on each other, the
+    /// second named like style 11.
+    style_cycle: bool,
 }
+
+/// The placeholder picture location in run SPRMs; the builder replaces it
+/// with the stored picture's `WordDocument` offset.
+const PICTURE: [u8; 4] = [0xEE; 4];
 
 impl Word6 {
     fn new() -> Self {
@@ -58,6 +71,9 @@ impl Word6 {
             headers: None,
             fast_saved: None,
             short_bin_table: false,
+            picture: None,
+            repeated_pieces: None,
+            style_cycle: false,
         }
     }
 
@@ -96,7 +112,7 @@ impl Word6 {
 
     /// The Word 6 `STSH`: Normal, Default Paragraph Font and a user
     /// paragraph style "Quote" (index 11) based on Normal that sets italic.
-    fn stylesheet() -> Vec<u8> {
+    fn stylesheet(style_cycle: bool) -> Vec<u8> {
         let std = |sti: u16, kind: u16, base: u16, next: u16, name: &str, upx: &[&[u8]]| {
             let mut std = Vec::new();
             std.extend_from_slice(&sti.to_le_bytes());
@@ -115,14 +131,20 @@ impl Word6 {
             }
             std
         };
-        let mut styles: Vec<Option<Vec<u8>>> = vec![None; 12];
+        let mut styles: Vec<Option<Vec<u8>>> = vec![None; if style_cycle { 14 } else { 12 }];
         // Built-in styles may be stored unnamed; Normal is.
         styles[0] = Some(std(0, 1, 0x0FFF, 0, "", &[&[0, 0], &[]]));
         styles[10] = Some(std(65, 2, 0x0FFF, 10, "Default Paragraph Font", &[&[]]));
         styles[11] = Some(std(0x0FFE, 1, 0, 11, "Quote", &[&[11, 0], &[86, 1]]));
+        if style_cycle {
+            styles[12] = Some(std(0x0FFE, 1, 13, 12, "Left", &[&[12, 0], &[]]));
+            // Also a second "Quote".
+            styles[13] = Some(std(0x0FFE, 1, 12, 13, "Quote", &[&[13, 0], &[]]));
+        }
+        let count = u16::try_from(styles.len()).unwrap();
         let mut stsh = Vec::new();
         stsh.extend_from_slice(&14u16.to_le_bytes());
-        for value in [12u16, 8, 1, 0x5B, 11, 0, 0] {
+        for value in [count, 8, 1, 0x5B, 11, 0, 0] {
             stsh.extend_from_slice(&value.to_le_bytes());
         }
         for style in styles {
@@ -179,13 +201,40 @@ impl Word6 {
         };
         stream.extend_from_slice(&file_order);
         let text_end = stream.len();
+        let picture_at = self.picture.map(|payload| {
+            let at = stream.len();
+            let mut header = [0u8; 0x3A];
+            header[0..4].copy_from_slice(&u32::try_from(0x3A + payload).unwrap().to_le_bytes());
+            header[4..6].copy_from_slice(&0x3Au16.to_le_bytes());
+            // MM_ANISOTROPIC, 1 x 1 inch, a 1 x 1 inch goal size.
+            header[6..8].copy_from_slice(&8u16.to_le_bytes());
+            header[8..10].copy_from_slice(&2540u16.to_le_bytes());
+            header[10..12].copy_from_slice(&2540u16.to_le_bytes());
+            header[0x1C..0x1E].copy_from_slice(&1440u16.to_le_bytes());
+            header[0x1E..0x20].copy_from_slice(&1440u16.to_le_bytes());
+            header[0x20..0x22].copy_from_slice(&1000u16.to_le_bytes());
+            header[0x22..0x24].copy_from_slice(&1000u16.to_le_bytes());
+            stream.extend_from_slice(&header);
+            // A WMF header ([MS-WMF] 2.3.2.2) padded with zero words.
+            let words = u32::try_from(payload / 2).unwrap();
+            let mut wmf = vec![1, 0, 9, 0, 0, 3];
+            wmf.extend_from_slice(&words.to_le_bytes());
+            wmf.extend_from_slice(&[0, 0, 3, 0, 0, 0, 0, 0]);
+            wmf.resize(payload, 0);
+            stream.extend_from_slice(&wmf);
+            u32::try_from(at).unwrap()
+        });
 
         // CHPX page: the listed runs, each mapped to its file positions.
         pad_to_page(&mut stream);
         let chp_page = stream.len() / 512;
         let mut runs: Vec<(usize, usize, Vec<u8>)> = Vec::new();
         for (start, end, sprms) in &self.runs {
-            runs.push((fc_of(*start), fc_of(*end - 1) + 1, sprms.clone()));
+            let mut sprms = sprms.clone();
+            if let Some(at) = sprms.windows(4).position(|window| window == PICTURE) {
+                sprms[at..at + 4].copy_from_slice(&picture_at.unwrap().to_le_bytes());
+            }
+            runs.push((fc_of(*start), fc_of(*end - 1) + 1, sprms));
         }
         runs.sort_by_key(|run| run.0);
         let mut page = [0u8; 512];
@@ -275,7 +324,7 @@ impl Word6 {
             );
             stream.extend_from_slice(bytes);
         };
-        put(&mut stream, 1, &Self::stylesheet());
+        put(&mut stream, 1, &Self::stylesheet(self.style_cycle));
         let fonts = self.font_table();
         put(&mut stream, 15, &fonts);
         let bin = |bounds: (usize, usize), page: usize| {
@@ -319,6 +368,21 @@ impl Word6 {
             cps.extend_from_slice(&(cp + 3).to_le_bytes());
             header_len = usize::try_from(cp).unwrap() + 1;
             put(&mut stream, 11, &cps);
+        }
+        if let Some(count) = self.repeated_pieces {
+            let len = u32::try_from(text.len()).unwrap();
+            let pieces = u32::try_from(count).unwrap();
+            let mut clx = vec![0x02];
+            clx.extend_from_slice(&(4 + 12 * pieces).to_le_bytes());
+            for index in 0..=pieces {
+                clx.extend_from_slice(&(index * len).to_le_bytes());
+            }
+            for _ in 0..pieces {
+                clx.extend_from_slice(&0u16.to_le_bytes());
+                clx.extend_from_slice(&u32::try_from(TEXT_START).unwrap().to_le_bytes());
+                clx.extend_from_slice(&0u16.to_le_bytes());
+            }
+            put(&mut stream, 33, &clx);
         }
         if let Some(prm) = self.fast_saved {
             let mut clx = vec![0x02];
@@ -672,26 +736,36 @@ fn encrypted_word6_documents_need_a_password_and_are_not_decrypted() {
 }
 
 #[test]
-fn far_east_word6_documents_are_refused_by_name() {
-    for document in [
-        Word6 {
-            lid: 0x0411,
+fn far_east_and_extended_character_word6_documents_are_refused_by_name() {
+    for (flags, kind) in [(0x4000, "Far East"), (0x1000, "16-bit")] {
+        let bytes = Word6 {
+            flags,
             ..Word6::new()
-        },
-        Word6 {
-            flags: 0x4000,
-            ..Word6::new()
-        },
-    ] {
-        let bytes = document.paragraph(b"x\r", 0, &[]).build();
+        }
+        .paragraph(b"x\r", 0, &[])
+        .build();
         match Package::from_bytes(&bytes) {
-            Err(error @ Error::UnsupportedLegacyDocument { nfib: 0x0065, kind }) => {
-                assert!(kind.contains("Far East"), "{kind}");
-                assert!(error.to_string().contains("Far East"), "{error}");
+            Err(
+                error @ Error::UnsupportedLegacyDocument {
+                    nfib: 0x0065,
+                    kind: found,
+                },
+            ) => {
+                assert!(found.contains(kind), "{found}");
+                assert!(error.to_string().contains(kind), "{error}");
             },
-            other => panic!("expected the Far East refusal, got {other:?}"),
+            other => panic!("expected the {kind} refusal, got {other:?}"),
         }
     }
+    // A Far East language alone, without the Far East flag, is single-byte
+    // text, as LibreOffice reads it.
+    let japanese = Word6 {
+        lid: 0x0411,
+        ..Word6::new()
+    }
+    .paragraph(b"Plain\r", 0, &[])
+    .open();
+    assert_eq!(japanese.document().text().unwrap(), "Plain\r");
 }
 
 #[test]
@@ -739,6 +813,183 @@ fn the_package_keeps_and_publishes_the_original_word6_bytes() {
     let bytes = Word6::new().paragraph(b"Keep me\r", 0, &[]).build();
     let package = Package::from_bytes(&bytes).unwrap();
     assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
+/// Source limits whose aggregate ceiling is `bytes`.
+fn aggregate_limit(bytes: usize) -> OpenOptions {
+    OpenOptions::default().source_limits(
+        litchi_doc::SourceLimits::builder()
+            .max_aggregate_bytes(bytes)
+            .unwrap()
+            .build()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn pieces_that_repeat_more_text_than_the_stream_holds_are_corrupt() {
+    // Ten thousand pieces each list the same 100 bytes: a million
+    // characters from a stream of a few kilobytes.
+    let text = [b"x".repeat(99), b"\r".to_vec()].concat();
+    let bytes = Word6 {
+        repeated_pieces: Some(10_000),
+        ..Word6::new()
+    }
+    .paragraph(&text, 0, &[])
+    .build();
+    match Package::from_bytes(&bytes) {
+        Err(Error::Corrupted(message)) => assert!(message.contains("piece table"), "{message}"),
+        other => panic!("expected a corrupt piece table, got {other:?}"),
+    }
+}
+
+#[test]
+fn pieces_that_share_bytes_are_charged_by_character() {
+    // Twenty pieces share the same 100 bytes, which the stream can hold; the
+    // reader still decodes 2,000 characters.
+    let text = [b"x".repeat(99), b"\r".to_vec()].concat();
+    let document = Word6 {
+        repeated_pieces: Some(20),
+        ..Word6::new()
+    }
+    .paragraph(&text, 0, &[]);
+    let bytes = document.build();
+    let stream = document.word_document().len();
+    let package = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(package.document().text().unwrap().chars().count(), 2_000);
+    // The text image (twice the stream) fits; the characters do not.
+    let limit = 2 * stream + 1024 + 2_000;
+    match Package::from_bytes_with_options(&bytes, aggregate_limit(limit)) {
+        Err(Error::Limit {
+            kind: litchi_doc::SourceLimitKind::AggregateBytes,
+            maximum,
+            ..
+        }) => assert_eq!(maximum, limit as u64),
+        other => panic!("expected the aggregate limit, got {other:?}"),
+    }
+}
+
+#[test]
+fn repeated_picture_references_share_one_lowered_copy() {
+    // Twenty picture runs name the same 8 KB metafile.
+    let mut picture = vec![68, 4];
+    picture.extend_from_slice(&PICTURE);
+    picture.extend_from_slice(&[117, 1]);
+    let mut document = Word6 {
+        picture: Some(8 * 1024),
+        ..Word6::new()
+    }
+    .paragraph(&[[1u8; 20].as_slice(), b"\r"].concat(), 0, &[]);
+    for index in 0..20 {
+        document = document.run(index, index + 1, &picture);
+    }
+    let stream = document.word_document().len();
+    let package = document.open();
+    let data = package.document().data_stream().unwrap().len();
+    // The zero prefix, one 68-byte header and one payload.
+    assert_eq!(data, stream + 68 + 8 * 1024);
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
+}
+
+#[test]
+fn lowered_pictures_are_charged_before_they_are_copied() {
+    let mut picture = vec![68, 4];
+    picture.extend_from_slice(&PICTURE);
+    picture.extend_from_slice(&[117, 1]);
+    let with_picture = Word6 {
+        picture: Some(32 * 1024),
+        ..Word6::new()
+    }
+    .paragraph(b"\x01\r", 0, &[])
+    .run(0, 1, &picture);
+    let without_picture = Word6 {
+        picture: Some(32 * 1024),
+        ..Word6::new()
+    }
+    .paragraph(b"\x01\r", 0, &[]);
+    let stream = with_picture.word_document().len();
+    // Room for the text image and the tables, not for the Data stream's
+    // prefix and the copied picture.
+    let limit = 2 * stream + 1024 + 16 * 1024;
+    assert!(
+        Package::from_bytes_with_options(&without_picture.build(), aggregate_limit(limit)).is_ok()
+    );
+    assert!(matches!(
+        Package::from_bytes_with_options(&with_picture.build(), aggregate_limit(limit)),
+        Err(Error::Limit {
+            kind: litchi_doc::SourceLimitKind::AggregateBytes,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn inconsistent_section_columns_and_operands_are_repaired_and_recorded() {
+    // One column marked unequal with a width for a second column, a widow
+    // control byte of 0x30, and a row whose second boundary falls back.
+    let mut definition = vec![190, 0, 0, 2];
+    for boundary in [0i16, 1440, 720] {
+        definition.extend_from_slice(&boundary.to_le_bytes());
+    }
+    definition.extend_from_slice(&[0; 20]);
+    let cb = u16::try_from(definition.len() - 3 + 1).unwrap();
+    definition[1..3].copy_from_slice(&cb.to_le_bytes());
+    let mut row_end = vec![24, 1, 25, 1];
+    row_end.extend_from_slice(&definition);
+    let package = Word6 {
+        section: vec![144, 0, 0, 138, 0, 136, 1, 0x40, 0x06],
+        ..Word6::new()
+    }
+    .paragraph(b"Body\r", 0, &[51, 0x30])
+    .paragraph(b"A\x07", 0, &[24, 1])
+    .paragraph(b"B\x07", 0, &[24, 1])
+    .paragraph(b"\x07", 0, &row_end)
+    .open();
+    let document = package.document();
+    assert_eq!(document.sections().len(), 1);
+    assert!(document.paragraphs().unwrap()[0].properties().widow_control);
+    assert_eq!(document.tables().unwrap().len(), 1);
+    let defects = word6_defects(&package);
+    for expected in [
+        Defect::SectionColumns,
+        Defect::BooleanOperand,
+        Defect::TableBoundary,
+    ] {
+        assert!(defects.contains(&expected), "{expected:?} in {defects:?}");
+    }
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
+}
+
+#[test]
+fn style_inheritance_cycles_are_cut_and_recorded() {
+    let package = Word6 {
+        style_cycle: true,
+        ..Word6::new()
+    }
+    .paragraph(b"Left\r", 12, &[])
+    .open();
+    let document = package.document();
+    assert_eq!(document.text().unwrap(), "Left\r");
+    assert!(word6_defects(&package).contains(&Defect::StyleLink));
+    // The duplicated name is reported against the second "Quote" by its
+    // Word 6 index, not by the Word 97 slot it moved to.
+    let duplicates: Vec<_> = word97_repairs(&package)
+        .into_iter()
+        .filter(|defect| {
+            defect.defect
+                == litchi_doc::Defect::Stylesheet(litchi_doc::StylesheetDefect::DuplicateStyleName)
+        })
+        .map(|defect| defect.context)
+        .collect();
+    assert_eq!(duplicates, [13]);
 }
 
 fn fixture(name: &str) -> Package {

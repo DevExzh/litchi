@@ -187,6 +187,12 @@ impl Fib {
         self.flags & 0x4000 != 0
     }
 
+    /// Whether the document stores 16-bit characters (`fExtChar`).
+    #[must_use]
+    pub const fn has_extended_characters(&self) -> bool {
+        self.flags & 0x1000 != 0
+    }
+
     /// The password verifier of an encrypted document (`lKey`).
     #[must_use]
     pub const fn key(&self) -> u32 {

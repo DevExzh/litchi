@@ -1134,7 +1134,8 @@ pub struct ToleratedDefect {
     /// Which defect class was repaired.
     pub defect: Defect,
     /// Where the defect was found: the style index within the stylesheet for
-    /// a [`Defect::Stylesheet`], the SPRM opcode for a [`Defect::Sprm`], the
+    /// a [`Defect::Stylesheet`] (for a Word 6.0/95 document, its Word 6
+    /// style index, as for a [`Defect::Style`]), the SPRM opcode for a [`Defect::Sprm`], the
     /// offending 16-bit Stshif word for a [`Defect::Stshif`], and the FIB
     /// `rgFcLcb` pointer index for a [`Defect::AuxiliaryTable`] (the style
     /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`]), and
@@ -1217,6 +1218,16 @@ impl ToleranceReport {
             });
         } else {
             self.unrecorded = self.unrecorded.saturating_add(1);
+        }
+    }
+
+    /// Replace the style-index context of every [`Defect::Stylesheet`] and
+    /// [`Defect::Style`] entry with `map(context)`.
+    pub(crate) fn map_style_contexts(&mut self, map: impl Fn(u32) -> u32) {
+        for tolerated in &mut self.defects {
+            if matches!(tolerated.defect, Defect::Stylesheet(_) | Defect::Style(_)) {
+                tolerated.context = map(tolerated.context);
+            }
         }
     }
 

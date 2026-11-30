@@ -329,6 +329,81 @@ pub(super) struct Owned {
     length_prefix: Vec<u8>,
 }
 
+/// Make a section's column SPRMs consistent the way Word lays the section
+/// out: a column width or spacing for a column the section does not have is
+/// dropped, and a section of unequal columns that is missing a width or
+/// spacing, or has a single column, has evenly spaced columns. Returns
+/// whether anything changed.
+pub(super) fn repair_columns(sprms: &mut Vec<Owned>) -> bool {
+    let last = |opcode: u8| sprms.iter().rev().find(|sprm| sprm.opcode == opcode);
+    let columns = last(144)
+        .and_then(|sprm| word(&sprm.operand))
+        .map_or(1, |count| usize::from(count) + 1);
+    let even = last(138).is_none_or(|sprm| sprm.operand.first() != Some(&0));
+    let before = sprms.len();
+    // sprmSDxaColWidth (136) and sprmSDxaColSpacing (137) name their
+    // column in the first operand byte.
+    sprms.retain(|sprm| match sprm.opcode {
+        136 => sprm
+            .operand
+            .first()
+            .is_some_and(|&index| usize::from(index) < columns),
+        137 => sprm
+            .operand
+            .first()
+            .is_some_and(|&index| usize::from(index) + 1 < columns),
+        _ => true,
+    });
+    let mut changed = sprms.len() != before;
+    if !even {
+        let has = |opcode: u8, index: usize| {
+            sprms
+                .iter()
+                .any(|sprm| sprm.opcode == opcode && sprm.operand.first() == Some(&(index as u8)))
+        };
+        let complete = columns > 1
+            && (0..columns).all(|index| has(136, index))
+            && (0..columns - 1).all(|index| has(137, index));
+        if !complete {
+            sprms.retain(|sprm| !matches!(sprm.opcode, 136..=138));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The Word 6 opcodes whose operand is a Boolean byte (not a character
+/// property toggle, which also takes 128 and 129).
+const fn is_boolean(opcode: u8) -> bool {
+    matches!(
+        opcode,
+        6 | 7
+            | 8
+            | 9
+            | 14
+            | 24
+            | 25
+            | 44
+            | 50
+            | 51
+            | 65
+            | 66
+            | 67
+            | 71
+            | 75
+            | 117
+            | 118
+            | 138
+            | 139
+            | 143
+            | 150
+            | 151
+            | 158
+            | 185
+            | 186
+    )
+}
+
 /// The decoding hints a character property group carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct CharacterHints {
@@ -404,7 +479,29 @@ pub(super) fn lower(
         let Some((_, lowering)) = opcode(sprm.opcode) else {
             continue;
         };
-        let operand = sprm.operand.as_slice();
+        let normalised;
+        let normalised_spacing;
+        let operand =
+            if is_boolean(sprm.opcode) && sprm.operand.first().is_some_and(|&value| value > 1) {
+                // Word and LibreOffice read any nonzero Boolean byte as true.
+                report.record_once(Defect::BooleanOperand, sprm.opcode);
+                normalised = [1u8];
+                &normalised[..]
+            } else if sprm.opcode == 20
+                && sprm.operand.len() == 4
+                && sprm.operand[2..] != [0, 0]
+                && sprm.operand[2..] != [1, 0]
+            {
+                // LSPD.fMultLinespace: any nonzero value selects a multiple.
+                report.record_once(Defect::BooleanOperand, sprm.opcode);
+                let mut spacing = [0u8; 4];
+                spacing[..2].copy_from_slice(&sprm.operand[..2]);
+                spacing[2] = 1;
+                normalised_spacing = spacing;
+                &normalised_spacing[..]
+            } else {
+                sprm.operand.as_slice()
+            };
         match lowering {
             Lowering::Same(op) => {
                 put(&mut out, op, operand);
@@ -704,7 +801,21 @@ fn table_definition(out: &mut Vec<u8>, operand: &[u8], location: u32, report: &m
     };
     let stored = (operand.len() - boundaries_end) / 10;
     let mut data = Vec::with_capacity(boundaries_end + cells * 20);
-    data.extend_from_slice(boundaries);
+    data.push(boundaries[0]);
+    let mut previous = i16::MIN;
+    let mut raised = false;
+    for pair in boundaries[1..].chunks_exact(2) {
+        let mut boundary = i16::from_le_bytes([pair[0], pair[1]]);
+        if boundary < previous {
+            boundary = previous;
+            raised = true;
+        }
+        previous = boundary;
+        data.extend_from_slice(&boundary.to_le_bytes());
+    }
+    if raised {
+        report.record(Defect::TableBoundary, location);
+    }
     for index in 0..cells.min(stored) {
         let tc = &operand[boundaries_end + index * 10..boundaries_end + index * 10 + 10];
         // Word 6 sets bit 0 on the first cell of a merged range and bit 1 on

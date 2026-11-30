@@ -68,6 +68,16 @@ impl PieceTable {
                 }
             },
         };
+        // Fast-saved pieces may share a few bytes (a reused paragraph mark),
+        // but every character is a stream byte: a table that lists more
+        // characters than the stream holds repeats text without bound.
+        if u64::from(table.character_count()) > word_document.len() as u64 {
+            return Err(Error::Corrupted(format!(
+                "Word 6 piece table lists {} characters in a {}-byte WordDocument",
+                table.character_count(),
+                word_document.len()
+            )));
+        }
         for piece in &table.pieces {
             let end = u64::from(piece.fc) + u64::from(piece.len());
             if end > word_document.len() as u64 {
@@ -167,14 +177,10 @@ pub(super) fn language_code_page(lid: u16) -> u32 {
         // Estonian, Latvian, Lithuanian.
         0x25..=0x27 => 1257,
         0x2A => 1258,
-        // Chinese, Japanese and Korean are refused before decoding.
+        // Chinese, Japanese and Korean text in a document without the Far
+        // East flag is single-byte; double-byte fonts are recorded.
         _ => 1252,
     }
-}
-
-/// Whether a language identifier names a double-byte (Far East) language.
-pub(super) const fn is_far_east_language(lid: u16) -> bool {
-    matches!(lid & 0x03FF, 0x04 | 0x11 | 0x12)
 }
 
 /// The decoding a font with Windows character set `chs` selects, or `None`
