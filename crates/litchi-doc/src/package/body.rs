@@ -185,6 +185,7 @@ impl Package {
         observer: impl FnMut(body_text::DiagnosticEvent) + 'a,
         cfb_observer: impl FnMut(body_text::CfbParseEvent) + 'a,
     ) -> Result<Edit<'a, super::edit::ProfiledOpen<'a>>> {
+        self.refuse_read_only()?;
         let options = self.constrained_edit_options(options);
         Ok(Edit::from_profiled(
             self.clone(),

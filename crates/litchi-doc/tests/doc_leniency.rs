@@ -116,9 +116,30 @@ fn opting_in_recovers_the_document_and_records_the_repair() {
 /// a hard error in both modes, so opting in cannot mask real corruption.
 #[test]
 fn structural_defects_stay_fatal_when_tolerating_stylesheet_defects() {
-    // Word 6.0 predates the table stream entirely; no stylesheet tolerance can
-    // make it readable.
-    let mut package = Reader::open(fixture("word6-no-table-stream.doc")).expect("container opens");
+    // A Word 6.0 document whose FIB points its piece table (fcClx at 0x160)
+    // at ordinary text, so the CLX has no piece descriptor table.
+    let original = std::fs::read(fixture("word6-no-table-stream.doc")).unwrap();
+    let mut source =
+        litchi_cfb::OleFile::open(Cursor::new(original), litchi_cfb::OleFileLimits::default())
+            .unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in source.list_streams() {
+        let names = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut bytes = source.open_stream(&names).unwrap();
+        if names == ["WordDocument"] {
+            let text_start = u32::from_le_bytes(bytes[0x18..0x1C].try_into().unwrap());
+            bytes[0x160..0x164].copy_from_slice(&text_start.to_le_bytes());
+            bytes[0x164..0x168].copy_from_slice(&16u32.to_le_bytes());
+        }
+        if names.len() > 1 {
+            writer.create_storage(&names[..names.len() - 1]).unwrap();
+        }
+        writer.create_stream(&names, &bytes).unwrap();
+    }
+    let mut corrupted = Cursor::new(Vec::new());
+    writer.write_to(&mut corrupted).unwrap();
+    let mut package =
+        Reader::from_reader(Cursor::new(corrupted.into_inner())).expect("container opens");
 
     assert!(
         package

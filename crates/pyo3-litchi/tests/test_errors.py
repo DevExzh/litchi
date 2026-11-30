@@ -194,9 +194,9 @@ class UnsupportedInputTests(unittest.TestCase):
             L.Document.open(fixture("ole/doc/PasswordProtected.doc"))
         self.assertIn("password", str(caught.exception).lower())
 
-    def test_unsupported_word_version(self) -> None:
-        with self.assertRaises(ValueError):
-            L.Document.open(fixture("ole/doc/word6-no-table-stream.doc"))
+    def test_word6_document_opens(self) -> None:
+        document = L.Document.open(fixture("ole/doc/word6-no-table-stream.doc"))
+        self.assertIn("The quick brown fox", document.text())
 
 
 class SourceChangeTests(unittest.TestCase):
@@ -307,9 +307,6 @@ class MessageSnapshotTests(unittest.TestCase):
                  "the Doc document is encrypted (suggestion: remove the password in the"
                  " application that created the file; litchi_py cannot unlock encrypted"
                  " documents yet)"),
-                (L.Document, fixture("ole/doc/word6-no-table-stream.doc"),
-                 "Word 6.0 documents (nFib 0x0065) predate the Word 97 binary format and"
-                 " are not supported"),
             ]
             for relative, name in zip(FLAT_ODF[:1], ("Odf",)):
                 rows += [(opener, fixture(relative), self.FLAT.format(name)) for opener in OPENERS]

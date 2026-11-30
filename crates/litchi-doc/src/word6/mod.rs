@@ -1,0 +1,259 @@
+//! Word 6.0 and Word 95 (`.doc`) documents.
+//!
+//! Word 6.0 (1993) and Word 95 (Word 7.0) wrote the compound-file binary
+//! format that MS-DOC later extended. They keep every table that Word 97
+//! moved into the `0Table`/`1Table` stream inside `WordDocument`, store text
+//! as 8-bit characters in the document's code page, and encode property
+//! modifiers with one-byte opcodes.
+//!
+//! [`crate::Package`] opens such a file directly: the reader parses the
+//! Word 6.0/95 structures and presents them through the same
+//! [`crate::Document`] model as a Word 97 document, so paragraphs, runs,
+//! tables, fields, notes, headers, sections and styles read the same way.
+//! [`crate::Document::word_version`] names the release that wrote the file.
+//!
+//! The format is read-only. Everything the reader cannot carry into the
+//! document model is listed, never dropped silently: each entry appears in
+//! [`crate::Document::tolerance_report`] as a [`crate::Defect::Word6`] entry
+//! with the [`Defect`] class and the original `WordDocument` location, and
+//! [`crate::Document::word6_omissions`] lists the omitted feature kinds.
+//!
+//! Word for Windows 1.x/2.x and Word for DOS files are not compound files and
+//! are not read. Far East (double-byte) Word 6.0/95 documents and those that
+//! store 16-bit characters are refused with
+//! [`crate::Error::UnsupportedLegacyDocument`]. An edit of any Word 6.0/95
+//! package returns [`crate::Error::ReadOnly`].
+
+mod fib;
+mod fkp;
+mod lower;
+mod sprm;
+mod strings;
+mod styles;
+mod text;
+
+pub use fib::Fib;
+pub(crate) use lower::lower;
+
+impl crate::Package {
+    /// The Word 6.0/95 release that wrote this package's document, or
+    /// `None` for a Word 97 or later document; see
+    /// [`crate::Document::word_version`].
+    #[must_use]
+    pub fn word_version(&self) -> Option<Version> {
+        self.document().word_version()
+    }
+
+    /// Refuse a change to a Word 6.0/95 package, which is read-only.
+    pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
+        match self.word_version() {
+            Some(version) => Err(crate::Error::ReadOnly(version)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The Word release that wrote a Word 6.0/95 document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Version {
+    /// Word 6.0 for Windows or the Macintosh (`nFib` 0x0065 through 0x0067).
+    Word6,
+    /// Word 95, also called Word 7.0 (`nFib` 0x0068 and 0x0069).
+    Word95,
+}
+
+impl Version {
+    /// The release for an `nFib` value, or `None` outside 0x0065..=0x0069.
+    #[must_use]
+    pub const fn from_nfib(nfib: u16) -> Option<Self> {
+        match nfib {
+            0x0065..=0x0067 => Some(Self::Word6),
+            0x0068 | 0x0069 => Some(Self::Word95),
+            _ => None,
+        }
+    }
+
+    /// The release's name, as Word's own documentation spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Word6 => "Word 6.0",
+            Self::Word95 => "Word 95",
+        }
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// A Word 6.0/95 feature the document model does not carry.
+///
+/// The text of every omitted feature stays in the document; what is lost is
+/// the feature's own structure, as each variant says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Omission {
+    /// Paragraph auto-numbering (`ANLD`, `sprmPAnld`) and section outline
+    /// numbering (`OLST`, `sprmSOlstAnm`). The paragraphs keep their text and
+    /// formatting but carry no list membership or generated number.
+    AutoNumbering,
+    /// Drawing-layer objects (`PlcfdoaMom`/`PlcfdoaHdr`): lines, shapes and
+    /// the frames of text boxes. A text box's text stays in its story.
+    DrawingObjects,
+    /// An inline picture whose stored form is not a Windows metafile, such
+    /// as an embedded bitmap or a linked file. The run keeps its character.
+    Picture,
+    /// WordBasic macros and the macro story of a template.
+    Macros,
+    /// The ranges comments cover (`PlcfAtnbkf`/`PlcfAtnbkl`). Each comment
+    /// keeps its text, author and reference position.
+    CommentRanges,
+    /// Glossary (AutoText) entries of a template.
+    Glossary,
+    /// Keyboard, menu and toolbar customizations (`Cmds`).
+    Customizations,
+    /// A text box story's positioning table (`PlcftxbxTxt`). The text box
+    /// text stays in the document text.
+    TextBoxes,
+}
+
+impl Omission {
+    /// A short, stable description of what is not carried.
+    #[must_use]
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::AutoNumbering => "auto-numbered paragraphs carry no list numbering",
+            Self::DrawingObjects => "drawing-layer objects are not read",
+            Self::Picture => "a picture that is not a Windows metafile is not read",
+            Self::Macros => "WordBasic macros are not read",
+            Self::CommentRanges => "comment ranges are not read; comments keep their position",
+            Self::Glossary => "glossary (AutoText) entries are not read",
+            Self::Customizations => "keyboard, menu and toolbar customizations are not read",
+            Self::TextBoxes => "text box positions are not read; their text is kept",
+        }
+    }
+}
+
+/// The class of a Word 6.0/95 deviation the reader repaired, or of a feature
+/// it omitted.
+///
+/// This enumeration is closed by design: it is the exhaustive contract of
+/// what reading a Word 6.0/95 document may change. Every variant is applied
+/// under every [`crate::Leniency`] variant and recorded as a
+/// [`crate::Defect::Word6`] entry. The recorded
+/// [`crate::ToleratedDefect::context`] is the byte offset in the original
+/// `WordDocument` stream of the structure concerned, or the one-byte Word 6
+/// SPRM opcode for the SPRM classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Defect {
+    /// A feature the document model does not carry; see [`Omission`]. The
+    /// context is the offset of the feature's table, or 0.
+    Omitted(Omission),
+    /// A SPRM opcode Word 6.0/95 does not define. As in LibreOffice, it is
+    /// read as a variable-length SPRM with a length byte and skipped.
+    UnknownSprm,
+    /// A Word 6.0/95 property with no Word 97 counterpart in the document
+    /// model (for example a relative font-size change). The SPRM is skipped;
+    /// its run or paragraph keeps every other property. Recorded once per
+    /// opcode.
+    UnmappedSprm,
+    /// A paragraph or section Boolean byte, or a line-spacing multiple flag
+    /// (`LSPD.fMultLinespace`), was neither 0 nor 1. It is lowered as the
+    /// value LibreOffice's Word 6 reader gives it: the low bit for keep
+    /// lines, keep with next, page break before and widow control; true only
+    /// for 1 for the row end and the multiple flag; true for any nonzero
+    /// value for line numbering, hyphenation and the section flags.
+    /// Recorded once per opcode.
+    BooleanOperand,
+    /// A section's column SPRMs named columns the section does not have, or
+    /// described unequal columns without every width and spacing. The extra
+    /// entries are dropped and such a section has evenly spaced columns.
+    SectionColumns,
+    /// A table row's cell boundaries decreased. Each boundary below the one
+    /// before it is raised to it, leaving a zero-width cell.
+    TableBoundary,
+    /// A tab-stop change (`sprmPChgTabsPapx`) listed its positions out of
+    /// order or more than once. The positions are sorted, as Word 97
+    /// requires, and a repeated position keeps its last definition.
+    /// Recorded once per document.
+    TabStops,
+    /// Fast-saved pieces shared their bytes so often that confining the
+    /// table properties of a piece modifier to its row ends would split the
+    /// piece table past one split per piece and paragraph. The remaining
+    /// pieces keep their whole modifier. Recorded once per document.
+    PieceSplit,
+    /// A property group ended inside a SPRM. The incomplete SPRM is dropped;
+    /// the SPRMs before it are kept.
+    TruncatedSprm,
+    /// The `PlcfBteChpx` or `PlcfBtePapx` listed fewer pages than the FIB's
+    /// `cpnBte` count, as Word 6.0 writes when it runs short of memory. The
+    /// missing entries are completed from `pnChpFirst`/`pnPapFirst` with
+    /// consecutive pages, as Word and LibreOffice do.
+    IncompleteBinTable,
+    /// A formatted disk page (`FKP`) or bin-table entry outside the stream,
+    /// or with an unreadable layout. Its runs read with default properties.
+    FormattedDiskPage,
+    /// A style property Word 97 does not allow in a style definition. The
+    /// property is dropped from the style; the context is the style index.
+    StyleProperty,
+    /// A user-defined style without a name. It is named "Style" followed by
+    /// its Word 97 style index, so every style stays addressable by name.
+    StyleName,
+    /// A style whose base or next style index names no style. The link reads
+    /// as absent (base) or as the style itself (next).
+    StyleLink,
+    /// A font that names a double-byte character set in a document that is
+    /// not a Far East document. Its text is decoded with the document code
+    /// page, as LibreOffice falls back to.
+    FontCharacterSet,
+    /// A comment story started with the page-number heading field Word 6
+    /// prints above a comment. The story starts at its U+0005 reference
+    /// mark instead, as in Word 97; the heading stays in the document text.
+    /// Recorded once per document.
+    CommentHeading,
+    /// A header or footer story the section flags call for but the
+    /// `PlcfHdd` does not list, or the reverse. The story reads as empty, or
+    /// the unlisted story is ignored.
+    HeaderStory,
+    /// A section, note or field table whose character positions or entries
+    /// are inconsistent. The table reads as absent.
+    Table,
+}
+
+impl Defect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::Omitted(omission) => omission.description(),
+            Self::UnknownSprm => "skipped an undefined Word 6 SPRM as a variable-length SPRM",
+            Self::UnmappedSprm => "skipped a Word 6 property that has no Word 97 counterpart",
+            Self::BooleanOperand => "read the non-0/1 Boolean operand as Word 6 readers do",
+            Self::SectionColumns => "dropped the inconsistent column entries of the section",
+            Self::TableBoundary => "raised each decreasing cell boundary to the one before it",
+            Self::TabStops => "sorted the tab-stop positions and dropped repeated ones",
+            Self::PieceSplit => "applied the piece modifiers unsplit past the split limit",
+            Self::TruncatedSprm => "dropped a SPRM that its property group truncates",
+            Self::IncompleteBinTable => {
+                "completed the bin table with consecutive formatted disk pages"
+            },
+            Self::FormattedDiskPage => "read an unreadable formatted disk page as unformatted",
+            Self::StyleProperty => "dropped a property Word 97 does not allow in a style",
+            Self::StyleName => "named an unnamed user-defined style after its index",
+            Self::StyleLink => "read a style link that names no style as absent",
+            Self::FontCharacterSet => {
+                "decoded a double-byte font's text with the document code page"
+            },
+            Self::CommentHeading => {
+                "started each comment at its reference mark, after its heading field"
+            },
+            Self::HeaderStory => "reconciled the header stories with the section flags",
+            Self::Table => "read an inconsistent table as absent",
+        }
+    }
+}

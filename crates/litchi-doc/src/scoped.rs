@@ -126,6 +126,9 @@ impl Base {
         package: &Package,
         options: EditOptions,
     ) -> Result<Self, Failure> {
+        // Every scoped family editor starts here, so a read-only Word
+        // 6.0/95 package refuses them all here.
+        package.refuse_read_only()?;
         Ok(Self {
             package: package.clone(),
             bytes: Arc::new(std::sync::Mutex::new(None)),

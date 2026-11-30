@@ -435,6 +435,54 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 Reason::NotYetSupported,
             )?;
         }
+        self.report_word6()
+    }
+
+    /// Record what reading a Word 6.0/95 source omitted or repaired: an
+    /// omitted feature is a dropped construct, a repaired property an
+    /// approximated one. Each class is recorded once.
+    fn report_word6(&mut self) -> Result<()> {
+        use litchi_doc::word6::{Defect, Omission};
+        if self.document.word_version().is_none() {
+            return Ok(());
+        }
+        let mut seen = Vec::new();
+        for tolerated in self.document.tolerance_report().defects() {
+            let litchi_doc::Defect::Word6(defect) = tolerated.defect else {
+                continue;
+            };
+            if seen.contains(&defect) {
+                continue;
+            }
+            seen.push(defect);
+            let category = match defect {
+                Defect::Omitted(Omission::AutoNumbering) => Category::Numbering,
+                Defect::Omitted(Omission::DrawingObjects | Omission::TextBoxes) => Category::Shapes,
+                Defect::Omitted(Omission::Picture) => Category::Images,
+                Defect::Omitted(Omission::Macros) => Category::Macros,
+                Defect::Omitted(Omission::CommentRanges) | Defect::CommentHeading => {
+                    Category::Comments
+                },
+                Defect::Omitted(Omission::Customizations) => Category::Settings,
+                Defect::HeaderStory => Category::HeadersFooters,
+                Defect::StyleProperty | Defect::StyleLink | Defect::StyleName => Category::Styles,
+                Defect::FontCharacterSet => Category::Text,
+                Defect::TabStops
+                | Defect::UnmappedSprm
+                | Defect::UnknownSprm
+                | Defect::TruncatedSprm
+                | Defect::FormattedDiskPage
+                | Defect::IncompleteBinTable => Category::CharacterFormatting,
+                _ => Category::Other,
+            };
+            if matches!(defect, Defect::Omitted(_)) {
+                self.recorder
+                    .dropped(category, Location::Document, Reason::NotYetSupported)?;
+            } else {
+                self.recorder
+                    .degraded(category, Location::Document, Reason::Approximated)?;
+            }
+        }
         Ok(())
     }
 }

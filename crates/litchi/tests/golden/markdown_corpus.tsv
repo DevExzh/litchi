@@ -29,6 +29,10 @@
 # (`{\nofpages1}`) and starred text members (`{\*\company ...}`) are read, so the
 # metadata+html front matter of 39 RTF fixtures gains those properties;
 # tdf167569-2.rtf, whose revision root is missing from its rsidtbl, now opens.
+govdocs1/doc/381233.doc	3227:05e667f7f5230afc	=	3154:0872198d7704e0d5	=	3618:7ac6f3287e109ca5	=
+govdocs1/doc/387660.doc	11023:297a4f7002a08ba0	=	10806:94ee02c3f48dc64f	=	14149:406ca62dc8f425f1	=
+govdocs1/doc/532241.doc	932:121fafc9c5e5c3dd	=	921:6dcbeb7b571f8820	=	932:121fafc9c5e5c3dd	=
+govdocs1/doc/894533.doc	!Unsupported	=	=	=	=	=
 libreoffice-core/embeddedobj/qa/cppunit/data/insert-file-config.doc	7:8a7794b77af2325b	=	=	=	318:4e260bdec9bb7b2d	=
 libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/oox/qa/unit/data/import-mce.pptx	14:49ab1e161df49d26	=	=	=	266:40d1b49dccbc32a6	=
@@ -235,7 +239,7 @@ ole/doc/ThreeColFoot.doc	300:b411d0b92f0be5a4	=	296:634ea2f4d27770a8	=	620:4e390
 ole/doc/ThreeColHead.doc	304:39ae3723035a9115	=	300:b1c3b3ccce4220b1	=	624:c903d84a665e26c1	=
 ole/doc/ThreeColHeadFoot.doc	369:e1386969286abc89	=	365:21045ae5fe7deb8d	=	689:6131f85a41d75705	=
 ole/doc/cfb-truncated-final-sector.doc	121:b40a33e2ac583471	=	=	=	513:84c3e4ea6dceb293	=
-ole/doc/cfb-v3-uninitialized-size-high-word.doc	!InvalidFormat	=	=	=	=	=
+ole/doc/cfb-v3-uninitialized-size-high-word.doc	3998:bb97f1e486dc2a0a	=	3971:61174b9bf699cebb	=	4415:37f8097d9ac6af77	=
 ole/doc/cjklist30.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist31.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist34.doc	!Unsupported	=	=	=	=	=
@@ -258,7 +262,7 @@ ole/doc/table-merged-cells.doc	299:2d70d5e35e676113	=	=	=	1281:b339e7d42daadf66	
 ole/doc/tdf71749_with_footnote.doc	!Unsupported	=	=	=	=	=
 ole/doc/testPictures.doc	!Unsupported	=	=	=	=	=
 ole/doc/watermark.doc	!Unsupported	=	=	=	=	=
-ole/doc/word6-no-table-stream.doc	!InvalidFormat	=	=	=	=	=
+ole/doc/word6-no-table-stream.doc	45:4967a4ca96141a2c	=	=	=	327:431ce6965a773b4f	=
 ole/ppt/SampleShow.ppt	268:6e0c01377b7d2437	=	=	=	635:0d1e2b682bada2d5	=
 ole/ppt/empty.ppt	0:cbf29ce484222325	=	=	=	211:3585cd9c3f3a3930	=
 ole/ppt/empty_textbox.ppt	76:3f7b50fe63db0546	=	=	=	327:808606b21f07a759	=
@@ -360,9 +364,9 @@ poi/test-data/document/saved-by-table.doc	28434:f080393c2d478c19	=	28042:0e278b6
 poi/test-data/document/test.doc	564:5e883ba0dd103b94	=	521:3e537dee9e1f5913	=	564:5e883ba0dd103b94	=
 poi/test-data/document/testComment.docx	!Unsupported	=	=	=	=	=
 poi/test-data/document/word_with_embeded.doc	!Unsupported	=	=	=	=	=
-poi/test-data/hpsf/TestBug52117.doc	!InvalidFormat	=	=	=	=	=
+poi/test-data/hpsf/TestBug52117.doc	706:7e30073524f72597	=	=	=	1058:f46207d528018eb2	=
 poi/test-data/hpsf/TestGermanWord90.doc	117:f1cbab41bfed7bd7	=	=	=	591:2255d66c1fb7599c	=
-poi/test-data/hpsf/TestMickey.doc	!InvalidFormat	=	=	=	=	=
+poi/test-data/hpsf/TestMickey.doc	626:40ccca4e534eb441	=	580:d80321a229b3b969	=	1089:914b842acad4d10e	=
 poi/test-data/hpsf/TestNon4ByteBoundary.doc	238:0b20c8a234a6439f	=	204:e57f41f4060bc9d5	=	575:306f7fe882a413f2	=
 poi/test-data/integration/test_recursive_embedded.docx	6703:04e82eca61951f1d	=	=	=	6861:d70c9635af7572a9	=
 poi/test-data/openxml4j/OPCCompliance_CoreProperties_AlternateTimezones.docx	4469:0eb9648cad17ede7	=	=	=	4742:861fef1461544172	=
