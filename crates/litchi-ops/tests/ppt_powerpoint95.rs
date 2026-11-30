@@ -167,3 +167,23 @@ fn capabilities_report_the_read_only_surface() {
         assert!(capabilities.verb(Verb::Export).is_supported());
     }
 }
+
+#[cfg(all(feature = "conversion", feature = "pptx"))]
+#[test]
+fn conversion_to_pptx_carries_the_slide_text() {
+    for file in owners(FIXTURE) {
+        let converted = file.convert_to(litchi_core::FileFormat::Pptx).unwrap();
+        assert!(
+            converted
+                .report
+                .findings_in(litchi_convert::Category::CharacterFormatting)
+                .next()
+                .is_some()
+        );
+        let pptx = litchi_ops::open_bytes(converted.output).unwrap();
+        assert_eq!(pptx.format(), Some(litchi_core::FileFormat::Pptx));
+        let slides = pptx.presentation().unwrap().slides().unwrap();
+        assert_eq!(slides.len(), 3);
+        assert!(slides[2].text().unwrap().contains("Short-term Plan"));
+    }
+}
