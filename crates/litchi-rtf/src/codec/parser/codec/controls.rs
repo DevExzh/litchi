@@ -60,6 +60,19 @@ fn frame_toggle(value: Option<i32>, name: &str) -> crate::Result<bool> {
 }
 
 impl Parser<'_> {
+    /// Record that a value was ignored or clamped; see
+    /// [`crate::leniency::ParameterDefect::OutOfRangeValue`].
+    pub(super) fn record_table_width_repair(&mut self, offset: usize) {
+        Self::record_out_of_range_value(&mut self.tolerance, offset);
+    }
+
+    pub(super) fn record_out_of_range_value(
+        tolerance: &mut crate::leniency::ToleranceReport,
+        offset: usize,
+    ) {
+        tolerance.record(crate::leniency::ParameterDefect::OutOfRangeValue, offset);
+    }
+
     /// Apply a control word to the current state.
     // This exhaustive state-transition table mirrors the RTF control-word
     // specification; splitting it would obscure coverage and precedence.
@@ -89,9 +102,12 @@ impl Parser<'_> {
                 | ControlWord::SoftLineBreak(_)
                 | ControlWord::SoftLineHeight(_)
         ) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF soft-break controls are supported only in the main body story".to_string(),
-            ));
+            // A soft break is a layout hint without text; the read model
+            // holds them for the main body only.
+            let offset = self.token_offset(self.pos.saturating_sub(1));
+            self.tolerance
+                .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+            return Ok(());
         }
         if matches!(
             control,
@@ -2018,7 +2034,13 @@ impl Parser<'_> {
             return Ok(());
         }
         let language_defaults = self.language_defaults;
-        let state = self.current_state_mut()?;
+        let control_offset = self.token_offset(self.pos.saturating_sub(1));
+        // Borrow only the state stack so a table-width repair can be
+        // recorded while the state is held.
+        let state = self
+            .states
+            .last_mut()
+            .ok_or_else(|| crate::Error::ParserError("No parser state available".to_string()))?;
 
         if Self::apply_paragraph_tab_control(state, control)? {
             return Ok(());
@@ -2617,17 +2639,14 @@ impl Parser<'_> {
                 state.paragraph.list_override = Some(*value);
             },
             ControlWord::ListLevelIndex(value) => {
-                let level = u8::try_from(*value).map_err(|_err| {
-                    crate::Error::MalformedDocument(
-                        "RTF paragraph list level is outside the supported range".to_string(),
-                    )
-                })?;
-                if level > 8 {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF paragraph list level exceeds the nine-level specification limit"
-                            .to_string(),
-                    ));
-                }
+                // RTF 1.9.1 defines `\ilvlN` for levels 0 to 8. Word writes
+                // `\ilvl12` on paragraphs that continue a legacy `\pn` list
+                // without a level; LibreOffice ignores a level outside the
+                // nine-level range, and so does this reader.
+                let Some(level) = u8::try_from(*value).ok().filter(|level| *level <= 8) else {
+                    Self::record_out_of_range_value(&mut self.tolerance, control_offset);
+                    return Ok(());
+                };
                 state.paragraph.list_level = Some(level);
             },
 
@@ -3110,10 +3129,15 @@ impl Parser<'_> {
                         "RTF row exceeds 4096 cell definitions".to_string(),
                     ));
                 }
+                let mut repaired = false;
                 let width = resolve_preferred_width(
                     state.pending_cell_width_unit.take(),
                     state.pending_cell_width_value.take(),
+                    &mut repaired,
                 )?;
+                if repaired {
+                    Self::record_out_of_range_value(&mut self.tolerance, control_offset);
+                }
                 state.cell_widths.push(width);
                 state.cell_distances.push((
                     std::mem::take(&mut state.pending_cell_padding),
@@ -3301,7 +3325,8 @@ impl Parser<'_> {
             },
             ControlWord::TableRow => {
                 // Row break - finalize current row
-                let row_geometry = resolve_row_geometry(state)?;
+                let mut repaired = false;
+                let row_geometry = resolve_row_geometry(state, &mut repaired)?;
                 let row_cell_defaults = crate::TableRowCellDefaults {
                     borders: state.table_default_borders.clone(),
                     padding: state.table_default_padding.clone(),
@@ -3309,8 +3334,12 @@ impl Parser<'_> {
                     preferred_cell_width: resolve_preferred_width(
                         state.table_default_width_unit,
                         state.table_default_width_value,
+                        &mut repaired,
                     )?,
                 };
+                if repaired {
+                    Self::record_out_of_range_value(&mut self.tolerance, control_offset);
+                }
                 let table_style = state.table_style;
                 let table_rsid = state.table_rsid;
                 let row_padding = state.table_row_padding.clone();

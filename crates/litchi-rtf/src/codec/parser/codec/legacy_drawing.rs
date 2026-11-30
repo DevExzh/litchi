@@ -207,6 +207,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn record_legacy_text_box_nested_destination(&mut self) {
+        let offset = self.token_offset(self.pos);
+        self.tolerance.record(
+            crate::leniency::DestinationDefect::LegacyTextBoxNestedDestination,
+            offset,
+        );
+    }
+
     pub(super) fn parse_legacy_text_box_text(
         &mut self,
         builder: &mut LegacyTextBoxBuilder,
@@ -269,21 +277,27 @@ impl<'a> Parser<'a> {
                         );
                         continue;
                     }
-                    if matches!(
-                        self.tokens.get(self.pos + 1),
-                        Some(Token::Control(ControlWord::IgnorableDestination))
-                    ) || matches!(
-                        self.tokens.get(self.pos + 1),
+                    // The text box holds plain text: a field or object
+                    // contributes its result text, and a picture or starred
+                    // destination (a field instruction, object data) is
+                    // skipped, as a reader that does not interpret it would.
+                    match self.tokens.get(self.pos + 1) {
                         Some(Token::Control(
-                            ControlWord::Field
-                                | ControlWord::Object
-                                | ControlWord::Picture
-                                | ControlWord::FormField
-                        ))
-                    ) {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF legacy text box contains an active nested destination".to_string(),
-                        ));
+                            ControlWord::IgnorableDestination
+                            | ControlWord::Picture
+                            | ControlWord::FormField,
+                        )) => {
+                            self.record_legacy_text_box_nested_destination();
+                            self.skip_group()?;
+                            continue;
+                        },
+                        Some(Token::Control(ControlWord::Field | ControlWord::Object)) => {
+                            self.record_legacy_text_box_nested_destination();
+                            depth += 1;
+                            self.pos += 2;
+                            continue;
+                        },
+                        _ => {},
                     }
                     depth += 1;
                     self.pos += 1;
@@ -1047,15 +1061,40 @@ impl<'a> Parser<'a> {
                 _ => break,
             }
         }
+        // RTF 1.9.1 orders a primitive `<dpsimpledpk> <dphead> <dpprops>`,
+        // but Word writes `\dpline` points followed by line properties and
+        // only then the `<dphead>` geometry. The properties apply either way.
+        let mut builder = LegacyPropertiesBuilder::default();
+        loop {
+            self.skip_legacy_whitespace();
+            let Some(Token::Control(control)) = self.tokens.get(self.pos) else {
+                break;
+            };
+            if matches!(control, ControlWord::LegacyDrawingX(_)) || !builder.apply(control)? {
+                break;
+            }
+            let offset = self.token_offset(self.pos);
+            self.tolerance.record(
+                crate::leniency::DestinationDefect::DrawingPropertiesBeforeGeometry,
+                offset,
+            );
+            self.pos += 1;
+        }
         let geometry = self.parse_legacy_geometry()?;
-        let properties = self.parse_legacy_properties_until_boundary()?;
+        let properties = self.parse_legacy_properties_with(builder)?;
         Ok((geometry, properties, flags))
     }
 
     pub(super) fn parse_legacy_properties_until_boundary(
         &mut self,
     ) -> crate::Result<crate::LegacyDrawingProperties> {
-        let mut builder = LegacyPropertiesBuilder::default();
+        self.parse_legacy_properties_with(LegacyPropertiesBuilder::default())
+    }
+
+    fn parse_legacy_properties_with(
+        &mut self,
+        mut builder: LegacyPropertiesBuilder,
+    ) -> crate::Result<crate::LegacyDrawingProperties> {
         loop {
             self.skip_legacy_whitespace();
             let Some(Token::Control(control)) = self.tokens.get(self.pos) else {

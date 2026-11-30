@@ -248,6 +248,7 @@ impl<'a> Parser<'a> {
 
     /// Parse a single font table entry.
     pub(super) fn parse_font_entry(&mut self) -> crate::Result<()> {
+        let entry_offset = self.token_offset(self.pos);
         self.pos += 1; // Skip {
 
         let mut font_num = None;
@@ -411,9 +412,10 @@ impl<'a> Parser<'a> {
                         1 => FontPitch::Fixed,
                         2 => FontPitch::Variable,
                         _ => {
-                            return Err(crate::Error::MalformedDocument(
-                                "invalid RTF font pitch".to_string(),
-                            ));
+                            let offset = self.token_offset(self.pos);
+                            self.tolerance
+                                .record(crate::leniency::FontDefect::InvalidPitch, offset);
+                            FontPitch::Default
                         },
                     };
                     self.pos += 1;
@@ -521,8 +523,19 @@ impl<'a> Parser<'a> {
                 }
             },
         };
-        let decode_name = |value: DeferredText, context: &str| -> crate::Result<String> {
-            let value = value.decode_with(encoding, context, lossy)?;
+        let mut undecodable = false;
+        let mut decode_name = |value: DeferredText, context: &str| -> crate::Result<String> {
+            // A name whose bytes the entry's code page leaves undefined is
+            // decoded with U+FFFD substitutes, as Word and LibreOffice
+            // convert font names, and the font is kept.
+            let value = match value.clone().decode_with(encoding, context, lossy) {
+                Ok(value) => value,
+                Err(crate::Error::MalformedDocument(_)) if !lossy => {
+                    undecodable = true;
+                    value.decode_with(encoding, context, true)?
+                },
+                Err(error) => return Err(error),
+            };
             Ok(value
                 .trim()
                 .strip_suffix(';')
@@ -531,16 +544,20 @@ impl<'a> Parser<'a> {
                 .to_string())
         };
         let name = decode_name(name, "font name")?;
+        let alternate_name = alternate_name
+            .map(|value| decode_name(value, "alternate font name"))
+            .transpose()?;
+        let non_tagged_name = non_tagged_name
+            .map(|value| decode_name(value, "non-tagged font name"))
+            .transpose()?;
+        if undecodable {
+            self.tolerance
+                .record(crate::leniency::FontDefect::UndecodableName, entry_offset);
+        }
         let mut font = Font::new(Cow::Owned(name), font_family);
         font.charset = charset;
-        font.alternate_name = alternate_name
-            .map(|value| decode_name(value, "alternate font name"))
-            .transpose()?
-            .map(Cow::Owned);
-        font.non_tagged_name = non_tagged_name
-            .map(|value| decode_name(value, "non-tagged font name"))
-            .transpose()?
-            .map(Cow::Owned);
+        font.alternate_name = alternate_name.map(Cow::Owned);
+        font.non_tagged_name = non_tagged_name.map(Cow::Owned);
         font.panose = panose;
         font.pitch = pitch;
         font.code_page = code_page;
@@ -950,6 +967,54 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Whether the info text member `field` was already read.
+    fn info_text_present(&self, field: InfoTextField) -> bool {
+        match field {
+            InfoTextField::Title => self.info.title.is_some(),
+            InfoTextField::Subject => self.info.subject.is_some(),
+            InfoTextField::Author => self.info.author.is_some(),
+            InfoTextField::Manager => self.info.manager.is_some(),
+            InfoTextField::Company => self.info.company.is_some(),
+            InfoTextField::Operator => self.info.operator.is_some(),
+            InfoTextField::Category => self.info.category.is_some(),
+            InfoTextField::Keywords => self.info.keywords.is_some(),
+            InfoTextField::Comment => self.info.comment.is_some(),
+            InfoTextField::DocumentComment => self.info.document_comment.is_some(),
+            InfoTextField::HyperlinkBase => self.info.hyperlink_base.is_some(),
+        }
+    }
+
+    /// Read a grouped numeric info member (`{\nofpages3}`).
+    ///
+    /// A repeated or negative value is ignored and recorded as
+    /// [`crate::leniency::ParameterDefect::OutOfRangeValue`]: the count is
+    /// producer-maintained statistics, not document content.
+    fn apply_grouped_info_number(&mut self, control: &ControlWord<'_>) {
+        let (slot, value) = match *control {
+            ControlWord::InfoVersion(value) => (&mut self.info.version, value),
+            ControlWord::InfoRevision(value) => (&mut self.info.revision, value),
+            ControlWord::EditingTime(value) => (&mut self.info.editing_time, value),
+            ControlWord::NumberOfPages(value) => (&mut self.info.pages, value),
+            ControlWord::NumberOfWords(value) => (&mut self.info.words, value),
+            ControlWord::NumberOfCharacters(value) => (&mut self.info.characters, value),
+            ControlWord::NumberOfCharactersWithSpaces(value) => {
+                (&mut self.info.characters_with_spaces, value)
+            },
+            ControlWord::DocumentId(value) => (&mut self.info.id, value),
+            _ => return,
+        };
+        match u32::try_from(value) {
+            Ok(value) if slot.is_none() && value <= i32::MAX.cast_unsigned() => {
+                *slot = Some(value);
+            },
+            _ => {
+                let offset = self.token_offset(self.pos);
+                self.tolerance
+                    .record(crate::leniency::ParameterDefect::OutOfRangeValue, offset);
+            },
+        }
+    }
+
     /// Parse the standard RTF `info` destination.
     pub(super) fn parse_info(&mut self) -> crate::Result<()> {
         if !self.header_items.claim(HeaderItem::Info) {
@@ -964,6 +1029,44 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     let control = self.tokens.get(self.pos).cloned();
                     match control {
+                        // Word writes the later text members starred
+                        // (`{\*\company ...}`); RTF 1.9.1 lists them as
+                        // destinations, and both forms are read.
+                        Some(Token::Control(ControlWord::IgnorableDestination))
+                            if self
+                                .tokens
+                                .get(self.pos + 1)
+                                .and_then(info_text_field)
+                                .is_some() =>
+                        {
+                            let field = self
+                                .tokens
+                                .get(self.pos + 1)
+                                .and_then(info_text_field)
+                                .unwrap_or(InfoTextField::Title);
+                            self.pos += 1;
+                            if self.info_text_present(field) {
+                                self.skip_open_info_group()?;
+                            } else {
+                                self.parse_info_text(field)?;
+                            }
+                        },
+                        // Word writes the numeric members as groups
+                        // (`{\nofpages3}`).
+                        Some(Token::Control(
+                            control @ (ControlWord::InfoVersion(_)
+                            | ControlWord::InfoRevision(_)
+                            | ControlWord::EditingTime(_)
+                            | ControlWord::NumberOfPages(_)
+                            | ControlWord::NumberOfWords(_)
+                            | ControlWord::NumberOfCharacters(_)
+                            | ControlWord::NumberOfCharactersWithSpaces(_)
+                            | ControlWord::DocumentId(_)),
+                        )) => {
+                            self.apply_grouped_info_number(&control);
+                            self.pos += 1;
+                            self.skip_open_info_group()?;
+                        },
                         Some(Token::Control(ControlWord::Title)) => {
                             self.parse_info_text(InfoTextField::Title)?;
                         },
@@ -1091,5 +1194,23 @@ impl<'a> Parser<'a> {
             }
         }
         Err(crate::Error::UnexpectedEof)
+    }
+}
+
+/// The info text member a destination control word names.
+fn info_text_field(token: &Token<'_>) -> Option<InfoTextField> {
+    match token {
+        Token::Control(ControlWord::Title) => Some(InfoTextField::Title),
+        Token::Control(ControlWord::Subject) => Some(InfoTextField::Subject),
+        Token::Control(ControlWord::Author) => Some(InfoTextField::Author),
+        Token::Control(ControlWord::Manager) => Some(InfoTextField::Manager),
+        Token::Control(ControlWord::Company) => Some(InfoTextField::Company),
+        Token::Control(ControlWord::Operator) => Some(InfoTextField::Operator),
+        Token::Control(ControlWord::Category) => Some(InfoTextField::Category),
+        Token::Control(ControlWord::Keywords) => Some(InfoTextField::Keywords),
+        Token::Control(ControlWord::Comment) => Some(InfoTextField::Comment),
+        Token::Control(ControlWord::DocComment) => Some(InfoTextField::DocumentComment),
+        Token::Control(ControlWord::HyperlinkBase) => Some(InfoTextField::HyperlinkBase),
+        _ => None,
     }
 }

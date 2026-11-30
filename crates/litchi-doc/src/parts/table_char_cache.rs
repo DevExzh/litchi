@@ -188,9 +188,10 @@ impl TableCharacterCache {
 
     /// Parse the `PlcfTch` from the Table Stream, when present.
     ///
-    /// CPs describe ranges of the main document; they are bounded by
-    /// `FibRgLw97.ccpText` plus the two terminating mark positions allowed by
-    /// the format's canonical deprecated form (MS-DOC 2.8.29).
+    /// CPs are bounded by the end of the document's CP space plus the two
+    /// terminating mark positions of the deprecated form MS-DOC 2.8.29
+    /// describes. Word writes that form over `ccpText` alone or over the sum
+    /// of every story's length, so the larger of the two is the ceiling.
     pub fn parse(fib: &FileInformationBlock, table_stream: &[u8]) -> Result<Option<Self>> {
         let Some((offset, length)) = fib.get_table_pointer(TABLE_CHAR_FIB_INDEX) else {
             return Ok(None);
@@ -198,11 +199,14 @@ impl TableCharacterCache {
         if length == 0 {
             return Ok(None);
         }
-        let maximum_cp = fib
-            .get_main_doc_range()
-            .1
+        let main_end = fib.get_main_doc_range().1;
+        let parts_end = fib
+            .get_document_parts_end()
+            .ok_or_else(|| corrupted("document CP count overflows"))?;
+        let maximum_cp = main_end
+            .max(parts_end)
             .checked_add(2)
-            .ok_or_else(|| corrupted("main-document PlcfTch CP ceiling overflows"))?;
+            .ok_or_else(|| corrupted("document PlcfTch CP ceiling overflows"))?;
         let start =
             usize::try_from(offset).map_err(|_| corrupted("PlcfTch offset is too large"))?;
         let length =
@@ -309,12 +313,23 @@ mod tests {
     }
 
     fn fib_with_tch_pointer(ccp_text: u32, offset: u32, length: u32) -> FileInformationBlock {
+        fib_with_stories(ccp_text, 0, offset, length)
+    }
+
+    /// A FIB with `ccp_text` main-story and `ccp_hdd` header characters.
+    fn fib_with_stories(
+        ccp_text: u32,
+        ccp_hdd: u32,
+        offset: u32,
+        length: u32,
+    ) -> FileInformationBlock {
         let mut data = vec![0u8; 154 + 117 * 8];
         data[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
         data[2..4].copy_from_slice(&0x0101u16.to_le_bytes());
         data[152..154].copy_from_slice(&117u16.to_le_bytes());
         // FibRgLw97.ccpText at offset 0x4C bounds the cache CPs.
         data[0x4C..0x50].copy_from_slice(&ccp_text.to_le_bytes());
+        data[0x54..0x58].copy_from_slice(&ccp_hdd.to_le_bytes());
         let pointer = 154 + TABLE_CHAR_FIB_INDEX * 8;
         data[pointer..pointer + 4].copy_from_slice(&offset.to_le_bytes());
         data[pointer + 4..pointer + 8].copy_from_slice(&length.to_le_bytes());
@@ -334,6 +349,21 @@ mod tests {
             .unwrap();
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.terminal_cp(), 102);
+    }
+
+    #[test]
+    fn parses_the_undefined_cache_spread_over_every_story() {
+        // Word also writes the undefined form over the whole CP space: CPs 0,
+        // the end of the last story, and two past it.
+        let infos = [TableCharInfo::new(false), TableCharInfo::new(true)];
+        let bytes = plc_bytes(&[0, 130], 132, &infos);
+        let fib = fib_with_stories(100, 30, 0, bytes.len() as u32);
+        let cache = TableCharacterCache::parse(&fib, &bytes).unwrap().unwrap();
+        assert_eq!(cache.terminal_cp(), 132);
+        // Past the end of every story is still out of range.
+        let bytes = plc_bytes(&[0, 131], 133, &infos);
+        let fib = fib_with_stories(100, 30, 0, bytes.len() as u32);
+        assert!(TableCharacterCache::parse(&fib, &bytes).is_err());
     }
 
     #[test]

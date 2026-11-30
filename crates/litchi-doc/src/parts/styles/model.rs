@@ -171,12 +171,10 @@ pub struct StyleSheet {
 }
 
 impl StyleSheet {
-    /// Non-structural defects a lenient parse repaired.
-    ///
-    /// After a strict parse the report can still list the Word-compatible
+    /// Non-structural defects the parse repaired: the Word-compatible
+    /// [`crate::StylesheetDefect`], [`crate::StyleDefect`],
     /// [`crate::StshifDefect`] and [`crate::AuxiliaryTableDefect`] repairs,
-    /// which Word itself applies; it never lists the opt-in
-    /// [`crate::StylesheetDefect`] repairs.
+    /// which every [`crate::Leniency`] variant applies.
     #[inline]
     #[must_use]
     pub fn tolerance_report(&self) -> &ToleranceReport {

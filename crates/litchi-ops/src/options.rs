@@ -256,7 +256,7 @@ impl OpenOptions {
     /// ```
     /// use litchi_ops::{DocOptions, OpenOptions};
     ///
-    /// let doc = DocOptions::new().leniency(litchi_doc::Leniency::TolerateStylesheetDefects);
+    /// let doc = DocOptions::new().source_limits(litchi_doc::SourceLimits::default());
     /// let options = OpenOptions::new().doc(doc);
     /// # let _ = options;
     /// ```
@@ -472,11 +472,13 @@ impl DocOptions {
         self
     }
 
-    /// Set the stylesheet-defect policy.
+    /// Set the DOC reader's [`litchi_doc::Leniency`].
+    ///
+    /// Every variant applies the same recorded repairs, including the
+    /// stylesheet ones, so the choice does not change what a read returns.
     ///
     /// ```
-    /// let options = litchi_ops::DocOptions::new()
-    ///     .leniency(litchi_doc::Leniency::TolerateStylesheetDefects);
+    /// let options = litchi_ops::DocOptions::new().leniency(litchi_doc::Leniency::Strict);
     /// # let _ = options;
     /// ```
     #[must_use]

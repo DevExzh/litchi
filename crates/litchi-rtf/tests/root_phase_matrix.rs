@@ -354,27 +354,10 @@ const DESTINATION_ROWS: &[Row] = &[
         name: r"\pnseclvl",
         setup: r"",
         item: r"{\*\pnseclvl1\pndec{\pntxta .}}",
-        rejection: "RTF late pnseclvl differs from the retained section defaults",
-        cells: [
-            A,
-            A,
-            R,
-            R,
-            A,
-            A,
-            A,
-            A,
-            A,
-            A,
-            A,
-            A,
-            A,
-            A,
-            R,
-            R,
-            X("RTF pnseclvl destinations must occur at document scope before body text"),
-            X("RTF pnseclvl destinations must occur at document scope before body text"),
-        ],
+        // A late or misplaced level is repaired: a repeat keeps the first
+        // definition and a misplaced group is retained as inert syntax.
+        rejection: "",
+        cells: [A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A, A],
     },
     Row {
         name: r"\fchars",
@@ -875,7 +858,8 @@ fn once_only_items_given_twice() {
         Case {
             name: r"\pnseclvl",
             source: r"{\rtf1\ansi{\*\pnseclvl1\pndec{\pntxta .}}{\*\pnseclvl1\pndec{\pntxta .}}}",
-            expected: Err("RTF pnseclvl destinations are duplicated or out of order"),
+            // Word repeats the level table; the exact repeat is inert.
+            expected: Ok(()),
         },
         Case {
             name: r"\fchars",

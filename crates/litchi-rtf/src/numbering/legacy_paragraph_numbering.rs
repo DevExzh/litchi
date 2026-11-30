@@ -202,18 +202,17 @@ impl LegacyParagraphNumbering<'_> {
                 "RTF pnrrgb exceeds the signed RTF parameter range".to_string(),
             ));
         }
-        if self
+        let longest = self
             .text_before
             .as_ref()
-            .is_some_and(|value| value.len() > MAX_LEGACY_PARAGRAPH_NUMBERING_TEXT_BYTES)
-            || self
-                .text_after
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_LEGACY_PARAGRAPH_NUMBERING_TEXT_BYTES)
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF pn text exceeds the safety limit".to_string(),
-            ));
+            .map_or(0, |value| value.len())
+            .max(self.text_after.as_ref().map_or(0, |value| value.len()));
+        if longest > MAX_LEGACY_PARAGRAPH_NUMBERING_TEXT_BYTES {
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF pn text bytes",
+                observed: longest,
+                limit: MAX_LEGACY_PARAGRAPH_NUMBERING_TEXT_BYTES,
+            });
         }
         Ok(())
     }

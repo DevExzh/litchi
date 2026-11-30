@@ -30,6 +30,7 @@ pub(crate) mod coalesce;
 mod destination;
 mod find;
 mod marks;
+mod metadata;
 pub(crate) mod removal;
 
 /// The native proof and immutable endpoints of one RTF write.
@@ -492,6 +493,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
 ) -> Result<Commit> {
     file.admit_edit()?;
     let props = Props::from_props(props)?;
+    if metadata::is_target(&target) {
+        return metadata::set(file, &props, limits);
+    }
     let mut before_text_bytes = 0usize;
     let resolved = resolve_mutation_targets(
         file,

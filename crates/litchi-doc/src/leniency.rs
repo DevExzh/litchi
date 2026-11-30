@@ -1,10 +1,10 @@
 //! Repair reporting for non-structural defects in binary documents.
 //!
-//! Two kinds of repair can happen while a document is read, and both are
-//! *recorded*, so a caller can enumerate exactly what changed through
-//! [`ToleranceReport`]. Nothing is swallowed silently, and nothing outside
-//! the two closed enumerations changes: piece tables, FIB structure, stream
-//! grammar, and encryption remain hard errors under every variant.
+//! Every repair made while a document is read is *recorded*, so a caller can
+//! enumerate exactly what changed through [`ToleranceReport`]. Nothing is
+//! swallowed silently, and nothing outside the closed [`Defect`] enumeration
+//! changes: piece tables, FIB structure, stream grammar, and encryption
+//! remain hard errors under every variant.
 //!
 //! **Word-compatible repairs** are applied under every [`Leniency`] variant,
 //! including the default [`Leniency::Strict`]. They cover bytes MS-DOC leaves
@@ -12,22 +12,23 @@
 //! past without complaint, so rejecting them would cost the caller the entire
 //! document over metadata that cannot change what a conforming file means.
 //! Each substitutes the value documented on the corresponding variant of a
-//! [`Defect`] class other than [`Defect::Stylesheet`]. The established
-//! examples are masking undefined cell-border side flags out of
-//! `sprmTSetBrc80`/`sprmTSetBrc`, ignoring the Stshif reserved bits MS-DOC
-//! 2.9.274 tells readers to ignore, and degrading a malformed optional
-//! FIB-pointed metadata table to its absent value instead of failing the
-//! whole document open.
+//! [`Defect`] class. The established examples are masking undefined
+//! cell-border side flags out of `sprmTSetBrc80`/`sprmTSetBrc`, ignoring the
+//! Stshif reserved bits MS-DOC 2.9.274 tells readers to ignore, and degrading
+//! a malformed optional FIB-pointed metadata table to its absent value
+//! instead of failing the whole document open.
 //!
-//! **Opt-in repairs** trade strict conformance for reach and stay gated by
-//! [`Leniency`] variants. MS-DOC 2.9 states that a style's name and each of
-//! its aliases "MUST NOT be empty and MUST be unique within all names in the
-//! stylesheet". Word enforces that when it writes, but files produced by
-//! other tools — and by localized Word builds — do reach users with a
-//! duplicated name, and Word opens them without complaint. [`Leniency::Strict`]
-//! rejects such a file; [`Leniency::TolerateStylesheetDefects`] repairs it
-//! with the substitution documented on the corresponding [`StylesheetDefect`]
-//! variant.
+//! The style-name repairs ([`Defect::Stylesheet`]) belong to the same class.
+//! MS-DOC 2.9.258 states that a style's name and each of its aliases "MUST
+//! NOT be empty and MUST be unique within all names in the stylesheet". Word
+//! enforces that when it writes, but files produced by other tools — and by
+//! localized Word builds — reach users with a duplicated or empty name, and
+//! Word and LibreOffice open them. The names are kept verbatim: every stored
+//! reference resolves a style by index, so the repair changes nothing but the
+//! report. This crate never resolves a style by name; a caller that does
+//! must choose among the styles that share it, for example the first by
+//! index, as the unified `litchi-ops` path lookup does after it has tried the
+//! style identifiers.
 //!
 //! Two substrate reports join the document's: the compound-file repairs the
 //! container reader applied while the OLE file was opened
@@ -50,23 +51,28 @@ const MAX_RECORDED_DEFECTS: usize = 1024;
 /// Structural defects — malformed FIB or piece-table framing, a broken stream
 /// grammar, or unsupported/absent decryption material — are hard errors under
 /// every variant. The Word-compatible repairs listed by every [`Defect`]
-/// class other than [`Defect::Stylesheet`] are applied and recorded under
-/// every variant, including [`Leniency::Strict`].
+/// class are applied and recorded under every variant, including
+/// [`Leniency::Strict`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leniency {
-    /// Reject every defect whose repair requires opting in.
-    ///
-    /// This is the default: the [`StylesheetDefect`] classes are hard errors,
-    /// while the Word-compatible repairs (every other [`Defect`] class) are
-    /// still applied and recorded in the [`ToleranceReport`].
+    /// The default: apply and record every Word-compatible repair, including
+    /// the [`StylesheetDefect`] classes.
     #[default]
     Strict,
     /// Repair and record the defects listed by [`StylesheetDefect`].
+    ///
+    /// Those defects are repaired under [`Leniency::Strict`] too, so this
+    /// variant reads a document exactly as the default does. It is kept so
+    /// existing callers that select it continue to compile and behave the
+    /// same.
     TolerateStylesheetDefects,
 }
 
 impl Leniency {
-    /// Whether stylesheet defects are repaired rather than rejected.
+    /// Whether this is [`Leniency::TolerateStylesheetDefects`].
+    ///
+    /// Stylesheet defects are repaired under every variant, so the answer
+    /// no longer changes what a read does.
     #[inline]
     #[must_use]
     pub fn tolerates_stylesheet_defects(self) -> bool {
@@ -74,20 +80,31 @@ impl Leniency {
     }
 }
 
-/// The class of stylesheet defect a lenient read is allowed to repair.
+/// The class of style-name defect the reader repairs the way Word and
+/// LibreOffice read past it.
 ///
-/// This enumeration is closed by design: it is the exhaustive contract of what
-/// [`Leniency::TolerateStylesheetDefects`] may change about a document.
+/// This enumeration is closed by design: it is the exhaustive contract of the
+/// style-name repairs a read applies under every [`Leniency`] variant,
+/// including [`Leniency::Strict`]. The recorded [`ToleratedDefect::context`]
+/// is the style index (`istd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StylesheetDefect {
     /// A style name or alias repeats one already used in the stylesheet.
     ///
-    /// MS-DOC 2.9 requires uniqueness. The duplicate is kept as-is on the style
-    /// that carries it — no name is rewritten or discarded — because the name
-    /// only labels the style; lookup by index, which is how every stored
-    /// reference works, is unaffected.
+    /// MS-DOC 2.9.258 requires uniqueness. The duplicate is kept as-is on the
+    /// style that carries it — no name is rewritten or discarded — because
+    /// the name only labels the style; lookup by index, which is how every
+    /// stored reference works, is unaffected. LibreOffice opens such a file
+    /// and renames the colliding style in its own model.
     DuplicateStyleName,
+    /// A style name or alias is empty.
+    ///
+    /// MS-DOC 2.9.258 requires every name to be non-empty. The empty name is
+    /// kept as-is, for the same reason a duplicate is: no stored reference
+    /// resolves a style by name, so the style keeps its index, kind and
+    /// formatting. LibreOffice reads past such a style without importing it.
+    EmptyStyleName,
 }
 
 impl StylesheetDefect {
@@ -96,6 +113,7 @@ impl StylesheetDefect {
     pub const fn repair(self) -> &'static str {
         match self {
             Self::DuplicateStyleName => "kept the duplicated name; styles are resolved by index",
+            Self::EmptyStyleName => "kept the empty name; styles are resolved by index",
         }
     }
 }
@@ -290,6 +308,26 @@ pub enum AuxiliaryTableDefect {
     /// The style keeps its numeric author index and its author name is left
     /// unresolved.
     RevisionAuthorResolution,
+    /// The saved selection (`Selsf`, FIB index 30) is not a valid selection
+    /// of the main story: its fields break MS-DOC 2.9.244, a CP lies past the
+    /// main story, or the record cannot be located (`lcbWss` is shorter than
+    /// a `Selsf`, or the range leaves the table stream). The document reports
+    /// no saved selection.
+    ///
+    /// The record is a Word UI cache that LibreOffice never reads. Its bytes
+    /// stay as they are on a save and on an edit that keeps the main-story
+    /// length. When an edit moves main-story text, a record that can be
+    /// located is overwritten with an insertion point at the start of the
+    /// document, so the saved file carries a valid selection; a record that
+    /// cannot be located is left untouched.
+    SavedSelection,
+    /// The deprecated table-character cache (`PlcfTch`, FIB index 93) failed
+    /// to parse. The document reports no cache.
+    ///
+    /// MS-DOC 2.8.29 says the cache SHOULD be ignored. Its bytes stay as they
+    /// are until an edit moves main-story text, which writes the form 2.8.29
+    /// gives for an undefined cache in their place.
+    TableCharacterCache,
 }
 
 impl AuxiliaryTableDefect {
@@ -362,6 +400,12 @@ impl AuxiliaryTableDefect {
             Self::RevisionAuthorResolution => {
                 "left the revision author unresolved; the style keeps its numeric author index"
             },
+            Self::SavedSelection => {
+                "ignored the invalid saved selection; an edit that moves text resets it to the document start"
+            },
+            Self::TableCharacterCache => {
+                "ignored the malformed PlcfTch cache; an edit that moves text marks the cache undefined"
+            },
         }
     }
 
@@ -394,6 +438,8 @@ impl AuxiliaryTableDefect {
             Self::ListNames => 91,
             Self::ListTemplates => 96,
             Self::Sections => 6,
+            Self::SavedSelection => 30,
+            Self::TableCharacterCache => 93,
         }
     }
 }
@@ -412,6 +458,60 @@ impl AuxiliaryTableDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StyleDefect {
+    /// `StdfBase.istdBase` named the style itself or a slot that holds no
+    /// style. The style reads as having no parent style.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. LibreOffice derives a
+    /// style only from an existing other style and otherwise gives it the
+    /// default formatting (`WW8RStyle::PrepareStyle`, `PostStyle`).
+    BaseStyle,
+    /// `StdfBase.istdNext` named a slot that holds no style. The style reads
+    /// as its own next-paragraph style.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. The field only chooses
+    /// the style of a paragraph the user adds after this one; LibreOffice
+    /// ignores an invalid successor, which leaves a paragraph style followed
+    /// by itself (`WW8RStyle::Import`).
+    NextStyle,
+    /// A fixed-index style (`istd` 0 to 12) carried a `StdfBase.sti` other
+    /// than the one MS-DOC 2.9.271 assigns to its slot. The stored identifier
+    /// is kept.
+    ///
+    /// The slot, not the identifier, is what built-in references resolve
+    /// through; LibreOffice reads the identifier only to map the style's
+    /// name and never compares it with the slot.
+    FixedStyleId,
+    /// `StdfBase.cupx` did not match the number of formatting sets the style
+    /// kind defines. The sets the kind defines are read in order up to the
+    /// end of the record, whatever `cupx` says, and a set the record does not
+    /// hold reads as absent.
+    ///
+    /// MS-DOC 2.9.260 states the writer constraint. LibreOffice reads the
+    /// sets the same way (`WW8RStyle::ImportGrupx`).
+    PropertyCount,
+    /// A formatting set's `cbUpx` ran past the end of its `STD`, or the
+    /// `STD` ended before a set's `cbUpx`. The set is cut to the bytes the
+    /// record holds; a set with no bytes left reads as absent.
+    ///
+    /// `LPStd.cbStd` bounds the record, so no byte of the next style belongs
+    /// to the set; LibreOffice cuts `cbUpx` the same way
+    /// (`WW8RStyle::ImportUPX`).
+    TruncatedPropertySet,
+    /// The alignment byte after an odd-length formatting set was not zero, or
+    /// the record ended before it.
+    ///
+    /// MS-DOC 2.9.337: the padding "MUST be written as a zero value", a
+    /// writer constraint. The byte is outside the set, and LibreOffice skips
+    /// it unread, so the stored value is ignored and a missing one changes
+    /// nothing.
+    PropertySetPadding,
+    /// A `STD` held bytes after its last formatting set. The bytes are
+    /// ignored.
+    ///
+    /// The bytes lie inside `LPStd.cbStd`, so they cannot belong to the next
+    /// style; LibreOffice moves to the end of the record whatever the sets
+    /// consumed (`WW8RStyle::Import1Style`).
+    TrailingPropertyBytes,
     /// `StdfBase.grfstd` set a reserved bit (`0x0080` or `0xE000`).
     ///
     /// MS-DOC 2.9.112: the reserved bits "MUST be 0 and MUST be ignored".
@@ -436,6 +536,21 @@ impl StyleDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::BaseStyle => "read the style as having no parent style",
+            Self::NextStyle => "read the style as its own next-paragraph style",
+            Self::FixedStyleId => "kept the stored style identifier in its fixed slot",
+            Self::PropertyCount => {
+                "read the formatting sets the record stores; a missing one reads as absent"
+            },
+            Self::TruncatedPropertySet => {
+                "cut the formatting set to the bytes the style record holds"
+            },
+            Self::PropertySetPadding => {
+                "ignored the non-zero alignment byte after the formatting set"
+            },
+            Self::TrailingPropertyBytes => {
+                "ignored the bytes after the last formatting set in the style record"
+            },
             Self::ReservedStyleFlags => {
                 "ignored the reserved GRFSTD bits; only the defined style flags were decoded"
             },
@@ -830,13 +945,12 @@ impl ChpDefect {
 /// One class of defect repaired while a document was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// a read may change about a document. [`Defect::Stylesheet`] classes require
-/// [`Leniency::TolerateStylesheetDefects`]; every other class is repaired
-/// under every [`Leniency`] variant.
+/// a read may change about a document. Every class is repaired under every
+/// [`Leniency`] variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
-    /// A stylesheet defect repaired by an opt-in [`Leniency`] variant.
+    /// A style-name defect repaired the way Word and LibreOffice read past it.
     Stylesheet(StylesheetDefect),
     /// A table SPRM defect repaired the way Word repairs it.
     Sprm(SprmDefect),
@@ -1052,9 +1166,8 @@ pub struct ToleratedDefect {
 /// Everything a read repaired, in the order the defects were found.
 ///
 /// An empty report means the document conformed and no substitution was made.
-/// After a [`Leniency::Strict`] read the report can still list every
-/// Word-compatible repair — every class other than [`Defect::Stylesheet`],
-/// which Word itself applies; it never lists [`Defect::Stylesheet`] repairs.
+/// After a [`Leniency::Strict`] read the report lists every Word-compatible
+/// repair the read applied.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToleranceReport {
     defects: Vec<ToleratedDefect>,

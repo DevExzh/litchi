@@ -372,6 +372,16 @@ pub struct Tree<'a> {
     revision_authors: Vec<super::super::annotation::RevisionAuthor<'a>>,
 }
 
+/// Most starred destinations one open retains as inert opaque syntax after
+/// failing to interpret them.
+///
+/// Each retention costs one more full parse of the token stream, so a
+/// document that needs all of them is parsed 33 times: its open takes up to
+/// about 33 times a clean parse (measured 23 to 33 times on generated
+/// documents of 4.5 MB to 7 MB). Memory does not grow with the retries:
+/// each attempt parses into its own arena, which a failed attempt drops.
+const MAX_UNINTERPRETABLE_DESTINATIONS: usize = 32;
+
 impl<'a> Tree<'a> {
     /// Parse an RTF document from a string.
     ///
@@ -566,10 +576,73 @@ impl<'a> Tree<'a> {
         let (tokens, token_spans) = lexer.tokenize_with_spans()?;
         let lexer_report = lexer.take_tolerance_report();
 
-        // Parser phase
-        let parser = Parser::new_with_source(&tokens, &token_spans, input, &arena, limits)
-            .with_tolerance_report(lexer_report);
-        let parsed = parser.parse()?;
+        // Parser phase. A starred destination whose content cannot be
+        // interpreted is retried with that destination retained as inert
+        // opaque syntax, the reading RTF 1.9.1 ("Destinations", the `\*`
+        // control symbol) prescribes for a `{\*\dest ...}` group a reader
+        // does not support; see `DestinationDefect::UninterpretableDestination`.
+        Self::parse_tokens_retaining(
+            &tokens,
+            &token_spans,
+            input,
+            limits,
+            &lexer_report,
+            retain_ordinary_body_source_span,
+            &mut |_| {},
+        )
+    }
+
+    /// Parse the lexed tokens, retrying with each retainable destination
+    /// that fails to be interpreted kept as inert syntax.
+    ///
+    /// Every attempt parses into its own arena, which is dropped with a
+    /// failed attempt, so peak memory is the token stream plus one attempt
+    /// however many retries run. `observe` receives the bytes each attempt's
+    /// arena allocated.
+    fn parse_tokens_retaining(
+        tokens: &[crate::lexer::Token<'_>],
+        token_spans: &[Range<usize>],
+        input: &str,
+        limits: SourceLimits,
+        lexer_report: &crate::leniency::ToleranceReport,
+        retain_ordinary_body_source_span: bool,
+        observe: &mut dyn FnMut(usize),
+    ) -> crate::Result<Tree<'static>> {
+        let mut uninterpretable = Vec::new();
+        loop {
+            let attempt = Bump::new();
+            let parser = Parser::new_with_source(tokens, token_spans, input, &attempt, limits)
+                .with_tolerance_report(lexer_report.clone())
+                .with_uninterpretable_groups(uninterpretable.clone());
+            let mut retainable = None;
+            let parsed = parser.parse_reporting_failure(&mut retainable);
+            observe(attempt.allocated_bytes());
+            let error = match parsed {
+                Ok(parsed) => {
+                    return Self::from_parsed(parsed, limits, retain_ordinary_body_source_span);
+                },
+                Err(error) => error,
+            };
+            let group = retainable.filter(|group| {
+                uninterpretable.len() < MAX_UNINTERPRETABLE_DESTINATIONS
+                    && uninterpretable.binary_search(group).is_err()
+            });
+            let Some(group) = group else {
+                return Err(error);
+            };
+            let slot = uninterpretable
+                .binary_search(&group)
+                .unwrap_or_else(|slot| slot);
+            uninterpretable.insert(slot, group);
+        }
+    }
+
+    /// Detach one parsed document from its token and arena lifetimes.
+    fn from_parsed(
+        parsed: super::super::parser::ParsedDocument<'_>,
+        limits: SourceLimits,
+        retain_ordinary_body_source_span: bool,
+    ) -> crate::Result<Tree<'static>> {
         let tolerance_report = parsed.tolerance_report;
         let ordinary_body_source_span = retain_ordinary_body_source_span
             .then_some(parsed.ordinary_body_source_span)
@@ -6392,5 +6465,106 @@ mod source_tests {
         };
         let bytes = read_limited_source(reader, b"retry me".len()).expect("source read");
         assert_eq!(bytes, b"retry me");
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::{Bump, Lexer, OpenOptions, Tree};
+
+    /// Parse `source` as `parse_string` does, returning the result and the
+    /// bytes each parse attempt's arena allocated.
+    fn attempts(source: &str) -> (crate::Result<Tree<'static>>, Vec<usize>) {
+        let options = OpenOptions::default();
+        let limits = options.source_limits_value();
+        let arena = Bump::new();
+        let mut lexer =
+            Lexer::new_with_limits(source, &arena, limits).for_document(options.leniency_value());
+        let (tokens, spans) = lexer.tokenize_with_spans().expect("tokens");
+        let report = lexer.take_tolerance_report();
+        let mut sizes = Vec::new();
+        let result = Tree::parse_tokens_retaining(
+            &tokens,
+            &spans,
+            source,
+            limits,
+            &report,
+            false,
+            &mut |bytes| sizes.push(bytes),
+        );
+        (result, sizes)
+    }
+
+    fn body(paragraphs: usize) -> String {
+        let mut body = String::from(r"{\rtf1\ansi ");
+        for index in 0..paragraphs {
+            body.push_str(&format!(r"Paragraph number {index} of the body\par "));
+        }
+        body
+    }
+
+    #[test]
+    fn failed_attempts_release_their_arena() {
+        let clean = body(4_000) + "}";
+        let (result, clean_sizes) = attempts(&clean);
+        assert!(result.is_ok());
+        assert_eq!(clean_sizes.len(), 1);
+
+        // Eight uninterpretable `{\*\pn}` groups after the whole body: each
+        // attempt reads the body again before it fails at the next group.
+        let mut retained = body(4_000);
+        for _ in 0..8 {
+            retained.push_str(r"{\*\pn\pnlvlbody\pndec\pnucrm}X\par ");
+        }
+        retained.push('}');
+        let (result, sizes) = attempts(&retained);
+        let document = result.expect("retained destinations");
+        assert_eq!(sizes.len(), 9);
+        assert_eq!(
+            document
+                .tolerance_report()
+                .iter()
+                .filter(|tolerated| {
+                    tolerated.defect
+                        == crate::leniency::Defect::from(
+                            crate::leniency::DestinationDefect::UninterpretableDestination,
+                        )
+                })
+                .count(),
+            8
+        );
+        // No attempt holds more than a clean parse's arena would: a failed
+        // attempt's allocations are released before the next begins.
+        let ceiling = clean_sizes[0].saturating_mul(2);
+        assert!(
+            sizes.iter().all(|bytes| *bytes <= ceiling),
+            "attempt arenas {sizes:?} against a clean parse of {}",
+            clean_sizes[0]
+        );
+    }
+
+    fn numbered(paragraphs: usize) -> String {
+        let mut source = String::from(r"{\rtf1 ");
+        for _ in 0..paragraphs {
+            source.push_str(r"{\*\pn\pnlvlbody\pndec}X\par ");
+        }
+        source.push('}');
+        source
+    }
+
+    #[test]
+    fn the_pn_count_limit_is_typed_and_never_retried() {
+        let limit = crate::MAX_LEGACY_PARAGRAPH_NUMBERING_RECORDS;
+        let (result, sizes) = attempts(&numbered(limit));
+        assert!(result.is_ok());
+        assert_eq!(sizes.len(), 1);
+
+        let (result, sizes) = attempts(&numbered(limit + 1));
+        assert!(matches!(
+            result,
+            Err(crate::Error::LimitExceeded { observed, limit: maximum, .. })
+                if observed == limit + 1 && maximum == limit
+        ));
+        assert_eq!(sizes.len(), 1);
     }
 }
