@@ -141,6 +141,16 @@ fn word6_edits_refuse_by_version_and_saves_keep_the_source() {
             .with(litchi_ops::Key::wire("replace"), "Link"),
     );
     assert_read_only(&file.apply(&replace).unwrap_err(), "Word 6.0");
+    // So is a template merge, whether or not a field matches.
+    let record: litchi_ops::merge::Record = [(litchi_ops::merge::FieldName::wire("name"), "Ada")]
+        .into_iter()
+        .collect();
+    assert_read_only(
+        &file
+            .merge(&record, &litchi_ops::merge::Options::new())
+            .unwrap_err(),
+        "Word 6.0",
+    );
     assert_eq!(std::fs::read(fixture("894533.doc")).unwrap(), original);
 
     let bytes = std::fs::read(fixture("381233.doc")).unwrap();

@@ -10,7 +10,7 @@ fn native_doc_profile_derivatives_keep_public_unsupported_format_errors() {
             .join("../../test-data/microsoft-office/word")
             .join(name);
         let original = std::fs::read(&path).unwrap();
-        for version in [0x0021u16, 0x0045, 0x0065, 0x0067] {
+        for version in [0x0021u16, 0x002D, 0x0065, 0x0067] {
             let mut source = litchi_cfb::OleFile::open(
                 Cursor::new(&original),
                 litchi_cfb::OleFileLimits::default(),

@@ -215,13 +215,14 @@ class RaisedErrorTests(unittest.TestCase):
                 self.assertError(error, L.UnsupportedError, ErrorCode.UnsupportedFormat)
                 self.assertIsNone(error.suggestion)
 
-    def test_unsupported_variants(self) -> None:
-        # A compound file whose FIB names Word 2.0 (nFib 0x0045): the Word 6.0
-        # fixture with its nFib rewritten in place.
+    def test_word2_compound_file_is_unsupported(self) -> None:
+        # A compound file whose FIB names Word for Windows 2.0, whose files
+        # carry nFib 45 (0x002D): the Word 6.0 fixture with its nFib
+        # rewritten in place.
         data = bytearray(read_fixture("ole/doc/word6-no-table-stream.doc"))
         fib = data.find(b"\xdc\xa5\x65\x00")
         self.assertGreaterEqual(fib, 0)
-        data[fib + 2 : fib + 4] = b"\x45\x00"
+        data[fib + 2 : fib + 4] = b"\x2d\x00"
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "word2.doc")
             with open(path, "wb") as handle:
@@ -229,6 +230,8 @@ class RaisedErrorTests(unittest.TestCase):
             error = raised(L.Document, path)
         self.assertError(error, L.UnsupportedError, ErrorCode.UnsupportedFormat)
         self.assertIn("Word 2.0", error.message)
+
+    def test_unsupported_variants(self) -> None:
         for opener in OPENERS:
             with self.subTest(opener=opener.__name__):
                 self.assertError(
