@@ -1647,9 +1647,11 @@ impl RevisionEditor {
             ));
         }
 
+        let paragraph = self.paragraph_papx_of_text(formatting_end);
         let mut candidate = self.clone();
         let removed = end - start;
         delete_piece_range(&mut candidate.pieces, start, end)?;
+        let mut appended = None;
         if added != 0 {
             let fc = align2(candidate.word.len())?;
             candidate.word.resize(fc, 0);
@@ -1669,6 +1671,7 @@ impl RevisionEditor {
                     .map_err(|_error| corrupted("body replacement FC exceeds u32"))?,
                 grpprl: formatting,
             });
+            appended = Some((fc, candidate.word.len()));
         }
         candidate.shift_cp_tables(start, removed, added)?;
         candidate.main_ccp = candidate
@@ -1677,6 +1680,9 @@ impl RevisionEditor {
             .and_then(|value| value.checked_add(added))
             .ok_or_else(|| corrupted("main story CP replacement overflow"))?;
         candidate.rewrite_chpx()?;
+        if let (Some((fc, fc_end)), Some(paragraph)) = (appended, paragraph) {
+            candidate.cover_appended_text(fc, fc_end, paragraph)?;
+        }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
@@ -1847,6 +1853,94 @@ impl RevisionEditor {
     }
 
     /// The paragraph formatting of the paragraph whose mark is at `mark`.
+    /// The PAPX run that covers the character at `cp`, cloned: the
+    /// properties of the paragraph that holds it. `None` when the character
+    /// has no PAPX run, as text a fast save appended may not.
+    fn paragraph_papx_of_text(&self, cp: u32) -> Option<PapxRun> {
+        let fc = self.fc_at_cp(cp).ok()?;
+        containing_papx(&self.papx, fc).cloned()
+    }
+
+    /// Give text appended to `WordDocument` at `fc..fc_end` the paragraph
+    /// properties of `paragraph`, the run of the paragraph it was written
+    /// into.
+    ///
+    /// MS-DOC 2.4.6.1 reads a paragraph's properties at its mark, but Word
+    /// writes PAPX FKP entries over every text FC, and LibreOffice relies on
+    /// them: a piece whose FC no PAPX entry covers drops paragraph and list
+    /// properties of later paragraphs on import. One FKP page holding the
+    /// appended range is added after the existing pages, which keep their
+    /// bytes, and `PlcfBtePapx` is extended with it.
+    fn cover_appended_text(&mut self, fc: usize, fc_end: usize, paragraph: PapxRun) -> Result<()> {
+        let fc = u32::try_from(fc).map_err(|_| corrupted("appended text FC exceeds u32"))?;
+        let fc_end =
+            u32::try_from(fc_end).map_err(|_| corrupted("appended text FC exceeds u32"))?;
+        if fc >= fc_end {
+            return Ok(());
+        }
+        let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
+        let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
+        if plc.len() < 12 || (plc.len() - 4) % 8 != 0 {
+            return Err(corrupted("PlcfBtePapx shape is invalid"));
+        }
+        let pages = (plc.len() - 4) / 8;
+        let fcs = &plc[..(pages + 1) * 4];
+        if u32_at(fcs, pages * 4)? > fc {
+            return Err(corrupted("appended text precedes the PAPX coverage"));
+        }
+        let mut run = paragraph;
+        run.start = fc;
+        run.end = fc_end;
+        let built = build_papx_pages(std::slice::from_ref(&run))?;
+        let base = align512(self.word.len())?;
+        self.word.resize(base, 0);
+        let mut extended = fcs.to_vec();
+        let mut numbers = plc[(pages + 1) * 4..].to_vec();
+        for page in built {
+            let pn = u32::try_from(self.word.len() / 512)
+                .map_err(|_| corrupted("PAPX page number exceeds u32"))?;
+            extended.extend_from_slice(&page.end.to_le_bytes());
+            numbers.extend_from_slice(&pn.to_le_bytes());
+            self.word.extend_from_slice(&page.bytes);
+        }
+        extended.extend_from_slice(&numbers);
+        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)?;
+        let index = self
+            .papx
+            .partition_point(|existing| existing.start < run.start);
+        self.papx.insert(index, run);
+        Ok(())
+    }
+
+    /// The FC ranges of main-story text that no PAPX run covers, and for
+    /// each covered piece whether its run differs from the run of the
+    /// paragraph mark that ends its paragraph. Test-only structural check.
+    #[cfg(test)]
+    pub(crate) fn papx_coverage_gaps(&self) -> Result<(usize, usize)> {
+        let text = read_units(&self.word, &self.pieces, 0, self.main_ccp)?;
+        let mut uncovered = 0;
+        let mut mismatched = 0;
+        for piece in self
+            .pieces
+            .iter()
+            .filter(|piece| piece.start < self.main_ccp)
+        {
+            let Some(run) = containing_papx(&self.papx, piece.fc) else {
+                uncovered += 1;
+                continue;
+            };
+            let mark = (piece.start as usize..text.len())
+                .find(|&cp| matches!(text[cp], 0x000D | 0x0007))
+                .and_then(|cp| u32::try_from(cp).ok());
+            if let Some(mark) = mark
+                && self.paragraph_papx_at(mark)?.grpprl != run.grpprl
+            {
+                mismatched += 1;
+            }
+        }
+        Ok((uncovered, mismatched))
+    }
+
     fn paragraph_papx_at(&self, mark: u32) -> Result<&PapxRun> {
         let fc = self.fc_at_cp(mark)?;
         containing_papx(&self.papx, fc).ok_or_else(|| corrupted("paragraph mark has no PAPX run"))
@@ -2675,6 +2769,7 @@ impl RevisionEditor {
             ));
         }
 
+        let paragraph = self.paragraph_papx_of_text(end);
         let mut candidate = self.clone();
         let picture_offset = u32::try_from(candidate.data.len())
             .map_err(|error| corrupted(format!("Data stream exceeds u32: {error}")))?;
@@ -2714,6 +2809,9 @@ impl RevisionEditor {
             .and_then(|value| value.checked_add(1))
             .ok_or_else(|| corrupted("picture replacement CP overflow"))?;
         candidate.rewrite_chpx()?;
+        if let Some(paragraph) = paragraph {
+            candidate.cover_appended_text(fc, fc + 2, paragraph)?;
+        }
         candidate.append_clx_and_cp_tables()?;
         if let Some(spa) = graph.spa {
             let mut plcf = Vec::with_capacity(34);
@@ -2816,12 +2914,14 @@ impl RevisionEditor {
             ));
         }
 
+        let paragraph = self.paragraph_papx_of_text(end);
         let mut candidate = self.clone();
         candidate.data.truncate(data_start);
         candidate.data_changed = true;
         delete_piece_range(&mut candidate.pieces, start, end)?;
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
+        let units_bytes = units.len() * 2;
         for unit in units {
             candidate.word.extend_from_slice(&unit.to_le_bytes());
         }
@@ -2846,6 +2946,9 @@ impl RevisionEditor {
             .and_then(|value| value.checked_add(added))
             .ok_or_else(|| corrupted("picture reversal CP overflow"))?;
         candidate.rewrite_chpx()?;
+        if let Some(paragraph) = paragraph {
+            candidate.cover_appended_text(fc, fc + units_bytes, paragraph)?;
+        }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
@@ -3092,6 +3195,7 @@ impl RevisionEditor {
         let length =
             u32::try_from(units.len()).map_err(|_| corrupted("tracked text length exceeds u32"))?;
         let saved_selection = self.saved_selection_splice(cp, cp, length)?;
+        let paragraph = self.paragraph_papx_of_text(cp);
         let mut candidate = self.clone();
         let author = candidate.author_index(&metadata.author)?;
         let fc = align2(candidate.word.len())?;
@@ -3120,6 +3224,9 @@ impl RevisionEditor {
         });
         candidate.chpx.sort_by_key(|run| run.start);
         candidate.rewrite_chpx()?;
+        if let Some(paragraph) = paragraph {
+            candidate.cover_appended_text(fc, fc_end as usize, paragraph)?;
+        }
         candidate.enable_tracking()?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;

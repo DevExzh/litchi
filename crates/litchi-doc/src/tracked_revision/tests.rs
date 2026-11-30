@@ -807,3 +807,57 @@ fn piece_property_modifiers_are_refused_as_unsupported_content() {
         );
     }
 }
+
+/// Text the editor appends to `WordDocument` gets PAPX FKP entries with the
+/// properties of the paragraph it was written into, as Word writes them;
+/// LibreOffice otherwise drops paragraph and list properties on import.
+#[test]
+fn appended_text_is_covered_by_its_paragraphs_papx() {
+    use crate::body_text::Snapshot;
+    use litchi_core::Position;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/govdocs1/doc/161786.doc");
+    let real = std::fs::read(path).unwrap();
+    let mut writer = Builder::new();
+    for text in ["First paragraph", "Second paragraph", "Third paragraph"] {
+        writer.add_paragraph(text).unwrap();
+    }
+    let mut synthetic = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut synthetic).unwrap();
+    for source in [synthetic.into_inner(), real] {
+        let before = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
+        assert_eq!(before.papx_coverage_gaps().unwrap(), (0, 0));
+
+        // A length-changing and a same-length replacement of the first
+        // paragraph.
+        let first = Snapshot::open(source.clone(), Limits::default())
+            .unwrap()
+            .paragraphs(crate::body_text::Projection::All)
+            .unwrap()[0]
+            .text()
+            .encode_utf16()
+            .count();
+        for text in ["Replaced first paragraph".to_string(), "x".repeat(first)] {
+            let snapshot = Snapshot::open(source.clone(), Limits::default()).unwrap();
+            let mut edit = snapshot.edit().unwrap();
+            edit.replace_paragraph(Position::new(0), &text).unwrap();
+            let output = edit.commit().unwrap().package().bytes().to_vec();
+            let after = RevisionEditor::open(output, Limits::default()).unwrap();
+            assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0), "{text}");
+        }
+
+        // A tracked insertion is covered the same way.
+        let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+        editor
+            .add_text(
+                1,
+                "new",
+                RevisionKind::Insertion,
+                RevisionMetadata::new("Rev1"),
+            )
+            .unwrap();
+        let after = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
+        assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+    }
+}
