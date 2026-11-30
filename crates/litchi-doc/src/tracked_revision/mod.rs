@@ -12,7 +12,6 @@ mod transaction;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use codec::PROPERTY_MODIFIER_PIECES;
 pub use family::{Commit, Diagnostics, Edit, Error, LimitKind, Patch, Result};
 pub use litchi_ole_common::object::Limits;
 pub use model::{Revision, RevisionKind, RevisionMetadata};

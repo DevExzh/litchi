@@ -518,13 +518,11 @@ impl Paragraph {
 /// The body facade's error for a failed editor open: a piece table with
 /// property modifiers is a refusal, everything else invalid input.
 fn editor_open_error(error: PackageError) -> Error {
-    match &error {
-        PackageError::Corrupted(message)
-            if message == crate::tracked_revision::PROPERTY_MODIFIER_PIECES =>
-        {
-            Error::Refused(Refusal::PropertyModifiers)
-        },
-        _ => Error::Invalid(error),
+    match error {
+        PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::PropertyModifiers,
+        ) => Error::Refused(Refusal::PropertyModifiers),
+        error => Error::Invalid(error),
     }
 }
 
