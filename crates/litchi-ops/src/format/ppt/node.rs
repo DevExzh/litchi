@@ -421,10 +421,10 @@ impl<'f> Node<'f> {
 
     fn child_count_member(&self) -> Result<Option<u32>> {
         let count = match &self.item {
-            Item::Presentation => self.file.reader().slide_count(),
+            Item::Presentation => self.file.reader()?.slide_count(),
             Item::Slide(slide) => self
                 .file
-                .reader()
+                .reader()?
                 .slide_at(slide.position)?
                 .ok_or_else(|| missing_slide(slide.position))?
                 .shape_count()?,
@@ -533,12 +533,12 @@ impl<'a> Props<'a> {
     fn new(node: &'a Node<'_>) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
-                slide_count: node.file.reader().slide_count(),
+                slide_count: node.file.reader()?.slide_count(),
             },
             Item::Slide(slide) => {
                 let selected = node
                     .file
-                    .reader()
+                    .reader()?
                     .slide_at(slide.position)?
                     .ok_or_else(|| missing_slide(slide.position))?;
                 PropKind::Slide {
@@ -838,7 +838,7 @@ fn shape_preview<'a>(shape: &'a ShapeItem) -> Result<Option<Preview<'a>>> {
 
 fn slide_title(file: &Ppt, position: usize) -> Result<String> {
     let slide = file
-        .reader()
+        .reader()?
         .slide_at(position)?
         .ok_or_else(|| missing_slide(position))?;
     for shape in slide.shapes()? {

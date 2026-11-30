@@ -495,6 +495,15 @@ const IWORK_STRUCTURE: Refusal = Refusal {
     reason: "the iWork leaf has no such structural transaction yet",
 };
 
+/// The refusal of the node reads, edits and re-serializing exports of a
+/// read-only `PowerPoint` 95 presentation.
+#[cfg(feature = "ppt")]
+const POWERPOINT_95: Refusal = Refusal {
+    code: Code::UnsupportedCapability,
+    follow_up: "convert the presentation to PPTX (File::convert_to) and edit that",
+    reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
+};
+
 /// The refusal of every edit verb.
 const EDITS: Refusal = Refusal {
     code: Code::UnsupportedCapability,
@@ -590,7 +599,7 @@ impl Capabilities {
             pptx_shape_add: pptx_shape_add(file),
             pptx_slide_remove: pptx_slide_remove(file),
             pptx_shape_remove: pptx_shape_remove(file),
-            coverage: coverage(format),
+            coverage: file_coverage(file, format),
             ordinary_output_protected: {
                 let mut protected = false;
                 #[cfg(feature = "xls")]
@@ -771,6 +780,16 @@ impl Capabilities {
         }
         if verb == Verb::Save {
             return self.publication_support();
+        }
+        #[cfg(feature = "ppt")]
+        if self.coverage == Coverage::Refused(POWERPOINT_95) {
+            // The text view and the conversion to PPTX are read through
+            // the PowerPoint 95 reader.
+            match verb {
+                Verb::View => return self.view(Mode::Text),
+                Verb::Export => return self.export_support(),
+                _ => {},
+            }
         }
         if let Some(refusal) = self.read_refusal() {
             return refusal.support();
@@ -1244,6 +1263,10 @@ impl Capabilities {
     /// Whether the `mode` view is rendered, or the code it refuses with.
     #[must_use]
     pub fn view(&self, mode: Mode) -> Support {
+        #[cfg(feature = "ppt")]
+        if self.coverage == Coverage::Refused(POWERPOINT_95) && mode == Mode::Text {
+            return Support::Supported;
+        }
         if let Some(refusal) = self.read_refusal() {
             return refusal.support();
         }
@@ -1323,6 +1346,25 @@ impl Capabilities {
 }
 
 /// The coverage of `format` in this build.
+/// The coverage of `file`: its format's, except that a `PowerPoint` 95
+/// presentation refuses the node reads its format otherwise answers.
+fn file_coverage(file: &File, format: Option<FileFormat>) -> Coverage {
+    #[cfg(feature = "ppt")]
+    {
+        let file = match file {
+            File::Signed(signed) => signed.file(),
+            file => file,
+        };
+        if let File::Ppt(handle) = file
+            && handle.powerpoint95().is_some()
+        {
+            return Coverage::Refused(POWERPOINT_95);
+        }
+    }
+    let _ = file;
+    coverage(format)
+}
+
 fn coverage(format: Option<FileFormat>) -> Coverage {
     let Some(format) = format else {
         return Coverage::Refused(UNKNOWN);

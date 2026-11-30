@@ -296,7 +296,7 @@ pub(super) fn add_equation(
         })?;
         let index = commit
             .after
-            .reader()
+            .reader()?
             .slide_equations(slide)?
             .iter()
             .position(|equation| equation.shape_id() == shape)

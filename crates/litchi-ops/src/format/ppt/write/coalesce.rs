@@ -338,7 +338,7 @@ pub(crate) fn shape_plan(
     };
 
     if scene.as_ref().is_none_or(|cached| cached.slide != slide) {
-        let Some(selected) = file.reader().slide_at(slide)? else {
+        let Some(selected) = file.reader()?.slide_at(slide)? else {
             return Ok(None);
         };
         let source = selected.shared_shapes()?;

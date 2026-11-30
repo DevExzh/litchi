@@ -103,7 +103,7 @@ pub(crate) fn frames(
         match kind {
             Kind::Ole => {
                 if objects.is_none() {
-                    objects = Some(file.reader().ole_objects()?);
+                    objects = Some(file.reader()?.ole_objects()?);
                 }
                 let definition =
                     id.and_then(|id| {
@@ -135,7 +135,7 @@ pub(crate) fn frames(
             Kind::Media => out.push((index, None, false)),
             _ => {
                 if media.is_none() {
-                    media = Some(file.reader().external_media()?);
+                    media = Some(file.reader()?.external_media()?);
                 }
                 let movie = id.is_some_and(|id| {
                     media
@@ -165,7 +165,7 @@ pub(crate) fn slide_equations(
     file: &super::Ppt,
     slide: usize,
 ) -> Result<Vec<litchi_ppt::equation::Equation>> {
-    Ok(file.reader().slide_equations(slide)?)
+    Ok(file.reader()?.slide_equations(slide)?)
 }
 
 /// An equation's MTEF as LaTeX; `None` without the `equation` feature and
@@ -245,7 +245,7 @@ fn chart_type(family: litchi_ppt::chart::semantic::Family) -> &'static str {
 
 /// The charts of the slide at `slide`, in inventory order.
 pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartSummary>> {
-    let reader = file.reader();
+    let reader = file.reader()?;
     let inventory = reader.charts()?;
     let shapes = match reader.slide_at(slide)? {
         Some(selected) => selected.shared_shapes()?,
@@ -550,7 +550,7 @@ impl Element {
                 let font = match format.font_ref() {
                     Some(index) => node
                         .file()
-                        .reader()
+                        .reader()?
                         .fonts()?
                         .get_base(index)
                         .map(|font| font.name.clone()),
@@ -609,7 +609,7 @@ fn comment_date(comment: &ParsedComment) -> Option<String> {
 
 /// A slide's comments, read from the native slide.
 pub(crate) fn slide_comments(file: &super::Ppt, slide: usize) -> Result<Vec<ParsedComment>> {
-    let selected = file.reader().slide_at(slide)?.ok_or_else(|| {
+    let selected = file.reader()?.slide_at(slide)?.ok_or_else(|| {
         crate::Error::new(
             crate::Code::InternalError,
             format!("slide {} vanished from the catalog", slide + 1),
@@ -660,7 +660,7 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     if item.kind != Kind::Shape {
         return Ok(None);
     }
-    Ok(node.file().reader().shape_click(item.slide, shape.id())?)
+    Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
 }
 
 fn run_value<'a>(
@@ -702,7 +702,7 @@ pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<litchi_ppt::text_edit
     if item.kind != Kind::Shape {
         return Ok(None);
     }
-    let Some(slide) = node.file().reader().slide_at(item.slide)? else {
+    let Some(slide) = node.file().reader()?.slide_at(item.slide)? else {
         return Ok(None);
     };
     Ok(slide.shape_text_runs(shape.id())?)
@@ -718,7 +718,7 @@ pub(crate) fn run_click(
     };
     for link in body.links() {
         if link.start <= piece.start && piece.start < link.end {
-            if let Some(click) = node.file().reader().resolve_click(&link.interaction)? {
+            if let Some(click) = node.file().reader()?.resolve_click(&link.interaction)? {
                 return Ok(Some(((link.start, link.end), click)));
             }
         }

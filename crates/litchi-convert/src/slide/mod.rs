@@ -5,6 +5,7 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod model;
+mod powerpoint95;
 mod ppt_read;
 mod ppt_write;
 mod pptx;
@@ -92,6 +93,25 @@ pub fn ppt_to_pptx(
     Ok(recorder.finish(output))
 }
 
+/// Converts a `PowerPoint` 95 presentation into a PPTX package: the text
+/// of each slide and its notes; formatting, pictures, embedded objects,
+/// drawings without text, the masters, backgrounds and transitions are
+/// recorded as findings.
+///
+/// # Errors
+///
+/// [`Error::LossRefused`] under [`OnLoss::Fail`](crate::OnLoss::Fail) and
+/// [`Error::Write`] when the target cannot be built.
+pub fn powerpoint95_to_pptx(
+    source: &litchi_ppt::powerpoint95::Presentation,
+    options: &Options,
+) -> Result<Converted<litchi_pptx::Package>> {
+    let mut recorder = Recorder::new(options);
+    let deck = powerpoint95::read(source, &mut recorder)?;
+    let output = pptx::write(deck, &mut recorder)?;
+    Ok(recorder.finish(output))
+}
+
 /// Converts a PPTX package into a PPT presentation.
 ///
 /// # Errors
@@ -117,10 +137,25 @@ pub(crate) fn convert_bytes(
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
         (FileFormat::Ppt, FileFormat::Pptx) => {
-            let package =
-                litchi_ppt::Package::from_bytes_with_options(input, ppt_open_options(options)?)
-                    .map_err(|error| Error::read(source, error))?;
-            ppt_to_pptx(&package, options)?.try_map(|output| {
+            let open = ppt_open_options(options)?;
+            let converted = match litchi_ppt::Package::from_bytes_with_options(input, open) {
+                Ok(package) => ppt_to_pptx(&package, options)?,
+                // A release older than PowerPoint 97: a PowerPoint 95
+                // presentation has its own reader; any other keeps the
+                // native reader's refusal.
+                Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
+                    match litchi_ppt::powerpoint95::Presentation::from_bytes_if_powerpoint95(
+                        input, open,
+                    )
+                    .map_err(|failure| Error::read(source, failure))?
+                    {
+                        Some(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        None => return Err(Error::read(source, error)),
+                    }
+                },
+                Err(error) => return Err(Error::read(source, error)),
+            };
+            converted.try_map(|output| {
                 write_limited(
                     options,
                     |sink| output.write_to(sink),

@@ -381,9 +381,42 @@ fn a_dual_format_presentation_is_not_edited() {
     let error = edit.set_slide_hidden(Position::new(0), true).unwrap_err();
     assert!(is_dual_format_refusal(&error), "{error}");
     // The embedded-object and equation editors share the same gate.
-    let objects = package.edit_objects().unwrap();
-    let error = objects.objects().unwrap_err();
+    let error = package
+        .edit_objects()
+        .and_then(|objects| objects.objects().map(drop))
+        .unwrap_err();
     assert!(is_dual_format_refusal(&error), "{error}");
+}
+
+#[test]
+fn a_dual_format_presentation_keeps_its_metadata() {
+    let source = dual_format_deck();
+    let package = Package::from_bytes(&source).unwrap();
+    let error = package
+        .edit_metadata()
+        .and_then(|mut edit| {
+            edit.merge_metadata(&litchi_core::Metadata {
+                title: Some("LitchiMarker".to_owned()),
+                ..litchi_core::Metadata::default()
+            })?;
+            edit.commit()
+        })
+        .unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+    assert_eq!(package.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn a_dual_format_presentation_refuses_splices_and_scoped_edits() {
+    let source = dual_format_deck();
+    let package = Package::from_bytes(&source).unwrap();
+    let error = package.edit_text(target(0)).unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+    let error = package.edit_fonts().unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+    let error = package.edit_slide_sync(Position::new(0)).unwrap_err();
+    assert!(is_dual_format_refusal(&error), "{error}");
+    assert_eq!(package.to_bytes().unwrap(), source);
 }
 
 #[cfg(feature = "equation")]
