@@ -1,10 +1,10 @@
 //! Repair reporting for non-structural defects in binary documents.
 //!
-//! Two kinds of repair can happen while a document is read, and both are
-//! *recorded*, so a caller can enumerate exactly what changed through
-//! [`ToleranceReport`]. Nothing is swallowed silently, and nothing outside
-//! the two closed enumerations changes: piece tables, FIB structure, stream
-//! grammar, and encryption remain hard errors under every variant.
+//! Every repair made while a document is read is *recorded*, so a caller can
+//! enumerate exactly what changed through [`ToleranceReport`]. Nothing is
+//! swallowed silently, and nothing outside the closed [`Defect`] enumeration
+//! changes: piece tables, FIB structure, stream grammar, and encryption
+//! remain hard errors under every variant.
 //!
 //! **Word-compatible repairs** are applied under every [`Leniency`] variant,
 //! including the default [`Leniency::Strict`]. They cover bytes MS-DOC leaves
@@ -12,22 +12,23 @@
 //! past without complaint, so rejecting them would cost the caller the entire
 //! document over metadata that cannot change what a conforming file means.
 //! Each substitutes the value documented on the corresponding variant of a
-//! [`Defect`] class other than [`Defect::Stylesheet`]. The established
-//! examples are masking undefined cell-border side flags out of
-//! `sprmTSetBrc80`/`sprmTSetBrc`, ignoring the Stshif reserved bits MS-DOC
-//! 2.9.274 tells readers to ignore, and degrading a malformed optional
-//! FIB-pointed metadata table to its absent value instead of failing the
-//! whole document open.
+//! [`Defect`] class. The established examples are masking undefined
+//! cell-border side flags out of `sprmTSetBrc80`/`sprmTSetBrc`, ignoring the
+//! Stshif reserved bits MS-DOC 2.9.274 tells readers to ignore, and degrading
+//! a malformed optional FIB-pointed metadata table to its absent value
+//! instead of failing the whole document open.
 //!
-//! **Opt-in repairs** trade strict conformance for reach and stay gated by
-//! [`Leniency`] variants. MS-DOC 2.9 states that a style's name and each of
-//! its aliases "MUST NOT be empty and MUST be unique within all names in the
-//! stylesheet". Word enforces that when it writes, but files produced by
-//! other tools — and by localized Word builds — do reach users with a
-//! duplicated name, and Word opens them without complaint. [`Leniency::Strict`]
-//! rejects such a file; [`Leniency::TolerateStylesheetDefects`] repairs it
-//! with the substitution documented on the corresponding [`StylesheetDefect`]
-//! variant.
+//! The style-name repairs ([`Defect::Stylesheet`]) belong to the same class.
+//! MS-DOC 2.9.258 states that a style's name and each of its aliases "MUST
+//! NOT be empty and MUST be unique within all names in the stylesheet". Word
+//! enforces that when it writes, but files produced by other tools — and by
+//! localized Word builds — reach users with a duplicated or empty name, and
+//! Word and LibreOffice open them. The names are kept verbatim: every stored
+//! reference resolves a style by index, so the repair changes nothing but the
+//! report. This crate never resolves a style by name; a caller that does
+//! must choose among the styles that share it, for example the first by
+//! index, as the unified `litchi-ops` path lookup does after it has tried the
+//! style identifiers.
 //!
 //! Two substrate reports join the document's: the compound-file repairs the
 //! container reader applied while the OLE file was opened
@@ -50,23 +51,28 @@ const MAX_RECORDED_DEFECTS: usize = 1024;
 /// Structural defects — malformed FIB or piece-table framing, a broken stream
 /// grammar, or unsupported/absent decryption material — are hard errors under
 /// every variant. The Word-compatible repairs listed by every [`Defect`]
-/// class other than [`Defect::Stylesheet`] are applied and recorded under
-/// every variant, including [`Leniency::Strict`].
+/// class are applied and recorded under every variant, including
+/// [`Leniency::Strict`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leniency {
-    /// Reject every defect whose repair requires opting in.
-    ///
-    /// This is the default: the [`StylesheetDefect`] classes are hard errors,
-    /// while the Word-compatible repairs (every other [`Defect`] class) are
-    /// still applied and recorded in the [`ToleranceReport`].
+    /// The default: apply and record every Word-compatible repair, including
+    /// the [`StylesheetDefect`] classes.
     #[default]
     Strict,
     /// Repair and record the defects listed by [`StylesheetDefect`].
+    ///
+    /// Those defects are repaired under [`Leniency::Strict`] too, so this
+    /// variant reads a document exactly as the default does. It is kept so
+    /// existing callers that select it continue to compile and behave the
+    /// same.
     TolerateStylesheetDefects,
 }
 
 impl Leniency {
-    /// Whether stylesheet defects are repaired rather than rejected.
+    /// Whether this is [`Leniency::TolerateStylesheetDefects`].
+    ///
+    /// Stylesheet defects are repaired under every variant, so the answer
+    /// no longer changes what a read does.
     #[inline]
     #[must_use]
     pub fn tolerates_stylesheet_defects(self) -> bool {
@@ -74,19 +80,23 @@ impl Leniency {
     }
 }
 
-/// The class of stylesheet defect a lenient read is allowed to repair.
+/// The class of style-name defect the reader repairs the way Word and
+/// LibreOffice read past it.
 ///
-/// This enumeration is closed by design: it is the exhaustive contract of what
-/// [`Leniency::TolerateStylesheetDefects`] may change about a document.
+/// This enumeration is closed by design: it is the exhaustive contract of the
+/// style-name repairs a read applies under every [`Leniency`] variant,
+/// including [`Leniency::Strict`]. The recorded [`ToleratedDefect::context`]
+/// is the style index (`istd`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StylesheetDefect {
     /// A style name or alias repeats one already used in the stylesheet.
     ///
-    /// MS-DOC 2.9 requires uniqueness. The duplicate is kept as-is on the style
-    /// that carries it — no name is rewritten or discarded — because the name
-    /// only labels the style; lookup by index, which is how every stored
-    /// reference works, is unaffected.
+    /// MS-DOC 2.9.258 requires uniqueness. The duplicate is kept as-is on the
+    /// style that carries it — no name is rewritten or discarded — because
+    /// the name only labels the style; lookup by index, which is how every
+    /// stored reference works, is unaffected. LibreOffice opens such a file
+    /// and renames the colliding style in its own model.
     DuplicateStyleName,
     /// A style name or alias is empty.
     ///
@@ -935,13 +945,12 @@ impl ChpDefect {
 /// One class of defect repaired while a document was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// a read may change about a document. [`Defect::Stylesheet`] classes require
-/// [`Leniency::TolerateStylesheetDefects`]; every other class is repaired
-/// under every [`Leniency`] variant.
+/// a read may change about a document. Every class is repaired under every
+/// [`Leniency`] variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
-    /// A stylesheet defect repaired by an opt-in [`Leniency`] variant.
+    /// A style-name defect repaired the way Word and LibreOffice read past it.
     Stylesheet(StylesheetDefect),
     /// A table SPRM defect repaired the way Word repairs it.
     Sprm(SprmDefect),
@@ -1144,9 +1153,8 @@ pub struct ToleratedDefect {
 /// Everything a read repaired, in the order the defects were found.
 ///
 /// An empty report means the document conformed and no substitution was made.
-/// After a [`Leniency::Strict`] read the report can still list every
-/// Word-compatible repair — every class other than [`Defect::Stylesheet`],
-/// which Word itself applies; it never lists [`Defect::Stylesheet`] repairs.
+/// After a [`Leniency::Strict`] read the report lists every Word-compatible
+/// repair the read applied.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToleranceReport {
     defects: Vec<ToleratedDefect>,

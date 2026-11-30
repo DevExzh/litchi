@@ -530,36 +530,38 @@ fn rejects_malformed_record_framing() {
 }
 
 #[test]
-fn rejects_duplicate_and_empty_names_unless_tolerated() {
-    let mut slots = vec![None; 15];
-    slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Same", &[&[], &[]]));
-    slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Same", &[&[]]));
-    assert!(parse(&stylesheet(slots.clone())).is_err());
-    let tolerated =
-        StyleSheet::parse_data(&stylesheet(slots), 0, Leniency::TolerateStylesheetDefects).unwrap();
-    assert_eq!(tolerated.get(10).unwrap().name, "Same");
-
-    for name in ["", "Font,", "Font,,Alias"] {
+fn duplicate_and_empty_names_are_kept_and_recorded_under_every_leniency() {
+    for leniency in [Leniency::Strict, Leniency::TolerateStylesheetDefects] {
         let mut slots = vec![None; 15];
-        slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
-        slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, name, &[&[]]));
-        let data = stylesheet(slots);
-        assert!(parse(&data).is_err(), "{name:?}");
-        let tolerated =
-            StyleSheet::parse_data(&data, 0, Leniency::TolerateStylesheetDefects).unwrap();
-        let style = tolerated.get(10).unwrap();
-        assert_eq!(style.kind, StyleKind::Character);
+        slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Same", &[&[], &[]]));
+        slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Same", &[&[]]));
+        let sheet = StyleSheet::parse_data(&stylesheet(slots), 0, leniency).unwrap();
+        assert_eq!(sheet.get(0).unwrap().name, "Same");
+        assert_eq!(sheet.get(10).unwrap().name, "Same");
         assert_eq!(
-            std::iter::once(style.name.as_str())
-                .chain(style.aliases.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(","),
-            name
+            defects(&sheet),
+            vec![(Defect::Stylesheet(StylesheetDefect::DuplicateStyleName), 10)]
         );
-        assert_eq!(
-            defects(&tolerated),
-            vec![(Defect::Stylesheet(StylesheetDefect::EmptyStyleName), 10)]
-        );
+
+        for name in ["", "Font,", "Font,,Alias"] {
+            let mut slots = vec![None; 15];
+            slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
+            slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, name, &[&[]]));
+            let sheet = StyleSheet::parse_data(&stylesheet(slots), 0, leniency).unwrap();
+            let style = sheet.get(10).unwrap();
+            assert_eq!(style.kind, StyleKind::Character);
+            assert_eq!(
+                std::iter::once(style.name.as_str())
+                    .chain(style.aliases.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                name
+            );
+            assert_eq!(
+                defects(&sheet),
+                vec![(Defect::Stylesheet(StylesheetDefect::EmptyStyleName), 10)]
+            );
+        }
     }
 }
 

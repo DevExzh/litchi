@@ -38,19 +38,29 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// MS-DOC 2.9 requires style names to be unique, and by default this reader
-/// enforces that. The fixture is a real Word document that violates it.
+/// MS-DOC 2.9.258 requires style names to be unique. The fixture is a real
+/// Word document that violates it; Word and LibreOffice open it, and so does
+/// the default contract, which keeps the names and records the repair.
 #[test]
-fn duplicate_style_names_are_rejected_by_default() {
+fn duplicate_style_names_open_by_default_and_are_recorded() {
     let mut package = Reader::open(fixture("duplicate-style-names.doc")).expect("container opens");
+    let document = package
+        .document()
+        .expect("a duplicated style name is repaired by default");
+    let duplicates = document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|d| d.defect == Defect::Stylesheet(StylesheetDefect::DuplicateStyleName))
+        .count();
+    assert!(duplicates > 0, "the repair must be recorded, never silent");
 
-    match package.document() {
-        Err(error) => assert!(
-            error.to_string().contains("unique"),
-            "unexpected error: {error}"
-        ),
-        Ok(_) => panic!("a duplicated style name must be fatal under the default contract"),
-    }
+    let mut lenient = Reader::open(fixture("duplicate-style-names.doc")).expect("container opens");
+    let lenient = lenient
+        .document_with_options(OpenOptions::default().leniency(Leniency::TolerateStylesheetDefects))
+        .expect("the opt-in variant reads the same document");
+    assert_eq!(lenient.text().unwrap(), document.text().unwrap());
+    assert_eq!(lenient.tolerance_report(), document.tolerance_report());
 }
 
 /// Opting in recovers the document. The name is only a label — every stored

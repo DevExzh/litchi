@@ -298,7 +298,9 @@ fn comments_by_index_match_the_list() {
                 .is_none()
         );
     }
-    assert_eq!(compared, 65, "comments compared");
+    // The corpus includes the fixtures with duplicate style names, which open
+    // by default.
+    assert_eq!(compared, 66, "comments compared");
 }
 
 /// A real file whose only comment is anchored where no annotation mark is:

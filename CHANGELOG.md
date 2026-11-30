@@ -88,6 +88,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC tracked insertions, accepted deletions and rejected insertions are
   refused as unsupported content when the document has a CP-indexed table the
   editor cannot shift, instead of leaving that table's positions stale.
+- DOC style names that repeat another name or are empty are repaired under
+  the default leniency, not only under `Leniency::TolerateStylesheetDefects`,
+  because Word and LibreOffice open such files. Names are kept verbatim,
+  styles are resolved by index, a name lookup prefers a style identifier and
+  then the first style by index with that name, and each repair is recorded
+  in the tolerance report.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the

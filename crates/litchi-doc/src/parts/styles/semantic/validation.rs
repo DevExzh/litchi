@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::super::codec::{corrupted, read_u16};
 use super::super::model::{StyleDefinition, StyleKind};
-use crate::leniency::{Leniency, StyleDefect, StylesheetDefect, ToleranceReport};
+use crate::leniency::{StyleDefect, StylesheetDefect, ToleranceReport};
 use crate::package::Result;
 use crate::sprm_operations::{get_sprm_operation, get_sprm_type};
 
@@ -165,7 +165,6 @@ pub(crate) fn validate_table_style_sprms(
 
 pub(in crate::parts::styles) fn validate_styles(
     styles: &mut [Option<StyleDefinition>],
-    leniency: Leniency,
     tolerance: &mut ToleranceReport,
 ) -> Result<()> {
     for required_empty in [13usize, 14] {
@@ -201,13 +200,10 @@ pub(in crate::parts::styles) fn validate_styles(
     for style in styles.iter().flatten() {
         for name in std::iter::once(&style.name).chain(style.aliases.iter()) {
             if !names.insert(name.as_str()) {
-                // MS-DOC 2.9 requires uniqueness, but the name only labels the
-                // style: every stored reference resolves by index, so a
+                // MS-DOC 2.9.258 requires uniqueness, but the name only labels
+                // the style: every stored reference resolves by index, so a
                 // duplicate cannot make a lookup ambiguous. Rejecting costs the
                 // caller the whole document.
-                if !leniency.tolerates_stylesheet_defects() {
-                    return Err(corrupted("style names and aliases must be unique"));
-                }
                 tolerance.record(StylesheetDefect::DuplicateStyleName, style.index);
             }
         }

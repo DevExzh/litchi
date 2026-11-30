@@ -24,9 +24,10 @@ impl StyleSheet {
         Self::parse_with_leniency(fib, table_stream, Leniency::Strict)
     }
 
-    /// Parse the stylesheet, optionally repairing non-structural defects.
+    /// Parse the stylesheet under `leniency`.
     ///
-    /// Under [`Leniency::Strict`] this behaves exactly like [`Self::parse`].
+    /// Every [`Leniency`] variant applies the same recorded repairs, so this
+    /// behaves exactly like [`Self::parse`].
     pub fn parse_with_leniency(
         fib: &FileInformationBlock,
         table_stream: &[u8],
@@ -56,7 +57,7 @@ impl StyleSheet {
     pub(crate) fn parse_data(
         data: &[u8],
         _stream_offset: usize,
-        leniency: Leniency,
+        _leniency: Leniency,
     ) -> Result<Self> {
         let mut tolerance = ToleranceReport::default();
         let cb_stshi = usize::from(read_u16(data, 0, "cbStshi")?);
@@ -130,8 +131,7 @@ impl StyleSheet {
             let std = data
                 .get(offset..std_end)
                 .ok_or_else(|| corrupted("STD is truncated"))?;
-            let mut definition =
-                parse_style(std, index, cb_std, stdf_size, leniency, &mut tolerance)?;
+            let mut definition = parse_style(std, index, cb_std, stdf_size, &mut tolerance)?;
             offset = std_end;
             if cb_std % 2 != 0 {
                 definition.outer_padding = Some(
@@ -147,7 +147,7 @@ impl StyleSheet {
             return Err(corrupted("stylesheet has trailing bytes"));
         }
 
-        validate_styles(&mut styles, leniency, &mut tolerance)?;
+        validate_styles(&mut styles, &mut tolerance)?;
         // Record the Word-compatible CHP operand repairs each style's
         // character UPX needs, so they reach the report at open even though
         // the UPXs themselves are resolved lazily. A UPX that cannot be
@@ -179,7 +179,6 @@ fn parse_style(
     index: u16,
     cb_std: u16,
     stdf_size: u16,
-    leniency: Leniency,
     tolerance: &mut ToleranceReport,
 ) -> Result<StyleDefinition> {
     let stdf_size = usize::from(stdf_size);
@@ -289,10 +288,9 @@ fn parse_style(
     let mut names = combined_name.split(',');
     let name = names.next().unwrap_or_default().to_string();
     let aliases = names.map(str::to_string).collect::<Vec<_>>();
+    // MS-DOC 2.9.258 requires non-empty names; like a duplicate, an empty
+    // name only labels the style, which every reference resolves by index.
     if name.is_empty() || aliases.iter().any(String::is_empty) {
-        if !leniency.tolerates_stylesheet_defects() {
-            return Err(corrupted("style names and aliases must not be empty"));
-        }
         tolerance.record(StylesheetDefect::EmptyStyleName, index);
     }
 

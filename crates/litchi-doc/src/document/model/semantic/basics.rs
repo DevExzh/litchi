@@ -112,10 +112,10 @@ impl Document {
     /// Every non-structural defect the reader repaired while opening this
     /// document, in discovery order.
     ///
-    /// The report covers the opt-in [`crate::StylesheetDefect`] repairs a
-    /// lenient open performed and the Word-compatible [`crate::SprmDefect`],
-    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] repairs
-    /// every open applies. An empty report means the document conformed; see
+    /// The report covers the Word-compatible repairs every open applies, such
+    /// as the [`crate::StylesheetDefect`], [`crate::SprmDefect`],
+    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones. An
+    /// empty report means the document conformed; see
     /// [`crate::ToleranceReport`].
     #[must_use]
     pub fn tolerance_report(&self) -> &crate::leniency::ToleranceReport {
