@@ -18,7 +18,7 @@ use super::fkp::{self, Kind, Run};
 use super::sprm::{self, CharacterHints, PictureLocation, Targets};
 use super::styles::Stylesheet;
 use super::text::{self, Charset, Decoder, PieceTable};
-use super::{Defect, Omission, strings};
+use super::{Defect, Omission, Version, strings};
 use crate::leniency::ToleranceReport;
 use crate::package::{EncryptionKind, Error, Result, SourceLimitKind, SourceLimits};
 
@@ -146,6 +146,8 @@ impl Report {
 /// A Word 6.0/95 document lowered to the Word 97 representation.
 #[derive(Debug)]
 pub(crate) struct Lowered {
+    /// The release that wrote the document.
+    pub(crate) version: Version,
     /// The Word 6 style index of each lowered style slot.
     pub(crate) style_indexes: Vec<Option<u16>>,
     pub(crate) word_document: Vec<u8>,
@@ -614,6 +616,7 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.write_fib(&mut word_document);
         Ok(Lowered {
+            version: self.fib.version(),
             style_indexes: self.styles.word6_indexes(),
             word_document,
             table: self.table,

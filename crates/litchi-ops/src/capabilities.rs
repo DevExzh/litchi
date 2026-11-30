@@ -174,6 +174,10 @@ pub struct Capabilities {
     /// format is editable: a Word 6.0/95 `.doc` is read-only (a save
     /// publishes its untouched source).
     read_only: Option<&'static str>,
+    /// For a file report, whether the file is a Word-family file stored
+    /// without a compound file: it has no package structure to read, write,
+    /// dump or validate.
+    flat_file: bool,
 }
 
 /// How far the unified read surface covers a format in this build.
@@ -585,6 +589,7 @@ impl Capabilities {
             coverage: coverage(Some(format)),
             ordinary_output_protected: false,
             read_only: None,
+            flat_file: false,
         }
     }
 
@@ -647,6 +652,7 @@ impl Capabilities {
                 protected
             },
             read_only: read_only(file),
+            flat_file: flat_file(file),
         }
     }
 
@@ -1241,6 +1247,19 @@ impl Capabilities {
             follow_up: "follow-up: an iWork package validator from the iWork owners",
             reason: "iWork packages are validated by their owners on open; no report-producing validator exists",
         };
+        const FLAT_FILE: Refusal = Refusal {
+            code: Code::UnsupportedCapability,
+            follow_up: "File::export or File::convert_to(FileFormat::Docx)",
+            reason: "a Word-family file stored without a compound file is read-only and has no package structure",
+        };
+        if self.flat_file
+            && matches!(
+                verb,
+                Verb::Dump | Verb::Raw | Verb::AddPart | Verb::RawSet | Verb::Validate
+            )
+        {
+            return Some(FLAT_FILE.support());
+        }
         let format = self.format?;
         let ooxml = matches!(
             format,
@@ -1468,6 +1487,16 @@ fn read_only(file: &File) -> Option<&'static str> {
         }),
         File::Signed(signed) => read_only(signed.file()),
         _ => None,
+    }
+}
+
+/// Whether `file` is a Word-family file stored without a compound file.
+fn flat_file(file: &File) -> bool {
+    match file {
+        #[cfg(feature = "doc")]
+        File::Doc(handle) => handle.is_flat_file(),
+        File::Signed(signed) => flat_file(signed.file()),
+        _ => false,
     }
 }
 

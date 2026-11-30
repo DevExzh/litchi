@@ -933,6 +933,12 @@ enum Refusal {
 /// that now opens all fail the test.
 const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
     (
+        "govdocs1/doc/883207.doc",
+        "unsupported_format",
+        Refusal::Gap,
+        "a Word for Windows 2.0 file, stored without a compound file, which no reader reads yet",
+    ),
+    (
         "libreoffice-core/chart2/qa/extras/data/fods/stacked-column-chart.fods",
         "corrupt_file",
         Refusal::Gap,
