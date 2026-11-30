@@ -115,10 +115,10 @@ impl CellAlignment {
     /// Parse the three XF alignment bytes under an explicit leniency policy.
     ///
     /// `xf_index` locates the owning XF record in the recorded report.
-    /// `fJustLast` without distributed horizontal alignment is cleared only
-    /// under the opt-in [`super::Leniency::TolerateFormattingDefects`]. The
-    /// Excel-compatible repairs are applied under every policy, each recorded
-    /// as a [`CellFormatDefect`]: an undefined vertical alignment reads as
+    /// `fJustLast` without distributed horizontal alignment is cleared and
+    /// recorded as a [`FormattingDefect`]. The other Excel-compatible repairs
+    /// are applied under every policy too, each recorded as a
+    /// [`CellFormatDefect`]: an undefined vertical alignment reads as
     /// bottom, an undefined rotation as none, an undefined reading order as
     /// context, and the reserved indentation bit is ignored — the defaults
     /// LibreOffice substitutes, so no layout is invented.
@@ -380,8 +380,8 @@ mod tests {
                 assert_eq!(report.defects()[0].observed(), observed);
             }
         }
-        // fJustLast without distributed alignment stays an opt-in repair.
-        assert!(parse(0x80, 0, 0).is_err());
+        // fJustLast without distributed alignment is repaired by default too.
+        assert!(!parse(0x80, 0, 0).unwrap().justifies_last_line());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! encrypted OOXML package ([MS-OFFCRYPTO] 2.3.4), even when it also holds a
 //! legacy host stream: Word 2007 writes a stub `WordDocument` stream next to
 //! the encrypted package. Otherwise the host-stream precedence is the
-//! facade's: `WordDocument`, then `PowerPoint Document` or `Current User`,
+//! facade's: `WordDocument`, then `PowerPoint Document`, `Current User` or `PP40`,
 //! then `Workbook` or `Book`. Binary DOC, PPT and XLS encryption never uses
 //! an `EncryptedPackage` stream.
 
@@ -67,7 +67,10 @@ fn host(cfb: &impl Cfb) -> Host {
         Host::EncryptedOoxml
     } else if cfb.has(&["WordDocument"]) {
         Host::Doc
-    } else if cfb.has(&["PowerPoint Document"]) || cfb.has(&["Current User"]) {
+    } else if cfb.has(&["PowerPoint Document"]) || cfb.has(&["Current User"]) || cfb.has(&["PP40"])
+    {
+        // A `PP40` stream holds a PowerPoint 4.0 presentation, which the
+        // PPT reader names as such.
         Host::Ppt
     } else if cfb.has(&["Workbook"]) || cfb.has(&["Book"]) {
         Host::Xls

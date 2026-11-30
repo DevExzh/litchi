@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::formula::{FormulaContext, ptg_exp_anchor, render_formula};
 use crate::formula_metadata::array::{self, Owner as ArrayFormula};
 use crate::formula_metadata::{Cell as FormulaCell, Defect as FormulaDefect, FlagDefect};
-use crate::leniency::{EncodingDefect, ToleranceReport, WorksheetDefect};
+use crate::leniency::{EncodingDefect, RecordRepairs, ToleranceReport, WorksheetDefect};
 use crate::number_format::Formatting;
 use crate::records::{
     BoundSheetRecord, CellRecord, DimensionsRecord, Encoding, FormulaValue, SharedStringProperties,
@@ -423,34 +423,56 @@ impl<R: Read + Seek> Reader<R> {
                 continue;
             }
             let record_position = region.base_position + record.offset() as u64;
-            sheet_layout_collector.feed_record(record.kind().get(), record.payload())?;
+            sheet_layout_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             comment_collector.feed_record(record.kind().get(), record.payload())?;
-            hyperlink_collector.feed_record(record.kind().get(), record.payload())?;
+            hyperlink_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             layout_collector.feed_record(
                 record.kind().get(),
                 record.payload(),
                 &formatting,
                 tolerance,
             )?;
-            view_collector.feed_record(record.kind().get(), record.payload())?;
-            if record.kind().get() == 0x023E {
-                for defect in view_collector.take_zoom_defects() {
-                    tolerance.record(
-                        WorksheetDefect::ZoomLevel,
-                        u32::try_from(record_position).unwrap_or(u32::MAX),
-                        u32::from(defect.raw),
-                    );
-                }
+            view_collector.feed_record_at(
+                record.kind().get(),
+                record.payload(),
+                u32::try_from(record_position).unwrap_or(u32::MAX),
+            )?;
+            for defect in view_collector.take_defects() {
+                tolerance.record(defect.defect, defect.offset, defect.raw);
             }
-            page_setup_collector.feed_record(record.kind().get(), record.payload())?;
-            protection_collector.feed_record(record.kind().get(), record.payload())?;
+            page_setup_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
+            protection_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                u32::try_from(record_position).unwrap_or(u32::MAX),
+            )?;
             conditional_format_collector.feed_record(
                 record.kind().get(),
                 record.payload(),
                 formula_context,
             )?;
-            calculation_collector.feed_record(record.kind().get(), record.payload())?;
-            scenario_collector.feed_record(record.kind().get(), record.payload())?;
+            calculation_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
+            scenario_collector.feed_record(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             vba_collector.feed_record(record.kind().get(), record.payload())?;
             consolidation_collector.feed_record(record.kind().get(), record.payload())?;
             formula_error_collector.feed_record(record.kind().get(), record.payload())?;
@@ -593,7 +615,7 @@ impl<R: Read + Seek> Reader<R> {
                     *remaining -= 1;
                 }
                 0x000A => { // EOF - End of worksheet
-                    *worksheet.protection_mut()? = protection_collector.finish()?;
+                    *worksheet.protection_mut()? = protection_collector.finish(tolerance)?;
                     break;
                 }
                 crate::sheet_ext::SHEET_EXT_RECORD_TYPE => { // SheetExt
@@ -631,8 +653,16 @@ impl<R: Read + Seek> Reader<R> {
                     });
                 }
                 crate::web_pub::WEB_PUB_RECORD_TYPE => { // WebPub
-                    worksheet
-                        .add_web_publication(crate::web_pub::WebPub::parse(record.payload())?);
+                    let (publication, unpadded) =
+                        crate::web_pub::WebPub::parse_reporting(record.payload())?;
+                    if unpadded {
+                        tolerance.record(
+                            crate::leniency::WorkbookDefect::WebPubStringPadding,
+                            u32::try_from(record_position).unwrap_or(u32::MAX),
+                            0,
+                        );
+                    }
+                    worksheet.add_web_publication(publication);
                 }
                 crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE => { // UserSViewBegin
                     let begin =
@@ -656,7 +686,14 @@ impl<R: Read + Seek> Reader<R> {
                             // normal collector feed path. Close the stateful page-setup
                             // collector explicitly so primary records after the custom-view
                             // bracket are not mistaken for custom-view content.
-                            page_setup_collector.feed_record(next.kind().get(), next.payload())?;
+                            page_setup_collector.feed_record(
+                                next.kind().get(),
+                                next.payload(),
+                                &mut RecordRepairs::new(
+                                    tolerance,
+                                    region.base_position + next.offset() as u64,
+                                ),
+                            )?;
                             break end;
                         }
                     };
@@ -722,7 +759,7 @@ impl<R: Read + Seek> Reader<R> {
                 => {
                     let preserve_formula_defect = compatibility_profile
                         .preserves_shared_formula_flag_without_ptg_exp();
-                    let (cell_record, formula_defect) = if record.kind().get() == 0x0006 {
+                    let (mut cell_record, formula_defect) = if record.kind().get() == 0x0006 {
                         CellRecord::parse_formula_reporting_defect(
                             record.payload(),
                             preserve_formula_defect,
@@ -793,6 +830,26 @@ impl<R: Read + Seek> Reader<R> {
                             ptg_exp_cells.insert(position, link);
                         }
                         immediately_preceding_formula = Some(link);
+                    }
+                    // A recalculation placeholder followed by a String takes
+                    // the String as its cached result; see
+                    // `formula_has_recalculation_placeholder`.
+                    if let CellRecord::Formula { value, .. } = &mut cell_record
+                        && !matches!(value, FormulaValue::StringPending)
+                        && crate::records::formula_has_recalculation_placeholder(
+                            record.payload(),
+                        )
+                        && records_iter
+                            .clone()
+                            .next()
+                            .is_some_and(|next| next.is_ok_and(|next| next.kind().get() == 0x0207))
+                    {
+                        *value = FormulaValue::StringPending;
+                        tolerance.record(
+                            WorksheetDefect::FormulaStringMismatch,
+                            u32::try_from(record_position).unwrap_or(u32::MAX),
+                            u32::from(cell_record.row()),
+                        );
                     }
                     if matches!(
                         &cell_record,
@@ -1173,7 +1230,11 @@ impl<R: Read + Seek> Reader<R> {
         let (row_layouts, column_layouts) = layout_collector.finish();
         worksheet.set_layouts(row_layouts, column_layouts);
         worksheet.set_layout(sheet_layout_collector.finish());
-        worksheet.set_worksheet_views(view_collector.finish()?);
+        let (views, view_defects) = view_collector.finish_reporting()?;
+        for defect in view_defects {
+            tolerance.record(defect.defect, defect.offset, defect.raw);
+        }
+        worksheet.set_worksheet_views(views);
         worksheet.set_page_setup(page_setup_collector.finish()?);
         let (legacy, future, extensions) = conditional_format_collector.finish()?;
         worksheet.set_conditional_formattings(legacy);

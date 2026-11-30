@@ -173,10 +173,18 @@ impl Presentation {
                 source_limits,
             )?;
         } else {
-            parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
+            parser.parse_shared_document_with_limits(
+                &powerpoint_document,
+                source_limits,
+                &mut tolerance,
+            )?;
         }
         #[cfg(not(feature = "encryption"))]
-        parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
+        parser.parse_shared_document_with_limits(
+            &powerpoint_document,
+            source_limits,
+            &mut tolerance,
+        )?;
 
         #[cfg(feature = "encryption")]
         let persist_mapping = if let Some(encryption) = &encrypted {
@@ -389,10 +397,18 @@ impl Presentation {
                 source_limits,
             )?;
         } else {
-            parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
+            parser.parse_shared_document_with_limits(
+                &powerpoint_document,
+                source_limits,
+                &mut tolerance,
+            )?;
         }
         #[cfg(not(feature = "encryption"))]
-        parser.parse_shared_document_with_limits(&powerpoint_document, source_limits)?;
+        parser.parse_shared_document_with_limits(
+            &powerpoint_document,
+            source_limits,
+            &mut tolerance,
+        )?;
 
         #[cfg(feature = "encryption")]
         let persist_mapping = if let Some(encryption) = &encrypted {

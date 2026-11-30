@@ -1,0 +1,235 @@
+//! Presentations older than `PowerPoint` 97 through the unified API. A
+//! `PowerPoint` 95 presentation's text, Markdown, metadata, presentation
+//! view and text view are read, every edit and node read is refused naming
+//! the release, and an unedited save writes the exact source. A
+//! `PowerPoint` 4.0 presentation is refused naming its release.
+
+#![cfg(feature = "ppt")]
+
+use litchi_ops::capabilities::Verb;
+use litchi_ops::view::Mode;
+use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
+
+const FIXTURE: &str = "../../test-data/govdocs1/ppt/312138.ppt";
+const NOTES_FIXTURE: &str = "../../test-data/govdocs1/ppt/666436.ppt";
+
+fn fixture_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
+}
+
+/// The byte route and the positional route.
+fn owners(name: &str) -> Vec<File> {
+    let path = fixture_path(name);
+    let bytes = std::fs::read(&path).unwrap();
+    vec![
+        litchi_ops::open_bytes_with(bytes, &OpenOptions::new().source_mode(SourceMode::Eager))
+            .unwrap(),
+        litchi_ops::open_with(&path, &OpenOptions::new().source_mode(SourceMode::Auto)).unwrap(),
+    ]
+}
+
+fn assert_refusal(error: &litchi_ops::Error) {
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert!(error.message().contains("PowerPoint 95"), "{error}");
+    assert!(
+        error.suggestion().is_some_and(|text| text.contains("PPTX")),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_text_metadata_and_slides_are_read() {
+    for file in owners(FIXTURE) {
+        assert_eq!(file.format(), Some(litchi_core::FileFormat::Ppt));
+        let text = file.text().unwrap();
+        assert!(
+            text.starts_with("eRA Operations\nStatus of Environment"),
+            "{text}"
+        );
+        assert_eq!(
+            file.metadata().unwrap().and_then(|metadata| metadata.title),
+            Some("eRA Operations".to_owned())
+        );
+        file.tolerance_report().unwrap();
+
+        let view = file.presentation().unwrap();
+        assert_eq!(view.slide_count().unwrap(), 3);
+        let slides = view.slides().unwrap();
+        assert_eq!(slides[1].number(), Some(2));
+        assert!(
+            slides[1]
+                .text()
+                .unwrap()
+                .starts_with("Recent Timeline of Events\n1/1-1/18")
+        );
+        assert_eq!(slides[1].shape_count(), Some(3));
+        assert_eq!(
+            view.slide(2).unwrap().unwrap().text().unwrap(),
+            slides[2].text().unwrap()
+        );
+
+        let rendered = file.view(Mode::Text).unwrap();
+        assert!(
+            rendered.starts_with("=== /slide[1] ===\neRA Operations\n"),
+            "{rendered}"
+        );
+        assert_refusal(&file.view(Mode::Annotated).unwrap_err());
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_has_one_section_per_slide() {
+    use litchi_markdown::ToMarkdown as _;
+    for file in owners(FIXTURE) {
+        let markdown = file.to_markdown().unwrap();
+        assert!(markdown.contains("# Slide 1 eRA Operations"), "{markdown}");
+        assert!(
+            markdown.contains("# Slide 3 Short\\-term Plan"),
+            "{markdown}"
+        );
+    }
+}
+
+#[test]
+fn notes_follow_the_slides_in_the_text() {
+    for file in owners(NOTES_FIXTURE) {
+        let text = file.text().unwrap();
+        let notes = text.find("Mailing Address:").expect("notes text");
+        let last_slide = text.find("Legal Traceability").expect("slide text");
+        assert!(last_slide < notes);
+    }
+}
+
+#[test]
+fn nodes_and_edits_are_refused_and_the_source_is_kept() {
+    let source = std::fs::read(fixture_path(FIXTURE)).unwrap();
+    for file in owners(FIXTURE) {
+        assert_refusal(&file.get("/slide[1]").unwrap_err());
+        let query = file
+            .query("shape")
+            .and_then(|mut matches| matches.next().transpose());
+        assert_refusal(&query.unwrap_err());
+        assert_refusal(
+            &file
+                .set(
+                    "/slide[1]/shape[1]",
+                    props! { litchi_ops::Key::wire("text") => "LitchiMarker" },
+                )
+                .unwrap_err(),
+        );
+        assert_refusal(
+            &file
+                .set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "LitchiMarker" },
+                )
+                .unwrap_err(),
+        );
+        assert_refusal(
+            &file
+                .add("/", NewNode::new(litchi_ops::ElementKind::Slide))
+                .unwrap_err(),
+        );
+        assert_refusal(&file.remove("/slide[1]").unwrap_err());
+        assert_refusal(&file.validate().unwrap_err());
+        assert_refusal(&file.dump().unwrap_err());
+        assert_refusal(&file.raw_wire("/PowerPoint Document").unwrap_err());
+        assert_refusal(
+            &file
+                .raw_set(
+                    "/PowerPoint Document",
+                    "/",
+                    litchi_ops::raw::Action::Append,
+                    Some("<x/>"),
+                )
+                .unwrap_err(),
+        );
+        assert_eq!(file.to_bytes().unwrap(), source);
+    }
+}
+
+#[test]
+fn an_unedited_save_writes_the_exact_source() {
+    let source = std::fs::read(fixture_path(FIXTURE)).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for (index, file) in owners(FIXTURE).into_iter().enumerate() {
+        let target = directory.path().join(format!("copy{index}.ppt"));
+        file.save_as(&target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), source);
+    }
+}
+
+#[test]
+fn capabilities_report_the_read_only_surface() {
+    for file in owners(FIXTURE) {
+        let capabilities = file.capabilities();
+        for verb in [Verb::Get, Verb::Query, Verb::Set, Verb::Add, Verb::Remove] {
+            assert_eq!(
+                capabilities.verb(verb).code(),
+                Some(Code::UnsupportedCapability),
+                "{verb:?}"
+            );
+        }
+        assert!(capabilities.verb(Verb::Save).is_supported());
+        assert!(capabilities.verb(Verb::View).is_supported());
+        assert!(capabilities.view(Mode::Text).is_supported());
+        assert!(!capabilities.view(Mode::Annotated).is_supported());
+        assert_eq!(capabilities.elements().count(), 0);
+        #[cfg(feature = "conversion")]
+        assert!(capabilities.verb(Verb::Export).is_supported());
+    }
+}
+
+#[cfg(all(feature = "conversion", feature = "pptx"))]
+#[test]
+fn conversion_to_pptx_carries_the_slide_text() {
+    for file in owners(FIXTURE) {
+        let converted = file.convert_to(litchi_core::FileFormat::Pptx).unwrap();
+        assert!(
+            converted
+                .report
+                .findings_in(litchi_convert::Category::CharacterFormatting)
+                .next()
+                .is_some()
+        );
+        let pptx = litchi_ops::open_bytes(converted.output).unwrap();
+        assert_eq!(pptx.format(), Some(litchi_core::FileFormat::Pptx));
+        let slides = pptx.presentation().unwrap().slides().unwrap();
+        assert_eq!(slides.len(), 3);
+        assert!(slides[2].text().unwrap().contains("Short-term Plan"));
+    }
+}
+
+#[test]
+fn a_powerpoint_4_presentation_is_named_whatever_streams_accompany_it() {
+    for extra in [None, Some("Current User")] {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer
+            .create_stream(&["PP40"], &[0xED, 0xDE, 0xAD, 0x0B, 4, 0, 0, 0])
+            .unwrap();
+        if let Some(name) = extra {
+            writer.create_stream(&[name], &[0; 8]).unwrap();
+        }
+        let mut output = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let bytes = output.into_inner();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("old.ppt");
+        std::fs::write(&path, &bytes).unwrap();
+        for result in [
+            litchi_ops::open_bytes(bytes.clone()),
+            litchi_ops::open(&path),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedFormat, "{extra:?}: {error}");
+            let mut chain = error.to_string();
+            let mut cause = std::error::Error::source(&error);
+            while let Some(current) = cause {
+                chain.push_str(&current.to_string());
+                cause = current.source();
+            }
+            assert!(chain.contains("PowerPoint 4.0"), "{extra:?}: {chain}");
+        }
+    }
+}

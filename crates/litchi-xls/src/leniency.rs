@@ -27,23 +27,35 @@
 //! after them. (The source-backed owner reads no metadata stream, so its
 //! report never lists a property-set repair.)
 //!
+//! The `Font`, `XF` and `XFCRC` classes of [`FormattingDefect`] are
+//! Excel-compatible repairs too (see [`FormattingDefect::applies_by_default`]):
+//! LibreOffice and POI read those fields without validating them. Each
+//! substitute matches LibreOffice's reading or keeps the stored value, except
+//! that an out-of-range font height or weight is clamped into its range.
+//!
 //! **Opt-in repairs** trade strictness for reach behind explicit [`Leniency`]
-//! variants. The defects enumerated by [`FormattingDefect`] — cosmetic
-//! formatting metadata that contradicts itself — are repaired with a
-//! documented substitute value only under
-//! [`Leniency::TolerateFormattingDefects`]; under [`Leniency::Strict`] they
-//! remain hard errors, because rejecting them is the only way to guarantee a
-//! caller never silently reads a value the file did not contain. Worksheet
+//! variants. A `Format` record whose character count overstates its payload
+//! ([`FormattingDefect::FormatStringOverrun`]) is read truncated only under
+//! [`Leniency::TolerateFormattingDefects`]; under [`Leniency::Strict`] it
+//! remains a hard error, because the truncated number-format code is a value
+//! the file did not contain. Worksheet
 //! names that break the MS-XLS naming rules ([`SheetNameDefect`]) are kept
 //! verbatim only under [`Leniency::TolerateSheetNameDefects`];
 //! [`Leniency::TolerateAllDefects`] enables both opt-in classes.
 
 use super::error::{Error, Result};
 
-/// The standard OLE property-set streams carrying the workbook metadata.
-const PROPERTY_SET_STREAMS: [&str; 2] = [
-    "\u{0005}SummaryInformation",
-    "\u{0005}DocumentSummaryInformation",
+/// The standard OLE property-set streams carrying the workbook metadata, each
+/// with the repair recorded when the stream is not a readable property set.
+const PROPERTY_SET_STREAMS: [(&str, litchi_ole_common::leniency::StreamDefect); 2] = [
+    (
+        "\u{0005}SummaryInformation",
+        litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation,
+    ),
+    (
+        "\u{0005}DocumentSummaryInformation",
+        litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation,
+    ),
 ];
 
 /// Upper bound on individually recorded defects.
@@ -57,17 +69,21 @@ const MAX_RECORDED_DEFECTS: usize = 1024;
 ///
 /// Structural defects — malformed record framing, a broken workbook stream
 /// grammar, or unsupported/absent decryption material — are hard errors under
-/// every variant. The Excel-compatible repairs listed by [`CellFormatDefect`]
-/// are applied and recorded under every variant, including
-/// [`Leniency::Strict`].
+/// every variant. The Excel-compatible repairs ([`CellFormatDefect`],
+/// [`EncodingDefect`], [`PaletteDefect`], [`SheetDefect`],
+/// [`SharedStringDefect`], [`WorksheetDefect`], [`WorkbookDefect`] and the
+/// container and property-set classes) are applied and recorded under every
+/// variant, including [`Leniency::Strict`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leniency {
-    /// Every deviation outside the Excel-compatible [`CellFormatDefect`]
-    /// repairs is a hard error.
+    /// The opt-in [`FormattingDefect`] and [`SheetNameDefect`] classes are
+    /// hard errors; every Excel-compatible repair is still applied.
     ///
-    /// This is the default: the [`FormattingDefect`] classes are rejected,
-    /// while the [`CellFormatDefect`] repairs Excel itself applies are still
-    /// performed and recorded in the [`ToleranceReport`].
+    /// This is the default: the opt-in [`FormattingDefect`] classes are
+    /// rejected, while the [`CellFormatDefect`] repairs and the
+    /// [`FormattingDefect`] classes Excel itself applies (see
+    /// [`FormattingDefect::applies_by_default`]) are still performed and
+    /// recorded in the [`ToleranceReport`].
     #[default]
     Strict,
     /// Repair and record the cosmetic defects listed by [`FormattingDefect`].
@@ -80,7 +96,7 @@ pub enum Leniency {
     /// [`SheetNameDefect`].
     ///
     /// Each name is kept verbatim and the repair is recorded as a
-    /// [`ToleratedDefect`]; sheets stay addressable by index. The
+    /// [`ToleratedDefect`]; sheets stay addressable by index. The opt-in
     /// [`FormattingDefect`] classes are still rejected.
     TolerateSheetNameDefects,
     /// Repair and record every opt-in class: both the [`FormattingDefect`]
@@ -108,17 +124,23 @@ impl Leniency {
     }
 }
 
-/// The class of cosmetic formatting defect a lenient read is allowed to repair.
+/// The class of cosmetic formatting defect a read is allowed to repair.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// [`Leniency::TolerateFormattingDefects`] may change about a workbook.
+/// [`Leniency::TolerateFormattingDefects`] may change about a workbook. The
+/// classes [`FormattingDefect::applies_by_default`] names are repaired under
+/// every [`Leniency`] variant; the others only under that opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FormattingDefect {
     /// `Font.bFamily` (MS-XLS 2.4.122) held a value outside `0..=5`.
     ///
-    /// Repaired to `NotApplicable`, the value MS-XLS assigns to a font whose
-    /// family is unspecified. `bFamily` is a substitution hint for absent
-    /// fonts; it never changes the glyphs a conforming reader selects.
+    /// Read from its low nibble, as LibreOffice reads it: a nibble of 1..=5
+    /// names that family (0x22 reads as Swiss) and any other reads as
+    /// `NotApplicable` (0x20, the byte most such producers write), the value
+    /// MS-XLS
+    /// assigns to a font whose family is unspecified. `bFamily` is a
+    /// substitution hint for absent fonts; it never changes the glyphs a
+    /// conforming reader selects.
     FontFamily,
     /// `Font.cch` was zero, so the record declared a nameless font.
     ///
@@ -158,8 +180,8 @@ pub enum FormattingDefect {
     FontEscapement,
     /// `Font.uls` was not one of the five defined underline styles.
     ///
-    /// Repaired to `Single`, keeping the record's claim that the text is
-    /// underlined.
+    /// Repaired to `None`: LibreOffice reads an undefined style as no
+    /// underline.
     FontUnderline,
     /// `Font.bCharSet` was outside the character-set enumeration.
     ///
@@ -182,6 +204,23 @@ pub enum FormattingDefect {
 }
 
 impl FormattingDefect {
+    /// Whether this class is repaired under every [`Leniency`] variant,
+    /// including [`Leniency::Strict`].
+    ///
+    /// True for every `Font`, `XF` and `XFCRC` class: LibreOffice and POI
+    /// read those fields without validating them, and each substitute
+    /// matches LibreOffice's reading (the low nibble of `bFamily`, no
+    /// underline for an undefined `uls`, automatic for an unknown colour,
+    /// `XFCRC` ignored) or keeps the stored value, except that
+    /// [`FormattingDefect::FontHeight`] and [`FormattingDefect::FontWeight`]
+    /// clamp the value into its range. False for
+    /// [`FormattingDefect::FormatStringOverrun`], whose repair truncates a
+    /// number-format code.
+    #[must_use]
+    pub fn applies_by_default(self) -> bool {
+        !matches!(self, FormattingDefect::FormatStringOverrun)
+    }
+
     /// The BIFF record type whose payload carried the defect.
     #[must_use]
     pub fn record_type(self) -> u16 {
@@ -373,6 +412,18 @@ pub enum CellFormatDefect {
     /// The redundant summary is discarded; the `XF` records themselves are
     /// the data.
     XfcrcCount,
+    /// A cell `XF`'s `ixfParent` (MS-XLS 2.4.353) named an XF index past the
+    /// table or a cell XF rather than a style XF.
+    ///
+    /// The cell XF inherits from the Normal style XF 0 instead, the style
+    /// LibreOffice falls back to.
+    ParentStyle,
+    /// An `XFExt` record (MS-XLS 2.4.355) extended an XF index past the XF
+    /// table.
+    ///
+    /// The extension formats no cell and is dropped from the formatting
+    /// model; its record bytes are kept.
+    XfExtReference,
 }
 
 impl CellFormatDefect {
@@ -392,7 +443,9 @@ impl CellFormatDefect {
             | CellFormatDefect::ColorIndex
             | CellFormatDefect::NumberFormatReference
             | CellFormatDefect::StylePrefix
-            | CellFormatDefect::FontReference => Some(super::number_format::XF_RECORD),
+            | CellFormatDefect::FontReference
+            | CellFormatDefect::ParentStyle => Some(super::number_format::XF_RECORD),
+            CellFormatDefect::XfExtReference => Some(super::xf_ext::XF_EXT_RECORD_TYPE),
             CellFormatDefect::DxfNumberFormatReference => {
                 Some(super::differential_format::DXF_RECORD_TYPE)
             },
@@ -437,6 +490,8 @@ impl CellFormatDefect {
             CellFormatDefect::FontReference => "XF font index is reserved or out of range",
             CellFormatDefect::XfcrcReserved => "XFCRC header or reserved fields are nonzero",
             CellFormatDefect::XfcrcCount => "XFCRC count is outside 16..=4050",
+            CellFormatDefect::ParentStyle => "Cell XF parent is not a style XF",
+            CellFormatDefect::XfExtReference => "XFExt extends an XF past the XF table",
         }
     }
 }
@@ -688,6 +743,140 @@ pub enum WorksheetDefect {
     /// keeps the flag instead and reports
     /// [`crate::formula_metadata::Defect::SharedFlagWithoutPtgExp`].
     SharedFormulaFlag,
+    /// A `ROW` record (MS-XLS 2.4.221) stored `colMic` 256 with `colMac`
+    /// equal to it.
+    ///
+    /// MS-XLS defines equal bounds as a row without cells, so the record is
+    /// read as such an empty row, its span kept as stored. Producers write
+    /// 256 for both bounds of an empty formatted row. The ordinal is the
+    /// zero-based row; the observed value is `colMic`.
+    RowColumnSpan,
+    /// A `HorizontalPageBreaks` break (MS-XLS 2.5.160 `HorzBrk`) had an
+    /// empty or reversed column range, or one ending past column 16383.
+    ///
+    /// The break is read at its stored row, spanning columns 0 to 255, the
+    /// full BIFF8 width Excel and LibreOffice write. LibreOffice reads only
+    /// the row. The ordinal is the record's byte offset in the Workbook
+    /// stream; the observed value is the stored `colEnd`.
+    HorizontalPageBreakRange,
+    /// A `VerticalPageBreaks` break (MS-XLS 2.5.276 `VertBrk`) had an empty
+    /// or reversed row range, or a column past 255.
+    ///
+    /// The break is read spanning rows 0 to 65535, and a column past 255 is
+    /// clamped to 255. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored `rowEnd`.
+    VerticalPageBreakRange,
+    /// The breaks of a `HorizontalPageBreaks` record (MS-XLS 2.4.142) were
+    /// not sorted or overlapped.
+    ///
+    /// The breaks are kept in stored order. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is the
+    /// zero-based index of the first break out of order.
+    HorizontalPageBreakOrder,
+    /// The breaks of a `VerticalPageBreaks` record (MS-XLS 2.4.343) were not
+    /// sorted or overlapped.
+    ///
+    /// The breaks are kept in stored order. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is the
+    /// zero-based index of the first break out of order.
+    VerticalPageBreakOrder,
+    /// A `ScenMan` record (MS-XLS 2.4.246) selected or showed a scenario
+    /// index outside its scenario list.
+    ///
+    /// The selection reads as no scenario. Excel writes `isnCur` 0 in a
+    /// sheet without scenarios. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the stored index.
+    ScenarioSelection,
+    /// A `Setup` record (MS-XLS 2.4.257) named a paper size in the reserved
+    /// range 118..=255.
+    ///
+    /// The identifier is kept as stored: printer drivers assign their own
+    /// paper identifiers, and LibreOffice and POI read any value. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the paper size.
+    PaperSize,
+    /// A `Window2` record (MS-XLS 2.4.346) disagreed with itself about the
+    /// gridline color: `icvHdr` was above 64, or was 64 exactly when
+    /// `fDefaultHdr` was clear.
+    ///
+    /// The gridlines read as drawn in the default color (`fDefaultHdr` set,
+    /// `icvHdr` 64). The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored `icvHdr`.
+    GridlineColor,
+    /// A `Pane` record (MS-XLS 2.4.189) stored a right-pane column past 255.
+    ///
+    /// Without a vertical split the column reads as 0; with one, as 255.
+    /// Producers write 16384 for a sheet that has no vertical split. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the stored `colLeft`.
+    PaneColumn,
+    /// A `Selection` record (MS-XLS 2.4.248) placed its active cell outside
+    /// its active range.
+    ///
+    /// The active cell and the ranges are kept as stored; LibreOffice reads
+    /// them independently. The ordinal is the byte offset of the view's
+    /// `Window2` record in the Workbook stream; the observed value is the
+    /// active row, with the active column in bits 16..24.
+    SelectionActiveCell,
+    /// A worksheet layout record (`Guts`, `DefaultRowHeight`, `WsBool` or
+    /// `DefColWidth`) appeared after one MS-XLS 2.1.7.20.5 orders behind it,
+    /// or `DefColWidth` followed `Dimensions`.
+    ///
+    /// Each record is an independent setting and is read where it stands.
+    /// The ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is its record type, while
+    /// [`WorksheetDefect::record_type`] names `Guts`, the block's first
+    /// record.
+    LayoutRecordOrder,
+    /// A `ColInfo` record (MS-XLS 2.4.53) stood outside the COLUMNS
+    /// collection that `DefColWidth` opens.
+    ///
+    /// The record still describes its columns and is read where it stands.
+    /// The ordinal is its first column; the observed value its last column.
+    ColumnInfoOrder,
+    /// A `CalcSaveRecalc` record (MS-XLS 2.4.37) stored a value other than
+    /// 0 or 1.
+    ///
+    /// Read as set, as LibreOffice reads any nonzero value. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value
+    /// is the stored value.
+    SaveRecalcValue,
+    /// A worksheet carried `ObjProtect`, `ScenarioProtect` or `Password`
+    /// without the `Protect` record that enables protection, or a `Protect`
+    /// record storing 0.
+    ///
+    /// The sheet reads as unprotected, the details dropped: without
+    /// `Protect` they protect nothing. The ordinal is the byte offset of the
+    /// first such record in the Workbook stream; the observed value is zero.
+    ProtectionWithoutProtect,
+    /// A `HeaderFooter` record (MS-XLS 2.4.137) was shorter than its 38-byte
+    /// fixed part.
+    ///
+    /// The record carries no decodable text and is read as absent. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is its length.
+    HeaderFooterTruncated,
+    /// An `HLink` record (MS-XLS 2.4.140) held a `HyperlinkString`
+    /// ([MS-OSHARED] 2.3.7.9) whose terminator slot held a control character
+    /// (below U+0020) other than NUL.
+    ///
+    /// The slot is read as the terminator and the text is the units before
+    /// it; LibreOffice skips the display name these producers write. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the first stored terminator unit.
+    HyperlinkStringTerminator,
+    /// A `String` record (MS-XLS 2.4.268) directly followed a `Formula`
+    /// that cached the number 0.0 and requested recalculation.
+    ///
+    /// [MS-XLS] 2.5.133 has a `String` follow only the string marker. The
+    /// producers this repair covers write 0.0 as a placeholder, set the
+    /// recalculation flags, and store the text result in the `String`;
+    /// Excel recalculates on load and LibreOffice then shows that text. The
+    /// `String`'s text is read as the cached result, on every read path. A
+    /// `String` after any other numeric `Formula` stays refused. The ordinal
+    /// is the `Formula` record's byte offset in the Workbook stream; the
+    /// observed value is its zero-based row.
+    FormulaStringMismatch,
 }
 
 impl WorksheetDefect {
@@ -697,6 +886,24 @@ impl WorksheetDefect {
         match self {
             WorksheetDefect::ZoomLevel => WINDOW2_RECORD,
             WorksheetDefect::SharedFormulaFlag => FORMULA_RECORD,
+            WorksheetDefect::RowColumnSpan => ROW_RECORD,
+            WorksheetDefect::HorizontalPageBreakRange
+            | WorksheetDefect::HorizontalPageBreakOrder => HORIZONTAL_PAGE_BREAKS_RECORD,
+            WorksheetDefect::VerticalPageBreakRange | WorksheetDefect::VerticalPageBreakOrder => {
+                VERTICAL_PAGE_BREAKS_RECORD
+            },
+            WorksheetDefect::ScenarioSelection => SCEN_MAN_RECORD,
+            WorksheetDefect::PaperSize => SETUP_RECORD,
+            WorksheetDefect::GridlineColor => WINDOW2_RECORD,
+            WorksheetDefect::PaneColumn => PANE_RECORD,
+            WorksheetDefect::SelectionActiveCell => SELECTION_RECORD,
+            WorksheetDefect::LayoutRecordOrder => GUTS_RECORD,
+            WorksheetDefect::ColumnInfoOrder => COLINFO_RECORD,
+            WorksheetDefect::SaveRecalcValue => SAVE_RECALC_RECORD,
+            WorksheetDefect::ProtectionWithoutProtect => PROTECT_RECORD,
+            WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
+            WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
+            WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
         }
     }
 
@@ -708,6 +915,45 @@ impl WorksheetDefect {
             WorksheetDefect::SharedFormulaFlag => {
                 "Formula sets fShrFmla without a leading PtgExp token"
             },
+            WorksheetDefect::RowColumnSpan => "ROW stores an empty cell span at column 256",
+            WorksheetDefect::HorizontalPageBreakRange => {
+                "Horizontal page break column range is empty or out of bounds"
+            },
+            WorksheetDefect::VerticalPageBreakRange => {
+                "Vertical page break row range or column is out of bounds"
+            },
+            WorksheetDefect::HorizontalPageBreakOrder => {
+                "Horizontal page breaks are unsorted or overlap"
+            },
+            WorksheetDefect::VerticalPageBreakOrder => {
+                "Vertical page breaks are unsorted or overlap"
+            },
+            WorksheetDefect::ScenarioSelection => {
+                "ScenMan selects a scenario outside its scenario list"
+            },
+            WorksheetDefect::PaperSize => "Setup paper size is a reserved identifier",
+            WorksheetDefect::GridlineColor => {
+                "WINDOW2 gridline color and default-color flag disagree"
+            },
+            WorksheetDefect::PaneColumn => "PANE right-pane column exceeds 255",
+            WorksheetDefect::SelectionActiveCell => {
+                "SELECTION active cell lies outside its active range"
+            },
+            WorksheetDefect::LayoutRecordOrder => "Worksheet layout record is out of BIFF8 order",
+            WorksheetDefect::ColumnInfoOrder => {
+                "COLINFO stands outside the DefColWidth COLUMNS collection"
+            },
+            WorksheetDefect::SaveRecalcValue => "CalcSaveRecalc is neither 0 nor 1",
+            WorksheetDefect::ProtectionWithoutProtect => {
+                "Sheet protection details exist without Protect"
+            },
+            WorksheetDefect::HeaderFooterTruncated => "HeaderFooter is shorter than its fixed part",
+            WorksheetDefect::HyperlinkStringTerminator => {
+                "HLink string terminator is a control character other than NUL"
+            },
+            WorksheetDefect::FormulaStringMismatch => {
+                "String record follows a Formula recalculation placeholder"
+            },
         }
     }
 }
@@ -716,14 +962,160 @@ impl WorksheetDefect {
 const WINDOW2_RECORD: u16 = 0x023E;
 /// `Formula` (MS-XLS 2.4.127).
 const FORMULA_RECORD: u16 = 0x0006;
+/// `Row` (MS-XLS 2.4.221).
+const ROW_RECORD: u16 = 0x0208;
+/// `HorizontalPageBreaks` (MS-XLS 2.4.142).
+const HORIZONTAL_PAGE_BREAKS_RECORD: u16 = 0x001B;
+/// `VerticalPageBreaks` (MS-XLS 2.4.343).
+const VERTICAL_PAGE_BREAKS_RECORD: u16 = 0x001A;
+/// `ScenMan` (MS-XLS 2.4.246).
+const SCEN_MAN_RECORD: u16 = 0x00AE;
+/// `Setup` (MS-XLS 2.4.257).
+const SETUP_RECORD: u16 = 0x00A1;
+/// `Pane` (MS-XLS 2.4.189).
+const PANE_RECORD: u16 = 0x0041;
+/// `Selection` (MS-XLS 2.4.248).
+const SELECTION_RECORD: u16 = 0x001D;
+/// `Guts` (MS-XLS 2.4.134), the first worksheet layout record.
+const GUTS_RECORD: u16 = 0x0080;
+/// `ColInfo` (MS-XLS 2.4.53).
+const COLINFO_RECORD: u16 = 0x007D;
+/// `CalcSaveRecalc` (MS-XLS 2.4.37).
+const SAVE_RECALC_RECORD: u16 = 0x005F;
+/// `Protect` (MS-XLS 2.4.207), the record the sheet lacked.
+const PROTECT_RECORD: u16 = 0x0012;
+/// `HeaderFooter` (MS-XLS 2.4.137).
+const HEADER_FOOTER_RECORD: u16 = 0x089C;
+/// `HLink` (MS-XLS 2.4.140).
+const HLINK_RECORD: u16 = 0x01B8;
+/// `String` (MS-XLS 2.4.268).
+const STRING_RECORD: u16 = 0x0207;
+
+/// The class of workbook-globals defect the reader repairs the way Excel,
+/// LibreOffice and Apache POI repair it.
+///
+/// Repaired and recorded under every [`Leniency`] variant. Each class is
+/// workbook metadata — protection, calculation, view or environment state —
+/// that `[MS-XLS]` constrains as a producer obligation and that no cell,
+/// formula or string depends on; the record bytes are kept. Unless a
+/// variant says otherwise, the ordinal is the byte offset of the carrying
+/// record within the Workbook stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WorkbookDefect {
+    /// A `Prot4Rev` record (MS-XLS 2.4.205) had no `Prot4RevPass`.
+    ///
+    /// The revision password reads as absent (a zero verifier), the value
+    /// `Prot4RevPass` stores for an unprotected revision log. The observed
+    /// value is the `Prot4Rev` flag.
+    RevisionPasswordMissing,
+    /// A `RecalcId` record (MS-XLS 2.4.215) stored the wrong record type in
+    /// its header or a nonzero reserved field.
+    ///
+    /// The header is ignored and `dwBuild` read as stored. The observed
+    /// value is the stored header type.
+    RecalcIdHeader,
+    /// A `BookBool` record (MS-XLS 2.4.22) set `fEnvelopeVisible` or
+    /// `fEnvelopeInitDone` without `fHasEnvelope`.
+    ///
+    /// The two envelope flags are cleared: without an envelope they describe
+    /// nothing. The observed value is the stored flag word.
+    BookBoolEnvelope,
+    /// The `RRTabId` record (MS-XLS 2.4.241) was missing, repeated an
+    /// identifier, stored the 0xFFFF sentinel, or disagreed with the number
+    /// of `BoundSheet8` records.
+    ///
+    /// The sheet identifiers are read as `1..=n` in sheet order, the
+    /// identifiers a new workbook carries. The ordinal is the record's byte
+    /// offset, or zero when it is missing; the observed value is the number
+    /// of identifiers stored.
+    SheetIdentifiers,
+    /// A `Window1` record (MS-XLS 2.4.345) stored a zero or negative window
+    /// width or height.
+    ///
+    /// The extent is read as one twip, the smallest valid extent. The
+    /// observed value is the stored extent's bit pattern.
+    WindowSize,
+    /// A workbook environment record (`Template`, `DSF`, `Excel9File`,
+    /// `Backup`, `HideObj`, `RefreshAll`, `BookBool`, `UsesELFs` or
+    /// `Country`) appeared before one MS-XLS 2.1.7.20.3 orders ahead of it.
+    ///
+    /// Each record is an independent setting and is read where it stands.
+    /// The observed value is the out-of-order record's type.
+    EnvironmentOrder,
+    /// A `WebPub` record (MS-XLS 2.4.344), in the globals or a worksheet,
+    /// stored its strings without the pad bytes MS-XLS 2.5.278 requires, as
+    /// versions of this crate before the pad was written did.
+    ///
+    /// The strings are read without the pads when the record's `cb` covers
+    /// its whole tail, `unused3` is zero, the unpadded strings end exactly
+    /// before `unused3`, and the padded reading does not end there with zero
+    /// pads. Every record those versions wrote reads exactly. A padded record
+    /// whose pads are not all zero and which carries a nonempty `frtRgb`
+    /// can have the same bytes and is then read unpadded too; Excel writes
+    /// neither shape. An edit writes the record anew with its pads. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is zero.
+    WebPubStringPadding,
+}
+
+impl WorkbookDefect {
+    /// The BIFF record type whose payload carried the defect, or `None`
+    /// when the carrying record varies per occurrence (the observed value
+    /// then names it).
+    #[must_use]
+    pub fn record_type(self) -> Option<u16> {
+        match self {
+            WorkbookDefect::RevisionPasswordMissing => Some(PROT4REV_RECORD),
+            WorkbookDefect::RecalcIdHeader => Some(RECALC_ID_RECORD),
+            WorkbookDefect::BookBoolEnvelope => Some(BOOK_BOOL_RECORD),
+            WorkbookDefect::SheetIdentifiers => Some(RR_TAB_ID_RECORD),
+            WorkbookDefect::WindowSize => Some(WINDOW1_RECORD),
+            WorkbookDefect::EnvironmentOrder => None,
+            WorkbookDefect::WebPubStringPadding => Some(WEB_PUB_RECORD),
+        }
+    }
+
+    /// A stable, allocation-free description of the defect class.
+    #[must_use]
+    pub fn description(self) -> &'static str {
+        match self {
+            WorkbookDefect::RevisionPasswordMissing => "Prot4Rev has no Prot4RevPass",
+            WorkbookDefect::RecalcIdHeader => {
+                "RecalcId header type is wrong or its reserved field is nonzero"
+            },
+            WorkbookDefect::BookBoolEnvelope => "BookBool sets envelope state without fHasEnvelope",
+            WorkbookDefect::SheetIdentifiers => {
+                "RRTabId is missing, repeats an identifier, or disagrees with the sheets"
+            },
+            WorkbookDefect::WindowSize => "Window1 width or height is not positive",
+            WorkbookDefect::EnvironmentOrder => "Workbook environment record is out of BIFF8 order",
+            WorkbookDefect::WebPubStringPadding => "WebPub strings lack their pad bytes",
+        }
+    }
+}
+
+/// `Prot4Rev` (MS-XLS 2.4.205).
+const PROT4REV_RECORD: u16 = 0x01AF;
+/// `RecalcId` (MS-XLS 2.4.215).
+const RECALC_ID_RECORD: u16 = 0x01C1;
+/// `BookBool` (MS-XLS 2.4.22).
+const BOOK_BOOL_RECORD: u16 = 0x00DA;
+/// `RRTabId` (MS-XLS 2.4.241).
+const RR_TAB_ID_RECORD: u16 = 0x013D;
+/// `Window1` (MS-XLS 2.4.345).
+const WINDOW1_RECORD: u16 = 0x003D;
+/// `WebPub` (MS-XLS 2.4.344).
+const WEB_PUB_RECORD: u16 = 0x0801;
 
 /// One class of defect repaired while a workbook was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
-/// a read may change about a workbook. Every class except the two opt-in
-/// ones is an Excel-compatible repair applied under every [`Leniency`]
-/// variant; [`Defect::Formatting`] classes require
-/// [`Leniency::TolerateFormattingDefects`] and [`Defect::SheetName`] classes
+/// a read may change about a workbook. Every class except the opt-in ones is
+/// an Excel-compatible repair applied under every [`Leniency`] variant; the
+/// [`Defect::Formatting`] classes [`FormattingDefect::applies_by_default`]
+/// excludes require [`Leniency::TolerateFormattingDefects`] and
+/// [`Defect::SheetName`] classes
 /// [`Leniency::TolerateSheetNameDefects`] (either is implied by
 /// [`Leniency::TolerateAllDefects`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -746,6 +1138,8 @@ pub enum Defect {
     SheetName(SheetNameDefect),
     /// A worksheet-record defect repaired the way Excel repairs it.
     Worksheet(WorksheetDefect),
+    /// A workbook-globals defect repaired the way Excel repairs it.
+    Workbook(WorkbookDefect),
     /// A compound-file (CFB) repair the container reader applied while the
     /// workbook's OLE file was opened; see [`litchi_cfb::Defect`] for the
     /// closed set of container repairs and their substitutions. Applied under
@@ -779,6 +1173,7 @@ impl Defect {
             Defect::SharedString(defect) => Some(defect.record_type()),
             Defect::SheetName(defect) => Some(defect.record_type()),
             Defect::Worksheet(defect) => Some(defect.record_type()),
+            Defect::Workbook(defect) => defect.record_type(),
             Defect::Container(_) | Defect::PropertySet(_) => None,
         }
     }
@@ -795,6 +1190,7 @@ impl Defect {
             Defect::SharedString(defect) => defect.description(),
             Defect::SheetName(defect) => defect.description(),
             Defect::Worksheet(defect) => defect.description(),
+            Defect::Workbook(defect) => defect.description(),
             Defect::Container(defect) => defect.repair(),
             Defect::PropertySet(defect) => defect.repair(),
         }
@@ -816,6 +1212,12 @@ impl From<CellFormatDefect> for Defect {
 impl From<WorksheetDefect> for Defect {
     fn from(defect: WorksheetDefect) -> Self {
         Self::Worksheet(defect)
+    }
+}
+
+impl From<WorkbookDefect> for Defect {
+    fn from(defect: WorkbookDefect) -> Self {
+        Self::Workbook(defect)
     }
 }
 
@@ -892,7 +1294,8 @@ impl ToleratedDefect {
     /// index, for [`CellFormatDefect::FormatIdentifier`] the `Format`
     /// record's ordinal, and for [`CellFormatDefect::XfcrcReserved`] and
     /// [`CellFormatDefect::XfcrcCount`] the `XFCRC` record's byte offset in
-    /// the Workbook stream. For the other [`CellFormatDefect`] classes it is
+    /// the Workbook stream. For [`CellFormatDefect::XfExtReference`] it is the
+    /// extended XF index. For the other [`CellFormatDefect`] classes it is
     /// the `XF` index.
     /// For [`EncodingDefect::UnsupportedCodePage`] it is the byte offset of
     /// the `CODEPAGE` record within the Workbook stream. For
@@ -904,7 +1307,9 @@ impl ToleratedDefect {
     /// offset of the `Palette` record within the Workbook stream. For
     /// [`WorksheetDefect::ZoomLevel`] it is the byte offset of the `WINDOW2`
     /// record within the Workbook stream, and for
-    /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based row. For a
+    /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based row. For
+    /// every other [`WorksheetDefect`] and every [`WorkbookDefect`] it is
+    /// documented on the variant. For a
     /// [`Defect::Container`] it is the compound-file context (a directory
     /// SID, sector index, or header field value — see
     /// [`litchi_cfb::ToleratedDefect::context`]). For a
@@ -938,7 +1343,9 @@ impl ToleratedDefect {
     /// index; for [`CellFormatDefect::StylePrefix`] the XF's flags word; for
     /// [`CellFormatDefect::XfcrcReserved`] the number of nonzero reserved
     /// bytes (zero when only the header type was wrong); for
-    /// [`CellFormatDefect::XfcrcCount`] the declared `cxfs`.
+    /// [`CellFormatDefect::XfcrcCount`] the declared `cxfs`; for
+    /// [`CellFormatDefect::ParentStyle`] the stored `ixfParent`; for
+    /// [`CellFormatDefect::XfExtReference`] the number of XF records.
     /// For [`EncodingDefect::UnsupportedCodePage`] it is the raw `cv` code
     /// page identifier; for [`EncodingDefect::LabelSurrogate`] the cell's
     /// zero-based column; for [`EncodingDefect::FontNameSurrogate`],
@@ -962,7 +1369,8 @@ impl ToleratedDefect {
     /// [`SheetDefect::TrailingBytes`] the number of bytes ignored. For
     /// [`WorksheetDefect::ZoomLevel`] it is the raw zoom field and for
     /// [`WorksheetDefect::SharedFormulaFlag`] the cell's zero-based column.
-    /// For a
+    /// For every other [`WorksheetDefect`] and every [`WorkbookDefect`] it is
+    /// documented on the variant. For a
     /// [`Defect::Container`] or [`Defect::PropertySet`] it is always zero;
     /// the substrate's context is the [`Self::ordinal`].
     #[must_use]
@@ -1063,10 +1471,13 @@ impl ToleranceReport {
     /// metadata streams, as [`Defect::PropertySet`] entries in discovery
     /// order, each stream's overflow count joining this report's.
     ///
-    /// `read` parses one stream by path. An absent or unreadable stream
-    /// records nothing and does not fail the open: no workbook content
-    /// depends on the metadata, and the property-set accessors still report
-    /// the failure when the metadata is asked for.
+    /// `read` parses one stream by path. A stream that is not a readable
+    /// property set is read as absent and recorded as
+    /// [`litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation`]
+    /// or [`litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation`]
+    /// (context 0); an absent stream, or one the container cannot read,
+    /// records nothing. Neither fails the open: no workbook content depends
+    /// on the metadata.
     ///
     /// The eager [`Reader`](crate::raw::Reader) open does this itself. A
     /// [`SourceBackedWorkbook`](crate::SourceBackedWorkbook) never reads the
@@ -1082,9 +1493,22 @@ impl ToleranceReport {
             litchi_ole_common::Error,
         >,
     ) {
-        for name in PROPERTY_SET_STREAMS {
-            let Ok(stream) = read(&[name]) else {
-                continue;
+        for (name, unreadable) in PROPERTY_SET_STREAMS {
+            let stream = match read(&[name]) {
+                Ok(stream) => stream,
+                // A stream that is not a property set at all carries no
+                // metadata; it is read as absent, and that is recorded.
+                Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+                    self.record(
+                        Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                            unreadable,
+                        )),
+                        0,
+                        0,
+                    );
+                    continue;
+                },
+                Err(_) => continue,
             };
             let parsed = stream.tolerance_report();
             for tolerated in parsed.defects() {
@@ -1106,6 +1530,34 @@ impl ToleranceReport {
         } else {
             self.unrecorded = self.unrecorded.saturating_add(1);
         }
+    }
+}
+
+/// The repairs one record's parse may record: the report under construction
+/// and the record's byte offset within the Workbook stream, the ordinal a
+/// record-level repair carries.
+pub(crate) struct RecordRepairs<'a> {
+    report: &'a mut ToleranceReport,
+    offset: u32,
+}
+
+impl<'a> RecordRepairs<'a> {
+    /// Repairs of the record at `offset`, recorded into `report`.
+    pub(crate) fn new(report: &'a mut ToleranceReport, offset: u64) -> Self {
+        Self {
+            report,
+            offset: u32::try_from(offset).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The carrying record's byte offset, saturated to `u32`.
+    pub(crate) fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    /// Record one repair of the carrying record.
+    pub(crate) fn record(&mut self, defect: impl Into<Defect>, observed: u32) {
+        self.report.record(defect, self.offset, observed);
     }
 }
 
@@ -1133,10 +1585,11 @@ impl ToleranceLog {
 
     /// Decide whether `defect` may be repaired, recording it if so.
     ///
-    /// Returns `Err(on_strict())` under [`Leniency::Strict`], so a caller
-    /// that propagates with `?` keeps byte-identical strict behaviour. Under
-    /// [`Leniency::TolerateFormattingDefects`] it returns `Ok(())` and the
-    /// caller substitutes the value documented on the `defect` variant.
+    /// Returns `Err(on_strict())` under [`Leniency::Strict`] for a class
+    /// [`FormattingDefect::applies_by_default`] excludes, so a caller that
+    /// propagates with `?` keeps byte-identical strict behaviour. Otherwise
+    /// it returns `Ok(())` and the caller substitutes the value documented on
+    /// the `defect` variant.
     pub(crate) fn tolerate(
         &mut self,
         defect: FormattingDefect,
@@ -1144,7 +1597,7 @@ impl ToleranceLog {
         observed: u32,
         on_strict: impl FnOnce() -> Error,
     ) -> Result<()> {
-        if !self.leniency.tolerates_formatting_defects() {
+        if !defect.applies_by_default() && !self.leniency.tolerates_formatting_defects() {
             return Err(on_strict());
         }
         self.report.record(defect, ordinal, observed);
@@ -1192,10 +1645,20 @@ mod tests {
     fn strict_mode_rejects_every_opt_in_defect_and_records_nothing() {
         let mut log = ToleranceLog::new(Leniency::Strict);
         let error = log
-            .tolerate(FormattingDefect::FontFamily, 3, 32, strict_error)
+            .tolerate(FormattingDefect::FormatStringOverrun, 3, 32, strict_error)
             .expect_err("strict mode must reject");
         assert!(error.to_string().contains("strict"));
         assert!(log.into_report().is_clean());
+    }
+
+    #[test]
+    fn strict_mode_applies_the_default_formatting_repairs() {
+        let mut log = ToleranceLog::new(Leniency::Strict);
+        log.tolerate(FormattingDefect::FontFamily, 3, 32, strict_error)
+            .expect("bFamily is repaired by default");
+        assert_eq!(log.into_report().count(FormattingDefect::FontFamily), 1);
+        assert!(FormattingDefect::ExtendedFormatCountMismatch.applies_by_default());
+        assert!(!FormattingDefect::FormatStringOverrun.applies_by_default());
     }
 
     #[test]

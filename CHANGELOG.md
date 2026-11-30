@@ -19,6 +19,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   unchanged, and `File::export` converts them to DOCX; a `litchi_doc` edit
   returns the new `Error::ReadOnly`. Far East and 16-bit-character Word 6.0/95
   documents are refused with the new `Error::UnsupportedLegacyDocument`.
+- `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
+  the version, the slides in order with their title, body and text-box text
+  and their notes, and the document properties. `File` opens them read-only
+  (text, Markdown, metadata, the presentation view and the text view; node
+  reads and edits are refused with `unsupported_capability`, and an unedited
+  save writes the exact source), and conversion to PPTX carries each
+  slide's text, positions and notes with typed findings for the rest.
 - `litchi_doc::Error::UnsupportedStructure` with `litchi_doc::UnsupportedStructure`
   reports a well-formed DOC structure the source-backed editor does not carry
   through an edit.
@@ -146,6 +153,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   styles are resolved by index, a name lookup prefers a style identifier and
   then the first style by index with that name, and each repair is recorded
   in the tolerance report.
+- `.xls` Font, XF and XFCRC formatting repairs (`FormattingDefect` classes
+  other than `FormatStringOverrun`) now apply under `Leniency::Strict` too and
+  are still recorded. Their substitutes follow LibreOffice: an out-of-range
+  font family reads from its low nibble and an undefined underline style as
+  no underline.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
@@ -212,6 +224,28 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPT edits of dual-format presentations are refused with `Error::DualFormat`
+  on every write path, document-property sets included; a file holding only
+  a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
+  top-level record length that overruns the document stream is read as a
+  framing overrun instead of failing the open with a source limit. The skip
+  ends only at a record that fits the stream, and every skip and every
+  top-level record read cut short is reported (`RecordFramingDefect`).
+  PowerPoint 95 text its code page cannot decode reads as U+FFFD and is
+  reported (`PowerPoint95Defect::MalformedText`).
+- Legacy `.xls` files with common real-world metadata deviations (web
+  publishing, page breaks, views, selections, panes, scenarios, protection,
+  sheet identifiers, hyperlinks, cached formula strings) now open. Each value
+  substitution is listed in the workbook's tolerance report; record layouts
+  that Excel writes and the reader previously misread are read without one.
+  Excel 5.0/95 workbooks are refused as an unsupported format instead of a
+  corrupt file.
+- The `.xls` WebPub writer now emits the pad byte [MS-XLS] 2.5.278 requires
+  after each string whose option byte and characters have an odd length.
+  WebPub records that earlier versions wrote without it still read exactly,
+  recorded as `WorkbookDefect::WebPubStringPadding`.
+- An `.xls` HeaderFooter record keyed to a custom view (a nonzero
+  `guidSView`) is no longer read as the sheet's own header and footer.
 - DOC text edits give the text they write the paragraph properties of the
   paragraph it joins, so LibreOffice keeps the paragraph, list and table
   structure of an edited file.

@@ -273,7 +273,13 @@ impl View {
         &self.selections
     }
 
-    pub(super) fn validate_selection_groups(&self) -> Result<()> {
+    /// Check each pane's selection group, pushing a repaired deviation for
+    /// an active cell outside the active range: LibreOffice reads the active
+    /// cell and the ranges independently, so both are kept as stored.
+    pub(super) fn validate_selection_groups(
+        &self,
+        defects: &mut Vec<(crate::leniency::WorksheetDefect, u32)>,
+    ) -> Result<()> {
         let mut start = 0;
         while start < self.selections.len() {
             let first = &self.selections[start];
@@ -317,9 +323,9 @@ impl View {
                 || first.active_column < range.first_column
                 || first.active_column > range.last_column
             {
-                return Err(invalid(
-                    SELECTION_RECORD_TYPE,
-                    "SELECTION active range does not contain the active cell",
+                defects.push((
+                    crate::leniency::WorksheetDefect::SelectionActiveCell,
+                    u32::from(first.active_row) | u32::from(first.active_column) << 16,
                 ));
             }
             start = end;

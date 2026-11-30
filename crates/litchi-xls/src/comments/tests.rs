@@ -88,6 +88,29 @@ fn links_obj_txo_continues_and_note() {
 }
 
 #[test]
+fn reads_a_textbox_boundary_carried_by_continue_as_excel_writes_it() {
+    // Inside a drawing run Excel writes the next drawing fragments, here the
+    // comment's ClientTextbox boundary, as CONTINUE records after OBJ/TXO.
+    let mut collector = CommentCollector::new();
+    collector.feed_record(OBJ_TYPE, &obj(9)).unwrap();
+    collector
+        .feed_record(CONTINUE_TYPE, &client_textbox())
+        .unwrap();
+    collector.feed_record(TXO_TYPE, &txo(2, 16)).unwrap();
+    collector.feed_record(CONTINUE_TYPE, b"\0Hi").unwrap();
+    collector.feed_record(CONTINUE_TYPE, &runs(2)).unwrap();
+    collector
+        .feed_record(RECORD_TYPE, &note(9, 0x0000))
+        .unwrap();
+    let comments = collector.finish().unwrap();
+    assert_eq!(comments[0].text(), "Hi");
+    // Any other record in that place is still refused.
+    let mut collector = CommentCollector::new();
+    collector.feed_record(OBJ_TYPE, &obj(9)).unwrap();
+    assert!(collector.feed_record(TXO_TYPE, &txo(2, 16)).is_err());
+}
+
+#[test]
 fn assembles_mixed_segmented_unicode_without_splitting_surrogates() {
     let mut collector = CommentCollector::new();
     collector.feed_record(OBJ_TYPE, &obj(8)).unwrap();
