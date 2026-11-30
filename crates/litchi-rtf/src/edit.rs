@@ -5175,15 +5175,12 @@ impl Edit {
                     result => result,
                 }
             },
-            // A single-line paragraph text replacement the plain-body path
-            // refuses falls back to splicing the producer paragraph's text.
-            [
-                operation @ Operation::Text {
-                    structural: false,
-                    raw_structure: None,
-                    ..
-                },
-            ] if self.paragraph_batch_len == Some(1) => {
+            // A paragraph text replacement with single-line text that the
+            // plain-body path refuses falls back to splicing the producer
+            // paragraph's text.
+            [operation @ Operation::Text { after, raw_structure: None, .. }]
+                if self.paragraph_batch_len == Some(1) && !after.contains('\n') =>
+            {
                 let operation = operation.clone();
                 let source = self.source.clone();
                 match self.commit_staged() {

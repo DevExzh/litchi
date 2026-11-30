@@ -310,19 +310,18 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
 pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Commit, Error> {
     let Operation::Text {
         span,
-        before,
         after,
-        structural: false,
         raw_structure: None,
+        ..
     } = operation
     else {
         return Err(Error::unsupported_operation(
-            "producer paragraph text replacement takes one single-line paragraph",
+            "producer paragraph text replacement takes one paragraph and single-line text",
         ));
     };
-    if after.contains('\n') || before.contains('\n') {
+    if after.contains('\n') {
         return Err(Error::unsupported_operation(
-            "producer paragraph text replacement takes one single-line paragraph",
+            "producer paragraph text replacement takes one paragraph and single-line text",
         ));
     }
     super::ensure_changed_publication_allowed(&source)?;
@@ -335,13 +334,26 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
             "producer paragraph splicing refuses compressed RTF",
         ));
     }
-    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
-        Error::unsupported_source(
-            "producer paragraph splicing requires an ASCII or UTF-8 transport",
-        )
-    })?;
+    // RTF syntax is ASCII: an 8-bit transport is cut on a view whose
+    // non-ASCII bytes are one placeholder letter each, which keeps every
+    // byte offset; the output is spliced from the source bytes.
+    let view;
+    let input = match std::str::from_utf8(source_bytes) {
+        Ok(input) => input,
+        Err(_) => {
+            view = source_bytes
+                .iter()
+                .map(|byte| if byte.is_ascii() { char::from(*byte) } else { 'x' })
+                .collect::<String>();
+            view.as_str()
+        },
+    };
     let cut = segments_with(&source, input, true)?;
-    if cut.ranges.len() != source.paragraph_count() {
+    // Before the first table row or section break the cut and the reader
+    // agree paragraph for paragraph; the readback below proves the match.
+    if cut.ranges.len() != source.paragraph_count()
+        && cut.paragraph_blocks.get(position) != Some(&position)
+    {
         return Err(Error::unsupported_source(
             "the body's paragraphs are not delimited by root-level \\par controls",
         ));
@@ -351,12 +363,9 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
         .get(position)
         .cloned()
         .ok_or(Error::Internal("paragraph segment is missing"))?;
-    if cut.unknown.iter().any(|offset| range.contains(offset)) {
-        return Err(Error::unsupported_source(
-            "the paragraph holds control words this reader does not know",
-        ));
-    }
-    let bytes = replace_segment_text(&source, input, range, after)?;
+    // Control words this reader does not know stay in place: readers ignore
+    // them, so they hold no paragraph text.
+    let bytes = replace_segment_text(&source, input, source_bytes, range, after)?;
     let snapshot = Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
         Error::unsupported_source("the edited paragraph segment does not parse as RTF")
     })?;
@@ -421,9 +430,13 @@ fn encode_body_text(text: &str, output: &mut String) {
 }
 
 /// Replace the visible text of the paragraph segment `range` with `text`.
+///
+/// `input` is the cut view of `bytes`: the same bytes, or the same length
+/// with non-ASCII bytes replaced.
 fn replace_segment_text(
     source: &Package,
     input: &str,
+    bytes: &[u8],
     range: Range<usize>,
     text: &str,
 ) -> Result<Vec<u8>, Error> {
@@ -431,7 +444,6 @@ fn replace_segment_text(
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let bytes = input.as_bytes();
     // Per group opened inside the segment: whether it is kept whole.
     let mut kept: Vec<bool> = Vec::new();
     let mut deletions: Vec<Range<usize>> = Vec::new();
@@ -471,6 +483,8 @@ fn replace_segment_text(
                 deletions.push(span.clone());
             },
             Token::Control(ControlWord::Par) => last_par = Some((span.start, previous.clone())),
+            // A line break is part of the replaced text.
+            Token::Control(ControlWord::Line) => deletions.push(span.clone()),
             Token::Control(control)
                 if matches!(control, ControlWord::Unicode(_) | ControlWord::Tab)
                     || crate::parser::control_symbol_text(control).is_some() =>
