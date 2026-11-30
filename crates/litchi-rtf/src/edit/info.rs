@@ -619,17 +619,20 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // RTF 1.9.1 `<File>` is `<header> <document>`, and `<document>` opens
     // with `<info>`: a new group goes after the last header table and the
     // header controls (`\deflang1033`) directly after it, before the first
-    // document-formatting control; without header tables, after the
-    // header's own root controls. Root control words never end the header
+    // document-formatting control; without header tables, after the last of
+    // the header's own root controls, which may follow document properties. Root control words never end the header
     // (producers interleave `\paperw` or `\cocoartf` with the tables); body
     // text or a destination that is not a header table does.
     let mut insertion = match scanner.next() {
         Some((Item::Word { .. }, range)) => range.end,
         _ => return Err(malformed()),
     };
-    // Whether the header controls read since the last header table (or
-    // since `\rtfN`) still directly follow it.
+    // Whether the header controls read since the last header table still
+    // directly follow it. Before the first table, RTF 1.9.1 lets document
+    // properties occur among the header's own controls, so every header
+    // control there extends the header.
     let mut extending = true;
+    let mut seen_table = false;
     let mut depth = 1usize;
     let mut header_open = true;
     let mut group_start = None;
@@ -668,6 +671,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                     {
                         insertion = range.end;
                         extending = true;
+                        seen_table = true;
                     } else if !starred {
                         // A starred destination the header does not list
                         // is skipped by readers that do not know it; any
@@ -699,7 +703,7 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 else if depth == 1 && header_open && extending {
                     if HEADER_CONTROLS.contains(&name) {
                         insertion = range.end;
-                    } else {
+                    } else if seen_table {
                         extending = false;
                     }
                 }
@@ -909,6 +913,17 @@ mod tests {
         assert_eq!(
             published(staged),
             r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\info{\title T}}\paperw12240\deflang1033\pard Body\par}"
+        );
+    }
+
+    #[test]
+    fn places_a_new_group_after_header_controls_among_document_properties_without_tables() {
+        let source = r"{\rtf1\ansi\paperw12240\deff0\deflang1033 \pard Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi\paperw12240\deff0\deflang1033 {\info{\title T}}\pard Body\par}"
         );
     }
 
