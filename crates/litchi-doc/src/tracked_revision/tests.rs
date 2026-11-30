@@ -870,3 +870,87 @@ fn appended_text_is_covered_by_its_paragraphs_papx() {
         assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
     }
 }
+
+/// A paragraph ends at a section mark (0x000C that closes a `PlcfSed`
+/// section, MS-DOC 2.4.2): text inserted into it takes its own PAPX, not the
+/// next paragraph's. A page break (0x000C inside a section) ends nothing.
+#[test]
+fn text_inserted_before_a_section_mark_takes_its_own_paragraphs_papx() {
+    let centered = ParagraphFormatting {
+        alignment: Some(1),
+        ..Default::default()
+    };
+    let mut writer = Builder::new();
+    writer.add_paragraph("one").unwrap();
+    writer.add_section_break_at_cp(4).unwrap();
+    writer
+        .add_paragraph_with_format("two", CharacterFormatting::default(), centered.clone())
+        .unwrap();
+    writer.add_paragraph("pa\u{c}ge").unwrap();
+    writer
+        .add_paragraph_with_format("tail", CharacterFormatting::default(), centered)
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    // The writer ends a section with a paragraph mark; Word writes a section
+    // mark there, so turn the mark that closes the first section into one.
+    let mut package = open_object(output.into_inner(), Targets::default(), Limits::default());
+    let word_path = ["WordDocument".to_string()];
+    let mut word = package.stream(&word_path).unwrap().to_vec();
+    let needle = "one\r"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let at = word
+        .windows(needle.len())
+        .position(|window| window == needle.as_slice())
+        .unwrap();
+    word[at + 6] = 0x0C;
+    package.put_stream(&word_path, word).unwrap();
+    let source = crate::package::object_edit_bytes(&package).unwrap();
+
+    let editor = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
+    let text = editor.main_story_text().unwrap();
+    let units = text.encode_utf16().collect::<Vec<_>>();
+    assert_eq!(
+        units[3], 0x000C,
+        "the builder writes a section mark: {text:?}"
+    );
+    let (one, section_mark) = editor.papx_and_end_at(3).unwrap();
+    assert!(section_mark);
+    let (two, _) = editor.papx_and_end_at(7).unwrap();
+    assert_ne!(one, two);
+    let page_break = units
+        .iter()
+        .enumerate()
+        .skip(4)
+        .find(|(_, unit)| **unit == 0x000C)
+        .map(|(cp, _)| u32::try_from(cp).unwrap())
+        .expect("page break");
+    let (page, ends) = editor.papx_and_end_at(page_break).unwrap();
+    assert!(!ends, "a page break inside a section ends no paragraph");
+
+    // A tracked insertion into the first paragraph, and one before the page
+    // break, keep the properties of the paragraph they join.
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add_text(
+            1,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    editor
+        .add_text(
+            page_break + 3,
+            "more",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap();
+    let after = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
+    assert_eq!(after.papx_and_end_at(1).unwrap().0, one);
+    assert_eq!(after.papx_and_end_at(page_break + 3).unwrap().0, page);
+    assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+}

@@ -1852,22 +1852,39 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("character has no CHPX formatting"))
     }
 
-    /// The paragraph formatting of the paragraph whose mark is at `mark`.
+    /// Whether the main-story character `unit` at `cp` ends a paragraph
+    /// (MS-DOC 2.4.2): a paragraph mark (0x000D), a cell or row mark
+    /// (0x0007), or a 0x000C that is a section mark, which ends the section
+    /// recorded in `PlcfSed` at `cp + 1`. A 0x000C inside a section is a page
+    /// break and does not end its paragraph.
+    fn ends_paragraph(&self, cp: u32, unit: u16) -> bool {
+        match unit {
+            0x000D | 0x0007 => true,
+            0x000C => cp.checked_add(1).is_some_and(|next| {
+                self.cp_tables
+                    .iter()
+                    .find(|table| table.index == PLCFSED)
+                    .is_some_and(|sections| sections.cps.contains(&next))
+            }),
+            _ => false,
+        }
+    }
+
     /// The PAPX run of the paragraph that holds the character at `cp`, read
-    /// at that paragraph's mark (the first paragraph or cell mark at or after
-    /// `cp`), cloned. `None` when no mark follows or the mark has no PAPX
-    /// run, as text a fast save appended may not.
+    /// at that paragraph's end (the first paragraph, cell or section mark at
+    /// or after `cp`), cloned. `None` when no mark follows or the mark has no
+    /// PAPX run, as text a fast save appended may not.
     fn paragraph_papx_of_text(&self, cp: u32) -> Option<PapxRun> {
         const CHUNK: u32 = 4096;
         let mut cursor = cp;
         while cursor < self.main_ccp {
             let end = cursor.saturating_add(CHUNK).min(self.main_ccp);
             let units = read_units(&self.word, &self.pieces, cursor, end).ok()?;
-            if let Some(offset) = units
-                .iter()
-                .position(|unit| matches!(unit, 0x000D | 0x0007))
-            {
+            let mark = units.iter().enumerate().find_map(|(offset, unit)| {
                 let mark = cursor.checked_add(u32::try_from(offset).ok()?)?;
+                self.ends_paragraph(mark, *unit).then_some(mark)
+            });
+            if let Some(mark) = mark {
                 return self.paragraph_papx_at(mark).ok().cloned();
             }
             cursor = end;
@@ -1926,9 +1943,22 @@ impl RevisionEditor {
         Ok(())
     }
 
-    /// The FC ranges of main-story text that no PAPX run covers, and for
-    /// each covered piece whether its run differs from the run of the
-    /// paragraph mark that ends its paragraph. Test-only structural check.
+    /// Test-only: the PAPX grpprl of the run covering the character at `cp`,
+    /// and whether that character ends its paragraph.
+    #[cfg(test)]
+    pub(crate) fn papx_and_end_at(&self, cp: u32) -> Result<(Vec<u8>, bool)> {
+        let fc = self.fc_at_cp(cp)?;
+        let grpprl = containing_papx(&self.papx, fc)
+            .ok_or_else(|| corrupted("character has no PAPX run"))?
+            .grpprl
+            .clone();
+        let unit = read_units(&self.word, &self.pieces, cp, cp + 1)?;
+        Ok((grpprl, self.ends_paragraph(cp, unit[0])))
+    }
+
+    /// Test-only structural check over the main-story pieces: how many start
+    /// at an FC no PAPX run covers, and how many are covered by a run other
+    /// than the run of the mark that ends their paragraph.
     #[cfg(test)]
     pub(crate) fn papx_coverage_gaps(&self) -> Result<(usize, usize)> {
         let text = read_units(&self.word, &self.pieces, 0, self.main_ccp)?;
@@ -1944,8 +1974,9 @@ impl RevisionEditor {
                 continue;
             };
             let mark = (piece.start as usize..text.len())
-                .find(|&cp| matches!(text[cp], 0x000D | 0x0007))
-                .and_then(|cp| u32::try_from(cp).ok());
+                .filter_map(|cp| Some((u32::try_from(cp).ok()?, text[cp])))
+                .find(|&(cp, unit)| self.ends_paragraph(cp, unit))
+                .map(|(cp, _)| cp);
             if let Some(mark) = mark
                 && self.paragraph_papx_at(mark)?.grpprl != run.grpprl
             {
@@ -1955,6 +1986,7 @@ impl RevisionEditor {
         Ok((uncovered, mismatched))
     }
 
+    /// The paragraph formatting of the paragraph whose mark is at `mark`.
     fn paragraph_papx_at(&self, mark: u32) -> Result<&PapxRun> {
         let fc = self.fc_at_cp(mark)?;
         containing_papx(&self.papx, fc).ok_or_else(|| corrupted("paragraph mark has no PAPX run"))
