@@ -1268,7 +1268,9 @@ fn a_biff5_bof_is_refused_as_an_unsupported_version() {
     bof[0..2].copy_from_slice(&0x0500u16.to_le_bytes());
     bof.truncate(8);
     let (eager, source) = try_open_both(&stream.package(), Leniency::default());
-    let eager = eager.err().expect("the eager open refuses BIFF5");
+    let Err(eager) = eager else {
+        panic!("the eager open refuses BIFF5");
+    };
     assert!(eager.contains("Unsupported BIFF version: 1280"), "{eager}");
     assert!(source.is_err());
 
