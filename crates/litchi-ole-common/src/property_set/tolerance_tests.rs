@@ -808,12 +808,35 @@ fn sections_stream(sections: &[(Guid, Vec<u8>)]) -> Vec<u8> {
     data
 }
 
-/// A one-section stream whose section declares `count` properties, one more
-/// than the parser's safety limit allows when `count` is 16 385.
-fn over_limit_stream(format_identifier: Guid, count: u32) -> Vec<u8> {
-    let mut data = one_section_stream(format_identifier, &[codepage_property(1252)]);
-    data[52..56].copy_from_slice(&u32le(count));
-    data
+/// One more than the parser's property and dictionary safety ceiling.
+const OVER_LIMIT: u32 = 16_385;
+
+/// A one-section stream with [`OVER_LIMIT`] real `VT_I4` properties, each
+/// with its own descriptor (about 260 KB).
+fn over_limit_property_stream() -> Vec<u8> {
+    let properties: Vec<(u32, Vec<u8>)> = (2..2 + OVER_LIMIT)
+        .map(|identifier| (identifier, typed(VT_I4, &u32le(identifier))))
+        .collect();
+    one_section_stream(DOCUMENT_SUMMARY_INFORMATION_FMTID, &properties)
+}
+
+/// A user-defined section whose dictionary holds [`OVER_LIMIT`] real
+/// entries.
+fn over_limit_dictionary_stream() -> Vec<u8> {
+    let mut dictionary = u32le(OVER_LIMIT).to_vec();
+    for identifier in 2..2 + OVER_LIMIT {
+        let name = format!("p{identifier:05}\0");
+        dictionary.extend_from_slice(&u32le(identifier));
+        dictionary.extend_from_slice(&u32le(u32::try_from(name.len()).unwrap()));
+        dictionary.extend_from_slice(name.as_bytes());
+    }
+    while dictionary.len() % 4 != 0 {
+        dictionary.push(0);
+    }
+    one_section_stream(
+        USER_DEFINED_PROPERTIES_FMTID,
+        &[(0, dictionary), codepage_property(1252)],
+    )
 }
 
 fn is_limit(error: &crate::Error) -> bool {
@@ -830,14 +853,7 @@ fn junk() -> Vec<u8> {
 #[test]
 fn over_limit_counts_stay_errors_for_metadata_reads_and_edits() {
     let summary = summary_stream(&[codepage_property(1252), (PID_TITLE, lpstr(b"T\0"))]);
-    for document_summary in [
-        over_limit_stream(DOCUMENT_SUMMARY_INFORMATION_FMTID, 16_385),
-        // A dictionary that declares more entries than the limit.
-        one_section_stream(
-            USER_DEFINED_PROPERTIES_FMTID,
-            &[(0, u32le(16_385).to_vec()), codepage_property(1252)],
-        ),
-    ] {
+    for document_summary in [over_limit_property_stream(), over_limit_dictionary_stream()] {
         assert!(matches!(
             Stream::parse(&document_summary),
             Err(OleError::LimitExceeded { .. })
@@ -1143,4 +1159,163 @@ fn metadata_sections_are_chosen_by_format_identifier() {
             Some(&Value::Lpstr("Research".into()))
         );
     }
+}
+
+// --- Counts the bytes cannot hold, and what litchi writes back ---
+
+/// A count that the section's bytes cannot hold is a grammar error, read
+/// past as an unreadable stream, not a resource limit: there is no limit a
+/// caller could raise for it.
+#[test]
+fn impossible_counts_are_grammar_errors_not_limits() {
+    // A 60-byte section that declares 0x41414141 properties.
+    let mut junk_count = summary_stream(&[codepage_property(1252), (PID_TITLE, lpstr(b"T\0"))]);
+    junk_count[52..56].copy_from_slice(&u32le(0x4141_4141));
+    assert!(matches!(
+        Stream::parse(&junk_count),
+        Err(OleError::InvalidFormat(_))
+    ));
+    // A PID 0 whose count the dictionary range cannot hold is kept opaque.
+    let pid0 = summary_stream(&[codepage_property(1252), (0, u32le(0x4141).to_vec())]);
+    let parsed = Stream::parse(&pid0).unwrap();
+    assert!(
+        parsed
+            .tolerance_report()
+            .contains(PropertyDefect::OpaqueDictionary)
+    );
+
+    let document_summary = one_section_stream(
+        DOCUMENT_SUMMARY_INFORMATION_FMTID,
+        &[codepage_property(1252), (15, lpstr(b"Company\0"))],
+    );
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &junk_count),
+        (Binding::DocumentSummaryInformation, &document_summary),
+    ]);
+    let mut ole = OleFile::open(Cursor::new(file.as_slice()), OleFileLimits::default()).unwrap();
+    let (metadata, report) = ole.metadata_with_report().unwrap();
+    assert_eq!(metadata.company.as_deref(), Some("Company"));
+    assert_eq!(
+        recorded(&report),
+        [(StreamDefect::UnreadableSummaryInformation.into(), 0)]
+    );
+    let mut editor = Edit::new(file.clone(), OleFileLimits::default()).unwrap();
+    let initial = SummaryProperties::from_editor(&editor).unwrap();
+    let mut properties = initial.clone();
+    properties.set("Title", "New").unwrap();
+    let refused = properties.stage_changes(&initial, &mut editor).unwrap_err();
+    assert!(refused.to_string().contains("not a readable"), "{refused}");
+    assert_eq!(editor.finish().unwrap(), file);
+}
+
+/// A 2-byte opaque PID 0 is padded to 4 bytes when written. Written as
+/// `88 59 00 00` it reads back as an impossible dictionary count, so it stays
+/// opaque and the edited file reads back through every path.
+#[test]
+fn a_padded_opaque_pid_0_reads_back() {
+    let summary = summary_stream(&[
+        codepage_property(1252),
+        (0, vec![0x88, 0x59]),
+        (PID_TITLE, lpstr(b"Old\0")),
+    ]);
+    let parsed = Stream::parse(&summary).unwrap();
+    assert!(
+        parsed
+            .tolerance_report()
+            .contains(PropertyDefect::OpaqueDictionary)
+    );
+    let document_summary = one_section_stream(
+        DOCUMENT_SUMMARY_INFORMATION_FMTID,
+        &[codepage_property(1252), (15, lpstr(b"Company\0"))],
+    );
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &summary),
+        (Binding::DocumentSummaryInformation, &document_summary),
+    ]);
+    let edited = set_title(file, "New").unwrap();
+
+    let raw = read_stream(&edited, Binding::SummaryInformation);
+    let reread = Stream::parse(&raw).unwrap();
+    assert_eq!(
+        section_of(&reread)
+            .opaque_dictionary
+            .as_ref()
+            .map(|opaque| opaque.bytes.clone()),
+        Some(vec![0x88, 0x59, 0, 0])
+    );
+    let mut ole = OleFile::open(Cursor::new(edited.as_slice()), OleFileLimits::default()).unwrap();
+    let (metadata, report) = ole.metadata_with_report().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("New"));
+    assert!(report.preserves_content());
+    let editor = Edit::new(edited.clone(), OleFileLimits::default()).unwrap();
+    let properties = SummaryProperties::from_editor(&editor).unwrap();
+    assert!(properties.tolerance_report().preserves_content());
+    // A second edit of the output works as well.
+    assert!(set_title(edited, "Again").is_ok());
+}
+
+/// Padding can also turn opaque bytes into a real dictionary: `00 00`
+/// written as `00 00 00 00` reads back as an empty dictionary. Such a
+/// stream would not read back as written, so the edit is refused instead.
+#[test]
+fn a_stream_that_would_not_read_back_is_not_written() {
+    let summary = summary_stream(&[
+        codepage_property(1252),
+        (0, vec![0, 0]),
+        (PID_TITLE, lpstr(b"Old\0")),
+    ]);
+    let parsed = Stream::parse(&summary).unwrap();
+    assert!(
+        parsed
+            .tolerance_report()
+            .contains(PropertyDefect::OpaqueDictionary)
+    );
+    let file = compound_file(&summary);
+    let refused = set_title(file.clone(), "New").unwrap_err();
+    assert!(refused.to_string().contains("read back"), "{refused}");
+
+    let mut editor = Edit::new(file.clone(), OleFileLimits::default()).unwrap();
+    let mut section = section_of(&parsed).clone();
+    section
+        .update(PID_TITLE, Value::Lpstr("New".into()))
+        .unwrap();
+    assert!(
+        editor
+            .replace(Binding::SummaryInformation, section)
+            .is_err()
+    );
+    assert_eq!(editor.finish().unwrap(), file);
+}
+
+/// A `DocumentSummaryInformation` stream that holds only the user-defined
+/// section gets its document-summary section first ([MS-OLEPS] 2.21).
+#[test]
+fn a_document_summary_section_is_written_before_the_user_defined_one() {
+    let user_defined = section_body(&[codepage_property(1252), (2, lpstr(b"x\0"))]);
+    let stream = sections_stream(&[(USER_DEFINED_PROPERTIES_FMTID, user_defined)]);
+    let file = compound_file_with(&[(Binding::DocumentSummaryInformation, &stream)]);
+    let mut editor = Edit::new(file, OleFileLimits::default()).unwrap();
+    let initial = SummaryProperties::from_editor(&editor).unwrap();
+    let mut properties = initial.clone();
+    properties.set("Company", "Company").unwrap();
+    properties.stage_changes(&initial, &mut editor).unwrap();
+    let edited = editor.finish().unwrap();
+    let written =
+        Stream::parse(&read_stream(&edited, Binding::DocumentSummaryInformation)).unwrap();
+    let order: Vec<Guid> = written
+        .sections
+        .iter()
+        .map(|section| section.format_identifier)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            DOCUMENT_SUMMARY_INFORMATION_FMTID,
+            USER_DEFINED_PROPERTIES_FMTID
+        ]
+    );
+    assert_eq!(
+        written.sections[1].property(2),
+        Some(&Value::Lpstr("x".into()))
+    );
 }
