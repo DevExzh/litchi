@@ -5,7 +5,7 @@ use super::super::model::{
     StyleSheetHeader,
 };
 use super::{corrupted, read_i16, read_u16, read_u32};
-use crate::leniency::{Leniency, StshifDefect, StyleDefect, ToleranceReport};
+use crate::leniency::{Leniency, StshifDefect, StyleDefect, StylesheetDefect, ToleranceReport};
 use crate::package::{Error as PackageError, Result};
 use crate::parts::fib::FileInformationBlock;
 use crate::parts::styles::semantic::{
@@ -24,9 +24,10 @@ impl StyleSheet {
         Self::parse_with_leniency(fib, table_stream, Leniency::Strict)
     }
 
-    /// Parse the stylesheet, optionally repairing non-structural defects.
+    /// Parse the stylesheet under `leniency`.
     ///
-    /// Under [`Leniency::Strict`] this behaves exactly like [`Self::parse`].
+    /// Every [`Leniency`] variant applies the same recorded repairs, so this
+    /// behaves exactly like [`Self::parse`].
     pub fn parse_with_leniency(
         fib: &FileInformationBlock,
         table_stream: &[u8],
@@ -56,7 +57,7 @@ impl StyleSheet {
     pub(crate) fn parse_data(
         data: &[u8],
         _stream_offset: usize,
-        leniency: Leniency,
+        _leniency: Leniency,
     ) -> Result<Self> {
         let mut tolerance = ToleranceReport::default();
         let cb_stshi = usize::from(read_u16(data, 0, "cbStshi")?);
@@ -146,7 +147,7 @@ impl StyleSheet {
             return Err(corrupted("stylesheet has trailing bytes"));
         }
 
-        validate_styles(&styles, leniency, &mut tolerance)?;
+        validate_styles(&mut styles, &mut tolerance)?;
         // Record the Word-compatible CHP operand repairs each style's
         // character UPX needs, so they reach the report at open even though
         // the UPXs themselves are resolved lazily. A UPX that cannot be
@@ -253,8 +254,10 @@ fn parse_style(
             ));
         },
     };
+    // MS-DOC 2.9.260 fixes cupx per style kind. Like LibreOffice, the sets
+    // are read by the style kind, bounded by the record, whatever cupx says.
     if property_count != expected_count {
-        return Err(corrupted("StdfBase.cupx does not match the style kind"));
+        tolerance.record(StyleDefect::PropertyCount, index);
     }
 
     let name_chars = usize::from(read_u16(std, stdf_size, "Xstz.cch")?);
@@ -285,35 +288,57 @@ fn parse_style(
     let mut names = combined_name.split(',');
     let name = names.next().unwrap_or_default().to_string();
     let aliases = names.map(str::to_string).collect::<Vec<_>>();
+    // MS-DOC 2.9.258 requires non-empty names; like a duplicate, an empty
+    // name only labels the style, which every reference resolves by index.
     if name.is_empty() || aliases.iter().any(String::is_empty) {
-        return Err(corrupted("style names and aliases must not be empty"));
+        tolerance.record(StylesheetDefect::EmptyStyleName, index);
     }
 
     let mut offset = terminator_end;
-    let mut property_sets = Vec::with_capacity(usize::from(property_count));
-    for _ in 0..property_count {
-        let size = usize::from(read_u16(std, offset, "LPUpx.cbUpx")?);
-        offset = offset
-            .checked_add(2)
-            .ok_or_else(|| corrupted("LPUpx offset overflows"))?;
+    let mut property_sets = Vec::with_capacity(usize::from(expected_count));
+    // LPStd.cbStd bounds every formatting set: a set cut short by the end of
+    // the record holds no more bytes, and a set whose cbUpx no longer fits
+    // reads as absent. A record that ends where a set would begin simply
+    // stores fewer sets, which cupx then also says.
+    for _ in 0..expected_count {
+        if offset == std.len() && property_count != expected_count {
+            break;
+        }
+        let Ok(size) = read_u16(std, offset, "LPUpx.cbUpx") else {
+            tolerance.record(StyleDefect::TruncatedPropertySet, index);
+            offset = std.len();
+            break;
+        };
+        let size = usize::from(size);
+        offset += 2;
         let end = offset
             .checked_add(size)
             .ok_or_else(|| corrupted("UPX range overflows"))?;
-        property_sets.push(
-            std.get(offset..end)
-                .ok_or_else(|| corrupted("UPX is truncated"))?
-                .to_vec(),
-        );
+        if end > std.len() {
+            tolerance.record(StyleDefect::TruncatedPropertySet, index);
+            property_sets.push(std[offset..].to_vec());
+            offset = std.len();
+            break;
+        }
+        property_sets.push(std[offset..end].to_vec());
         offset = end;
         if size % 2 != 0 {
-            if std.get(offset).copied() != Some(0) {
-                return Err(corrupted("UPX padding must be zero"));
+            // MS-DOC 2.9.337 makes the zero padding a writer constraint; the
+            // byte lies outside the set and is never read.
+            match std.get(offset).copied() {
+                Some(0) => {},
+                Some(_) => tolerance.record(StyleDefect::PropertySetPadding, index),
+                None => {
+                    // The set is complete; only its alignment byte is missing.
+                    tolerance.record(StyleDefect::PropertySetPadding, index);
+                    break;
+                },
             }
             offset += 1;
         }
     }
-    if offset != std.len() {
-        return Err(corrupted("STD has trailing bytes"));
+    if offset < std.len() {
+        tolerance.record(StyleDefect::TrailingPropertyBytes, index);
     }
     let revision = if revision_marked {
         let revision_index = match kind {
@@ -321,11 +346,10 @@ fn parse_style(
             StyleKind::Character => 1,
             StyleKind::Table | StyleKind::Numbering => unreachable!(),
         };
-        Some(parse_style_revision(
-            &property_sets[revision_index],
-            kind,
-            index,
-        )?)
+        property_sets
+            .get(revision_index)
+            .map(|revision| parse_style_revision(revision, kind, index))
+            .transpose()?
     } else {
         None
     };

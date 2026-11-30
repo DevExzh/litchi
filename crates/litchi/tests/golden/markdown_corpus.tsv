@@ -23,6 +23,8 @@
 # lists its empty carrier paragraph before the rectangle text. The ODT element parser no
 # longer fails on markup nested in a framed paragraph, so "Formcontrol needs high
 # z-index.odt" converts instead of being refused.
+# Reviewed behaviour change: ole/doc/duplicate-style-names.doc opens by default; its
+# repeated style name is kept and recorded instead of refusing the file.
 # Reviewed behaviour change: RTF `\info` statistics written as groups
 # (`{\nofpages1}`) and starred text members (`{\*\company ...}`) are read, so the
 # metadata+html front matter of 39 RTF fixtures gains those properties;
@@ -240,7 +242,7 @@ ole/doc/cjklist34.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist35.doc	!Unsupported	=	=	=	=	=
 ole/doc/commented-table.doc	66:153f772dde1aa92d	=	=	=	405:a64c5aa7614349a2	=
 ole/doc/documentProperties.doc	23:e35daa384155e74b	=	=	=	295:6219873f17089182	=
-ole/doc/duplicate-style-names.doc	!CorruptedFile	=	=	=	=	=
+ole/doc/duplicate-style-names.doc	314:3fc5ef2eaad71af0	=	308:fdff528011702d88	=	385:6771d631f448ea28	=
 ole/doc/empty.doc	2:08547e07b5084555	=	=	=	337:df7b4ce6ec11775e	=
 ole/doc/endingnote.doc	53:50a9b0c702e09ffc	=	42:4cff0615d84ef305	=	150:487a8846522fc0d0	=
 ole/doc/equation.doc	!Unsupported	=	=	=	=	=

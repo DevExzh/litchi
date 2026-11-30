@@ -3,23 +3,22 @@
 use super::Limits;
 use super::codec::{
     CLX, DOP, FIB_CCP_TEXT, FIB_FC_LCB, MAX_AUTHORS, MAX_REVISIONS, MAX_TEXT_UNITS, PLCFANDREF,
-    PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM,
-    ParsedMetadata, STTBFRMARK, align2, align512, append_table_block, build_papx_pages, corrupted,
-    delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
-    merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx,
-    parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32, read_units,
-    replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall, retain_sprms,
-    revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
-    split_transform_papx, strict_sprms, u16_at, u32_at, validate_metadata, validate_range,
+    PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, PLCFTCH,
+    ParsedMetadata, STTBFRMARK, UNMODELED_TRACKED_TEXT, align2, align512, append_table_block,
+    build_papx_pages, corrupted, delete_piece_range, encode_revision, fib_pair, infer_moves,
+    insert_piece, kind_order, merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors,
+    parse_chpx, parse_clx, parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32,
+    read_units, replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall,
+    retain_sprms, revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
+    split_transform_papx, strict_sprms, u16_at, u32_at, undefined_table_char_cache,
+    validate_metadata, validate_range,
 };
 use super::model::{CpTable, FcRun, PapxRun, RawPiece, Revision, RevisionKind, RevisionMetadata};
 use crate::package::{Error as PackageError, Result};
 use crate::parts::dofr::{DofrArray, Patch as DofrPatch};
 use crate::parts::fib::FileInformationBlock;
 use crate::parts::protection::{EditProtection, ProtectionPolicy};
-use crate::parts::saved_selection::{
-    Patch as SavedSelectionPatch, SavedSelection, SavedSelectionSpliceError, table_range,
-};
+use crate::parts::saved_selection::{Patch as SavedSelectionPatch, SavedSelection, table_range};
 use crate::sprm_operations::{
     SPRM_C_DTTM_RMARK, SPRM_C_DTTM_RMARK_DEL, SPRM_C_F_BOLD, SPRM_C_F_ITALIC, SPRM_C_F_OBJ,
     SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_IBST_RMARK, SPRM_C_IBST_RMARK_DEL, SPRM_C_IDSL_RMARK,
@@ -979,6 +978,8 @@ pub(crate) struct RevisionEditor {
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
     unmodeled_cp_tables: Vec<usize>,
+    /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
+    stale_table_char_cache: bool,
     main_ccp: u32,
     /// Exact bytes admitted before this editor was exposed. The lower owner
     /// uses this source for publication-time signature checks, including a
@@ -1134,7 +1135,7 @@ impl RevisionEditor {
             (55, 2),          // PlcfSpl / SPLS
             (89, 4),          // PlcfAsumy / ASUMY
             (90, 2),          // PlcfGram / SPLS
-            (93, 4),          // PlcfTch / TCH
+            (PLCFTCH, 4),     // PlcfTch / TCH
             (98, 2),          // PlcfLvc / LSPD
             (115, 6),         // PlcfBkfFactoid / FBKFD
             (117, 4),         // PlcfBklFactoid / FBKLD
@@ -1149,17 +1150,32 @@ impl RevisionEditor {
             (143, 0),         // PlcfBklProt
         ];
         let pair_count = usize::from(u16_at(&word, FIB_FC_LCB - 2)?);
-        let cp_tables = modeled_cp_tables
-            .into_iter()
-            .filter(|(index, _size)| *index < pair_count)
-            .filter_map(|(index, size)| parse_cp_table(&word, &table, index, size).transpose())
-            .collect::<Result<Vec<_>>>()?;
+        // The table-character cache is one Word is told to ignore (MS-DOC
+        // 2.8.29); the reader reports an invalid one as absent. Its bytes stay
+        // until an edit moves text, which writes the cache's undefined form.
+        let stale_table_char_cache = PLCFTCH < pair_count
+            && crate::parts::table_char_cache::TableCharacterCache::parse(&fib, &table).is_err();
+        // A malformed modeled table cannot be shifted. Every other table is
+        // still modeled, and the malformed one keeps its bytes and joins the
+        // unmodeled tables below, so only a length-changing edit is refused.
+        let mut cp_tables = Vec::new();
+        let mut malformed_cp_tables = Vec::new();
+        for (index, size) in modeled_cp_tables {
+            if index >= pair_count || (index == PLCFTCH && stale_table_char_cache) {
+                continue;
+            }
+            match parse_cp_table(&word, &table, index, size) {
+                Ok(Some(cp_table)) => cp_tables.push(cp_table),
+                Ok(None) => {},
+                Err(_) => malformed_cp_tables.push(index),
+            }
+        }
         // Known CP-indexed tables whose coupled records are not owned here.
         // Length-changing edits refuse these instead of silently leaving stale
         // positions. Equal-length text and formatting edits remain safe.
         // PlcfSea has producer-private records. The cookie and UIM records
         // carry coupled character lengths that a CP-only splice cannot repair.
-        let unmodeled_cp_tables = [14, 101, 110, 116]
+        let mut unmodeled_cp_tables = [14, 101, 110, 116]
             .into_iter()
             .filter(|index| *index < pair_count)
             .filter_map(|index| {
@@ -1168,6 +1184,7 @@ impl RevisionEditor {
                     .transpose()
             })
             .collect::<Result<Vec<_>>>()?;
+        unmodeled_cp_tables.extend(malformed_cp_tables);
         let source = package.source_shared();
         let editor = Self {
             package,
@@ -1184,6 +1201,7 @@ impl RevisionEditor {
             authors,
             cp_tables,
             unmodeled_cp_tables,
+            stale_table_char_cache,
             main_ccp,
             // The common owner already retains the admitted source allocation;
             // keep a handle to that same immutable bytes without copying it.
@@ -1245,13 +1263,18 @@ impl RevisionEditor {
     ///
     /// The FIB and table stream remain owned by the DOC editor; callers only
     /// receive the inert, source-retaining semantic value.
+    ///
+    /// A record that is not a valid selection of the main story reads as
+    /// absent, as it does for [`crate::Document::saved_selection`].
     pub(crate) fn saved_selection(&self) -> Result<Option<SavedSelection>> {
         let fib = FileInformationBlock::parse(&self.word)?;
-        let selection = SavedSelection::parse(&fib, &self.table)?;
-        if let Some(selection) = &selection {
-            selection.validate_main_story_bound(self.main_ccp)?;
-        }
-        Ok(selection)
+        let selection = SavedSelection::parse(&fib, &self.table).and_then(|selection| {
+            if let Some(selection) = &selection {
+                selection.validate_main_story_bound(self.main_ccp)?;
+            }
+            Ok(selection)
+        });
+        Ok(selection.unwrap_or(None))
     }
 
     /// Parses the optional frame-set/list record array from this exact editor
@@ -1614,7 +1637,7 @@ impl RevisionEditor {
         let added = u32::try_from(units.len())
             .map_err(|_error| corrupted("body replacement length exceeds u32"))?;
         let saved_selection = if length_changed {
-            self.prepared_saved_selection_splice(start, end, added)?
+            self.saved_selection_splice(start, end, added)?
         } else {
             None
         };
@@ -1966,7 +1989,7 @@ impl RevisionEditor {
         if copy.runs.iter().map(|(count, _)| *count).sum::<u32>() != added {
             return Err(corrupted("inserted paragraph runs do not cover its text"));
         }
-        let saved_selection = self.prepared_saved_selection_splice(at, at, added)?;
+        let saved_selection = self.saved_selection_splice(at, at, added)?;
         let mut candidate = self.clone();
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
@@ -2029,7 +2052,7 @@ impl RevisionEditor {
                 "paragraph deletion would collapse an anchored range",
             ));
         }
-        let saved_selection = self.prepared_saved_selection_splice(start, end, 0)?;
+        let saved_selection = self.saved_selection_splice(start, end, 0)?;
         let removed = end - start;
         let mut candidate = self.clone();
         delete_piece_range(&mut candidate.pieces, start, end)?;
@@ -2637,7 +2660,7 @@ impl RevisionEditor {
             .to_vec();
         let length_changed = end - start != 1;
         let saved_selection = if length_changed {
-            self.prepared_saved_selection_splice(start, end, 1)?
+            self.saved_selection_splice(start, end, 1)?
         } else {
             None
         };
@@ -2783,7 +2806,7 @@ impl RevisionEditor {
         let added = u32::try_from(units.len())
             .map_err(|error| corrupted(format!("restored text length exceeds u32: {error}")))?;
         let saved_selection = if length_changed {
-            self.prepared_saved_selection_splice(start, end, added)?
+            self.saved_selection_splice(start, end, added)?
         } else {
             None
         };
@@ -2840,63 +2863,50 @@ impl RevisionEditor {
     }
 
     /// Prepare the passive `Selsf` record for one main-story splice before a
-    /// candidate is cloned. The record is remapped when each CP has a proven
-    /// boundary mapping, including a CP at the point of a pure insertion, which
-    /// keeps its value unless the record selects an inline picture or shape
-    /// whose character the text is inserted in front of; positions strictly
-    /// inside replaced or removed text, and text inserted at the first CP of a
-    /// non-empty list-prefix selection, are returned as an ambiguity so the
-    /// body facade can expose its typed dependency refusal.
+    /// candidate is cloned.
+    ///
+    /// A valid record is mapped through the splice the way an editor maps a
+    /// cursor ([`SavedSelection::remap_for_splice`]). A record that is not a
+    /// valid selection of the main story reads as absent (the open records
+    /// [`crate::AuxiliaryTableDefect::SavedSelection`]); once the splice moves
+    /// text it is replaced by an insertion point at the start of the
+    /// document, and a same-length splice leaves its bytes as they are. A
+    /// record that cannot be located is left untouched.
     pub(crate) fn saved_selection_splice(
         &self,
         start: u32,
         end: u32,
         added: u32,
-    ) -> std::result::Result<
-        Option<[u8; crate::parts::saved_selection::SELSF_SIZE]>,
-        SavedSelectionSpliceError,
-    > {
-        let fib =
-            FileInformationBlock::parse(&self.word).map_err(SavedSelectionSpliceError::Invalid)?;
-        let selection =
-            SavedSelection::parse(&fib, &self.table).map_err(SavedSelectionSpliceError::Invalid)?;
-        let Some(selection) = selection else {
-            return Ok(None);
-        };
-        selection
-            .validate_main_story_bound(self.main_ccp)
-            .map_err(SavedSelectionSpliceError::Invalid)?;
-        let removed = end.checked_sub(start).ok_or_else(|| {
-            SavedSelectionSpliceError::Invalid(corrupted("Selsf splice range is reversed"))
-        })?;
+    ) -> Result<Option<[u8; crate::parts::saved_selection::SELSF_SIZE]>> {
+        let fib = FileInformationBlock::parse(&self.word)?;
+        let removed = end
+            .checked_sub(start)
+            .ok_or_else(|| corrupted("Selsf splice range is reversed"))?;
         let new_ccp = self
             .main_ccp
             .checked_sub(removed)
             .and_then(|value| value.checked_add(added))
-            .ok_or_else(|| {
-                SavedSelectionSpliceError::Invalid(corrupted("Selsf splice CP count overflows"))
-            })?;
-        let replacement = selection.remap_for_splice(start, end, added, new_ccp)?;
-        if replacement == selection.bytes() {
-            Ok(None)
-        } else {
-            Ok(Some(replacement))
+            .ok_or_else(|| corrupted("Selsf splice CP count overflows"))?;
+        if fib
+            .get_table_pointer(crate::parts::saved_selection::FIB_INDEX_WSS)
+            .is_none_or(|(_, length)| length == 0)
+        {
+            return Ok(None);
         }
-    }
-
-    fn prepared_saved_selection_splice(
-        &self,
-        start: u32,
-        end: u32,
-        added: u32,
-    ) -> Result<Option<[u8; crate::parts::saved_selection::SELSF_SIZE]>> {
-        self.saved_selection_splice(start, end, added)
-            .map_err(|error| match error {
-                SavedSelectionSpliceError::Invalid(error) => error,
-                SavedSelectionSpliceError::Ambiguous => {
-                    corrupted("length-changing edit intersects an ambiguous Selsf CP")
-                },
-            })
+        let Ok((record_start, record_end)) = table_range(&fib, self.table.len()) else {
+            return Ok(None);
+        };
+        let source = &self.table[record_start..record_end];
+        let selection = SavedSelection::parse_bytes(source).and_then(|selection| {
+            selection.validate_main_story_bound(self.main_ccp)?;
+            Ok(selection)
+        });
+        let replacement = match selection {
+            Ok(selection) => selection.remap_for_splice(start, end, added, new_ccp)?,
+            Err(_) if added != removed => crate::parts::saved_selection::insertion_point_record(0)?,
+            Err(_) => return Ok(None),
+        };
+        Ok((replacement != source).then_some(replacement))
     }
 
     fn apply_saved_selection_splice(
@@ -3076,9 +3086,12 @@ impl RevisionEditor {
             ));
         }
         validate_metadata(kind, &metadata)?;
+        if !self.unmodeled_cp_tables.is_empty() {
+            return Err(corrupted(UNMODELED_TRACKED_TEXT));
+        }
         let length =
             u32::try_from(units.len()).map_err(|_| corrupted("tracked text length exceeds u32"))?;
-        let saved_selection = self.prepared_saved_selection_splice(cp, cp, length)?;
+        let saved_selection = self.saved_selection_splice(cp, cp, length)?;
         let mut candidate = self.clone();
         let author = candidate.author_index(&metadata.author)?;
         let fc = align2(candidate.word.len())?;
@@ -3289,8 +3302,10 @@ impl RevisionEditor {
 
     fn delete_revision_text(&mut self, revision: &Revision) -> Result<()> {
         self.reject_destructive_interactions(revision.start_cp, revision.end_cp)?;
-        let saved_selection =
-            self.prepared_saved_selection_splice(revision.start_cp, revision.end_cp, 0)?;
+        if !self.unmodeled_cp_tables.is_empty() {
+            return Err(corrupted(UNMODELED_TRACKED_TEXT));
+        }
+        let saved_selection = self.saved_selection_splice(revision.start_cp, revision.end_cp, 0)?;
         let mut candidate = self.clone();
         delete_piece_range(&mut candidate.pieces, revision.start_cp, revision.end_cp)?;
         let removed = revision.end_cp - revision.start_cp;
@@ -3608,6 +3623,15 @@ impl RevisionEditor {
             if table.cps.windows(2).any(|v| v[0] > v[1]) {
                 return Err(corrupted("PLCF CPs became non-monotonic"));
             }
+        }
+        if self.stale_table_char_cache && removed != added {
+            let new_ccp = self
+                .main_ccp
+                .checked_sub(removed)
+                .and_then(|value| value.checked_add(added))
+                .ok_or_else(|| corrupted("main story CP shift overflow"))?;
+            self.cp_tables.push(undefined_table_char_cache(new_ccp)?);
+            self.stale_table_char_cache = false;
         }
         Ok(())
     }

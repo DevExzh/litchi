@@ -39,7 +39,6 @@ use litchi_core::detection::FileFormat;
 ///    the same file without the deviation repairs nothing.
 /// 2. **Repairs that involve a judgment call are opt-in.** They stay behind
 ///    an explicit `Leniency` variant (for example
-///    `Leniency::TolerateStylesheetDefects` in `litchi_doc`, or
 ///    `Leniency::TolerateFormattingDefects` in `litchi_xls`); without it the
 ///    deviation is still an error.
 /// 3. **Structural corruption and security limits stay hard errors.**

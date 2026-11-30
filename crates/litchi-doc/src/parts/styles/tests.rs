@@ -4,8 +4,8 @@ use super::codec::*;
 use super::model::*;
 use super::semantic::*;
 use crate::leniency::{
-    AuxiliaryTableDefect, Defect, Leniency, StshifDefect, StyleDefect, ToleranceReport,
-    ToleratedDefect,
+    AuxiliaryTableDefect, Defect, Leniency, StshifDefect, StyleDefect, StylesheetDefect,
+    ToleranceReport, ToleratedDefect,
 };
 use crate::package::Result;
 
@@ -530,30 +530,261 @@ fn rejects_malformed_record_framing() {
 }
 
 #[test]
-fn rejects_invalid_semantics_and_padding() {
-    let mut slots = vec![None; 15];
-    slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Same", &[&[], &[]]));
-    slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Same", &[&[]]));
-    assert!(parse(&stylesheet(slots)).is_err());
+fn duplicate_and_empty_names_are_kept_and_recorded_under_every_leniency() {
+    for leniency in [Leniency::Strict, Leniency::TolerateStylesheetDefects] {
+        let mut slots = vec![None; 15];
+        slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Same", &[&[], &[]]));
+        slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Same", &[&[]]));
+        let sheet = StyleSheet::parse_data(&stylesheet(slots), 0, leniency).unwrap();
+        assert_eq!(sheet.get(0).unwrap().name, "Same");
+        assert_eq!(sheet.get(10).unwrap().name, "Same");
+        assert_eq!(
+            defects(&sheet),
+            vec![(Defect::Stylesheet(StylesheetDefect::DuplicateStyleName), 10)]
+        );
 
-    let mut slots = vec![None; 15];
+        for name in ["", "Font,", "Font,,Alias"] {
+            let mut slots = vec![None; 15];
+            slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
+            slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, name, &[&[]]));
+            let sheet = StyleSheet::parse_data(&stylesheet(slots), 0, leniency).unwrap();
+            let style = sheet.get(10).unwrap();
+            assert_eq!(style.kind, StyleKind::Character);
+            assert_eq!(
+                std::iter::once(style.name.as_str())
+                    .chain(style.aliases.iter().map(String::as_str))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                name
+            );
+            assert_eq!(
+                defects(&sheet),
+                vec![(Defect::Stylesheet(StylesheetDefect::EmptyStyleName), 10)]
+            );
+        }
+    }
+}
+
+fn defects(sheet: &StyleSheet) -> Vec<(Defect, u32)> {
+    sheet
+        .tolerance_report()
+        .defects()
+        .iter()
+        .map(|defect| (defect.defect, defect.context))
+        .collect()
+}
+
+fn normal_and_font(mut slots: Vec<Option<Vec<u8>>>) -> Vec<u8> {
+    slots.resize(slots.len().max(15), None);
     slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
     slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Font", &[&[]]));
-    slots[11] = Some(std_record(105, 3, 11, 0, "Table", &[&[], &[], &[]]));
-    assert!(parse(&stylesheet(slots)).is_err());
+    stylesheet(slots)
+}
 
+#[test]
+fn invalid_base_and_next_style_references_read_as_unset() {
+    let mut slots = vec![None; 18];
+    // Based on itself, followed by an empty slot.
+    slots[15] = Some(std_record(0x0FFE, 1, 15, 14, "Self", &[&[15, 0], &[]]));
+    // Based on an empty slot, followed by an index past the stylesheet.
+    slots[16] = Some(std_record(0x0FFE, 1, 13, 76, "Orphan", &[&[16, 0], &[]]));
+    // Valid references are left alone.
+    slots[17] = Some(std_record(0x0FFE, 1, 0, 0, "Valid", &[&[17, 0], &[]]));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    let style = sheet.get(15).unwrap();
+    assert_eq!((style.base_style, style.next_style), (None, 15));
+    let style = sheet.get(16).unwrap();
+    assert_eq!((style.base_style, style.next_style), (None, 16));
+    let style = sheet.get(17).unwrap();
+    assert_eq!((style.base_style, style.next_style), (Some(0), 0));
+    // The stored references stay in the record bytes.
+    assert_eq!(
+        u16::from_le_bytes([style.raw_std[2], style.raw_std[3]]) >> 4,
+        0
+    );
+    assert_eq!(
+        u16::from_le_bytes([
+            sheet.get(16).unwrap().raw_std[4],
+            sheet.get(16).unwrap().raw_std[5]
+        ]) >> 4,
+        76
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![
+            (Defect::Style(StyleDefect::BaseStyle), 15),
+            (Defect::Style(StyleDefect::NextStyle), 15),
+            (Defect::Style(StyleDefect::BaseStyle), 16),
+            (Defect::Style(StyleDefect::NextStyle), 16),
+        ]
+    );
+    assert_eq!(
+        sheet.resolve_paragraph_style_sprms(16).unwrap(),
+        (Some(16), Vec::new(), Vec::new())
+    );
+
+    // An inheritance cycle through valid styles stays fatal.
+    let mut slots = vec![None; 17];
+    slots[15] = Some(std_record(0x0FFE, 1, 16, 15, "A", &[&[15, 0], &[]]));
+    slots[16] = Some(std_record(0x0FFE, 1, 15, 16, "B", &[&[16, 0], &[]]));
+    assert!(parse(&normal_and_font(slots)).is_err());
+}
+
+#[test]
+fn fixed_slot_with_another_style_identifier_is_kept() {
     let mut slots = vec![None; 15];
-    slots[0] = Some(std_record(0, 1, NIL_STYLE, 0, "Normal", &[&[], &[]]));
-    slots[10] = Some(std_record(65, 2, NIL_STYLE, 10, "Font", &[&[]]));
-    let mut table = std_record(105, 3, 0, 0, "Table", &[&[1], &[], &[]]);
+    slots[1] = Some(std_record(
+        0x0FFE,
+        1,
+        NIL_STYLE,
+        0,
+        "Heading 1",
+        &[&[1, 0], &[]],
+    ));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(sheet.get(1).unwrap().invariant_id, 0x0FFE);
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::FixedStyleId), 1)]
+    );
+
+    // A fixed slot of the wrong kind stays fatal.
+    let mut slots = vec![None; 15];
+    slots[1] = Some(std_record(1, 2, NIL_STYLE, 1, "Heading 1", &[&[]]));
+    assert!(parse(&normal_and_font(slots)).is_err());
+}
+
+/// Replace `StdfBase.cupx` in a built record.
+fn with_property_count(mut std: Vec<u8>, count: u16) -> Vec<u8> {
+    let info3 = u16::from_le_bytes([std[4], std[5]]);
+    std[4..6].copy_from_slice(&((info3 & !0x000F) | count).to_le_bytes());
+    std
+}
+
+#[test]
+fn formatting_set_count_and_length_defects_are_cut_to_the_record() {
+    // A paragraph style that stores only its paragraph set: the character
+    // set reads as absent.
+    let mut slots = vec![None; 16];
+    slots[15] = Some(with_property_count(
+        std_record(0x0FFE, 1, 0, 15, "One set", &[&[15, 0, 0x03, 0x24, 1]]),
+        1,
+    ));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    let style = sheet.get(15).unwrap();
+    assert_eq!(
+        style.paragraph_properties(),
+        Some(&[15, 0, 0x03, 0x24, 1][..])
+    );
+    assert_eq!(style.character_properties(), None);
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertyCount), 15)]
+    );
+    assert_eq!(
+        sheet.resolve_paragraph_style_sprms(15).unwrap(),
+        (Some(15), vec![0x03, 0x24, 1], Vec::new())
+    );
+
+    // A cupx that says one set while the record stores both: the sets the
+    // kind defines are read, as LibreOffice reads them.
+    let mut slots = vec![None; 16];
+    slots[15] = Some(with_property_count(
+        std_record(0x0FFE, 1, 0, 15, "Both", &[&[15, 0], &[0x35, 0x08, 1]]),
+        1,
+    ));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(
+        sheet.get(15).unwrap().character_properties(),
+        Some(&[0x35, 0x08, 1][..])
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertyCount), 15)]
+    );
+
+    // An odd set at the very end of the record without its alignment byte is
+    // complete; only the padding is reported.
+    let mut record = std_record(0x0FFE, 2, 10, 15, "Unpadded", &[&[0x35, 0x08, 1]]);
+    record.pop();
+    let size = record.len() as u16;
+    record[6..8].copy_from_slice(&size.to_le_bytes());
+    let mut slots = vec![None; 16];
+    slots[15] = Some(record);
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(
+        sheet.get(15).unwrap().character_properties(),
+        Some(&[0x35, 0x08, 1][..])
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertySetPadding), 15)]
+    );
+
+    // A character set whose cbUpx runs past the record is cut to the bytes
+    // the record holds.
+    let mut record = std_record(0x0FFE, 1, 0, 15, "Cut", &[&[15, 0], &[0x35, 0x08, 1]]);
+    let length_at = record.len() - 6;
+    record[length_at..length_at + 2].copy_from_slice(&9u16.to_le_bytes());
+    let mut slots = vec![None; 16];
+    slots[15] = Some(record);
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(
+        sheet.get(15).unwrap().character_properties(),
+        Some(&[0x35, 0x08, 1, 0][..])
+    );
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::TruncatedPropertySet), 15)]
+    );
+
+    // A record that ends before a set's cbUpx omits that set.
+    let mut record = std_record(0x0FFE, 1, 0, 15, "Short", &[&[15, 0], &[]]);
+    record.truncate(record.len() - 2);
+    let size = record.len() as u16;
+    record[6..8].copy_from_slice(&size.to_le_bytes());
+    let mut slots = vec![None; 16];
+    slots[15] = Some(record);
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(sheet.get(15).unwrap().character_properties(), None);
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::TruncatedPropertySet), 15)]
+    );
+}
+
+#[test]
+fn nonzero_set_padding_and_trailing_record_bytes_are_ignored() {
+    let mut table = std_record(105, 3, NIL_STYLE, 11, "Table", &[&[1], &[], &[]]);
     let padding = table
         .windows(4)
         .rposition(|bytes| bytes == [1, 0, 1, 0])
         .unwrap()
         + 3;
     table[padding] = 1;
+    let mut slots = vec![None; 15];
     slots[11] = Some(table);
-    assert!(parse(&stylesheet(slots)).is_err());
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert_eq!(sheet.get(11).unwrap().table_properties(), Some(&[1][..]));
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::PropertySetPadding), 11)]
+    );
+
+    let mut record = std_record(0x0FFE, 2, 10, 15, "Tail", &[&[0x35, 0x08, 1]]);
+    record.extend_from_slice(&[0x5F, 0x48]);
+    let size = record.len() as u16;
+    record[6..8].copy_from_slice(&size.to_le_bytes());
+    let mut slots = vec![None; 16];
+    slots[15] = Some(record.clone());
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    let style = sheet.get(15).unwrap();
+    assert_eq!(style.character_properties(), Some(&[0x35, 0x08, 1][..]));
+    assert_eq!(style.raw_std, record);
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::TrailingPropertyBytes), 15)]
+    );
 }
 
 #[test]
