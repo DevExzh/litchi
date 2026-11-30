@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc` reports the new repairs as `StyleDefect` variants
+  (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
+  `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
+  `StylesheetDefect::EmptyStyleName`, and `AuxiliaryTableDefect::SavedSelection`
+  and `TableCharacterCache`; fast-saved piece tables are refused with
+  `body_text::Refusal::PropertyModifiers`.
 - Typed DOCX compose options through `litchi_docx::compose::Options` and
   `write_with_options`, including caller-selected XML attribute budgets.
 - Rust `File::convert_to` and `File::export`, Python `File.convert_to` and
@@ -82,6 +88,19 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi_doc::Document::saved_selection` and `table_character_cache` return
+  `Ok(None)` for an invalid record instead of an error, and the open records an
+  `AuxiliaryTableDefect`. DOC body edits no longer refuse with
+  `Refusal::PositionDependency { fib_index: 30 }`.
+- DOC tracked insertions, accepted deletions and rejected insertions are
+  refused as unsupported content when the document has a CP-indexed table the
+  editor cannot shift, instead of leaving that table's positions stale.
+- DOC style names that repeat another name or are empty are repaired under
+  the default leniency, not only under `Leniency::TolerateStylesheetDefects`,
+  because Word and LibreOffice open such files. Names are kept verbatim,
+  styles are resolved by index, a name lookup prefers a style identifier and
+  then the first style by index with that name, and each repair is recorded
+  in the tolerance report.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
@@ -153,6 +172,16 @@ The format is based on [Keep a Changelog], and this project adheres to
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
   and starred `\info` text.
 - Compound files whose final sector is short now open.
+- DOC files open when a style names a missing base or next style, a fixed
+  slot carries another style identifier, or a style record's formatting sets
+  are miscounted, cut short, oddly padded or followed by extra bytes; each
+  repair is recorded in the tolerance report.
+- DOC body edits no longer fail on the saved selection: Word's 44-byte window
+  state record is read, an invalid selection reads as absent and is reset once
+  text moves, and a valid one follows the edit like a cursor. Edits also open
+  past a stale table-character cache, a malformed modeled CP table and
+  paragraphs without a full style index, and fast-saved piece tables are
+  refused as unsupported content instead of a corrupt file.
 - Compound files whose FAT sectors are not marked `FATSECT`, or that carry
   sectors past the end of the FAT, now open, with each repair recorded.
   Edits of files whose directory entries hold a stream CLSID or a storage

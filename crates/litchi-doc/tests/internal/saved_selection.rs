@@ -5,7 +5,9 @@ use litchi_doc::body_text::{Error, Projection, Refusal, Snapshot};
 use litchi_doc::builder::Builder;
 use litchi_doc::package::Error as PackageError;
 use litchi_doc::parts::fib::FileInformationBlock;
-use litchi_doc::{SavedSelection, SelectionGeometry, SelectionStyle, raw::Reader};
+use litchi_doc::{
+    AuxiliaryTableDefect, Defect, SavedSelection, SelectionGeometry, SelectionStyle, raw::Reader,
+};
 use litchi_ole_common::object::{
     Edit as PackageEditor, Limits, OpenOptions as ObjectOpenOptions, Package as ObjectPackage,
     Targets,
@@ -207,8 +209,20 @@ fn rejects_invalid_domains_and_cross_field_constraints() {
     assert!(SavedSelection::parse_bytes(&invalid_style).is_err());
 }
 
+fn saved_selection_defects(document: &litchi_doc::Document) -> usize {
+    document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|defect| {
+            defect.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::SavedSelection)
+                && defect.context == 30
+        })
+        .count()
+}
+
 #[test]
-fn fib_range_requires_exact_size_and_deferred_errors_are_cached() {
+fn fib_range_reads_the_leading_record_and_short_records_read_as_absent() {
     let source = record(0);
     let offset = 8u32;
     let mut fib_data = vec![0; 154 + 31 * 8];
@@ -229,23 +243,80 @@ fn fib_range_requires_exact_size_and_deferred_errors_are_cached() {
         source.as_slice()
     );
 
-    let bytes = document_with_selsf(&source[..35], 35);
+    // Word 97 and Word 2002 follow the Selsf with eight bytes of window
+    // state; the record is the leading 36 bytes.
+    fib_data[pointer + 4..pointer + 8].copy_from_slice(&44u32.to_le_bytes());
+    let fib = FileInformationBlock::parse(&fib_data).expect("FIB");
+    assert_eq!(
+        SavedSelection::parse(&fib, &table)
+            .expect("selected Selsf")
+            .expect("record")
+            .bytes(),
+        source.as_slice()
+    );
+    fib_data[pointer + 4..pointer + 8].copy_from_slice(&73u32.to_le_bytes());
+    let fib = FileInformationBlock::parse(&fib_data).expect("FIB");
+    assert!(SavedSelection::parse(&fib, &table).is_err());
 
+    let bytes = document_with_selsf(&source[..35], 35);
     let mut package = Reader::from_reader(Cursor::new(bytes)).expect("package open");
     let document = package
         .document()
         .expect("document open despite optional error");
-    let first = document
-        .saved_selection()
-        .expect_err("malformed optional Selsf");
-    let second = document
-        .saved_selection()
-        .expect_err("cached malformed optional Selsf");
-    assert_eq!(first.to_string(), second.to_string());
+    assert!(document.saved_selection().expect("absent Selsf").is_none());
+    assert_eq!(saved_selection_defects(&document), 1);
 }
 
 #[test]
-fn document_accessor_returns_selection_and_enforces_main_text_bound() {
+fn window_state_after_the_record_is_kept_on_save_and_edit() {
+    let mut valid = record(0);
+    set_cps(&mut valid, 1, 2, 1);
+    let tail = [3, 0, 3, 0, 0xD6, 0x04, 0x4B, 0x03];
+    let bytes = document_with_selsf(&[valid.as_slice(), &tail].concat(), 44);
+    let mut package = Reader::from_reader(Cursor::new(bytes.clone())).expect("package open");
+    let document = package.document().expect("document open");
+    let selection = document
+        .saved_selection()
+        .expect("valid Selsf")
+        .expect("selected record");
+    assert_eq!(selection.bytes(), valid.as_slice());
+    assert!(document.tolerance_report().is_clean());
+
+    let source = Snapshot::open(bytes, Limits::default()).expect("source DOC");
+    let mut edit = source.edit().expect("body edit");
+    edit.replace_paragraph(Position::new(0), "Longer body")
+        .expect("Selsf CPs inside the replaced text follow it");
+    let commit = edit.commit().expect("edit commit");
+    let output = commit.package().bytes().to_vec();
+    let mut reopened = Reader::from_reader(Cursor::new(output.clone())).expect("reopen");
+    let reopened = reopened.document().expect("reopened document");
+    let fib = reopened.fib();
+    let (offset, length) = fib.get_table_pointer(30).expect("Wss pointer");
+    assert_eq!(length, 44);
+    let mapped = reopened
+        .saved_selection()
+        .expect("mapped Selsf")
+        .expect("mapped record");
+    assert_eq!(
+        (mapped.cp_first(), mapped.cp_lim(), mapped.cp_anchor()),
+        (0, 0, 0)
+    );
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let package =
+        open_object(output, Targets::default(), Limits::default()).expect("output package");
+    let table = package
+        .stream(&[table_name.to_string()])
+        .expect("table stream");
+    let offset = offset as usize;
+    assert_eq!(&table[offset + 36..offset + 44], &tail);
+}
+
+#[test]
+fn document_accessor_returns_selection_and_records_one_past_the_main_text() {
     let mut valid = record(0);
     set_cps(&mut valid, 0, 1, 0);
     let bytes = document_with_selsf(&valid, 36);
@@ -264,28 +335,16 @@ fn document_accessor_returns_selection_and_enforces_main_text_bound() {
     let bytes = document_with_selsf(&outside, 36);
     let mut package = Reader::from_reader(Cursor::new(bytes)).expect("package open");
     let document = package.document().expect("document open");
-    let first = document
-        .saved_selection()
-        .expect_err("cpFirst beyond ccpText");
-    let second = document
-        .saved_selection()
-        .expect_err("cpFirst error is cached");
-    assert!(first.to_string().contains("cpFirst"));
-    assert_eq!(first.to_string(), second.to_string());
+    assert!(document.saved_selection().unwrap().is_none());
+    assert_eq!(saved_selection_defects(&document), 1);
 
     let mut outside_lim = record(0);
     set_cps(&mut outside_lim, 0, i32::MAX, 0);
     let bytes = document_with_selsf(&outside_lim, 36);
     let mut package = Reader::from_reader(Cursor::new(bytes)).expect("package open");
     let document = package.document().expect("document open");
-    let first = document
-        .saved_selection()
-        .expect_err("cpLim beyond ccpText");
-    let second = document
-        .saved_selection()
-        .expect_err("cpLim error is cached");
-    assert!(first.to_string().contains("cpLim"));
-    assert_eq!(first.to_string(), second.to_string());
+    assert!(document.saved_selection().unwrap().is_none());
+    assert_eq!(saved_selection_defects(&document), 1);
 }
 
 #[test]
@@ -431,10 +490,7 @@ fn body_saved_selection_bounds_and_length_changes_are_checked_before_publish() {
     set_cps(&mut outside, i32::MAX, i32::MAX, i32::MAX);
     let invalid = Snapshot::open(document_with_selsf(&outside, 36), Limits::default())
         .expect("optional malformed Selsf does not block DOC admission");
-    let first = invalid
-        .saved_selection()
-        .expect_err("cpFirst beyond ccpText");
-    assert!(first.to_string().contains("cpFirst"));
+    assert!(invalid.saved_selection().expect("absent Selsf").is_none());
 
     let mut valid = record(0);
     set_cps(&mut valid, 4, 4, 4);
@@ -515,25 +571,76 @@ fn body_saved_selection_bounds_and_length_changes_are_checked_before_publish() {
     assert_eq!(reverted_selection.cp_lim(), 4);
     assert_eq!(reverted_selection.cp_anchor(), 4);
 
-    let mut ambiguous = record(0);
-    set_cps(&mut ambiguous, 1, 3, 1);
-    let ambiguous = Snapshot::open(document_with_selsf(&ambiguous, 36), Limits::default())
-        .expect("ambiguous source");
-    let ambiguous_before = ambiguous.bytes().to_vec();
-    let mut ambiguous_edit = ambiguous.edit().expect("ambiguous body edit");
-    assert!(matches!(
-        ambiguous_edit.replace_paragraph(Position::new(0), "Longer body"),
-        Err(Error::Refused(Refusal::PositionDependency {
-            fib_index: 30
-        }))
-    ));
-    let ambiguous_commit = ambiguous_edit
-        .commit()
-        .expect("ambiguous edit remains atomic");
+    // CPs inside the replaced text move to its start, as a cursor does.
+    let mut interior = record(0);
+    set_cps(&mut interior, 1, 3, 1);
+    let interior = Snapshot::open(document_with_selsf(&interior, 36), Limits::default())
+        .expect("interior source");
+    let mut interior_edit = interior.edit().expect("interior body edit");
+    interior_edit
+        .replace_paragraph(Position::new(0), "Longer body")
+        .expect("interior Selsf CPs follow the edit");
+    let interior_commit = interior_edit.commit().expect("interior commit");
+    let mapped = interior_commit
+        .package()
+        .saved_selection()
+        .expect("mapped Selsf read")
+        .expect("mapped Selsf record");
     assert_eq!(
-        ambiguous_commit.package().bytes(),
-        ambiguous_before.as_slice()
+        (mapped.cp_first(), mapped.cp_lim(), mapped.cp_anchor()),
+        (0, 0, 0)
     );
+}
+
+#[test]
+fn an_invalid_saved_selection_is_kept_until_an_edit_moves_text() {
+    let mut outside = record(0);
+    set_cps(&mut outside, 900, 900, 900);
+    let mut reversed = record(0);
+    set_cps(&mut reversed, 2, 3, 1);
+    for invalid in [outside, reversed] {
+        let bytes = document_with_selsf(&invalid, 36);
+        let mut package = Reader::from_reader(Cursor::new(bytes.clone())).expect("package open");
+        let document = package.document().expect("document open");
+        assert!(document.saved_selection().unwrap().is_none());
+        assert_eq!(saved_selection_defects(&document), 1);
+        let source = Snapshot::open(bytes, Limits::default()).expect("source DOC");
+
+        // A same-length edit leaves the record's bytes as they are.
+        let mut same_length = source.edit().expect("same-length edit");
+        same_length
+            .replace_paragraph(Position::new(0), "Boby")
+            .expect("same-length edit despite the invalid Selsf");
+        let same_length = same_length.commit().expect("same-length commit");
+        let output = same_length.package().bytes();
+        assert!(
+            output
+                .windows(invalid.len())
+                .any(|window| window == invalid.as_slice())
+        );
+
+        // An edit that moves text writes an insertion point at CP 0.
+        let mut longer = source.edit().expect("length-changing edit");
+        longer
+            .replace_paragraph(Position::new(0), "Longer body")
+            .expect("length-changing edit despite the invalid Selsf");
+        let longer = longer.commit().expect("length-changing commit");
+        let reset = longer
+            .package()
+            .saved_selection()
+            .expect("reset Selsf read")
+            .expect("reset Selsf record");
+        assert!(reset.is_insertion_point());
+        assert_eq!(
+            (reset.cp_first(), reset.cp_lim(), reset.cp_anchor()),
+            (0, 0, 0)
+        );
+        let mut reopened =
+            Reader::from_reader(Cursor::new(longer.package().bytes().to_vec())).expect("reopen");
+        let reopened = reopened.document().expect("reopened document");
+        assert!(reopened.tolerance_report().is_clean());
+        assert_eq!(reopened.saved_selection().unwrap().unwrap().cp_first(), 0);
+    }
 }
 
 #[test]

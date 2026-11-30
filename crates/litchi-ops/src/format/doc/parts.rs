@@ -85,8 +85,12 @@ fn base_id(style: &StyleDefinition) -> String {
     id
 }
 
-/// The index of the style a path step names: its identifier, its primary
-/// name, or one of its alternate names, each compared exactly.
+/// The index of the style a path step names, each comparison exact.
+///
+/// An identifier match wins: the slot whose [`style_ids`] identifier equals
+/// `name`. Otherwise the first style, by index, whose primary name or one of
+/// whose alternate names equals `name`. A stylesheet whose names repeat or
+/// are empty therefore still resolves every name to one style.
 pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
     let sheet = doc.parsed().stylesheet()?;
     let ids = doc.style_ids();

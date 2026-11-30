@@ -484,8 +484,16 @@ pub fn generate_stylesheet(
             stsh.extend_from_slice(&0u16.to_le_bytes());
         }
     }
-    StyleSheet::parse_data(&stsh, 0, crate::Leniency::Strict)
+    let parsed = StyleSheet::parse_data(&stsh, 0, crate::Leniency::Strict)
         .map_err(|error| invalid(format!("generated DOC stylesheet is invalid: {error}")))?;
+    // The reader repairs defects it finds in existing files; authored bytes
+    // must not need any of those repairs.
+    if let Some(defect) = parsed.tolerance_report().defects().first() {
+        return Err(invalid(format!(
+            "generated DOC stylesheet needs a read repair: {}",
+            defect.defect.repair()
+        )));
+    }
     Ok(stsh)
 }
 

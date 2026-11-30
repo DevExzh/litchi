@@ -293,9 +293,25 @@ impl Document {
             AuxiliaryTableDefect::ListTemplates,
             &mut tolerance,
         );
+        // The saved selection is validated here, against the main story, so
+        // an invalid record reads as absent with a recorded defect; only the
+        // 36-byte record is retained.
+        let saved_selection_source = Ok(auxiliary_or_absent(
+            crate::parts::saved_selection::validated_source(
+                &fib,
+                &table_stream,
+                fib.get_main_doc_range().1,
+            ),
+            AuxiliaryTableDefect::SavedSelection,
+            &mut tolerance,
+        ));
         let proofing_tables = ProofingTables::parse(&fib, &table_stream);
         let grammar_cookies = GrammarCookieTables::parse(&fib, &table_stream);
-        let table_char_cache = TableCharacterCache::parse(&fib, &table_stream);
+        let table_char_cache = Ok(auxiliary_or_absent(
+            TableCharacterCache::parse(&fib, &table_stream),
+            AuxiliaryTableDefect::TableCharacterCache,
+            &mut tolerance,
+        ));
         let textbox_breaks = TextBoxBreakTables::parse(&fib, &table_stream);
         let text_services = TextServicesTables::parse(&fib, &table_stream);
         let saved_by_table = SavedByTable::parse(&fib, &table_stream);
@@ -422,13 +438,6 @@ impl Document {
         // accessors are called. Retain only their bounded FIB-selected ranges
         // so an ordinary document does not keep the complete table stream
         // alive solely for optional metadata.
-        let saved_selection_source = capture_optional_table_range(
-            &fib,
-            &table_stream,
-            crate::parts::saved_selection::FIB_INDEX_WSS,
-            crate::parts::saved_selection::SELSF_SIZE,
-            "Selsf",
-        );
         let paragraph_groups_source = capture_optional_table_range(
             &fib,
             &table_stream,
