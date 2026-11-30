@@ -466,15 +466,18 @@ pub(super) fn paragraph_hides_text(
 /// Publishes one paragraph's alignment on a producer source by setting the
 /// alignment control of its own segment.
 ///
-/// The alignment controls after the segment's last root-level `\pard` are
-/// replaced, or one is written after that `\pard` and the `\plain` and `\sN`
-/// controls that follow it (or at the segment start). Paragraph properties
-/// persist until the next `\pard`, so when the paragraphs after the target
-/// inherit its alignment, the alignment control in effect at the end of the
-/// target's segment is copied to the start of the next segment; that one
-/// copy restores every inheriting paragraph. Every other byte is copied
-/// verbatim; the candidate must read back with only that paragraph's
-/// alignment changed.
+/// The alignment controls after the segment's last `\pard` are replaced, or
+/// one is written after that `\pard` and the `\plain` and `\sN` controls
+/// that follow it (or at the segment start), at the shallowest group depth
+/// the paragraph reaches. Paragraph properties persist until the next
+/// `\pard`, so when later paragraphs inherit the target's alignment, the
+/// alignment control in effect at the end of its segment is copied to the
+/// start of the next segment (and after each group close on the way back to
+/// the changed group); that copy restores every inheriting paragraph. Where
+/// no alignment control is in effect the copy is `\ql`, which is refused for
+/// right-to-left text and for paragraphs whose style sets an alignment.
+/// Every other byte is copied verbatim; the candidate must read back with
+/// only that paragraph's alignment changed.
 pub(super) fn commit_alignment(
     source: Package,
     position: usize,
@@ -537,7 +540,8 @@ pub(super) fn commit_alignment(
     let mut in_effect: Vec<Option<Range<usize>>> = vec![None];
     let mut own_controls: Vec<Range<usize>> = Vec::new();
     // Where the new control goes, and whether it needs a delimiter space
-    // of its own (only at a segment start, before text).
+    // of its own (at a segment start or after a group close, where text may
+    // follow).
     let mut insert_at = (range.start, true);
     let mut segment_depth = None;
     let mut in_pard_run = false;
