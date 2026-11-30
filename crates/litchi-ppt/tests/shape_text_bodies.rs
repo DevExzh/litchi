@@ -78,8 +78,7 @@ fn replace(source_bytes: &[u8], shape: usize, text: &str) -> Package {
     published
 }
 
-#[test]
-fn several_formatting_runs_collapse_to_the_first_ones() {
+fn two_paragraph_deck() -> Vec<u8> {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();
     writer
@@ -98,17 +97,54 @@ fn several_formatting_runs_collapse_to_the_first_ones() {
             ],
         )
         .unwrap();
-    let source = encode(writer);
-    let before = runs(&Package::from_bytes(&source).unwrap(), 0);
-    assert!(before.runs().len() > 1);
+    encode(writer)
+}
 
+/// `(start, length, bold)` of every run.
+fn run_layout(body: &TextRuns) -> Vec<(usize, usize, bool)> {
+    body.runs()
+        .iter()
+        .map(|run| {
+            (
+                run.start,
+                run.length,
+                run.format.font_style().is_some_and(|style| style.bold()),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_whole_replacement_takes_the_first_run_formatting() {
+    let source = two_paragraph_deck();
+    assert!(runs(&Package::from_bytes(&source).unwrap(), 0).runs().len() > 1);
     let published = replace(&source, 0, "LitchiMarker");
     let after = runs(&published, 0);
-    // One run covers the new text and its paragraph mark, with the first
-    // run's formatting.
-    assert_eq!(after.runs().len(), 1);
-    assert_eq!(after.runs()[0].length, "LitchiMarker".len() + 1);
-    assert!(after.runs()[0].format.font_style().unwrap().bold());
+    // The replacement takes the bold first run; the paragraph mark keeps the
+    // last run's formatting.
+    let layout = run_layout(&after);
+    assert_eq!(layout.first(), Some(&(0, "LitchiMarker".len(), true)));
+    assert_eq!(
+        layout.iter().map(|(_, length, _)| length).sum::<usize>(),
+        "LitchiMarker".len() + 1
+    );
+}
+
+#[test]
+fn a_partial_replacement_keeps_every_run_beside_it() {
+    let source = two_paragraph_deck();
+    let before = run_layout(&runs(&Package::from_bytes(&source).unwrap(), 0));
+    let published = replace(&source, 0, "Bold start and other words\rA second paragraph");
+    let after = run_layout(&runs(&published, 0));
+    // The bold run is unchanged and every later run moves by the length
+    // difference.
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after[0], before[0]);
+    let delta = " and other words".len() - " and plain rest".len();
+    for (after, before) in after.iter().zip(&before).skip(1) {
+        assert_eq!(after.2, before.2);
+    }
+    assert_eq!(after[1].1, before[1].1 + delta);
 }
 
 #[test]

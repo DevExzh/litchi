@@ -276,8 +276,8 @@ fn signed_outline_text_admits_exact_noops_and_refuses_changes() {
 
 /// Corpus coverage of a length-changing replacement: every top-level shape of
 /// every readable, unencrypted PPT fixture under `test-data`, one edit per
-/// shape. Several formatting runs collapse to the first ones and empty text
-/// bodies gain a text atom; the remaining refusals are shapes that cannot
+/// shape. Formatting runs follow the minimal edit of the text, empty text
+/// bodies gain a text atom, and the remaining refusals are shapes that cannot
 /// hold text (lines, pictures, tables, groups) and the metacharacter fields,
 /// bookmarks and partial interactions a replacement would remove.
 #[test]
