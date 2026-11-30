@@ -75,6 +75,79 @@ fn multi_paragraph_doc() -> Vec<u8> {
     output.into_inner()
 }
 
+/// `multi_paragraph_doc` with a fast-save `RgPrc` (one `Prc` holding
+/// `sprmPJc`) ahead of its piece table.
+fn fast_saved_doc() -> Vec<u8> {
+    use litchi_cfb::{OleFile, OleWriter};
+
+    let mut source = OleFile::open(
+        Cursor::new(multi_paragraph_doc()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .expect("open DOC source");
+    let mut word = source.open_stream(&["WordDocument"]).expect("WordDocument");
+    let table_name = if word[11] & 0x02 != 0 {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let mut table = source.open_stream(&[table_name]).expect("table stream");
+    let pair = 154 + 33 * 8;
+    let offset = u32::from_le_bytes(word[pair..pair + 4].try_into().unwrap()) as usize;
+    let length = u32::from_le_bytes(word[pair + 4..pair + 8].try_into().unwrap()) as usize;
+    let clx = [
+        &[0x01, 0x03, 0x00, 0x03, 0x24, 0x01][..],
+        &table[offset..offset + length],
+    ]
+    .concat();
+    let new_offset = u32::try_from(table.len()).unwrap();
+    table.extend_from_slice(&clx);
+    word[pair..pair + 4].copy_from_slice(&new_offset.to_le_bytes());
+    word[pair + 4..pair + 8].copy_from_slice(&u32::try_from(clx.len()).unwrap().to_le_bytes());
+    let mut writer = OleWriter::new();
+    for path in source.list_streams() {
+        let path = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let data = match path.as_slice() {
+            ["WordDocument"] => word.clone(),
+            [name] if *name == table_name => table.clone(),
+            _ => source.open_stream(&path).expect("copy DOC stream"),
+        };
+        writer
+            .create_stream(&path, &data)
+            .expect("write DOC stream");
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).expect("write fast-saved DOC");
+    output.into_inner()
+}
+
+/// A fast-saved DOC opens and reads, but a text edit is refused as an
+/// unsupported capability whose cause names the property modifiers.
+#[test]
+fn fast_saved_doc_edits_are_unsupported_capabilities() {
+    let file = open_bytes(fast_saved_doc()).expect("open fast-saved DOC");
+    assert_eq!(paragraph_text(&file, "/body/p[1]"), "first");
+    let error = file
+        .set(
+            "/body/p[1]",
+            props! { litchi_ops::Key::wire("text") => "edited" },
+        )
+        .expect_err("a fast-saved DOC edit must be refused");
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let mut chain = Vec::new();
+    let mut current: Option<&dyn std::error::Error> = Some(&error);
+    while let Some(cause) = current {
+        chain.push(cause.to_string());
+        current = cause.source();
+    }
+    assert!(
+        chain
+            .iter()
+            .any(|cause| cause.contains("property modifiers")),
+        "{chain:?}"
+    );
+}
+
 #[test]
 fn create_read_set_save_and_reopen_use_one_doc_owner() {
     let file = create(FileFormat::Doc).expect("create DOC");

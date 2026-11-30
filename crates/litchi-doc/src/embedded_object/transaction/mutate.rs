@@ -52,6 +52,15 @@ impl Editor {
             u32::try_from(data_offset).map_err(|_| corrupted("Data offset exceeds u32"))?;
 
         let start_cp = candidate.main_ccp;
+        // The field follows the final paragraph mark and takes that
+        // paragraph's properties.
+        let mark_fc = start_cp.checked_sub(1).and_then(|mark| {
+            candidate
+                .pieces
+                .iter()
+                .find(|piece| piece.start <= mark && mark < piece.end)
+                .map(|piece| piece.fc + (mark - piece.start) * if piece.unicode { 2 } else { 1 })
+        });
         let mut text = vec![0x13u16];
         text.extend(options.instruction.encode_utf16());
         let separator_cp =
@@ -103,6 +112,9 @@ impl Editor {
             options.storage_id,
             data_offset,
         )?;
+        if let Some(mark_fc) = mark_fc {
+            candidate.append_object_papx(mark_fc, text_fc_u32, text_end_u32)?;
+        }
         candidate.append_table_replacements()?;
         put_u32(&mut candidate.word, 76, candidate.main_ccp)?;
         put_u32(&mut candidate.word, 28, text_end_u32)?;

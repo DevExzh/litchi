@@ -155,6 +155,35 @@ fn validate_source_limit(kind: SourceLimitKind, value: usize, maximum: usize) ->
     Ok(())
 }
 
+/// A well-formed DOC structure the source-backed editor does not carry
+/// through an edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum UnsupportedStructure {
+    /// The piece table carries property modifiers (an `RgPrc` before the
+    /// `Pcdt`, or a `Pcd.prm` that is not zero; MS-DOC 2.9.38, 2.9.177), as
+    /// a fast-saved document does. The editor keeps formatting in the FKPs
+    /// only.
+    PropertyModifiers,
+    /// Moving text would leave the positions of a CP-indexed table stale: a
+    /// table the editor does not model, or a modeled one that does not
+    /// parse.
+    UnshiftableCpTable,
+}
+
+impl std::fmt::Display for UnsupportedStructure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::PropertyModifiers => {
+                "the piece table carries property modifiers, as a fast-saved document does"
+            },
+            Self::UnshiftableCpTable => {
+                "the edit moves text past a CP-indexed table the editor cannot shift"
+            },
+        })
+    }
+}
+
 /// Physical resource dimension governed by a DOC source limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -444,6 +473,9 @@ pub enum Error {
         /// Human-readable name of the originating Word release.
         name: &'static str,
     },
+    /// The source-backed editor does not carry this well-formed structure
+    /// through the requested edit.
+    UnsupportedStructure(UnsupportedStructure),
 }
 
 impl std::fmt::Debug for Error {
@@ -526,6 +558,10 @@ impl std::fmt::Debug for Error {
                 .field("nfib", nfib)
                 .field("name", name)
                 .finish(),
+            Self::UnsupportedStructure(value) => formatter
+                .debug_tuple("Error::UnsupportedStructure")
+                .field(value)
+                .finish(),
         }
     }
 }
@@ -603,6 +639,9 @@ impl std::fmt::Display for Error {
                 f,
                 "{name} documents (nFib {nfib:#06x}) predate the Word 97 binary format and are not supported"
             ),
+            Error::UnsupportedStructure(structure) => {
+                write!(f, "unsupported DOC structure for this edit: {structure}")
+            },
         }
     }
 }
@@ -632,7 +671,8 @@ impl std::error::Error for Error {
             | Self::UnsupportedEncryption(_)
             | Self::MalformedEncryptionHeader(_)
             | Self::Deferred(_)
-            | Self::UnsupportedVersion { .. } => None,
+            | Self::UnsupportedVersion { .. }
+            | Self::UnsupportedStructure(_) => None,
         }
     }
 }
@@ -954,6 +994,9 @@ impl From<Error> for litchi_core::Error {
             Error::UnsupportedVersion { nfib, name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} documents (nFib {nfib:#06x}) are not supported"
             )),
+            Error::UnsupportedStructure(structure) => {
+                litchi_core::Error::Unsupported(structure.to_string())
+            },
         }
     }
 }

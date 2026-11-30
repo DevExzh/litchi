@@ -5,6 +5,7 @@ use crate::package::{Error as PackageError, Result};
 pub(in crate::embedded_object) const FIB_CCP_TEXT: usize = 76;
 pub(in crate::embedded_object) const FIB_FC_LCB: usize = 154;
 pub(in crate::embedded_object) const PLCFBTE_CHPX: usize = 12;
+pub(in crate::embedded_object) const PLCFBTE_PAPX: usize = 13;
 pub(in crate::embedded_object) const PLCFFLD_MOM: usize = 16;
 pub(in crate::embedded_object) const CLX: usize = 33;
 pub(in crate::embedded_object) const SPRM_C_PIC_LOCATION: u16 = 0x6A03;

@@ -3225,9 +3225,9 @@ mod tests {
         let mut files = Vec::new();
         doc_files(&root, &mut files);
         files.sort();
-        // The native Office corpus adds 17 DOC files to the original 58, and
-        // the equation corpus adds one.
-        assert_eq!(files.len(), 76);
+        // The native Office corpus adds 17 DOC files to the original 58, the
+        // equation corpus adds one, and the GovDocs1 edit fixture one.
+        assert_eq!(files.len(), 77);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
@@ -3245,10 +3245,10 @@ mod tests {
                 (shared, Err(error)) => panic!("{name}: shared {shared:?}, source: {error}"),
             }
         }
-        // Sixteen native documents and the equation corpus are plaintext; the
-        // password specimen is refused before protection metadata is read, as
-        // the older ones are.
-        assert_eq!(compared, 67);
+        // Sixteen native documents, the equation corpus and the GovDocs1
+        // fixture are plaintext; the password specimen is refused before
+        // protection metadata is read, as the older ones are.
+        assert_eq!(compared, 68);
     }
 
     /// Crafted DOP mutations: every `DopBase` lock, the password hash, their
@@ -3478,8 +3478,9 @@ mod tests {
     /// verdict for every document [`crafted_documents`] builds from `name`,
     /// and returns how many documents there were and how many both classified.
     /// The source refuses an encrypted FIB before it reads protection, and a
-    /// FIB whose shape the classifier cannot prove may also break this reader's
-    /// own structure checks.
+    /// FIB whose shape the classifier cannot prove, or a crafted `cswNew`
+    /// that runs into the text, may also break this reader's own structure
+    /// checks.
     fn crafted_protection_agreement(name: &str) -> (usize, usize) {
         let mut cases = 0;
         let mut compared = 0;
@@ -3492,6 +3493,10 @@ mod tests {
                 },
                 (_, Err(Error::Refused(Refusal::Encrypted))) if label.contains(" encrypted ") => {},
                 (Some(EditProtection::Unknown), Err(Error::InvalidData(_))) => {},
+                // A crafted cswNew that runs FibRgCswNew into the text breaks
+                // this reader's fcMin check, while the shared classifier only
+                // needs the FIB bytes to hold it and reads the DOP.
+                (Some(_), Err(Error::InvalidData(_))) if label.contains(" cswnew-wrong ") => {},
                 (shared, Err(error)) => panic!("{label}: shared {shared:?}, source: {error}"),
             }
         }
