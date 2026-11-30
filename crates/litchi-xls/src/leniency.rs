@@ -29,8 +29,9 @@
 //!
 //! The `Font`, `XF` and `XFCRC` classes of [`FormattingDefect`] are
 //! Excel-compatible repairs too (see [`FormattingDefect::applies_by_default`]):
-//! LibreOffice and POI read those fields without validating them, and each
-//! substitute matches LibreOffice's reading or keeps the stored value.
+//! LibreOffice and POI read those fields without validating them. Each
+//! substitute matches LibreOffice's reading or keeps the stored value, except
+//! that an out-of-range font height or weight is clamped into its range.
 //!
 //! **Opt-in repairs** trade strictness for reach behind explicit [`Leniency`]
 //! variants. A `Format` record whose character count overstates its payload
@@ -210,7 +211,9 @@ impl FormattingDefect {
     /// read those fields without validating them, and each substitute
     /// matches LibreOffice's reading (the low nibble of `bFamily`, no
     /// underline for an undefined `uls`, automatic for an unknown colour,
-    /// `XFCRC` ignored) or keeps the stored value. False for
+    /// `XFCRC` ignored) or keeps the stored value, except that
+    /// [`FormattingDefect::FontHeight`] and [`FormattingDefect::FontWeight`]
+    /// clamp the value into its range. False for
     /// [`FormattingDefect::FormatStringOverrun`], whose repair truncates a
     /// number-format code.
     #[must_use]
