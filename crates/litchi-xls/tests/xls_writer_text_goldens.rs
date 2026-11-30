@@ -17,6 +17,11 @@
 //! `multi_string_worksheets_are_pinned_across_processes` pins worksheets with
 //! many distinct strings too. Those digests were recorded from the first
 //! writer with that order; no earlier writer produced them reproducibly.
+//!
+//! Every digest was re-pinned when the compound-file writer began to give
+//! unused directory entries `NOSTREAM` sibling and child IDs: only those
+//! twelve link bytes of each unused entry changed, and the Workbook stream
+//! bytes are unchanged.
 
 use litchi_core::validation::EvidenceDigest;
 use litchi_xls::writer::Builder;
@@ -134,32 +139,32 @@ fn fresh_xls_writer_shared_strings_match_the_pinned_goldens() {
         (
             "one_string_per_sheet",
             one_string_per_sheet,
-            "420df55445de70ab66699a18d1de707a2f35b132319c7592794ce577fec3eab5",
+            "b0a320ef492656a75b63b9370bebdeabab790e6214ba3579500b491bf0cce659",
         ),
         (
             "repeated_string",
             repeated_string,
-            "b82aba04cd266fbed6e78222edf4e23d323b5b425585ca74c71484e512b855a0",
+            "d22cc2603fa5ffbbc1de564ff0de8ab045eb7932ec8ecf44bb3e97965147c6a6",
         ),
         (
             "harness_tiny",
             harness_tiny,
-            "cdc133bd87aaa60a91ea5e94df6ff8da0eb6bb0f2432afa4bfdb13cf70c0298b",
+            "8d4126a4d314fa94b354a0726f7129af7f392e5332ab109a4d36883a06e44156",
         ),
         (
             "harness_large",
             harness_large,
-            "228c6585a4d26141aebfaf7b08844a2ee445b269d406006a1fdb0484619120fb",
+            "8c587227aa877938cf7ab511f00b305ca48b5b086ae48442c15902c6371423fe",
         ),
         (
             "harness_payload_heavy",
             harness_payload_heavy,
-            "f0bec5d6a82d5d739a0993704751fb4da906183a4105b159d10e9b73969491fc",
+            "da477b87352c9fd4723b40b9d4164177aa5b6b0bc16d1915bc99232c8e7b10f1",
         ),
         (
             "empty_worksheet",
             empty_worksheet,
-            "a9a4887f18865177780657c791df2b6f1d1cb8ca33d4bdf3bbee2435a5aeaefc",
+            "2aae8c06a6bcdc36cd4b9243ef3a1a331e3efe3c03b319302482602d335fb0d5",
         ),
     ];
     let mut mismatches = Vec::new();
@@ -274,12 +279,12 @@ fn multi_string_worksheets_are_pinned_across_processes() {
         (
             "many_strings",
             many_strings_workbook,
-            "c66770be6fb44ebaf6b5b4dab23c67acf8dbc90eb19851611d520442d46384f9",
+            "6bedf7a593ec0c4b46a4a298d4d8fe33130556a8a180b16e220a1e910e123369",
         ),
         (
             "scrambled_strings",
             scrambled_strings_workbook,
-            "ecb5af1fe8c2857a30fd0bdec01c28dbe681d5a0cd9180688319599e188bcd1a",
+            "a69085aad60b52ce90c92a4feed666f616cfbe877be34f9315c6062628d3a919",
         ),
     ];
     let mut mismatches = Vec::new();

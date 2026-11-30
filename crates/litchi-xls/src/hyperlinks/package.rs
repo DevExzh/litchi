@@ -3,10 +3,11 @@
 //! A tooltip is associated only with the immediately preceding hyperlink
 //! and only when its checked `Ref8U` range matches. Targets remain inert.
 
-use super::codec::{invalid, parse_hlink_record, parse_tooltip};
+use super::codec::{invalid, parse_hlink_record_reporting, parse_tooltip};
 use super::model::{Hyperlink, RECORD_TYPE, TOOLTIP_RECORD_TYPE};
 use crate::SourceLimits;
 use crate::error::{Error, Result};
+use crate::leniency::{RecordRepairs, WorksheetDefect};
 
 #[derive(Debug)]
 pub(crate) struct HyperlinkCollector {
@@ -22,7 +23,12 @@ impl HyperlinkCollector {
             limits,
         }
     }
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         if record_type == TOOLTIP_RECORD_TYPE {
             let index = self.pending_tooltip_index.take().ok_or_else(|| {
                 Error::InvalidData("HLinkTooltip must immediately follow an HLink".to_string())
@@ -38,8 +44,12 @@ impl HyperlinkCollector {
         }
         self.pending_tooltip_index = None;
         if record_type == RECORD_TYPE {
-            self.hyperlinks
-                .push(parse_hlink_record(data, &self.limits)?);
+            let (hyperlink, repaired_terminator) =
+                parse_hlink_record_reporting(data, &self.limits)?;
+            if let Some(unit) = repaired_terminator {
+                repairs.record(WorksheetDefect::HyperlinkStringTerminator, u32::from(unit));
+            }
+            self.hyperlinks.push(hyperlink);
             self.pending_tooltip_index = Some(self.hyperlinks.len() - 1);
         }
         Ok(())
