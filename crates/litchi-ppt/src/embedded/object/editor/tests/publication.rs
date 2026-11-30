@@ -115,7 +115,7 @@ fn a_stream_replacement_is_published_without_a_net_object_change() {
     let source = fixture();
     let mut editor = open();
     editor
-        .replace_stream_by_name("Extra", vec![1, 2, 3])
+        .replace_presentation_stream("Extra", vec![1, 2, 3])
         .unwrap();
     assert!(!editor.has_net_change(editor.objects()).unwrap());
     let document_id = editor.document_persist_id;
@@ -174,7 +174,7 @@ fn a_signed_source_stages_every_change_and_is_refused_at_finish() {
     let mut stream = open();
     stream.signed = true;
     stream
-        .replace_stream_by_name("Extra", vec![1, 2, 3])
+        .replace_presentation_stream("Extra", vec![1, 2, 3])
         .unwrap();
     assert_signed_refusal(stream);
 }

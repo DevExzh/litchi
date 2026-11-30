@@ -1,6 +1,6 @@
 //! Emits one append-only PPT `UserEdit` transaction.
 
-use super::super::{EditState, Editor, Result, mapping, rewrite};
+use super::super::{EditState, Editor, Result, SourceDirectory, mapping, rewrite};
 use crate::package::Error;
 use crate::writer::{PersistPtrBuilder, UserEditAtom};
 use litchi_cfb::{OleFile, OleWriter};
@@ -132,7 +132,7 @@ fn write_package(editor: &mut Editor, appended: Vec<u8>) -> Result<Vec<u8>> {
     writer.set_sector_layout_policy(editor.layout);
     writer.adopt_source_layout(&editor.original, editor.cfb_limits)?;
 
-    // `find_stream` selects the first matching leaf name.  A valid CFB
+    // The editor opens the presentation streams by exact path.  A valid CFB
     // directory cannot contain the same complete path twice, but a malformed
     // or synthetic Editor can still carry duplicate complete paths.  Keep the
     // old borrowed-copy behavior for those paths so the ownership handoff does
@@ -182,6 +182,7 @@ fn write_package(editor: &mut Editor, appended: Vec<u8>) -> Result<Vec<u8>> {
             writer.create_stream_owned(&path_refs, data)?;
         }
     }
+    replay_directory_metadata(&mut writer, &editor.directory)?;
     let mut output = BoundedCursor::new(editor.max_output_bytes);
     if let Err(error) = writer.write_to(&mut output) {
         if output.limit_exceeded() {
@@ -192,8 +193,89 @@ fn write_package(editor: &mut Editor, appended: Vec<u8>) -> Result<Vec<u8>> {
     Ok(output.into_inner())
 }
 
+/// Replays the source's directory metadata when it has nested storages.
+///
+/// The writer re-creates every storage a stream path implies and keeps the
+/// source's class identifiers. A storage's state bits and timestamps, and an
+/// empty storage itself, are kept only when they are replayed: the root,
+/// every storage and every stream receive their source values, so the
+/// published directory matches the source entry for entry. A source whose
+/// streams all sit at the root needs no replay.
+fn replay_directory_metadata(writer: &mut OleWriter, directory: &SourceDirectory) -> Result<()> {
+    if directory.storages.is_empty() {
+        return Ok(());
+    }
+    writer.set_root_state_bits(directory.root.state_bits);
+    writer.set_root_creation_time_from_source(directory.root.creation_time);
+    writer.set_root_modified_time(directory.root.modified_time);
+    for (path, metadata) in &directory.storages {
+        let refs = stream_refs(path);
+        writer.create_storage(&refs)?;
+        writer.set_storage_metadata(
+            &refs,
+            metadata.state_bits,
+            metadata.creation_time,
+            metadata.modified_time,
+        )?;
+    }
+    for (path, metadata) in &directory.streams {
+        writer.set_stream_metadata(
+            &stream_refs(path),
+            metadata.state_bits,
+            metadata.creation_time,
+            metadata.modified_time,
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether `published` keeps every root, storage and stream entry of
+/// `source` at the same path with the same metadata. An entry the editor
+/// created (a `Pictures` stream it added, say) may follow; it must be a
+/// stream with the default metadata MS-CFB 2.6.3 gives a new stream: no
+/// state bits and zero timestamps.
+fn keeps_source_directory(source: &SourceDirectory, published: &SourceDirectory) -> bool {
+    use std::collections::BTreeMap;
+    let storages = published
+        .storages
+        .iter()
+        .cloned()
+        .collect::<BTreeMap<_, _>>();
+    let streams = published
+        .streams
+        .iter()
+        .cloned()
+        .collect::<BTreeMap<_, _>>();
+    let created = super::super::EntryMetadata::default();
+    published.root == source.root
+        && storages.len() == source.storages.len()
+        && source
+            .storages
+            .iter()
+            .all(|(path, metadata)| storages.get(path) == Some(metadata))
+        && source
+            .streams
+            .iter()
+            .all(|(path, metadata)| streams.get(path) == Some(metadata))
+        && streams.iter().all(|(path, metadata)| {
+            *metadata == created
+                || source
+                    .streams
+                    .iter()
+                    .any(|(source_path, _)| source_path == path)
+        })
+}
+
 fn validate_rewrite(editor: &Editor, bytes: Vec<u8>) -> Result<Vec<u8>> {
     let mut reopen = OleFile::open(Cursor::new(bytes.as_slice()), editor.cfb_limits)?;
+    if !editor.directory.storages.is_empty() {
+        let published = super::super::lifecycle::open::read_directory(&reopen)?;
+        if !keeps_source_directory(&editor.directory, &published) {
+            return Err(Error::Corrupted(
+                "PPT publication did not keep the source's storage directory metadata".into(),
+            ));
+        }
+    }
     let document = reopen.open_stream(&stream_refs(&editor.document_path))?;
     let current_user = reopen.open_stream(&stream_refs(&editor.current_user_path))?;
     let (mapping, _) = mapping::read(&document, rewrite::u32_at(&current_user, 16)?)?;

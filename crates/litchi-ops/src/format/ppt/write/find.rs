@@ -3,9 +3,10 @@
 //!
 //! The binary text atom of a shape holds its paragraphs separated by
 //! paragraph marks, and the native editor replaces a shape's text whole
-//! (`ShapeTextReplacement`), keeping the formatting of a single-run body and
-//! refusing a length change where per-character formatting ranges would
-//! shift. Each paragraph is therefore one run of the surface (one group);
+//! (`ShapeTextReplacement`) as the minimal edit of the text: formatting runs
+//! beside the changed span keep their formatting, and a length change that
+//! would cut a field, bookmark or hyperlink range is refused. Each paragraph
+//! is therefore one run of the surface (one group);
 //! every changed shape is one native text replacement, every changed notes
 //! page one notes replacement, in one native edit and one commit.
 //!

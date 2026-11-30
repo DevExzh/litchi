@@ -14,7 +14,11 @@
 //! 2. for every `t` in `T`, in order: the slide at `t.slide` exists and has
 //!    `t`'s persist identifier; that slide's shapes parse (structural errors
 //!    are fatal; content errors drop the shape and are recorded); the shape at
-//!    `t.shape` exists; and its text equals `t`'s replacement.
+//!    `t.shape` exists; and its text, or its text body's own text (which
+//!    keeps the leading and trailing whitespace the reader trims), equals
+//!    `t`'s replacement. The incremental verifier compares the shape's text
+//!    only, so a replacement with outer whitespace is left to the reference
+//!    verifier.
 //!
 //! [`readback_incremental`] proves the same verdict without parsing unchanged
 //! shapes. It answers *accept* (with the shapes that a parse returns) or
@@ -154,7 +158,14 @@ pub(super) fn readback_full(slides: &[Slide<'_>], targets: &[ReadbackTarget<'_>]
             .shapes()?
             .get(target.target.shape().get())
             .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
-        if shape.text()? != target.replacement {
+        // The reader trims a shape's text; the text body's own text keeps
+        // leading and trailing whitespace and a final paragraph mark.
+        let read_back = shape.text()? == target.replacement
+            || matches!(
+                slide.shape_text_runs(target.native_shape_id),
+                Ok(Some(body)) if body.text() == target.replacement
+            );
+        if !read_back {
             return Err(PackageError::Corrupted(
                 "published PPT batch shape text did not round-trip through its source shape".into(),
             )

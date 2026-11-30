@@ -249,6 +249,10 @@ pub enum Refusal {
     /// incremental publisher cannot preserve faithfully. Signed sources have
     /// the more precise [`Refusal::Signed`] policy below.
     UnsupportedSource,
+    /// The file is dual-format: the presentation `PowerPoint` 97 and later
+    /// read sits in a `PP97_DUALSTORAGE` storage beside a `PowerPoint` 95
+    /// copy that an edit cannot update.
+    DualFormatSource,
     /// The CFB carries a digital-signature component.  Read-only planning and
     /// exact no-op transactions remain valid, but any changed publication
     /// would invalidate the signature and is refused before a lower-level
@@ -313,6 +317,9 @@ impl fmt::Display for Refusal {
             ),
             Self::Signed => formatter.write_str(
                 "PPT signed source cannot be changed through the safe slide-order transaction",
+            ),
+            Self::DualFormatSource => formatter.write_str(
+                "PPT dual-format source keeps a PowerPoint 95 copy that an edit cannot update",
             ),
             Self::RepairedUserEditChain => formatter
                 .write_str("PPT source contains a repaired UserEdit chain and is read-only"),
@@ -405,6 +412,7 @@ impl Refusal {
             | Self::UnsupportedPatch { .. }
             | Self::JoinConflict { .. } => RefusalKind::UnsupportedOperation,
             Self::UnsupportedSource
+            | Self::DualFormatSource
             | Self::RepairedUserEditChain
             | Self::ReviewHistoryDependency
             | Self::UnsupportedSlideDependency { .. }
@@ -806,8 +814,23 @@ impl Snapshot {
             )
             .into());
         }
-        let review = presentation.document_comparison()?.review()?;
-        let has_review_history = review.diff_tree_count() != 0;
+        // Reviewer diff trees make the source read-only for edits, so only
+        // their presence matters here. PowerPoint writes `Diff10` containers
+        // that MS-PPT 2.4.20 does not describe exactly: a `DiffTree10` record
+        // the strict codec cannot read still proves that review history
+        // exists. Other damage to the review payload keeps its own error.
+        let has_review_history = match presentation
+            .document_comparison()
+            .and_then(|comparison| comparison.review())
+        {
+            Ok(review) => review.diff_tree_count() != 0,
+            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
+                if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
+            {
+                true
+            },
+            Err(error) => return Err(error.into()),
+        };
         let chain_repaired = presentation
             .tolerance_report()
             .defects()
@@ -957,7 +980,23 @@ impl Snapshot {
             // Outline-backed text lives in the live document: reopen so the
             // retained document structure is the published one.
             let reopened = Self::from_bytes_with_options(bytes.to_vec(), self.open_options())?;
-            if reopened.document.slides() != self.document.slides() {
+            // A text atom inserted into a slide-list body moves the later
+            // slides' `SlidePersistAtom` records within the list; their
+            // identities, flags and placeholder counts must not change.
+            let identities = |slides: &[document_structure::Slide]| {
+                slides
+                    .iter()
+                    .map(|slide| {
+                        (
+                            slide.persist_id(),
+                            slide.slide_id(),
+                            slide.flags(),
+                            slide.text_count(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if identities(reopened.document.slides()) != identities(self.document.slides()) {
                 return Err(PackageError::Corrupted(
                     "PPT outline text publication changed slide structure".into(),
                 )
@@ -1296,16 +1335,18 @@ impl Snapshot {
         if self.has_review_history {
             return Err(Error::Refused(Refusal::ReviewHistoryDependency));
         }
-        crate::font::require_stream_only_cfb(self.bytes())
-            .and_then(|()| {
-                crate::embedded::object::Editor::open_records_arc_with_limit(
-                    self.shared_bytes(),
-                    self.limits.max_package_bytes,
-                    self.limits,
-                )
-                .map(|_editor| ())
-            })
-            .map_err(|_error| Error::Refused(Refusal::UnsupportedSource))
+        // The record editor republishes nested storages with their exact
+        // streams and directory metadata and refuses a dual-format file.
+        crate::embedded::object::Editor::open_records_arc_with_limit(
+            self.shared_bytes(),
+            self.limits.max_package_bytes,
+            self.limits,
+        )
+        .map(|_editor| ())
+        .map_err(|error| match error {
+            PackageError::DualFormat => Error::Refused(Refusal::DualFormatSource),
+            _ => Error::Refused(Refusal::UnsupportedSource),
+        })
     }
 
     fn require_position(&self, position: Position) -> Result<()> {
@@ -2345,9 +2386,12 @@ impl Transaction {
             crate::text_edit::Snapshot::from_shared_bytes(self.working.shared_bytes())?;
         let mut text_edit = match text_snapshot.edit_text_in(source_target, self.opened_source()) {
             Ok(text_edit) => text_edit,
-            Err(crate::text_edit::Error::Refused(crate::text_edit::Refusal::NoTextAtom)) => {
+            Err(crate::text_edit::Error::Refused(
+                crate::text_edit::Refusal::NoTextAtom | crate::text_edit::Refusal::NoTextbox,
+            )) => {
                 // Outline-backed placeholder text is owned by the live
-                // document; the batch owner publishes that body.
+                // document, and an empty or missing text body gains a text
+                // atom; the batch owner publishes those bodies.
                 return self
                     .set_shape_texts_mapped(&[(target, after.as_str())])
                     .map(drop);
@@ -2355,7 +2399,19 @@ impl Transaction {
             Err(error) => return Err(error.into()),
         };
         let before = text_edit.text().to_string();
-        text_edit.set_text(after.clone())?;
+        match text_edit.set_text(after.clone()) {
+            Ok(()) => {},
+            // A replacement a TextBytesAtom cannot hold is rewritten as a
+            // TextCharsAtom by the batch owner.
+            Err(crate::text_edit::Error::Refused(
+                crate::text_edit::Refusal::IncompatibleEncoding,
+            )) => {
+                return self
+                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .map(drop);
+            },
+            Err(error) => return Err(error.into()),
+        }
         let (commit, verified) = text_edit.commit_verified()?;
         if commit.patch().is_empty() {
             return Ok(());
@@ -3027,7 +3083,7 @@ impl Transaction {
         };
         editor.replace_persisted_record(source.document_persist_id, document_bytes)?;
         if let Some(pictures) = picture_stream {
-            editor.replace_stream_by_name("Pictures", pictures)?;
+            editor.replace_presentation_stream("Pictures", pictures)?;
         }
         let bytes = editor.finish()?;
         if self.inserted_pictures.is_empty() {
@@ -3189,7 +3245,7 @@ impl Transaction {
         };
         editor.replace_persisted_record(source.document_persist_id, document_bytes)?;
         if let Some(pictures) = picture_stream {
-            editor.replace_stream_by_name("Pictures", pictures)?;
+            editor.replace_presentation_stream("Pictures", pictures)?;
         }
         let bytes = observe_phase(&mut observer, DiagnosticPhase::EmbeddedFinish, || {
             Ok(editor.finish()?)
@@ -6880,26 +6936,20 @@ fn append_raw_record(
     Ok(())
 }
 
+/// The root `Pictures` stream of an editable presentation, which keeps its
+/// streams in the root storage (the record editor refuses dual-format
+/// files); empty when there is none. A `Pictures` stream of an embedded
+/// presentation's storage is never read.
 fn picture_stream(snapshot: &Snapshot) -> Result<Vec<u8>> {
     let mut ole = litchi_cfb::OleFile::open(
         Cursor::new(snapshot.bytes()),
         litchi_cfb::OleFileLimits::default(),
     )
     .map_err(PackageError::from)?;
-    let paths = ole
-        .list_streams()
-        .into_iter()
-        .filter(|path| path.last().is_some_and(|name| name == "Pictures"))
-        .collect::<Vec<_>>();
-    match paths.as_slice() {
-        [] => Ok(Vec::new()),
-        [path] => {
-            let refs = path.iter().map(String::as_str).collect::<Vec<_>>();
-            Ok(ole.open_stream(&refs).map_err(PackageError::from)?)
-        },
-        _ => Err(
-            PackageError::Corrupted("PPT package contains multiple Pictures streams".into()).into(),
-        ),
+    match ole.open_stream(&["Pictures"]) {
+        Ok(pictures) => Ok(pictures),
+        Err(litchi_cfb::OleError::StreamNotFound) => Ok(Vec::new()),
+        Err(error) => Err(PackageError::from(error).into()),
     }
 }
 
@@ -10243,6 +10293,8 @@ mod tests {
             net_zero,
         );
 
+        // Fresh output writes NOSTREAM sibling and child IDs in its unused
+        // directory entries, which the authored fixture's digests include.
         let authored = || Snapshot::from_bytes(authored_fixture()).unwrap();
         let target = crate::text_edit::Target::new(Position::new(0), Position::new(0));
 
@@ -10254,15 +10306,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "719cc3c9e888d8f26e050d26c499fe8607f793192af977f337d01b1495af4b7d",
+                "72dfced4332b14ad6c9e3531c5f7d7701529b8695a0b2e704a0a602b19b2b967",
                 9_216,
             ),
             (
-                "ca74b8104062c56283053b080911a3e4e91dbeb7c175b86c8edae49976f0aad6",
+                "fd14b56d148ef74dfc251bb1ddc0d49bcd854323c428fde7a86c319d0ef5a821",
                 989,
             ),
             (
-                "d3b26915f3a722280b2759d2f8729215fc0a942235c11c7ade9556f62f66674f",
+                "d55d111fde7c9b2078a126c5400053720ce91be37e94e122abe869e775a5576a",
                 989,
             ),
         );
@@ -10276,15 +10328,15 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "c024ea35d572a5d83ddb009041c0c26fc949038efba2dbc051a473daa12b3b0d",
+                "0986964e83f682de496e53766aa7c37e74588be1e1706ae15f37905db68def20",
                 9_216,
             ),
             (
-                "c25870460dfc2b979fb643d8fb737f7263f394c1acaff777993cc435b820cac7",
+                "fa6909113fa7215284fccbd23bb3e8aa072fb0ea9f3ce3657e953000641a2f89",
                 2_046,
             ),
             (
-                "76e51674df051c182a4353dd44a27aafeff53949211b1a555c290918a65ca8fe",
+                "f3a428201d05cac321f43dfaebc1b989e581d45847c3d869592404b06094e399",
                 2_046,
             ),
         );
@@ -10302,15 +10354,15 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "fc73e8a5aed23674f7f0f2abb107dd2b2facd010845ed6c68eed7f750470c204",
+                "ece0302df4fdcfa9c3665372c4142d2f2b3196c8a7ae2be8faa2dc014449f91b",
                 9_728,
             ),
             (
-                "37cced31a154e508262ab213bc97b1be0a1b1925b1d8a8970b4d681a1b50d366",
+                "f91278c4351d62ca53c5988fb3f29262ed82590296f3cd2f9cd99ac9d19fa49e",
                 1_543,
             ),
             (
-                "5c880f90a56401a573f312b1aca6e2267c6825c4789b7f83a15cb44001d52c00",
+                "44cf82d7153015e22f81eb143810744559397c80e276b4625a4b018f0bec9e1a",
                 1_543,
             ),
         );

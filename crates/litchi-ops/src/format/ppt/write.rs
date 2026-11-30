@@ -1020,8 +1020,9 @@ fn build_notes_plans(
 ///
 /// Paragraphs are the text between the binary format's paragraph marks
 /// (`\r`). Replacing one therefore rewrites its shape's whole text body under
-/// the native closure rules, which keep the formatting of a single-run body
-/// and refuse a changed length where per-character ranges would shift.
+/// the native closure rules: formatting runs follow the minimal edit of the
+/// text, and a changed length that would cut a field, bookmark or hyperlink
+/// range is refused.
 fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
