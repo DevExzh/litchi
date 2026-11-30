@@ -4818,6 +4818,8 @@ fn replay_indexed_slot(
     strings: &mut SharedStringResolver<'_>,
 ) -> Result<Option<SelectedCell>> {
     let (kind, payload) = read_indexed_frame(cursor, upper_bound)?;
+    let placeholder =
+        kind == 0x0006 && crate::records::formula_has_recalculation_placeholder(&payload);
     if kind != slot.kind {
         return Err(SourceBackedError::InvalidData(
             "worksheet index frame kind changed".into(),
@@ -4847,12 +4849,12 @@ fn replay_indexed_slot(
         },
     };
 
-    if let CellRecord::Formula {
+    let string_payload = if let CellRecord::Formula {
         value: FormulaValue::StringPending,
         ..
     } = &record
     {
-        let string_payload = loop {
+        Some(loop {
             if let Some(context) = execution {
                 context.check().map_err(SourceBackedError::from)?;
             }
@@ -4875,7 +4877,21 @@ fn replay_indexed_slot(
                     "string-valued FORMULA is not followed by STRING".into(),
                 ));
             }
-        };
+        })
+    } else if placeholder {
+        // A recalculation placeholder takes a directly following STRING as
+        // its cached result (`formula_has_recalculation_placeholder`), as the
+        // worksheet scan and the eager reader do. The cursor is this slot's
+        // own, so reading one frame past a placeholder without one is inert.
+        if let Some(context) = execution {
+            context.check().map_err(SourceBackedError::from)?;
+        }
+        let (next_kind, next_payload) = read_indexed_frame(cursor, upper_bound)?;
+        (next_kind == STRING).then_some(next_payload)
+    } else {
+        None
+    };
+    if let Some(string_payload) = string_payload {
         let mut continues = Vec::new();
         let text = loop {
             match crate::utils::decode_string_record(&string_payload, &continues)

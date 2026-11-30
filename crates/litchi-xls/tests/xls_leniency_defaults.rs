@@ -1502,3 +1502,67 @@ fn an_unreadable_property_set_is_read_as_absent_and_recorded() {
     );
     assert_fixture_cell(&workbook);
 }
+
+/// A recalculation placeholder whose String result continues in a CONTINUE
+/// record, among other cells, on a sheet the source-backed owner indexes.
+fn placeholder_among_cells() -> Vec<u8> {
+    const STRING: u16 = 0x0207;
+    const CONTINUE: u16 = 0x003C;
+    let mut stream = Stream::from_writer(|writer| {
+        let sheet = writer.add_worksheet("Sheet1").unwrap();
+        writer.write_number(sheet, 0, 0, 1.0).unwrap();
+        writer.write_number(sheet, 1, 0, 2.0).unwrap();
+        writer.write_formula(sheet, 2, 1, "1+1").unwrap();
+        writer.write_number(sheet, 3, 0, 4.0).unwrap();
+    });
+    let payload = stream.payload_mut(FORMULA, 0);
+    payload[6..14].copy_from_slice(&[0; 8]);
+    payload[14..16].copy_from_slice(&0x0002u16.to_le_bytes());
+    let formula = stream.position(FORMULA, 0);
+    stream
+        .records
+        .insert(formula + 1, Record::new(STRING, vec![4, 0, 0, b'o', b'k']));
+    stream
+        .records
+        .insert(formula + 2, Record::new(CONTINUE, vec![0, b'!', b'!']));
+    stream.package()
+}
+
+/// The source-backed owner answers repeated cell queries from a per-sheet
+/// index after the second one; a placeholder read through that index still
+/// takes its String result, CONTINUE included, as the eager reader does.
+#[test]
+fn indexed_cell_queries_read_a_placeholder_string_result() {
+    let package = placeholder_among_cells();
+    let workbook = Reader::new(Cursor::new(package.clone())).unwrap();
+    let expected = CellValue::String("ok!!".to_owned());
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(2, 1)
+            .unwrap()
+            .value(),
+        &expected
+    );
+    let owner = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(package))).unwrap();
+    for (row, column, value) in [
+        (0, 0, CellValue::Float(1.0)),
+        (1, 0, CellValue::Float(2.0)),
+        (3, 0, CellValue::Float(4.0)),
+        (2, 1, expected.clone()),
+        (2, 1, expected.clone()),
+        (1, 0, CellValue::Float(2.0)),
+    ] {
+        assert_eq!(
+            owner
+                .cell_by_index(0, row, column)
+                .unwrap()
+                .unwrap()
+                .value(),
+            &value,
+            "({row}, {column})"
+        );
+    }
+    assert!(owner.text().unwrap().contains("ok!!"));
+}
